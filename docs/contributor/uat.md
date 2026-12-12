@@ -244,14 +244,25 @@ gh workflow run uat-daytime.yaml --repo NVIDIA/aicr --ref main -f action=up    #
 gh workflow run uat-daytime.yaml --repo NVIDIA/aicr --ref main -f action=down  # tear down + release
 ```
 
-To stand up (or tear down) a **single reservation** without touching the rest, dispatch `uat-run.yaml` directly. This works for any cloud reservation, in the rotation or not, and the evening teardown covers it either way (the nvkind lane supports only `nightly`). The exception is `azure-h100`, where `daytime-up` provisions per run and fails on capacity; use the [standing cluster](#capacity-assertions-and-the-gcp-posture) instead, within the limits under **Human use** there:
+To bring up a cluster on a **single shared reservation**, use [Actions → UAT Run](https://github.com/NVIDIA/aicr/actions/workflows/uat-run.yaml). Select **Run workflow** on `main`, set `reservation` and `intent` as shown below, and set `lifecycle` to `daytime-up`. Leave `aicr_version` blank and `slot` at its default (`0`). You need permission to dispatch the workflow and cloud IAM access to connect to the cluster.
+
+For `azure-h100`, use the [standing cluster](#capacity-assertions-and-the-gcp-posture) under the **Human use** limits instead: fresh H100 provisioning is capacity-blocked. The nvkind lane supports only `nightly`.
 
 ```bash
+# EKS H100 (Kubeflow training)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-dev-1 -f lifecycle=daytime-up      # or -f lifecycle=daytime-down
+  -f reservation=aws-h100-dev-1 -f intent=training -f lifecycle=daytime-up
+
+# GKE H100 (Dynamo inference)
+gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
+  -f reservation=gcp-h100 -f intent=inference -f lifecycle=daytime-up
 ```
 
-You never *have* to tear a cluster down by hand — the evening safety-net cron will — but doing so frees the reservation (and its GPU capacity) sooner. Different reservations run in parallel (independent hardware); a daytime run that finds its reservation still busy (an overrunning batch) *queues* on the lease rather than racing.
+For a manual inference bring-up, set `intent=inference`: the workflow defaults to `training`, and only the scheduler reads `daytime-intent` from the registry. The provider workflows (`uat-aws.yaml`, `uat-gcp.yaml` and `uat-azure.yaml`) are called by `uat-run.yaml` and cannot be dispatched directly.
+
+Once the run succeeds, follow [Reaching the daytime cluster](#reaching-the-daytime-cluster) to find it and get credentials. The GKE example deploys Dynamo, not Run:ai. If you're setting up a GKE cluster in your own project, see [GKE GPU Setup](../integrator/gke-gpu-setup.md).
+
+When you're done, dispatch `uat-run.yaml` with the same reservation and slot and `lifecycle=daytime-down`. The `02:00` UTC sweep reclaims clusters already up at that point. If you start a `gcp-h100` hold after the sweep, tear it down before `04:00` UTC so it doesn't block the nightly cells on that reservation. A dispatch queues if another workflow already holds the same reservation's lease.
 
 ### If the evening teardown is missed
 

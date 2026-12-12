@@ -774,8 +774,9 @@ charts:
   covers one image, and its `pins` list every values path that renders
   that image. `blockedBy` is the https URL of the upstream issue, for an
   image no chart value can pin. Each pin names one value that pins the
-  image, as a dot-separated path into the chart's values, in exactly one
-  form:
+  image, as a dot-separated path of map keys into the chart's values, in
+  exactly one form. A path cannot index a list or escape a dot, so
+  `workers[0].image` and `a\.b` are rejected:
 
   ```yaml
   rendered:
@@ -804,9 +805,26 @@ charts:
   registry pin and each overlay or mixin variant. It renders the chart with
   the component's `values.yaml`, and fails when the chart renders an image
   by tag that the list does not name, or the list names an image the chart
-  does not render. The failure names the component, chart version and
-  image. `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does
-  not run this check, and neither does `make test`. The check covers the
+  does not render. It then renders the chart once more, with each pin's own
+  probe digest, derived from its image and its place in `pins`, written to
+  its paths in its form. It fails unless each pin's image renders at that
+  digest with the tag its form gives and no other repository takes the
+  digest, each pinned image no longer renders by tag, and every image no
+  pin writes renders as before. A `reference` pin writes its own
+  repository, and within one repository a `tag` pin or a `digest` pin with
+  `clearTag` also decides which image renders, so that render cannot tell
+  swapped paths from correct ones. When it passes and two or more items
+  have a `reference` pin or share a repository with another item, the
+  chart is rendered once more for each of those items, writing only that
+  item's pins, and every other image must render as before. The
+  `reference` form and the `digest` form with `clearTag` give no tag, the
+  `tag` form keeps the image's tag, and the `digest` form alone may do
+  either. A `blockedBy` item is not probed, so a list of only `blockedBy`
+  items makes no probe render, and the renders of one item are skipped
+  when the first probe render reports a problem. The failure names the
+  component, chart version and image, and the path of a pin that fails.
+  `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
+  run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
   host, such as `busybox`, is not in the BOM, so the list cannot name it
   yet. An item for it needs a tag, such as `busybox:latest`, and fails as
@@ -815,8 +833,17 @@ charts:
   with the node OS, so no values path pins one image, and the list does not
   name it.
 
-  Nothing proves that a pin path pins its image, or writes these pins, yet.
-  Both follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  The check compares the images each render shows, not the value each one
+  comes from. A pin whose path also sets a workload of another image
+  therefore passes whenever the probe render still shows what that image's
+  checks expect. That happens when the image still renders by tag in
+  another workload, or when its own pins pin its other workloads.
+  Confirming that no pin path sets a workload of another image is still
+  done by hand.
+
+  Nothing writes these pins yet. Pinning chart-default images when a
+  bundle is built follows in
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, a duplicate entry or image,
   an entry with no launched or rendered image, a launched image with no tag
@@ -869,14 +896,15 @@ when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
 matches the new version. `make bom-docs` checks which images a
-`rendered` list names, for each version it surveys, so re-reading the
-images the operator launches at the new pin, and the values paths of any
-`rendered` list, is a manual check. The entry for the old pin goes in the
-same change once nothing pins it. The test reads the recipes and the
-registry only, and renders no chart. In CI it runs in the
-`Race + coverage` job of the merge gate's `tests` job, which runs for
-every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
-touches only `recipes/` runs it.
+`rendered` list names and that each pin pins its own image, for each
+version it surveys. Re-reading the images the operator launches at the new
+pin, and confirming that no pin path also sets a workload of another
+image, are still done by hand. The entry for the old pin goes in the same
+change once nothing pins it. The test
+reads the recipes and the registry only, and renders no chart. In CI it
+runs in the `Race + coverage` job of the merge gate's `tests` job, which
+runs for every change outside `docs/`, Markdown and `LICENSE`, so a pin
+bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
