@@ -40,11 +40,13 @@ import (
 //   - a file that cannot be read
 //   - a file with no entry for the deployed chart version, or one in which
 //     several entries from other repositories match
-//   - a file on a component that deploys no external Helm chart
+//   - a file with charts entries on a component that deploys no external
+//     Helm chart
 //
 // It returns an ErrCodeInvalidRequest error for a component name that is not
-// a single path segment or for a malformed file, and an error when ctx or the
-// read deadline ends.
+// a single path segment, for a malformed file, or for a file with manifests
+// entries, which it does not read yet, and an error when ctx or the read
+// deadline ends.
 func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, renders [][]byte, ci *ComponentImages) ([]string, error) {
 	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || strings.ContainsAny(ref.Name, `/\`) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -69,6 +71,11 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 	d, err := bom.ParseDeclaredImages(ref.Name, data)
 	if err != nil {
 		return nil, err
+	}
+	if len(d.Manifests) > 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q has manifests entries in %s, which mirror list does not read yet, so it cannot "+
+				"list the images their operator launches", ref.Name, bom.DeclaredImagesFile))
 	}
 	if !ref.HasExternalChart() {
 		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
