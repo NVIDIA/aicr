@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,8 +26,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
 	"golang.org/x/sys/unix"
 
@@ -286,11 +289,12 @@ func TestLayeredDataProvider_ReadExternalFile(t *testing.T) {
 	defer cancelExpired()
 
 	tests := []struct {
-		name     string
-		ctx      context.Context
-		path     string
-		want     string
-		wantCode aicrerrors.ErrorCode
+		name        string
+		ctx         context.Context
+		viaReadFile bool
+		path        string
+		want        string
+		wantCode    aicrerrors.ErrorCode
 	}{
 		{name: "registry is not merged", ctx: context.Background(), path: "registry.yaml", want: providertest.EmptyRegistryYAML},
 		{name: "nested file", ctx: context.Background(), path: "components/x/vals.yaml", want: "a: 1\n"},
@@ -299,6 +303,8 @@ func TestLayeredDataProvider_ReadExternalFile(t *testing.T) {
 		{name: "fifo", ctx: context.Background(), path: "pipe.yaml", wantCode: aicrerrors.ErrCodeInvalidRequest},
 		{name: "canceled context", ctx: canceled, path: "registry.yaml", wantCode: aicrerrors.ErrCodeCanceled},
 		{name: "expired deadline", ctx: expired, path: "registry.yaml", wantCode: aicrerrors.ErrCodeTimeout},
+		{name: "ReadFile, canceled context", ctx: canceled, viaReadFile: true, path: "components/x/vals.yaml", wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "ReadFile, expired deadline", ctx: expired, viaReadFile: true, path: "components/x/vals.yaml", wantCode: aicrerrors.ErrCodeTimeout},
 	}
 	for _, allowSymlinks := range []bool{false, true} {
 		tmpDir := providertest.WriteDir(t, map[string][]byte{
@@ -321,7 +327,11 @@ func TestLayeredDataProvider_ReadExternalFile(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s/allowSymlinks=%t", tt.name, allowSymlinks), func(t *testing.T) {
-				data, err := provider.ReadExternalFile(tt.ctx, tt.path)
+				read := provider.ReadExternalFile
+				if tt.viaReadFile {
+					read = provider.ReadFile
+				}
+				data, err := read(tt.ctx, tt.path)
 				if tt.wantCode != "" {
 					errorstest.WantReportedCode(t, err, tt.wantCode)
 					return
@@ -400,7 +410,7 @@ func TestLayeredDataProvider_SecurityChecks(t *testing.T) {
 // non-local paths and oversized files so a TOCTOU swap can't bypass either.
 func TestReadExternalFile(t *testing.T) {
 	t.Run("rejects non-local relative path", func(t *testing.T) {
-		_, err := readExternalFile(t.TempDir(), "../escape", 1024, false)
+		_, err := readExternalFile(t.Context(), t.TempDir(), "../escape", 1024, false)
 		if err == nil {
 			t.Fatal("expected error for non-local relative path")
 		}
@@ -420,7 +430,7 @@ func TestReadExternalFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "big.yaml"), make([]byte, 64), 0o600); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		_, err := readExternalFile(dir, "big.yaml", 32, false)
+		_, err := readExternalFile(t.Context(), dir, "big.yaml", 32, false)
 		if err == nil {
 			t.Fatal("expected error for oversized file")
 		}
@@ -439,7 +449,7 @@ func TestReadExternalFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "small.yaml"), want, 0o600); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		got, err := readExternalFile(dir, "small.yaml", 1024, false)
+		got, err := readExternalFile(t.Context(), dir, "small.yaml", 1024, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -464,7 +474,7 @@ func TestReadExternalFile(t *testing.T) {
 		if err := os.Symlink(secretPath, swap); err != nil {
 			t.Skipf("cannot create symlinks on this platform: %v", err)
 		}
-		if _, err := readExternalFile(dir, "swap.yaml", 1024, false); err == nil {
+		if _, err := readExternalFile(t.Context(), dir, "swap.yaml", 1024, false); err == nil {
 			t.Fatal("expected error from symlink escape, got nil")
 		}
 	})
@@ -483,7 +493,7 @@ func TestReadExternalFile(t *testing.T) {
 		if err := os.Symlink(outsideFile, link); err != nil {
 			t.Skipf("cannot create symlinks on this platform: %v", err)
 		}
-		_, err := readExternalFile(dir, "leak.yaml", 1024, true)
+		_, err := readExternalFile(t.Context(), dir, "leak.yaml", 1024, true)
 		if err == nil {
 			t.Fatal("expected error from symlink target outside baseDir, got nil")
 		}
@@ -495,6 +505,127 @@ func TestReadExternalFile(t *testing.T) {
 			t.Errorf("code = %v, want %v", se.Code, aicrerrors.ErrCodeInvalidRequest)
 		}
 	})
+}
+
+// TestOpenExternalReaderRejectsNonLocalPath pins the IsLocal guard on the
+// opener itself, which artifact snapshot reads reach without going through
+// readExternalFile. The target exists beside baseDir, so only the guard can
+// produce the "not local" error.
+func TestOpenExternalReaderRejectsNonLocalPath(t *testing.T) {
+	for _, allowSymlinks := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allowSymlinks=%t", allowSymlinks), func(t *testing.T) {
+			parent := t.TempDir()
+			base := filepath.Join(parent, "base")
+			if err := os.Mkdir(base, 0o700); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(parent, "outside.yaml"), []byte("secret"), 0o600); err != nil {
+				t.Fatalf("write outside file: %v", err)
+			}
+			r, err := openExternalReader(base, "../outside.yaml", allowSymlinks)
+			if err == nil {
+				_ = r.Close()
+			}
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "not local to base directory")
+		})
+	}
+}
+
+// stalledExternalFile is an external file whose open or first read can
+// wait on release, as a read on a hung mount does.
+type stalledExternalFile struct {
+	content   []byte
+	stallOpen bool
+	stallRead bool
+	onRead    func()
+	release   chan struct{}
+}
+
+func (f *stalledExternalFile) open() (io.ReadCloser, error) {
+	if f.stallOpen {
+		<-f.release
+	}
+	return f, nil
+}
+
+func (f *stalledExternalFile) Read(p []byte) (int, error) {
+	if f.stallRead {
+		f.stallRead = false
+		<-f.release
+	}
+	if f.onRead != nil {
+		f.onRead()
+		f.onRead = nil
+	}
+	if len(f.content) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, f.content)
+	f.content = f.content[n:]
+	return n, nil
+}
+
+func (f *stalledExternalFile) Close() error { return nil }
+
+func TestReadExternalFileContextEnds(t *testing.T) {
+	const content = "a: 1\n"
+	tests := []struct {
+		name          string
+		deadline      time.Duration
+		cancelBefore  bool
+		stallOpen     bool
+		stallRead     bool
+		cancelStalled bool
+		cancelOnRead  bool
+		wantCode      aicrerrors.ErrorCode
+	}{
+		{name: "read that completes before the deadline returns its content", deadline: defaults.FileReadTimeout},
+		{name: "read stalled past the deadline times out", deadline: 50 * time.Millisecond, stallRead: true, wantCode: aicrerrors.ErrCodeTimeout},
+		{name: "open stalled past the deadline times out", deadline: 50 * time.Millisecond, stallOpen: true, wantCode: aicrerrors.ErrCodeTimeout},
+		{name: "cancel during a stalled read returns canceled", stallRead: true, cancelStalled: true, wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "context canceled before the read returns canceled", cancelBefore: true, wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "read that finishes after cancel returns canceled", cancelOnRead: true, wantCode: aicrerrors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The bubble's clock advances only once the worker blocks, and the
+			// bubble fails the test if the worker is still blocked when it returns.
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tt.deadline > 0 {
+					var cancelDeadline context.CancelFunc
+					ctx, cancelDeadline = context.WithTimeout(ctx, tt.deadline)
+					defer cancelDeadline()
+				}
+				file := &stalledExternalFile{content: []byte(content), stallOpen: tt.stallOpen, stallRead: tt.stallRead, release: make(chan struct{})}
+				switch {
+				case tt.cancelBefore:
+					cancel()
+				case tt.cancelStalled:
+					time.AfterFunc(time.Second, cancel)
+				case tt.cancelOnRead:
+					file.onRead = cancel
+				}
+
+				data, err := readExternalFileWith(ctx, "file.yaml", 1024, file.open)
+				close(file.release)
+				if tt.wantCode != "" {
+					errorstest.WantReportedCode(t, err, tt.wantCode)
+					if data != nil {
+						t.Errorf("data = %q, want nil alongside the context error", data)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("readExternalFileWith: %v", err)
+				}
+				if string(data) != content {
+					t.Errorf("data = %q, want %q", data, content)
+				}
+			})
+		})
+	}
 }
 
 // TestLayeredDataProvider_FallsBackToEmbedded tests fallback behavior.

@@ -399,6 +399,9 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	// --no-cluster: report all as skipped, no K8s calls
 	if v.NoCluster {
@@ -406,6 +409,9 @@ func (v *Validator) ValidatePhases(
 	}
 
 	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, cat, phases, validationInput); err != nil {
+		return nil, err
+	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -527,12 +533,18 @@ func (v *Validator) ValidatePhase(
 	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	if v.NoCluster {
 		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
 	}
 
 	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, cat, []Phase{phase}, validationInput); err != nil {
+		return nil, err
+	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -551,9 +563,14 @@ func (v *Validator) ValidatePhase(
 type catalogSelection struct {
 	// identity is the catalog's recorded identity, nil when it records none.
 	identity *ctrf.CatalogIdentity
-	// external reports a layered or standalone catalog, whose files can
-	// differ from the catalog built into a validator image.
+	// external reports a catalog whose files can differ from the catalog
+	// built into a validator image: a layered or standalone catalog, one
+	// that records no identity, or one composed with an artifact inventory.
 	external bool
+	// bundle reports a run given the bundle that deployed the recipe
+	// (WithBundle), whose secondary networks an image that derives them
+	// itself does not see.
+	bundle bool
 }
 
 // selectedCatalog identifies the catalog of v's data provider. A Validator
@@ -562,6 +579,13 @@ type catalogSelection struct {
 // records none: the run needed no identity before, and an unidentified
 // catalog is held to the external rule.
 func (v *Validator) selectedCatalog() catalogSelection {
+	selected := v.selectedCatalogIdentity()
+	selected.bundle = v.bundleDir != ""
+	return selected
+}
+
+// selectedCatalogIdentity is selectedCatalog without the bundle.
+func (v *Validator) selectedCatalogIdentity() catalogSelection {
 	if v.dataProvider == nil {
 		return catalogSelection{}
 	}
@@ -573,23 +597,29 @@ func (v *Validator) selectedCatalog() catalogSelection {
 	if cmp.Selected == nil {
 		return catalogSelection{external: true}
 	}
+	// An artifact inventory rewrites chart pins and image values in the
+	// files the caller reads, so they can differ from an image's built-in
+	// catalog even when the base, which the mode names, is embedded.
+	_, composed := v.dataProvider.(*recipe.ArtifactProvider)
 	return catalogSelection{
 		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
-		external: cmp.Selected.Mode != recipe.CatalogModeEmbedded,
+		external: composed || cmp.Selected.Mode != recipe.CatalogModeEmbedded,
 	}
 }
 
-// requireCatalogInputVersion withholds the verdict of a check that derives
-// its expectations from the recipe catalog when its image did not report the
+// requireCatalogInputVersion withholds the verdict of check, the check the
+// result's Job ran (v1.ValidatorEntry.Check), when that check derives its
+// expectations from the recipe catalog and its image did not report the
 // ValidationInput version that carries them. Such an image read the catalog
-// built into it, which a layered or standalone catalog can differ from. A
+// built into it, which the selected catalog can differ from. A
 // failure or skip whose logs could not be read carries no version either, and
 // is withheld the same way. A result that is not the container's own verdict
 // is left as it is: a timeout, a crash, or an outcome the orchestrator
 // derived from Job state, such as a Job stopped at its deadline.
-func requireCatalogInputVersion(selected catalogSelection, result *ctrf.ValidatorResult) {
-	required, derives := v1.CatalogInputVersion(result.Name)
-	if !selected.external || !derives || !result.FromContainer || result.InputVersion >= required {
+func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
+	required, derives := v1.CatalogInputVersion(check)
+	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
+	if (!selected.external && !fromBundle) || !derives || !result.FromContainer || result.InputVersion >= required {
 		return
 	}
 	verdict := result.CTRFStatus()
@@ -603,9 +633,17 @@ func requireCatalogInputVersion(selected catalogSelection, result *ctrf.Validato
 		cause = "the image reads version " + strconv.Itoa(result.InputVersion) + ", so it read the catalog built into the image"
 	}
 	result.ExitCode = -1
+	if !selected.external {
+		result.TerminationMsg = fmt.Sprintf(
+			"check %q is not credited with the bundle that deployed the recipe, whose secondary networks an image "+
+				"that derives them itself does not see: it needs validation input version %d and %s; its %s verdict is withheld",
+			result.Name, required, cause, verdict)
+		return
+	}
 	result.TerminationMsg = fmt.Sprintf(
-		"check %q is not credited with a layered or standalone recipe catalog: it needs validation input version %d and %s; "+
-			"its %s verdict is withheld",
+		"check %q is not credited with the selected recipe catalog, which can differ from the one built into the validator "+
+			"image (a layered or standalone catalog, one composed with an artifact inventory, or one with no identity): "+
+			"it needs validation input version %d and %s; its %s verdict is withheld",
 		result.Name, required, cause, verdict)
 }
 
@@ -835,7 +873,7 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
-		requireCatalogInputVersion(selected, result)
+		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
 		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())

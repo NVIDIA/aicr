@@ -812,6 +812,13 @@ const (
 	// replica while the metric is below target: several 15s sync periods.
 	HPANegativeControlWindow = time.Minute
 
+	// HPAMetricUnreadableGrace bounds how long the negative control
+	// tolerates the HPA reporting it cannot read its metric
+	// (FailedGetPodsMetric) while the Deployment stays at one replica: one
+	// failed 15s sync period plus poll slack, enough to ride out a brief
+	// aggregated-API outage without hiding a metric that stays unreadable.
+	HPAMetricUnreadableGrace = 30 * time.Second
+
 	// HPAPollInterval is the interval for observing the HPA, the Deployment,
 	// its pods and the custom metrics API during the behavioral test.
 	HPAPollInterval = 5 * time.Second
@@ -1197,6 +1204,12 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
+	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
+	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
+	// pods while bounding a path such as /dev/zero before it exhausts memory.
+	MaxClusterExportBytes int64 = 1024 * 1024 * 1024 // 1 GiB
+
 	// MaxOpenVEXBytes caps the size of an OpenVEX document read from disk
 	// (the `.openvex.json` source that tools/openvex-bind projects onto a
 	// platform manifest digest). The committed document is well under
@@ -1399,6 +1412,19 @@ const (
 	// production call site, the attachment gate, and the test coverage.
 	EnvHelmRepositoryUsername = "HELM_REPOSITORY_USERNAME"
 	EnvHelmRepositoryPassword = "HELM_REPOSITORY_PASSWORD"
+)
+
+// Recipe catalog the API server serves, selected at startup as the CLI's
+// --data and --external-only flags select it.
+const (
+	// EnvServerDataDir names an external catalog directory. Unset or empty
+	// serves the embedded catalog.
+	EnvServerDataDir = "AICR_DATA_DIR"
+
+	// EnvServerExternalOnly serves EnvServerDataDir without the embedded
+	// catalog. Parsed by strconv.ParseBool; any other value, or a true value
+	// without EnvServerDataDir, stops the server from starting.
+	EnvServerExternalOnly = "AICR_EXTERNAL_ONLY"
 )
 
 // Server-side bundle-signing configuration (see "Server-Side Signing" in docs/user/api-reference.md).

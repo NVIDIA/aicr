@@ -174,6 +174,16 @@ type ComponentRef struct {
 	// Version is the chart/component version (for Helm).
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 
+	// ArchiveDigest is the sha256:<hex> of the chart archive (the .tgz, for
+	// OCI charts too) that Source, Chart and Version name: the registry
+	// entry's helm.defaultDigest, for a ref that keeps the entry's chart pin.
+	// Overlays and mixins cannot set it. Readers accept it a release before
+	// AICR generates it (ADR-022 §3): one that contradicts the registry's
+	// digest for the same archive is rejected (see PinnedArchiveDigest), a
+	// vendored chart is verified against it, and a bundle's recipe.yaml
+	// carries it as given.
+	ArchiveDigest string `json:"archiveDigest,omitempty" yaml:"archiveDigest,omitempty" schema:"emitted"`
+
 	// Tag is the git tag, branch or commit ID (for Kustomize).
 	Tag string `json:"tag,omitempty" yaml:"tag,omitempty"`
 
@@ -289,11 +299,7 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 			ref.Namespace = config.Helm.DefaultNamespace
 		}
 		if ref.Chart == "" && config.Helm.DefaultChart != "" {
-			chart := config.Helm.DefaultChart
-			if idx := strings.LastIndex(chart, "/"); idx >= 0 {
-				chart = chart[idx+1:]
-			}
-			ref.Chart = chart
+			ref.Chart = registryChartName(config.Helm.DefaultChart)
 		}
 	case ComponentTypeKustomize:
 		// Apply Kustomize defaults
@@ -645,10 +651,12 @@ func walkStrings(node any, maxDepth int, visit func(path []string, s string) (st
 //     KustomizeFieldProblem);
 //   - a Helm ref that is not manifest-only must pin a chart version — an
 //     empty version reaches Helm as "latest" through the helmfile/flux/argocd
-//     deployers (see #1615); and
+//     deployers (see #1615);
 //   - no deployer applies ComponentRef.Patches, so a ref that declares patch
 //     files is rejected rather than silently producing an unpatched bundle
-//     (see #1588).
+//     (see #1588); and
+//   - an archiveDigest is a well-formed sha256 digest on a Helm ref with a
+//     chart source, the only ref that names a chart archive.
 //
 // Keep these in lockstep with the localformat rules.
 func (ref *ComponentRef) coherenceProblem() string {
@@ -658,6 +666,17 @@ func (ref *ComponentRef) coherenceProblem() string {
 	if len(ref.Patches) > 0 {
 		return fmt.Sprintf("component %q declares patches, but no deployer applies patch files; "+
 			"remove `patches` (removing it does not change the generated bundle). See #1588.", ref.Name)
+	}
+
+	if ref.ArchiveDigest != "" {
+		if !helmDigestPattern.MatchString(ref.ArchiveDigest) {
+			return fmt.Sprintf("component %q has archiveDigest %q; it must be sha256:<64 lowercase hex>, "+
+				"the SHA-256 of the chart archive", ref.Name, ref.ArchiveDigest)
+		}
+		if !strings.EqualFold(string(ref.Type), string(ComponentTypeHelm)) || ref.Source == "" {
+			return fmt.Sprintf("component %q sets archiveDigest but names no chart archive; "+
+				"only a Helm ref with a chart source carries one", ref.Name)
+		}
 	}
 
 	hasTag, hasPath := ref.Tag != "", ref.Path != ""
@@ -1131,8 +1150,9 @@ func (r *RecipeResult) NormalizeKind() error {
 // incoherent ones, in the required order: validate the profile contract;
 // reject refs named with the reserved deployer override key (all refs, enabled
 // or disabled); reject duplicate non-empty ref names; back-fill missing types
-// on enabled refs from the registry; canonicalize the type casing; then validate
-// coherence (which itself only inspects enabled refs). Boundaries
+// on enabled refs from the registry; canonicalize the type casing; validate
+// coherence (which itself only inspects enabled refs); then reject an enabled
+// ref's archiveDigest that contradicts its registry entry's. Boundaries
 // that produce a RecipeResult WITHOUT running ApplyRegistryDefaults — file load
 // (LoadFromFileWithProvider) and external adoption (client adoptRecipe) — call
 // this single method so these gates cannot drift or be partially applied
@@ -1170,7 +1190,36 @@ func (r *RecipeResult) PrepareAndValidate() error {
 		return err
 	}
 	canonicalizeComponentTypes(r.ComponentRefs)
-	return r.ValidateCoherence()
+	if err := r.ValidateCoherence(); err != nil {
+		return err
+	}
+	return r.validateArchiveDigests()
+}
+
+// validateArchiveDigests rejects an enabled ref whose archiveDigest
+// contradicts the helm.defaultDigest its registry entry pins for the same
+// chart archive (see PinnedArchiveDigest). The registry is read only when an
+// enabled ref carries a digest.
+func (r *RecipeResult) validateArchiveDigests() error {
+	var registry *ComponentRegistry
+	for i := range r.ComponentRefs {
+		ref := r.ComponentRefs[i]
+		if ref.ArchiveDigest == "" || !ref.IsEnabled() {
+			continue
+		}
+		if registry == nil {
+			loaded, err := GetComponentRegistryFor(r.provider)
+			if err != nil {
+				return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+					"failed to load component registry to check archive digests")
+			}
+			registry = loaded
+		}
+		if _, err := PinnedArchiveDigest(ref, registry.Get(ref.Name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateRefNames rejects duplicate non-empty component-ref names (enabled
@@ -1270,9 +1319,9 @@ type RecipeMetadataSpec struct {
 	Criteria *Criteria `json:"criteria,omitempty" yaml:"criteria,omitempty"`
 
 	// Mixins is a list of mixin names to compose into this overlay.
-	// Mixins are loaded from recipes/mixins/ and carry only constraints
-	// and componentRefs. This field is loader metadata and is stripped
-	// from the materialized recipe result.
+	// Mixins are loaded from recipes/mixins/ and carry only constraints,
+	// componentRefs, and requiredComponents (see [RecipeMixin]). This field
+	// is loader metadata and is stripped from the materialized recipe result.
 	Mixins []string `json:"mixins,omitempty" yaml:"mixins,omitempty"`
 
 	// Constraints are deployment assumptions/requirements.
@@ -1294,9 +1343,9 @@ type RecipeMetadataSpec struct {
 // RecipeMixinKind is the kind value for mixin files.
 const RecipeMixinKind = "RecipeMixin"
 
-// RecipeMixin represents a composable fragment that carries only constraints
-// and componentRefs. Mixins live in recipes/mixins/ and are referenced by
-// overlay spec.mixins fields.
+// RecipeMixin represents a composable fragment that carries only constraints,
+// componentRefs and the components it requires. Mixins live in
+// recipes/mixins/ and are referenced by overlay spec.mixins fields.
 type RecipeMixin struct {
 	Kind       string `json:"kind" yaml:"kind"`
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
@@ -1306,6 +1355,10 @@ type RecipeMixin struct {
 	Spec struct {
 		Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
 		ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+		// RequiredComponents names components the recipe must already
+		// include, from its inheritance chain or an earlier mixin, for the
+		// mixin to apply.
+		RequiredComponents []string `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 	} `json:"spec" yaml:"spec"`
 }
 

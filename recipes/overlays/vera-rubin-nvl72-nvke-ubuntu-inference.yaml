@@ -94,10 +94,9 @@ spec:
 
   componentRefs:
     # NVKE's node image ships no pre-installed driver, so GPU Operator
-    # installs it. 615.71.09 is the only 615 build published as a driver
-    # container (615.78.08 exists only as a .run; nvcr.io/nvidia/driver:
-    # 615.78.08-* is NotFound). Verified on hardware: all four GPUs per tray
-    # enumerate with no host driver present.
+    # installs it. 620 is the first driver branch that names this GPU
+    # ("NVIDIA VR NVL72"); 615 reports "NVIDIA Graphics Device". Verified on
+    # hardware: all four GPUs per tray enumerate with no host driver present.
     - name: gpu-operator
       type: Helm
       dependencyRefs:
@@ -109,7 +108,7 @@ spec:
           enabled: true
         driver:
           enabled: true
-          version: 615.71.09
+          version: 620.70.10
         toolkit:
           enabled: true
           # NVKE ships containerd 2.3 with a version 3 config.toml, while the

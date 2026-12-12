@@ -27,6 +27,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/deprecation"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -1945,6 +1947,18 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pair whose comparison read misses its deadline is unchecked, so opening
+// the directory fails rather than letting one overlay replace the other.
+func TestOverlayFilesUnderBothNamesReadPastDeadline(t *testing.T) {
+	overlay := []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: lab-training\n")
+	earlier, current := overlaysDir+"vr200-lab.yaml", overlaysDir+"vera-rubin-nvl72-lab.yaml"
+	dir := providertest.WriteDir(t, map[string][]byte{earlier: overlay, current: overlay})
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	err := sameOverlayUnderBothNamesContext(expired, LayeredProviderConfig{ExternalDir: dir}, earlier, current)
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
 }
 
 // A site leaf of equal specificity to a stock leaf is merged in name order,

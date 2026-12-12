@@ -31,6 +31,7 @@ var untrackedComponents = map[string]string{
 	"gke-gb200-rdma":             "manifest-only: in-tree manifests, no upstream chart",
 	"dranet":                     "manifest-only: in-tree manifests, no upstream chart",
 	"dra-node-labeler":           "manifest-only: in-tree manifests, no upstream chart",
+	"gateway-api-crds":           "manifest-only: vendored Gateway API and Inference Extension CRDs, no upstream chart",
 	"gcp-driver-installer":       "manifest-only: in-tree manifests, no upstream chart",
 	"nodewright-customizations":  "manifest-only: in-tree customization manifests",
 	"rdma-modules":               "manifest-only: in-tree NodeWright CR, no upstream chart",
@@ -118,8 +119,8 @@ func TestRegistryPinsAreRenovateTracked(t *testing.T) {
 		}
 	}
 
-	if tracked != 42 {
-		t.Errorf("tracked chart pins = %d, want 42; update this count and the spec deliberately", tracked)
+	if tracked != 43 {
+		t.Errorf("tracked chart pins = %d, want 43; update this count and the spec deliberately", tracked)
 	}
 
 	// report.go joins Renovate's lookups by DepName alone (lookups[p.DepName]),

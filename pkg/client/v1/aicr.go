@@ -159,6 +159,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -264,6 +265,16 @@ type Client struct {
 	// enforced in enforceAllowLists on the shared resolve path. Doesn't
 	// change after construction, so it doesn't need locking.
 	allowLists *AllowLists
+
+	// allowListsFromEnv makes construction parse allowLists from the
+	// environment against this Client's catalog. Set by
+	// WithAllowListsFromEnv.
+	allowListsFromEnv bool
+
+	// requireCapture makes construction fail when a --data catalog cannot
+	// be captured, instead of loading it uncaptured. Set by
+	// WithRequiredCatalogCapture.
+	requireCapture bool
 
 	// ociSource captures source-only workspace settings.
 	// Options are recorded independently of source so their order is
@@ -450,6 +461,13 @@ func newClientWithContextAndDependencies(
 		switch {
 		case snapshotErr == nil:
 			dp = snapshot
+		case c.requireCapture:
+			message := "capture recipe catalog " + layered.ExternalDir()
+			if recipe.IsCatalogNotCaptured(snapshotErr) {
+				return nil, joinDataProviderCleanup(errors.Wrap(errors.ErrCodeInvalidRequest,
+					message+": a captured catalog is required; "+captureRemedy(snapshotErr), snapshotErr), dp)
+			}
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, message), dp)
 		case recipe.IsCatalogCaseInsensitive(snapshotErr):
 			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
 				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
@@ -463,6 +481,18 @@ func newClientWithContextAndDependencies(
 	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
+	}
+	if c.allowListsFromEnv {
+		// Loading the catalog seeds its criteria registry with the values
+		// its overlays declare.
+		if _, loadErr := recipe.LoadMetadataStoreFor(ctx, dp); loadErr != nil {
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(loadErr, errors.ErrCodeInvalidRequest, "load recipe catalog for allowlists"), dp)
+		}
+		parsed, parseErr := recipe.ParseAllowListsFromEnvFor(recipe.GetCriteriaRegistryFor(dp))
+		if parseErr != nil {
+			return nil, joinDataProviderCleanup(parseErr, dp)
+		}
+		c.allowLists = WrapAllowLists(parsed)
 	}
 
 	// Bind the Builder to this Client's own DataProvider via
@@ -602,11 +632,7 @@ func (c *Client) close() error {
 	// Evict every cache before closing the provider: an OCI provider removes
 	// its private workspace during Close, so no cache may retain materialized
 	// catalog state past that ownership boundary.
-	if dp != nil {
-		recipe.EvictCachedStore(dp)
-		recipe.EvictCachedRegistry(dp)
-		recipe.EvictCachedCriteriaRegistry(dp)
-	}
+	evictProviderCaches(dp)
 	closer, ok := dp.(io.Closer)
 	if !ok {
 		return nil
@@ -755,6 +781,20 @@ func (c *Client) ListCatalog(ctx context.Context, filter *Criteria) ([]CatalogEn
 // nil-checking, matching the existing lenient accessor behavior.
 func (c *Client) CriteriaRegistry() *CriteriaRegistry {
 	return c.criteriaRegistry(recipe.GetCriteriaRegistryFor)
+}
+
+// AllowLists returns a copy of the allowlists that fence the Client's
+// resolve path, or nil when none do.
+func (c *Client) AllowLists() *AllowLists {
+	if c == nil || c.allowLists == nil {
+		return nil
+	}
+	return &AllowLists{
+		Accelerators: slices.Clone(c.allowLists.Accelerators),
+		Services:     slices.Clone(c.allowLists.Services),
+		Intents:      slices.Clone(c.allowLists.Intents),
+		OSTypes:      slices.Clone(c.allowLists.OSTypes),
+	}
 }
 
 // CriteriaFromSnapshot derives recipe criteria from a snapshot's measurements.
@@ -1084,7 +1124,12 @@ func (c *Client) inheritIdentity(
 	// and a prior artifact can carry a combination the current registry's
 	// shape rejects, so check again before anything is emitted or bundled.
 	// Object-name pins are written into Overrides above, so this sees them too.
-	return resolved.ValidateCoherence()
+	if err := resolved.ValidateCoherence(); err != nil {
+		return err
+	}
+	// The builder left this check for the manifest lists the prior artifact
+	// supplies, which can give two components the same CRD or take one away.
+	return resolved.CheckCRDOwnership(ctx)
 }
 
 // checkInheritCriteria rejects a prior artifact resolved for a different
@@ -1285,6 +1330,10 @@ func recipeBuildOptions(opts ...RecipeResolveOption) (*recipeResolveConfig, []re
 	}
 	if cfg.tcpxoInterfaces != nil {
 		buildOpts = append(buildOpts, recipe.WithGKETCPXOInterfaces(*cfg.tcpxoInterfaces))
+	}
+	if cfg.inheritFrom != "" {
+		// inheritIdentity runs the check on the manifest lists it leaves.
+		buildOpts = append(buildOpts, recipe.WithDeferredCRDOwnershipCheck())
 	}
 	return cfg, buildOpts, nil
 }
@@ -1667,8 +1716,7 @@ func buildDataProvider(
 			ExternalOnly: s.externalOnly,
 		})
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-				"construct layered data provider", err)
+			return nil, layeredProviderError(err)
 		}
 		return layered, nil
 	case sourceKindEmbedded:
@@ -1678,6 +1726,16 @@ func buildDataProvider(
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
+}
+
+// layeredProviderError returns the error for a failure to open a
+// filesystem recipe source. A timeout keeps its code. A directory that
+// could not be read in time is not an invalid source.
+func layeredProviderError(err error) error {
+	if errors.IsTransient(err) {
+		return err
+	}
+	return errors.Wrap(errors.ErrCodeInvalidRequest, "construct layered data provider", err)
 }
 
 func buildOCIDataProvider(
@@ -1723,7 +1781,35 @@ func clientConstructionContextError(ctx context.Context) error {
 	return nil
 }
 
+// evictProviderCaches drops the metadata store, registry and criteria
+// registry cached for provider, as Close does.
+func evictProviderCaches(provider recipe.DataProvider) {
+	if provider == nil {
+		return
+	}
+	recipe.EvictCachedStore(provider)
+	recipe.EvictCachedRegistry(provider)
+	recipe.EvictCachedCriteriaRegistry(provider)
+}
+
+// captureRemedy names the fix for a catalog NewCatalogSnapshot declined, by the
+// cause in err: a file the server may not read, a capture that ran out of
+// time, or the directory's contents.
+func captureRemedy(err error) string {
+	switch {
+	case stderrors.Is(err, fs.ErrPermission):
+		return "give the user this process runs as read access to every file in the catalog, or remove a file that must stay private, since every captured file is copied into the bundles the catalog serves"
+	case stderrors.Is(err, context.DeadlineExceeded):
+		return "the catalog could not be read within the capture time limit; serve it from faster storage or make it smaller"
+	default:
+		return "use a directory of regular files within the catalog limits, on a case-sensitive filesystem"
+	}
+}
+
+// joinDataProviderCleanup releases what a failed construction acquired for
+// provider, as Close would have: its caches, then the provider itself.
 func joinDataProviderCleanup(primary error, provider recipe.DataProvider) error {
+	evictProviderCaches(provider)
 	closer, ok := provider.(io.Closer)
 	if !ok {
 		return primary

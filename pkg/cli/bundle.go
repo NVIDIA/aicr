@@ -55,6 +55,7 @@ type bundleCmdOptions struct {
 	workloadGateTaint          *corev1.Taint
 	workloadSelector           map[string]string
 	estimatedNodeCount         int
+	sizeMemory                 bool
 	storageClass               string
 	sharedStorageClass         string
 	runtimeMetrics             config.RuntimeMetrics
@@ -543,6 +544,10 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "--nodes must be >= 0")
 	}
 	opts.estimatedNodeCount = n
+	opts.sizeMemory = boolFlagOrConfig(cmd, "size-memory", bundleOpts.SizeMemory)
+	if opts.sizeMemory && n == 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "--size-memory needs a GPU node count: pass --nodes, or set scheduling.nodes in --config")
+	}
 
 	if cmd.IsSet("storage-class") {
 		sc := strings.TrimSpace(cmd.String("storage-class"))
@@ -940,6 +945,7 @@ Argo CD Helm chart (argocd-helm):
   - templates/aicr-stack.yaml: Parent Argo CD Application
   - templates/<component>.yaml: Argo CD Application template per component
   - static/<component>.yaml: Static values per component
+  - sizing/<component>.yaml: Install-time memory sizing rows, selected by deployer.sizing.nodeCount
   - NNN-<component>/: Per-component values and local chart content for path-based Applications
   - README.md: Deployment instructions
   - checksums.txt: SHA256 checksums of generated files
@@ -963,11 +969,26 @@ Flux with OCI output (--output oci://... or oci-layout:...):
   (default: aicr-bundle). Use --flux-namespace to target a non-default Flux
   installation namespace (default: flux-system).
 
-Flux network-operator migration (git and OCI output):
-  The one-time network-operator migration in the component catalog's upgrade
-  notes needs Flux v2.8+ (helm-controller v1.5.0+) because it sets
-  spec.upgrade.serverSideApply. That is separate from the OCI prerequisites
-  above, and AICR does not emit the field.
+Flux hook-to-resource migrations (git and OCI output):
+  The one-time network-operator, gpu-operator-ocp-olm, cert-manager-ocp-olm,
+  network-operator-ocp-olm and nfd-ocp-olm migrations in the component
+  catalog's upgrade notes need Flux v2.8+ (helm-controller v1.5.0+) because
+  they set spec.upgrade.serverSideApply. They apply only to a release that
+  Flux first installed client-side, when upgrading from a bundle generated
+  before the change. Without the patch, the gpu-operator-ocp-olm and
+  cert-manager-ocp-olm upgrade, the network-operator-ocp-olm upgrade from a
+  bundle newer than v1.4.0, and the nfd-ocp-olm upgrade of a bundle that pins
+  NFD (openshiftVersion or subscription.startingCSV) keep the Subscription
+  unpinned while the HelmRelease reports success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
+  the old all-namespaces OperatorGroup, so the approved CSV fails with
+  UnsupportedOperatorGroup and the Network Operator never runs (see the
+  OpenShift guide's "Network Operator Subscription Rename"); see the catalog
+  notes "gpu-operator-ocp-olm
+  and cert-manager-ocp-olm: Subscriptions pinned to a CSV under Manual
+  approval", "network-operator-ocp-olm: Subscription pinned to a CSV under
+  Manual approval" and "nfd-ocp-olm: Subscription pinned per OpenShift
+  release". That is separate from the OCI prerequisites above, and
+  AICR does not emit the field.
 
 Helmfile:
   - helmfile.yaml: Declarative release graph (repositories + releases + needs)
@@ -1154,7 +1175,12 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 			&cli.IntFlag{
 				Name:     "nodes",
 				Value:    0,
-				Usage:    "Estimated number of GPU nodes (written to nodeScheduling.nodeCountPaths in registry). 0 = unset.",
+				Usage:    "Estimated number of GPU nodes. Written to nodeScheduling.nodeCountPaths in registry. With --size-memory, also selects the memory tier of controllers with a sizing table. 0 = unset.",
+				Category: catScheduling,
+			},
+			&cli.BoolFlag{
+				Name:     "size-memory",
+				Usage:    "Lower the memory of controllers with a sizing table to the measured tier for the node count. Requires a node count, from --nodes or scheduling.nodes in --config.",
 				Category: catScheduling,
 			},
 			&cli.StringFlag{
@@ -1212,7 +1238,8 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 	fail-loud signal for offline deployability — vendored bundles silently
 	install a frozen chart version even after upstream yank. A chart that keeps
 	its registry pin must match the registry's helm.defaultDigest when one is
-	set, or the bundle fails. Requires the 'helm' binary on PATH at bundle time.`,
+	set, or else the recipe's componentRefs[].archiveDigest when that is set,
+	or the bundle fails. Requires the 'helm' binary on PATH at bundle time.`,
 				Category: "Deployment",
 			},
 			&cli.BoolFlag{
@@ -1700,6 +1727,7 @@ func runBundleCmdWithDependencies(
 		config.WithWorkloadGateTaint(opts.workloadGateTaint),
 		config.WithWorkloadSelector(opts.workloadSelector),
 		config.WithEstimatedNodeCount(opts.estimatedNodeCount),
+		config.WithSizeMemory(opts.sizeMemory),
 		config.WithStorageClass(opts.storageClass),
 		config.WithSharedStorageClass(opts.sharedStorageClass),
 		config.WithRuntimeMetrics(opts.runtimeMetrics),

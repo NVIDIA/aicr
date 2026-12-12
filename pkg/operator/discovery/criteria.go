@@ -42,6 +42,11 @@ const (
 // dimensions are the criteria a snapshot derives, in report order.
 var dimensions = []string{DimensionService, DimensionAccelerator, DimensionOS}
 
+// deprecatedAccelerators maps a deprecated accelerator spelling that recipe
+// resolution still accepts (recipe.CriteriaAcceleratorVR200) to the value a
+// fingerprint reports for the same GPU.
+var deprecatedAccelerators = map[string]string{"vr200": "vera-rubin-nvl72"}
+
 // CheckSnapshot compares AICR's fingerprint of a snapshot with the declared
 // criteria and with the criteria the active plan was resolved with, and
 // returns the snapshot-derived criteria. It blocks with a specific reason on:
@@ -71,6 +76,9 @@ func CheckSnapshot(snap *aicrjob.Snapshot, declared *v1alpha1.DeclaredCriteria, 
 	want := map[string]string{}
 	if declared != nil {
 		want[DimensionService], want[DimensionAccelerator], want[DimensionOS] = declared.Service, declared.Accelerator, declared.OS
+		if a, ok := deprecatedAccelerators[strings.ToLower(declared.Accelerator)]; ok {
+			want[DimensionAccelerator] = a
+		}
 	}
 	var missing, conflicts []string
 	for _, d := range dimensions {

@@ -16,8 +16,12 @@ package bom
 
 import (
 	"bytes"
-	// go-digest rejects a sha256 digest unless crypto/sha256 is linked.
+	"cmp"
+
+	// go-digest rejects a sha256, sha384 or sha512 digest unless its hash is
+	// linked, so linking them here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
+	_ "crypto/sha512"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -26,8 +30,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/distribution/reference"
 	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
 	"aicr.run/pkg/errors"
 )
@@ -38,6 +45,7 @@ import (
 // raw YAML parsing would fail on the bare directives.
 const (
 	helmTemplatePlaceholder = "_aicr_helm_template_"
+	imageKey                = "image"
 	imageRepositoryKey      = "repository"
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
@@ -110,6 +118,17 @@ func stripHelmTemplates(data []byte) []byte {
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest.
 //
+// In a mapping with an `image` scalar, set directly or through a YAML merge
+// key, each `args` and `command` element, the part after the first "=" in such
+// an element that starts with "-", and each `env` entry's `value` is also
+// returned when it is a whole image reference with a tag or a digest. Its
+// first path segment must be a registry host that contains a "." or is
+// "localhost", with an optional port. An env value that a later entry of the
+// same name always replaces is skipped. A value tagged with a taint effect,
+// such as nvidia.com/gpu:NoSchedule, is not returned. An extended resource and
+// quantity such as example.com/foo:1 cannot be told apart from an image and is
+// returned.
+//
 // Operator-built driver descriptors are returned as written in policy, which
 // is not a pullable tag; use ExtractImageSetFromYAML and DriverImage.Qualify to
 // get the published reference.
@@ -175,7 +194,11 @@ type ImageSet struct {
 // Disabled.
 func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	data = stripHelmTemplates(data)
-	x := &extraction{seen: map[string]struct{}{}}
+	x := &extraction{
+		seen:       map[string]struct{}{},
+		containers: map[*yaml.Node]*containerFields{},
+		scanned:    map[*yaml.Node]bool{},
+	}
 	err := EachYAMLDocument(data, func(node *yaml.Node) error {
 		x.kind = documentKind(node)
 		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
@@ -214,12 +237,16 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 
 // extraction accumulates the results of one walk. kind is the `kind` of the
 // document being walked and driverOff reports that it is a ClusterPolicy with
-// spec.driver.enabled=false.
+// spec.driver.enabled=false. containers caches containerFieldsOf for every
+// mapping resolved so far, and scanned holds the mappings containerValueImages
+// has already read, since the walk reaches a mapping again through each alias.
 type extraction struct {
-	seen      map[string]struct{}
-	drivers   []DriverImage
-	kind      string
-	driverOff bool
+	seen       map[string]struct{}
+	drivers    []DriverImage
+	kind       string
+	driverOff  bool
+	containers map[*yaml.Node]*containerFields
+	scanned    map[*yaml.Node]bool
 }
 
 func (x *extraction) addDriver(d DriverImage) {
@@ -335,7 +362,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				continue
 			}
 			switch k.Value {
-			case "image":
+			case imageKey:
 				imgScalar = strings.TrimSpace(target.Value)
 			case imageRepositoryKey:
 				repoScalar = strings.TrimSpace(target.Value)
@@ -377,6 +404,9 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 					x.seen[withDigest] = struct{}{}
 				}
 			}
+		}
+		for _, img := range containerValueImages(n, x) {
+			x.seen[img] = struct{}{}
 		}
 
 		// Second pass: recurse into every value to catch image references
@@ -449,7 +479,7 @@ func newDriverImage(kind DriverKind, site, ref string, n *yaml.Node, driverOff b
 // to be consumed as container images. Matching every *Image key would risk
 // inventorying chart metadata or templates that never become workloads.
 func isStructuredImageKey(key string) bool {
-	return key == "image" || key == "scalingPodImage"
+	return key == imageKey || key == "scalingPodImage"
 }
 
 // imageReferenceFromMapping recognizes the image descriptor shape used by
@@ -562,7 +592,10 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 	return ref + "@" + digest, nil
 }
 
-const yamlNullTag = "!!null"
+const (
+	yamlNullTag  = "!!null"
+	yamlMergeTag = "!!merge"
+)
 
 func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
 	n = dealias(n)
@@ -744,6 +777,188 @@ func hasTagOrDigest(v string) bool {
 func hasRegistryFirstSegment(v string) bool {
 	first, _, _ := strings.Cut(v, "/")
 	return isRegistryHost(first)
+}
+
+// containerValueImages returns the image references that mapping n passes
+// to its process as an args or command element, the part after the first "="
+// in such an element that starts with "-", or an env entry's value, when n
+// also has an image scalar, set directly or through a YAML merge key. Each
+// value must pass isPassedImage. It returns nil for a mapping x has already
+// scanned.
+func containerValueImages(n *yaml.Node, x *extraction) []string {
+	if x.scanned[n] {
+		return nil
+	}
+	x.scanned[n] = true
+	f := containerFieldsOf(n, x.containers)
+	if f.image == nil || (f.args == nil && f.command == nil && f.env == nil) {
+		return nil
+	}
+	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
+	// quadratic in its key count, so only the four resolved values are decoded.
+	var image string
+	if f.image.Decode(&image) != nil || image == "" {
+		return nil
+	}
+	var args, command []string
+	var env []envEntry
+	for _, d := range []struct {
+		node *yaml.Node
+		out  any
+	}{{f.args, &args}, {f.command, &command}, {f.env, &env}} {
+		if d.node != nil {
+			// A type error, such as a non-scalar args element, leaves out
+			// holding every element that did decode.
+			_ = d.node.Decode(d.out)
+		}
+	}
+	var out []string
+	for _, v := range slices.Concat(args, command) {
+		if strings.HasPrefix(v, "-") {
+			// A bare flag is skipped. The element after it is checked on its own.
+			_, flagValue, ok := strings.Cut(v, "=")
+			if !ok {
+				continue
+			}
+			v = flagValue
+		}
+		if isPassedImage(v) {
+			out = append(out, v)
+		}
+	}
+	for i, e := range env {
+		if isPassedImage(e.Value) && !envShadowed(env, i) {
+			out = append(out, e.Value)
+		}
+	}
+	return out
+}
+
+// envEntry is the part of a container env entry containerValueImages reads.
+type envEntry struct {
+	Name, Value string
+	ValueFrom   *yaml.Node `yaml:"valueFrom"`
+}
+
+// envShadowed reports whether a later entry of env always replaces the value
+// of env[i] before anything can read it. That takes a later literal value for
+// the same name, with no entry from env[i+1] through that one reading
+// $(name) as kubelet expands it, where $$ is an escaped $. A later valueFrom
+// does not shadow, since one that resolves to nothing leaves the earlier value
+// in place.
+func envShadowed(env []envEntry, i int) bool {
+	read := false
+	readsName := func(name string) string {
+		read = read || name == env[i].Name
+		return ""
+	}
+	for _, e := range env[i+1:] {
+		expansion.Expand(e.Value, readsName)
+		if read {
+			return false
+		}
+		if e.Name == env[i].Name && e.ValueFrom == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// containerFields holds the value nodes of the members containerValueImages
+// reads. Each is nil when the mapping does not set it.
+type containerFields struct {
+	image, args, command, env *yaml.Node
+}
+
+// containerFieldsOf returns the image, args, command and env value nodes of
+// mapping n after its merge keys apply. A key in n wins over a merged one, and
+// an earlier merge target wins over a later one. memo holds each mapping
+// already resolved, so a target merged many times is resolved once, and maps a
+// mapping still being resolved to nil, so an alias cycle ends.
+func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) containerFields {
+	n = dealias(n)
+	if n.Kind != yaml.MappingNode {
+		return containerFields{}
+	}
+	if f, ok := memo[n]; ok {
+		if f == nil {
+			return containerFields{}
+		}
+		return *f
+	}
+	memo[n] = nil
+	var f containerFields
+	var merged []containerFields
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := dealias(n.Content[i]), n.Content[i+1]
+		// A quoted "<<" is a string key, so the resolved tag decides a merge.
+		if k.ShortTag() == yamlMergeTag {
+			targets := []*yaml.Node{v}
+			if t := dealias(v); t.Kind == yaml.SequenceNode {
+				targets = t.Content
+			}
+			for _, t := range targets {
+				merged = append(merged, containerFieldsOf(t, memo))
+			}
+			continue
+		}
+		switch k.Value {
+		case imageKey:
+			f.image = v
+		case "args":
+			f.args = v
+		case "command":
+			f.command = v
+		case "env":
+			f.env = v
+		}
+	}
+	for _, m := range merged {
+		f.image = cmp.Or(f.image, m.image)
+		f.args = cmp.Or(f.args, m.args)
+		f.command = cmp.Or(f.command, m.command)
+		f.env = cmp.Or(f.env, m.env)
+	}
+	memo[n] = &f
+	return f
+}
+
+// isPassedImage reports whether v, a value a container passes to its
+// process, is a pullable image reference. It is stricter than isLikelyImage
+// because such values are mostly not images. v must parse as a reference on
+// its own, which rules out whitespace, URLs and paths. Its first path segment
+// must be a registry host that contains a "." or is "localhost", with an
+// optional port, and it must carry a tag or a digest. A tag that is a
+// Kubernetes taint effect is rejected.
+//
+// An extended resource and quantity such as example.com/foo:1 cannot be told
+// apart from an image and is accepted.
+func isPassedImage(v string) bool {
+	if strings.Contains(v, helmTemplatePlaceholder) {
+		return false
+	}
+	ref, err := reference.Parse(v)
+	if err != nil {
+		return false
+	}
+	named, ok := ref.(reference.Named)
+	if !ok {
+		return false
+	}
+	if host, _, _ := strings.Cut(reference.Domain(named), ":"); host != "localhost" && !strings.Contains(host, ".") {
+		return false
+	}
+	if tagged, ok := ref.(reference.Tagged); ok {
+		switch corev1.TaintEffect(strings.TrimSuffix(tagged.Tag(), "-")) {
+		case corev1.TaintEffectNoSchedule, corev1.TaintEffectPreferNoSchedule, corev1.TaintEffectNoExecute:
+			// A taint written key:effect, such as nvidia.com/gpu:NoSchedule,
+			// or key:effect- to remove it, parses as a tagged reference.
+			return false
+		}
+		return true
+	}
+	_, digested := ref.(reference.Digested)
+	return digested
 }
 
 // ImageRef is a parsed container image reference.

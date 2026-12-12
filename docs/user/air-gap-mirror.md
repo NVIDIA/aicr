@@ -9,7 +9,8 @@ the static image inventory across all registered components, see
 ## Overview
 
 `aicr mirror list` renders each component's Helm chart with recipe-resolved
-values, scans referenced manifests, and produces a deduplicated list of
+values, scans referenced manifests, adds the images each component declares
+in its `images.yaml`, and produces a deduplicated list of
 container images and chart references. Manifest reads honor the data source
 resolved for the `mirror list` invocation itself: pass `--data <dir>` to
 `aicr mirror list` and an overlay manifest shadowing an embedded path is used
@@ -18,6 +19,30 @@ when the recipe was generated — a saved recipe carries no `--data` path, so
 you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
+
+An image is found in a rendered container's `image:` field, and in its
+`args`, `command` and `env` values. Such a value is listed when it is a whole
+image reference. In `args` and `command`, the part after the first `=` in an
+element that starts with `-` is also checked, such as kube-prometheus-stack's
+`--prometheus-config-reloader=<image>`. An `env` value is checked only as a
+whole, and one that a later entry of the same name always replaces is
+skipped. The reference must carry a tag or digest, and its registry host must
+contain a `.` or be `localhost`, optionally with a port. A chart passes an
+operator an image it launches at run time as such an argument or environment
+value.
+
+An `args`, `command` or `env` value with neither a tag nor a digest is not
+listed, nor is one such as `registry:5000/team/app:v1` or
+`nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
+`NoSchedule`, `PreferNoSchedule` or `NoExecute`, with or without the trailing
+`-` kubectl uses to remove a taint, is not listed either, because a
+Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as an
+image reference. Mirror any real image these rules miss yourself, along with
+any image an operator builds from parts or has compiled in, unless its
+component declares it in `images.yaml` (see below). A value shaped like an
+image that is not one, such as the extended resource and quantity
+`example.com/foo:1`, cannot be told apart and is listed. Pulling it fails, so
+remove such an entry from the list before mirroring.
 
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes
@@ -50,6 +75,24 @@ Helm chart tarballs into a bundle so `helm install` needs no registry egress.
 the chart coordinates themselves. For a fully air-gapped deployment, use both:
 mirror images and charts into your private registry, then deploy the vendored
 bundle.
+
+**Images an operator launches at run time:** some operators start images that
+no rendered chart or manifest names, such as the operands of the Run:ai
+operator. A component lists those in `recipes/components/<name>/images.yaml`,
+one entry per chart version, and `mirror list` adds the entry for the chart
+version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
+the data directory replaces the embedded one. A declared image is listed at the
+reference the file names, whatever the override, unless it has a `template`.
+Whether an image has one is in its entry in the component's `images.yaml`. An
+image with a template is listed at the reference the template resolves to in the chart
+render, so it follows a `--set` override of the registry or tag the operator
+reads. A template that does not resolve, including when the chart does not
+render, lists its image at the reference the file names with a warning. When
+the deployed chart version has no entry, the component's
+declared images are omitted with a warning. A malformed `images.yaml`, or
+one with `manifests` entries, which `mirror list` does not read yet, fails
+the command. See
+[Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
 sign the mirrored digests with your own key and enforce the signature at
@@ -286,6 +329,17 @@ The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
 alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 
+`--set <component>:enabled=false` drops the component and every image its
+`images.yaml` declares. Apart from that, an override changes a declared image
+only when the image's entry in `images.yaml` has a `template`. An image with a
+template is listed at the reference the
+template resolves to in the chart render, so it follows an override that
+points the operator at another registry or tag. An image with no template is
+listed at the reference the file names whatever the override, and so is an
+image whose template does not resolve, with a warning. An override that turns
+off what the operator launches does not remove its declared images. Edit those
+entries in the list yourself.
+
 ## Relationship to Container Image Inventory
 
 The [Container Image Inventory](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md) is a static reference
@@ -302,19 +356,40 @@ generate the deployment-specific manifest for a specific deployment.
 
 > **Completeness caveat:** discovery is best-effort, not all-or-nothing. A
 > per-component failure to load values, render the chart (`helm template`), or
-> extract images from a manifest, or a driver tag the recipe does not determine
-> (see above), is **non-fatal** — the component's images (for an undetermined
-> driver tag, only that driver image) are omitted and the failure is recorded
-> as a warning, but the command still exits 0. The YAML and JSON outputs carry
+> extract images from a manifest, a driver tag the recipe does not determine
+> (see above), or an `images.yaml` that cannot be read or has no entry for the
+> deployed chart version, is **non-fatal**. Only the images that step would
+> have found are omitted (for an undetermined driver tag, that driver image),
+> the failure is recorded as a warning, and the command still exits 0. A
+> declared image whose `template` does not resolve in the chart render, or whose
+> chart does not render, is not omitted. It is listed at the reference its
+> `images.yaml` names, with a warning. Under an override, that may not be the
+> reference the operator pulls. The YAML
+> and JSON outputs carry
 > these warnings in a `warnings` field; the Hauler and Zarf outputs **omit them entirely**. Treat a
 > tool-specific manifest as authoritative only after confirming the YAML/JSON
 > run reported no warnings — otherwise the mirrored set may be silently
-> incomplete. Invalid members in a recognized mapping-valued `image` or
-> `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
-> instead of emitting a known-incomplete image set.
+> incomplete. A run with no warnings can still miss declared images. A
+> component with no `images.yaml` in the data source, such as an
+> `--external-only` directory that does not provide one, declares nothing and
+> gives no warning. Invalid members in a recognized mapping-valued `image` or
+> `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
+> with `manifests` entries, and an `images.yaml` read that times out or is
+> canceled, are the exception: `mirror list` exits
+> nonzero
+> instead of emitting a known-incomplete image set. To find images a running
+> cluster uses that the list misses, such as ones an operator launches that no
+> `images.yaml` declares, see
+> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
 > **Run:ai recipes need images mirrored by hand:** a run with no warnings
-> is still incomplete for a `--platform runai` recipe. On the inference
+> is still incomplete for a `--platform runai` recipe. `mirror list` lists the
+> operands that `runai-cluster`'s `images.yaml` declares for the deployed chart
+> version, which in the embedded file are all the operands that the Run:ai
+> operator and its bundled KAI, KRM and GPU-fractioning operators start. A
+> `--data` copy of the file replaces that list, and with
+> `--external-only` a data directory without the file lists none of them and
+> gives no warning. The images below are not listed either way. On the inference
 > recipes, Knative Serving's images are started by the Knative Operator at run
 > time and `mirror list` reports none of them; the repositories to copy are
 > listed under

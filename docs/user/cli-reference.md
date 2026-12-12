@@ -419,6 +419,11 @@ AICR disables its duplicate GPU controllers. Snapshot-based generation requires
 These prerequisites do not establish comprehensive provider-stack health; see
 [CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and
 [CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md).
+The Mistral family declares `gpuStack` with values `mistral-managed` (default;
+Mistral's GPU Operator, so the recipe installs none and records an external
+advertiser) and `operator-managed` (the recipe installs the GPU Operator). The
+snapshot's `K8s.policy.installedBy` reading tells the two installers apart —
+see [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md).
 Profiles can also be exercised through a versioned external overlay.
 
 Selection and verification are independent: `--profile` (or the default)
@@ -433,6 +438,8 @@ readiness instead. See the with/without matrices in
 [GKE GPU setup](../integrator/gke-gpu-setup.md#gpu-device-plugin-ownership).
 
 **Every stated criteria dimension must be honored:** for `service`, `accelerator`, `intent`, `os`, and `platform`, resolution now enforces a coverage post-condition — if you state a value for one of these dimensions, at least one applied overlay must carry that exact value, or the request fails with an actionable `INVALID_REQUEST` error instead of silently returning a recipe that ignores what you asked for. The error names the uncovered dimension and, where possible, the additional criteria that would make the request resolvable (e.g. `platform 'kubeflow' ... requires os (valid: ubuntu)`). `--nodes` is exempt from this check — it is advisory only, since no overlay gates on node count, and stating it never requires matching node-count-specific recipe content to exist.
+
+**One component per CustomResourceDefinition:** resolution warns when two enabled components list manifest files that carry the same CustomResourceDefinition. The warning names the CRD and both components. Through v1.x the recipe still resolves; from v2.0.0 resolution fails with an `INVALID_REQUEST` error, reason `crd-duplicate-owner` (see [Deprecations](deprecations.md#recipes-in-which-two-components-install-the-same-customresourcedefinition)). No shipped recipe is affected; a `--data` catalog can be. See [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway) for what the check reads and how to resolve a conflict.
 
 **Snapshot-detected dimensions are advisory, not strict:** on the `--snapshot` path, `service`, `accelerator`, and `os` can be auto-detected from the cluster fingerprint rather than stated by you. If the coverage post-condition above fails and every uncovered dimension came from that detection (none of them were set via a CLI flag or `--config`), AICR relaxes those dimensions back to unstated and retries resolution once, logging a warning that names each relaxed dimension and its detected value — this handles overlay trees that are deliberately agnostic to a dimension the snapshot still reports (e.g. an OS-agnostic Kind overlay tree observing `os=ubuntu` on the node). Dimensions you passed explicitly via a flag are never relaxed: if any uncovered dimension was explicitly stated, the error still fails the request.
 
@@ -515,12 +522,12 @@ Generate recipes using direct system parameters:
 **Flags:**
 | Flag | Short | Type | Description |
 |------|-------|------|-------------|
-| `--service` | | string | K8s service: eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks. `mk8s` identifies Nebius Managed Service for Kubernetes and `nvke` identifies NVIDIA Kubernetes Engine (Forge/NICo bare metal); presence in this list does not imply recipe qualification. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; `self-managed`, `self`, and `vanilla` are accepted aliases) — unlike the `any` wildcard, which matches every service and does not select `generic` recipes. `generic` is never detected from a snapshot (the fingerprint reports the provisioner it sees, such as `metal3` or `rke2`), so `generic` recipes require this flag as an explicit opt-in, also alongside `--snapshot`; recipe evidence records the service dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
+| `--service` | | string | K8s service: eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral. `mk8s` identifies Nebius Managed Service for Kubernetes, `nvke` identifies NVIDIA Kubernetes Engine (Forge/NICo bare metal), and `mistral` identifies Mistral Compute (Metal3 nodes with a non-empty `mistralcompute.ai/node-pool` label; an empty value stays `metal3`); presence in this list does not imply recipe qualification. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; `self-managed`, `self`, and `vanilla` are accepted aliases) — unlike the `any` wildcard, which matches every service and does not select `generic` recipes. `generic` is never detected from a snapshot (the fingerprint reports the provisioner it sees, such as `metal3` or `rke2`), so `generic` recipes require this flag as an explicit opt-in, also alongside `--snapshot`; recipe evidence records the service dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
+| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
 | `--intent` | | string | Workload intent: training, inference |
 | `--os` | | string | OS family: ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky |
 | `--platform` | | string | Platform/framework type: dynamo, kubeflow, kueue, nim, runai, slurm |
-| `--profile` | | string | Profile selection in exact `name=value` form (e.g. `gpuStack=operator-managed` on AKS/OKE, or `gpuStack=bundle-installer` / `gpuStack=dra` on GKE); omit to use the declaration's default (`gpuStack=azure-managed` on AKS, `gpuStack=gke-default` on GKE, `gpuStack=oci-managed` on OKE, `gpuStack=coreweave` on CKS) |
+| `--profile` | | string | Profile selection in exact `name=value` form (e.g. `gpuStack=operator-managed` on AKS/OKE/Mistral, or `gpuStack=bundle-installer` / `gpuStack=dra` on GKE); omit to use the declaration's default (`gpuStack=azure-managed` on AKS, `gpuStack=gke-default` on GKE, `gpuStack=oci-managed` on OKE, `gpuStack=coreweave` on CKS, `gpuStack=mistral-managed` on Mistral) |
 | `--slurm-accounting-mode` | | string | Slurm accounting ownership: disabled (default), customer-managed, aicr-provided |
 | `--runtime-inventory` | | string | Runtime AI inventory (`k8s-aibom`) selection: `enabled` grants the component on a GKE recipe that neither declares nor declines it, confirms it where the recipe already declares it, and is rejected over an explicit recipe decline (any service) or against a non-GKE recipe that does not declare it; `disabled` is unchanged and always requires the recipe to already declare the component. Recorded in the generated recipe |
 | `--gke-tcpxo-interfaces` | | string | Ordered `eth1=<network>,...,eth8=<network>` GPU-NIC Network mapping for the `torch-distributed-tcpxo` runtime. Required when the resolved recipe ships it (h100 GKE kubeflow training); recorded in the generated recipe |
@@ -548,6 +555,8 @@ node shape the resolved recipe targets. See
 > **`--service k0s` is Preview**, covering the single `k0s / h200 / ubuntu / training` coordinate. See [k0s H200 Setup](../integrator/k0s-h200-setup.md) for its prerequisites and known gaps.
 
 > **`--service cks` is Preview**, covering H100 and RTX PRO 6000 on Ubuntu for training. Pass the service explicitly, including with a snapshot; CKS auto-detection is not implemented. See [CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and [CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md) for provider ownership and qualification gaps.
+
+> **`--service mistral` is Preview**, covering `mistral / gb300 / ubuntu / training`. See [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md) for the `gpuStack` profile and provider ownership.
 
 > **`--service nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training`, `nvke / gb200 / ubuntu / training / kubeflow`, `nvke / gb200 / ubuntu / inference`, `nvke / gb200 / ubuntu / inference / dynamo`, `nvke / vera-rubin-nvl72 / ubuntu / training`, `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow`, `nvke / vera-rubin-nvl72 / ubuntu / inference`, `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo`, `nvke / gb300 / ubuntu / training`, `nvke / gb300 / ubuntu / training / kubeflow`, `nvke / gb300 / ubuntu / inference`, `nvke / gb300 / ubuntu / inference / dynamo`, `nvke / gb10 / ubuntu / training`, `nvke / gb10 / ubuntu / training / kubeflow`, `nvke / gb10 / ubuntu / inference` and `nvke / gb10 / ubuntu / inference / dynamo` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md), [NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md), [NVKE GB300 Setup](../integrator/nvke-gb300-setup.md) and [NVKE GB10 Setup](../integrator/nvke-gb10-setup.md) for their prerequisites and known gaps. The Vera Rubin NVL72 coordinates require an `nvidia-bos-64k` kernel, which the recipe's constraints cannot express — check it before deploying. The GB10 inference coordinates target a single DGX Spark, and the training coordinates expect two Sparks linked over ConnectX-7; DGX OS ships a containerd config that disables CRI, so replace it with a CRI-enabled one before deploying. Unless the tenant has a bare-metal LoadBalancer, generate the NVKE inference bundles listed above with `--set agentgateway:serviceType=ClusterIP`.
 
@@ -791,8 +800,8 @@ metadata:
 ### aicr recipe validate
 
 Check an overlay, mixin, registry, or entire catalog without connecting to a
-cluster. Diagnostics identify the source and field when available. Current
-checks emit error diagnostics; errors cause a non-zero exit status.
+cluster. Diagnostics identify the source and field when available. An `error`
+diagnostic causes a non-zero exit status; an `info` diagnostic does not.
 
 **Synopsis:**
 
@@ -822,6 +831,75 @@ catalog. Use `--external-only` for a complete working-tree catalog so deleted
 files and registry entries cannot be supplied by embedded copies.
 `--format json` emits an array of diagnostics with `file`, `field`, `severity`,
 and `message` fields for CI.
+
+**Referenced files are checked.** Validation reports every file the catalog
+names by path and cannot serve:
+
+- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
+  the base recipe, overlays and mixins; and
+- a registry entry's `manifestFiles`, `healthCheck.assertFile`,
+  `upgrades.file` and `sizing.file`.
+
+An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
+like a missing file.
+
+A missing file is an `error`, and fails the command, when a recipe that
+validation resolves reads it, because bundling that recipe fails. Catalog
+validation, with no file argument, resolves one recipe for each overlay that
+declares criteria, using those criteria, and the base recipe a request that
+names no overlay criteria resolves to, such as `aicr recipe --nodes 1`.
+Validating one file resolves fewer;
+see below. A missing health check is an `error` too. So is the missing
+`sizing.file` of a component such a recipe enables: a bundle built with
+`--size-memory` reads it, and an `argocd-helm` bundle of an upstream chart
+that is not vendored reads it on every build.
+
+Validation does not apply bundle-time options, so a file a resolved recipe
+lists is required even when an option would make a bundle leave it out. Two
+examples are a component a bundle disables with `--set <component>:enabled=false`,
+and `dynamo-platform`'s `a4x-storage-class.yaml`, which a bundle built with
+`--set dynamo-platform:a4xStorageClass.create=false` skips.
+
+Every other missing file is reported as `info` and does not change the exit
+status. Validation does not fail a catalog for a file it has not seen a
+recipe read:
+
+- a file named by a ref whose component the recipe disables, or whose path a
+  later overlay replaces;
+- a file named only by an overlay without criteria, other than the base, that
+  no selectable overlay inherits from, or by a mixin no such overlay uses;
+- a registry entry's `manifestFiles` when every recipe's ref brings its own
+  list;
+- a file that only a profile value's recipe reads;
+- a registry entry's `sizing.file` when no resolved recipe enables the
+  component; and
+- a registry entry's `upgrades.file`, which bundling does not need. A bundle
+  warns when it cannot read one, and `aicr upgrade-check` fails.
+
+So an `info` diagnostic can still name a file that some recipe needs.
+Bundling that recipe reports it.
+
+A diagnostic names the file, the component, and the field that references
+it. A component ref is located by position, as in
+`spec.componentRefs[2].valuesFile`, and a registry entry by component name,
+as in `components[kueue].manifestFiles[0]`. The health check is the
+exception: it is reported at `components.healthCheck.assertFile` with the
+read error and no component name.
+
+Validating one file checks the references that file makes itself, and
+resolves only that file's own recipe: an overlay with criteria resolves for
+those criteria, and a mixin, a registry file or an overlay without criteria
+resolves none. A missing file is an `error` when the file's own recipe
+reads it, and a missing health check is an `error` as before. Any other
+missing file the file names is `info`, even when a selectable overlay
+elsewhere reads it and bundling that overlay fails. A file that a selectable
+overlay inherits from its base, or from a mixin, is not checked either.
+Validate the catalog, with no file argument, to fail on those.
+
+Without `--external-only`, a path that only the embedded catalog has still
+resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
+file resolves its references against the embedded catalog only, except that
+a registry file also finds files next to it.
 
 ---
 
@@ -1257,6 +1335,7 @@ aicr validate [flags]
 |------|-------|------|---------|-------------|
 | `--recipe` | `-r` | string | (required) | Path/URI to recipe file containing constraints (or via `spec.validate.input.recipe` in `--config`) |
 | `--snapshot` | `-s` | string | | Path/URI to snapshot file containing measurements (omit to capture live) |
+| `--bundle` | | string | | Directory of the bundle, as `aicr bundle` wrote it, that deployed the recipe. `secondary-network-attachment` then probes the networks that bundle's deployer rendered: for a `flux` bundle, the rendering with the chart version and install namespace the bundle records, which a templated network manifest can depend on; without `--bundle`, such a manifest is only compared across guessed values. For a `flux` bundle pushed to an OCI registry, pass the `./bundle` directory `aicr bundle` stages in the working directory, not the `oci-layout:` directory. helm-controller adds the artifact digest to the chart version as build metadata unless chart digest tracking is disabled, and the bundle records neither the digest nor that setting, so each network manifest is rendered at the chart's version and under two stand-in digests and fails with `INVALID_REQUEST` when they declare different networks. That catches common dependences on the digest, not every one, so a network must not depend on it. With `--bundle`, a `secondary-network-attachment` verdict also needs a validator image that reads validation input version 3, whatever the catalog; an older image's verdict is reported `other`. The bundle's own files are read before any validator Job is created, with `--no-cluster` too, but after the snapshot agent runs when `--snapshot` is omitted; that read fails with `NOT_FOUND` when the directory has no `bundle-info.yaml`, and with `INVALID_REQUEST` when a bundle file is malformed. The checks against the recipe run only when a cluster run derives the `secondary-network-attachment` inputs, so `--no-cluster` does not make them: they fail with `INVALID_REQUEST` when the bundle leaves out a component whose manifests declare a secondary network, or a `flux` bundle builds no chart from a component's network manifest. Whether the bundle was built from this recipe is not otherwise checked. The bundle supplies only the render context: manifests and values are still read from the catalog and the recipe, so a value set when the bundle was built (`aicr bundle --set`) is not seen, and can make the networks validation derives differ from the ones deployed even for a bundle of the same recipe. |
 | `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON). CLI flags override values from this file. See [Validate Config File Mode](#validate-config-file-mode). |
 | `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, all (repeatable) |
 | `--skip-check` | | string[] | | Check to withhold from every phase that runs, one level below `--phase` (repeatable). For a caller that cannot satisfy a check the recipe declares, e.g. a lane deploying a subset of the recipe. Each named check is **reported as skipped**, not dropped, so the CTRF report and the recipe-evidence bundle still account for it. Rejected before any validation resource is created when a name matches no check, when the list would leave a requested phase with nothing to run, or when it is combined with `--evidence-dir` (a withheld check leaves its requirement `NOT TESTED`, so the run is narrower than the recipe and cannot evidence it). A `cm://` recipe is read from the cluster first, so that form contacts the API server before the list is judged. Mirrors `spec.validate.execution.skipChecks`. |
@@ -1660,7 +1739,7 @@ Results are output in CTRF (Common Test Report Format) — an industry-standard 
 
 > **Note:** The `tests` array above is truncated for brevity. A full validation run produces one entry per check across all phases. Each entry includes `stdout` with detailed diagnostic output.
 
-The report also names the recipe catalog selected for the run, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether the run selected the embedded catalog or a `--data` directory, and which contents. It does not show that every check used that catalog: with `--data`, some deployment checks still read the catalog built into the validator image (see [Use a fully external catalog](../integrator/data-extension.md#use-a-fully-external-catalog)). It is absent when the catalog records no identity and in a `--no-cluster` run. With an artifact inventory it identifies the catalog before bindings are applied, as `metadata.catalog` does. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+The report also names the recipe catalog selected for the run, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether the run selected the embedded catalog or a `--data` directory, and which contents. The checks that derive their expectations from the catalog read them from that catalog: `aicr validate` derives them before the validator Jobs run (see [Use a fully external catalog](../integrator/data-extension.md#use-a-fully-external-catalog)). One exception: with the embedded catalog, no artifact inventory and no `--bundle`, nothing is withheld for an older validator image, and the cutoff is per check. With `--bundle`, an older image's `secondary-network-attachment` verdict is reported `other` whatever the catalog, because that image does not read the networks derived from the bundle. A check whose minimum input version is above the version the image reports computes its verdict from the catalog built into that image; the other checks use the inputs `aicr` derived. A version-2 image with a version-3 `aicr`, for example, uses the derived inputs for `expected-resources` and its own catalog for `secondary-network-attachment`. Such a verdict matches the catalog the report names when the image's built-in catalog has the same contents, whichever builds the two come from, which an image tag override such as `AICR_VALIDATOR_IMAGE_TAG` can break. It is absent when the catalog records no identity and in a `--no-cluster` run. With an artifact inventory it identifies the catalog before bindings are applied, as `metadata.catalog` does. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```json
 "environment": {
@@ -2062,12 +2141,13 @@ aicr bundle [flags]
 | `--dra-eviction-node-label` | | string | Opt in to DRA kubelet-plugin eviction coordination with GPU Operator driver upgrades (format: `key=value`; no default — unset means AICR injects nothing). Applied only when both components are enabled. Also deploys `dra-node-labeler`, which applies the label to every GPU node from GFD's `nvidia.com/gpu.present`; pass `--set dra-node-labeler:enabled=false` to provision the label yourself instead. |
 | `--workload-gate` | | string | Taint for nodewright-operator runtime required (format: key=value:effect or key:effect). The key must have no DNS prefix (no `/`) and be at most 53 characters. This is a day 2 option for cluster scaling operations. |
 | `--workload-selector` | | string[] | Label selector for nodewright-customizations to prevent eviction of running training jobs (format: key=value, repeatable). Required when nodewright-customizations is enabled with training intent. |
-| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. |
+| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. With `--size-memory` it also selects the memory tier of controllers with a sizing table, and the bundle fails (`INVALID_REQUEST`) when an override leaves a sized memory request above the selected tier's limit. |
+| `--size-memory` | | bool | Lower the memory of controllers with a sizing table to the measured tier for the `--nodes` count; with `--deployer argocd-helm` the count becomes the default `deployer.sizing.nodeCount` instead, for upstream charts that are not vendored. Requires a node count, from `--nodes` or `scheduling.nodes` in `--config`. Pass the count the cluster will reach before its next upgrade: a lower count risks OOM kills. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `--storage-class` | | string | Kubernetes StorageClass name to inject at bundle time. Written to registry-declared `storageClassPaths` for each component. Overrides any `storageClassName` set in recipe overlays. For a component declaring the conditional `requireNodeSelectorIfStorageClassSet` (none in the stock registry today), setting this to a non-empty value (or providing a non-empty value through a per-component `--set` override or an overlay's own `storageClassName` default) also starts requiring `--system-node-selector`/`--accelerated-node-selector`; see the `--system-node-selector` row above. |
 | `--shared-storage-class` | | string | RWX-capable Kubernetes StorageClass for opt-in shared filesystem PVCs. Written to registry-declared `sharedStorageClassPaths`; never falls back to `--storage-class`. |
 | `--runtime-metrics-series` | | string[] | Metric name pattern the runtime Prometheus server keeps, on top of the series AICR's components declare (repeatable). RE2, matched against the whole name as scraped. Fails on a recipe with no runtime Prometheus server. See [Autoscaling on a workload metric](component-catalog.md#autoscaling-on-a-workload-metric). |
 | `--runtime-metrics-namespace` | | string[] | Namespace whose ServiceMonitors and PodMonitors the runtime Prometheus server loads, on top of its own namespace and the namespaces AICR's own consumers read, such as `gpu-operator` (repeatable). A monitor in the server's own namespace needs no flag; one in any other namespace, another component's included, does. Fails on a recipe with no runtime Prometheus server. |
-| `--vendor-charts` | | bool | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Requires `helm` on `$PATH`. A chart that keeps its registry pin must match the entry's `helm.defaultDigest`, when set, or the bundle fails. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). |
+| `--vendor-charts` | | bool | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Requires `helm` on `$PATH`. A chart that keeps its registry pin must match the entry's `helm.defaultDigest`, when set, or else the recipe's `componentRefs[].archiveDigest`, when set, or the bundle fails. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). |
 | `--readiness-hooks` | | bool | Emit a per-component readiness gate (`NNN-<name>-readiness/`) for each component that ships a `recipes/components/<name>/readiness.yaml` Chainsaw test. The gate runs as a post-component Job so the deploy blocks on component-specific readiness signals (e.g. `ClusterPolicy` state). Supported with `--deployer helm`, `argocd`, `argocd-helm`, and `terraform`. Off by default. See [Readiness Gates](#readiness-gates). |
 | `--serial` | | bool | Sequence components strictly one at a time in deployment order, disabling the parallel rollout of independent components. Affects `--deployer argocd`, `argocd-helm`, `flux`, `helmfile`, and `terraform` (helm is already serial): argocd falls back to a linear sync-wave per folder, flux chains each `HelmRelease` `dependsOn` to the previous component, helmfile chains every release via `needs:`, and terraform chains every module call via `depends_on`, into one linear apply chain. An escape hatch for reproducing the pre-parallelism ordering or bisecting a rollout. Off by default. |
 | `--split` | | bool | Generate a bundle set partitioned by registry class ([ADR-018](https://github.com/NVIDIA/aicr/blob/main/docs/design/018-class-partitioned-bundles.md)) instead of one bundle: one directory per class with enabled components (`core`, then `ops`) under a set root holding the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `--attest`, the attestation. The complete recipe is validated once before the partition is rendered, and the set is published with one atomic move to `--output`, which is required and must not exist yet. Install the classes in order and tear them down in reverse. `--deployer helm` and a local output directory only. See [Split a bundle by class](bundling.md#split-a-bundle-by-class). |
@@ -2435,12 +2515,19 @@ If a rendered component creates a PVC at a registry-declared `storageClassPaths`
 
 `--shared-storage-class` is a separate input for registry-declared
 `sharedStorageClassPaths`. It is used by opt-in Slinky Slurm PVCs mounted at
-`/home` and `/scratch/fsw`, which request `ReadWriteMany`; it does not affect
-existing generic storage paths. Enable the feature with
-`--set slinkyslurm:storage.enabled=true`. If either shared PVC has no effective
-class after per-component overrides and `--shared-storage-class` are applied,
-bundle creation fails instead of falling back to a potentially RWO-only class.
-See [Slurm Shared Storage](slinky-slurm-storage.md).
+`/home` and `/scratch/fsw`, which request `ReadWriteMany`, and by the checkpoint
+claim of the opt-in `snapshot` component; it does not affect existing generic
+storage paths. Enable the Slinky feature with
+`--set slinkyslurm:storage.enabled=true`. If either shared Slinky PVC has no
+effective class after per-component overrides and `--shared-storage-class` are
+applied, bundle creation fails instead of falling back to a potentially RWO-only
+class. For the Snapshot claim, bundle creation only warns: without a class, the
+claim uses the cluster's default StorageClass, which must then support
+`ReadWriteMany`. It does not warn when `storage.pvc.create` is false or
+`--dynamic` defers the class to install time. Deferring only
+`storage.pvc.create` still warns, since the claim it can create has no class. See
+[Slurm Shared Storage](slinky-slurm-storage.md)
+and [Enabling Snapshot with Dynamo](component-catalog.md#enabling-snapshot-with-dynamo).
 
 In contrast, when a bundle includes the `agentgateway` component with an empty or unset `allowedSourceRanges`, `aicr bundle` is **private by default**: it injects the RFC1918 private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) into the inference-gateway's `loadBalancerSourceRanges` and records a bundle note, so the deployed gateway is reachable from inside the cluster/VPC but denied to the public internet — it is never emitted open to `0.0.0.0/0`. (Kubernetes treats an empty `loadBalancerSourceRanges` as allow-all, so the safe default has to be a real list.) An invalid value — a bare-string `--set`, a non-list, an unparseable CIDR, or a non-canonical CIDR such as `1.2.3.4/24` — is rejected with an error. To admit specific clients (e.g. a corporate VPN, which egresses from a public IP not covered by the default), scope it via a recipe `componentRef` override or the list-aware [`--set-json`](#list-and-object-value-overrides) flag (`agentgateway:allowedSourceRanges='["<cidr>"]'`); to deliberately expose it publicly, opt in explicitly with `'["0.0.0.0/0"]'`, which generates with a loud warning. See [Inference Gateway Network Exposure](component-catalog.md#inference-gateway-network-exposure).
 
@@ -2503,7 +2590,7 @@ Override any value in the generated bundle files using dot notation:
 - **Component enable/disable**: The special `enabled` key controls whether a component is included in the bundle. `--set <component>:enabled=false` excludes a component the recipe enabled. A component the recipe **disabled** (`overrides.enabled: false`) cannot be re-enabled this way — `--set <component>:enabled=true` on such a component is rejected, since re-enabling a platform-provided component would install a conflicting second copy. The `enabled` key is consumed by the bundler and not passed to Helm chart values.
 - **Aliases merge**: overrides supplied under both a component's canonical name and a registered alias (e.g. `gpu-operator` and `gpuoperator`) are **combined, not dropped**; the canonical name wins on any shared path. (Same alias-merge behavior as [`--set-json` / `--set-file`](#list-and-object-value-overrides).)
 - **GPU allocation-policy keys are deprecated at bundle time**: static overrides of the nested policy values — `nvidia-dra-driver-gpu` `resources.gpus.enabled` / `gpuResourcesEnabledOverride` and `gpu-operator`(`-ocp`) `devicePlugin.enabled` — still work via `--set`, `--set-json`, or `--set-file` but log a deprecation warning; the component-level `enabled` toggle of those components is honored **only via scalar `--set`** (the typed `--set-json`/`--set-file` path rejects `enabled` for every component, as described above) and likewise warns. Validators verify the recipe-resolved allocation policy, so a bundle-time change surfaces as recipe/cluster drift; move the allocation mode to a recipe overlay. `--dynamic` on any of these keys is **rejected** (the value would be unknowable when the policy is resolved). This boundary covers only what the bundler renders: **post-generation changes — `argocd-helm` / Argo CD parameter overrides, install-time `helm --set`, and manual edits to generated bundles — cannot be intercepted by AICR** and are outside the guarantee; they surface later as recipe/cluster drift when validation verifies the recipe-resolved policy. See [Configured GPU allocation policy](validation.md#configured-gpu-allocation-policy).
-- **Profile-owned paths are locked**: on a recipe carrying `metadata.selectedProfile` (ADR-015; the AKS, GKE, OKE, and CKS `gpuStack` families), a static override on a profile-owned path is accepted only when identical to the selected value — a divergent value is rejected, `--set-json`/`--set-file` are always rejected for an owned component's `enabled` presence key, and `--dynamic` is rejected on any intersection with an owned path. On GKE the lock additionally covers the closure-locked allocation-policy paths (`devicePlugin.enabled`, DRA `resources.gpus.enabled` / `gpuResourcesEnabledOverride`) — divergent overrides there are rejected rather than deprecation-warned; see [GKE GPU setup](../integrator/gke-gpu-setup.md#gpu-device-plugin-ownership).
+- **Profile-owned paths are locked**: on a recipe carrying `metadata.selectedProfile` (ADR-015; the AKS, GKE, OKE, CKS, and Mistral `gpuStack` families), a static override on a profile-owned path is accepted only when identical to the selected value — a divergent value is rejected, `--set-json`/`--set-file` are always rejected for an owned component's `enabled` presence key, and `--dynamic` is rejected on any intersection with an owned path. On GKE the lock additionally covers the closure-locked allocation-policy paths (`devicePlugin.enabled`, DRA `resources.gpus.enabled` / `gpuResourcesEnabledOverride`) — divergent overrides there are rejected rather than deprecation-warned; see [GKE GPU setup](../integrator/gke-gpu-setup.md#gpu-device-plugin-ownership).
 - **Repeat to add; commas are literal**: To supply multiple overrides, repeat the flag (`--set a:x=1 --set b:y=2`). On the `bundle` command, commas inside a single slice-flag value are taken **literally** (not treated as a value separator), so a value containing a comma — and the comma-heavy JSON passed to `--set-json` — is preserved intact. This applies to all repeatable `bundle` flags (`--set`, `--set-json`, `--set-file`, `--dynamic`, `--*-node-selector`, `--*-node-toleration`, `--workload-selector`).
 
 **Examples:**
@@ -2574,7 +2661,7 @@ A flag overrides the same field in `--config`, field by field. An unset flag is 
 
 **Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or `helm install --set deployer.includeRootApp=false`) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
 
-**Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`.
+**Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp` and the integer `deployer.sizing.nodeCount`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`. Pass `deployer.sizing.nodeCount` with plain `--set`: `--set-string deployer.sizing.nodeCount=200` delivers a string, which the schema rejects.
 
 ```shell
 # Deploy child Applications to a remote cluster under a tenant prefix
@@ -2711,8 +2798,11 @@ aicr bundle -r recipe.yaml \
   --accelerated-node-toleration nvidia.com/gpu=present:NoSchedule \
   -o ./bundles
 
-# Set estimated GPU node count (writes to nodeCountPaths in registry)
+# Set the GPU node count the cluster will reach: writes nodeCountPaths
 aicr bundle -r recipe.yaml --nodes 8 -o ./bundles
+
+# Also lower controller memory to that count's sizing tier
+aicr bundle -r recipe.yaml --nodes 8 --size-memory -o ./bundles
 
 # Day 2 options: workload-gate and workload-selector for nodewright
 aicr bundle -r recipe.yaml \
@@ -2754,7 +2844,7 @@ The `--vendor-charts` flag pulls upstream Helm chart bytes into the bundle at bu
 - **HTTP(S) repositories** — `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` environment variables.
 - **OCI registries** — standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`); run `docker login <registry>` ahead of time.
 
-**Digest pinning.** When a component's registry entry sets `helm.defaultDigest`, `--vendor-charts` compares the SHA-256 of the pulled chart archive against it. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. The check applies only while the recipe keeps the registry's chart source, name and version; a component that overrides any of them, or whose entry has no digest, is vendored unchecked. Bundles built without `--vendor-charts` fetch charts at deploy time and are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
+**Digest pinning.** `--vendor-charts` compares the SHA-256 of each pulled chart archive with the digest pinned for it: the registry entry's `helm.defaultDigest` when the recipe keeps that entry's chart source, name and version, or else the recipe's own `componentRefs[].archiveDigest`. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. A recipe whose `archiveDigest` differs from the registry's digest for the same chart pin fails with the same error whenever the recipe is loaded, with or without `--vendor-charts`. A chart with neither digest is vendored unchecked, and that is most charts today: few embedded registry entries set `helm.defaultDigest` yet, and AICR does not write `archiveDigest` into recipes yet ([#3221](https://github.com/NVIDIA/aicr/issues/3221)). The registry's digest names its own pin, and overlays cannot set `archiveDigest`, so an overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin. To tell whether a component is checked, see whether its ref sets `archiveDigest`, or compare its `source`, `chart` and `version` in `aicr recipe` output with its registry entry and see whether the entry sets `helm.defaultDigest`. Bundles built without `--vendor-charts` fetch charts at deploy time, so their chart bytes are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
 
 **Retained CRD ownership.** When the recipe records `metadata.artifacts.crdOwnership.policy: retained`, `--vendor-charts` with the `helm` or `flux` deployer reads the CRDs under each vendored chart's `crds/` directories, subcharts included. The bundle fails with a `CONFLICT` error, reason `crd-ownership-conflict`, when a CRD of a component that owns its CRDs is also shipped by another selected chart or uses webhook conversion. See [CRD ownership under bindings](artifact-inventory.md#crd-ownership-under-bindings).
 
@@ -2894,7 +2984,7 @@ Under this deployer, a manifest-only or Kustomize component has its templates re
 
 **Argo CD deployer behavior:**
 
-The `--deployer argocd-helm` generates a Helm chart app-of-apps where values are overridable at install time, except two guarded sets. When the recipe carries a selected profile, `templates/aicr-profile-lock.yaml` fails the install if a value is supplied for a profile-owned path. When the bundle ships `gpu-operator`, `gpu-operator-ocp`, `nvidia-dra-driver-gpu` or `nvidia-dra-driver-gpu-ocp`, `templates/aicr-driver-ownership-lock.yaml` fails the install if a value is supplied for a GPU driver-ownership path (`driver.enabled`, `toolkit.enabled`, `hostPaths.driverInstallDir`, `nvidiaDriverRoot`); set those at bundle time with `--set` so bundle-time ownership checks apply, or, for a path the selected profile owns, choose the profile value with `aicr recipe --profile`. Both guards also reject a `null` for any ancestor of a guarded path, including one that `--dynamic` put in the root `values.yaml`, which Helm would otherwise drop before the guard runs. Upgrading an install that passes these values at install time needs the steps in the [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values). Static values are baked into the chart as files; dynamic overrides are merged on top at render time. Use `--dynamic` to pre-populate specific paths in the root `values.yaml` for components that resolve to remote Helm charts. Local-chart components (Helm with no upstream `Source`, common on OCP overlays) and non-Helm components have no install-time stub surface — `--dynamic` naming them is rejected rather than silently dropped.
+The `--deployer argocd-helm` generates a Helm chart app-of-apps where values are overridable at install time, except two guarded sets. When the recipe carries a selected profile, `templates/aicr-profile-lock.yaml` fails the install if a value is supplied for a profile-owned path. When the bundle ships `gpu-operator`, `gpu-operator-ocp`, `nvidia-dra-driver-gpu` or `nvidia-dra-driver-gpu-ocp`, `templates/aicr-driver-ownership-lock.yaml` fails the install if a value is supplied for a GPU driver-ownership path (`driver.enabled`, `toolkit.enabled`, `hostPaths.driverInstallDir`, `nvidiaDriverRoot`); set those at bundle time with `--set` so bundle-time ownership checks apply, or, for a path the selected profile owns, choose the profile value with `aicr recipe --profile`. Both guards also reject a `null` for any ancestor of a guarded path, including one that `--dynamic` put in the root `values.yaml`, which Helm would otherwise drop before the guard runs. Upgrading an install that passes these values at install time needs the steps in the [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values). Static values are baked into the chart as files; dynamic overrides are merged on top at render time. Use `--dynamic` to pre-populate specific paths in the root `values.yaml` for components that resolve to remote Helm charts. Local-chart components (Helm with no upstream `Source`, common on OCP overlays) and non-Helm components have no install-time stub surface — `--dynamic` naming them is rejected rather than silently dropped. The root `values.yaml` also carries `deployer.sizing.nodeCount` (an integer of at least 0, defaulting to `--nodes` when the bundle was generated with `--size-memory` and to 0 otherwise; set it with plain `--set`, not `--set-string`), which selects the memory tier for each upstream-chart component with a sizing table. Vendored (`--vendor-charts`) and local charts are sized from `--nodes` with `--size-memory` at bundle time and do not read it. The root `values.yaml` documents `deployer.sizing.nodeCount` only when a component reads it. A request or limit a `--dynamic` path reaches is not sized, so the value it pre-fills applies at every count. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
 
 ```shell
 helm install aicr-bundle ./bundle \
@@ -3038,6 +3128,8 @@ bundles/
 ├── static/
 │   ├── cert-manager.yaml               # Static values for upstream-helm Applications
 │   └── gpu-operator.yaml
+├── sizing/
+│   └── gpu-operator.yaml               # Install-time sizing rows, one per node-count tier
 ├── 001-cert-manager/                   # NNN-folder content (KindUpstreamHelm)
 │   └── values.yaml
 ├── 002-gpu-operator/                   # KindUpstreamHelm (mixed primary)
@@ -3189,9 +3281,10 @@ The `--workload-gate` and `--workload-selector` flags are day 2 operational opti
 
 The `--nodes` flag is a **bundle-time** option: it is applied when you run `aicr bundle`, not when you run `aicr recipe`. The value is written to each component's Helm values at the paths declared in the registry under `nodeScheduling.nodeCountPaths`.
 
-- **When to use**: Pass the expected or typical number of GPU nodes (e.g. size of your node pool). Use `0` (default) to leave the value unset.
+- **When to use**: Pass the number of GPU nodes the cluster will reach before its next upgrade, not a typical or current count: with `--size-memory` it also lowers controller memory, so a count too low risks OOM kills. Use `0` (default) to leave the value unset.
 - **Where it goes**: Components that define `nodeCountPaths` in the registry receive the value at those paths in their generated `values.yaml`.
-- **Example**: `aicr bundle -r recipe.yaml --nodes 8 -o ./bundles` writes `8` to every path listed in each component's `nodeScheduling.nodeCountPaths`.
+- **Example**: `aicr bundle -r recipe.yaml --nodes 8 -o ./bundles` writes `8` to every path listed in each component's `nodeScheduling.nodeCountPaths`. Adding `--size-memory` also sizes each component with a sizing table to its lowest tier.
+- **Memory sizing (`--size-memory`)**: Components with a `sizing.yaml` table get each memory request and limit it names lowered to the tier covering the count, never raised; without `--size-memory`, or with a count above the highest tier, nothing changes. An override that leaves a sized memory request above the selected tier's limit fails the bundle with `INVALID_REQUEST`. An `argocd-helm` bundle applies the tier at install time from `deployer.sizing.nodeCount` (default: the bundle's `--nodes` when generated with `--size-memory`, otherwise 0) for components installed from an upstream chart that is not vendored; vendored and local charts are sized from `--nodes` at bundle time. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
 
 **Component Validation System:**
 
@@ -3224,7 +3317,7 @@ Without this selector, the customization will run on all nodes. Consider setting
 
 Neither warning is shown when the only nodewright manifest the recipe wires is a toolkit hardening manifest (`toolkit-hardening-aks.yaml` or `toolkit-hardening-oke.yaml`), as in AKS recipes without an accelerator and every OKE recipe except GB300: its package never cordons or drains a node, and it selects GPU nodes by a fixed label rather than `--accelerated-node-selector`.
 
-On OKE GB300 recipes the missing selector is an error and no bundle is produced, because their tuning CR reboots every node it matches and makes CRI-O wait for Multus.
+On OKE GB300 and Mistral GB300 recipes the missing selector is an error and no bundle is produced, because their tuning CR reboots every node it matches; the OKE one also makes CRI-O wait for Multus.
 
 **Viewing Validation Warnings:**
 
@@ -3309,7 +3402,7 @@ When using `--deployer flux` with OCI output (`--output oci://...` or `--output 
 
 Without both prerequisites, bundles generate successfully but HelmReleases will not reconcile at deploy time.
 
-**Flux version for the `network-operator` migration (git and OCI bundles):** the one-time patch in the [`network-operator` upgrade note](component-catalog.md#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only) needs Flux v2.8+, because it sets `spec.upgrade.serverSideApply`, a field that exists from helm-controller v1.5.0 (shipped by Flux v2.8.0) and that the helm-controller v1.4.0 in Flux v2.7 rejects. It applies to Flux bundles of either output type, and only to a cluster upgrading from a bundle generated before that change whose release was first installed client-side. AICR does not emit the field, so generating and reconciling a bundle does not depend on it.
+**Flux version for the hook-to-resource migrations (git and OCI bundles):** the one-time patches in the [`network-operator` upgrade note](component-catalog.md#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only), the [`gpu-operator-ocp-olm` and `cert-manager-ocp-olm` upgrade note](component-catalog.md#gpu-operator-ocp-olm-and-cert-manager-ocp-olm-subscriptions-pinned-to-a-csv-under-manual-approval), the [`network-operator-ocp-olm` upgrade note](component-catalog.md#network-operator-ocp-olm-subscription-pinned-to-a-csv-under-manual-approval) and the [`nfd-ocp-olm` upgrade note](component-catalog.md#nfd-ocp-olm-subscription-pinned-per-openshift-release) need Flux v2.8+, because they set `spec.upgrade.serverSideApply`, a field that exists from helm-controller v1.5.0 (shipped by Flux v2.8.0) and that the helm-controller v1.4.0 in Flux v2.7 rejects. They apply to Flux bundles of either output type, and only to a cluster upgrading from a bundle generated before those changes whose release was first installed client-side. Without the patch, the `gpu-operator-ocp-olm` and `cert-manager-ocp-olm` upgrade, the `network-operator-ocp-olm` upgrade from a bundle newer than v1.4.0, and the `nfd-ocp-olm` upgrade of a bundle that pins NFD (`openshiftVersion` or `subscription.startingCSV`) adopt the Subscription without its pin while the HelmRelease reports success. From v1.4.0 or earlier, the `network-operator-ocp-olm` upgrade adopts the old all-namespaces OperatorGroup unchanged, so the approved CSV fails with `UnsupportedOperatorGroup` and the Network Operator never runs (see [Network Operator Subscription Rename](../integrator/openshift.md#network-operator-subscription-rename)). AICR does not emit the field, so generating and reconciling a bundle does not depend on it.
 
 **Configuration flags:**
 
@@ -3547,7 +3640,7 @@ The deploy script installs components in the order specified by `deploymentOrder
 
 Unknown flags are rejected with an error to catch typos (e.g., `--bes-effort` or `--retires N`).
 
-In a bundle set generated with `--split`, each class directory has its own `deploy.sh` with the same flags and behavior. Its header names the class and the install order (`core`, then `ops`; tear down in reverse), and its orphaned-CRD preflight is keyed by the component that ships each CRD group, so CRDs an earlier class installed (for example `monitoring.coreos.com` from `prometheus-operator-crds`) are not reported as orphans when a later class deploys. The script does not check that the earlier classes are installed. See [Split a bundle by class](bundling.md#split-a-bundle-by-class).
+In a bundle set generated with `--split`, each class directory has its own `deploy.sh` with the same flags and behavior. Its header names the class and the install order (`core`, then `ops`; tear down in reverse), and its CRD preflight is keyed by the component that ships each CRD group, so CRDs an earlier class installed (for example `monitoring.coreos.com` from `prometheus-operator-crds`) are not listed when a later class deploys. The script does not check that the earlier classes are installed. See [Split a bundle by class](bundling.md#split-a-bundle-by-class).
 
 > **Note on install completion vs. workload readiness.** By default, `deploy.sh` waits on Helm chart readiness where AICR uses `helm --wait`. Some components are intentionally installed without Helm chart-level waiting, and the script does not wait for bundle-level workload readiness such as Nodewright node tuning, GPU operator operand rollout (driver, toolkit, device-plugin DaemonSets), or NVIDIA DRA kubelet plugin registration. Those continue asynchronously after the script exits. When `--best-effort` is used, the script may also finish with non-fatal component failures; check warning lines and logs before treating the install/apply pass as fully successful. `--no-wait` only skips the Helm chart-level wait where AICR uses it; it does not affect bundle-level convergence.
 
@@ -3822,12 +3915,33 @@ mirroring. Renders each component's Helm chart with recipe-resolved values and
 scans referenced manifests to produce a deduplicated image and chart list. When
 the recipe was resolved with `--data <dir>`, both values and manifests are read
 through the overlay so overlay-shadowed paths take precedence over embedded.
+An image a container passes to its process as a whole `args`, `command` or
+`env` value, or as the part after the first `=` in an `args` or `command`
+element that starts with `-` such as `--flag=value`, is listed too. It needs a
+tag or digest and a registry host that contains a `.` or is `localhost`
+(optionally with a port), and its tag must not be a Kubernetes taint effect
+(see [Air-Gapped Mirroring](air-gap-mirror.md#overview) for what to mirror by
+hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
 image set. GPU and DOCA driver images are listed with the OS-qualified tag the
 operator pulls on a node; a driver whose tag the recipe does not determine is
 named in the component's `warnings` instead (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)).
+
+The list also includes the images a component declares in
+`recipes/components/<name>/images.yaml` for the chart version it deploys, such
+as the operands the Run:ai operator starts. With `--data`,
+`components/<name>/images.yaml` in the overlay replaces the embedded one. A declared image
+is listed at the reference the file names, whatever the `--set` overrides, unless it has a
+`template` in its `images.yaml` entry. An image with a
+template is listed at the reference the template resolves to in the chart render, so it
+follows `--set`. A template that does not resolve lists its image at the reference the file
+names with a warning. A deployed chart
+version with no entry omits that component's declared images with a warning.
+A malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
+does not read yet, fails the command (see
+[Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
 [Air-Gapped Mirroring](air-gap-mirror.md).
@@ -3849,8 +3963,8 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. |
-| `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values and manifests both feed image discovery (see [External Data](#external-data-directory)). |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. Otherwise an override changes a declared image only through the image's `template`. |
+| `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--format` | `-f` | string | `yaml` | Output format: `yaml`, `json`, `hauler`, `zarf` |
 | `--output` | `-o` | string | stdout | Output file path |

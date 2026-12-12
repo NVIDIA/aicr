@@ -30,6 +30,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -344,8 +345,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
-			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
-				return twiceErr
+			if refsErr := validateAuthoredComponentRefs(mixin.Spec.ComponentRefs, path); refsErr != nil {
+				return refsErr
 			}
 			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
@@ -417,8 +418,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
-		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
-			return twiceErr
+		if refsErr := validateAuthoredComponentRefs(metadata.Spec.ComponentRefs, path); refsErr != nil {
+			return refsErr
 		}
 		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
@@ -878,6 +879,13 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				fmt.Sprintf("mixin %q not found in recipes/mixins/", mixinName))
 		}
 
+		for _, name := range mixin.Spec.RequiredComponents {
+			if !existingComponents[name] {
+				return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("mixin %q requires component %q, which the recipe does not include; apply the mixin to a recipe that includes it", mixinName, name))
+			}
+		}
+
 		// Constraint conflict: a mixin constraint with the same name as one
 		// already in scope is unambiguously a conflict because constraints
 		// don't compose.
@@ -901,9 +909,12 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 		}
 
 		// ComponentRef collision: a mixin may set any field freely on a
-		// genuinely new component, but on one already in the chain, only
-		// safe additive fields plus registry-allowlisted Overrides paths
-		// (mixinOverridesSafeForMerge). See mixinComponentRefSafeForMerge.
+		// genuinely new component that declares no mixinSafeOverridePaths
+		// allowlist, but on one already in the chain, only safe additive
+		// fields plus registry-allowlisted Overrides paths
+		// (mixinOverridesSafeForMerge). A new component that declares an
+		// allowlist is restricted too (see below). See
+		// mixinComponentRefSafeForMerge.
 		for _, c := range mixin.Spec.ComponentRefs {
 			isExisting := existingComponents[c.Name]
 			if isExisting {
@@ -924,12 +935,18 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				// existing component) -- a mixin could otherwise smuggle a
 				// non-allowlisted value (e.g. nvsentinel's excluded
 				// global.tracing.endpoint) through a values file instead of
-				// inline Overrides.
-				hasAllowlist, err := componentHasMixinAllowlist(s.provider, c.Name)
+				// inline Overrides. A component in
+				// mixinIntroductionDeprecations only warns until the notice's
+				// release.
+				allowlist, err := componentMixinAllowlist(s.provider, c.Name)
 				if err != nil {
 					return nil, err
 				}
-				if !hasAllowlist {
+				if len(allowlist) == 0 {
+					continue
+				}
+				if notice, deferred := mixinIntroductionDeprecations[c.Name]; deferred {
+					warnDeprecatedMixinIntroduction(mixinName, c, allowlist, notice)
 					continue
 				}
 				if c.ValuesFile != "" {
@@ -1693,19 +1710,83 @@ func duplicateComponentRefName(refs []ComponentRef) (string, bool) {
 	return "", false
 }
 
-// componentHasMixinAllowlist reports whether name's registry entry declares
-// a non-empty MixinSafeOverridePaths. A component the owner hasn't opted
-// into this mechanism at all (no entry, or an entry with no allowlist) is
-// unaffected by mixin-override validation -- e.g. agentgateway-crds and
+// componentMixinAllowlist returns the MixinSafeOverridePaths name's registry
+// entry declares. A component the owner hasn't opted into this mechanism at
+// all (no entry, or an entry with no allowlist) gets none, and a mixin
+// introducing it fresh is unaffected by mixin-override validation -- e.g.
+// agentgateway-crds and
 // kubeflow-trainer, whose mixins have always freely supplied their initial
 // ValuesFile/Overrides when introducing them fresh.
-func componentHasMixinAllowlist(provider DataProvider, name string) (bool, error) {
+func componentMixinAllowlist(provider DataProvider, name string) ([]string, error) {
 	registry, err := GetComponentRegistryFor(provider)
 	if err != nil {
-		return false, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
+		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
 	}
-	comp := registry.Get(name)
-	return comp != nil && len(comp.MixinSafeOverridePaths) > 0, nil
+	if comp := registry.Get(name); comp != nil {
+		return comp.MixinSafeOverridePaths, nil
+	}
+	return nil, nil
+}
+
+// mixinIntroductionDeprecations names the components that gained
+// mixinSafeOverridePaths after v1.0.0. Before that a mixin could introduce
+// one with any valuesFile or overrides, so for these the rules on introducing
+// an allowlisted component warn instead of fail until the notice's release.
+var mixinIntroductionDeprecations = map[string]deprecation.Notice{
+	"dynamo-platform": {
+		Subject:     "introducing dynamo-platform from a mixin with a valuesFile or overrides outside its mixinSafeOverridePaths",
+		Replacement: "a recipe overlay that declares dynamo-platform",
+		RemovedIn:   "v2.0.0",
+		Anchor:      "mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides",
+	},
+}
+
+// warnDeprecatedMixinIntroduction checks c, an entry introducing a component
+// with allowlist as its mixinSafeOverridePaths, against the rules mergeMixins
+// enforces for one: no valuesFile, and overrides only on listed paths, with
+// no empty map and no key that is empty or contains a dot. A broken rule is
+// logged with the valuesFile, every path outside the list and every such
+// key, notice is emitted, and resolution goes on.
+func warnDeprecatedMixinIntroduction(mixinName string, c ComponentRef, allowlist []string, notice deprecation.Notice) {
+	var outside, invalidKeys []string
+	var walk func(map[string]any, string)
+	walk = func(values map[string]any, prefix string) {
+		for key, value := range values {
+			if key == "" || strings.Contains(key, ".") {
+				invalidKeys = append(invalidKeys, key)
+				continue
+			}
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok && len(nested) > 0 {
+				walk(nested, path)
+				continue
+			}
+			if _, isMap := value.(map[string]any); isMap || !slices.Contains(allowlist, path) {
+				outside = append(outside, path)
+			}
+		}
+	}
+	walk(c.Overrides, "")
+	if c.ValuesFile == "" && len(outside) == 0 && len(invalidKeys) == 0 {
+		return
+	}
+	sort.Strings(outside)
+	sort.Strings(invalidKeys)
+	attrs := []any{slog.String("mixin", mixinName), slog.String("component", c.Name)}
+	if c.ValuesFile != "" {
+		attrs = append(attrs, slog.String("valuesFile", c.ValuesFile))
+	}
+	if len(outside) > 0 {
+		attrs = append(attrs, slog.Any("paths", outside))
+	}
+	if len(invalidKeys) > 0 {
+		attrs = append(attrs, slog.Any("invalidKeys", invalidKeys))
+	}
+	slog.Warn("a mixin introduces a component with values outside its mixinSafeOverridePaths; resolution fails from "+notice.RemovedIn, attrs...)
+	warnDeprecated(notice)
 }
 
 // mixinOverridesSafeForMerge validates a mixin's Overrides against the
@@ -2045,6 +2126,55 @@ func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
 		map[string]any{"component": ref.Name, "requested": ref.Namespace, "required": config.Helm.DefaultNamespace})
 }
 
+// assertFileScope holds the healthCheck.assertFile content read through one
+// provider during static validation, shared by the runs using that provider.
+type assertFileScope struct {
+	users int
+	files sync.Map // assertFile path -> content
+}
+
+// assertFileScopes maps a DataProvider to its open assertFileScope. A full
+// catalog static validation resolves hundreds of overlays against one
+// provider and would otherwise re-read every check once per overlay.
+var (
+	assertFileScopesMu sync.Mutex
+	assertFileScopes   = map[DataProvider]*assertFileScope{}
+)
+
+// beginAssertFileScope caches hydration's assertFile reads through dp until
+// the returned func is called. Concurrent runs on the same provider share one
+// scope, which closes when the last of them ends.
+func beginAssertFileScope(dp DataProvider) func() {
+	assertFileScopesMu.Lock()
+	defer assertFileScopesMu.Unlock()
+	scope := assertFileScopes[dp]
+	if scope == nil {
+		scope = &assertFileScope{}
+		assertFileScopes[dp] = scope
+	}
+	scope.users++
+	return func() {
+		assertFileScopesMu.Lock()
+		defer assertFileScopesMu.Unlock()
+		scope.users--
+		if scope.users == 0 {
+			delete(assertFileScopes, dp)
+		}
+	}
+}
+
+// afterAssertFileRead runs after hydration reads an assertFile through its
+// provider rather than an open scope. Tests replace it to count reads.
+var afterAssertFileRead = func(DataProvider, string) {}
+
+// assertFileScopeFor returns the open scope for dp, or nil when no static
+// validation run on dp is open.
+func assertFileScopeFor(dp DataProvider) *assertFileScope {
+	assertFileScopesMu.Lock()
+	defer assertFileScopesMu.Unlock()
+	return assertFileScopes[dp]
+}
+
 // hydrateHealthCheckAsserts loads each registry-declared healthCheck.assertFile
 // through the bound DataProvider and stamps the content onto the matching
 // ComponentRef.HealthCheckAsserts. Hydration is skipped when:
@@ -2069,6 +2199,12 @@ func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
 // so the on-disk recipe.yaml artifact carries the same content regardless of
 // enablement; runtime execution is filtered separately by enabledComponentRefs.
 //
+// Reads through a provider are cached while a static validation run on that
+// provider is open (see beginAssertFileScope), including other resolutions
+// through the same provider in that window. Otherwise every resolution reads
+// through the provider, so a reused client sees an edited assertFile. Read
+// errors are not cached.
+//
 // Read-bounded with defaults.FileReadTimeout per call to mirror
 // loadComponentRegistryFor — a hung backing store can't park recipe
 // resolution indefinitely. nil provider falls back to the embedded default,
@@ -2079,6 +2215,7 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 	if provider == nil {
 		provider = defaultEmbeddedProvider
 	}
+	scope := assertFileScopeFor(provider)
 	for i := range refs {
 		ref := &refs[i]
 		if ref.HealthCheckSkip {
@@ -2090,6 +2227,12 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 		config := registry.Get(ref.Name)
 		if config == nil || config.HealthCheck.AssertFile == "" {
 			continue
+		}
+		if scope != nil {
+			if cached, ok := scope.files.Load(config.HealthCheck.AssertFile); ok {
+				ref.HealthCheckAsserts = cached.(string)
+				continue
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
 		data, err := provider.ReadFile(ctx, config.HealthCheck.AssertFile)
@@ -2106,6 +2249,10 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 					ref.Name, config.HealthCheck.AssertFile))
 		}
 		ref.HealthCheckAsserts = string(data)
+		afterAssertFileRead(provider, config.HealthCheck.AssertFile)
+		if scope != nil {
+			scope.files.Store(config.HealthCheck.AssertFile, ref.HealthCheckAsserts)
+		}
 	}
 	return nil
 }

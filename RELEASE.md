@@ -62,8 +62,9 @@ breaking.
 ### Criteria enums name recognized values, not covered ones
 
 The recipe criteria enums (`service`, `accelerator`, `os`, `intent`,
-`platform`, in `api/aicr/v1/server.yaml` and `pkg/recipe/criteria.go`) list the
-values AICR *recognizes*, not the values a recipe covers. A recognized value
+`platform`, in `pkg/recipe/criteria.go`, listed in `api/aicr/v1/server.yaml` as
+`x-aicr-builtin-values` rather than a closed `enum:`) list the values AICR
+*recognizes*, not the values a recipe covers. A recognized value
 with no recipe resolves to `INVALID_REQUEST` naming the gap, which is intended:
 the request was well-formed, and coverage does not exist.
 
@@ -86,9 +87,13 @@ retirement has its own maturity-scoped window, defined in
 **Closing a fail-open gate is not a deprecation.** When two enforcement paths
 disagree about the same document and one already rejects it, aligning the
 permissive path to the strict one owes no window: the permissive behavior was a
-defect, not a contract. Record the change in
+defect, not a contract. Compare the paths on the document as authored: a
+bundle-time option such as `--set <component>:enabled=false` is the
+operator's change at install time, so a document the strict path accepts only
+with such an option still counts as one it rejects. Record the change in
 [`docs/user/deprecations.md`](docs/user/deprecations.md) with its real release,
-and its rationale in the governing ADR. The one precedent is v0.21, where the
+and its rationale in the governing ADR, or in the entry itself when no ADR
+governs the check. The one precedent is v0.21, where the
 direct-input path started rejecting an empty `apiVersion` that the catalog
 scanner already rejected (ADR-022 §3,
 [#2421](https://github.com/NVIDIA/aicr/issues/2421)). This does not cover

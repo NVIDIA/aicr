@@ -1,0 +1,36 @@
+{{- $childName := printf "%s%s" ((.Values.deployer | default dict).namePrefix | default "") "cert-manager" -}}
+{{- if gt (len $childName) 53 }}{{ fail (printf "deployer.namePrefix produces child Application name %q (%d chars): child Application names are capped at 53 characters because Argo CD derives the Helm release name from the Application name for Helm-rendered children" $childName (len $childName)) }}{{ end -}}
+{{- if eq $childName (.Values.appName | default "aicr-stack" | toString) }}{{ fail (printf "child Application name %q collides with the parent Application name: choose a different deployer.namePrefix or appName" $childName) }}{{ end -}}
+{{- $aicrSizingRawCount := ((.Values.deployer | default dict).sizing | default dict).nodeCount -}}
+{{- if kindIs "invalid" $aicrSizingRawCount }}{{ $aicrSizingRawCount = 0 }}{{ end -}}
+{{- if not (or (kindIs "int64" $aicrSizingRawCount) (kindIs "float64" $aicrSizingRawCount) (kindIs "int" $aicrSizingRawCount)) }}{{ fail (printf "deployer.sizing.nodeCount must be a whole number, zero or positive, got %v (%s)" $aicrSizingRawCount (kindOf $aicrSizingRawCount)) }}{{ end -}}
+{{- $aicrSizingNodeCount := int64 $aicrSizingRawCount -}}
+{{- if or (lt $aicrSizingNodeCount 0) (ne (float64 $aicrSizingRawCount) (float64 $aicrSizingNodeCount)) }}{{ fail (printf "deployer.sizing.nodeCount must be a whole number, zero or positive, got %v" $aicrSizingRawCount) }}{{ end -}}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+    annotations:
+        argocd.argoproj.io/sync-wave: "1"
+    name: '{{ (.Values.deployer | default dict).namePrefix | default "" }}cert-manager'
+    namespace: argocd
+spec:
+    destination:
+        namespace: cert-manager
+        server: '{{ (.Values.deployer | default dict).destinationServer | default "https://kubernetes.default.svc" }}'
+    project: '{{ (.Values.deployer | default dict).project | default "default" }}'
+    source:
+        chart: cert-manager
+        helm:
+            values: |-
+                {{- $static := (.Files.Get "static/cert-manager.yaml") | fromYaml | default dict -}}
+                {{- $dynamic := index .Values "certmanager" | default dict -}}
+                {{- mustMergeOverwrite $static $dynamic | toYaml | nindent 16 }}
+        repoURL: https://charts.jetstack.io
+        targetRevision: 1.20.2
+    syncPolicy:
+        automated:
+            prune: true
+            selfHeal: true
+        syncOptions:
+            - CreateNamespace=true
+            - ServerSideApply=true

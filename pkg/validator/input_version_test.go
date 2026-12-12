@@ -131,6 +131,7 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 		exitCode int32
 		reported int
 		derived  bool   // the orchestrator derived the outcome from Job state
+		entry    string // the catalog entry's name, when it differs from check
 		withheld string // the verdict named in the message, empty when credited
 	}{
 		{name: "image reports the needed version", selected: external, check: derived, reported: 2},
@@ -144,14 +145,19 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 		{name: "Job stopped at its deadline is reported as it is", selected: external, check: derived, exitCode: 1, derived: true},
 		{name: "embedded catalog", check: derived},
 		{name: "check that derives nothing from the catalog", selected: external, check: plain},
+		{name: "entry named otherwise that runs a listed check", selected: external, check: derived, entry: "site-resources", withheld: ctrf.StatusPassed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			const message = "validator Job did not complete within its 2m0s Job deadline; no pod remains for it"
-			result := &ctrf.ValidatorResult{Name: tt.check, ExitCode: tt.exitCode, TerminationMsg: message,
+			name := tt.check
+			if tt.entry != "" {
+				name = tt.entry
+			}
+			result := &ctrf.ValidatorResult{Name: name, ExitCode: tt.exitCode, TerminationMsg: message,
 				InputVersion: tt.reported, FromContainer: !tt.derived}
 
-			requireCatalogInputVersion(tt.selected, result)
+			requireCatalogInputVersion(tt.selected, tt.check, result)
 
 			if tt.withheld == "" {
 				if result.ExitCode != tt.exitCode || result.TerminationMsg != message {
@@ -166,7 +172,7 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 			if tt.reported > 0 {
 				cause = "the image reads version 1, so it read the catalog built into the image"
 			}
-			for _, want := range []string{"is not credited", derived, "needs validation input version 2", cause, "its " + tt.withheld + " verdict is withheld"} {
+			for _, want := range []string{"is not credited", name, "needs validation input version 2", cause, "its " + tt.withheld + " verdict is withheld"} {
 				if !strings.Contains(result.TerminationMsg, want) {
 					t.Errorf("message %q lacks %q", result.TerminationMsg, want)
 				}
@@ -178,6 +184,26 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 // A check whose Job passes is credited or withheld by runPhase according to
 // the selected catalog. The fake cluster's pod logs carry no result stamp, as
 // an image that predates the input version would.
+// An entry that runs a listed check under another name is held to that
+// check's version: runPhase keys the guard on the check the Job runs.
+func TestRunPhaseWithholdsVerdictOfAnAliasedEntry(t *testing.T) {
+	const check = "derives-from-catalog"
+	t.Cleanup(v1.SetCatalogInputVersionForTesting(check, 1))
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: "site-check", Phase: "deployment", Image: "example.com/check:v1", Args: []string{check}},
+	}}
+	selected := catalogSelection{identity: &ctrf.CatalogIdentity{Mode: recipe.CatalogModeStandalone, Digest: testCatalogDigest}, external: true}
+
+	got, err := New(WithRunID(testRunID), WithCleanup(false)).runPhase(t.Context(), abandonClient(t, false), nil, cat, selected,
+		PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"site-check"}}))
+	if err != nil {
+		t.Fatalf("runPhase: %v", err)
+	}
+	if result := got.Report.Results.Tests[0]; result.Status != ctrf.StatusOther || !strings.Contains(result.Message, "is not credited") {
+		t.Errorf("result = %s, %q; want the verdict withheld", result.Status, result.Message)
+	}
+}
+
 func TestRunPhaseWithholdsVerdictOfOldImage(t *testing.T) {
 	const check = "derives-from-catalog"
 	t.Cleanup(v1.SetCatalogInputVersionForTesting(check, 1))
@@ -332,4 +358,46 @@ func TestEnsureDataConfigMapsRejectsOversizedInput(t *testing.T) {
 			t.Errorf("wrote %d ConfigMap(s) before rejecting the input, want none", len(list.Items))
 		}
 	})
+}
+
+// With the deploying bundle, the attachment check's networks come from the
+// bundle, which an image that derives them itself does not see, so its
+// verdict needs the input version that carries them even when the catalog is
+// the embedded one. Other checks are credited as before.
+func TestRequireCatalogInputVersionWithABundle(t *testing.T) {
+	attachment := v1.SecondaryNetworkAttachmentCheckName
+	required, derives := v1.CatalogInputVersion(attachment)
+	if !derives {
+		t.Fatalf("%s derives nothing from the catalog", attachment)
+	}
+	embeddedWithBundle := catalogSelection{bundle: true}
+	tests := []struct {
+		name     string
+		check    string
+		reported int
+		withheld bool
+	}{
+		{name: "attachment pass from an image without a version", check: attachment, withheld: true},
+		{name: "attachment pass from an image one version short", check: attachment, reported: required - 1, withheld: true},
+		{name: "attachment pass from an image with the needed version", check: attachment, reported: required},
+		{name: "another derived check is credited", check: v1.ExpectedResourcesCheckName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &ctrf.ValidatorResult{Name: tt.check, InputVersion: tt.reported, FromContainer: true}
+			requireCatalogInputVersion(embeddedWithBundle, tt.check, result)
+			if !tt.withheld {
+				if result.CTRFStatus() != ctrf.StatusPassed {
+					t.Errorf("status = %s, want the pass credited", result.CTRFStatus())
+				}
+				return
+			}
+			if result.CTRFStatus() != ctrf.StatusOther {
+				t.Errorf("status = %s, want %s", result.CTRFStatus(), ctrf.StatusOther)
+			}
+			if !strings.Contains(result.TerminationMsg, "bundle that deployed the recipe") {
+				t.Errorf("message %q does not name the bundle", result.TerminationMsg)
+			}
+		})
+	}
 }

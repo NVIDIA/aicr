@@ -45,7 +45,9 @@ import (
 //     refs (..), and (on Windows) reserved device names. It also acts
 //     as a path-injection sanitizer for static analysis, so callers can
 //     pass relPath values derived from external data without tripping
-//     go/path-injection.
+//     go/path-injection. The check sits in openExternalFile, beside the
+//     opens it guards: CodeQL does not carry a guard made here into the
+//     closure the read runs in.
 //   - When allowSymlinks is false (the default), os.OpenRoot confines
 //     all opens to baseDir at the syscall level. If a regular file gets
 //     swapped to a symlink between walk-time validation and the read,
@@ -60,15 +62,56 @@ import (
 // a TOCTOU window or network-mount swap can substitute a much larger
 // file between walk and read, so the read-time bound is the
 // authoritative guard.
-func readExternalFile(baseDir, relPath string, maxBytes int64, allowSymlinks bool) ([]byte, error) {
-	if !filepath.IsLocal(relPath) {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("external data path %q is not local to base directory", relPath))
-	}
+//
+// Once ctx ends, readExternalFile returns ctx's error, classified by
+// aicrerrors.WrapCtxErr, even if the read has also finished. Go cannot
+// interrupt an open, stat or read on a regular file, so a read stuck on
+// a hung mount keeps its goroutine until the syscall returns. Only the
+// caller is released.
+func readExternalFile(ctx context.Context, baseDir, relPath string, maxBytes int64, allowSymlinks bool) ([]byte, error) {
+	return readExternalFileWith(ctx, relPath, maxBytes, func() (io.ReadCloser, error) {
+		return openExternalReader(baseDir, relPath, allowSymlinks)
+	})
+}
+
+// externalReadResult is the outcome of one bounded external read.
+type externalReadResult struct {
+	data []byte
+	err  error
+}
+
+// readExternalFileWith is readExternalFile for the file that open opens.
+// name identifies the file in errors.
+func readExternalFileWith(ctx context.Context, name string, maxBytes int64, open func() (io.ReadCloser, error)) ([]byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaults.MaxExternalDataFileBytes
 	}
-	f, err := openExternalFile(baseDir, relPath, allowSymlinks)
+	if err := ctx.Err(); err != nil {
+		return nil, externalReadEnded(err, name)
+	}
+	// Buffered so the worker can deliver its result and exit after the
+	// caller has stopped waiting.
+	results := make(chan externalReadResult, 1)
+	go func() {
+		data, err := readBoundedExternalFile(open, name, maxBytes)
+		results <- externalReadResult{data: data, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, externalReadEnded(ctx.Err(), name)
+	case res := <-results:
+		if err := ctx.Err(); err != nil {
+			return nil, externalReadEnded(err, name)
+		}
+		return res.data, res.err
+	}
+}
+
+// readBoundedExternalFile reads at most maxBytes of the file that open
+// opens. It returns an ErrCodeInvalidRequest error when the file is larger
+// than maxBytes.
+func readBoundedExternalFile(open func() (io.ReadCloser, error), name string, maxBytes int64) ([]byte, error) {
+	f, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -79,16 +122,36 @@ func readExternalFile(baseDir, relPath string, maxBytes int64, allowSymlinks boo
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("external data file %q exceeds %d-byte limit", relPath, maxBytes))
+			fmt.Sprintf("external data file %q exceeds %d-byte limit", name, maxBytes))
 	}
 	return data, nil
+}
+
+// externalReadEnded returns the error for a read of name whose context
+// ended with err.
+func externalReadEnded(err error, name string) error {
+	return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout,
+		fmt.Sprintf("context ended before external data file %q was read", name))
+}
+
+// openExternalReader is openExternalFile returning an io.ReadCloser.
+func openExternalReader(baseDir, relPath string, allowSymlinks bool) (io.ReadCloser, error) {
+	f, err := openExternalFile(baseDir, relPath, allowSymlinks)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // openExternalFile opens relPath under baseDir using the path-confinement
 // strategy appropriate to the provider's symlink policy. See readExternalFile
 // for the rationale. It returns an ErrCodeInvalidRequest error when relPath
-// is not a regular file.
+// is not local or not a regular file.
 func openExternalFile(baseDir, relPath string, allowSymlinks bool) (*os.File, error) {
+	if !filepath.IsLocal(relPath) {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("external data path %q is not local to base directory", relPath))
+	}
 	if !allowSymlinks {
 		root, err := os.OpenRoot(baseDir)
 		if err != nil {
@@ -160,16 +223,16 @@ func requireRegularExternalFile(relPath string, info os.FileInfo) error {
 // field). The safe and idiomatic shape is methods on a pointer receiver, as
 // the in-tree EmbeddedDataProvider / LayeredDataProvider do.
 //
-// ReadFile and WalkDir accept a context.Context. Cancellation is honored
-// at I/O boundaries — before each file open, and between WalkDir entries —
-// not mid-syscall on an in-flight read. The in-tree LayeredDataProvider
-// reads external files through os.Open + io.ReadAll, which are not
-// cancelable once started; a caller that cancels mid-syscall (e.g. on a
-// stalled NFS / sshfs mount mid-readv) will see the cancellation honored
-// on the *next* file the walk touches, not on the one currently blocked.
-// Embedded reads are in-memory and cannot hang; they honor cancellation
-// before each I/O for symmetry. Source is pure metadata and is not
-// context-aware.
+// ReadFile and WalkDir accept a context.Context. The in-tree
+// LayeredDataProvider's ReadFile returns once ctx ends, even while an
+// external read is blocked, for example on a stalled NFS or sshfs mount.
+// The blocked syscall cannot be interrupted, so it keeps a goroutine until
+// it returns. A caller that finds another caller's merge of the registry
+// or validator catalog in flight waits for that merge, which the other
+// caller's context bounds. WalkDir honors cancellation between entries,
+// not during a blocked stat or readdir. Embedded reads are in-memory and
+// cannot hang. They honor cancellation before each I/O for symmetry.
+// Source is pure metadata and is not context-aware.
 type DataProvider interface {
 	// ReadFile reads a file by path (relative to data directory). Returns
 	// the context's error if it is canceled before the read completes.
@@ -498,25 +561,44 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 // answer, including one that never loads the overlays, such as bundling a
 // saved recipe. Two different overlays in such a pair are a site's own
 // naming, and so is a pair in which one file is not an overlay. A file that
-// cannot be read or parsed is left to the catalog load.
+// cannot be read or parsed is left to the catalog load. A read that misses
+// defaults.FileReadTimeout returns its timeout error, since the pair is then
+// unchecked.
+//
+//nolint:contextcheck // NewLayeredDataProvider has no caller context to pass.
 func sameOverlayUnderBothNames(config LayeredProviderConfig, earlier, current string) error {
-	declared := func(path string) string {
-		data, err := readExternalFile(config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
+	ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
+	defer cancel()
+	return sameOverlayUnderBothNamesContext(ctx, config, earlier, current)
+}
+
+// sameOverlayUnderBothNamesContext is sameOverlayUnderBothNames with its
+// reads bounded by ctx.
+func sameOverlayUnderBothNamesContext(ctx context.Context, config LayeredProviderConfig, earlier, current string) error {
+	declared := func(path string) (string, error) {
+		data, err := readExternalFile(ctx, config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
 		if err != nil {
-			return ""
+			if isTransientLoadError(err) {
+				return "", err
+			}
+			return "", nil
 		}
 		// Only an overlay: any other document kept under overlays/, such as
 		// a ConfigMap an overlay refers to, may share its name.
 		var header RecipeMetadataHeader
 		if yaml.Unmarshal(data, &header) != nil || header.Kind != RecipeMetadataKind {
-			return ""
+			return "", nil
 		}
 		name, _ := CurrentRecipeName(header.Metadata.Name)
-		return name
+		return name, nil
 	}
-	name := declared(earlier)
-	if name == "" || name != declared(current) {
-		return nil
+	name, err := declared(earlier)
+	if err != nil || name == "" {
+		return err
+	}
+	currentName, err := declared(current)
+	if err != nil || name != currentName {
+		return err
 	}
 	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"external data directory ships %s and %s, which both define overlay %q, one under its earlier file name; keep one of them",
@@ -550,7 +632,7 @@ func (p *LayeredDataProvider) ReadExternalFile(ctx context.Context, relPath stri
 	if !p.externalFiles[lookupPath] {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeNotFound, fmt.Sprintf("external data file %q not found", relPath))
 	}
-	data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+	data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", relPath))
 	}
@@ -564,7 +646,7 @@ func (p *LayeredDataProvider) ReadExternalFile(ctx context.Context, relPath stri
 // replaces embedded.
 func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path), err)
+		return nil, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context ended before reading %q", path))
 	}
 	slog.Debug("reading file from layered provider", "path", path)
 
@@ -575,7 +657,7 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 		lookupPath = earlier
 	}
 	if p.externalOnly {
-		data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to read external catalog file %q", lookupPath))
 		}
@@ -596,7 +678,7 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 
 	// Check external directory first
 	if p.externalFiles[lookupPath] {
-		data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", path))
 		}
@@ -770,7 +852,7 @@ func mergeEmbeddedAndExternal[T any](
 	}
 
 	// Load external
-	externalData, err := readExternalFile(externalDir, fileName, maxFileSize, allowSymlinks)
+	externalData, err := readExternalFile(ctx, externalDir, fileName, maxFileSize, allowSymlinks)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read external "+kind)
 	}

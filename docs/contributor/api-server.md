@@ -42,7 +42,7 @@ All server code lives in [`pkg/server`](https://github.com/NVIDIA/aicr/tree/main
 | `allowlist.go` | Handler-level allowlist pre-check (`validateAgainstAllowLists`) |
 | `response_writer.go` | Status-capture wrapper so middleware can observe the handler's status code |
 | `context.go` | Typed context keys and `RequestIDFromContext` helper |
-| `openapi_sync_test.go` | CI gate: criteria-enum and `/v1/bundle` contract drift fails the build |
+| `openapi_sync_test.go` | CI gate: criteria built-in values, catalog headers and `/v1/bundle` contract drift fail the build |
 
 `cmd/aicrd/main.go` is a one-liner that calls `server.Serve()`.
 
@@ -136,11 +136,24 @@ underlying violation is the
 
 ### Allowlists
 
-`aicr.AllowLists` is parsed from environment at startup
-(`aicr.ParseAllowListsFromEnv`) and passed to both:
+`aicr.AllowLists` is parsed from the environment at startup, against the
+selected catalog, so an allowlist can name a value only that catalog defines.
+`newCatalogClient` builds the `aicr.Client` with
+`aicr.WithAllowListsFromEnv()`, and `Serve` reads the parsed result back with
+`client.AllowLists()`. By default, startup rejects a value only when it is
+neither built in nor defined by the catalog; with `AICR_CRITERIA_STRICT=1` it
+also rejects a value only the catalog defines ([strict
+mode](../integrator/data-extension.md#strict-mode--gating-the-oss-catalog)).
+Either way, startup does not check that the catalog has a recipe for the value:
+a standalone catalog can start with a built-in value it has no overlay for, and
+a request for that value fails at resolution with `INVALID_REQUEST`. The
+allowlists are enforced in two places:
 
-- The `aicr.Client` via `aicr.WithAllowLists(...)`. The facade enforces on `ResolveRecipeFromCriteria` and `MakeBundle`. This is the **backstop**.
+- The `aicr.Client` itself. The facade enforces them on `ResolveRecipeFromCriteria` and `MakeBundle`. This is the **backstop**.
 - Each handler via `newRecipeHandler(client, allowLists)` / `newBundleHandler(client, allowLists, signing, allowVendorCharts)`. The handler runs an explicit pre-check (`validateAgainstAllowLists`) so the user-facing rejection message stays exact.
+
+Do not use `aicr.ParseAllowListsFromEnv` here: it accepts only the built-in
+criteria values.
 
 Both call sites go through `aicr.ToInternalAllowLists` so a new
 field is wired in one place.
@@ -180,10 +193,12 @@ Environment variables read at startup:
 | `PORT` | 8080 | `defaults.EnvServerPort` (in `config.go`) |
 | `AICR_SERVER_ADDRESS` | unset → all interfaces | `defaults.EnvServerAddress` (`parseConfig`, `os.LookupEnv`) |
 | `SHUTDOWN_TIMEOUT_SECONDS` | 30 | `defaults.EnvServerShutdownTimeoutSeconds` |
+| `AICR_DATA_DIR` | unset → embedded catalog | `catalogSelectionFromEnv` in `catalog.go` (the CLI's `--data`) |
+| `AICR_EXTERNAL_ONLY` | `false` | same (`strconv.ParseBool`; unparseable, or true without `AICR_DATA_DIR`, refuses to start) |
 | `AICR_ALLOW_VENDOR_CHARTS` | `false` | `allowVendorChartsFromEnv` (`strconv.ParseBool`; unparseable → off with a warning) |
 | `AICR_HELM_REPOSITORY_HOST` | unset → no credentials attached | `attachHelmBasicAuth` in `pkg/bundler/deployer/localformat/vendor.go` (read per vendor-charts request) |
 | `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | unset | same; sent only over HTTPS to the host named by `AICR_HELM_REPOSITORY_HOST` |
-| `AICR_ALLOWED_ACCELERATORS` | unset → unrestricted | `aicr.ParseAllowListsFromEnv` |
+| `AICR_ALLOWED_ACCELERATORS` | unset → unrestricted | `aicr.WithAllowListsFromEnv` in `newCatalogClient` (parsed against the selected catalog) |
 | `AICR_ALLOWED_SERVICES` | unset → unrestricted | same |
 | `AICR_ALLOWED_INTENTS` | unset → unrestricted | same |
 | `AICR_ALLOWED_OS` | unset → unrestricted | same |
@@ -294,12 +309,20 @@ digest, which a `go test` executable cannot satisfy.
 ## OpenAPI Parity Test
 
 [`pkg/server/openapi_sync_test.go`](https://github.com/NVIDIA/aicr/blob/main/pkg/server/openapi_sync_test.go)
-contains two contract gates:
+contains contract gates, among them:
 
-- `TestOpenAPIEnumsMatchGoTypes` asserts that every criteria-field enum in
-  `api/aicr/v1/server.yaml` matches the corresponding
-  `pkg/recipe.GetCriteria*Types()` function. It scans both query-parameter enums
-  and `components.schemas.Criteria` properties.
+- `TestOpenAPIEnumsMatchGoTypes` asserts that every criteria query parameter and
+  `components.schemas.Criteria` property in `api/aicr/v1/server.yaml` lists the
+  values of the corresponding `pkg/recipe.GetCriteria*Types()` function in
+  `x-aicr-builtin-values`. It also rejects a closed `enum:` on a criteria
+  field: the served catalog can define more values, and a closed enum would
+  make a conforming client reject them.
+- `TestOpenAPICriteriaPropertiesListBuiltinValues` checks each `Criteria`
+  property on its own, so losing one property's list is not hidden by the
+  query parameter of the same field.
+- `TestOpenAPICatalogHeadersOnHandlerResponses` asserts that every response of
+  every route `newRoutes` registers, except the rate limiter's 429, declares
+  the `X-Catalog-Mode` and `X-Catalog-Digest` headers.
 - `TestOpenAPIBundleContract` asserts that `POST /v1/bundle` points at
   `BundleRecipeRequest`, that the union's branches stay wired to the legacy and
   configured schemas, and that the header enums stay synchronized with the Go
@@ -428,12 +451,12 @@ anything else** rather than emitting a plausible guess.
 1. **Edit `api/aicr/v1/server.yaml`.** Add the operation under `paths:`, request and response schemas under `components.schemas`. If the operation accepts criteria, reference `#/components/schemas/Criteria` so the parity test covers it.
 2. **Add a facade method.** If new business logic is required, add it to `pkg/client/v1/aicr.go` (or a sibling file in `pkg/client/v1`). The CLI and any external Go caller will use the same method. Handlers must never call into `pkg/recipe`, `pkg/bundler`, etc. directly.
 3. **Add the handler.** Create `pkg/server/<name>_handler.go`. Mirror the existing handler shape: method gate, per-handler timeout, parse, allowlist pre-check (if it accepts user input dimensions), bounded body read, facade call, `serializer.RespondJSON` or zip stream, `WriteErrorFromErr` on every error path.
-4. **Register the route.** Add an entry to the `map[string]http.HandlerFunc` in `serve.go` (the `WithHandler` argument). The route picks up the full middleware chain automatically.
+4. **Register the route.** Add an entry to the map `newRoutes` returns in `serve.go`. The route picks up the full middleware chain automatically, and `withCatalogHeaders` wraps it, so every response it writes carries `X-Catalog-Mode` and `X-Catalog-Digest`. Declare both on each of its responses in the spec (`#/components/headers/CatalogMode` and `CatalogDigest`), except a 429; `TestOpenAPICatalogHeadersOnHandlerResponses` fails until you do.
 5. **Wire allowlists if needed.** Pass `allowLists` into the handler constructor and call `validateAgainstAllowLists` before the facade call. Do not invent a parallel allowlist path; reuse `aicr.ToInternalAllowLists`.
 6. **Tighten the body cap.** If the endpoint accepts POST bodies and 8 MiB is wrong, define a `defaults.Max<Name>POSTBytes` constant and wrap `r.Body` with `http.MaxBytesReader` inside the handler. Handle `*http.MaxBytesError` explicitly → 413.
 7. **Run the contract tests.**
-   `go test -run '^(TestOpenAPIEnumsMatchGoTypes|TestOpenAPIBundleContract)$' ./pkg/server/...`.
-   Add cases to `openapi_sync_test.go` if you introduced a new enum-bearing
+   `go test -run '^TestOpenAPI' ./pkg/server/...`.
+   Add cases to `openapi_sync_test.go` if you introduced a new criteria-bearing
    field or changed the `/v1/bundle` recipe schema.
 8. **Update [docs/user/api-reference.md](../user/api-reference.md)** in the same PR. CLAUDE.md's docs-updates-with-behavior-changes rule applies.
 

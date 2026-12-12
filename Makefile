@@ -29,7 +29,7 @@ endif
 TEST_TIMEOUT       ?= $(shell yq -r '.quality.test_timeout' .settings.yaml 2>/dev/null)
 SETUP_ENVTEST_VERSION ?= $(shell yq -r '.testing_tools.setup_envtest' .settings.yaml 2>/dev/null)
 ifeq ($(TEST_TIMEOUT),)
-TEST_TIMEOUT       := 10m
+TEST_TIMEOUT       := 15m
 endif
 
 # Tilt/ctlptl configuration
@@ -342,8 +342,8 @@ test-tool-pins: ## Checks go.mod is the only pin for tools built from this modul
 	@GOFLAGS="-mod=readonly" go test -count=1 -run '^TestToolPinsLiveOnlyInGoMod$$' ./tests/architecture/
 
 .PHONY: test-shell
-test-shell: ## Runs shell unit tests (tools/*_test.sh, tools/component-test/*_test.sh, tests/uat/lib/*_test.sh, tests/uat/kind/*_test.sh, tests/e2e/lib/*_test.sh, .agents/skills/*/*_test.sh; hermetic, no cluster)
-	@set -e; for t in tools/*_test.sh tools/component-test/*_test.sh tests/uat/lib/*_test.sh tests/uat/kind/*_test.sh tests/e2e/lib/*_test.sh .agents/skills/*/*_test.sh; do [ -e "$$t" ] || continue; echo "Running $$t..."; bash "$$t"; done
+test-shell: ## Runs shell unit tests (tools/*_test.sh, tools/component-test/*_test.sh, tests/uat/lib/*_test.sh, tests/uat/azure/*_test.sh, tests/uat/kind/*_test.sh, tests/e2e/lib/*_test.sh, .agents/skills/*/*_test.sh; hermetic, no cluster)
+	@set -e; for t in tools/*_test.sh tools/component-test/*_test.sh tests/uat/lib/*_test.sh tests/uat/azure/*_test.sh tests/uat/kind/*_test.sh tests/e2e/lib/*_test.sh .agents/skills/*/*_test.sh; do [ -e "$$t" ] || continue; echo "Running $$t..."; bash "$$t"; done
 
 # validators/ tests run as part of `make test` but are excluded from the
 # coverage.out this target emits: per-package coverage there runs 41-92%

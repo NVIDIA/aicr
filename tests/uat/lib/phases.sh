@@ -1038,7 +1038,7 @@ install_argocd() {
   : "${GITHUB_TOKEN:?GITHUB_TOKEN required for ghcr.io pull creds}"
   : "${GITHUB_ACTOR:?GITHUB_ACTOR required for ghcr.io pull creds}"
   # Field shape mirrors kwok/scripts/install-infra.sh:apply_repo_secret
-  # for chart 9.5.x / Argo CD v3.x — type: oci is the direct OCI credential
+  # for chart 9.5.x and later / Argo CD v3.x — type: oci is the direct OCI credential
   # kind (chart 7.x needed type: helm + enableOCI=true; superfluous here
   # and dropped to avoid confusion). username/password are the only fields
   # KWOK omits, because its in-cluster registry is unauthenticated HTTP;
@@ -2027,11 +2027,12 @@ uat_main() {
       phase_prep; phase_install; phase_readiness; phase_conformance
       intent="$(yq -r '.criteria.intent // "training"' recipe.yaml)"
       platform="$(yq -r '.criteria.platform // ""' recipe.yaml)"
-      case "$(cuj_phase_for "${intent}" "${platform}")" in
+      components="$(yq -r '.componentRefs[].name' recipe.yaml)"
+      case "$(cuj_phase_for "${intent}" "${platform}" "${components}")" in
         train) phase_train ;;
         serve) phase_serve ;;
         runai-serve) phase_runai_serve ;;
-        none)  echo "platform=${platform}: no K8s-native CUJ, conformance covers the deployed stack" ;;
+        none)  echo "intent=${intent} platform=${platform}: no K8s-native CUJ for this recipe, conformance covers the deployed stack" ;;
         *)
           # Fail closed. cuj_phase_for is total today, so this arm is
           # unreachable; if it ever grows a phase this case does not know (a

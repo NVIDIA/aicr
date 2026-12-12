@@ -22,12 +22,16 @@ import (
 
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/server"
 	"gopkg.in/yaml.v3"
 )
 
-// TestOpenAPIEnumsMatchGoTypes asserts that every criteria-field enum in
-// api/aicr/v1/server.yaml matches the canonical list returned by the
-// corresponding pkg/recipe.GetCriteria*Types function.
+// TestOpenAPIEnumsMatchGoTypes asserts that every criteria field in
+// api/aicr/v1/server.yaml lists, in x-aicr-builtin-values, the canonical
+// built-in values returned by the corresponding pkg/recipe.GetCriteria*Types
+// function, and that no criteria field carries a closed enum: a catalog the
+// server serves can define more values, and a closed enum would make a
+// conforming client reject them.
 //
 // Drift here is a contract bug: clients that conform to the OpenAPI spec
 // will reject inputs the server actually accepts (or generate types that
@@ -80,6 +84,27 @@ func TestOpenAPIEnumsMatchGoTypes(t *testing.T) {
 				t.Errorf("criteria field %q, enum site %d: got %v (sans \"any\"), want %v",
 					field, i, got, sortedWant)
 			}
+		}
+	}
+}
+
+// Every Criteria schema property lists its field's built-in values, checked
+// per property so that losing one is not hidden by the field's parameter.
+func TestOpenAPICriteriaPropertiesListBuiltinValues(t *testing.T) {
+	specPath := filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read spec %q: %v", specPath, err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	properties := openAPIObjectAt(t, spec, "components", "schemas", "Criteria", "properties")
+	for _, field := range []string{"service", "accelerator", "intent", "os", "platform"} {
+		property := openAPIObject(t, properties[field], "Criteria."+field)
+		if _, ok := property[builtinValuesKey].([]any); !ok {
+			t.Errorf("Criteria.%s: %s = %v, want a list of built-in values", field, builtinValuesKey, property[builtinValuesKey])
 		}
 	}
 }
@@ -380,6 +405,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		"type":               "string",
 		"source":             "string",
 		"version":            "string",
+		"archiveDigest":      "string",
 		"tag":                "string",
 		"valuesFile":         "string",
 		"overrides":          "object",
@@ -415,6 +441,18 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		if !openAPIHasString(profileComponentNames, field) {
 			t.Errorf("ProfileRecipeResponse componentRefs does not allow %s", field)
 		}
+	}
+	if len(configuredComponentNames) != len(componentFieldTypes) {
+		t.Errorf("ConfiguredRecipeResponse componentRefs allows %d fields, want %d",
+			len(configuredComponentNames), len(componentFieldTypes))
+	}
+	for field := range componentFieldTypes {
+		if !openAPIHasString(configuredComponentNames, field) {
+			t.Errorf("ConfiguredRecipeResponse componentRefs does not allow %s", field)
+		}
+	}
+	if got := openAPIObjectAt(t, componentProperties, "archiveDigest")["pattern"]; got != `^sha256:[0-9a-f]{64}$` {
+		t.Errorf("RecipeResponse componentRefs.archiveDigest pattern = %v, want the sha256 digest pattern", got)
 	}
 	expectedResource := openAPIObjectAt(t, profileComponent,
 		"properties", "expectedResources", "items")
@@ -574,17 +612,29 @@ func collectCriteriaEnumSites(root *yaml.Node, names map[string][]string) map[st
 				key, val := n.Content[i], n.Content[i+1]
 
 				// Pattern 1: parameter object — current mapping has "name: <field>"
+				// A criteria query parameter without a values list records
+				// missingBuiltinValues, so losing one parameter's list fails the
+				// comparison even while another site of the field still lists it.
+				// Only a parameter definition counts: a response example can
+				// carry an object named like a field, such as a device class
+				// named gpu.
 				if key.Value == "name" {
-					if _, want := names[val.Value]; want {
-						if enum := findEnumInSchemaSibling(n); enum != nil {
-							out[val.Value] = append(out[val.Value], enum)
+					if _, want := names[val.Value]; want && isQueryParameter(n) {
+						enum := findEnumInSchemaSibling(n)
+						if enum == nil {
+							enum = []string{missingBuiltinValues}
 						}
+						out[val.Value] = append(out[val.Value], enum)
 					}
 				}
 
 				// Pattern 2: schema property — key is a known field name and value
-				// is a mapping with an "enum" child. Avoid matching the parameter
-				// "name: <field>" form (where val is a scalar string).
+				// is a mapping with a values list. Avoid matching the parameter
+				// "name: <field>" form (where val is a scalar string). A property
+				// that shares a field's name without being a criterion, such as
+				// the root response's service, lists nothing; the Criteria
+				// schema's properties are checked one by one in
+				// TestOpenAPICriteriaPropertiesListBuiltinValues.
 				if _, want := names[key.Value]; want && val.Kind == yaml.MappingNode {
 					if enum := findDirectEnum(val); enum != nil {
 						out[key.Value] = append(out[key.Value], enum)
@@ -599,6 +649,17 @@ func collectCriteriaEnumSites(root *yaml.Node, names map[string][]string) map[st
 	return out
 }
 
+// isQueryParameter reports whether mapping is an OpenAPI query parameter
+// definition: one with "in: query".
+func isQueryParameter(mapping *yaml.Node) bool {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == "in" && mapping.Content[i+1].Value == "query" {
+			return true
+		}
+	}
+	return false
+}
+
 // findEnumInSchemaSibling searches a parameter mapping for a "schema" child
 // and returns its "enum" array, if present.
 func findEnumInSchemaSibling(paramObj *yaml.Node) []string {
@@ -610,26 +671,40 @@ func findEnumInSchemaSibling(paramObj *yaml.Node) []string {
 	return nil
 }
 
-// findDirectEnum returns the "enum" array of a schema mapping, or nil.
+// missingBuiltinValues marks a criteria site that lists no built-in values.
+const missingBuiltinValues = "<missing x-aicr-builtin-values>"
+
+// builtinValuesKey lists a criteria field's built-in values without closing
+// the field to a catalog's own.
+const builtinValuesKey = "x-aicr-builtin-values"
+
+// findDirectEnum returns the built-in values a schema mapping lists, or nil.
+// A schema with an "enum" key anywhere, before or after the built-in values,
+// is closed to a catalog's own values and is reported as such.
 func findDirectEnum(schema *yaml.Node) []string {
 	if schema == nil || schema.Kind != yaml.MappingNode {
 		return nil
 	}
+	var out []string
 	for i := 0; i+1 < len(schema.Content); i += 2 {
-		if schema.Content[i].Value != "enum" {
-			continue
+		switch schema.Content[i].Value {
+		case "enum":
+			// A closed enum: reported so the comparison fails.
+			return []string{"<closed enum>"}
+		case builtinValuesKey:
+			seq := schema.Content[i+1]
+			if seq.Kind != yaml.SequenceNode {
+				// A present extension that is not a list: reported so the
+				// comparison fails rather than the site being dropped.
+				return []string{"<" + builtinValuesKey + " is not a list>"}
+			}
+			out = make([]string, 0, len(seq.Content))
+			for _, c := range seq.Content {
+				out = append(out, c.Value)
+			}
 		}
-		seq := schema.Content[i+1]
-		if seq.Kind != yaml.SequenceNode {
-			return nil
-		}
-		out := make([]string, 0, len(seq.Content))
-		for _, c := range seq.Content {
-			out = append(out, c.Value)
-		}
-		return out
 	}
-	return nil
+	return out
 }
 
 func stripAny(s []string) []string {
@@ -653,4 +728,58 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestOpenAPICatalogHeadersOnHandlerResponses asserts that every response the
+// route handlers write declares both catalog identity headers through the
+// shared components, errors included. The paths come from newRoutes, which
+// withCatalogHeaders wraps, so a new route is checked without editing this
+// test. The server sets them on every response the route handlers write
+// (TestWithCatalogHeadersOnEveryRouteAndStatus); a 429 comes from the rate
+// limiter, before the handler, and carries neither.
+func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
+	specPath := filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read spec %q: %v", specPath, err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	want := map[string]string{
+		"X-Catalog-Mode":   "#/components/headers/CatalogMode",
+		"X-Catalog-Digest": "#/components/headers/CatalogDigest",
+	}
+	paths := server.RoutePaths()
+	if len(paths) == 0 {
+		t.Fatal("newRoutes registers no routes")
+	}
+	for _, path := range paths {
+		item := openAPIObjectAt(t, spec, "paths", path)
+		operations := 0
+		for _, method := range server.OpenAPIOperationMethods() {
+			if _, ok := item[method]; !ok {
+				continue
+			}
+			operations++
+			responses := openAPIObjectAt(t, item, method, "responses")
+			for code := range responses {
+				if code == "429" {
+					continue
+				}
+				response := openAPIObject(t, responses[code], path+" "+method+" "+code)
+				headers, _ := response["headers"].(map[string]any)
+				for name, ref := range want {
+					header, _ := headers[name].(map[string]any)
+					if header["$ref"] != ref {
+						t.Errorf("%s %s %s: header %s = %v, want $ref %s", method, path, code, name, headers[name], ref)
+					}
+				}
+			}
+		}
+		if operations == 0 {
+			t.Errorf("%s: the spec declares no operation to check", path)
+		}
+	}
 }

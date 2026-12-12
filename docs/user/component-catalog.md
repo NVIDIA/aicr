@@ -28,7 +28,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **gatekeeper** | `ops` | Admission controller for Kubernetes. Enforces policies and governance across the cluster using OPA (Open Policy Agent) ConstraintTemplates and Constraints. | [Open Policy Agent Gatekeeper](https://github.com/open-policy-agent/gatekeeper) |
 | **nodewright-operator** | `core` | OS-level node tuning and configuration management. Applies kernel parameters, sysctl settings, and system-level optimizations to nodes. `v0.18.0` renamed the `Skyhook` API to `NodeWright`; crossing that boundary needs operator steps — see [Upgrade Notes](#nodewright-operator-v0180-renames-skyhook-to-nodewright) below. | [Nodewright](https://github.com/NVIDIA/nodewright) |
 | **nodewright-customizations** | `core` | Environment-specific node tuning profiles applied via Nodewright. Extends the operator with kernel params, hugepages, and other host-level configurations. | — |
-| **rdma-modules** | `core` | Loads the in-tree RDMA ULP kernel modules `rdma_ucm`, `ib_umad` and `ib_ipoib` (the `/dev/infiniband/rdma_cm` and umad providers RDMA device plugins pass through, and the IPoIB netdevs SR-IOV IB VFs operate on) as a NodeWright package rendered from an AICR manifest, for host images that ship the inbox RDMA core but load no ULPs and have no OFED to do it. The package taint-gates GPU nodes until the modules are loaded, so the overlays order it before network-operator and gpu-operator through `dependencyRefs`. Ships only in the NVKE GB200 training overlay and its Kubeflow variant. CLI alias: `rdmamodules`. | AICR |
+| **rdma-modules** | `core` | Loads the in-tree RDMA ULP kernel modules `rdma_ucm`, `ib_umad` and `ib_ipoib` (the `/dev/infiniband/rdma_cm` and umad providers RDMA device plugins pass through, and the IPoIB netdevs SR-IOV IB VFs operate on) as a NodeWright package rendered from an AICR manifest, for host images that ship the inbox RDMA core but load no ULPs and have no OFED to do it. The package taint-gates GPU nodes until the modules are loaded, so the overlays order it before network-operator and gpu-operator through `dependencyRefs`. Ships in the NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants. CLI alias: `rdmamodules`. | AICR |
 | **nvsentinel** | `core` | GPU health monitoring. Detects GPU errors and publishes health events; the components that cordon, drain, reboot or terminate a node are off by default — see [NVSentinel Deployment Posture](#nvsentinel-deployment-posture). On platforms where the provider installs the driver but no driver pod is observable by NVSentinel, the recipes set `labeler.assumeDriverInstalled` for you — see [NVSentinel on provider-installed-driver platforms](#nvsentinel-on-provider-installed-driver-platforms). | [NVSentinel](https://github.com/NVIDIA/nvsentinel) |
 | **psmdb-operator** | `core` | Percona Operator for MongoDB, reconciling `nvsentinel-mongodb`. Watches only the `nvsentinel` namespace; sole owner of the `psmdb.percona.com` CRDs. Added only by the NVSentinel [remediation step mixins](#graded-remediation). CLI alias: `psmdboperator`. | [Percona Operator for MongoDB](https://github.com/percona/percona-server-mongodb-operator) |
 | **nvsentinel-mongodb** | `core` | NVSentinel's health-event datastore: a three-member Percona Server for MongoDB replica set with TLS required and x509 client auth. Added only by the NVSentinel [remediation step mixins](#graded-remediation); requires `--system-node-selector`. CLI alias: `nvsentinelmongodb`. | [Percona Helm charts](https://github.com/percona/percona-helm-charts) |
@@ -46,7 +46,9 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **kai-scheduler** | `ops` | Gang scheduler with hierarchical queues and topology-aware placement; works with device-plugin (`nvidia.com/gpu`) and DRA GPU allocation alike. Ensures distributed training jobs land on nodes with optimal interconnect topology. AICR pins `defaultQueue.createDefaultQueue: true`, so the chart creates the `default-parent-queue`/`default-queue` hierarchy on install. The `gang-scheduling` conformance check submits its synthetic test PodGroup to `default-queue` by name, so that queue is a hard dependency of validation, not an optional extra. Note the chart creates the queues only on first install and annotates them `helm.sh/resource-policy: keep` — a `helm upgrade` will not recreate them if they are deleted, so restore them manually (or reinstall the release) if that happens. Workloads are not restricted to this queue: Dynamo submits to its own `dynamo`/`dynamo-default` hierarchy, which its chart creates via post-install and post-upgrade hooks. On the `*-inference-dynamo` leaves, which ship Grove, AICR sets `scheduler.args.default-staleness-grace-period: "-1s"`: Grove's KAI backend owns PodGroup termination timing, so the Dynamo platform chart README requires KAI's own stale-PodGroup eviction off. Every other leaf keeps KAI's default cleanup. | [KAI Scheduler](https://github.com/kai-scheduler/KAI-Scheduler) |
 | **grove** | `ops` | Pod lifecycle management for Dynamo inference platform. Installed as a standalone component. Upgrading from `v0.1.0-alpha.8` (or earlier) requires a CRD migration step: see [Upgrade Notes](#grove-v010-alpha8-or-earlier-to-v010-alpha12) below. Upgrading from `v0.1.0-alpha.12` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha12-to-v010-alpha13) below. Upgrading from `v0.1.0-alpha.13` or `v0.1.0-alpha.14` to `v0.1.0-alpha.17` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha13-or-v010-alpha14-to-v010-alpha17) below. | [Grove](https://github.com/ai-dynamo/grove) |
 | **dynamo-platform** | `ops` | NVIDIA Dynamo inference serving platform with bundled CRDs. Distributed inference with KV-cache-aware routing, Dynamo request-plane traffic, a ZMQ-based KV-cache event plane, and disaggregated prefill/decode. AICR pins the chart's Grove preflight hook image (`dynamo-operator.grovePreflight.image`, `docker.io/library/python:3.12-slim`) by digest, because the chart pulls it from Docker Hub by tag only; on a mirrored registry, point that value at the mirror. | [Dynamo](https://github.com/ai-dynamo/dynamo) |
+| **snapshot** | `ops` | Kubernetes-native GPU checkpoint/restore for fast replica startup: an operator plus a privileged node agent on every GPU node. Pinned to the version `dynamo-platform` declares. **Not installed by default:** no stock recipe selects it; see [Enabling Snapshot with Dynamo](#enabling-snapshot-with-dynamo). Installs into `snapshot`. | [Snapshot](https://github.com/ai-dynamo/snapshot) |
 | **agentgateway-crds** | `ops` | Custom Resource Definitions for agentgateway (Kubernetes Gateway API implementation for AI/ML inference). | [agentgateway](https://github.com/agentgateway/agentgateway) |
+| **gateway-api-crds** | `ops` | Kubernetes Gateway API standard-channel CRDs and the Gateway API Inference Extension CRDs, as a manifest-only component for an inference gateway other than agentgateway to depend on. No shipped recipe enables it: `agentgateway-crds` installs the same CRDs, so the two must not be enabled together. | [Gateway API](https://gateway-api.sigs.k8s.io/), [Inference Extension](https://gateway-api-inference-extension.sigs.k8s.io/) |
 | **agentgateway** | `ops` | Kubernetes Gateway API implementation for AI/ML inference. Implements the Gateway API Inference Extension for model-aware ingress routing to InferencePool backends. | [agentgateway](https://github.com/agentgateway/agentgateway) |
 | **k8s-nim-operator** | `ops` | NVIDIA NIM Operator for managing NIM (NVIDIA Inference Microservices) deployments on Kubernetes. AICR installs the operator only — it creates no `NIMService` and no credentials; see [NIM workload credentials](#nim-workload-credentials). | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
 | **knative-operator** | `ops` | Knative Operator. Installs nothing user-facing by itself: it reconciles the `KnativeServing` resource that `knative-serving` ships. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Operator](https://github.com/knative/operator) |
@@ -69,13 +71,13 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **nfd-ocp-olm** | `core` | OLM installer for Node Feature Discovery on OpenShift. Creates the OperatorGroup and Subscription resources that install NFD via the Operator Lifecycle Manager. Paired with `nfd-ocp`. OCP-specific. | [Node Feature Discovery (Certified)](https://catalog.redhat.com/software/container-stacks/detail/5ec53e8c110f56bd24f5f8db) |
 | **nfd-ocp** | `core` | Node Feature Discovery CR for OpenShift. Configures NFD's operand (worker, topology updater) via a NodeFeatureDiscovery custom resource. Deployed after `nfd-ocp-olm`. OCP-specific. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
 | **gpu-operator-ocp-olm** | `core` | OLM installer for the GPU Operator on OpenShift. Creates the OperatorGroup and Subscription resources that install the certified GPU Operator via the Operator Lifecycle Manager. Paired with `gpu-operator-ocp`. OCP-specific. | [NVIDIA GPU Operator (Certified)](https://catalog.redhat.com/software/container-stacks/detail/5e7b210b8a3c1e00013d636d) |
-| **gpu-operator-ocp** | `core` | GPU Operator ClusterPolicy CR for OpenShift. Configures the GPU Operator's runtime behavior (driver, toolkit, DCGM, device plugin, MIG manager) via a ClusterPolicy custom resource. Deployed after `gpu-operator-ocp-olm`. OCP-specific. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
+| **gpu-operator-ocp** | `core` | GPU Operator ClusterPolicy CR for OpenShift. Configures the GPU Operator's runtime behavior (driver, toolkit, DCGM, device plugin, MIG manager) via a ClusterPolicy custom resource. Pins the DCGM operands by digest to the images the certified v26.7.1 bundle ships, so the exporter emits no per-link NVLink series (see [DCGM operands pinned](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair)). Deployed after `gpu-operator-ocp-olm`. OCP-specific. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
 | **network-operator-ocp-olm** | `core` | OLM installer for the Network Operator on OpenShift. Creates the OperatorGroup and Subscription resources that install the certified Network Operator via the Operator Lifecycle Manager. Paired with `network-operator-ocp`. OCP-specific. | [NVIDIA Network Operator (Certified)](https://catalog.redhat.com/software/container-stacks/detail/60bfbc14e1207e67e9e29585) |
 | **network-operator-ocp** | `core` | Network Operator NicClusterPolicy CR for OpenShift. Configures RDMA, MOFED driver, shared device plugin, and NV-IPAM via a NicClusterPolicy custom resource. Deployed after `network-operator-ocp-olm`. OCP-specific. | [NVIDIA Network Operator](https://github.com/Mellanox/network-operator) |
 | **cert-manager-ocp-olm** | `core` | OLM installer for cert-manager on OpenShift. Creates the OperatorGroup and Subscription resources that install the certified cert-manager Operator via the Operator Lifecycle Manager. Paired with `cert-manager-ocp`. OCP-specific. | [cert-manager (Certified)](https://catalog.redhat.com/software/container-stacks/detail/5ec3f5a5eebc3d6acb0ee71c) |
 | **cert-manager-ocp** | `core` | cert-manager CertManager CR for OpenShift. The operand Deployments (controller, cainjector, webhook) land in a hardcoded `cert-manager` namespace regardless of the operator's own namespace. Deployed after `cert-manager-ocp-olm`. OCP-specific. | [cert-manager](https://github.com/cert-manager/cert-manager) |
 | **prometheus-adapter-ocp** | `ops` | Prometheus Adapter for OpenShift. Reuses the same upstream chart as `prometheus-adapter`, pointed at OCP's built-in Thanos Querier instead of kube-prometheus-stack (which stays disabled on OCP). No certified OCP operator exists for this component. OCP-specific. | [prometheus-adapter](https://github.com/kubernetes-sigs/prometheus-adapter) |
-| **nvidia-dra-driver-gpu-ocp** | `core` | NVIDIA DRA GPU driver for OpenShift. Reuses the same upstream chart as `nvidia-dra-driver-gpu`, with an added SCC RoleBinding granting the kubelet-plugin DaemonSet the host device access OCP's default restricted-v2 SCC forbids. No certified OCP operator exists for this component. OCP-specific. Known limitation: the driver-version annotation injected onto the DRA pod templates falls back to the `gpu-operator-ocp-olm` Subscription channel, which changes on a channel re-pin but not on every in-channel OLM auto-upgrade — so the stale-NVML rollout gate (#973) can still miss an in-channel driver bump on OCP; tracked in [#2135](https://github.com/NVIDIA/aicr/issues/2135). | [NVIDIA DRA Driver](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu) |
+| **nvidia-dra-driver-gpu-ocp** | `core` | NVIDIA DRA GPU driver for OpenShift. Reuses the same upstream chart as `nvidia-dra-driver-gpu`, with an added SCC RoleBinding granting the kubelet-plugin DaemonSet the host device access OCP's default restricted-v2 SCC forbids. No certified OCP operator exists for this component. OCP-specific. Known limitation: the driver-version annotation injected onto the DRA pod templates falls back to the `gpu-operator-ocp-olm` Subscription channel, which changes on a channel re-pin but not when OLM upgrades within the channel — an upgrade approved under the stock Manual pin, or an automatic one when the pin is dropped — so the stale-NVML rollout gate (#973) can still miss an in-channel driver bump on OCP; tracked in [#2135](https://github.com/NVIDIA/aicr/issues/2135). | [NVIDIA DRA Driver](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu) |
 | **k8s-nim-operator-ocp** | `ops` | NVIDIA NIM Operator for OpenShift. Reuses the same upstream chart as `k8s-nim-operator`, with OCP-specific RBAC. Requires `cert-manager-ocp` for admission-webhook TLS. OCP-specific. | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
 
 ## Vera Rubin NVL72 Preview coverage
@@ -375,6 +377,31 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent training -o re
 ```
 
 The output lists every component with its pinned version and configuration values.
+
+## EKS AL2023 Container Toolkit Device Isolation
+
+The `os=amazonlinux` EKS leaves (`h100-`, `gb200-`, `gb300-` and `rtx-pro-6000-eks-amazonlinux-inference`, plus `h100-eks-amazonlinux-inference-dynamo`, which inherits from the h100 leaf) run on the NVIDIA AL2023 AMI (`AL2023_x86_64_NVIDIA` or `AL2023_ARM_64_NVIDIA`). The AMI preinstalls the NVIDIA container toolkit, and the leaves set `toolkit.enabled=false`, so no GPU Operator toolkit DaemonSet writes `/etc/nvidia-container-runtime/config.toml`. AICR also disables `nodewright-customizations` on these leaves, so no NodeWright package sets the toolkit keys either. They are set at node boot, through the AMI's `nodeadm` configuration.
+
+The toolkit's upstream defaults are permissive: `accept-nvidia-visible-devices-envvar-when-unprivileged = true` lets an unprivileged pod whose image sets `NVIDIA_VISIBLE_DEVICES=all` (the default in most CUDA base images) receive every GPU on the host with no Kubernetes allocation, which breaks container-level GPU isolation and fails the `secure-accelerator-access` conformance check. These leaves list that check, so a node that keeps those defaults fails it. Set both keys through the node's `NodeConfig` (EKS AMI [`v20261107`](https://github.com/awslabs/amazon-eks-ami/releases/tag/v20261107) or newer, [amazon-eks-ami#2875](https://github.com/awslabs/amazon-eks-ami/pull/2875)):
+
+```yaml
+---
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  nvidiaContainerRuntime:
+    config: |
+      accept-nvidia-visible-devices-envvar-when-unprivileged = false
+      accept-nvidia-visible-devices-as-volume-mounts = true
+```
+
+`nodeadm` merges the inline TOML into `/etc/nvidia-container-runtime/config.toml` when it runs at boot, and ignores it, with a warning, on a node that has no NVIDIA container runtime, so the same `NodeConfig` can be shared with CPU node groups. Supply it in the node's user data alongside the rest of the `NodeConfig` (for a managed node group, the launch template's user data), or as a drop-in file under `/etc/eks/nodeadm.d/`. It applies at boot, so replace running GPU nodes to pick it up. An AMI older than `v20261107` has no `nvidiaContainerRuntime` field; use a newer AMI. See the [nodeadm documentation](https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/doc/examples.md#configuring-the-nvidia-container-runtime) for the merge behaviour.
+
+Pods the device plugin allocates should still get their GPUs: the base GPU Operator values list `cdi-cri,cdi-annotations,volume-mounts` as the device-list strategy, none of which relies on the env var that the first key closes.
+
+**Scope of the hardening.** Setting the env-var key to `false` closes the `NVIDIA_VISIBLE_DEVICES` env-var path, which is the path `secure-accelerator-access` exercises. Setting `accept-nvidia-visible-devices-as-volume-mounts = true` keeps the volume-mounts allocation strategy working for legitimately allocated pods, but it leaves the **volume-mounts device-request path open**: a pod that declares a `/dev/null`-backed mount whose destination is under `/var/run/nvidia-container-devices` can still select devices. This is the same posture as the AKS and OKE recipes, and as GPU-Operator-managed mode. Full multi-tenant isolation additionally requires an admission policy that restricts such a mount. A green `secure-accelerator-access` result confirms the env-var path is closed, not that isolation is complete.
+
+AICR cannot read a node's `config.toml` or `NodeConfig`, so `aicr bundle` does not check that the keys are set. Run `aicr validate --recipe recipe.yaml --phase conformance` to confirm. Live validation of this procedure on an AL2023 GPU node is tracked under [#3272](https://github.com/NVIDIA/aicr/issues/3272).
 
 ## GKE Device-Plugin Ownership
 
@@ -705,7 +732,7 @@ NVSentinel watches GPUs, drivers, NVLink and syslog. It does not watch the rest 
 | OKE | ships `oke-node-problem-detector`, disabled behind the `oci.oraclecloud.com/oke-node-problem-detector-enabled=true` node label | blocked — the label is operator-settable and invisible at bundle time, so a second instance cannot be ruled out |
 | OCP | — | blocked — needs a SecurityContextConstraints binding AICR does not ship |
 | CKS | NPD observed in the reference RTX PRO 6000 cluster; provider-wide ownership is unqualified | blocked — CKS is not on the verified allowlist |
-| LKE, BCM, Metal3, k0s, MK8s, NVKE, generic | unverified | blocked until someone confirms they run none |
+| LKE, BCM, Metal3, k0s, MK8s, NVKE, Mistral, generic | unverified | blocked until someone confirms they run none |
 
 The gate is an allowlist, not a denylist: a platform is permitted only once someone has checked it runs no NPD of its own. To qualify a new one, verify that, then add it to `npdQualifiedServices` in `pkg/bundler/validations/checks.go`.
 
@@ -718,7 +745,7 @@ The gate is an allowlist, not a denylist: a platform is permitted only once some
 | `ocp` | the privileged DaemonSet needs a SecurityContextConstraints binding AICR does not ship — it would bundle cleanly, then fail admission |
 | `os: talos` | `os-talos` relocates privileged components into `privileged-*` namespaces for Pod Security Admission, but not NPD, so it would land in a restricted namespace |
 | `cks` | not allowlisted; the reference RTX PRO 6000 cluster already runs NPD, so a second installation has not been qualified |
-| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `generic` | unverified — nobody has checked whether they run their own |
+| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
 | no criteria at all | the platform is unknown, and could be any of the above |
 
 Each rejection names what would resolve it. Disabling the component explicitly (`--set node-problem-detector:enabled=false`) always skips the gate.
@@ -1005,7 +1032,7 @@ AICR leaves `tls.certManagementPolicy` at Percona's default, `auto`, so the oper
 
 **What is qualified.** The render tests pin the resolved action map, each step's `--dry-run`, the Deployments it renders and the images it pulls, a KWOK lane bundles and deploys each step onto an EKS leaf with the helm deployer, and the remediation step with Argo CD and Flux too, and a Kind e2e (`tests/e2e/nvsentinel-remediation/`) drives synthetic faults through the observe step's dry-run pipeline. `fault-remediation` returns on dry-run before it selects a repair kind, so no log names `GPUReset`; the e2e instead asserts what only the GPU-scoped mapping does, rejecting a `COMPONENT_RESET` event that carries no GPU UUID. Two Kind e2es run the remediation step live on synthetic faults: the [log collector's](#diagnostics-capture) (`tests/e2e/nvsentinel-log-collector/`) cordons and drains the node and creates the GPU reset request, and the post-reboot validation e2e (`tests/e2e/nvsentinel-post-remediation-validation/`) cordons and drains it, waits for `fault-remediation`'s reboot request to complete through NVSentinel's simulated Kind provider, and holds the node for its ValidationRequest. The [Slurm drain e2e](#slurm-drain-through-slinky) runs the quarantine step with the `nvsentinel-slinky-drainer` mixin. No default CI job resets a real GPU or reboots a node; a UAT run dispatched with `nvsentinel_remediation: remediation` runs both steps on real hardware. Treat both steps as qualified up to the decision, not the execution, and trial them on a cluster you can afford to have cordoned and rebooted.
 
-**NVSentinel is included by default, not universally required.** `recipes/overlays/base.yaml` includes it unconditionally, so every recipe carries it unless something later removes it, and ADR-018 classifies it as `core` as a named exception: a GPU pod runs without it, but its remediation cordons, drains, and reboots GPU nodes, which makes it part of keeping the GPU runtime healthy. Two things can still remove it: an overlay that overrides `enabled` (the OCP overlay does), and a bundle-time exclusion on a platform whose presence is not profile-locked (EKS, and GKE-COS and OKE, whose profiles reference it as optional). Only the AKS `gpuStack` profile makes its presence mandatory — see [NVSentinel presence on the profiled families](#nvsentinel-on-provider-installed-driver-platforms) below.
+**NVSentinel is included by default, not universally required.** `recipes/overlays/base.yaml` includes it unconditionally, so every recipe carries it unless something later removes it, and ADR-018 classifies it as `core` as a named exception: a GPU pod runs without it, but its remediation cordons, drains, and reboots GPU nodes, which makes it part of keeping the GPU runtime healthy. Two things can still remove it: an overlay that overrides `enabled` (the OCP overlay does), and a bundle-time exclusion on a platform whose presence is not profile-locked (EKS, and GKE-COS, OKE and Mistral, whose profiles reference it as optional). Only the AKS `gpuStack` profile makes its presence mandatory — see [NVSentinel presence on the profiled families](#nvsentinel-on-provider-installed-driver-platforms) below.
 
 **The per-platform values AICR sets are platform-correctness values, not remediation policy.** `labeler.assumeDriverInstalled`, the RuntimeClass names (`metadata-collector.runtimeClassName` and janitor's reset Job) and the reset Job's driver root describe facts about the target cluster that the chart cannot infer — who installs the driver, where it lives, and what the RuntimeClass is named. [NVSentinel on Provider-Installed-Driver Platforms](#nvsentinel-on-provider-installed-driver-platforms) gives the per-platform values, when an explicit value is needed, and what each failure looks like when it is missing. Which components run is a different matter and stays upstream's call.
 
@@ -1617,6 +1644,8 @@ The recipes now carry that value wherever it is needed ([#2181](https://github.c
 | GKE COS `gpuStack=dra` | the bundle's `gcp-driver-installer` DaemonSet | `false` | the `gpuStack` profile |
 | OKE `gpuStack=oci-managed` (default) | none — driver is in the node image; OKE's `NvidiaGpuPlugin` add-on advertises | `true` | the `gpuStack` profile |
 | OKE `gpuStack=operator-managed` | the operator's driver pod | `false` | the `gpuStack` profile |
+| Mistral `gpuStack=mistral-managed` (default) | none the labeler recognizes — the driver pods of Mistral's GPU Operator do not carry the app label it watches | `true` | the `gpuStack` profile |
+| Mistral `gpuStack=operator-managed` | the operator's driver pod | `false` | the `gpuStack` profile |
 | EKS (except os=amazonlinux) | the operator's driver pod | unset (chart default `false`) | — |
 | EKS `os=amazonlinux` leaves (require the NVIDIA AL2023 AMI) | none — driver is in the AMI | `true` | the leaf overlay (these leaves have no profile) |
 | Kind (nvkind) | none — driver is host-installed | `true` | the overlay (Kind has no profile) |
@@ -1627,9 +1656,9 @@ The explicit `false` on the operator-managed variants is deliberate rather than 
 
 **NVSentinel presence on the profiled families.** The AKS `gpuStack` profile names nvsentinel, so its presence is profile-owned there: `--set nv-sentinel:enabled=false` and a `bundlers=` list that omits it are both rejected. That is intended — NVSentinel is a required component for AKS deployments.
 
-The GKE-COS and OKE `gpuStack` profiles reference nvsentinel as `optional` ([#2978](https://github.com/NVIDIA/aicr/issues/2978)). They own `labeler.assumeDriverInstalled` (and, on OKE, the janitor GPU-reset settings) but not presence, so `--set nv-sentinel:enabled=false` removes the component — for example when NVSentinel is deployed outside AICR. When the bundle does include NVSentinel, the owned values are locked as on AKS. An externally deployed NVSentinel must set `labeler.assumeDriverInstalled` to match the cluster's `gpuStack` value itself; AICR does not verify it. A recipe generated before this change still locks presence, so regenerate it with `aicr recipe` before bundling without NVSentinel. NVSentinel is also optional on platforms with no `gpuStack` profile, such as EKS.
+The GKE-COS, OKE and Mistral `gpuStack` profiles reference nvsentinel as `optional` ([#2978](https://github.com/NVIDIA/aicr/issues/2978)). They own `labeler.assumeDriverInstalled` (and, on OKE, the janitor GPU-reset settings) but not presence, so `--set nv-sentinel:enabled=false` removes the component — for example when NVSentinel is deployed outside AICR. When the bundle does include NVSentinel, the owned values are locked as on AKS. An externally deployed NVSentinel must set `labeler.assumeDriverInstalled` to match the cluster's `gpuStack` value itself; AICR does not verify it. A recipe generated before this change still locks presence, so regenerate it with `aicr recipe` before bundling without NVSentinel. NVSentinel is also optional on platforms with no `gpuStack` profile, such as EKS.
 
-AKS, GKE-COS, and OKE get the install-time profile lock; Kind, k0s, RKE2, and the EKS `os=amazonlinux` leaves set the value at overlay level, so a bundle-time or declared-dynamic change is still rejected by the gate below, but a manual post-generation edit to the rendered Helm values is not.
+AKS, GKE-COS, OKE and Mistral get the install-time profile lock; Kind, k0s, RKE2, and the EKS `os=amazonlinux` leaves set the value at overlay level, so a bundle-time or declared-dynamic change is still rejected by the gate below, but a manual post-generation edit to the rendered Helm values is not.
 
 If you do need to set it yourself on an unlisted platform, it is an ordinary override:
 
@@ -1681,6 +1710,79 @@ aicr bundle -r recipe.yaml \
 ```
 
 See [AKS GPU Setup](../integrator/aks-gpu-setup.md#default-use-the-aks-azure-managed-profile) for the per-profile guidance.
+
+## Enabling Snapshot with Dynamo
+
+**snapshot** ([ai-dynamo/snapshot](https://github.com/ai-dynamo/snapshot)) is GPU checkpoint/restore: an operator and a privileged node agent that checkpoint an initialized inference replica and restore it in seconds instead of starting it from scratch. It is unrelated to the `aicr snapshot` command, which captures cluster state.
+
+Dynamo's platform chart lists Snapshot as an optional dependency, off by default. AICR installs it as its own component, and no stock recipe selects it ([ADR-024](https://github.com/NVIDIA/aicr/blob/main/docs/design/024-lws-optional-component.md) draws the same boundary for `lws`).
+
+**Opt in via the `dynamo-snapshot` mixin** on your own overlay that inherits a Dynamo leaf:
+
+```yaml
+# <dir>/overlays/h100-eks-ubuntu-inference-dynamo-snapshot.yaml
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: h100-eks-ubuntu-inference-dynamo-snapshot
+spec:
+  base: h100-eks-ubuntu-inference-dynamo
+  criteria:
+    service: eks
+    accelerator: h100
+    os: ubuntu
+    intent: inference
+    platform: dynamo
+  mixins:
+    - dynamo-snapshot
+```
+
+The mixin needs a recipe that already includes `dynamo-platform`; on any other recipe, resolution fails. The overlay must be in the resolved catalog (see [Audit Logging and Tracing](#audit-logging-and-tracing)): place it at `<dir>/overlays/`, add `<dir>/registry.yaml` with the [minimal stub](../integrator/data-extension.md#registryyaml-is-required) (`apiVersion: aicr.run/v1beta1`, `kind: ComponentRegistry`, `components: []`), and load it with `--data <dir>`. Passing the overlay file to `aicr bundle -r` or `aicr validate -r` never reads `spec.mixins`.
+
+```shell
+aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --platform dynamo \
+  --data ./my-data -o recipe.yaml
+```
+
+The mixin adds `snapshot` after `gpu-operator` and ahead of `dynamo-platform`, and sets `dynamo-operator.checkpoint.enabled: true`. The version is the registry default, which is the one the pinned `dynamo-platform` declares (`0.2.0` for Dynamo 1.6.2). Snapshot 0.3.0 breaks Dynamo 1.6.2's restore, so bump the two together.
+
+A mixin cannot add validation checks, so to check the cluster against Snapshot's prerequisites, add `snapshot-requirements` to the overlay's `spec.validation.deployment.checks`, where it joins the checks the leaf already runs; see [Checking a cluster for Snapshot](validation.md#checking-a-cluster-for-snapshot).
+
+**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace. When you pass neither, `aicr bundle` warns but does not fail. It does not warn when `--dynamic` defers `storage.pvc.storageClass`, or a path above it, to install time; deferring only `storage.pvc.create` still warns, since the claim it can create has no class. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
+
+```shell
+aicr bundle -r recipe.yaml --data ./my-data --shared-storage-class my-rwx-class -o ./bundles
+
+aicr bundle -r recipe.yaml --data ./my-data \
+  --set snapshot:storage.pvc.create=false \
+  --set snapshot:storage.pvc.name=my-checkpoint-claim \
+  -o ./bundles
+```
+
+Only the Snapshot agent and operator may write to the checkpoint store. The agent restores those checkpoints into workloads, so anyone who can write to a shared NFS or EFS export controls what restored replicas run. Upstream requires the store to prevent unauthorized modification through filesystem permissions or the storage server's access controls ([storage.md](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/operations/storage.md)). Limit read access to the agent and operator as well: each checkpoint holds the captured worker's CPU and GPU memory, including model weights and any credentials it held in memory, such as Hugging Face or NGC tokens.
+
+The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snapshot leaves the claim and its checkpoints behind. Keep read and write access limited until you delete it by hand.
+
+**GPU stacks.** The agent runs under the RuntimeClass the GPU Operator creates as `nvidia`. These Dynamo leaves do not provide it by default and are not supported: `h100-aks-ubuntu-inference-dynamo` (the azure-managed GPU stack names it `nvidia-container-runtime`), `gb200-oke-ubuntu-inference-dynamo` (the oci-managed stack runs `runc` on CRI-O), and `vera-rubin-nvl72-rke2-ubuntu-inference-dynamo` and `b300-mk8s-ubuntu-inference-dynamo` (the GPU Operator runs in NRI mode, which creates no RuntimeClass).
+
+**Sizing.** The agent's defaults suit large GPU nodes, and the PageBroker reserves a transfer ring of host memory (4 GiB per visible GPU by default) that a lower `pageBroker.resources` does not shrink. Size it with `pageBroker.transferBufferCount` and `pageBroker.transferChunkBytes`, and override `pageBroker.resources`, `daemonset.resources` and `pageBroker.staging.sizeLimit` to match.
+
+**RKE2.** The `rke2` recipe and every recipe built on it except `rke2-sles`, including the `vera-rubin-nvl72-rke2-*` leaves, run the GPU Operator in NRI mode, which creates no `nvidia` RuntimeClass, so Snapshot is not supported on them. `rke2-sles` turns NRI off and keeps the `nvidia` RuntimeClass. There, and on any RKE2 cluster whose GPU Operator creates that RuntimeClass, also set `snapshot:runtime.socketPath=/run/k3s/containerd/containerd.sock` and `snapshot:runtime.storageDir=/var/lib/rancher/rke2/agent/containerd`.
+
+**Privileged agent.** The `snapshot-agent` DaemonSet runs privileged with `hostPID`, `hostIPC` and `hostNetwork`, so the `snapshot` namespace must allow privileged pods. Where Pod Security Standards are enforced, label it `pod-security.kubernetes.io/enforce=privileged` before the install. The agent also tolerates every taint: the chart puts `operator: Exists` ahead of `daemonset.tolerations` ([daemonset.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/daemonset.yaml#L58-L63)), so `--accelerated-node-toleration` adds nothing, and a taint, such as a quarantine taint or a dedicated pool's, does not keep it off a node. Only its node selector decides where it runs: the chart's `nvidia.com/gpu.present: "true"` merged with any `--accelerated-node-selector`.
+
+**Cluster-wide grants.** The chart binds the agent's and the operator's ClusterRoles with ClusterRoleBindings, so these grants hold in every namespace ([role.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/role.yaml), [rolebinding.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/rolebinding.yaml), [operator-rbac.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/operator-rbac.yaml)):
+
+- The agent can get, list, watch, patch and update pods, patch `pods/status`, get, patch and update Jobs, get, create, update and delete Leases, and create and patch Events. It also reads DRA ResourceClaims and ResourceSlices, PodSnapshots and PodSnapshotContents, and updates PodSnapshotContent status. It runs on every GPU node, so a compromised GPU node can, unless admission control prevents it, replace a running pod's container image, since a pod update may change it ([Kubernetes pod update rules](https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/apis/core/validation/validation.go#L5634-L5642)), and so run its own code with that pod's service account and mounts in any namespace. It can also modify Jobs anywhere in the cluster and rewrite or delete any Lease, including leader-election locks and node heartbeats.
+- The operator can create, get, list, watch and delete Jobs, read pods, create and patch Events, and manage Snapshot's own resources. While `crdUpgrade.enabled` is on, the default, it can also create, list and watch CustomResourceDefinitions of any name, and get and patch Snapshot's three. Unless admission control prevents it, a Job's pods can run any image as any ServiceAccount in the Job's namespace and mount that namespace's Secrets ([RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation)), so the operator's identity reaches every namespace at least as far as the agent's. Protect the operator's service account token and the node it runs on as you protect the agent's.
+
+**Requirements** (Snapshot's [README](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/README.md) at v0.2.0): Linux kernel 5.13 or newer, containerd or CRI-O, GPU Operator 26.3 or newer with CUDA driver 580 or newer and MIG disabled, and a ReadWriteMany storage class. The chart defaults to containerd; on CRI-O, set `snapshot:runtime.type=crio`.
+
+**Maturity and limitations** (as of v0.2.0). Upstream says Snapshot's APIs may still change, so it is not yet recommended for production-critical workloads. It supports single-node workloads only, on x86_64 or arm64 Linux nodes, not vGPU, and a restore needs a node with matching GPU hardware and driver versions. A workload with a tool that intercepts `libcuda.so` calls, such as Datadog GPU monitoring, may fail or hang after a restore, so turn that interception off for workloads you checkpoint ([Limitations](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/limitations.md)). In a Dynamo deployment, that means workers that run on one node.
+
+**Restore failures.** On some nodes a restore fails inside CRIU unless `config.criu.mntnsCompatMode` is `true` ([ai-dynamo/snapshot#144](https://github.com/ai-dynamo/snapshot/issues/144)). Set it before the checkpoint is taken: checkpoints taken earlier keep failing.
+
+**Upgrades.** `snapshot` does not set `ownsCRDs`: the chart's crd-installer applies its three CRDs on every rollout (`crdUpgrade.enabled`, default `true`), so keep that on.
 
 ## Enabling NVCRE
 
@@ -2927,9 +3029,9 @@ Every stock recipe installs it except `ocp` and
 `b300-mk8s-ubuntu-inference-dynamo`.
 
 - Its bundled metrics-server is on only where the platform ships no resource
-  metrics API: EKS, OKE, LKE, NVKE, CKS, Kind, and generic GB300. On LKE
-  and Kind it skips kubelet certificate verification, which their kubelet
-  certificates cannot pass. On EKS it runs on the host network, so it can reach
+  metrics API: EKS, OKE, LKE, NVKE, CKS, Kind, generic GB300, and Mistral
+  GB300. On LKE, Kind, and Mistral it skips kubelet certificate verification,
+  which their kubelet certificates cannot pass. On EKS it runs on the host network, so it can reach
   kubelets when VPC CNI custom networking puts pods in a different security
   group from their nodes.
   Where a cluster already serves the resource metrics API, such as an OKE or
@@ -3768,6 +3870,8 @@ The most recent such change corrected the PCIe TX/RX declarations: `DCGM_FI_PROF
 
 AICR pins the GPU Operator's DCGM operands to `dcgm 4.6.1-1-ubuntu24.04` and `dcgm-exporter 4.6.1-4.8.4-distroless` for every recipe that uses the `gpu-operator` Helm component, overriding the v26.7.3 chart defaults (`4.7.0` and `4.9.0`). Exporter `4.9.0` treats a refused NVLink field watch as fatal, so wherever DCGM refuses that watch the exporter crashloops and every metric it serves on that node disappears. See [#4135](https://github.com/NVIDIA/aicr/issues/4135); upstream [dcgm-exporter#777](https://github.com/NVIDIA/dcgm-exporter/issues/777) reports the same symptom on hardware with no NVSwitch.
 
+`gpu-operator-ocp` pins its DCGM operands separately. The ClusterPolicy fields override the certified operator's image references, so it pins the `dcgm` and `dcgm-exporter` images that the certified v26.7.1 bundle ships, by digest, instead of the tags above. The digests come from v26.7.1, not the v26.7.3 bundle the Subscription installs, so an air-gapped cluster must mirror them in addition to that bundle, and the pins hold whatever CSV is approved. Remove the Helm-path pin once a gpu-operator release ships an exporter that survives a refused watch, and remove this one once `gpu-operator-ocp-olm` pins a CSV whose exporter does.
+
 **If you already run an unpinned v26.7.3 bundle, re-rendering costs you the per-link NVLink series.** Exporter `4.9.0` builds a separate NVLink collector and emits `DCGM_FI_PROF_NVLINK_TX_BYTES` / `RX_BYTES` per link, labelled `nvlink="N"`. `4.8.4` classifies fields 1011/1012 as GPU fields and watches them per GPU only, so those per-link samples stop. Measured live: 288 samples per exporter pod to 0 on AKS H100, 144 to 0 on EKS GB300. Aggregate per-GPU NVLink TX/RX is unaffected.
 
 Re-point any dashboard, alert or recording rule that breaks out individual links before re-rendering. `aicr upgrade-check` does not flag this: the chart version does not move (v26.7.3 to v26.7.3), so the transition emits no row.
@@ -3918,6 +4022,43 @@ For example, on AKS:
 kubectl get nicclusterpolicy nic-cluster-policy \
   -o jsonpath='{.spec.ofedDriver.version}{"\n"}'
 ```
+
+### `gpu-operator-ocp-olm` and `cert-manager-ocp-olm`: Subscriptions pinned to a CSV under Manual approval
+
+Earlier bundles subscribed both operators to their channel under Automatic approval. Newer bundles pin an exact CSV (`gpu-operator-certified.v26.7.3`, `cert-manager-operator.v1.20.1`) with Manual approval, and ship the OperatorGroup and Subscription as ordinary release resources instead of Helm hooks. Before upgrading a cluster deployed from an earlier bundle:
+
+- Check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes. A cluster already newer than the pin cannot move back to it.
+- Under Manual approval, a pinned cluster no longer picks up in-channel upgrades on its own, including ones that carry security fixes for the operator or its operand images, except the DCGM operands, which `gpu-operator-ocp` pins by digest until the pins change. Read each pending InstallPlan against the operator's security advisories before leaving it unapproved, as [Later versions](../integrator/openshift.md#later-versions) describes.
+- On Flux, set `spec.upgrade.serverSideApply: enabled` on the `gpu-operator-ocp-olm` and `cert-manager-ocp-olm` `HelmRelease` objects before the first upgrade if Flux first installed them client-side; otherwise the upgrade adopts the Subscription without its new spec and it stays unpinned. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade: the rollback removes the OperatorGroup and Subscription, and the earlier hooks do not run to re-create them. See [Deployers](../integrator/openshift.md#deployers).
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
+
+### `network-operator-ocp-olm`: Subscription pinned to a CSV under Manual approval
+
+Bundles now pin `nvidia-network-operator.v26.7.1` on channel `v26.7` with Manual approval, the same way as the [GPU Operator and cert-manager](#gpu-operator-ocp-olm-and-cert-manager-ocp-olm-subscriptions-pinned-to-a-csv-under-manual-approval), and ship the OperatorGroup and Subscription as ordinary release resources instead of Helm hooks. Released bundles up to v1.4.0 subscribed to package `nvidia-network-operator-certified` on channel `v24.7`, which never installed the operator; only bundles built from `main` since the package fix followed `v26.7` under Automatic approval. Before upgrading:
+
+- From v1.4.0 or earlier, follow [Network Operator Subscription Rename](../integrator/openshift.md#network-operator-subscription-rename). On Flux the old Subscription survives the upgrade and keeps the new one in `ResolutionFailed`, so there is no pinned InstallPlan to approve until it is deleted.
+- From a bundle that followed `v26.7`, check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes. A cluster already newer than the pin cannot move back to it.
+- Under Manual approval, a pinned cluster no longer picks up in-channel upgrades on its own, including ones that carry security fixes for the operator or its operand images. Read each pending InstallPlan against the operator's security advisories before leaving it unapproved, as [Later versions](../integrator/openshift.md#later-versions) describes.
+- On Flux, set `spec.upgrade.serverSideApply: enabled` on the `network-operator-ocp-olm` `HelmRelease` before the first upgrade if Flux first installed it client-side; otherwise the upgrade adopts the Subscription and the OperatorGroup without their new spec, so the Subscription stays unpinned and, from v1.4.0, the OperatorGroup keeps targeting all namespaces. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade, including through rollback remediation you configured on the HelmRelease: the rollback removes the OperatorGroup and Subscription, the earlier hooks do not run to re-create them, and the CSV fails with `NoOperatorGroup`. Remove any upgrade remediation from this HelmRelease until the first upgrade has succeeded. See [Deployers](../integrator/openshift.md#deployers).
+- On Argo CD, the Subscription carries `argocd.argoproj.io/ignore-healthcheck: "true"`, so the Subscription no longer holds the Application back: it can report `Healthy` while the install waits for approval, and also when the Subscription is in `ResolutionFailed`, as long as its other resources are healthy. Check the Subscription's conditions and the pinned CSV by name before relying on it, as [Deployers](../integrator/openshift.md#deployers) describes.
+- A fresh install now stops at `network-operator-ocp` until the Network Operator's InstallPlan is approved; see [Approving the install](../integrator/openshift.md#approving-the-install).
+- Compatibility change with `--readiness-hooks`: the `network-operator-ocp-olm` readiness gate now accepts only the CSV OLM installed for the stock `nvidia-network-operator` package in the `nvidia-network-operator` namespace. A bundle that overrides `subscription.name` passed the earlier gate on any `Succeeded` CSV in that namespace; it now times out unless you supply a gate that matches your package, as `components/network-operator-ocp-olm/readiness.yaml` in the directory you pass to `aicr bundle --data`, which replaces the embedded gate; that directory also needs a [`registry.yaml`](../integrator/data-extension.md#registryyaml-is-required). A `namespace` override already needed a matching gate, because both gates name that namespace.
+- Unchanged limitation: the gate does not check the version, so an older CSV of the same package also passes it. Check the pinned CSV by name as [Approving the install](../integrator/openshift.md#approving-the-install) describes.
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
+
+### `nfd-ocp-olm`: Subscription pinned per OpenShift release
+
+Bundles now ship the NFD OperatorGroup and Subscription as ordinary release resources instead of Helm hooks, and can pin NFD: `--set nfdocpolm:openshiftVersion=<release>` installs the build pinned for that OpenShift release with Manual approval, as [NFD](../integrator/openshift.md#nfd) describes, and `subscription.startingCSV` now pins a build the same way, where earlier templates ignored it. Without either, NFD keeps following its channel, as before: under Automatic approval by default, or, with `subscription.installPlanApproval` set to `Manual`, waiting for each InstallPlan to be approved. Before upgrading:
+
+- Setting `openshiftVersion` on a cluster deployed from an earlier bundle: check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes. A cluster already newer than the pinned build cannot move back to it. A pinned cluster no longer picks up in-channel upgrades on its own, including security fixes; see [Later versions](../integrator/openshift.md#later-versions).
+- On Flux, with or without `openshiftVersion`, set `spec.upgrade.serverSideApply: enabled` on the `nfd-ocp-olm` `HelmRelease` before the first upgrade if Flux first installed it client-side; otherwise the upgrade adopts the Subscription without its new spec, so a pin does not apply. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade, including through rollback remediation you configured on the HelmRelease: the rollback removes the OperatorGroup and Subscription, the earlier hooks do not run to re-create them, and the CSV fails with `NoOperatorGroup`. Remove any upgrade remediation from this HelmRelease until the first upgrade has succeeded. See [Deployers](../integrator/openshift.md#deployers).
+- Under Manual approval, the default whenever NFD is pinned, a fresh install stops at `nfd-ocp` until NFD's InstallPlan is approved, and on Argo CD the Subscription carries `argocd.argoproj.io/ignore-healthcheck: "true"`; see [Approving the install](../integrator/openshift.md#approving-the-install) and [Deployers](../integrator/openshift.md#deployers).
+- Compatibility change with `--readiness-hooks`: the `nfd-ocp-olm` readiness gate now accepts only the CSV OLM installed for the stock `nfd` package in the `openshift-nfd` namespace, so it no longer passes on cert-manager's copied CSV. A bundle that overrides `subscription.name` passed the earlier gate on any `Succeeded` CSV in that namespace; it now times out unless you supply a matching gate as `components/nfd-ocp-olm/readiness.yaml` in the directory you pass to `aicr bundle --data`; that directory also needs a [`registry.yaml`](../integrator/data-extension.md#registryyaml-is-required).
+- Unchanged limitation: the gate does not check the version, so an older CSV of the same package also passes it. Check the pinned CSV by name as [Approving the install](../integrator/openshift.md#approving-the-install) describes.
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
 
 ### `grove`: `v0.1.0-alpha.8` (or earlier) to `v0.1.0-alpha.12`
 
@@ -4229,9 +4370,11 @@ therefore keeps that release's stricter copy after upgrading. Set `spec.numNodes
 explicitly on every `ComputeDomain`, as AICR's own manifests do; `0` is valid
 under both copies.
 
-**OpenShift (OLM).** The `gpu-operator-ocp-olm` Subscription tracks the
-certified `v26.7` channel, whose v26.7.1 bundle ships the same
-`computedomains` schema as the DRA driver chart. Its CSV declares ownership of
+**OpenShift (OLM).** The `gpu-operator-ocp-olm` Subscription pins
+`gpu-operator-certified.v26.7.3` on the certified `v26.7` channel. That
+bundle's `computedomains` CRD, read from the certified bundle image, has a
+schema identical to the DRA driver chart's (0.5.1), as does the `gpu-operator`
+v26.7.3 Helm chart's. Its CSV declares ownership of
 `computedomains` and `computedomaincliques`, while `nvidia-dra-driver-gpu-ocp`
 also installs `computedomains` from its chart. This pairing has not yet been
 verified on a live OpenShift cluster; see

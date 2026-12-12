@@ -168,7 +168,7 @@ spec:
     platform: kubeflow
 ```
 
-Mixins use `kind: RecipeMixin` and carry only `constraints` and `componentRefs`. They live in `recipes/mixins/` and are applied after inheritance chain merging. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
+Mixins use `kind: RecipeMixin` and carry only `constraints`, `componentRefs` and `requiredComponents`, the components the recipe must already include, from its inheritance chain or an earlier mixin, for the mixin to apply. They live in `recipes/mixins/` and are applied after inheritance chain merging. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
 
 **A mixin only composes when its overlay is part of the resolved catalog.** Passing a leaf overlay file directly — `aicr bundle -r <file>`, `aicr validate -r <file>` — hydrates it by re-resolving `spec.criteria` against the catalog. Only `spec.criteria` is read from the file; `spec.mixins` is not.
 
@@ -206,7 +206,7 @@ When authoring a recipe targeting Talos (`criteria.os: talos`), append the `os-t
 
 **`nvsentinel-slurm-drain-monitor`** turns on NVSentinel's Slurm drain monitor; every `platform: slurm` leaf composes it (`spec.mixins: [nvsentinel-slurm-drain-monitor]`), turning Slurm drain reasons on Slinky worker pods into `STORE_ONLY` health events. It uses the same allowlist mechanism, via `global.slurmDrainMonitor.enabled` and `slurm-drain-monitor.*` entries on `nvsentinel`'s registry entry, and `CheckNVSentinelSlurmDrainMonitorRequiresSlinky` fails the bundle on a recipe without `slinky-slurm`. See [component catalog](../user/component-catalog.md#slurm-drain-monitor) for what it reads, where its events are visible, and its limitations.
 
-**`npd`** installs the upstream `node-problem-detector` DaemonSet, whose Node Conditions the `nvsentinel-object-monitor` policies read. Unlike the NVSentinel mixins above it contributes a brand-new component name rather than composing overrides onto `nvsentinel`, so it needs no `mixinSafeOverridePaths` entry — a mixin may always carry a full `componentRefs` entry for a component no overlay in the chain declares. It is supported only on EKS, Kind and RKE2 — the platforms verified to run no NPD of their own. `CheckNPDNotDuplicatingProviderNPD` fails the bundle on every other platform, including GKE and AKS (which run their own), OKE, OpenShift, Talos and anything unverified. See [component catalog](../user/component-catalog.md#node-problem-detector) for which platforms need it and why the policies ship `STORE_ONLY`.
+**`npd`** installs the upstream `node-problem-detector` DaemonSet, whose Node Conditions the `nvsentinel-object-monitor` policies read. Unlike the NVSentinel mixins above it contributes a brand-new component name rather than composing overrides onto `nvsentinel`, so it needs no `mixinSafeOverridePaths` entry — a mixin may carry a full `componentRefs` entry for a component no overlay in the chain declares, as long as that component declares no `mixinSafeOverridePaths` allowlist (`npd` declares none; see [recipe.md](../contributor/recipe.md#mixin-composition)). It is supported only on EKS, Kind and RKE2 — the platforms verified to run no NPD of their own. `CheckNPDNotDuplicatingProviderNPD` fails the bundle on every other platform, including GKE and AKS (which run their own), OKE, OpenShift, Talos and anything unverified. See [component catalog](../user/component-catalog.md#node-problem-detector) for which platforms need it and why the policies ship `STORE_ONLY`.
 
 **`nvsentinel-observe`, `nvsentinel-quarantine` and `nvsentinel-remediation`** are the three steps of NVSentinel remediation, adopted one at a time (`spec.mixins: [nvsentinel-observe]`, then swap the name). They set `global.*` toggles and pin `processingStrategy: EXECUTE_REMEDIATION` on the GPU and syslog monitors; observe and remediation also carry the `COMPONENT_RESET` → `GPUReset` action map, and remediation adds the pinned reboot Job image, a three-attempt repair cap and the post-reboot validation rule set (`fault-quarantine.validation.*`), all through the same `mixinSafeOverridePaths` allowlist; every pair sets a shared path, so composing two is a collision error, which is what makes them mutually exclusive. Mixin override keys may not contain a dot, so the GPU-reset template key is `gpureset` rather than upstream's `gpureset-template.yaml`. Each step also sets the same `node-drainer` timing (`deleteAfterTimeoutMinutes`, `evictionTimeoutInSeconds`, `drainGPUPods`, `partialDrainEnabled`). It cannot set the drain mode or the protected namespaces: `userNamespaces` would collide with `nvsentinel-slinky-drainer`, and the namespaces depend on the recipe. So whenever `node-drainer` renders, `aicr bundle` (and `Client.BundleComponents`) generates `systemNamespaces` from the namespaces of every component the recipe declares, and defaults `userNamespaces` to `DeleteAfterTimeout` unless the recipe sets it, sets `podDrainPolicies` (then it is emptied, as the chart requires), or a custom drain owns every node (`pkg/bundler/drainscope`). Like `npd`, each step also carries full `componentRefs` for two components no overlay declares, `psmdb-operator` and `nvsentinel-mongodb`, and wires NVSentinel's `global.datastore.*` to them in place of the chart's embedded `mongodbStore`. A bundle composing a step therefore needs `--system-node-selector`, which `nvsentinel-mongodb` requires. The GPU reset Job's driver root and RuntimeClass are platform facts, set by the platform overlays rather than the mixin. See [component catalog](../user/component-catalog.md#graded-remediation) for what each step does and its prerequisites, and [Drain Scope and Timing](../user/component-catalog.md#drain-scope-and-timing) for the protected namespaces and how to choose a drain mode.
 
@@ -550,6 +550,7 @@ land later; none is implied by Preview alone.
 | `nvke / gb10 / ubuntu / training / kubeflow` | [NVKE GB10 Setup](nvke-gb10-setup.md) | [validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow). Adds Kubeflow Trainer to the training leaf. The default `torch-distributed` runtime image is amd64-only, so set `spec.trainer.image` to an arm64 image such as NGC PyTorch 25.11 |
 | `nvke / gb10 / ubuntu / inference` | [NVKE GB10 Setup](nvke-gb10-setup.md) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference/40e71d0acb503921edf04eb40233699c/sha256-6e8d7e449d85b321bd898d94c14a78b694ba4665d2173f18d574be7b732a0e74.yaml): deployment 4/4 and conformance 7/7 on two DGX Sparks. The gateway uses ClusterIP and is tested from inside the cluster; the recipe declares no performance checks |
 | `nvke / gb10 / ubuntu / inference / dynamo` | [NVKE GB10 Setup](nvke-gb10-setup.md#inference-validation-environment) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference-dynamo`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference-dynamo/40e71d0acb503921edf04eb40233699c/sha256-00bbc64bd9cd149c165b86b5f613a9f327da364dd8c4af0161585be117e03097.yaml): deployment 4/4 and conformance 8/8 from this leaf's own bundle on two DGX Sparks. |
+| `mistral / gb300 / ubuntu / training` | [Mistral GB300 Setup](mistral-gb300-setup.md) | pending: on a Mistral GB300 cluster created with the provider's GPU Operator, an earlier revision of this recipe resolved `service=mistral` and `gpuStack=mistral-managed` from a snapshot, before the `K8s.policy.installedBy` constraint existed. A `mistral-managed` Helm install from another earlier revision deployed every component. Neither has been rerun on the current recipe. No `operator-managed` run, no `aicr validate` run and no signed evidence yet, tracked in [#4288](https://github.com/NVIDIA/aicr/issues/4288) |
 | `eks / h100 / ubuntu / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 | `gke / h100 / cos / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: dashboard publication to [validation.aicr.run](https://validation.aicr.run/). [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/h100-gke-cos-training-runai-gpustack-gke-default/dbb56e2a4e1e31849b47b0b98968fae7/sha256-8b8186dbe375aae1354fae62397da317ff73733a8bc73bd991e3de9c15b2d2db.yaml) for `gpuStack=gke-default`: deployment 6/6, conformance 10/10 and performance 1/1 (`nccl-all-reduce-bw` 337.6 GB/s on two `a3-megagpu-8g` nodes) from this leaf's own bundle, run by hand under a Run:ai 3.0.26 control plane on the same cluster. No UAT lane yet, tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 | `eks / h100 / ubuntu / inference / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: no cluster run yet; live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
@@ -598,6 +599,22 @@ registry that overrides a component's registry default (`defaultVersion` /
 `defaultTag`) takes effect for every overlay that does not pin, while an
 explicit pin still wins. See
 issue [#1616](https://github.com/NVIDIA/aicr/issues/1616).
+
+A Helm pin that changes a component's chart source, name or version also
+turns off the chart digest check for a component whose registry entry sets
+`helm.defaultDigest`. That digest names the registry's own source, chart and
+version, so `aicr bundle --vendor-charts` vendors the pinned chart unchecked
+in every recipe that inherits the pin. An overlay cannot supply a digest of
+its own: a `componentRef` that sets `archiveDigest` is rejected. To keep the
+check on a version you choose, override the registry entry with that version
+and its digest instead of pinning in an overlay. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
+A pin of a component with a `recipes/components/<name>/images.yaml` also
+needs an entry in that file for the pinned version, in the repository or in
+the `--data` tree's copy. Without one, `aicr mirror list` omits the images
+that component's operator launches, with a warning. See
+[Declared Images](../contributor/component.md#declared-images).
 
 ### Configuration Patterns
 
@@ -895,6 +912,14 @@ proof of the provider stack's health. See
 [CoreWeave H100 Setup](cks-h100-setup.md) and
 [CoreWeave RTX PRO 6000 Setup](cks-rtx-pro-6000-setup.md).
 
+**Mistral** declares `gpuStack` over who installs the GPU Operator, through the
+root `install` key: `mistral-managed` (default, `advertiser: external`) gates
+`gpu-operator` off, and `operator-managed` installs it. The values are told
+apart by `K8s.policy.installedBy`, the installer of the NVIDIA `ClusterPolicy`:
+`mistral-managed` requires `foreign` beside a loaded driver and an enabled
+device plugin, and `operator-managed` requires `none || aicr`. An `unknown`
+reading fails both. See [Mistral GB300 Setup](mistral-gb300-setup.md).
+
 For other services, introduce selectable driver-ownership modes only once
 a signal distinguishing those modes exists, and give both values symmetric
 constraints over it. Do not substitute a signal
@@ -924,7 +949,9 @@ Profile declarations are intentionally narrow:
 - A value permits only `constraints` and
   `componentRefs{name,optional,overrides}` in the core mechanism. `valuesFile`,
   component identity/deployment fields, literal dotted keys, nested empty
-  maps, and root `overrides.enabled` are rejected.
+  maps, and root `overrides.enabled` are rejected. Root `overrides.install`
+  is accepted as a bool on a non-optional reference; `install: false` on
+  `gpu-operator` or `gpu-operator-ocp` requires `advertiser: external`.
 - Override leaves must be JSON/YAML scalar values. Finite numbers and YAML
   timestamps are supported; non-finite `.nan`/`.inf` values are rejected
   because every resolved recipe must remain JSON-serializable. Integers must
@@ -980,9 +1007,14 @@ lock on owned paths is enforced per surface:
   closed at Helm render time, even when the value is identical.
 - **Component presence** (the synthetic `enabled` owned path): removal of
   an owned component fails closed, and profile fragments cannot assign
-  `enabled` — so reselecting a profile changes owned **value** paths
-  only, never which components are present. Presence changes are
-  catalog/composition changes.
+  `enabled` — so reselecting a profile never adds a component. Presence
+  changes are catalog/composition changes.
+- **Install gate** (the root `install` owned path): a value may set
+  `install: false` to keep a composed component out of the deployment.
+  The reference stays in the recipe and in the bundle's emitted
+  `recipe.yaml` with `install: false`; a bundle that ships it, or a
+  bundle-time `install` override that differs from the selected value,
+  fails closed.
 - **Optional references**: a `componentRefs` entry with `optional: true`
   owns its override paths but not presence. The bundle may omit the
   component (`--set <component>:enabled=false` or a `bundlers=` list);
@@ -991,8 +1023,8 @@ lock on owned paths is enforced per surface:
   `optional` for a component, an optional reference must assign at least
   one override, and GPU allocation-policy components (`gpu-operator`,
   `nvidia-dra-driver-gpu` and their OCP variants) cannot be optional.
-  The GKE-COS and OKE `gpuStack` profiles reference `nvsentinel` this
-  way.
+  The GKE-COS, OKE and Mistral `gpuStack` profiles reference `nvsentinel`
+  this way.
 
 **Snapshot-driven override — `gpu-operator.driver.enabled`.** When a recipe is
 resolved from a snapshot (via `aicr recipe --snapshot` or

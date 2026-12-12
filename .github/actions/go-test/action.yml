@@ -251,6 +251,19 @@ runs:
         coverage_file: ./coverage.out
         threshold: ${{ inputs.coverage_threshold }}
 
+    # The module-only entry serves jobs that need modules but none of shard a's
+    # race build objects (qualification's coverage merge). It is looked up on
+    # its own, not tied to the combined restore above, so it is written even
+    # while the combined key keeps hitting.
+    - name: Look up Go module cache
+      if: inputs.privileged_ci == 'true' && inputs.task == 'shard' && inputs.shard == 'a'
+      id: gomod-lookup
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ steps.gocache.outputs.modcache }}
+        key: gomod-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go_version }}-${{ hashFiles('go.sum') }}
+        lookup-only: true
+
     - name: Run race and atomic coverage shard
       if: inputs.task == 'shard'
       id: gotest
@@ -317,3 +330,14 @@ runs:
           ${{ steps.gocache.outputs.modcache }}
           ${{ steps.gocache.outputs.buildcache }}
         key: ${{ steps.gocache-restore.outputs.cache-primary-key }}
+
+    - name: Save Go modules
+      if: >-
+        always()
+        && steps.gomod-lookup.outcome == 'success'
+        && steps.gomod-lookup.outputs.cache-hit != 'true'
+        && (steps.gotest.outcome == 'success' || steps.gotest.outcome == 'failure')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ steps.gocache.outputs.modcache }}
+        key: ${{ steps.gomod-lookup.outputs.cache-primary-key }}

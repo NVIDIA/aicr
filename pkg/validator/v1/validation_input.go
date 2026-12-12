@@ -125,6 +125,11 @@ type ValidationInput struct {
 	// the field. validator.EnsureDataConfigMaps sets it, so a value in a
 	// recipe or a hand-written input is overwritten.
 	InputVersion int `json:"inputVersion,omitempty" yaml:"inputVersion,omitempty"`
+
+	// Catalog holds what the caller derived from the selected recipe catalog
+	// (see CatalogInputs). The validator sets it before the Jobs run, so a
+	// value in a recipe or a hand-written input is overwritten.
+	Catalog *CatalogInputs `json:"catalog,omitempty" yaml:"catalog,omitempty"`
 }
 
 // ValidationMetadata contains validation-level metadata.
