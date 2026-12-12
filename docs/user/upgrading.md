@@ -391,7 +391,7 @@ The flag fails closed rather than quietly resolving as a first deploy. A path th
 
 ## Gateway API CRDs ownership handover
 
-Bundles before the `gateway-api-crds` component installed the Gateway API and Inference Extension CRDs as manifests of `agentgateway-crds`, owned by its post release: `agentgateway-crds-post` in the component's namespace (`agentgateway-system` unless an overlay changed it), or `<namespace>-agentgateway-crds-post` under Flux, which names a release `<targetNamespace>-<name>`. Bundles with the component install them from their own release, and the old post release is no longer rendered. A cluster installed the old way needs this handover once, before it applies a bundle with `gateway-api-crds`. `upgrade-check --from` the deployed bundle or its recipe catches it: the `agentgateway-crds` row shows its `manifestFiles` going to `(none)` with verdict `unknown`, and the check exits non-zero. `--from cluster` does not show it, because it takes component identities from the target.
+Bundles before the `gateway-api-crds` component installed the Gateway API and Inference Extension CRDs as manifests of `agentgateway-crds`, owned by its post release: `agentgateway-crds-post` in the component's namespace (`agentgateway-system` unless an overlay changed it), or `<namespace>-agentgateway-crds-post` under Flux, which names a release `<targetNamespace>-<name>`. Bundles with the component install them from their own release, and the old post release is no longer rendered. A cluster installed the old way needs this handover once, before it applies a bundle with `gateway-api-crds`. `upgrade-check --from` the deployed bundle or its recipe catches it: the `agentgateway-crds` row shows its `manifestFiles` going to `(none)` with verdict `unknown`, and the check exits non-zero. `--from cluster` does not show the move in its component rows, because it takes component identities from the target, but its `CRD OWNERS` section lists each of these CRDs with the old post release under `OWNED BY`; see [CRDs another release owns](#crds-another-release-owns).
 
 What applying the new bundle does to the old post release depends on the deployer. `helm` and `helmfile` leave it in place. Terraform destroys it and a pruning Flux Kustomization deletes its HelmRelease; each of those uninstalls the release. An uninstall deletes every CRD the release's stored manifest does not mark `keep`, and every Gateway, HTTPRoute, GRPCRoute and InferencePool on the cluster with them. Helm 4.3 and later, including the Helm in helm-controller 1.7 and later, also leave a CRD that names another release by then, which step 2 arranges; the Helm provider 3.x that Terraform bundles use embeds Helm 3 and does not. Fleet deletes its bundle, which uninstalls the release too, but Fleet 0.10 and later mark every CRD they deploy `keep` unless the bundle sets `deleteCRDResources`, which AICR's does not, so the stored manifest keeps them. Argo CD prunes its Application, which leaves the CRDs, cascading or not: Argo CD never deletes a CRD when it deletes an Application. A sync that prunes a CRD does delete it, unless the live CRD carries `Prune=false`.
 
@@ -405,7 +405,8 @@ If you resolve the new recipe with `--inherit-from` the deployed bundle, add `--
 NS="agentgateway-system"
 RELEASE="agentgateway-crds-post"  # flux: "${NS}-agentgateway-crds-post"
 STORE_NS="${NS}"                  # flux: flux-system
-helm get manifest "${RELEASE}" --namespace "${STORE_NS}" \
+KCFG="${KUBECONFIG:-${HOME}/.kube/config}"   # one file: aicr and kubectl must read the same cluster
+helm get manifest "${RELEASE}" --namespace "${STORE_NS}" --kubeconfig "${KCFG}" \
   | yq -r 'select(.kind == "CustomResourceDefinition")
       | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"] | @tsv'
 ```
@@ -413,7 +414,7 @@ helm get manifest "${RELEASE}" --namespace "${STORE_NS}" \
 This needs [yq](https://github.com/mikefarah/yq) v4. It prints one line per CRD in the release: 10 of them, or 11 on RKE2 recipes, and each must end in `keep`. A line ending in `NOT KEPT` means the cluster never applied v1.3.0 or a later guarded release: apply a v1.3.0 bundle of the same recipe first, then continue. Read the lines, not a count of the annotation: a count depends on how the stored manifest quotes the value, and it cannot say which CRD is missing it. Argo CD reads its guard off the live object, and that bundle puts it there too. Under Argo CD, list the guard on the live CRDs instead:
 
 ```bash
-kubectl get crd -o json | jq -r '.items[]
+kubectl --kubeconfig "${KCFG}" get crd -o json | jq -r '.items[]
   | select(.spec.group | test("^(gateway|inference)\\.networking\\.(x-)?k8s\\.io$"))
   | ((.metadata.annotations["argocd.argoproj.io/sync-options"] // "")
       | split(",") | map(gsub("^\\s+|\\s+$"; ""))) as $opts
@@ -423,44 +424,15 @@ kubectl get crd -o json | jq -r '.items[]
   | @tsv'
 ```
 
-Each of the ten CRDs named in step 2, and `tlsroutes.gateway.networking.k8s.io` on RKE2 recipes, must read `guarded`. `Prune=false` is the guard that protects a CRD: it stops a sync from pruning it. `Delete=false` only keeps a resource when its Application is deleted, which Argo CD never does to a CRD anyway, but the bundle sets both and the check reads both. Stop if any of them reads `NOT GUARDED`. A CRD in these groups that this bundle does not install may be listed too and can be ignored.
+Each of the ten Gateway API and Inference Extension CRDs the bundle installs, and `tlsroutes.gateway.networking.k8s.io` on RKE2 recipes, must read `guarded`. `Prune=false` is the guard that protects a CRD: it stops a sync from pruning it. `Delete=false` only keeps a resource when its Application is deleted, which Argo CD never does to a CRD anyway, but the bundle sets both and the check reads both. Stop if any of them reads `NOT GUARDED`. A CRD in these groups that this bundle does not install may be listed too and can be ignored.
 
-If `helm get manifest` reports `release: not found`, check the bundle the cluster was installed from. A `--vendor-charts` bundle from before v0.20.0 injected the CRDs into the `agentgateway-crds` chart as `post-install` hooks, which Helm leaves in place on uninstall, so nothing deletes them: skip to step 2, which adopts them into the new release. See [Produce an offline (vendored) bundle](bundling.md#produce-an-offline-vendored-bundle) for that older layout.
+If `helm get manifest` reports `release: not found`, check the bundle the cluster was installed from. A `--vendor-charts` bundle from before v0.20.0 injected the CRDs into the `agentgateway-crds` chart as `post-install` hooks, which Helm leaves in place on uninstall, so nothing deletes them: skip to step 2, and add the owner the report shows for them under `OWNED BY` to `OLD_RELEASES`, written `none` where it reads `(no Helm release)`, so the loop adopts them into the new release. Do that only for these CRDs, from such a bundle: with `none` in `OLD_RELEASES` the loop also takes over any other listed CRD that names no release. See [Produce an offline (vendored) bundle](bundling.md#produce-an-offline-vendored-bundle) for that older layout.
 
-**2. Point the CRDs at the release that will own them** (Helm-based deployers only; Argo CD runs no Helm ownership check and skips this step). On RKE2 recipes add `tlsroutes.gateway.networking.k8s.io` to the list.
+**2. Hand the CRDs over to the release that will own them** (Helm-based deployers only; Argo CD runs no Helm ownership check and skips this step). Run the loop in [Hand the CRDs over](#hand-the-crds-over) with the new recipe or bundle as `--to`, and set `OLD_RELEASES` to the old post release written as the report's `OWNED BY` column shows it: `agentgateway-system/agentgateway-crds-post` under `helm` unless an overlay changed the namespace. If you edited the `KCFG` line in step 1, edit the loop's the same way. The report names, for each CRD, the release the new bundle installs it from, under every deployer, and lists `tlsroutes.gateway.networking.k8s.io` too on RKE2 recipes, so the loop needs no CRD list or release name of its own. Apply the bundle only once `upgrade-check` reads `Nothing changes hands`.
 
-| Deployer | `meta.helm.sh/release-name` | `meta.helm.sh/release-namespace` |
-|---|---|---|
-| `helm`, `helmfile`, `terraform`, `fleet` | `gateway-api-crds` | `<namespace>` |
-| `flux` | `<namespace>-gateway-api-crds` | `<namespace>` |
+**3. Apply the bundle.** The new release adopts the CRDs, and Terraform, Flux, Fleet and Argo CD remove the old post release without deleting them. With `helm` or `helmfile` the old release stays behind; once step 1 holds, `helm uninstall agentgateway-crds-post --namespace "${NS}" --kubeconfig "${KCFG}"`, with `NS` and `KCFG` from step 1, removes it and keeps the CRDs; see [The release that is left behind](#the-release-that-is-left-behind). Do not `kubectl delete` these CRDs at any point: neither guard covers an explicit delete.
 
-`<namespace>` is the namespace the new recipe records for `gateway-api-crds`: `gateway-api-system` unless an overlay changed it. Read it from the new bundle's `recipe.yaml`, not from the old one, which has no such component.
-
-```bash
-CRDS="gatewayclasses.gateway.networking.k8s.io gateways.gateway.networking.k8s.io
-grpcroutes.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io
-referencegrants.gateway.networking.k8s.io
-inferencemodelrewrites.inference.networking.x-k8s.io inferenceobjectives.inference.networking.x-k8s.io
-inferencepoolimports.inference.networking.x-k8s.io inferencepools.inference.networking.k8s.io
-inferencepools.inference.networking.x-k8s.io"
-NAMESPACE="gateway-api-system"    # the namespace of gateway-api-crds in the new recipe.yaml
-RELEASE="gateway-api-crds"        # flux: "${NAMESPACE}-gateway-api-crds"
-for crd in ${CRDS}; do
-  kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite &&
-    kubectl annotate crd "${crd}" --overwrite \
-      meta.helm.sh/release-name="${RELEASE}" \
-      meta.helm.sh/release-namespace="${NAMESPACE}" ||
-    { echo "handover stopped at ${crd}" >&2; break; }
-done
-```
-
-The loop stops at the first CRD it cannot change. Fix what it names and run it again; it is safe to repeat.
-
-`meta.helm.sh/release-namespace` is the namespace the release installs into, which for Flux is the HelmRelease's `targetNamespace`, not the `flux-system` namespace Flux stores the release in. If the bundle still stops on `invalid ownership metadata`, the error names the value Helm expects (`must equal "<value>"`); annotate with that value and re-run.
-
-**3. Apply the bundle.** The new release adopts the CRDs, and Terraform, Flux, Fleet and Argo CD remove the old post release without deleting them. With `helm` or `helmfile` the old release stays behind; once step 1 holds, `helm uninstall agentgateway-crds-post --namespace "${NS}"`, with `NS` from step 1, removes it and keeps the CRDs. Do not `kubectl delete` these CRDs at any point: neither guard covers an explicit delete.
-
-Confirm the handover with `kubectl get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'` and `kubectl get gateways,httproutes -A`, which should list what was there before.
+Confirm the handover with `kubectl --kubeconfig "${KCFG}" get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'` and `kubectl --kubeconfig "${KCFG}" get gateways,httproutes -A`, which should list what was there before.
 
 ## Gating a pipeline
 
