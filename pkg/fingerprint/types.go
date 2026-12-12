@@ -119,8 +119,11 @@ type Fingerprint struct {
 // DimensionMatch is the per-dimension outcome of Match.
 //
 // "unknown" means the criteria specifies a value but the fingerprint
-// could not determine it (e.g., recipe intent or platform are
-// recipe-author choices not detectable from cluster state).
+// could not determine it. Two unlike cases share it: intent and platform
+// are recipe-author choices no measurement can yield, so they are unknown
+// on every result that names them, while a dimension such as accelerator
+// is unknown only when it should have resolved and did not.
+// MatchResult.UnverifiedDimensions separates the second from the first.
 // "not-inferable" means the criteria specifies an opt-in-only value
 // (recipe.CriteriaRegistry.IsOptInOnly) that no measurement can ever
 // yield, so the fingerprint's captured value is recorded but cannot
@@ -183,6 +186,43 @@ type DimensionDiff struct {
 type MatchResult struct {
 	Matched      bool            `json:"matched" yaml:"matched"`
 	PerDimension []DimensionDiff `json:"perDimension" yaml:"perDimension"`
+}
+
+// unmeasurableDimensions are the criteria dimensions no measurement can ever
+// yield: they are recipe-author choices, not cluster state. MatchWith records
+// them as unknown whenever the recipe names a value, which every leaf recipe
+// does for intent — so "some dimension is unknown" is true of nearly every
+// result and distinguishes nothing on its own.
+//
+// Kept beside MatchWith's fingerprintCaptured=false arguments for those same
+// dimensions; TestUnmeasurableDimensionsMatchMatchWith fails if the two drift.
+var unmeasurableDimensions = map[DimensionName]struct{}{
+	DimensionIntent:   {},
+	DimensionPlatform: {},
+}
+
+// UnverifiedDimensions names the dimensions that went unverified in a way
+// worth acting on: recorded unknown, and not one of the dimensions nothing
+// could have measured. It is empty for a result whose only unknowns are
+// structural.
+//
+// This is the distinction DimensionUnknown does not draw by itself. Consumers
+// that key on it would otherwise re-derive the exclusion from the dimension
+// names, putting knowledge that belongs here into each of them. Reporting that
+// a dimension was not verified is the use; see issue #4381 for why the
+// classification itself is unchanged.
+func (r MatchResult) UnverifiedDimensions() []DimensionName {
+	var names []DimensionName
+	for _, d := range r.PerDimension {
+		if d.Match != DimensionUnknown {
+			continue
+		}
+		if _, structural := unmeasurableDimensions[d.Dimension]; structural {
+			continue
+		}
+		names = append(names, d.Dimension)
+	}
+	return names
 }
 
 // Find returns the diff for the named dimension. The second return is

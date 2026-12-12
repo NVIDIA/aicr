@@ -272,3 +272,103 @@ func TestMatchResult_Find_Missing(t *testing.T) {
 		t.Error("Find on empty MatchResult should return ok=false")
 	}
 }
+
+func TestUnverifiedDimensions(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []DimensionDiff
+		want []DimensionName
+	}{
+		{
+			// The ordinary result: intent is unknown on every run that names
+			// one, and says nothing about whether verification succeeded.
+			name: "structural unknowns alone report nothing",
+			in: []DimensionDiff{
+				{Dimension: DimensionService, Match: DimensionMatched},
+				{Dimension: DimensionIntent, Match: DimensionUnknown},
+				{Dimension: DimensionPlatform, Match: DimensionUnknown},
+			},
+			want: nil,
+		},
+		{
+			// The case worth acting on (#4356): the recipe named an
+			// accelerator and the snapshot never resolved it.
+			name: "a dimension that should have resolved is reported",
+			in: []DimensionDiff{
+				{Dimension: DimensionAccelerator, Match: DimensionUnknown},
+				{Dimension: DimensionIntent, Match: DimensionUnknown},
+			},
+			want: []DimensionName{DimensionAccelerator},
+		},
+		{
+			name: "order follows PerDimension",
+			in: []DimensionDiff{
+				{Dimension: DimensionService, Match: DimensionUnknown},
+				{Dimension: DimensionAccelerator, Match: DimensionUnknown},
+				{Dimension: DimensionIntent, Match: DimensionUnknown},
+				{Dimension: DimensionOS, Match: DimensionUnknown},
+			},
+			want: []DimensionName{DimensionService, DimensionAccelerator, DimensionOS},
+		},
+		{
+			name: "other outcomes are not unverified",
+			in: []DimensionDiff{
+				{Dimension: DimensionService, Match: DimensionNotInferable},
+				{Dimension: DimensionAccelerator, Match: DimensionMismatched},
+				{Dimension: DimensionOS, Match: DimensionMatched},
+			},
+			want: nil,
+		},
+		{name: "empty result", in: nil, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := MatchResult{PerDimension: tt.in}.UnverifiedDimensions()
+			if len(got) != len(tt.want) {
+				t.Fatalf("UnverifiedDimensions() = %v, want %v", got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("UnverifiedDimensions()[%d] = %q, want %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestUnmeasurableDimensionsMatchMatchWith guards the duplication: the
+// unmeasurableDimensions set names what MatchWith passes
+// fingerprintCaptured=false for. Given a fingerprint that captured everything
+// capturable and criteria naming every dimension, the unknown dimensions are
+// exactly that set. Teaching MatchWith to capture one, or adding a dimension it
+// cannot capture, fails here rather than silently skewing
+// UnverifiedDimensions.
+func TestUnmeasurableDimensionsMatchMatchWith(t *testing.T) {
+	got := h100Fingerprint().Match(&recipe.Criteria{
+		Service:     recipe.CriteriaServiceEKS,
+		Accelerator: recipe.CriteriaAcceleratorH100,
+		Intent:      recipe.CriteriaIntentTraining,
+		OS:          recipe.CriteriaOSUbuntu,
+		Platform:    recipe.CriteriaPlatformKubeflow,
+		Nodes:       12,
+	})
+
+	unknown := map[DimensionName]struct{}{}
+	for _, d := range got.PerDimension {
+		if d.Match == DimensionUnknown {
+			unknown[d.Dimension] = struct{}{}
+		}
+	}
+	if len(unknown) != len(unmeasurableDimensions) {
+		t.Fatalf("unknown dimensions = %v, want exactly %v", unknown, unmeasurableDimensions)
+	}
+	for name := range unmeasurableDimensions {
+		if _, ok := unknown[name]; !ok {
+			t.Errorf("%q is listed unmeasurable but MatchWith did not record it unknown", name)
+		}
+	}
+	// And the helper reports nothing for a result whose unknowns are all structural.
+	if u := got.UnverifiedDimensions(); len(u) != 0 {
+		t.Errorf("UnverifiedDimensions() = %v, want empty for a fully captured fingerprint", u)
+	}
+}
