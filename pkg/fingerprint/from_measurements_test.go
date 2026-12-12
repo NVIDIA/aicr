@@ -798,3 +798,58 @@ func TestFromMeasurements_MK8sB300(t *testing.T) {
 		}
 	})
 }
+
+func TestGPUNodeLabelsMissing(t *testing.T) {
+	noGPU := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set("gpu-present", measurement.Bool(false))).
+		Build()
+	// Labels were collected, but none is nvidia.com/gpu.product.
+	unlabeled := topologyMeasurement(3, map[string]string{
+		"kubernetes.io/os": "linux|n1,n2,n3",
+	})
+	labeled := topologyMeasurement(3, map[string]string{
+		"kubernetes.io/os":       "linux|n1,n2,n3",
+		"nvidia.com/gpu.product": "NVIDIA-GB200|n2,n3",
+	})
+	itemsUnlabeled := topologyItemsMeasurement(3, map[string][]string{"kubernetes.io/os": {"linux"}}, nil)
+	itemsLabeled := topologyItemsMeasurement(3, map[string][]string{
+		"kubernetes.io/os":       {"linux"},
+		"nvidia.com/gpu.product": {"NVIDIA-GB200"},
+	}, map[string]int{"nvidia.com/gpu.product=NVIDIA-GB200": 2})
+	// The GPU collector emits no subtypes when hardware detection fails.
+	noSubtypes := &measurement.Measurement{Type: measurement.TypeGPU}
+	noPresentKey := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set("gpu-count", measurement.Int(1))).
+		Build()
+	emptyLabels := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{Name: "label", Data: map[string]measurement.Reading{}}).
+		Build()
+
+	tests := []struct {
+		name         string
+		measurements []*measurement.Measurement
+		want         bool
+	}{
+		{"GPU present, no node labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), unlabeled}, true},
+		{"GPU present, nodes labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), labeled}, false},
+		{"no GPU on agent node", []*measurement.Measurement{noGPU, unlabeled}, false},
+		{"labels not collected", []*measurement.Measurement{gpuHardwareMeasurement(""), topologyMeasurement(3, nil)}, false},
+		{"no GPU measurement", []*measurement.Measurement{unlabeled}, false},
+		{"nil measurement skipped", []*measurement.Measurement{nil, gpuHardwareMeasurement(""), unlabeled}, true},
+		{"empty", nil, false},
+		{"item form, no node labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsUnlabeled}, true},
+		{"item form, nodes labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsLabeled}, false},
+		{"empty label subtype (no client)", []*measurement.Measurement{gpuHardwareMeasurement(""), emptyLabels}, false},
+		{"GPU measurement without subtypes (detection failed)", []*measurement.Measurement{noSubtypes, unlabeled}, false},
+		{"hardware subtype without gpu-present", []*measurement.Measurement{noPresentKey, unlabeled}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := GPUNodeLabelsMissing(tt.measurements); got != tt.want {
+				t.Errorf("GPUNodeLabelsMissing() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
