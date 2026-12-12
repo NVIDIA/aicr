@@ -32,8 +32,13 @@ driver: the NVKE node image pre-bakes none, so GPU Operator installs it.
 - **Ubuntu 26.04.** The recipe constrains `OS.release.VERSION_ID` to `26.04`.
 - **The `nvidia-bos-64k` kernel line.** This is the hard prerequisite and the
   recipe cannot express it. See below.
-- Nodes carry `providerID: nico://<uuid>`, so `aicr snapshot` resolves
-  `service: nvke` without `--service`.
+- Nodes carry `providerID: nico://<uuid>` on Forge/NICo, or
+  `launchlayer://<vpc-id>/instance/<instance-id>` on LaunchLayer-provisioned
+  tenants. `aicr snapshot` maps both to `service: nvke`, so
+  `aicr recipe --snapshot` needs no `--service`. The `launchlayer://` mapping
+  assumes LaunchLayer provisions no other service AICR supports. On a
+  LaunchLayer cluster that is not NVKE, select the service explicitly:
+  `aicr recipe --snapshot <file> --service <service>`.
 
 ## The nvidia-bos-64k kernel is mandatory and unconstrainable
 

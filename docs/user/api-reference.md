@@ -124,7 +124,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `service` | string | any | K8s service: `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `any`. `mk8s` is Nebius Managed Service for Kubernetes; `nvke` is NVIDIA Kubernetes Engine (Forge/NICo bare metal). `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; aliases: `self-managed`, `self`, `vanilla`); `any` is the wildcard and does not select `generic` recipes. `generic` is never inferred from a snapshot (the fingerprint reports the detected provisioner, such as `metal3` or `rke2`), so `generic` recipes require `service=generic` explicitly, also when a snapshot is supplied; recipe evidence records that dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
+| `service` | string | any | K8s service: `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral`, `any`. `mk8s` is Nebius Managed Service for Kubernetes; `nvke` is NVIDIA Kubernetes Engine (Forge/NICo bare metal); `mistral` is Mistral Compute, detected from Metal3 nodes carrying a non-empty `mistralcompute.ai/node-pool` label; a Metal3 node whose label is empty stays `metal3`. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; aliases: `self-managed`, `self`, `vanilla`); `any` is the wildcard and does not select `generic` recipes. `generic` is never inferred from a snapshot (the fingerprint reports the detected provisioner, such as `metal3` or `rke2`), so `generic` recipes require `service=generic` explicitly, also when a snapshot is supplied; recipe evidence records that dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
 | `accelerator` | string | any | GPU type: `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72`, `any`. `b300` is B300 SXM, distinct from Grace Blackwell `gb300`. The earlier Vera Rubin accelerator value is deprecated in favor of `vera-rubin-nvl72`: it is still accepted, and the response then carries a `Link` header with `rel="deprecation"` |
 | `gpu` | string | any | Alias for `accelerator`, including its deprecated earlier Vera Rubin value |
 | `intent` | string | any | Workload: `training`, `inference`, `any` |
@@ -141,6 +141,8 @@ Generate an optimized configuration recipe based on environment parameters.
 > **`service=k0s` is Preview**, covering the single `k0s / h200 / ubuntu / training` coordinate. See [k0s H200 Setup](../integrator/k0s-h200-setup.md) for its prerequisites and known gaps.
 
 > **`service=cks` is Preview**, covering H100 and RTX PRO 6000 on Ubuntu for training. Set the service explicitly, including when supplying a snapshot. See [CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and [CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md) for provider ownership and qualification gaps.
+
+> **`service=mistral` is Preview**, covering `mistral / gb300 / ubuntu / training`. See [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md) for the `gpuStack` profile and provider ownership.
 
 > **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
 
@@ -420,7 +422,7 @@ accounting mode determines which schema track applies.
 
 There is a single route family. `/v1/recipe`, `/v1/query`, and `/v1/bundle`
 serve every composition — profiled and unprofiled alike — with one contract.
-The AKS, GKE, OKE, and CKS families are the embedded profile adopters (`gpuStack`) and
+The AKS, GKE, OKE, CKS, and Mistral families are the embedded profile adopters (`gpuStack`) and
 need no special routing.
 
 **GET `/v1/recipe`.** Accepts the `/v1/recipe` criteria parameters plus
@@ -495,7 +497,7 @@ application/x-yaml`; missing, aliased, or unsupported media types are
 rejected.
 
 ```shell
-# The AKS, GKE, OKE, and CKS families are the embedded adopters (gpuStack profiles).
+# The AKS, GKE, OKE, CKS, and Mistral families are the embedded adopters (gpuStack profiles).
 # -f stops on an HTTP error so a 4xx/5xx recipe body is never staged and
 # an error response is never written to bundles.zip. POSIX sh suffices:
 # the commands are sequential (no pipeline), so pipefail is not needed.
@@ -519,13 +521,16 @@ v1.0.0 it is the only value the schema admits. Profile and
 Slurm-accounting selection are available on every endpoint; no composition
 needs special routing.
 
-The AKS, GKE, OKE, and CKS families are the embedded profile adopters (`gpuStack`). Their
+The AKS, GKE, OKE, CKS, and Mistral families are the embedded profile adopters (`gpuStack`). Their
 compositions resolve like any other: omit `profile=` to take the declared
 default, or select one explicitly. CKS has a single value, `coreweave`,
 which preserves provider ownership and requires a loaded driver and enabled
 device plugin when resolving from a snapshot. See
 [CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and
 [CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md).
+Mistral defaults to `mistral-managed` (the provider's GPU Operator) and offers
+`operator-managed` (the recipe installs it); see
+[Mistral GB300 Setup](../integrator/mistral-gb300-setup.md).
 
 ```shell
 # GKE: omit profile= for the gke-default default, or select
@@ -564,7 +569,7 @@ Generate deployment bundles from a recipe.
 | `size-memory` | bool | false | Lower the memory of controllers with a sizing table to the measured tier for the `nodes` count (with `deployer=argocd-helm`, the count becomes the default `deployer.sizing.nodeCount` instead, for upstream charts that are not vendored; vendored and local charts are sized at bundle time). Rejected without `nodes`. State the count the cluster will reach. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `runtime-metrics-series` | string[] | | Metric name pattern the runtime Prometheus server keeps, on top of the series the recipe's components declare. RE2, matched against the whole name as scraped. Repeat for multiple. An invalid pattern, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
 | `runtime-metrics-namespace` | string[] | | Namespace whose ServiceMonitors and PodMonitors the runtime Prometheus server loads, on top of its own namespace and the namespaces the recipe's own consumers read; a monitor in any other namespace, another component's included, needs it listed. Repeat for multiple. An invalid name, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
-| `vendor-charts` | bool | false | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Each vendored chart is recorded in `provenance.yaml` with name, version, source URL, and SHA256. Trades the upstream CVE-yank fail-loud signal for offline deployability — see the CLI reference's "Vendoring Charts for Air-Gap" section for the full tradeoff. Requires the `helm` binary on the API server's `$PATH`. **The server-side vendor path is opt-in and off by default** — the operator must set `AICR_ALLOW_VENDOR_CHARTS=true`, otherwise `vendor-charts=true` returns `400 vendor-charts is not enabled on this server`. Even when enabled, repository hosts that resolve to loopback, link-local, private, or cloud-metadata IPs are rejected with `400 INVALID_REQUEST`, and vendored artifacts are capped at 64 MiB. **Private HTTP(S) repository credentials:** the aicrd pre-check sends `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` (as HTTP Basic auth) ONLY when `AICR_HELM_REPOSITORY_HOST` is set to that repository's exact host, the request scheme is `https`, and the request host matches (case-insensitive). All three conditions must hold — an operator setting only the username/password env vars will get no credentials attached, preventing a caller-supplied `Repository` URL from harvesting the operator's helm credentials. (Note: the upstream `helm pull --repo` subprocess does not itself read these env vars — private HTTP repos require a prior `helm repo add --username --password` in the aicrd image or an SDK-based puller.) OCI credentials flow through the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), exactly like `helm pull oci://...`. If prerequisites are missing the request fails with a structured error code (`SERVICE_UNAVAILABLE` / HTTP 503 for missing helm). The index pre-check surfaces upstream HTTP status by class: `404` → `NOT_FOUND` / HTTP 404, `401`/`403` → `UNAUTHORIZED` / HTTP 401, `408`/`429` → `SERVICE_UNAVAILABLE` / HTTP 503 (retryable), other `4xx` → `INVALID_REQUEST` / HTTP 400, `5xx` → `SERVICE_UNAVAILABLE` / HTTP 503. A chart that keeps its registry pin and whose pulled archive differs from the entry's `helm.defaultDigest` fails with `CONFLICT` / HTTP 409 (see the CLI reference's "Vendoring Charts for Air-Gap" section). |
+| `vendor-charts` | bool | false | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Each vendored chart is recorded in `provenance.yaml` with name, version, source URL, and SHA256. Trades the upstream CVE-yank fail-loud signal for offline deployability — see the CLI reference's "Vendoring Charts for Air-Gap" section for the full tradeoff. Requires the `helm` binary on the API server's `$PATH`. **The server-side vendor path is opt-in and off by default** — the operator must set `AICR_ALLOW_VENDOR_CHARTS=true`, otherwise `vendor-charts=true` returns `400 vendor-charts is not enabled on this server`. Even when enabled, repository hosts that resolve to loopback, link-local, private, or cloud-metadata IPs are rejected with `400 INVALID_REQUEST`, and vendored artifacts are capped at 64 MiB. **Private HTTP(S) repository credentials:** the aicrd pre-check sends `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` (as HTTP Basic auth) ONLY when `AICR_HELM_REPOSITORY_HOST` is set to that repository's exact host, the request scheme is `https`, and the request host matches (case-insensitive). All three conditions must hold — an operator setting only the username/password env vars will get no credentials attached, preventing a caller-supplied `Repository` URL from harvesting the operator's helm credentials. (Note: the upstream `helm pull --repo` subprocess does not itself read these env vars — private HTTP repos require a prior `helm repo add --username --password` in the aicrd image or an SDK-based puller.) OCI credentials flow through the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), exactly like `helm pull oci://...`. If prerequisites are missing the request fails with a structured error code (`SERVICE_UNAVAILABLE` / HTTP 503 for missing helm). The index pre-check surfaces upstream HTTP status by class: `404` → `NOT_FOUND` / HTTP 404, `401`/`403` → `UNAUTHORIZED` / HTTP 401, `408`/`429` → `SERVICE_UNAVAILABLE` / HTTP 503 (retryable), other `4xx` → `INVALID_REQUEST` / HTTP 400, `5xx` → `SERVICE_UNAVAILABLE` / HTTP 503. A pulled archive that differs from its pinned digest, the registry entry's `helm.defaultDigest` for a chart that keeps the entry's pin or else the recipe's `componentRefs[].archiveDigest`, fails with `CONFLICT` / HTTP 409 (see the CLI reference's "Vendoring Charts for Air-Gap" section). |
 | `serial` | bool | false | Sequence components strictly one at a time in deployment order, disabling the parallel rollout of independent components. Affects `deployer=argocd`, `argocd-helm`, `flux`, `helmfile`, and `terraform` (`helm` is already serial): argocd falls back to a linear sync-wave per folder, flux chains each `HelmRelease` `dependsOn` to the previous component, helmfile chains every release via `needs:`, and terraform chains every module call via `depends_on`, into one linear apply order. An escape hatch for reproducing the pre-parallelism ordering or bisecting a rollout. |
 | `split` | bool | false | Return a bundle set partitioned by registry class ([ADR-018](https://github.com/NVIDIA/aicr/blob/main/docs/design/018-class-partitioned-bundles.md)): one directory per class with enabled components (`core`, then `ops`) under a set root holding the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `attest`, the attestation. The complete recipe is validated once before the partition is rendered. Install the classes in order and tear them down in reverse. `deployer=helm` only; rejected with `bundlers`, with a non-Helm deployer, or when the recipe is OCP, has a component without a registry entry, has a dependency from an earlier class to a later one, or disables every component of a declared class. See [Split a bundle by class](bundling.md#split-a-bundle-by-class). |
 | `deployer` | string | helm | Deployment method: `helm`, `argocd`, `argocd-helm`, `flux`, `helmfile`, `terraform`, or `fleet` |
@@ -766,7 +771,9 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 > local primary `manifestFiles`. `chart`, `source`, and `version` values
 > carrying surrounding whitespace are rejected — deployers consume them
 > verbatim.
-> Incoherent refs are rejected with HTTP 400 naming the component.
+> Incoherent refs are rejected with HTTP 400 naming the component. An
+> enabled ref whose `archiveDigest` differs from its registry entry's
+> `helm.defaultDigest` for the same chart pin is rejected with HTTP 409.
 > Component ref names must also be unique within a recipe (enabled or
 > disabled refs) when non-empty; a duplicate non-empty name is rejected
 > with HTTP 400 naming the conflicting positions. Refs with an empty

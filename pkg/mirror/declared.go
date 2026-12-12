@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/bom"
@@ -31,19 +32,22 @@ import (
 
 // declaredImages returns the launched images of the entry in ref's images.yaml
 // that bom.DeclaredImages.ChartFor selects for the chart repository, chart and
-// version ref deploys, at the references the file names. A component with no
-// images.yaml declares nothing.
+// version ref deploys, as resolveLaunched resolves them against renders, the
+// rendered documents of the component. A component with no images.yaml
+// declares nothing.
 //
 // The following declare nothing and add a warning to ci:
 //   - a file that cannot be read
 //   - a file with no entry for the deployed chart version, or one in which
 //     several entries from other repositories match
-//   - a file on a component that deploys no external Helm chart
+//   - a file with charts entries on a component that deploys no external
+//     Helm chart
 //
 // It returns an ErrCodeInvalidRequest error for a component name that is not
-// a single path segment or for a malformed file, and an error when ctx or the
-// read deadline ends.
-func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, ci *ComponentImages) ([]string, error) {
+// a single path segment, for a malformed file, or for a file with manifests
+// entries, which it does not read yet, and an error when ctx or the read
+// deadline ends.
+func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, renders [][]byte, ci *ComponentImages) ([]string, error) {
 	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || strings.ContainsAny(ref.Name, `/\`) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component name %q is not a single path segment", ref.Name))
@@ -68,6 +72,11 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 	if err != nil {
 		return nil, err
 	}
+	if len(d.Manifests) > 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q has manifests entries in %s, which mirror list does not read yet, so it cannot "+
+				"list the images their operator launches", ref.Name, bom.DeclaredImagesFile))
+	}
 	if !ref.HasExternalChart() {
 		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", ref.Name, bom.DeclaredImagesFile)))
@@ -78,11 +87,42 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 		warn(ci, ref.Name, "declared images omitted", err)
 		return nil, nil
 	}
-	out := make([]string, 0, len(entry.Launched))
-	for _, i := range entry.Launched {
-		out = append(out, i.Image)
+	return resolveLaunched(ci, ref.Name, entry.Launched, renders), nil
+}
+
+// resolveLaunched returns the reference bom.DeclaredImage.Resolve gives each
+// image in launched in renders, the rendered documents of the named
+// component. An image with no template is its Image. A templated image is its
+// Image, with a warning added to ci, when:
+//   - its template does not resolve, one warning naming the image
+//   - renders is empty or does not index, one warning for all such images
+func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredImage, renders [][]byte) []string {
+	var rc *bom.RenderedContainers
+	if slices.ContainsFunc(launched, func(i bom.DeclaredImage) bool { return i.Template != "" }) {
+		var err error
+		if len(renders) == 0 {
+			err = errors.New(errors.ErrCodeUnavailable, "no chart render to resolve their templates against")
+		} else if rc, err = bom.IndexRenderedContainers(renders...); err != nil {
+			err = errors.Wrap(errors.ErrCodeInvalidRequest, "index the chart render", err)
+		}
+		if err != nil {
+			warn(ci, name, "declared images listed at their default references", err)
+		}
 	}
-	return out, nil
+	out := make([]string, 0, len(launched))
+	for _, i := range launched {
+		ref := i.Image
+		if rc != nil {
+			resolved, err := i.Resolve(rc)
+			if err != nil {
+				warn(ci, name, "declared image "+i.Image+" listed at its default reference", err)
+			} else {
+				ref = resolved
+			}
+		}
+		out = append(out, ref)
+	}
+	return out
 }
 
 // warn logs msg and err for the named component and adds them to ci's

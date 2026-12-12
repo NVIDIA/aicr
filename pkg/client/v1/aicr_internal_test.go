@@ -1511,6 +1511,40 @@ func TestAdoptRecipe_RejectsIncoherentRef(t *testing.T) {
 	}
 }
 
+// TestAdoptRecipe_RejectsContradictingArchiveDigest pins the adopt boundary
+// (POST /v1/bundle, AdoptRecipe): an archiveDigest that differs from the
+// registry's digest for the same chart pin is rejected with CONFLICT, which
+// the server reports as 409.
+func TestAdoptRecipe_RejectsContradictingArchiveDigest(t *testing.T) {
+	t.Parallel()
+
+	registryDigest := "sha256:" + strings.Repeat("1", 64)
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(
+		"apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: digested\n    displayName: Digested\n    helm:\n" +
+			"      defaultRepository: https://charts.example.com\n      defaultChart: example/digested\n" +
+			"      defaultVersion: 1.2.3\n      defaultDigest: " + registryDigest + "\n")})
+	client, err := NewClient(WithRecipeSource(FilesystemSource(dir)))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	adopt := func(digest string) error {
+		_, adoptErr := client.adoptRecipe(t.Context(), &recipe.RecipeResult{
+			Kind:       recipe.RecipeResultKind,
+			APIVersion: recipe.RecipeResultAPIVersion,
+			ComponentRefs: []recipe.ComponentRef{{Name: "digested", Type: recipe.ComponentTypeHelm,
+				Source: "https://charts.example.com", Chart: "digested", Version: "1.2.3", ArchiveDigest: digest}},
+		})
+		return adoptErr
+	}
+	if err := adopt(registryDigest); err != nil {
+		t.Fatalf("adoptRecipe rejected a ref repeating the registry digest: %v", err)
+	}
+	errorstest.WantError(t, adopt("sha256:"+strings.Repeat("2", 64)), aicrerrors.ErrCodeConflict, "one of them is wrong")
+}
+
 // TestAdoptRecipe_NormalizesKind pins issue #1953 at the adopt boundary: a
 // decoded body may carry an absent, empty, or legacy "Recipe" kind (all three
 // accepted by the /v1/bundle contract), and the adopted copy must be stamped

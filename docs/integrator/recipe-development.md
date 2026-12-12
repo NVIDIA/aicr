@@ -550,6 +550,7 @@ land later; none is implied by Preview alone.
 | `nvke / gb10 / ubuntu / training / kubeflow` | [NVKE GB10 Setup](nvke-gb10-setup.md) | [validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow). Adds Kubeflow Trainer to the training leaf. The default `torch-distributed` runtime image is amd64-only, so set `spec.trainer.image` to an arm64 image such as NGC PyTorch 25.11 |
 | `nvke / gb10 / ubuntu / inference` | [NVKE GB10 Setup](nvke-gb10-setup.md) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference/40e71d0acb503921edf04eb40233699c/sha256-6e8d7e449d85b321bd898d94c14a78b694ba4665d2173f18d574be7b732a0e74.yaml): deployment 4/4 and conformance 7/7 on two DGX Sparks. The gateway uses ClusterIP and is tested from inside the cluster; the recipe declares no performance checks |
 | `nvke / gb10 / ubuntu / inference / dynamo` | [NVKE GB10 Setup](nvke-gb10-setup.md#inference-validation-environment) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference-dynamo`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference-dynamo/40e71d0acb503921edf04eb40233699c/sha256-00bbc64bd9cd149c165b86b5f613a9f327da364dd8c4af0161585be117e03097.yaml): deployment 4/4 and conformance 8/8 from this leaf's own bundle on two DGX Sparks. |
+| `mistral / gb300 / ubuntu / training` | [Mistral GB300 Setup](mistral-gb300-setup.md) | pending: on a Mistral GB300 cluster created with the provider's GPU Operator, an earlier revision of this recipe resolved `service=mistral` and `gpuStack=mistral-managed` from a snapshot, before the `K8s.policy.installedBy` constraint existed. A `mistral-managed` Helm install from another earlier revision deployed every component. Neither has been rerun on the current recipe. No `operator-managed` run, no `aicr validate` run and no signed evidence yet, tracked in [#4288](https://github.com/NVIDIA/aicr/issues/4288) |
 | `eks / h100 / ubuntu / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 | `gke / h100 / cos / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: dashboard publication to [validation.aicr.run](https://validation.aicr.run/). [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/h100-gke-cos-training-runai-gpustack-gke-default/dbb56e2a4e1e31849b47b0b98968fae7/sha256-8b8186dbe375aae1354fae62397da317ff73733a8bc73bd991e3de9c15b2d2db.yaml) for `gpuStack=gke-default`: deployment 6/6, conformance 10/10 and performance 1/1 (`nccl-all-reduce-bw` 337.6 GB/s on two `a3-megagpu-8g` nodes) from this leaf's own bundle, run by hand under a Run:ai 3.0.26 control plane on the same cluster. No UAT lane yet, tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 | `eks / h100 / ubuntu / inference / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: no cluster run yet; live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
@@ -598,6 +599,16 @@ registry that overrides a component's registry default (`defaultVersion` /
 `defaultTag`) takes effect for every overlay that does not pin, while an
 explicit pin still wins. See
 issue [#1616](https://github.com/NVIDIA/aicr/issues/1616).
+
+A Helm pin that changes a component's chart source, name or version also
+turns off the chart digest check for a component whose registry entry sets
+`helm.defaultDigest`. That digest names the registry's own source, chart and
+version, so `aicr bundle --vendor-charts` vendors the pinned chart unchecked
+in every recipe that inherits the pin. An overlay cannot supply a digest of
+its own: a `componentRef` that sets `archiveDigest` is rejected. To keep the
+check on a version you choose, override the registry entry with that version
+and its digest instead of pinning in an overlay. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
 
 A pin of a component with a `recipes/components/<name>/images.yaml` also
 needs an entry in that file for the pinned version, in the repository or in
@@ -901,6 +912,14 @@ proof of the provider stack's health. See
 [CoreWeave H100 Setup](cks-h100-setup.md) and
 [CoreWeave RTX PRO 6000 Setup](cks-rtx-pro-6000-setup.md).
 
+**Mistral** declares `gpuStack` over who installs the GPU Operator, through the
+root `install` key: `mistral-managed` (default, `advertiser: external`) gates
+`gpu-operator` off, and `operator-managed` installs it. The values are told
+apart by `K8s.policy.installedBy`, the installer of the NVIDIA `ClusterPolicy`:
+`mistral-managed` requires `foreign` beside a loaded driver and an enabled
+device plugin, and `operator-managed` requires `none || aicr`. An `unknown`
+reading fails both. See [Mistral GB300 Setup](mistral-gb300-setup.md).
+
 For other services, introduce selectable driver-ownership modes only once
 a signal distinguishing those modes exists, and give both values symmetric
 constraints over it. Do not substitute a signal
@@ -930,7 +949,9 @@ Profile declarations are intentionally narrow:
 - A value permits only `constraints` and
   `componentRefs{name,optional,overrides}` in the core mechanism. `valuesFile`,
   component identity/deployment fields, literal dotted keys, nested empty
-  maps, and root `overrides.enabled` are rejected.
+  maps, and root `overrides.enabled` are rejected. Root `overrides.install`
+  is accepted as a bool on a non-optional reference; `install: false` on
+  `gpu-operator` or `gpu-operator-ocp` requires `advertiser: external`.
 - Override leaves must be JSON/YAML scalar values. Finite numbers and YAML
   timestamps are supported; non-finite `.nan`/`.inf` values are rejected
   because every resolved recipe must remain JSON-serializable. Integers must
@@ -986,9 +1007,14 @@ lock on owned paths is enforced per surface:
   closed at Helm render time, even when the value is identical.
 - **Component presence** (the synthetic `enabled` owned path): removal of
   an owned component fails closed, and profile fragments cannot assign
-  `enabled` — so reselecting a profile changes owned **value** paths
-  only, never which components are present. Presence changes are
-  catalog/composition changes.
+  `enabled` — so reselecting a profile never adds a component. Presence
+  changes are catalog/composition changes.
+- **Install gate** (the root `install` owned path): a value may set
+  `install: false` to keep a composed component out of the deployment.
+  The reference stays in the recipe and in the bundle's emitted
+  `recipe.yaml` with `install: false`; a bundle that ships it, or a
+  bundle-time `install` override that differs from the selected value,
+  fails closed.
 - **Optional references**: a `componentRefs` entry with `optional: true`
   owns its override paths but not presence. The bundle may omit the
   component (`--set <component>:enabled=false` or a `bundlers=` list);
@@ -997,8 +1023,8 @@ lock on owned paths is enforced per surface:
   `optional` for a component, an optional reference must assign at least
   one override, and GPU allocation-policy components (`gpu-operator`,
   `nvidia-dra-driver-gpu` and their OCP variants) cannot be optional.
-  The GKE-COS and OKE `gpuStack` profiles reference `nvsentinel` this
-  way.
+  The GKE-COS, OKE and Mistral `gpuStack` profiles reference `nvsentinel`
+  this way.
 
 **Snapshot-driven override — `gpu-operator.driver.enabled`.** When a recipe is
 resolved from a snapshot (via `aicr recipe --snapshot` or
