@@ -1,0 +1,12 @@
+attestations:
+  - attestedAt: 2026-12-11T17:31:18Z
+    bundle:
+      digest: sha256:509e29f907e83fc759217aa6eb896d4e1f85671c87e1d69f7853287f037a7c03
+      oci: ghcr.io/xdu31/aicr-evidence:vera-rubin-nvl72-nvke-ubuntu-inference-923c9c42203c
+      predicateType: https://aicr.run/recipe-evidence/v4
+    signer:
+      identity: https://github.com/xdu31/aicr/.github/workflows/evidence-publish.yaml@refs/heads/evidence/nvke
+      issuer: https://token.actions.githubusercontent.com
+      rekorLogIndex: 245155322
+recipe: vera-rubin-nvl72-nvke-ubuntu-inference
+schemaVersion: 1.0.0

@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/allocpolicy"
 	aicrerrors "aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -316,6 +317,64 @@ func TestValidateProfileDeclaration(t *testing.T) {
 				"enabled": map[string]any{"nested": true},
 			}),
 			wantErr: "may not assign overrides.enabled",
+		},
+		{
+			name: "root install gate owns presence",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {Advertiser: allocpolicy.AdvertiserExternal, ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantOwned: map[string][]string{
+				"gpu-operator": {"enabled", "install"},
+			},
+		},
+		{
+			name: "gating off the OpenShift GPU Operator requires advertiser external",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator-ocp", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator-ocp", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantErr: "must declare advertiser: external",
+		},
+		{
+			name: "gating off another component needs no advertiser",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "prometheus-adapter", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "prometheus-adapter", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantOwned: map[string][]string{
+				"prometheus-adapter": {"enabled", "install"},
+			},
+		},
+		{
+			name: "gating off the GPU Operator requires advertiser external",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantErr: "must declare advertiser: external",
+		},
+		{
+			name:    "root install gate must be a bool",
+			decl:    withOverride("gpu-operator", map[string]any{"install": "false"}),
+			wantErr: "overrides.install must be a bool",
+		},
+		{
+			name:    "optional reference may not assign install",
+			decl:    withOptional("nvsentinel", true, true, map[string]any{"install": false}),
+			wantErr: "may not assign overrides.install",
 		},
 		{
 			name: "duplicate component",
@@ -760,6 +819,32 @@ func TestProfileResolutionGuards(t *testing.T) {
 				t.Fatalf("BuildRecipeResult() error = %v, want first missing component a-component", err)
 			}
 		}
+	})
+
+	t.Run("install gate cannot re-enable a component the composition disabled", func(t *testing.T) {
+		declaration := &ProfileDeclaration{
+			Name:    "gpuStack",
+			Default: "installs",
+			Values: map[string]ProfileValue{
+				"installs": {ComponentRefs: []ProfileComponentRef{{
+					Name: "gpu-operator", Overrides: map[string]any{"install": true},
+				}}},
+				"external": {Advertiser: allocpolicy.AdvertiserExternal, ComponentRefs: []ProfileComponentRef{{
+					Name: "gpu-operator", Overrides: map[string]any{"install": false},
+				}}},
+			},
+		}
+		owner := newOverlay("owner", &Criteria{Service: CriteriaServiceAKS}, declaration)
+		owner.Spec.ComponentRefs = []ComponentRef{{
+			Name: "gpu-operator", Type: ComponentTypeHelm, Overrides: map[string]any{"install": false},
+		}}
+		store := &MetadataStore{
+			Base:     base,
+			Overlays: map[string]*RecipeMetadata{"owner": owner},
+		}
+		_, err := store.BuildRecipeResult(context.Background(), &Criteria{Service: CriteriaServiceAKS})
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+			`references component "gpu-operator", which is not enabled in the surviving composition`)
 	})
 
 	t.Run("snapshot exclusion cannot remove declaration", func(t *testing.T) {
@@ -1689,6 +1774,53 @@ func TestValidateProfileLock(t *testing.T) {
 	}
 }
 
+// TestValidateProfileLockInstallGatePresence fails when an output ships a
+// component the selected value gated off.
+func TestValidateProfileLockInstallGatePresence(t *testing.T) {
+	ctx := t.Context()
+	store := testProfileStore(&ProfileDeclaration{
+		Name:    "gpuStack",
+		Default: "external",
+		Values: map[string]ProfileValue{
+			"external": {Advertiser: allocpolicy.AdvertiserExternal, ComponentRefs: []ProfileComponentRef{{
+				Name: "gpu-operator", Overrides: map[string]any{"install": false},
+			}}},
+			"installs": {ComponentRefs: []ProfileComponentRef{{
+				Name: "gpu-operator", Overrides: map[string]any{"install": true},
+			}}},
+		},
+	})
+	result, err := store.BuildRecipeResult(ctx, &Criteria{Service: CriteriaServiceAKS})
+	if err != nil {
+		t.Fatalf("BuildRecipeResult() error = %v", err)
+	}
+	err = result.ValidateProfileLock(ctx, result.ComponentRefs, map[string]map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("ValidateProfileLock() with the gated-off component left out: %v", err)
+	}
+
+	shipped := append([]ComponentRef(nil), result.ComponentRefs...)
+	for i := range shipped {
+		if shipped[i].Name == "gpu-operator" {
+			shipped[i].Overrides = map[string]any{"install": true}
+		}
+	}
+	err = result.ValidateProfileLock(ctx, shipped, map[string]map[string]any{}, nil)
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+		`profile-owned component presence diverged for "gpu-operator"`)
+
+	installs, err := store.BuildRecipeResultWithProfile(ctx, &Criteria{Service: CriteriaServiceAKS}, "gpuStack=installs")
+	if err != nil {
+		t.Fatalf("BuildRecipeResultWithProfile() error = %v", err)
+	}
+	dropped := slices.DeleteFunc(append([]ComponentRef(nil), installs.ComponentRefs...), func(ref ComponentRef) bool {
+		return ref.Name == "gpu-operator"
+	})
+	err = installs.ValidateProfileLock(ctx, dropped, map[string]map[string]any{}, nil)
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+		`profile-owned component "gpu-operator" is absent or disabled in the output`)
+}
+
 func TestValidateProfileLockOptionalComponent(t *testing.T) {
 	ctx := t.Context()
 	declaration := testProfileDeclaration()
@@ -2330,19 +2462,35 @@ func TestValidateProfileValuesScopesArtifactValidationToOwnedPaths(t *testing.T)
 }
 
 func TestValidateProfileValuesKustomizeOwnership(t *testing.T) {
+	const rejected = `profile-owned component "kustomize-app" has type "Kustomize", so a profile may own only its presence`
 	tests := []struct {
-		name    string
-		paths   []string
-		wantErr string
+		name      string
+		paths     []string
+		overrides map[string]any
+		wantErr   string
 	}{
 		{
-			name:  "presence-only ownership remains valid",
-			paths: []string{"enabled"},
+			name:      "presence-only ownership remains valid",
+			paths:     []string{"enabled"},
+			overrides: map[string]any{"feature": map[string]any{"mode": "profiled"}},
 		},
 		{
-			name:    "values ownership is rejected",
-			paths:   []string{"enabled", "feature.mode"},
-			wantErr: `profile-owned component "kustomize-app" has type "Kustomize", which does not consume values overrides`,
+			name:      "values ownership is rejected",
+			paths:     []string{"enabled", "feature.mode"},
+			overrides: map[string]any{"feature": map[string]any{"mode": "profiled"}},
+			wantErr:   rejected,
+		},
+		{
+			name:      "install gate set to true is rejected",
+			paths:     []string{"enabled", "install"},
+			overrides: map[string]any{"install": true},
+			wantErr:   rejected,
+		},
+		{
+			name:      "install gate set to false is rejected",
+			paths:     []string{"enabled", "install"},
+			overrides: map[string]any{"install": false},
+			wantErr:   rejected,
 		},
 	}
 	for _, tt := range tests {
@@ -2350,14 +2498,12 @@ func TestValidateProfileValuesKustomizeOwnership(t *testing.T) {
 			result := &RecipeResult{
 				APIVersion: RecipeProfileAPIVersion,
 				ComponentRefs: []ComponentRef{{
-					Name:   "kustomize-app",
-					Type:   ComponentTypeKustomize,
-					Source: "https://github.com/example/app",
-					Tag:    "v1.0.0",
-					Path:   "deploy",
-					Overrides: map[string]any{
-						"feature": map[string]any{"mode": "profiled"},
-					},
+					Name:      "kustomize-app",
+					Type:      ComponentTypeKustomize,
+					Source:    "https://github.com/example/app",
+					Tag:       "v1.0.0",
+					Path:      "deploy",
+					Overrides: tt.overrides,
 				}},
 				Metadata: RecipeResultMetadata{
 					SelectedProfile: &SelectedProfile{
@@ -2529,6 +2675,34 @@ func TestValidateOwnershipDisjoint(t *testing.T) {
 					t.Fatalf("ValidateOwnershipDisjoint() error = %v, want containing %q",
 						err, tt.wantDetail)
 				}
+			}
+		})
+	}
+}
+
+// TestProfileInstallGatedOff fails when a component counts as gated off by
+// the profile although the profile does not own its install key, an
+// enabled: false disabled it, or install is not false.
+func TestProfileInstallGatedOff(t *testing.T) {
+	owned := []string{profileComponentEnabledPath, profileComponentInstallPath}
+	tests := []struct {
+		name      string
+		ref       *ComponentRef
+		owned     []string
+		wantGated bool
+	}{
+		{name: "owned install false", ref: &ComponentRef{Overrides: map[string]any{"install": false}}, owned: owned, wantGated: true},
+		{name: "nil reference", owned: owned},
+		{name: "install not owned", ref: &ComponentRef{Overrides: map[string]any{"install": false}}, owned: []string{profileComponentEnabledPath}},
+		{name: "also disabled by enabled false", ref: &ComponentRef{Overrides: map[string]any{"install": false, "enabled": false}}, owned: owned},
+		{name: "install true", ref: &ComponentRef{Overrides: map[string]any{"install": true}}, owned: owned},
+		{name: "install unset", ref: &ComponentRef{}, owned: owned},
+		{name: "install not a bool", ref: &ComponentRef{Overrides: map[string]any{"install": "false"}}, owned: owned},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := profileInstallGatedOff(tt.ref, tt.owned); got != tt.wantGated {
+				t.Errorf("profileInstallGatedOff() = %v, want %v", got, tt.wantGated)
 			}
 		})
 	}

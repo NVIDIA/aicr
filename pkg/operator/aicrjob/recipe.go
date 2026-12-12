@@ -104,12 +104,28 @@ type ComponentRef struct {
 	Version        string   `json:"version,omitempty"`
 	Path           string   `json:"path,omitempty"`
 	DependencyRefs []string `json:"dependencyRefs,omitempty"`
+	// Overrides is read only for the two deployment gates.
+	Overrides map[string]any `json:"overrides,omitempty"`
+}
+
+// deployed reports whether AICR deploys the component: neither its `enabled`
+// nor its `install` override is false. A gate that is not a bool leaves it
+// deployed, as AICR's own reader does.
+func (c *ComponentRef) deployed() bool {
+	for _, gate := range []string{"enabled", "install"} {
+		if on, isBool := c.Overrides[gate].(bool); isBool && !on {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseRecipeResult decodes a RecipeResult and applies the contract checks:
 // a supported apiVersion and kind, every required field present, the version
 // gate against the declared AICR version, and internal consistency of the
-// component graph. Unknown fields are ignored.
+// component graph. Unknown fields are ignored. ComponentRefs holds only the
+// components AICR deploys: a recipe also lists the ones it turned off, which
+// are in no deployment order.
 func ParseRecipeResult(data []byte, declaredVersion string) (*RecipeResult, error) {
 	if err := requireFields(data, RecipeResultKind, recipeRequired); err != nil {
 		return nil, err
@@ -124,7 +140,35 @@ func ParseRecipeResult(data []byte, declaredVersion string) (*RecipeResult, erro
 	if err := CheckArtifactVersion(declaredVersion, r.Metadata.Version); err != nil {
 		return nil, err
 	}
+	r.dropUndeployed()
 	return r, r.checkGraph()
+}
+
+// dropUndeployed removes the components AICR does not deploy, and each
+// dependency on one: what a recipe turns off is provided outside it.
+func (r *RecipeResult) dropUndeployed() {
+	dropped := map[string]bool{}
+	kept := r.ComponentRefs[:0]
+	for i := range r.ComponentRefs {
+		if r.ComponentRefs[i].deployed() {
+			kept = append(kept, r.ComponentRefs[i])
+			continue
+		}
+		dropped[r.ComponentRefs[i].Name] = true
+	}
+	r.ComponentRefs = kept
+	if len(dropped) == 0 {
+		return
+	}
+	for i := range r.ComponentRefs {
+		deps := r.ComponentRefs[i].DependencyRefs[:0]
+		for _, d := range r.ComponentRefs[i].DependencyRefs {
+			if !dropped[d] {
+				deps = append(deps, d)
+			}
+		}
+		r.ComponentRefs[i].DependencyRefs = deps
+	}
 }
 
 func (r *RecipeResult) checkGraph() error {
