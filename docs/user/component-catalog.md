@@ -378,6 +378,31 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent training -o re
 
 The output lists every component with its pinned version and configuration values.
 
+## EKS AL2023 Container Toolkit Device Isolation
+
+The `os=amazonlinux` EKS leaves (`h100-`, `gb200-`, `gb300-` and `rtx-pro-6000-eks-amazonlinux-inference`, plus `h100-eks-amazonlinux-inference-dynamo`, which inherits from the h100 leaf) run on the NVIDIA AL2023 AMI (`AL2023_x86_64_NVIDIA` or `AL2023_ARM_64_NVIDIA`). The AMI preinstalls the NVIDIA container toolkit, and the leaves set `toolkit.enabled=false`, so no GPU Operator toolkit DaemonSet writes `/etc/nvidia-container-runtime/config.toml`. AICR also disables `nodewright-customizations` on these leaves, so no NodeWright package sets the toolkit keys either. They are set at node boot, through the AMI's `nodeadm` configuration.
+
+The toolkit's upstream defaults are permissive: `accept-nvidia-visible-devices-envvar-when-unprivileged = true` lets an unprivileged pod whose image sets `NVIDIA_VISIBLE_DEVICES=all` (the default in most CUDA base images) receive every GPU on the host with no Kubernetes allocation, which breaks container-level GPU isolation and fails the `secure-accelerator-access` conformance check. These leaves list that check, so a node that keeps those defaults fails it. Set both keys through the node's `NodeConfig` (EKS AMI [`v20261107`](https://github.com/awslabs/amazon-eks-ami/releases/tag/v20261107) or newer, [amazon-eks-ami#2875](https://github.com/awslabs/amazon-eks-ami/pull/2875)):
+
+```yaml
+---
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  nvidiaContainerRuntime:
+    config: |
+      accept-nvidia-visible-devices-envvar-when-unprivileged = false
+      accept-nvidia-visible-devices-as-volume-mounts = true
+```
+
+`nodeadm` merges the inline TOML into `/etc/nvidia-container-runtime/config.toml` when it runs at boot, and ignores it, with a warning, on a node that has no NVIDIA container runtime, so the same `NodeConfig` can be shared with CPU node groups. Supply it in the node's user data alongside the rest of the `NodeConfig` (for a managed node group, the launch template's user data), or as a drop-in file under `/etc/eks/nodeadm.d/`. It applies at boot, so replace running GPU nodes to pick it up. An AMI older than `v20261107` has no `nvidiaContainerRuntime` field; use a newer AMI. See the [nodeadm documentation](https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/doc/examples.md#configuring-the-nvidia-container-runtime) for the merge behaviour.
+
+Pods the device plugin allocates should still get their GPUs: the base GPU Operator values list `cdi-cri,cdi-annotations,volume-mounts` as the device-list strategy, none of which relies on the env var that the first key closes.
+
+**Scope of the hardening.** Setting the env-var key to `false` closes the `NVIDIA_VISIBLE_DEVICES` env-var path, which is the path `secure-accelerator-access` exercises. Setting `accept-nvidia-visible-devices-as-volume-mounts = true` keeps the volume-mounts allocation strategy working for legitimately allocated pods, but it leaves the **volume-mounts device-request path open**: a pod that declares a `/dev/null`-backed mount whose destination is under `/var/run/nvidia-container-devices` can still select devices. This is the same posture as the AKS and OKE recipes, and as GPU-Operator-managed mode. Full multi-tenant isolation additionally requires an admission policy that restricts such a mount. A green `secure-accelerator-access` result confirms the env-var path is closed, not that isolation is complete.
+
+AICR cannot read a node's `config.toml` or `NodeConfig`, so `aicr bundle` does not check that the keys are set. Run `aicr validate --recipe recipe.yaml --phase conformance` to confirm. Live validation of this procedure on an AL2023 GPU node is tracked under [#3272](https://github.com/NVIDIA/aicr/issues/3272).
+
 ## GKE Device-Plugin Ownership
 
 **Device-plugin ownership is a configuration profile.** The GKE recipes declare an ADR-015 `gpuStack` profile with three qualified values, selected at recipe generation and recorded in `metadata.selectedProfile`:
@@ -707,7 +732,7 @@ NVSentinel watches GPUs, drivers, NVLink and syslog. It does not watch the rest 
 | OKE | ships `oke-node-problem-detector`, disabled behind the `oci.oraclecloud.com/oke-node-problem-detector-enabled=true` node label | blocked — the label is operator-settable and invisible at bundle time, so a second instance cannot be ruled out |
 | OCP | — | blocked — needs a SecurityContextConstraints binding AICR does not ship |
 | CKS | NPD observed in the reference RTX PRO 6000 cluster; provider-wide ownership is unqualified | blocked — CKS is not on the verified allowlist |
-| LKE, BCM, Metal3, k0s, MK8s, NVKE, generic | unverified | blocked until someone confirms they run none |
+| LKE, BCM, Metal3, k0s, MK8s, NVKE, Mistral, generic | unverified | blocked until someone confirms they run none |
 
 The gate is an allowlist, not a denylist: a platform is permitted only once someone has checked it runs no NPD of its own. To qualify a new one, verify that, then add it to `npdQualifiedServices` in `pkg/bundler/validations/checks.go`.
 
@@ -720,7 +745,7 @@ The gate is an allowlist, not a denylist: a platform is permitted only once some
 | `ocp` | the privileged DaemonSet needs a SecurityContextConstraints binding AICR does not ship — it would bundle cleanly, then fail admission |
 | `os: talos` | `os-talos` relocates privileged components into `privileged-*` namespaces for Pod Security Admission, but not NPD, so it would land in a restricted namespace |
 | `cks` | not allowlisted; the reference RTX PRO 6000 cluster already runs NPD, so a second installation has not been qualified |
-| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `generic` | unverified — nobody has checked whether they run their own |
+| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
 | no criteria at all | the platform is unknown, and could be any of the above |
 
 Each rejection names what would resolve it. Disabling the component explicitly (`--set node-problem-detector:enabled=false`) always skips the gate.
@@ -1007,7 +1032,7 @@ AICR leaves `tls.certManagementPolicy` at Percona's default, `auto`, so the oper
 
 **What is qualified.** The render tests pin the resolved action map, each step's `--dry-run`, the Deployments it renders and the images it pulls, a KWOK lane bundles and deploys each step onto an EKS leaf with the helm deployer, and the remediation step with Argo CD and Flux too, and a Kind e2e (`tests/e2e/nvsentinel-remediation/`) drives synthetic faults through the observe step's dry-run pipeline. `fault-remediation` returns on dry-run before it selects a repair kind, so no log names `GPUReset`; the e2e instead asserts what only the GPU-scoped mapping does, rejecting a `COMPONENT_RESET` event that carries no GPU UUID. Two Kind e2es run the remediation step live on synthetic faults: the [log collector's](#diagnostics-capture) (`tests/e2e/nvsentinel-log-collector/`) cordons and drains the node and creates the GPU reset request, and the post-reboot validation e2e (`tests/e2e/nvsentinel-post-remediation-validation/`) cordons and drains it, waits for `fault-remediation`'s reboot request to complete through NVSentinel's simulated Kind provider, and holds the node for its ValidationRequest. The [Slurm drain e2e](#slurm-drain-through-slinky) runs the quarantine step with the `nvsentinel-slinky-drainer` mixin. No default CI job resets a real GPU or reboots a node; a UAT run dispatched with `nvsentinel_remediation: remediation` runs both steps on real hardware. Treat both steps as qualified up to the decision, not the execution, and trial them on a cluster you can afford to have cordoned and rebooted.
 
-**NVSentinel is included by default, not universally required.** `recipes/overlays/base.yaml` includes it unconditionally, so every recipe carries it unless something later removes it, and ADR-018 classifies it as `core` as a named exception: a GPU pod runs without it, but its remediation cordons, drains, and reboots GPU nodes, which makes it part of keeping the GPU runtime healthy. Two things can still remove it: an overlay that overrides `enabled` (the OCP overlay does), and a bundle-time exclusion on a platform whose presence is not profile-locked (EKS, and GKE-COS and OKE, whose profiles reference it as optional). Only the AKS `gpuStack` profile makes its presence mandatory — see [NVSentinel presence on the profiled families](#nvsentinel-on-provider-installed-driver-platforms) below.
+**NVSentinel is included by default, not universally required.** `recipes/overlays/base.yaml` includes it unconditionally, so every recipe carries it unless something later removes it, and ADR-018 classifies it as `core` as a named exception: a GPU pod runs without it, but its remediation cordons, drains, and reboots GPU nodes, which makes it part of keeping the GPU runtime healthy. Two things can still remove it: an overlay that overrides `enabled` (the OCP overlay does), and a bundle-time exclusion on a platform whose presence is not profile-locked (EKS, and GKE-COS, OKE and Mistral, whose profiles reference it as optional). Only the AKS `gpuStack` profile makes its presence mandatory — see [NVSentinel presence on the profiled families](#nvsentinel-on-provider-installed-driver-platforms) below.
 
 **The per-platform values AICR sets are platform-correctness values, not remediation policy.** `labeler.assumeDriverInstalled`, the RuntimeClass names (`metadata-collector.runtimeClassName` and janitor's reset Job) and the reset Job's driver root describe facts about the target cluster that the chart cannot infer — who installs the driver, where it lives, and what the RuntimeClass is named. [NVSentinel on Provider-Installed-Driver Platforms](#nvsentinel-on-provider-installed-driver-platforms) gives the per-platform values, when an explicit value is needed, and what each failure looks like when it is missing. Which components run is a different matter and stays upstream's call.
 
@@ -1619,6 +1644,8 @@ The recipes now carry that value wherever it is needed ([#2181](https://github.c
 | GKE COS `gpuStack=dra` | the bundle's `gcp-driver-installer` DaemonSet | `false` | the `gpuStack` profile |
 | OKE `gpuStack=oci-managed` (default) | none — driver is in the node image; OKE's `NvidiaGpuPlugin` add-on advertises | `true` | the `gpuStack` profile |
 | OKE `gpuStack=operator-managed` | the operator's driver pod | `false` | the `gpuStack` profile |
+| Mistral `gpuStack=mistral-managed` (default) | none the labeler recognizes — the driver pods of Mistral's GPU Operator do not carry the app label it watches | `true` | the `gpuStack` profile |
+| Mistral `gpuStack=operator-managed` | the operator's driver pod | `false` | the `gpuStack` profile |
 | EKS (except os=amazonlinux) | the operator's driver pod | unset (chart default `false`) | — |
 | EKS `os=amazonlinux` leaves (require the NVIDIA AL2023 AMI) | none — driver is in the AMI | `true` | the leaf overlay (these leaves have no profile) |
 | Kind (nvkind) | none — driver is host-installed | `true` | the overlay (Kind has no profile) |
@@ -1629,9 +1656,9 @@ The explicit `false` on the operator-managed variants is deliberate rather than 
 
 **NVSentinel presence on the profiled families.** The AKS `gpuStack` profile names nvsentinel, so its presence is profile-owned there: `--set nv-sentinel:enabled=false` and a `bundlers=` list that omits it are both rejected. That is intended — NVSentinel is a required component for AKS deployments.
 
-The GKE-COS and OKE `gpuStack` profiles reference nvsentinel as `optional` ([#2978](https://github.com/NVIDIA/aicr/issues/2978)). They own `labeler.assumeDriverInstalled` (and, on OKE, the janitor GPU-reset settings) but not presence, so `--set nv-sentinel:enabled=false` removes the component — for example when NVSentinel is deployed outside AICR. When the bundle does include NVSentinel, the owned values are locked as on AKS. An externally deployed NVSentinel must set `labeler.assumeDriverInstalled` to match the cluster's `gpuStack` value itself; AICR does not verify it. A recipe generated before this change still locks presence, so regenerate it with `aicr recipe` before bundling without NVSentinel. NVSentinel is also optional on platforms with no `gpuStack` profile, such as EKS.
+The GKE-COS, OKE and Mistral `gpuStack` profiles reference nvsentinel as `optional` ([#2978](https://github.com/NVIDIA/aicr/issues/2978)). They own `labeler.assumeDriverInstalled` (and, on OKE, the janitor GPU-reset settings) but not presence, so `--set nv-sentinel:enabled=false` removes the component — for example when NVSentinel is deployed outside AICR. When the bundle does include NVSentinel, the owned values are locked as on AKS. An externally deployed NVSentinel must set `labeler.assumeDriverInstalled` to match the cluster's `gpuStack` value itself; AICR does not verify it. A recipe generated before this change still locks presence, so regenerate it with `aicr recipe` before bundling without NVSentinel. NVSentinel is also optional on platforms with no `gpuStack` profile, such as EKS.
 
-AKS, GKE-COS, and OKE get the install-time profile lock; Kind, k0s, RKE2, and the EKS `os=amazonlinux` leaves set the value at overlay level, so a bundle-time or declared-dynamic change is still rejected by the gate below, but a manual post-generation edit to the rendered Helm values is not.
+AKS, GKE-COS, OKE and Mistral get the install-time profile lock; Kind, k0s, RKE2, and the EKS `os=amazonlinux` leaves set the value at overlay level, so a bundle-time or declared-dynamic change is still rejected by the gate below, but a manual post-generation edit to the rendered Helm values is not.
 
 If you do need to set it yourself on an unlisted platform, it is an ordinary override:
 
@@ -3002,9 +3029,9 @@ Every stock recipe installs it except `ocp` and
 `b300-mk8s-ubuntu-inference-dynamo`.
 
 - Its bundled metrics-server is on only where the platform ships no resource
-  metrics API: EKS, OKE, LKE, NVKE, CKS, Kind, and generic GB300. On LKE
-  and Kind it skips kubelet certificate verification, which their kubelet
-  certificates cannot pass. On EKS it runs on the host network, so it can reach
+  metrics API: EKS, OKE, LKE, NVKE, CKS, Kind, generic GB300, and Mistral
+  GB300. On LKE, Kind, and Mistral it skips kubelet certificate verification,
+  which their kubelet certificates cannot pass. On EKS it runs on the host network, so it can reach
   kubelets when VPC CNI custom networking puts pods in a different security
   group from their nodes.
   Where a cluster already serves the resource metrics API, such as an OKE or

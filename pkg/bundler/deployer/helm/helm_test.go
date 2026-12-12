@@ -2438,6 +2438,154 @@ func TestGenerate_ApplyCRDsExcludeSubcharts(t *testing.T) {
 	}
 }
 
+// orphanedCRDScanBundle renders a bundle of the named components with the
+// given values and returns its deploy.sh.
+func orphanedCRDScanBundle(t *testing.T, values map[string]map[string]any, names ...string) string {
+	t.Helper()
+	refs := make([]recipe.ComponentRef, 0, len(names))
+	for _, name := range names {
+		refs = append(refs, recipe.ComponentRef{Name: name, Namespace: name, Chart: name, Version: "v1.0.0", Source: "https://charts.example.com"})
+	}
+	if values == nil {
+		values = map[string]map[string]any{}
+	}
+	outDir := t.TempDir()
+	g := &Generator{
+		RecipeResult: &recipe.RecipeResult{
+			Kind:            "RecipeResult",
+			APIVersion:      "aicr.run/v1",
+			Metadata:        recipe.RecipeResultMetadata{Version: "v0.1.0"},
+			ComponentRefs:   refs,
+			DeploymentOrder: names,
+		},
+		ComponentValues: values,
+		Version:         "test",
+	}
+	if _, err := g.Generate(t.Context(), outDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	deploy, err := os.ReadFile(filepath.Join(outDir, "deploy.sh"))
+	if err != nil {
+		t.Fatalf("read deploy.sh: %v", err)
+	}
+	return string(deploy)
+}
+
+// TestGenerate_OrphanedCRDScanFollowsInstalledReleases fails when deploy.sh
+// scans, and so lists the CRDs of, a CRD group that no release in the bundle
+// installs.
+func TestGenerate_OrphanedCRDScanFollowsInstalledReleases(t *testing.T) {
+	t.Parallel()
+	nfdOff := map[string]any{"nfd": map[string]any{"enabled": false}}
+	nfdOn := map[string]any{"nfd": map[string]any{"enabled": true}}
+	tests := []struct {
+		name       string
+		components []string
+		values     map[string]map[string]any
+		want       []string
+	}{
+		{name: "standalone NFD", components: []string{"nfd", "gpu-operator"},
+			values: map[string]map[string]any{"gpu-operator": nfdOff},
+			want:   []string{"nfd.k8s-sigs.io", "nvidia.com resource.nvidia.com"}},
+		{name: "NFD from the Network Operator subchart", components: []string{"network-operator", "gpu-operator"},
+			values: map[string]map[string]any{"network-operator": nfdOn, "gpu-operator": nfdOff},
+			want:   []string{"nv-ipam.nvidia.com nfd.k8s-sigs.io", "nvidia.com resource.nvidia.com"}},
+		{name: "Network Operator with the maintenance operator", components: []string{"network-operator"},
+			values: map[string]map[string]any{"network-operator": {
+				"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": true}}},
+			want: []string{"nv-ipam.nvidia.com maintenance.nvidia.com"}},
+		{name: "kube-prometheus-stack without the CRD chart", components: []string{"kube-prometheus-stack"},
+			want: []string{"monitoring.coreos.com"}},
+		{name: "CRD chart without kube-prometheus-stack", components: []string{"prometheus-operator-crds"}},
+		{name: "NFD from the GPU Operator subchart by chart default", components: []string{"gpu-operator"},
+			want: []string{"nvidia.com resource.nvidia.com nfd.k8s-sigs.io"}},
+		{name: "provider NFD and Network Operator", components: []string{"gpu-operator"},
+			values: map[string]map[string]any{"gpu-operator": nfdOff},
+			want:   []string{"nvidia.com resource.nvidia.com"}},
+		{name: "ComputeDomain group shared with the DRA driver", components: []string{"gpu-operator", "nvidia-dra-driver-gpu", "nvcre"},
+			values: map[string]map[string]any{"gpu-operator": nfdOff},
+			want:   []string{"nvidia.com resource.nvidia.com", "nvcre.nvidia.com"}},
+		{name: "provider GPU and Network Operator", components: []string{"cert-manager"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			deploy := orphanedCRDScanBundle(t, tt.values, tt.components...)
+			var got []string
+			for _, field := range strings.Split(deploy, `ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} `)[1:] {
+				groups, _, _ := strings.Cut(field, `"`)
+				got = append(got, groups)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("scanned groups = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestDeployScript_OrphanedCRDScanMatchesGroupExactly fails when the scan of
+// a group reports a CRD of one of its subgroups, which another release or the
+// provider owns, or of a group a dot in the pattern matches as any character.
+// The scan is run by a real shell against a stub kubectl.
+func TestDeployScript_OrphanedCRDScanMatchesGroupExactly(t *testing.T) {
+	bashPath, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	deploy := orphanedCRDScanBundle(t, map[string]map[string]any{"gpu-operator": {"nfd": map[string]any{"enabled": false}}}, "gpu-operator")
+	lines := strings.Split(deploy, "\n")
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, `ORPHANED_CRD_GROUPS=""`) })
+	if start < 0 {
+		t.Fatal("deploy.sh no longer starts the scan with ORPHANED_CRD_GROUPS=\"\"")
+	}
+	end := start + slices.Index(lines[start:], "done")
+	if end < start {
+		t.Fatal("deploy.sh scan has no closing done")
+	}
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if mkErr := os.MkdirAll(binDir, 0o750); mkErr != nil {
+		t.Fatalf("mkdir: %v", mkErr)
+	}
+	const prefix = "customresourcedefinition.apiextensions.k8s.io/"
+	crds := []string{"clusterpolicies.nvidia.com", "ippools.nv-ipam.nvidia.com", "nodefeatures.nfd.k8s-sigs.io", "nimservices.apps.nvidia.com", "clusterpolicies.nvidiaxcom"}
+	stub := "#!/bin/sh\n"
+	for _, crd := range crds {
+		stub += "echo " + prefix + crd + "\n"
+	}
+	if wErr := os.WriteFile(filepath.Join(binDir, "kubectl"), []byte(stub), 0o700); wErr != nil {
+		t.Fatalf("write stub: %v", wErr)
+	}
+	grepPath, err := exec.LookPath("grep")
+	if err != nil {
+		t.Skip("grep not available")
+	}
+	if lnErr := os.Symlink(grepPath, filepath.Join(binDir, "grep")); lnErr != nil {
+		t.Fatalf("link grep: %v", lnErr)
+	}
+	harness := filepath.Join(dir, "scan.sh")
+	body := "#!/usr/bin/env bash\nset -euo pipefail\nKUBECTL_HINT=kubectl\n" + strings.Join(lines[start:end+1], "\n") + "\n"
+	if wErr := os.WriteFile(harness, []byte(body), 0o700); wErr != nil {
+		t.Fatalf("write harness: %v", wErr)
+	}
+	cmd := exec.Command(bashPath, harness)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + binDir}
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("scan failed: %v\n%s", runErr, out)
+	}
+	if !strings.Contains(string(out), prefix+"clusterpolicies.nvidia.com") {
+		t.Errorf("scan missed the GPU Operator's own CRD:\n%s", out)
+	}
+	for _, foreign := range crds[1:] {
+		if strings.Contains(string(out), foreign) {
+			t.Errorf("scan of nvidia.com reports %s:\n%s", foreign, out)
+		}
+	}
+}
+
 // TestGenerate_SplitContextShapesClassDirectory pins what a class directory
 // of a bundle set carries beyond an ordinary bundle: deploy.sh keys its
 // orphaned-CRD scan on the component that ships the monitoring CRDs and
@@ -2532,15 +2680,40 @@ func TestGenerate_SplitContextShapesClassDirectory(t *testing.T) {
 
 func TestCRDGroupsInstalledBy(t *testing.T) {
 	t.Parallel()
-	if got := CRDGroupsInstalledBy("prometheus-operator-crds"); len(got) != 1 || got[0] != "monitoring.coreos.com" {
-		t.Errorf("CRDGroupsInstalledBy(prometheus-operator-crds) = %v", got)
+	nfdOff := map[string]any{"nfd": map[string]any{"enabled": false}}
+	tests := []struct {
+		component string
+		values    map[string]any
+		want      []string
+	}{
+		{component: "prometheus-operator-crds", want: []string{"monitoring.coreos.com"}},
+		{component: "kube-prometheus-stack"},
+		{component: "nfd", want: []string{"nfd.k8s-sigs.io"}},
+		{component: "gpu-operator", values: nfdOff, want: []string{"nvidia.com", "resource.nvidia.com"}},
+		{component: "gpu-operator", want: []string{"nvidia.com", "resource.nvidia.com", "nfd.k8s-sigs.io"}},
+		{component: "gpu-operator", values: map[string]any{"nfd": map[string]any{}},
+			want: []string{"nvidia.com", "resource.nvidia.com", "nfd.k8s-sigs.io"}},
+		{component: "gpu-operator", values: map[string]any{"nfd": map[string]any{"enabled": "false"}},
+			want: []string{"nvidia.com", "resource.nvidia.com", "nfd.k8s-sigs.io"}},
+		{component: "nvidia-dra-driver-gpu", want: []string{"resource.nvidia.com"}},
+		{component: "network-operator", values: nfdOff, want: []string{"nv-ipam.nvidia.com"}},
+		{component: "network-operator", values: map[string]any{"nfd": map[string]any{"enabled": true}},
+			want: []string{"nv-ipam.nvidia.com", "nfd.k8s-sigs.io"}},
+		{component: "network-operator", values: map[string]any{
+			"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": false}},
+			want: []string{"nv-ipam.nvidia.com"}},
+		{component: "network-operator", values: map[string]any{
+			"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": true}},
+			want: []string{"nv-ipam.nvidia.com", "maintenance.nvidia.com"}},
 	}
-	if got := CRDGroupsInstalledBy("kube-prometheus-stack"); len(got) != 0 {
-		t.Errorf("CRDGroupsInstalledBy(kube-prometheus-stack) = %v, want none: it installs no CRDs", got)
+	for _, tt := range tests {
+		if got := CRDGroupsInstalledBy(tt.component, tt.values); !slices.Equal(got, tt.want) {
+			t.Errorf("CRDGroupsInstalledBy(%s, %v) = %v, want %v", tt.component, tt.values, got, tt.want)
+		}
 	}
-	got := CRDGroupsInstalledBy("gpu-operator")
+	got := CRDGroupsInstalledBy("gpu-operator", nfdOff)
 	got[0] = "mutated"
-	if again := CRDGroupsInstalledBy("gpu-operator"); again[0] == "mutated" {
+	if again := CRDGroupsInstalledBy("gpu-operator", nfdOff); again[0] == "mutated" {
 		t.Errorf("CRDGroupsInstalledBy returns the shared slice")
 	}
 }

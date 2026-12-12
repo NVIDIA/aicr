@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 const testBundlerVersion = "v1.0.0"
@@ -821,6 +822,115 @@ func TestBuildHelmfile_DisableValidationBothFlags(t *testing.T) {
 	if !doc.Releases[1].DisableValidation {
 		t.Error("release[1] (kubeflow-trainer-post) DisableValidation = false, want true — " +
 			"manifestsUseChartCRDs covers the wrapper's ClusterTrainingRuntime manifest")
+	}
+}
+
+// TestBuildHelmfile_DiffAPIVersions pins issue #4346: disableValidation
+// also strips the cluster's API versions from helm-diff's render, so the
+// registry's diffAPIVersions must reach every release of the component that
+// carries the bypass, and no other release. kubeflow-trainer's JobSet
+// subchart fails its render without ServiceMonitor, which broke every
+// helmfile diff and apply of a training bundle.
+func TestBuildHelmfile_DiffAPIVersions(t *testing.T) {
+	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
+	folders := []localformat.Folder{
+		{Index: 1, Dir: "001-kubeflow-trainer", Kind: localformat.KindUpstreamHelm,
+			Name: "kubeflow-trainer", Parent: "kubeflow-trainer",
+			Upstream: &localformat.Upstream{Chart: "kubeflow-trainer", Repo: "oci://ghcr.io/kubeflow/charts", Version: "2.4.0"}},
+		{Index: 2, Dir: "002-kubeflow-trainer-post", Kind: localformat.KindLocalHelm,
+			Name: "kubeflow-trainer-post", Parent: "kubeflow-trainer",
+			CarriesPostManifests: true},
+		{Index: 3, Dir: "003-network-operator-pre", Kind: localformat.KindLocalHelm,
+			Name: "network-operator-pre", Parent: "network-operator"},
+		{Index: 4, Dir: "004-network-operator", Kind: localformat.KindUpstreamHelm,
+			Name: "network-operator", Parent: "network-operator",
+			Upstream: &localformat.Upstream{Chart: "network-operator", Repo: "https://helm.ngc.nvidia.com/nvidia", Version: "26.1.1"}},
+		{Index: 5, Dir: "005-nfd", Kind: localformat.KindUpstreamHelm,
+			Name: "nfd", Parent: "nfd",
+			Upstream: &localformat.Upstream{Chart: "node-feature-discovery", Repo: "https://example.com", Version: "1.0.0"}},
+	}
+	ns := map[string]string{"kubeflow-trainer": "kubeflow", "network-operator": "nvidia-network-operator", "nfd": "node-feature-discovery"}
+	flags := map[string]componentFlags{
+		"kubeflow-trainer": {HasSelfRefCRDs: true, ManifestsUseChartCRDs: true, DiffAPIVersions: []string{sm}},
+		// diffAPIVersions without a bypass on these releases must not leak:
+		// the -pre wrapper and the primary keep their live-cluster render.
+		"network-operator": {ManifestsUseChartCRDs: true, DiffAPIVersions: []string{sm}},
+	}
+	doc, err := buildHelmfile(folders, ns, nil, flags, false)
+	if err != nil {
+		t.Fatalf("buildHelmfile() error = %v", err)
+	}
+	want := map[string][]string{
+		"kubeflow-trainer":      {sm},
+		"kubeflow-trainer-post": {sm},
+		"network-operator-pre":  nil,
+		"network-operator":      nil,
+		"nfd":                   nil,
+	}
+	if len(doc.Releases) != len(want) {
+		t.Fatalf("expected %d releases, got %d", len(want), len(doc.Releases))
+	}
+	for _, rel := range doc.Releases {
+		if !slices.Equal(rel.APIVersions, want[rel.Name]) {
+			t.Errorf("release %s APIVersions = %v, want %v", rel.Name, rel.APIVersions, want[rel.Name])
+		}
+	}
+
+	out, err := yaml.Marshal(doc.Releases[0])
+	if err != nil {
+		t.Fatalf("yaml.Marshal() error = %v", err)
+	}
+	if !strings.Contains(string(out), "apiVersions:\n    - "+sm+"\n") {
+		t.Errorf("rendered release lacks the helmfile apiVersions key:\n%s", out)
+	}
+}
+
+// TestComponentFlagsByName_DiffAPIVersions pins the registry half of #4346:
+// diffAPIVersions travels from the recipe's registry into componentFlags,
+// and the flags map holds its own copy of the list.
+func TestComponentFlagsByName_DiffAPIVersions(t *testing.T) {
+	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
+	registry := []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: trainer
+    displayName: Trainer
+    class: ops
+    hasSelfRefCRDs: true
+    diffAPIVersions:
+      - ` + sm + `
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: trainer
+      defaultVersion: 1.0.0
+  - name: plain
+    displayName: Plain
+    class: ops
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: plain
+      defaultVersion: 1.0.0
+`)
+	provider := providertest.NewMap(map[string][]byte{"registry.yaml": registry})
+	refs := []recipe.ComponentRef{{Name: "trainer"}, {Name: "plain"}}
+	flags, err := componentFlagsByName(refs, provider)
+	if err != nil {
+		t.Fatalf("componentFlagsByName() error = %v", err)
+	}
+	if got := flags["trainer"].DiffAPIVersions; !slices.Equal(got, []string{sm}) {
+		t.Fatalf("trainer DiffAPIVersions = %v, want [%s]", got, sm)
+	}
+	if got := flags["plain"].DiffAPIVersions; got != nil {
+		t.Errorf("plain DiffAPIVersions = %v, want nil", got)
+	}
+
+	again, err := componentFlagsByName(refs, provider)
+	if err != nil {
+		t.Fatalf("componentFlagsByName() second call error = %v", err)
+	}
+	flags["trainer"].DiffAPIVersions[0] = "mutated"
+	if got := again["trainer"].DiffAPIVersions; !slices.Equal(got, []string{sm}) {
+		t.Errorf("a caller's write leaked into the registry: DiffAPIVersions = %v", got)
 	}
 }
 
