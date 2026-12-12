@@ -148,7 +148,8 @@ func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 // Whiteouts follow the layer's other entries, with an opaque marker below each
 // non-directory entry at a path that upperDirs, the directories of the layers
 // above, holds and no earlier entry in this layer does. It reads r to its end,
-// then adds this layer's directories to upperDirs. A non-directory entry at the
+// then adds this layer's directories to upperDirs before it writes the tar
+// footer. A non-directory entry at the
 // root, a sparse file, or a failed read or write is an ErrCodeUnavailable
 // error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
 func rootedNames(ctx context.Context, r io.Reader, w io.Writer, upperDirs sets.Set[string]) error {
@@ -181,13 +182,14 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer, upperDirs sets.S
 				}
 			}
 			if err == nil {
+				// The next layer starts once Extract reads the footer.
+				for dir := range dirs {
+					upperDirs.Insert(dir)
+				}
 				err = tw.Close()
 			}
 			if err != nil {
 				return fail("finish layer", err)
-			}
-			for dir := range dirs {
-				upperDirs.Insert(dir)
 			}
 			return nil
 		}
