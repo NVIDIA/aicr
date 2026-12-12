@@ -327,6 +327,18 @@ func surveyComponents(
 
 // renderHelmComponent shells out to `helm template` for c.
 func renderHelmComponent(ctx context.Context, repoRoot string, c component, r helm.Renderer) ([]byte, []string) {
+	in, warnings := helmChartInput(repoRoot, c, nil)
+	out, err := r.Render(ctx, in)
+	if err != nil {
+		warnings = append(warnings, err.Error())
+	}
+	return out, warnings
+}
+
+// helmChartInput returns the `helm template` input for c, with values merged
+// over c's values.yaml, and a warning when checking for values.yaml fails for
+// a reason other than its absence.
+func helmChartInput(repoRoot string, c component, values map[string]any) (helm.ChartInput, []string) {
 	var warnings []string
 
 	valuesPath := filepath.Join(repoRoot, "recipes", "components", c.Name, "values.yaml")
@@ -338,18 +350,15 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 			valuesPath = ""
 		}
 	}
-	out, err := r.Render(ctx, helm.ChartInput{
+	return helm.ChartInput{
 		Name:       c.Name,
 		Chart:      c.effectiveChart(),
 		Repository: c.Helm.DefaultRepository,
 		Version:    c.Helm.DefaultVersion,
 		Namespace:  c.Helm.DefaultNamespace,
 		ValuesPath: valuesPath,
-	})
-	if err != nil {
-		warnings = append(warnings, err.Error())
-	}
-	return out, warnings
+		Values:     values,
+	}, warnings
 }
 
 // surveyComponent renders the component's chart (if any) and walks its
@@ -452,7 +461,7 @@ func surveyComponent(
 		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
 			return res, tplErr
 		}
-		if pinErr := verifyRenderedPins(repoRoot, c, defaultRender); pinErr != nil {
+		if pinErr := verifyRenderedPins(ctx, repoRoot, c, r, defaultRender); pinErr != nil {
 			return res, pinErr
 		}
 	}
