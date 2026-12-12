@@ -538,7 +538,14 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
 			"about %q; check a bundle built for that deployer", info.Build.Deployer, d), nil
 	}
-	declared := declaredComponents(to)
+	// Only a deployed component takes a release name. recipe.yaml also keeps
+	// one the selected profile's install gate turned off.
+	var deployed []string
+	for i := range to.internal.ComponentRefs {
+		if to.internal.ComponentRefs[i].IsEnabled() {
+			deployed = append(deployed, to.internal.ComponentRefs[i].Name)
+		}
+	}
 	for i := range to.internal.ComponentRefs {
 		ref := &to.internal.ComponentRefs[i]
 		if !ref.IsEnabled() {
@@ -552,7 +559,15 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			if len(files) == 0 {
 				continue
 			}
-			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
+			if pre && slices.Contains(deployed, ref.Name+"-pre") {
+				// The bundler refuses a recipe that deploys both, so no bundle
+				// it wrote has one, and the release of that name could be either.
+				return nil, "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"component %s lists preManifestFiles, and the recipe also deploys a component named %q, "+
+						"so the bundle cannot say which release installs its pre-manifest CRDs",
+					ref.Name, ref.Name+"-pre"))
+			}
+			release := manifestRelease(info.Layout.Releases, deployed, ref.Name, pre)
 			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
 				// renders empty, so its absence installs no CRD. Flux emits
