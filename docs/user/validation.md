@@ -57,10 +57,14 @@ the same gaps as a warning and proceeds.
 ## Which recipe to validate
 
 Every bundle writes the recipe it was generated from to `recipe.yaml` at the
-bundle root, after dropping the components it did not render. Bundle-time
+bundle root, after dropping the components it did not render. A component the
+selected profile gates off is the exception: it stays in the file with
+`install: false` and is not deployed, as the GPU Operator does under Mistral's
+`gpuStack=mistral-managed`. Bundle-time
 `--set` values are not written back to it; the one bundle-time decision that is
 persisted is the `dra-node-labeler` enablement under `--dra-eviction-node-label`.
-That file is the effective component inventory of what was deployed, so
+Apart from those `install: false` entries, that file is the effective
+component inventory of what was deployed, so
 validation of a deployed cluster reads it. The examples below assume the bundle
 was written with `aicr bundle --output ./bundles`, as in
 [Generating Bundles](bundling.md):
@@ -87,6 +91,7 @@ a component the bundler enabled at bundle time is not checked.
 - **GKE recipes**: the readiness pre-flight re-evaluates the recipe's `gpuStack` profile constraint over the GPU-node set (nodes carrying `cloud.google.com/gke-accelerator`): the default `gke-default` value requires that **no** GPU node carries the opt-out label `gke-no-default-nvidia-gpu-device-plugin` (GKE's managed plugin stays the `nvidia.com/gpu` advertiser), while `bundle-installer` and `dra` require every GPU node to carry `gke-no-default-nvidia-gpu-device-plugin=true` (so the GPU Operator's plugin — or, under `dra`, the NVIDIA DRA driver's ResourceSlices — is the sole whole-GPU advertiser). The check fails closed (exit 2) on labels contradicting the selected value, mixed labels, malformed or ambiguous label readings, a snapshot with no identifiable GPU nodes, and when `--max-nodes-per-entry` actually truncated a participating label reading (a truncated node list cannot prove set membership — regenerate with no cap set, from the flag, `AICR_MAX_NODES_PER_ENTRY`, or `spec.snapshot.execution.maxNodesPerEntry`; a cap larger than the node count truncates nothing and validates normally). `gke-default` needs no provider projection flag. Its constraint reads node labels the standard snapshot already carries. `bundle-installer` and `dra` additionally re-evaluate `K8s.gke-gpu-pools.gpu-driver-installation`, corroborating that every GPU pool was actually created with `gpu-driver-version=disabled`. That reading requires a snapshot captured with `--gke-gpu-pools <gcloud dump>` (or passed to `aicr validate --gke-gpu-pools`), and without it is unavailable, so those values fail closed. `dra` also re-evaluates its own `K8s.server.version >= 1.35.0` floor. See [GKE GPU Setup](../integrator/gke-gpu-setup.md#gpu-device-plugin-ownership) for the full setup and the qualification matrix.
 - **Run:ai recipes** (`platform=runai`): the `gang-scheduling` conformance check runs its test pods in a Run:ai Project namespace, so export `AICR_RUNAI_PROJECT_NAMESPACE=runai-<project>` in the shell running `aicr validate`; the check fails, rather than skips, without it. The Project needs an explicit CPU and memory quota and no CPU or memory limit, and a private probe image needs its pull Secret already in that namespace. See [Run:ai cluster](component-catalog.md#runai-cluster).
 - **`NodeTopology.gpu-nodes.label` readiness constraints outside GKE** (including bare metal and `--data` services): GPU nodes are those the GPU Operator labels `nvidia.com/gpu.present=true`, so capture the snapshot after it is running. A snapshot with no such node fails readiness closed (exit 2), and GPU nodes it has not labeled are not checked.
+- **A freshly deployed GPU stack**: the checks wait for the GPU stack, but a snapshot does not. After the bundle is deployed, wait until every node that runs GPU workloads shows a value for `nvidia.com/gpu.product` (`kubectl get nodes -L nvidia.com/gpu.product`) before capturing any snapshot, whether with `aicr snapshot` or by `aicr validate` itself. Otherwise the snapshot, its fingerprint and any recipe evidence record the cluster before GPU Feature Discovery labeled it, such as a `gpuNodeCount` value of 0. `aicr validate` warns only when a snapshot it captures itself finds GPU hardware and no node labeled at all. It does not detect a partly labeled cluster, and it does not check a `--snapshot` file.
 
 ## Secondary network attachment
 
@@ -207,7 +212,7 @@ is installed on the cluster.
 |---|---|---|
 | `nccl-all-reduce-bw` | Auto-detect (whatever NCCL picks) | H100/H200 on EKS, H100 on GKE (GPUDirect TCPXO), H100 on AKS (ND-series InfiniBand — NCCL's built-in IB/verbs transport over the `rdma/hca_shared_devices_a` shared device pool), and B200/GB200 on self-managed clusters (`service=any`). Preserves the pre-variant behavior. |
 | `nccl-all-reduce-bw-net` | NET (EFA on EKS; built-in IB/verbs on OKE and NVKE) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB300 + EKS, GB300 + OKE, Vera Rubin NVL72 + NVKE, and GB10 + NVKE. Asserts the intended NET fabric actually carried traffic — EFA on EKS; on OKE, the NVL72 InfiniBand east-west fabric (`nvidia.com/mlnxnics` shared HCAs) for GB200 and RoCE over SR-IOV VFs (`nvidia.com/mlnxnics` VFs attached through the `rdma-net` network) for GB300; on NVKE, the per-rail SR-IOV VFs (`nvidia.com/sriov_resource_rail_<n>`), over InfiniBand for GB200 and RoCE v2 for Vera Rubin NVL72, and for GB10 (two DGX Sparks linked port to port) RoCE v2 through the `rdma/hca_shared_devices_a` shared pool, without GPUDirect RDMA, which DGX Spark does not support — catching silent fallback to Socket when GPUDirect RDMA is unavailable. Whether the VF networks attach at all is checked by the deployment phase, which runs before the performance phase when both are selected — see [Secondary network attachment](#secondary-network-attachment). A driver preflight gates the GB200 combinations and GB300 + EKS — see [Grace Blackwell NET preflight](#grace-blackwell-net-preflight-gpudirect-rdma-prerequisites). GB10 + NVKE instead checks that every target node advertises the same non-zero `rdma/hca_shared_devices_a`, so a missing RDMA shared device plugin fails before any TrainJob starts. |
-| `nccl-all-reduce-bw-nvls` | NVLS (MNNVL across an NVL72 IMEX domain) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB200 + GKE (A4X GPUDirect-RDMA/gIB carries the IMEX/NVLink fabric traffic; gIB is the transport driver, not the NCCL algorithm), GB300 (EKS, OKE, NVKE, generic), Vera Rubin NVL72 + RKE2, and Vera Rubin NVL72 + NVKE. Asserts the NVLS communicator actually initialized. Catches silent fallback to the NET fabric (EFA on EKS, InfiniBand on OKE GB200 and NVKE, RoCE on OKE GB300), or gIB/RDMA initialization failure (GKE), when the IMEX domain is misconfigured. |
+| `nccl-all-reduce-bw-nvls` | NVLS (MNNVL across an NVL72 IMEX domain) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB200 + GKE (A4X GPUDirect-RDMA/gIB carries the IMEX/NVLink fabric traffic; gIB is the transport driver, not the NCCL algorithm), GB300 (EKS, OKE, NVKE, generic, Mistral), Vera Rubin NVL72 + RKE2, and Vera Rubin NVL72 + NVKE. Asserts the NVLS communicator actually initialized. Catches silent fallback to the NET fabric (EFA on EKS, InfiniBand on OKE GB200 and NVKE, RoCE on OKE GB300), or gIB/RDMA initialization failure (GKE), when the IMEX domain is misconfigured. |
 
 The applicability column is the *default*, derived from the recipe's
 `criteria`. A recipe whose criteria fall outside it can still run these
@@ -472,7 +477,7 @@ is passed it replaces the automatic filters rather than narrowing them.
 
 Valid profiles are the pairs in the applicability table above: `b200/any`,
 `gb10/nvke`, `gb200/any`, `gb200/eks`, `gb200/gke`, `gb200/nvke`, `gb200/oke`, `gb300/eks`, `gb300/generic`,
-`gb300/nvke`, `gb300/oke`, `h100/aks`, `h100/eks`, `h100/gke`, `h200/eks`, `vera-rubin-nvl72/nvke`, `vera-rubin-nvl72/rke2`. A
+`gb300/mistral`, `gb300/nvke`, `gb300/oke`, `h100/aks`, `h100/eks`, `h100/gke`, `h200/eks`, `vera-rubin-nvl72/nvke`, `vera-rubin-nvl72/rke2`. A
 malformed or unknown value **fails** the check rather than silently skipping
 it. A valid profile that doesn't implement a requested variant (e.g.
 `gb200/eks` with the auto-detect `nccl-all-reduce-bw` check) skips just that

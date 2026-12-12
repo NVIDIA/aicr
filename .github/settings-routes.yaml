@@ -172,7 +172,6 @@ routes:
       - testing_tools.chainsaw_checksums.darwin_arm64
       - testing_tools.mkcert_checksums.linux_arm64
       - testing.h100_kind_node_image
-      - testing.mokka_kind_node_image
       - testing.gpu_operator_chart_version
       - testing.snapshot_agent_base_image
       - testing.component_test.cluster_name

@@ -15,8 +15,10 @@
 package validations
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -850,6 +852,56 @@ func TestCheckGB300HostKernelGranule(t *testing.T) {
 				if !found {
 					t.Errorf("CheckGB300HostKernelGranule() warnings = %v, want to contain %q", warnings, tt.wantWarningMsg)
 				}
+			}
+		})
+	}
+}
+
+// TestGB300HostKernelGranuleAdvisoryOnMistral fails when bundling the Mistral
+// GB300 recipe no longer runs the host kernel granule advisory.
+func TestGB300HostKernelGranuleAdvisoryOnMistral(t *testing.T) {
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+	}, "")
+	if err != nil {
+		t.Fatalf("resolve Mistral recipe: %v", err)
+	}
+	cfg := config.NewConfig(config.WithAcceleratedNodeSelector(map[string]string{"pool": "gb300"}))
+	if _, err := RunComponentValidations(t.Context(), result, cfg); err != nil {
+		t.Fatalf("RunComponentValidations: %v", err)
+	}
+	if !strings.Contains(logs.String(), "64k-page ARM64") {
+		t.Errorf("no host kernel granule advisory in: %s", logs.String())
+	}
+}
+
+// TestMistralGB300RequiresAcceleratedSelector fails when a Mistral GB300
+// bundle builds without --accelerated-node-selector under either gpuStack
+// value.
+func TestMistralGB300RequiresAcceleratedSelector(t *testing.T) {
+	for _, profile := range []string{"gpuStack=mistral-managed", "gpuStack=operator-managed"} {
+		t.Run(profile, func(t *testing.T) {
+			result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+				Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+				OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+			}, profile)
+			if err != nil {
+				t.Fatalf("resolve Mistral recipe: %v", err)
+			}
+			_, err = RunComponentValidations(t.Context(), result, config.NewConfig())
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+			if err != nil && !strings.Contains(err.Error(), "tolerates every taint") {
+				t.Errorf("error = %v, want the Mistral GB300 message", err)
+			}
+			cfg := config.NewConfig(config.WithAcceleratedNodeSelector(map[string]string{"pool": "gb300"}))
+			if _, err := RunComponentValidations(t.Context(), result, cfg); err != nil {
+				t.Errorf("with a selector: %v", err)
 			}
 		})
 	}

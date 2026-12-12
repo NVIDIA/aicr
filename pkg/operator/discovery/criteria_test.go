@@ -59,6 +59,7 @@ func TestCheckSnapshot(t *testing.T) {
 	}{
 		{name: "complete", snap: snapshot("eks", "h100", "ubuntu")},
 		{name: "agrees with declared, case aside", snap: snapshot("eks", "h100", "ubuntu"), declared: declared("EKS", "h100", "")},
+		{name: "agrees with a deprecated declared spelling", snap: snapshot("rke2", "vera-rubin-nvl72", "ubuntu"), declared: declared("", "vr200", "")},
 		{name: "pre-driver: accelerator from PCI", snap: preDriver},
 		{name: "unknown SKU, declared", snap: unknownSKU, declared: declared("", "h100", "")},
 		{name: "unknown SKU, undeclared", snap: unknownSKU, reason: ReasonSnapshotIncomplete, text: "accelerator (unknown-sku)"},

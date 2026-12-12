@@ -149,6 +149,7 @@ components:
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
 | `hasSelfRefCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` (chart ships CRD + CR in same release) |
 | `manifestsUseChartCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` on the release carrying the attached manifests — the injected `-post` wrapper under both vendored and non-vendored layouts (manifests create CRs of CRDs the chart installs) |
+| `diffAPIVersions` | []string | no | API versions helmfile passes to helm-diff on the component's `disableValidation` releases, which otherwise see none of the cluster's API versions. Needed when a chart gates on `.Capabilities.APIVersions.Has`. Each entry is `group/version/Kind`, `group/version` or `version/Kind` and must equal the string the chart passes to `Has`, which matches exactly. Requires `hasSelfRefCRDs` or `manifestsUseChartCRDs` |
 
 **Class direction and prerequisites.** Because `kube-prometheus-stack` is
 `ops` and installs no CRDs (`crds.enabled: false`), a `core` component that
@@ -240,7 +241,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
-| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks` |
+| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
 | `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
@@ -304,7 +305,10 @@ so an unknown field cannot silently disappear.
 The core `ProfileValue` contract is closed to `advertiser`, `constraints`,
 `readinessConstraints`, and `componentRefs{name,optional,overrides}`. It rejects `valuesFile`, component
 identity/deployment fields, root `overrides.enabled`, literal dotted keys,
-and nested empty maps. The `advertiser` field accepts exactly one non-empty
+and nested empty maps. Root `overrides.install` is accepted as a bool on a
+non-optional reference (ADR-015's install-gate amendment): `false` keeps the
+component in the recipe but out of the deployment, and on `gpu-operator` or
+`gpu-operator-ocp` it requires `advertiser: external`. The `advertiser` field accepts exactly one non-empty
 value, `external` (validated against `pkg/allocpolicy`, the canonical
 append-only #1327 descriptor). A profile that owns advertisement — a
 declared `advertiser: external`, or explicit ownership of a non-synthetic
