@@ -86,7 +86,7 @@ Key fields from `GPU.hardware`:
 | `model` | vera-rubin-nvl72 | The one SKU every *recognized* device on the node resolved to. Absent when none resolved, and when two or more distinct SKUs did — heterogeneity is not flattened to whichever device enumerated first. A present `model` does **not** mean every GPU shares it: an unrecognized device raises `gpu-count` without joining the SKU set, so one recognized H100 beside one unknown board still reports `h100` |
 | `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
-| `driver-loaded` | true | Whether the nvidia kernel module is loaded |
+| `driver-loaded` | true | Whether the nvidia kernel module is loaded. `false` is inconclusive when NFD kernel discovery failed — the collector logs a warning, leaves this false whatever the module is doing, and skips the version read — so read it with `driver-version`, which is then also absent |
 | `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded. Before concluding anything from its absence beside `driver-loaded: true`, check the snapshot could carry it at all: the key was added in #4370, and evidence bundles redacted under a policy before `v15` drop it even when the snapshot recorded one. On a snapshot that does record it, an absent value with the module loaded is a node anomaly the collector warns about, not "no driver" |
 | `detection-source` | nfd | How the hardware was enumerated |
 
@@ -102,8 +102,10 @@ disables persistence on every GPU. A current snapshot cannot tell you the
 persistence mode.
 
 **Accelerator mapping** (case-insensitive, on whole words of the product name
-split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does
-not matter: `GB200` is never read as `B200`, nor `L40S` as `L4`). This maps the
+split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so no SKU is
+read out of a longer word: `GB200` is never read as `B200`, nor `L40S` as `L4`.
+A multi-word entry must appear contiguously and in its listed order, so
+`NVIDIA-RTX-6000-PRO` does not match `RTX PRO 6000`). This maps the
 `nvidia.com/gpu.product` label value; `GPU.hardware.model` is already a
 normalized SKU and needs no mapping. Either way the result is an accelerator
 only if it appears in the Valid Values list below — `gh200`, `h800`, `a10` and
