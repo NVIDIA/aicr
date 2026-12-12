@@ -1,0 +1,53 @@
+UPGRADE CHECK
+  from      cluster
+  to        ./bundles-v0.18.0
+  deployer  helm
+
+NO COMPONENT CHANGES
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  No crossed transition record names a resource kind, so nothing was examined.
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  10 CRDs in the target's manifest files, 2 installed on the cluster.
+
+  COMPONENT         CRD                                   OWNED BY                                    INSTALLED FROM
+  ---------         ---                                   --------                                    --------------
+  gateway-api-crds  gateways.gateway.networking.k8s.io    agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
+  gateway-api-crds  httproutes.gateway.networking.k8s.io  (no Helm release)                           gateway-api-system/gateway-api-crds
+
+  2 CRDs owned by something else. Before applying:
+
+  Keep it: make sure each one carries helm.sh/resource-policy=keep. When the
+  release under OWNED BY is upgraded to a version without the CRD, Helm
+  deletes it with every object of its kind, whichever release owns it by then.
+
+  Hand it over if the release under OWNED BY belongs to the AICR bundle you
+  applied before: set the CRD's app.kubernetes.io/managed-by=Helm label and
+  its meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations
+  to the release under INSTALLED FROM, shown as namespace/name. Resolve any
+  other owner, another product's release or none, before you apply the target.
+  Until a CRD is handed over helm, helmfile and terraform fail the install on
+  Helm's ownership check, as Fleet does for a release it has not installed
+  yet. A release Fleet has already installed takes the CRD over from another
+  Fleet release on its next upgrade, but not from a release the helm CLI
+  installed: that upgrade fails on a conflict. Flux takes the CRD over on its
+  own unless take-ownership is disabled, but hand it over there too: Flux can
+  remove the old release before the new one takes the CRD.
+
+  Check the manifest of the release under OWNED BY before it is uninstalled,
+  which terraform does when it applies a target without it: Helm older than
+  4.3, the Helm in helm-controller before 1.7 and Fleet before 0.17, and
+  Terraform's Helm provider delete on uninstall every CRD that manifest does
+  not mark helm.sh/resource-policy=keep, handed over or not.
+

@@ -16,6 +16,8 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"sort"
@@ -123,6 +125,16 @@ func (c *Component) namespaces() []string {
 	}
 
 	return out
+}
+
+// fluxTargetNamespaces is the target namespaces fluxReleaseName composes
+// c's release name with: "" alone when c has none, since helm-controller then
+// uses the bare name.
+func (c *Component) fluxTargetNamespaces() []string {
+	if namespaces := c.namespaces(); len(namespaces) > 0 {
+		return namespaces
+	}
+	return []string{""}
 }
 
 // Options is one inventory read.
@@ -799,18 +811,14 @@ func matchComponent(d Deployer, c *Component, record installedRelease) (matchKin
 // namespace the caller did not name, such as one the registry default has
 // since moved away from.
 func matchFlux(c *Component, record installedRelease) (matchKind, string) {
-	namespaces := c.namespaces()
-	if len(namespaces) == 0 {
-		// No target namespace, so helm-controller uses the bare name.
-		namespaces = []string{""}
-	}
+	namespaces := c.fluxTargetNamespaces()
 	if ns := record.installNamespace(); ns != "" {
 		namespaces = append(namespaces, ns)
 	}
 	best, matched := matchNone, ""
 	for _, namespace := range namespaces {
-		if kind, want := matchName(record.Name, fluxReleaseName(c.Name, namespace), false); kind > best {
-			best, matched = kind, want
+		if kind := matchFluxName(record.Name, c.Name, namespace); kind > best {
+			best, matched = kind, fluxReleaseName(c.Name, namespace)
 		}
 	}
 	// A record that could not be read has no target namespace to compose
@@ -849,17 +857,46 @@ func matchArgo(c *Component, record installedRelease) (matchKind, string) {
 	}
 }
 
+// helm-controller's shortening of a release name: Helm's 53-character limit,
+// and the 40 characters and 12 hex digits a longer name is cut to.
+const (
+	helmReleaseNameLimit = 53
+	fluxShortenedHash    = 12
+	fluxShortenedPrefix  = helmReleaseNameLimit - fluxShortenedHash - len(nameSeparator)
+)
+
 // fluxReleaseName is the release name helm-controller composes for a
 // HelmRelease the flux deployer wrote. The deployer always sets
 // spec.targetNamespace and never spec.releaseName, so this reproduces
 // HelmRelease.GetReleaseName: "<targetNamespace>-<name>", falling back to the
-// bare name when no target namespace is set.
+// bare name when no target namespace is set. Either name over Helm's limit is
+// cut to fluxShortenedPrefix characters and a hash of the whole.
 func fluxReleaseName(name, namespace string) string {
-	if namespace == "" {
-		return name
+	composed := name
+	if namespace != "" {
+		composed = namespace + nameSeparator + name
+	}
+	if len(composed) <= helmReleaseNameLimit {
+		return composed
+	}
+	sum := sha256.Sum256([]byte(composed))
+
+	return composed[:fluxShortenedPrefix] + nameSeparator + hex.EncodeToString(sum[:])[:fluxShortenedHash]
+}
+
+// matchFluxName is matchName for a name helm-controller composed. A phase is
+// composed on before the name is, because the shortening hashes the whole.
+func matchFluxName(recordName, component, namespace string) matchKind {
+	if recordName == fluxReleaseName(component, namespace) {
+		return matchPrimary
+	}
+	for _, phase := range injectedFolderPhases {
+		if recordName == fluxReleaseName(component+nameSeparator+phase, namespace) {
+			return matchInjected
+		}
 	}
 
-	return namespace + nameSeparator + name
+	return matchNone
 }
 
 // matchName reads a record name as want, or as one of want's injected folders.

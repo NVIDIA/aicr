@@ -28,4 +28,12 @@ AT RISK (advisory)
 
   not scanned: no cluster access requested
 
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  not checked: no cluster access requested
+
 1 component change, 1 needs attention

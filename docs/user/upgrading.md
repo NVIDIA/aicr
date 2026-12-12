@@ -52,7 +52,7 @@ With `--deployer fleet`, read the downstream cluster the bundle installed into, 
 
 Two flags stop being optional here. `--to`, because a cluster carries no criteria to re-resolve, so the "am I behind?" form has nothing to work from. And `--deployer`, whether or not any component turns out to carry steps: a release name encodes the deployer that wrote it (flux composes `<targetNamespace>-<name>`, Argo CD prepends a prefix you set), so without one nothing installed maps to a component and the read could only report an empty cluster.
 
-**Permissions it needs.** The read lists across all namespaces, so the identity in your kubeconfig needs cluster-scoped `list` on what your deployer writes. For `helm`, `helmfile`, `terraform`, `flux` and `fleet`, that is `secrets` and `configmaps`: Helm stores each release record in one or the other, and the read reads both. It selects only Helm release records (label `owner=helm`), but `list secrets` at cluster scope lets that identity read every Secret in the cluster, so grant it knowingly. For `argocd` and `argocd-helm`, that is `applications.argoproj.io`, plus `secrets` when an `Application` names its destination cluster instead of giving its server address, because the name is resolved through Argo CD's cluster Secrets, and `configmaps` in the operator's namespace when the [AICR Operator](../operator/index.md) wrote an `Application`, because its version is read from the operator's plans there. That namespace is `aicr-system` unless you pass `--operator-namespace`. A denied list on any of these fails the run and names the permission to grant. The [at-risk scan](#objects-the-upgrade-could-destroy), which `--from cluster` turns on, also lists each resource kind it scans cluster-wide; where that is denied, its section reports the scan as failed and the comparison still runs.
+**Permissions it needs.** The read lists across all namespaces, so the identity in your kubeconfig needs cluster-scoped `list` on what your deployer writes. For `helm`, `helmfile`, `terraform`, `flux` and `fleet`, that is `secrets` and `configmaps`: Helm stores each release record in one or the other, and the read reads both. It selects only Helm release records (label `owner=helm`), but `list secrets` at cluster scope lets that identity read every Secret in the cluster, so grant it knowingly. For `argocd` and `argocd-helm`, that is `applications.argoproj.io`, plus `secrets` when an `Application` names its destination cluster instead of giving its server address, because the name is resolved through Argo CD's cluster Secrets, and `configmaps` in the operator's namespace when the [AICR Operator](../operator/index.md) wrote an `Application`, because its version is read from the operator's plans there. That namespace is `aicr-system` unless you pass `--operator-namespace`. A denied list on any of these fails the run and names the permission to grant. The [at-risk scan](#objects-the-upgrade-could-destroy), which `--from cluster` turns on, also lists each resource kind it scans cluster-wide; where that is denied, its section reports the scan as failed and the comparison still runs. The [CRD owner check](#crds-another-release-owns) lists `customresourcedefinitions` on the same terms.
 
 **What the read is, and what it is not.** It answers *which version is installed*, authoritatively, including where that has drifted from git. It answers nothing else. Only an established version counts: a Helm release whose newest revision reached `deployed`, and an Argo CD `Application` revision that a sync completed, never the pin it is configured to reach. A pending or failed Helm upgrade reads as `unversioned`, because the old version may still be running; an Argo CD `Application` still syncing reads at its last completed sync, or as `unversioned` if it has none. An `Application` the AICR Operator wrote pins its chart by digest, so its version is the one the operator's plan records for the digest that sync deployed; when no plan records it, the run fails and says what to use instead: `--from <bundle>` with the operator's bundle (`kubectl aicr reproduce` prints how to pull it) or `kubectl aicr describe`, or, when no resolved plan in the operator's namespace records the digest and that namespace holds no plans, only plans the operator rebuilt from its `Application`s, or only such a plan records the digest, a bundle you kept. A component the read places but cannot version, such as one whose release record cannot be read, also reads as `unversioned` rather than disappearing, so it fails the run instead of reading as newly installed. Both are records of what was applied, not observations. A resource somebody edited by hand leaves both untouched, and reading them will not tell you it happened. Treat the answer as "what was installed here", not "what this cluster looks like".
 
@@ -82,6 +82,137 @@ Two cases follow from that test. Any Helm release or Argo CD `Application` count
 **Findings never fail the run.** Blocking an upgrade over resources AICR does not own is a claim it has not earned, so the section is advisory and the exit code ignores it entirely. Acting on it is yours: confirm each object is expected to survive this upgrade, or back it up, before you apply.
 
 **An empty section is not an all-clear.** The `AT RISK` section prints on every run, including runs that touched no cluster, and states which case it is: no cluster access was requested, the scan was explicitly turned off, no crossed record names a resource kind, or the scan read objects and found every one of them owned. Check which one you are looking at before reading it as a clean bill of health.
+
+## CRDs another release owns
+
+The same scan answers one more question: does any CRD the target installs already belong to a different Helm release? That is usually because a CRD moved from one component to another between two AICR releases, but the owner can also be another product's release, or no release at all.
+
+The `CRD OWNERS` section reports it before you apply. For each CRD it finds in the target's manifest files, it reads the live CRD and lists the ones whose `app.kubernetes.io/managed-by` label and `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` annotations do not name the release the target installs them from:
+
+```text
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  10 CRDs in the target's manifest files, 10 installed on the cluster.
+
+  COMPONENT         CRD                                 OWNED BY                                    INSTALLED FROM
+  ---------         ---                                 --------                                    --------------
+  gateway-api-crds  gateways.gateway.networking.k8s.io  agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
+
+  1 CRD owned by something else. Before applying:
+  ...
+```
+
+A listed CRD is exposed to two separate failures.
+
+**The new release fails to install.** Helm refuses to install a release over an object another release owns, and stops on `invalid ownership metadata`. Whether you hit that depends on the deployer:
+
+| Deployer | What happens to a listed CRD |
+|---|---|
+| `helm`, `helmfile`, `terraform` | The install fails until the CRD names the new release. |
+| `fleet` | The first install of a release fails the same way, and the bundle stays not ready. A release Fleet has already installed takes the CRD over from another Fleet release on its next upgrade, but not from a release the `helm` CLI installed: that upgrade fails on a conflict. |
+| `flux` | helm-controller takes the CRD over when it installs or upgrades the release, unless `disableTakeOwnership` is set on the HelmRelease. Nothing fails. |
+| `argocd`, `argocd-helm` | Not checked. Argo CD applies manifests without Helm's ownership check. |
+
+**The old release deletes the CRD**, and every object of its kind with it. There are two ways that happens:
+
+| What happens to the release under `OWNED BY` | Helm deletes the CRD unless |
+|---|---|
+| It is upgraded to a version without the CRD | the live CRD carries `helm.sh/resource-policy: keep`. Who owns the CRD by then makes no difference. |
+| It is uninstalled | the manifest the release was installed from marks the CRD `helm.sh/resource-policy: keep`. Adding the annotation to the live CRD afterwards does not count. Helm 4.3 and later also leave a CRD alone once it names another release, and so do Flux and Fleet versions that embed it: helm-controller 1.7 and later, and Fleet 0.17 and later. Earlier helm-controller and Fleet versions, Helm 3, Helm 4.0 through 4.2 and Terraform's Helm provider delete it anyway. |
+
+Most CRDs AICR ships carry the keep policy in their manifests, but not all of them do, and one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
+
+### Hand the CRDs over
+
+Check `OWNED BY` first. A CRD moving between AICR components is owned by a release of the AICR bundle you applied before. One owned by another product's release, or by no release at all, is a different situation, and the loop below must not touch it: handing it over removes Helm's refusal, after which each release overwrites the CRD's ownership on its next upgrade and whichever owns it last decides when it is deleted. Resolve that owner first.
+
+Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads one kubeconfig file for both `aicr` and `kubectl`: `KCFG` defaults to `KUBECONFIG`, as the `upgrade-check` whose `OWNED BY` entries you read resolved it, then to `~/.kube/config`, and the loop refuses a value that lists several files. It saves the JSON report, stops if `upgrade-check` fails or with the reason if the section was not checked, and names every CRD it skips. A CRD that already names the release the target installs it from is not skipped: the same write adds the keep policy it may lack. For each finding it reads the owner from the cluster, not from the report, counting only a CRD labelled `app.kubernetes.io/managed-by=Helm` as owned, as the report does, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
+
+```bash
+DEPLOYER="helm"   # the deployer you deploy with: the report's release names depend on it
+KCFG="${KUBECONFIG:-${HOME}/.kube/config}"   # one file: aicr and kubectl must read the same cluster
+OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
+if [[ "${KCFG}" == *:* ]]; then
+  echo "KCFG lists several files; edit the KCFG line above to name the one kubeconfig file of the cluster OWNED BY was read from" >&2
+elif ! aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" \
+    --kubeconfig "${KCFG}" --format json --fail-on-error=false > crd-owners.json; then
+  echo "upgrade-check failed; see its error above" >&2
+elif ! jq -e '.crdOwners.checked' crd-owners.json >/dev/null; then
+  echo "CRD owners not checked: $(jq -r '.crdOwners.reason' crd-owners.json)" >&2
+else
+  jq -r '.crdOwners.findings[]? | [.name, .release, .namespace] | @tsv' crd-owners.json \
+    | while IFS=$'\t' read -r crd release namespace; do
+        live="$(kubectl --kubeconfig "${KCFG}" get crd "${crd}" -o json)" \
+          || { echo "handover stopped at ${crd}" >&2; break; }
+        owner="$(jq -r '(.metadata.annotations // {}) as $a
+            | if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm"
+                 and ($a["meta.helm.sh/release-name"] // "") != ""
+              then "\($a["meta.helm.sh/release-namespace"] // "")/\($a["meta.helm.sh/release-name"])"
+              else "none" end' <<<"${live}")"
+        case " ${OLD_RELEASES} ${namespace}/${release} " in
+          *" ${owner} "*) ;;
+          *) echo "skipped ${crd}: owned by ${owner}, not by an earlier AICR release or the target" >&2; continue ;;
+        esac
+        patch="$(jq -c --arg release "${release}" --arg namespace "${namespace}" '{metadata: {
+            resourceVersion: .metadata.resourceVersion,
+            labels: {"app.kubernetes.io/managed-by": "Helm"},
+            annotations: {"helm.sh/resource-policy": "keep",
+              "meta.helm.sh/release-name": $release, "meta.helm.sh/release-namespace": $namespace}}}' \
+            <<<"${live}")"
+        kubectl --kubeconfig "${KCFG}" patch crd "${crd}" --type merge --patch "${patch}" \
+          || { echo "handover stopped at ${crd}" >&2; break; }
+      done
+fi
+```
+
+The loop stops at the first CRD it cannot read or update, including one that changed between the read and the write. Run `upgrade-check` again against the same kubeconfig, and apply the target only once the section reads `Nothing changes hands`. A CRD that disappeared during the handover is not a finding there, so before you rerun, while `crd-owners.json` still holds the first report, check each CRD it named still exists with its new owner and the keep policy:
+
+```bash
+jq -r '.crdOwners.findings[]?.name' crd-owners.json | xargs -r kubectl --kubeconfig "${KCFG}" get crd \
+  -o custom-columns='NAME:.metadata.name,NAMESPACE:.metadata.annotations.meta\.helm\.sh/release-namespace,RELEASE:.metadata.annotations.meta\.helm\.sh/release-name,POLICY:.metadata.annotations.helm\.sh/resource-policy'
+```
+
+It fails on a CRD that is gone. Every other row should show `keep` under `POLICY`, and under `RELEASE` and `NAMESPACE` the release and namespace the first report gave as `INSTALLED FROM` (`release` and `namespace` in `crd-owners.json`), except a CRD the loop skipped. `NAMESPACE` here is the release's namespace, read from its annotation; a CRD has no namespace of its own.
+
+Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
+
+### The release that is left behind
+
+A release the new bundle no longer contains is handled differently by each deployer. In the example above that release is `agentgateway-crds-post`.
+
+| Deployer | What happens to the release |
+|---|---|
+| `helm`, `helmfile` | It stays on the cluster. `deploy.sh` and `helmfile apply` install and upgrade the releases in the bundle and uninstall none. |
+| `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. Fleet 0.10 and later mark every CRD they deploy `keep` unless the bundle sets `deleteCRDResources`, which AICR's does not, so a CRD Fleet installed reads `keep`. |
+| `terraform` | `terraform apply` of the new bundle destroys it in the same run, possibly before the new release installs, and whether or not the CRDs were handed over. |
+
+Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. The commands below use the `helm` deployer's names and read the cluster in `KCFG`, as the loop above does. Under `flux` change both: use the release name `OWNED BY` shows after the `/`, which helm-controller composes as `<targetNamespace>-<name>` and shortens with a hash when it is too long for Helm (here `agentgateway-system-agentgateway-crds-post`), and pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows. helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
+
+```bash
+helm get manifest agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}" \
+  | yq -r 'select(.kind == "CustomResourceDefinition")
+      | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"]
+      | @tsv'
+```
+
+It reads top-level documents only. A CRD inside a `kind: List` document gets no line, and nothing on it protects it: Helm reads the keep policy from top-level documents and deletes a list's items with it. AICR's manifests use no lists. If your own `manifestFiles` put a CRD in one, move it into its own document with the keep policy and upgrade the old release with that file before the release goes. Applying it with `kubectl` is not enough, because the release's stored manifest still holds the list. Then run the check again: the CRD should now get a line that reads `keep`. That upgrade also stamps the old release's ownership back on the CRD, which undoes the handover, so run the handover loop and `upgrade-check` again before you apply the target. If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
+
+```bash
+helm uninstall agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}"
+```
+
+A CRD that reads `NOT KEPT` is deleted by the uninstall unless it names another release by then, and then only Helm 4.3 or later leaves it, including the Helm that helm-controller 1.7 and later and Fleet 0.17 and later embed. So before the release goes:
+
+- A `NOT KEPT` CRD the handover covered survives on Helm 4.3 or later, helm-controller 1.7 or later and Fleet 0.17 or later. An older Helm, helm-controller or Fleet, and Terraform, delete it.
+- A `NOT KEPT` CRD the handover did not cover, because the target does not install it, is deleted on every version, with every object of its kind. Uninstall only if that is what you want.
+
+These behaviours were observed on Helm 3.22.2, 4.0.0, 4.2.0, 4.2.1, 4.3.0 and 4.3.2, Flux 2.10.1 (helm-controller 1.7.2), Fleet 0.17.0, helmfile 1.4.5 and Terraform 1.16.1 with the Helm provider 3.3.0.
+
+Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships or a CRD a Kustomize build produces. It reads top-level documents only and finds a CRD by its `kind` written out as plain text, so it does not see one inside a `kind: List` document or one whose `kind` is a template action or spelled with escape sequences. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for the files and releases that bundle installs. A manifest file the bundle does not hold installs no CRD, which is the case for one whose render was empty when the bundle was built and for one the bundler left out, as it leaves out `dynamo-platform`'s A4X storage class when `a4xStorageClass.create` is false. A `flux` bundle holds the files unrendered, as helm-controller renders them at install time. A component whose `preManifestFiles` all rendered empty gets no `-pre` release, except under `flux`, which still writes one, and that installs no CRD either. The section reads `not checked`, with the reason, when no cluster is read, when no `--deployer` is given, under `argocd` and `argocd-helm`, for a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, a bundle built for a deployer other than the `--deployer` given, a bundle missing the folder of a release it records, and a manifest file that names a CRD and holds a template action, since which CRDs it installs is not known until it renders. None of the CRD files AICR ships holds one. A read that fails, such as a CRD list the kubeconfig may not make, gives `the check failed:` and the error. `--scan-cluster=false` turns this check off along with the at-risk scan, and the section says so.
 
 ## Acting on the report
 

@@ -48,7 +48,11 @@
 // transiently during newest-revision selection and discarded after decoding.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
-// same cluster. See "The at-risk scan" below.
+// same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:
+// which of the CRDs a bundle installs from manifest files carry Helm ownership
+// that does not match the release the bundle installs them from, including
+// none at all. Whether that release then fails to install depends on whether
+// its deployer takes ownership over.
 //
 // # Caller-owned access
 //

@@ -33,7 +33,12 @@ const nameSeparator = "-"
 // name in that shape is as certainly a component's as the bare name is: these
 // define the confident tier, not the whole set of transforms a record name can
 // have undergone.
-var injectedFolderPhases = []string{"pre", "post", "readiness"}
+var injectedFolderPhases = []string{folderPhasePre, folderPhasePost, "readiness"}
+
+const (
+	folderPhasePre  = "pre"
+	folderPhasePost = "post"
+)
 
 // confidence is how sure a scope is that a record belongs to a component the
 // read answers for. It is what decides whether a record that cannot be read
@@ -127,8 +132,11 @@ func deployerScope(d Deployer, comps []Component) scope {
 
 			continue
 		}
-		for _, namespace := range c.namespaces() {
-			within.addConfident(fluxReleaseName(c.Name, namespace))
+		for _, namespace := range c.fluxTargetNamespaces() {
+			within.confident[fluxReleaseName(c.Name, namespace)] = struct{}{}
+			for _, phase := range injectedFolderPhases {
+				within.confident[fluxReleaseName(c.Name+nameSeparator+phase, namespace)] = struct{}{}
+			}
 		}
 	}
 

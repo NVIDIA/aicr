@@ -324,9 +324,11 @@ func clusterSourceReport(t *testing.T) *Report {
 		map[string]string{"alpha-operator": "1.2.0", "lambda-operator": "1.1.0", "theta-operator": ""},
 		map[string]string{"alpha-operator": "1.2.3", "lambda-operator": "1.2.0", "theta-operator": "2.0.0"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "argocd",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "argocd",
 		Source: &ReportSource{
 			Kubeconfig: "/home/op/.kube/config",
 			Context:    "prod-east",
@@ -367,9 +369,11 @@ func emptyClusterReport(t *testing.T) *Report {
 		map[string]string{},
 		map[string]string{"alpha-operator": "1.2.3", "zeta-operator": "0.4.0"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "helm",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "helm",
 		Source: &ReportSource{
 			Kubeconfig: "/home/op/.kube/config",
 			Context:    "staging-west",
@@ -393,9 +397,11 @@ func atRiskFindingsReport(t *testing.T) *Report {
 		map[string]string{"beta-operator": "0.17.2"},
 		map[string]string{"beta-operator": "0.18.1"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "argocd",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "argocd",
 		AtRisk: &AtRiskReport{
 			Scanned: true,
 			Kinds: []AtRiskKind{
@@ -430,9 +436,11 @@ func atRiskCleanReport(t *testing.T) *Report {
 		map[string]string{"alpha-operator": "1.2.0"},
 		map[string]string{"alpha-operator": "1.2.3"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "helm",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "helm",
 		AtRisk: &AtRiskReport{
 			Scanned: true,
 			Kinds: []AtRiskKind{
@@ -589,6 +597,9 @@ func TestWriteTableGolden(t *testing.T) {
 		{"at risk nothing declared", "report-at-risk-nothing-declared.golden", atRiskNothingDeclaredReport},
 		{"at risk unattributed kind", "report-at-risk-unattributed.golden", atRiskUnattributedKindReport},
 		{"at risk not scanned", "report-at-risk-not-scanned.golden", atRiskNotScannedReport},
+		{"crd owners findings", "report-crd-owners.golden", crdOwnersFindingsReport},
+		{"crd owners clean", "report-crd-owners-clean.golden", crdOwnersCleanReport},
+		{"crd owners not checked", "report-crd-owners-not-checked.golden", crdOwnersNotCheckedReport},
 		// The note has to survive the no-changes early return: "NO COMPONENT
 		// CHANGES" with nothing beside it is exactly where a reader would
 		// conclude that object names held.
@@ -628,6 +639,7 @@ func TestReportJSONGolden(t *testing.T) {
 		{"mixed", "report-mixed.json.golden", mixedReport},
 		{"identity", "report-identity.json.golden", identityReport},
 		{"object names", "report-objectnames.json.golden", objectNameReport},
+		{"crd owners", "report-crd-owners.json.golden", crdOwnersFindingsReport},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

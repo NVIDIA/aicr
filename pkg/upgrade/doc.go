@@ -167,12 +167,20 @@
 // reading that claims nothing.
 //
 // Below the rows, the at-risk section reports objects of the kinds the crossed
-// records name that carry no deployer ownership marker. It is the one section
-// with no omitempty and no skip: a run that scanned nothing says so, because an
-// absent warning reads as an all-clear over resources AICR cannot restore. It
+// records name that carry no deployer ownership marker. It and the CRD owners
+// section below are the two with no omitempty and no skip: a run that scanned
+// nothing says so, because an absent warning reads as an all-clear over
+// resources AICR cannot restore. It
 // is advisory throughout, scoped to what the rows actually crossed, and reaches
 // neither Summary nor FailsRun; a relocation contributes nothing to it, having
 // crossed no boundary at all.
+//
+// The CRD owners section rides on the same switch, ScanAtRisk in
+// pkg/client/v1 and --scan-cluster on the CLI. It lists the CRDs the target
+// installs from manifest files that another Helm release, or no release, owns
+// on the cluster, reading every CRD there to find them; CRDOwnersReport says
+// which CRDs it covers. Like the at-risk section it states why it is empty,
+// is advisory, and never fails the run.
 //
 // The deployer is not inferred. ADR-021 Decision 5 would take it from a `to`
 // bundle, which does record it in bundle-info.yaml, but the check reads that
