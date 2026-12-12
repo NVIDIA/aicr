@@ -28,7 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
-| List images an operator launches at run time, for the BOM and `aicr mirror list` | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
+| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -952,7 +952,9 @@ warns on the component and omits its declared images, still listing its
 other images, when:
 
 - the deployed chart version has no entry, or several entries from other
-  repositories match. The warning names the version.
+  repositories match. The warning names the version. A file in which no
+  entry lists `launched` images omits no declared image here, so it adds no
+  warning.
 - the file has `charts` entries and the component deploys no external
   Helm chart.
 - the file cannot be read.

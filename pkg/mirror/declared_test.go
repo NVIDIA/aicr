@@ -52,6 +52,31 @@ charts:
       - image: mirror.example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
 `
+	renderedOnlyFixture = `component: op
+charts:
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    rendered:
+      - image: example.com/op/rendered:1.0.0
+        pins:
+          - tag: image.tag
+`
+	renderedOnlySecondRepoEntry = `  - repository: oci://mirror.example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    rendered:
+      - image: mirror.example.com/op/rendered:1.0.0
+        pins:
+          - tag: image.tag
+`
+	launchedOtherVersionEntry = `  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.1.0
+    launched:
+      - image: example.com/op/initc:1.1.0
+        source: INIT_IMAGE env of the operator
+`
 	manifestsFixture = `component: op
 manifests:
   - operatorImage: example.com/op/operator:1.0.0
@@ -283,6 +308,27 @@ func TestDeclaredImages(t *testing.T) {
 			ref:       declaredHelmRef("oci://example.com/charts", "2.0.0"),
 			file:      declaredFixture,
 			wantWarns: [][]string{{`component "op": no entry for chart oci://example.com/charts op@2.0.0`}},
+		},
+		{
+			name: "no entry for the deployed version of a file with only rendered images declares nothing silently",
+			ref:  declaredHelmRef("oci://example.com/charts", "2.0.0"),
+			file: renderedOnlyFixture,
+		},
+		{
+			name: "entry for the deployed version with only rendered images declares nothing",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: renderedOnlyFixture,
+		},
+		{
+			name: "relocated chart declared with only rendered images under two other repositories declares nothing silently",
+			ref:  declaredHelmRef("oci://registry.internal/charts", "1.0.0"),
+			file: renderedOnlyFixture + renderedOnlySecondRepoEntry,
+		},
+		{
+			name:      "no entry for the deployed version warns when another version's entry lists launched images",
+			ref:       declaredHelmRef("oci://example.com/charts", "2.0.0"),
+			file:      renderedOnlyFixture + launchedOtherVersionEntry,
+			wantWarns: [][]string{{"declared images omitted: ", "op@2.0.0"}},
 		},
 		{
 			name:      "relocated chart declared under two other repositories warns",
@@ -551,6 +597,12 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			file:      declaredFixture,
 			want:      []string{"example.com/op/rendered:1.0.0"},
 			wantWarns: []string{"op@2.0.0"},
+		},
+		{
+			name:    "no entry for the deployed version of a file with only rendered images keeps the render with no warning",
+			version: "2.0.0",
+			file:    renderedOnlyFixture,
+			want:    []string{"example.com/op/rendered:1.0.0"},
 		},
 		{
 			name:      "read failure keeps the rendered images",
