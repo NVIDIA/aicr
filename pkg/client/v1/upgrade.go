@@ -538,7 +538,14 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
 			"about %q; check a bundle built for that deployer", info.Build.Deployer, d), nil
 	}
-	declared := declaredComponents(to)
+	// Only a deployed component takes a release name. recipe.yaml also keeps
+	// one the selected profile's install gate turned off.
+	var deployed []string
+	for i := range to.internal.ComponentRefs {
+		if to.internal.ComponentRefs[i].IsEnabled() {
+			deployed = append(deployed, to.internal.ComponentRefs[i].Name)
+		}
+	}
 	for i := range to.internal.ComponentRefs {
 		ref := &to.internal.ComponentRefs[i]
 		if !ref.IsEnabled() {
@@ -552,11 +559,12 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			if len(files) == 0 {
 				continue
 			}
-			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
+			release := manifestRelease(info.Layout.Releases, deployed, ref.Name, pre)
 			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
-				// renders empty, so its absence installs no CRD. Flux emits
-				// one whenever pre-manifest files are listed.
+				// renders empty, so its absence installs no CRD. That is also
+				// the only case in which it deploys a component of that name.
+				// Flux emits one whenever pre-manifest files are listed.
 				continue
 			}
 			if release == nil {
@@ -1287,10 +1295,11 @@ func declaredComponents(r *RecipeResult) []string {
 // Releases are told apart by name and by the recipe, not by the component a
 // bundle records for them: some deployers record the release of a component
 // named "<component>-post" under this component. So a release named
-// "<component>-post" is one injected around component only when the recipe,
-// whose components declared names, declares no component of that name, and a
-// component's own release is the one that carries its name.
-func manifestRelease(releases []bundleinfo.Release, declared []string, component string, pre bool) *bundleinfo.Release {
+// "<component>-post" is one injected around component only when owners, the
+// component names the caller treats as owning a release of their own, does
+// not hold that name, and a component's own release is the one that carries
+// its name.
+func manifestRelease(releases []bundleinfo.Release, owners []string, component string, pre bool) *bundleinfo.Release {
 	named := func(name string) *bundleinfo.Release {
 		for i := range releases {
 			if releases[i].Name == name {
@@ -1300,7 +1309,7 @@ func manifestRelease(releases []bundleinfo.Release, declared []string, component
 		return nil
 	}
 	injected := func(name string) *bundleinfo.Release {
-		if slices.Contains(declared, name) {
+		if slices.Contains(owners, name) {
 			return nil
 		}
 		return named(name)
