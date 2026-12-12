@@ -82,11 +82,16 @@ operator. A component lists those in `recipes/components/<name>/images.yaml`,
 one entry per chart version, and `mirror list` adds the entry for the chart
 version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
-reference the file names. A `--set` override of the registry or tag the
-operator reads does not change it. When the deployed chart version has no
-entry, the component's declared images are omitted with a warning. A
-malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
-does not read yet, fails the command. See
+reference the file names, whatever the override, unless it has a `template`.
+Whether an image has one is in its entry in the component's `images.yaml`. An
+image with a template is listed at the reference the template resolves to in the chart
+render, so it follows a `--set` override of the registry or tag the operator
+reads. A template that does not resolve, including when the chart does not
+render, lists its image at the reference the file names with a warning. When
+the deployed chart version has no entry, the component's
+declared images are omitted with a warning. A malformed `images.yaml`, or
+one with `manifests` entries, which `mirror list` does not read yet, fails
+the command. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -324,10 +329,16 @@ The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
 alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 
-An override does not change the images a component declares in its
-`images.yaml`. They are listed at the references the file names, even when
-the override points the operator at another registry or tag or turns off what
-it launches. Edit those entries in the list yourself.
+`--set <component>:enabled=false` drops the component and every image its
+`images.yaml` declares. Apart from that, an override changes a declared image
+only when the image's entry in `images.yaml` has a `template`. An image with a
+template is listed at the reference the
+template resolves to in the chart render, so it follows an override that
+points the operator at another registry or tag. An image with no template is
+listed at the reference the file names whatever the override, and so is an
+image whose template does not resolve, with a warning. An override that turns
+off what the operator launches does not remove its declared images. Edit those
+entries in the list yourself.
 
 ## Relationship to Container Image Inventory
 
@@ -349,7 +360,11 @@ generate the deployment-specific manifest for a specific deployment.
 > (see above), or an `images.yaml` that cannot be read or has no entry for the
 > deployed chart version, is **non-fatal**. Only the images that step would
 > have found are omitted (for an undetermined driver tag, that driver image),
-> the failure is recorded as a warning, and the command still exits 0. The YAML
+> the failure is recorded as a warning, and the command still exits 0. A
+> declared image whose `template` does not resolve in the chart render, or whose
+> chart does not render, is not omitted. It is listed at the reference its
+> `images.yaml` names, with a warning. Under an override, that may not be the
+> reference the operator pulls. The YAML
 > and JSON outputs carry
 > these warnings in a `warnings` field; the Hauler and Zarf outputs **omit them entirely**. Treat a
 > tool-specific manifest as authoritative only after confirming the YAML/JSON
