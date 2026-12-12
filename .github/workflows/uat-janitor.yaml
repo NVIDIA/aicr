@@ -28,15 +28,15 @@ name: UAT Janitor
 # over a few cycles, flip the schedule to enforce by changing the DRY_RUN env
 # expression below to default false for the schedule event.
 #
-# PREREQUISITE (verify before enforce): each cloud's OIDC/WIF trust must permit
-# this workflow. The federated identities are subject-pinned to NVIDIA/aicr refs
+# PREREQUISITE: each cloud's OIDC/WIF trust must permit this workflow. The
+# federated identities are subject-pinned to NVIDIA/aicr refs
 # (main + test/uat). Every job is additionally gated on
 # github.ref == 'refs/heads/main', so a workflow_dispatch that selects another
 # branch (the GCP/Azure trusts also admit test/uat) cannot run that branch's copy
 # of the janitor with delete authority — scheduled + dispatch runs only ever
 # execute main's version. A ref-scoped trust already covers this; if any trust is
-# workflow-file-scoped, add uat-janitor.yaml. The first scheduled dry-run surfaces
-# any auth gap harmlessly.
+# workflow-file-scoped, add uat-janitor.yaml. An auth gap fails that job at its
+# authentication step, before any discovery or reap.
 
 on:
   schedule:
@@ -179,15 +179,15 @@ jobs:
   #
   # GB300 keeps its Terraform state bucket in us-east-1 while it provisions in
   # us-east-2. That split needs no janitor code: reap() stages the committed
-  # config and changes only the deployment id, destroy flag and instance-type
-  # placeholder, so .deployment.stateLocation reaches the actuator exactly as in
-  # uat-aws.yaml's Destroy Cluster, and AWS_REGION comes from
-  # .deployment.location as it does there. The instance-type placeholder does
-  # need code: reap() fills it from GPU_INSTANCE_TYPE below.
+  # config and changes only the deployment id, destroy flag, admin roles and
+  # instance-type placeholder, so .deployment.stateLocation reaches the
+  # actuator exactly as in uat-aws.yaml's Destroy Cluster, and AWS_REGION
+  # comes from .deployment.location as it does there. The instance-type
+  # placeholder does need code: reap() fills it from GPU_INSTANCE_TYPE below.
   #
   # PREREQUISITE for a new tenancy: infra/uat-aws-account applied there (GitHub
   # OIDC provider + github-actions-role-aicr whose trust permits this workflow's
-  # ref). Until then that leg's auth step fails and the dry-run surfaces the gap.
+  # ref). Until then that leg fails at its auth step, before any discovery.
   aws:
     name: aws (${{ matrix.tenancy }} ${{ matrix.location }})
     needs: aws-targets

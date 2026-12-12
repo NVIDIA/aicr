@@ -348,6 +348,76 @@ aws_actuator_destroy() {
     "$JANITOR_ACTUATOR_IMAGE" apply
 }
 
+# One AKS actuator destroy pass for the staged config <cfg> (<id> names it in
+# the log), with a fresh copy of the runner's az credentials. Factored out so
+# the Azure reap can run it, sweep the deployment's AKS cluster, and run it again.
+#
+# The actuator container runs as uid `builder` (not the runner's uid) and
+# writes to its az config dir on startup, so it needs a writable copy —
+# `chmod -R a+rwX` on a throwaway mirrors the proven Bringup/Destroy steps
+# in uat-azure.yaml. Do not tighten the mode without confirming the image's
+# uid, or every Azure reap fails. mktemp -d is 0700, so the copy is private
+# until the chmod, and the runner is ephemeral and single-tenant.
+#
+# Cleanup is already armed: AZ_MOUNT is module-level and main() installs an
+# EXIT trap for it before any reap runs, so the credentials cannot survive
+# even a `set -e` abort between mktemp and the copy. The inline call below
+# removes them at the earliest possible moment rather than at exit.
+azure_actuator_destroy() {
+  local rc=0
+  AZ_MOUNT="$(mktemp -d)"
+  if cp -a "$HOME/.azure/." "$AZ_MOUNT/" && chmod -R a+rwX "$AZ_MOUNT"; then
+    docker run --rm \
+      -e CONFIG_CONTENT="$(base64 <"$1" | tr -d '\n')" \
+      -e AUTO_APPROVE=true \
+      -v "$AZ_MOUNT:/home/builder/.azure" \
+      "$JANITOR_ACTUATOR_IMAGE" apply || rc=$?
+  else
+    rc=1
+    echo "::warning::janitor could not stage az config for ${2}"
+  fi
+  cleanup_az_mount
+  return "$rc"
+}
+
+# Delete deployment <id>'s own AKS cluster, <id> in resource group <id>-rg, when
+# it exists. A Bringup that dies after Azure creates the cluster but before
+# Terraform records it leaves the cluster outside state, and the destroy then
+# fails on every cycle: the resource group still holds the cluster, or its
+# node pool's NICs still use the deployment's subnet. Addresses only that one
+# name, never a listing or a pattern, and only for an allowlisted id.
+# Best-effort like uat-aws-cleanup-lb.sh sweep: always returns 0, and the
+# destroy retry is the source of truth.
+#
+# The wait for the delete is bounded so one slow delete cannot spend the Azure
+# job's 60-minute timeout before the retry or the later candidates run. `az aks
+# wait` exits 0 at the bound (azure-cli returns its timeout error rather than
+# raising it), so a delete still in progress then is caught by the retry, which
+# fails, and the reap with it. A nonzero wait means the delete failed or the
+# wait could not read the cluster.
+AKS_DELETE_WAIT_SECONDS=900
+azure_sweep_aks() {
+  local id="$1" err
+  if [[ ! "$id" =~ ^aicr-uat-[0-9]+$ ]] && [[ ! "$id" =~ ^aicr-uat-day-[a-z0-9-]+-[0-9]+$ ]]; then
+    log "refusing to sweep AKS for '${id}': not a UAT deployment id"
+    return 0
+  fi
+  if ! err="$(az aks show --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" 2>&1 >/dev/null)"; then
+    log "no AKS cluster ${id} to sweep, or az aks show failed: $(tr '\n' ' ' <<<"$err")"
+    return 0
+  fi
+  log "deleting AKS cluster ${id} before the retry"
+  if ! az aks delete --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" --yes --no-wait; then
+    log "AKS delete failed for ${id}; the retry decides the reap"
+  elif ! az aks wait --deleted --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" --timeout "$AKS_DELETE_WAIT_SECONDS"; then
+    log "AKS delete of ${id} did not complete; the retry decides the reap"
+  fi
+  return 0
+}
+
 # Destroy one orphaned deployment via the actuator (destroy == apply w/ destroy=true).
 # Returns the actuator's exit status so the caller counts only destroys that
 # actually happened — the rollout asks operators to trust these logs before
@@ -361,12 +431,12 @@ reap() {
   # destroy=false, which in ENFORCE mode would make the actuator APPLY
   # (provision/update) a cluster while this logged a reap. Fail closed instead.
   if ! cfg="$(mktemp --suffix=.yaml)"; then
-    echo "::warning::janitor could not create temp config for ${id}"
+    echo "::error::janitor could not create temp config for ${id} (destroy NOT attempted)"
     return 1
   fi
   if ! yq '.' "$JANITOR_CONFIG" >"$cfg" ||
      ! DEPLOY_ID="$id" yq -i '.deployment.id = strenv(DEPLOY_ID) | .deployment.destroy = true' "$cfg"; then
-    echo "::warning::janitor could not stage destroy config for ${id} (destroy NOT attempted)"
+    echo "::error::janitor could not stage destroy config for ${id} (destroy NOT attempted)"
     rm -f "$cfg"
     return 1
   fi
@@ -390,6 +460,18 @@ reap() {
     fi
   fi
 
+  # That pre-destroy refresh also reads every non-ARN .cluster.eks.adminRoles
+  # name with iam:GetRole, which infra/uat-aws-account/federation.tf grants
+  # github-actions-role-aicr only on role/aicr-*, service-linked and SSO roles
+  # and itself, so a destroy staged with nvsentinel-e2e-runner-role fails.
+  # Stage none: destroy runs over Terraform state, so the access entries the
+  # roles were granted are still destroyed.
+  if [ "$CLOUD" = aws ] && ! yq -i '.cluster.eks.adminRoles = []' "$cfg"; then
+    echo "::error::janitor cannot stage ${id}: could not clear .cluster.eks.adminRoles (destroy NOT attempted)"
+    rm -f "$cfg"
+    return 1
+  fi
+
   if [ "$DRY_RUN" = "true" ]; then
     log "DRY-RUN would reap: ${id}"
     rm -f "$cfg"; return 0
@@ -398,7 +480,7 @@ reap() {
   # The job's azure/login session cannot self-refresh, so without a fresh
   # login every reap that starts after it expires fails AADSTS700024.
   if [ "$CLOUD" = azure ] && ! az_federated_relogin; then
-    echo "::warning::janitor could not refresh the az session for ${id} (destroy NOT attempted)"
+    echo "::error::janitor could not refresh the az session for ${id} (destroy NOT attempted)"
     rm -f "$cfg"
     return 1
   fi
@@ -433,29 +515,24 @@ reap() {
       fi
       ;;
     azure)
-      # The actuator container runs as uid `builder` (not the runner's uid) and
-      # writes to its az config dir on startup, so it needs a writable copy —
-      # `chmod -R a+rwX` on a throwaway mirrors the proven Bringup/Destroy steps
-      # in uat-azure.yaml. Do not tighten the mode without confirming the image's
-      # uid, or every Azure reap fails. mktemp -d is 0700, so the copy is private
-      # until the chmod, and the runner is ephemeral and single-tenant.
-      #
-      # Cleanup is already armed: AZ_MOUNT is module-level and main() installs an
-      # EXIT trap for it before any reap runs, so the credentials cannot survive
-      # even a `set -e` abort between mktemp and the copy. The inline call below
-      # removes them at the earliest possible moment rather than at exit.
-      AZ_MOUNT="$(mktemp -d)"
-      if cp -a "$HOME/.azure/." "$AZ_MOUNT/" && chmod -R a+rwX "$AZ_MOUNT"; then
-        docker run --rm \
-          -e CONFIG_CONTENT="$(base64 <"$cfg" | tr -d '\n')" \
-          -e AUTO_APPROVE=true \
-          -v "$AZ_MOUNT:/home/builder/.azure" \
-          "$JANITOR_ACTUATOR_IMAGE" apply || rc=$?
-      else
-        rc=1
-        echo "::warning::janitor could not stage az config for ${id}"
+      # On failure, sweep an AKS cluster left outside state (azure_sweep_aks)
+      # and retry once. Re-login before the sweep and again before the retry:
+      # the failed destroy and the AKS delete can each outlast the session.
+      azure_actuator_destroy "$cfg" "$id" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        log "azure destroy failed for ${id} (rc=${rc}); sweeping its AKS cluster and retrying once"
+        if ! az_federated_relogin; then
+          log "could not refresh the az session for ${id}; no sweep and no retry"
+        else
+          azure_sweep_aks "$id"
+          if ! az_federated_relogin; then
+            log "could not refresh the az session for ${id}; no retry"
+          else
+            rc=0
+            azure_actuator_destroy "$cfg" "$id" || rc=$?
+          fi
+        fi
       fi
-      cleanup_az_mount
       ;;
   esac
   rm -f "$cfg"
@@ -463,7 +540,7 @@ reap() {
   if [ "$rc" -eq 0 ]; then
     log "reaped: ${id}"
   else
-    echo "::warning::janitor reap failed for ${id} (rc=${rc}; will retry next run)"
+    echo "::error::janitor reap failed for ${id} (rc=${rc})"
   fi
   return "$rc"
 }
