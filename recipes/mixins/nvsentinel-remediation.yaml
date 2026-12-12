@@ -147,7 +147,7 @@ spec:
                       - {{ .ImpactedEntityScopeValue }}
         # The chart's reboot Job image is tag-only busybox 1.37.0; this is the
         # digest-pinned busybox AICR already ships. It reaches janitor-provider
-        # as an env var, which `aicr mirror` cannot discover.
+        # as the GENERIC_REBOOT_IMAGE env var.
         janitor-provider:
           csp:
             generic:

@@ -14,5 +14,7 @@
 
 // Package releasepolicy verifies the release workflow's artifact-promotion
 // boundary, plus the build-input policies that decide what a published image
-// actually contains (see image_cache_policy_test.go).
+// actually contains (see image_cache_policy_test.go), and the workflows that
+// post to Slack when a run on main fails (see main_red_notify_test.go and
+// scheduled_run_notify_test.go).
 package releasepolicy

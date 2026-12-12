@@ -280,8 +280,8 @@ see [kwok/README.md](https://github.com/NVIDIA/aicr/blob/main/kwok/README.md).
 
 | Tier | Trigger | Deployers exercised |
 |------|---------|----------------------|
-| Tier 1 — generic overlays | every PR + push | `helm` on every generic overlay, plus each other deployer on one probe overlay (`eks-training`) |
-| Tier 2 — diff-aware accelerator overlays | PR only, conditional on changed files | `helm` only |
+| Tier 1 — generic overlays | every PR + push | `helm` on every generic overlay, plus each other deployer on one probe overlay (`eks-training`). On a PR whose only trigger is a `.settings.yaml` pin change, only the cells whose deployer reads a changed pin |
+| Tier 2 — diff-aware accelerator overlays | PR only, conditional on changed files; skipped on a pin-only PR | `helm` only |
 | Tier 3 — full overlay set | push to `main` + nightly schedule | `helm`, `argocd-oci`, `argocd-helm-oci`, `argocd-git`, `flux-oci`, `flux-git` |
 
 | Lane | Pull artifact | Apply manifests | Reconcile to Ready |
@@ -318,7 +318,9 @@ with `--from cluster` and once with `--from <bundle-dir>`, and diffs the
 per-component rows of the two JSON reports.
 
 The bundle is the oracle. The `recipe.yaml` at its root lists exactly the
-releases the bundler emitted, at exactly the versions it pinned, so there is
+releases the bundler emitted, at exactly the versions it pinned (a component
+the selected profile gated off stays listed with `install: false` and has no
+release), so there is
 no golden to maintain and nothing to drift against: a per-component
 divergence is by construction a defect in the cluster read. That matters
 most for the deployers whose release naming is not the component's own name

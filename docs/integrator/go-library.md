@@ -586,6 +586,13 @@ are created. The other facade options cover the production-controller knobs:
   to `ValidateSettings().ServiceAccountName`, which names the snapshot agent's
   ServiceAccount. Not in v1.0.0 or earlier. See
   [Running under a pre-provisioned ServiceAccount](../user/validation.md#running-under-a-pre-provisioned-serviceaccount).
+- `WithValidationBundle(dir)` names the directory of the bundle, as
+  `aicr bundle` wrote it, that deployed the recipe. The
+  `secondary-network-attachment` check then probes the networks that bundle's
+  deployer rendered, and its verdict needs a validator image that reads
+  validation input version 3. A directory that is not a bundle fails with
+  `ErrCodeNotFound`, `--no-cluster` included. The `aicr validate --bundle`
+  flag. Not in v1.4.0 or earlier.
 
 `PreflightSkipChecks(ctx, recipe, opts...)` runs only the skip-list guard
 from `ValidateState`, with no Kubernetes call, so a caller that does its own

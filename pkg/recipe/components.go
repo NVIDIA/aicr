@@ -254,6 +254,20 @@ type ComponentConfig struct {
 	// ClusterTrainingRuntime CR whose CRD the chart installs).
 	ManifestsUseChartCRDs bool `yaml:"manifestsUseChartCRDs,omitempty"`
 
+	// DiffAPIVersions lists the API versions (e.g.
+	// "monitoring.coreos.com/v1/ServiceMonitor") that the helmfile
+	// deployer passes to helm-diff for this component's releases that
+	// carry `disableValidation: true`. Disabling validation also drops
+	// the cluster's discovered API versions from the render, so a chart
+	// that gates on `.Capabilities.APIVersions.Has` sees none of them
+	// and either omits the resource or, as kubeflow-trainer's JobSet
+	// ServiceMonitor does, fails the render. Every helmfile diff and
+	// apply then fails, a first install included unless it runs with
+	// --skip-diff-on-install. Valid only with HasSelfRefCRDs or
+	// ManifestsUseChartCRDs.
+	// See https://github.com/NVIDIA/aicr/issues/4346.
+	DiffAPIVersions []string `yaml:"diffAPIVersions,omitempty"`
+
 	// MixinSafeOverridePaths declares the exact dotted value paths (e.g.
 	// "global.tracing.enabled") a RecipeMixin may set on THIS component
 	// via ComponentRef.Overrides. Declared by the component owner, not the
@@ -682,6 +696,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateArgoCDSyncRetry(comp); err != nil {
 			return nil, err
 		}
+		if err := validateDiffAPIVersions(comp); err != nil {
+			return nil, err
+		}
 	}
 
 	if errs := registry.validateTelemetry(); len(errs) > 0 {
@@ -742,6 +759,72 @@ func validateHelmDefaultDigest(comp *ComponentConfig) error {
 	if comp.Helm.DefaultVersion == "" {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("registry component %q declares helm.defaultDigest but pins no chart version (helm.defaultVersion)", comp.Name))
+	}
+	return nil
+}
+
+// UsesRegistryChart reports whether ref names the exact chart archive cfg
+// pins: the same repository, chart and version, ignoring a "v" version prefix
+// and the repository alias ApplyRegistryDefaults strips from defaultChart.
+// Any mismatch, a nil cfg, or an entry with no Helm chart reports false.
+func UsesRegistryChart(ref ComponentRef, cfg *ComponentConfig) bool {
+	if cfg == nil || cfg.Helm.DefaultChart == "" {
+		return false
+	}
+	return ref.Source == cfg.Helm.DefaultRepository &&
+		ref.EffectiveChart() == registryChartName(cfg.Helm.DefaultChart) &&
+		strings.TrimPrefix(ref.Version, "v") == strings.TrimPrefix(cfg.Helm.DefaultVersion, "v")
+}
+
+// registryChartName reduces a registry defaultChart to the form a resolved
+// ComponentRef carries: everything after the last "/", so the entry
+// "gatekeeper/gatekeeper" resolves to "gatekeeper".
+func registryChartName(defaultChart string) string {
+	if idx := strings.LastIndex(defaultChart, "/"); idx >= 0 {
+		return defaultChart[idx+1:]
+	}
+	return defaultChart
+}
+
+// PinnedArchiveDigest returns the sha256:<hex> a pulled archive of ref's chart
+// must match, or "" when nothing pins one: cfg's helm.defaultDigest when ref
+// keeps the entry's chart pin (see UsesRegistryChart), else ref.ArchiveDigest.
+// cfg may be nil. When ref and its registry entry both name a digest for the
+// same archive and the two differ, one of them is wrong, so it fails with
+// ErrCodeConflict rather than pick one.
+func PinnedArchiveDigest(ref ComponentRef, cfg *ComponentConfig) (string, error) {
+	if cfg == nil || cfg.Helm.DefaultDigest == "" || !UsesRegistryChart(ref, cfg) {
+		return ref.ArchiveDigest, nil
+	}
+	if ref.ArchiveDigest != "" && ref.ArchiveDigest != cfg.Helm.DefaultDigest {
+		return "", errors.New(errors.ErrCodeConflict,
+			fmt.Sprintf("component %q has archiveDigest %s, but its registry entry pins %s for the same chart archive "+
+				"(%s %s %s); one of them is wrong", ref.Name, ref.ArchiveDigest, cfg.Helm.DefaultDigest,
+				ref.Source, ref.EffectiveChart(), ref.Version))
+	}
+	return cfg.Helm.DefaultDigest, nil
+}
+
+// validateAuthoredComponentRefs applies the checks every path that reads an
+// overlay or mixin, named by source, runs on its component references, on
+// top of the coherence rules a resolved recipe meets.
+func validateAuthoredComponentRefs(refs []ComponentRef, source string) error {
+	if err := renamedManifestNamedTwice(refs, source); err != nil {
+		return err
+	}
+	return authoredArchiveDigest(refs, source)
+}
+
+// authoredArchiveDigest rejects an overlay or mixin, named by source, that
+// sets archiveDigest on a component reference. An authored digest belongs in
+// the registry entry's helm.defaultDigest.
+func authoredArchiveDigest(refs []ComponentRef, source string) error {
+	for _, ref := range refs {
+		if ref.ArchiveDigest != "" {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("%s sets archiveDigest on component %q; overlays and mixins cannot set it. "+
+					"Remove it, and pin the digest as helm.defaultDigest in the component's registry entry", source, ref.Name))
+		}
 	}
 	return nil
 }
@@ -904,6 +987,9 @@ func (r *ComponentRegistry) Validate() []error {
 					fmt.Sprintf("component %q: ownsCRDsExcludeSubcharts entry %q must be a bare subchart name", comp.Name, name)))
 			}
 		}
+		if err := validateDiffAPIVersions(&comp); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	// requiredValues and installTimeSecretPaths name value paths, so an
@@ -1013,6 +1099,35 @@ func (r *ComponentRegistry) validateArgoCDWhenComponents() []error {
 		}
 	}
 	return errs
+}
+
+// diffAPIVersionSegment is one segment of a diffAPIVersions entry: a
+// Kubernetes group, version or Kind. It admits no leading "-" or "=", because
+// helmfile passes each entry to helm-diff as its own argv element, where an
+// option-shaped value such as --kube-context=a/b would be read as a flag.
+var diffAPIVersionSegment = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// validateDiffAPIVersions runs at load, so an external registry cannot hand
+// helm-diff a malformed --api-versions value either.
+func validateDiffAPIVersions(comp *ComponentConfig) error {
+	if len(comp.DiffAPIVersions) > 0 && !comp.HasSelfRefCRDs && !comp.ManifestsUseChartCRDs {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component %q: diffAPIVersions is set without hasSelfRefCRDs or manifestsUseChartCRDs", comp.Name))
+	}
+	seen := make(map[string]bool, len(comp.DiffAPIVersions))
+	for _, v := range comp.DiffAPIVersions {
+		parts := strings.Split(v, "/")
+		malformed := len(parts) < 2 || len(parts) > 3 || slices.ContainsFunc(parts, func(seg string) bool {
+			return !diffAPIVersionSegment.MatchString(seg)
+		})
+		if malformed || seen[v] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: diffAPIVersions entry %q must be a unique group/version/Kind, group/version or version/Kind equal to the chart's .Capabilities.APIVersions.Has argument",
+				comp.Name, v))
+		}
+		seen[v] = true
+	}
+	return nil
 }
 
 // validateArgoCDSyncRetry rejects a registry argocd.syncRetry that would not

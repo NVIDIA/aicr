@@ -43,10 +43,12 @@
 # for rke2 and gb200/eks|oke -- this runtime declares no fabric wiring of its
 # own and needs no operator setup before a run.
 #
-# NODE SELECTION: as for rke2, VR pre-GA nodes report a placeholder
-# nvidia.com/gpu.product, so acceleratorProductMatchers has no vera-rubin-nvl72 entry and
-# the product filter is skipped. Correct on a homogeneous VR pool; on a
-# heterogeneous cluster pass --node-selector with a label that distinguishes it.
+# NODE SELECTION: on driver 620 NVKE nodes report
+# nvidia.com/gpu.product=NVIDIA-VR-NVL72, but rke2 nodes on the 615 host driver
+# still carry the placeholder, so acceleratorProductMatchers has no
+# vera-rubin-nvl72 entry and the product filter is skipped. Correct on a
+# homogeneous VR pool; on a heterogeneous cluster pass --node-selector with a
+# label that distinguishes it.
 
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainingRuntime

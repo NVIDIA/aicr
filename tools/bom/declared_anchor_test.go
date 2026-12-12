@@ -62,14 +62,22 @@ type componentPins struct {
 // has one or is in declaredRequiredComponents against the chart pins AICR
 // ships:
 //   - Each chart pin the registry or a leaf recipe deploys must resolve to an
-//     entry. A pin bump therefore fails until someone re-reads the images the
-//     operator launches at the new pin.
+//     entry. A pin bump therefore fails until the file has an entry for the
+//     new pin. The entry only has to parse. make bom-docs checks which
+//     images a rendered list names and that each pin pins its own image, for
+//     each version it surveys. Re-reading the images the operator launches
+//     at the new pin, and confirming that no pin path also sets a workload
+//     of another image, are still done by hand.
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - Each entry must match one of those pins, so a stale entry fails.
 //   - Each component in declaredRequiredComponents must keep its file.
+//   - Each file must parse, so an entry with no launched images fails for a
+//     component in bom.LaunchingComponents.
 //   - A component whose registry entry deploys no Helm chart must have no
 //     file, as make bom-docs requires.
+//   - No file may have manifests entries, which neither make bom-docs nor
+//     this test reads yet, whatever the component's registry entry.
 func TestDeclaredImagesAnchored(t *testing.T) {
 	ctx := t.Context()
 	repoRoot := filepath.Join("..", "..")
@@ -160,12 +168,17 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 // them. Each pin is looked up with bom.DeclaredImages.ChartFor, as make
 // bom-docs looks it up. A surveyed pin that is also deployed is reported once,
 // as deployed. A nil d is a missing file, which is a problem, since only a
-// component in declaredRequiredComponents is checked without one. A file on a
-// component the registry deploys with no Helm chart is the only problem
-// reported for it, since make bom-docs rejects the file outright.
+// component in declaredRequiredComponents is checked without one. A file with
+// manifests entries is the only problem reported for it, whatever its pins
+// and registry entry. So is any other file on a component the registry
+// deploys with no Helm chart. make bom-docs rejects both outright for a
+// component in the registry.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
+	}
+	if len(d.Manifests) > 0 {
+		return []string{declaredManifests(name).Error()}
 	}
 	if pins.registryWithoutChart {
 		return []string{declaredWithoutChart(name).Error()}
@@ -225,6 +238,14 @@ charts:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	manifests, err := bom.ParseDeclaredImages("op", []byte(`component: op
+manifests:
+  - operatorImage: example.com/op/operator:1.0.0
+    launched: [{image: "example.com/op/initc:1.0.0", source: env}]
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
 	current := chartPin{Repository: "oci://example.com/charts", Chart: "op", Version: "1.0.0"}
 	previous := chartPin{Repository: "oci://example.com/charts", Chart: "op", Version: "0.9.0"}
 	bumped := chartPin{Repository: "oci://example.com/charts", Chart: "op", Version: "2.0.0"}
@@ -240,6 +261,7 @@ charts:
 	tests := []struct {
 		name         string
 		missing      bool
+		manifests    bool // the file has manifests entries only
 		withoutChart bool
 		deployed     map[chartPin][]string
 		surveyed     map[chartPin][]string
@@ -271,12 +293,23 @@ charts:
 		{name: "file on a component the registry deploys with no Helm chart", withoutChart: true,
 			deployed: map[chartPin][]string{current: {"leaf recipe a"}},
 			want:     []string{`component "op" declares images in images.yaml but deploys no Helm chart`}},
+		{name: "manifests entries on a component with no pins", manifests: true,
+			want: []string{`component "op" has manifests entries in recipes/components/op/images.yaml`}},
+		{name: "manifests entries on a component with a deployed pin", manifests: true,
+			deployed: map[chartPin][]string{current: {"the registry"}},
+			want:     []string{"which neither make bom-docs nor TestDeclaredImagesAnchored reads yet"}},
+		{name: "manifests entries on a component the registry deploys with no Helm chart", manifests: true,
+			withoutChart: true,
+			want:         []string{`component "op" has manifests entries in recipes/components/op/images.yaml`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			file := d
 			if tt.missing {
 				file = nil
+			}
+			if tt.manifests {
+				file = manifests
 			}
 			got := declaredProblems("op", file, componentPins{deployed: pinned(tt.deployed), surveyed: pinned(tt.surveyed),
 				registryWithoutChart: tt.withoutChart})
