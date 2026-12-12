@@ -885,10 +885,12 @@ func collectSecureAccessBaselineArtifacts(ctx *validators.Context, dynClient dyn
 			fmt.Sprintf("Name:   %s\nState:  %s", cp.GetName(), valueOrUnknown(state)))
 	}
 
-	// GPU operator pods.
-	operatorPods, err := ctx.Clientset.CoreV1().Pods(defaults.GPUOperatorNamespace).List(ctx.Ctx, metav1.ListOptions{})
+	// GPU operator pods, in the namespace the recipe installs gpu-operator into.
+	namespace, source := resolveComponentNamespace(ctx, gpuOperatorComponent, defaults.GPUOperatorNamespace)
+	recordComponentNamespace(ctx, "GPU operator namespace", namespace, source)
+	operatorPods, err := ctx.Clientset.CoreV1().Pods(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
-		recordRawTextArtifact(ctx, "GPU operator pods", "kubectl get pods -n gpu-operator -o wide",
+		recordRawTextArtifact(ctx, "GPU operator pods", "kubectl get pods -n "+namespace+" -o wide",
 			fmt.Sprintf("failed to list gpu-operator pods: %v", err))
 	} else {
 		var podSummary strings.Builder
@@ -896,13 +898,13 @@ func collectSecureAccessBaselineArtifacts(ctx *validators.Context, dynClient dyn
 			fmt.Fprintf(&podSummary, "%-46s ready=%s phase=%s node=%s\n",
 				pod.Name, podReadyCount(pod), pod.Status.Phase, pod.Spec.NodeName)
 		}
-		recordRawTextArtifact(ctx, "GPU operator pods", "kubectl get pods -n gpu-operator -o wide", podSummary.String())
+		recordRawTextArtifact(ctx, "GPU operator pods", "kubectl get pods -n "+namespace+" -o wide", podSummary.String())
 	}
 
 	// GPU operator DaemonSets.
-	daemonSets, err := ctx.Clientset.AppsV1().DaemonSets(defaults.GPUOperatorNamespace).List(ctx.Ctx, metav1.ListOptions{})
+	daemonSets, err := ctx.Clientset.AppsV1().DaemonSets(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
-		recordRawTextArtifact(ctx, "GPU operator DaemonSets", "kubectl get ds -n gpu-operator",
+		recordRawTextArtifact(ctx, "GPU operator DaemonSets", "kubectl get ds -n "+namespace,
 			fmt.Sprintf("failed to list gpu-operator DaemonSets: %v", err))
 	} else {
 		var dsSummary strings.Builder
@@ -910,7 +912,7 @@ func collectSecureAccessBaselineArtifacts(ctx *validators.Context, dynClient dyn
 			fmt.Fprintf(&dsSummary, "%-38s ready=%d/%d\n",
 				ds.Name, ds.Status.NumberReady, ds.Status.DesiredNumberScheduled)
 		}
-		recordRawTextArtifact(ctx, "GPU operator DaemonSets", "kubectl get ds -n gpu-operator", dsSummary.String())
+		recordRawTextArtifact(ctx, "GPU operator DaemonSets", "kubectl get ds -n "+namespace, dsSummary.String())
 	}
 
 	// ResourceSlices summary + details, at the served resource.k8s.io version.

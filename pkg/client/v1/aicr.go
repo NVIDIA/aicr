@@ -319,13 +319,14 @@ type clientDependencies struct {
 		*snapshotter.AgentConfig,
 	) (*snapshotter.Snapshot, []byte, error)
 
-	// readInventory and scanAtRisk are the two cluster reads UpgradeCheck
-	// makes. They are seams for the reason deployAndCollect is: what the
+	// readInventory, scanAtRisk and scanCRDOwners are the cluster reads
+	// UpgradeCheck makes. They are seams for the reason deployAndCollect is: what the
 	// facade decides about each call, namely the deployer the release names
 	// are mapped under and that the scan looks only for the kinds the match
 	// actually crossed, is otherwise observable only from a live apiserver.
 	readInventory func(context.Context, inventory.Options) (inventory.Result, error)
 	scanAtRisk    func(context.Context, inventory.AtRiskOptions) (inventory.AtRiskResult, error)
+	scanCRDOwners func(context.Context, inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error)
 
 	// sweepPlan and sweepApply are the validation-residue sweep's entry
 	// points. They are seams for the reason readInventory is: what the facade
@@ -348,6 +349,7 @@ func defaultClientDependencies() clientDependencies {
 		deployAndCollect: snapshotter.DeployAndCollect,
 		readInventory:    inventory.Read,
 		scanAtRisk:       inventory.ScanAtRisk,
+		scanCRDOwners:    inventory.ScanCRDOwners,
 		sweepPlan:        sweep.Plan,
 		sweepApply:       sweep.Execute,
 	}

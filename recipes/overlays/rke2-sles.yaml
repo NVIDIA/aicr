@@ -78,9 +78,22 @@ spec:
     # plugin mode the rke2 root turns on: no NRI plugin injects its management
     # device here. It takes the `nvidia` RuntimeClass the toolkit registers
     # instead, the pairing recipes/overlays/rke2.yaml documents.
+    #
+    # SLES 16 enforces SELinux by default and RKE2 runs with selinux: true,
+    # so confined (container_t) NVSentinel pods cannot use their host paths,
+    # such as the platform-connectors socket (NVIDIA/NVSentinel#1953).
+    # spc_t disables SELinux confinement. The chart applies it to every
+    # non-privileged pod that mounts a host path, also with opt-in components
+    # or audit logging on; on this path those are the platform-connectors,
+    # gpu-health-monitor, syslog-health-monitor and pod-device-mapper
+    # DaemonSets. spc_t is the setting NVSentinel's SUSE/RKE2 guide
+    # documents; nodes with SELinux disabled ignore it.
     - name: nvsentinel
       type: Helm
       overrides:
+        global:
+          seLinuxOptions:
+            type: spc_t
         metadata-collector:
           nriPlugin:
             enabled: false

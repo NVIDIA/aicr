@@ -95,6 +95,8 @@ func fullSnapshot() *snapshotter.Snapshot {
 			WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
 				SetBool("gpu-present", true).
 				SetInt("gpu-count", 8).
+				SetBool("driver-loaded", true).
+				SetString("driver-version", "620.70.10").
 				SetString("model", "h100")).
 			Build(),
 		measurement.NewMeasurement(measurement.TypeOS).
@@ -168,9 +170,19 @@ func TestSnapshotKeepsAllowlistedSubtypesAndKeys(t *testing.T) {
 		}
 	}
 
-	// GPU hardware kept entirely.
-	if st := findSubtype(out, measurement.TypeGPU, "hardware"); st == nil || !st.Has("model") {
-		t.Errorf("GPU.hardware must be kept")
+	// GPU hardware kept entirely. driver-version is asserted by value, not
+	// just presence: evidence exists to name the driver that ran, and on a
+	// host-managed-driver cluster this reading is the only record of it.
+	gpu := findSubtype(out, measurement.TypeGPU, "hardware")
+	if gpu == nil || !gpu.Has("model") {
+		t.Fatalf("GPU.hardware must be kept")
+	}
+	got, err := gpu.GetString("driver-version")
+	if err != nil || got != "620.70.10" {
+		t.Errorf("GPU.hardware.driver-version = %q (err %v), want %q", got, err, "620.70.10")
+	}
+	if !gpu.Has("driver-loaded") {
+		t.Errorf("GPU.hardware.driver-loaded must be kept")
 	}
 
 	// OS release kept; grub/sysctl/kmod dropped.

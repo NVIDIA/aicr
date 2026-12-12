@@ -56,6 +56,14 @@ charts:
 `, name)
 }
 
+const declaredManifestsFixture = `component: op
+manifests:
+  - operatorImage: example.com/op/operator:1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+`
+
 // declaredTree returns a recipes tree whose component op has content as its
 // images.yaml, or no images.yaml when content is empty.
 func declaredTree(t *testing.T, content string) string {
@@ -115,6 +123,20 @@ func TestReadDeclaredImages(t *testing.T) {
 			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
 			comp:     component{Name: "op"},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op" declares images in images.yaml but deploys no Helm chart`,
+		},
+		{
+			name:     "manifest-only component with manifests entries",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:     component{Name: "op"},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has manifests entries in recipes/components/op/images.yaml`,
+		},
+		{
+			name:     "helm component with manifests entries",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "which neither make bom-docs nor TestDeclaredImagesAnchored",
 		},
 		{
 			name:     "kustomize component with a file",

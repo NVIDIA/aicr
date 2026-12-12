@@ -89,8 +89,10 @@ render, so it follows a `--set` override of the registry or tag the operator
 reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
 the deployed chart version has no entry, the component's
-declared images are omitted with a warning, and a malformed `images.yaml`
-fails the command. See
+declared images are omitted with a warning, unless no entry in the file lists
+`launched` images, since then no declared image is omitted. A malformed `images.yaml`, or
+one with `manifests` entries, which `mirror list` does not read yet, fails
+the command. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -359,7 +361,9 @@ generate the deployment-specific manifest for a specific deployment.
 > (see above), or an `images.yaml` that cannot be read or has no entry for the
 > deployed chart version, is **non-fatal**. Only the images that step would
 > have found are omitted (for an undetermined driver tag, that driver image),
-> the failure is recorded as a warning, and the command still exits 0. A
+> the failure is recorded as a warning, and the command still exits 0. An
+> `images.yaml` that lists no `launched` images omits no declared image when it
+> has no entry, so it does not warn. A
 > declared image whose `template` does not resolve in the chart render, or whose
 > chart does not render, is not omitted. It is listed at the reference its
 > `images.yaml` names, with a warning. Under an override, that may not be the
@@ -372,8 +376,9 @@ generate the deployment-specific manifest for a specific deployment.
 > component with no `images.yaml` in the data source, such as an
 > `--external-only` directory that does not provide one, declares nothing and
 > gives no warning. Invalid members in a recognized mapping-valued `image` or
-> `scalingPodImage` descriptor, a malformed `images.yaml`, and an `images.yaml`
-> read that times out or is canceled, are the exception: `mirror list` exits
+> `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
+> with `manifests` entries, and an `images.yaml` read that times out or is
+> canceled, are the exception: `mirror list` exits
 > nonzero
 > instead of emitting a known-incomplete image set. To find images a running
 > cluster uses that the list misses, such as ones an operator launches that no

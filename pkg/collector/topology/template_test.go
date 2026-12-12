@@ -70,7 +70,22 @@ func TestShippedTemplateRendersBothEncodings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect() failed: %v", err)
 	}
-	snap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{m}}
+	// A GPU hardware measurement alongside the topology one, so the GPU rows
+	// render from real readings instead of falling through to _unknown_.
+	gpuHardware := &measurement.Measurement{
+		Type: measurement.TypeGPU,
+		Subtypes: []measurement.Subtype{{
+			Name: "hardware",
+			Data: map[string]measurement.Reading{
+				measurement.KeyGPUPresent:         measurement.Bool(true),
+				measurement.KeyGPUCount:           measurement.Int(8),
+				measurement.KeyGPUDriverLoaded:    measurement.Bool(true),
+				measurement.KeyGPUDriverVersion:   measurement.Str("620.70.10"),
+				measurement.KeyGPUDetectionSource: measurement.Str("nfd"),
+			},
+		}},
+	}
+	snap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{m, gpuHardware}}
 
 	render := func(t *testing.T) string {
 		t.Helper()
@@ -91,6 +106,9 @@ func TestShippedTemplateRendersBothEncodings(t *testing.T) {
 		"node.kubernetes.io/unreachable",
 		"NoExecute",
 		"NoSchedule",
+		// The GPU rows render their readings: a key misspelled in the template
+		// prints _unknown_ and would otherwise leave the suite green.
+		"620.70.10",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("item rendering is missing %q\n%s", want, out)

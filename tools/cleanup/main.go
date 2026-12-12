@@ -193,10 +193,6 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create discovery client", err)
 	}
-	namespaces, err := ownedNamespaces(ctx)
-	if err != nil {
-		return nil, err
-	}
 	registry, err := recipe.GetComponentRegistry()
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "load component registry", err)
@@ -214,7 +210,6 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 		kube:          kube,
 		disc:          bounded.Discovery(),
 		dyn:           dyn,
-		namespaces:    namespaces,
 		owners:        ownership{names: ownedReleaseNames(registry)},
 		readReleases:  inventory.ReadReleases,
 		components:    inventoryComponents(registry),
@@ -226,6 +221,8 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 			return nil, bundleErr
 		}
 		c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
+	} else if c.namespaces, err = ownedNamespaces(ctx, registry); err != nil {
+		return nil, err
 	}
 	if _, err := exec.LookPath(helm.Binary); err == nil {
 		// Pinned because helm otherwise resolves its own target, for example

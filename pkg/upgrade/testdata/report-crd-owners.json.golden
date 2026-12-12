@@ -1,0 +1,35 @@
+{
+  "from": "cluster",
+  "to": "./bundles-v0.18.0",
+  "deployer": "helm",
+  "objectNamesCompared": false,
+  "components": [],
+  "summary": {
+    "components": 0,
+    "failing": 0
+  },
+  "atRisk": {
+    "scanned": true
+  },
+  "crdOwners": {
+    "checked": true,
+    "expected": 10,
+    "installed": 2,
+    "findings": [
+      {
+        "name": "gateways.gateway.networking.k8s.io",
+        "component": "gateway-api-crds",
+        "release": "gateway-api-crds",
+        "namespace": "gateway-api-system",
+        "liveRelease": "agentgateway-crds-post",
+        "liveNamespace": "agentgateway-system"
+      },
+      {
+        "name": "httproutes.gateway.networking.k8s.io",
+        "component": "gateway-api-crds",
+        "release": "gateway-api-crds",
+        "namespace": "gateway-api-system"
+      }
+    ]
+  }
+}

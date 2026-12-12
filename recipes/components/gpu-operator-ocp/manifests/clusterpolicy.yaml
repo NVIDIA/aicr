@@ -40,10 +40,16 @@ spec:
     default: {{ $v.cdi.default }}
   dcgm:
     enabled: {{ $v.dcgm.enabled }}
+    repository: {{ $v.dcgm.repository }}
+    image: {{ $v.dcgm.image }}
+    version: {{ $v.dcgm.version }}
   gfd:
     enabled: {{ $v.gfd.enabled }}
   dcgmExporter:
     enabled: {{ $v.dcgmExporter.enabled }}
+    repository: {{ $v.dcgmExporter.repository }}
+    image: {{ $v.dcgmExporter.image }}
+    version: {{ $v.dcgmExporter.version }}
     config:
       name: {{ $v.dcgmExporter.config.name }}
     serviceMonitor:

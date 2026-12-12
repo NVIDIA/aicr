@@ -17,6 +17,7 @@ package bom
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -51,10 +52,73 @@ func TestParseDeclaredImages(t *testing.T) {
 		{"valid", declaredValid, ""},
 		{"empty", "", `declared images document of component "c" is empty`},
 		{"unknown field", "component: c\nextra: 1\n", `parse declared images of component "c"`},
-		{"manifests entries", `component: c
+		{"manifests only", `component: c
+manifests:
+  - {operatorImage: "example.com/c/op:1", launched: [{image: "a:1", source: s}]}
+`, ""},
+		{"digest-only operatorImage", `component: c
+manifests:
+  - {operatorImage: "example.com/c/op@sha256:` + testDigest + `", launched: [{image: "a:1", source: s}]}
+`, ""},
+		{"unknown field on a manifest entry", `component: c
+manifests:
+  - {operatorImage: "op:1", sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`, "field sourceVersion not found"},
+		{"rendered list on a manifest entry", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", source: s}], rendered: []}
+`, "field rendered not found"},
+		{"manifest entry without operatorImage", `component: c
+manifests:
+  - {launched: [{image: "a:1", source: s}]}
+`, "manifest entry needs operatorImage"},
+		{"untagged operatorImage", `component: c
+manifests:
+  - {operatorImage: "example.com/c/op", launched: [{image: "a:1", source: s}]}
+`, `manifest entry operatorImage "example.com/c/op": needs a tag or digest`},
+		{"invalid operatorImage", `component: c
+manifests:
+  - {operatorImage: "Bad:Ref:1", launched: [{image: "a:1", source: s}]}
+`, `manifest entry operatorImage "Bad:Ref:1"`},
+		{"duplicate operatorImage", `component: c
 manifests:
   - {operatorImage: "op:1", launched: [{image: "a:1", source: s}]}
-`, "field manifests not found"},
+  - {operatorImage: "op:1", launched: [{image: "b:1", source: s}]}
+`, "duplicate entry for operator image op:1"},
+		{"manifest entry lists no images", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: []}
+`, `operator image op:1 lists no launched images, which every manifests entry needs. Restore them, ` +
+			`or, if its operator no longer launches images its manifests do not render, remove the entry`},
+		{"manifest entry without a launched list", `component: c
+manifests:
+  - {operatorImage: "op:1"}
+`, `operator image op:1 lists no launched images, which every manifests entry needs. Restore them, ` +
+			`or, if its operator no longer launches images its manifests do not render, remove the entry`},
+		{"manifest entry with an untagged image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "example.com/a", source: s}]}
+`, `operator image op:1: image "example.com/a": needs a tag or digest`},
+		{"manifest entry with an invalid image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "Bad:Ref:1", source: s}]}
+`, `operator image op:1: image "Bad:Ref:1"`},
+		{"manifest entry image without source", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1"}]}
+`, `operator image op:1: image "a:1" has no source`},
+		{"manifest entry lists an image twice", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", source: s}, {image: "a:1", source: t}]}
+`, `operator image op:1 lists image "a:1" twice`},
+		{"template on a manifest entry image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", template: '{{env "A"}}', source: s}]}
+`, ""},
+		{"manifest entry template that does not parse", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", template: '{{env "A"', source: s}]}
+`, `operator image op:1: image "a:1" template: template: image:1: unclosed action`},
 		{"values entries", `component: c
 values:
   - {path: version, value: "1.0", launched: [{image: "a:1", source: s}]}
@@ -85,7 +149,11 @@ charts:
 `, "field enabledBy not found"},
 		{"no component", "charts: []\n", `name component ""`},
 		{"other component", "component: d\ncharts: []\n", `of component "c" name component "d"`},
-		{"no entries", "component: c\n", "declares no charts"},
+		{"no entries", "component: c\n", "declares no charts or manifests"},
+		{"charts and manifests entries", declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"),
+			`declared images of component "c": declares both charts and manifests entries. A component that ` +
+				`deploys an external Helm chart takes charts entries only`},
+		{"empty charts and manifests", "component: c\ncharts: []\nmanifests: []\n", "declares no charts or manifests"},
 		{"chart missing version", `component: c
 charts:
   - repository: r
@@ -200,6 +268,9 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 		{"listed component with rendered images only", "grove", entry("grove", rendered),
 			`chart r c@1 lists no launched images, which every entry of a component in LaunchingComponents needs`},
 		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
+		{"listed component with a manifests entry that lists no launched images", "grove",
+			"component: grove\nmanifests:\n  - {operatorImage: \"op:1\", launched: []}\n",
+			`operator image op:1 lists no launched images, which every manifests entry needs`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -242,6 +313,205 @@ func TestParseDeclaredImagesDecodesEntries(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseDeclaredImages() = %+v, want %+v", got, want)
+	}
+
+	got, err = ParseDeclaredImages("c", []byte(declaredManifests))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	want = &DeclaredImages{Component: "c", Manifests: []DeclaredManifest{
+		{OperatorImage: "example.com/c/op:v1@sha256:" + testDigest, Launched: []DeclaredImage{
+			{Image: "docker.io/library/alpine:3.10", Source: "compiled-in default"},
+		}},
+		{OperatorImage: "example.com/c/helper:v1", Launched: []DeclaredImage{
+			{Image: "example.com/c/helper-init:v1", Source: "HELPER_INIT_IMAGE env"},
+		}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseDeclaredImages() = %+v, want %+v", got, want)
+	}
+}
+
+const testDigest = "45aa299d92c21a1abc0e9731694f01be637ab5c6c9681a687aedf142b0468d45"
+
+const declaredManifests = `component: c
+manifests:
+  - operatorImage: example.com/c/op:v1@sha256:` + testDigest + `
+    launched:
+      - image: docker.io/library/alpine:3.10
+        source: compiled-in default
+  - operatorImage: example.com/c/helper:v1
+    launched:
+      - image: example.com/c/helper-init:v1
+        source: HELPER_INIT_IMAGE env
+`
+
+func TestDeclaredImagesManifestsFor(t *testing.T) {
+	d, err := ParseDeclaredImages("c", []byte(declaredManifests))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	hub, err := ParseDeclaredImages("c", []byte(`component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	chartsOnly, err := ParseDeclaredImages("c", []byte(declaredValid))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	versions, err := ParseDeclaredImages("c", []byte(`component: c
+manifests:
+  - {operatorImage: "example.com/c/op:v1", launched: [{image: "a:1", source: s}]}
+  - {operatorImage: "example.com/c/op:v2", launched: [{image: "a:2", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	hubPair, err := ParseDeclaredImages("c", []byte(`component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", source: s}]}
+  - {operatorImage: "example.com/c/other:1", launched: [{image: "b:1", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	op := "example.com/c/op:v1@sha256:" + testDigest
+
+	tests := []struct {
+		name    string
+		d       *DeclaredImages
+		images  []string
+		want    []string // operatorImage of each entry returned, in file order
+		wantMsg string   // substring, empty when entries are expected
+	}{
+		{"one match among other images", d, []string{"example.com/c/sidecar:2", op}, []string{op}, ""},
+		{"two declared operators both deployed", d, []string{"example.com/c/helper:v1", op},
+			[]string{op, "example.com/c/helper:v1"}, ""},
+		{"no match", d, []string{"example.com/c/sidecar:2"}, nil,
+			`component "c": no entry for an operator image among the images its manifests deploy, ["example.com/c/sidecar:2"]. ` +
+				"Add a manifests entry whose operatorImage is the operator image its manifests deploy"},
+		{"no images", d, nil, nil, "no entry for an operator image among the images its manifests deploy, []"},
+		{"another tag of a declared operator", d, []string{"example.com/c/op:v2"}, nil,
+			"no entry for operator image example.com/c/op:v2, which its manifests deploy. Add a manifests entry"},
+		{"another digest of a declared operator", d, []string{"example.com/c/op:v1@sha256:" + strings.Repeat("0", 64)},
+			nil, "no entry for operator image example.com/c/op:v1@sha256:0000"},
+		{"another version beside a declared one", d, []string{"example.com/c/helper:v2", op}, nil,
+			"no entry for operator image example.com/c/helper:v2"},
+		{"another spelling of a declared Docker Hub operator", hub, []string{"docker.io/library/op:1"}, nil,
+			"no entry for operator image docker.io/library/op:1"},
+		{"another tag of a declared Docker Hub operator", hub, []string{"library/op:2"}, nil,
+			"no entry for operator image library/op:2"},
+		{"a declared Docker Hub operator spelled with index.docker.io", hub, []string{"index.docker.io/library/op:1"}, nil,
+			"no entry for operator image index.docker.io/library/op:1"},
+		{"repeated images named once, sorted", d, []string{"example.com/c/z:1", "example.com/c/a:1", "example.com/c/z:1"},
+			nil, `deploy, ["example.com/c/a:1" "example.com/c/z:1"]`},
+		{"image that does not parse beside a declared operator", d, []string{"Bad:Ref:1", op}, []string{op}, ""},
+		{"deployed operator image repeated", d, []string{op, op}, []string{op}, ""},
+		{"untagged reference to a declared operator beside a match", d, []string{"example.com/c/helper", op}, nil,
+			"no entry for operator image example.com/c/helper, which its manifests deploy"},
+		{"another letter case of a declared operator's registry beside a match", d,
+			[]string{"Example.COM/c/helper:v1", op}, nil, "no entry for operator image Example.COM/c/helper:v1"},
+		{"malformed digest of a declared operator beside a match", d,
+			[]string{"example.com/c/helper:v1@sha256:bad", op}, nil, "no entry for operator image example.com/c/helper:v1@sha256:bad"},
+		{"one of two declared versions deployed", versions, []string{"example.com/c/op:v1"},
+			[]string{"example.com/c/op:v1"}, ""},
+		{"malformed digest of a declared Docker Hub operator under index.docker.io beside a match", hubPair,
+			[]string{"index.docker.io/library/op:1@sha256:bad", "example.com/c/other:1"}, nil,
+			"no entry for operator image index.docker.io/library/op:1@sha256:bad"},
+		{"malformed digest of a declared Docker Hub operator under a bare index.docker.io name beside a match", hubPair,
+			[]string{"index.docker.io/op:1@sha256:bad", "example.com/c/other:1"}, nil,
+			"no entry for operator image index.docker.io/op:1@sha256:bad"},
+		{"colon in place of @ before a declared Docker Hub operator's digest beside a match", hubPair,
+			[]string{"index.docker.io/op:sha256:" + testDigest, "example.com/c/other:1"}, nil,
+			"no entry for operator image index.docker.io/op:sha256:"},
+		{"two extra colons on a declared operator's reference beside a match", d,
+			[]string{"example.com/c/helper:v1:x:y", op}, nil, "no entry for operator image example.com/c/helper:v1:x:y"},
+		{"colon in place of @ before a declared operator's digest beside a match", d,
+			[]string{"example.com/c/helper:sha256:" + testDigest, op}, nil,
+			"no entry for operator image example.com/c/helper:sha256:"},
+		{"file with only chart entries", chartsOnly, []string{op}, nil, "no entry for an operator image"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.d.ManifestsFor(tt.images)
+			if tt.wantMsg != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ManifestsFor() error = %v", err)
+			}
+			var ops []string
+			for _, m := range got {
+				ops = append(ops, m.OperatorImage)
+			}
+			if !reflect.DeepEqual(ops, tt.want) {
+				t.Errorf("ManifestsFor() = %v, want %v", ops, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeclaredImagesLaunchedFor(t *testing.T) {
+	parse := func(data string) *DeclaredImages {
+		t.Helper()
+		d, err := ParseDeclaredImages("c", []byte(data))
+		if err != nil {
+			t.Fatalf("ParseDeclaredImages() error = %v", err)
+		}
+		return d
+	}
+	charts := parse(declaredValid)
+	manifests := parse(declaredManifests)
+	op := "example.com/c/op:v1@sha256:" + testDigest
+
+	tests := []struct {
+		name    string
+		d       *DeclaredImages
+		c       DeployedComponent
+		want    []string
+		wantMsg string // substring, empty when images are expected
+	}{
+		{"helm chart entry", charts, DeployedComponent{Type: TypeHelm, Repository: "https://mirror.example.com",
+			Chart: "c", Version: "1.0.0", ManifestImages: []string{op}}, []string{"mirror.example.com/c/initc:1.0.0"}, ""},
+		{"helm chart with no entry", charts, DeployedComponent{Type: TypeHelm, Repository: "oci://example.com/charts",
+			Chart: "c", Version: "9.0.0"}, nil, "no entry for chart oci://example.com/charts c@9.0.0"},
+		{"manifest entries of every deployed operator, in file order", manifests, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{"example.com/c/helper:v1", op}},
+			[]string{"docker.io/library/alpine:3.10", "example.com/c/helper-init:v1"}, ""},
+		{"manifest with no entry", manifests, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{"example.com/x:1"}}, nil,
+			"no entry for an operator image among the images its manifests deploy"},
+		{"manifest deploying another version of a declared operator", manifests, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{"example.com/c/helper:v2", op}}, nil,
+			"no entry for operator image example.com/c/helper:v2, which its manifests deploy"},
+		{"kustomize", charts, DeployedComponent{Type: TypeKustomize}, nil,
+			`component "c" declares images in images.yaml, which does not support a Kustomize source`},
+		{"unknown type", charts, DeployedComponent{Type: "Helm"}, nil,
+			`component "c" has unknown deployment type "Helm", want "helm", "kustomize" or "manifest"`},
+		{"empty type", charts, DeployedComponent{}, nil, `component "c" has unknown deployment type ""`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.d.LaunchedFor(tt.c)
+			if tt.wantMsg != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("LaunchedFor() error = %v", err)
+			}
+			var images []string
+			for _, i := range got {
+				images = append(images, i.Image)
+			}
+			if !reflect.DeepEqual(images, tt.want) {
+				t.Errorf("LaunchedFor() = %v, want %v", images, tt.want)
+			}
+		})
 	}
 }
 
@@ -298,6 +568,10 @@ charts:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	manifestsOnly, err := ParseDeclaredImages("c", []byte(declaredManifests))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
 
 	tests := []struct {
 		name                       string
@@ -317,6 +591,8 @@ charts:
 		{"version with no entry", d, "oci://example.com/charts", "c", "2.0.0", "",
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
+		{"file with only manifest entries", manifestsOnly, "oci://example.com/charts", "c", "1.0.0", "",
+			`component "c": no entry for chart oci://example.com/charts c@1.0.0`},
 		{"entry trailing slash names the same repository", slashed, "oci://slash.example.com", "c", "1.0.0",
 			"oci://slash.example.com/", ""},
 		{"repeated trailing slashes name the same repository", slashed, "oci://slash.example.com//", "c", "1.0.0",

@@ -38,9 +38,9 @@
 #   - `source`, which accounts for a cluster read and is absent from an
 #     artifact comparison that contacted no cluster (compare_upgrade_readback
 #     asserts on it separately, where its absence means something);
-#   - `atRisk`, which a cluster read implies and an artifact comparison does
-#     not perform, and whose counts are advisory and depend on whatever else
-#     is on the cluster at the moment of the scan.
+#   - `atRisk` and `crdOwners`, which a cluster read implies and an artifact
+#     comparison does not perform, and whose counts are advisory and depend
+#     on whatever else is on the cluster at the moment of the scan.
 #
 # `jq -S` plus the sort_by makes the rendering canonical, so a diff of two
 # projections shows semantic differences only.

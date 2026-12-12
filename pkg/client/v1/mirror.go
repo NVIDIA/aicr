@@ -149,7 +149,8 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // chart version it deploys. An image with a template is listed at the
 // reference the template resolves to in the chart render, and one with no
 // template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a malformed images.yaml.
+// names, the latter with a warning. It fails on a malformed images.yaml, and
+// on one with manifests entries, which it does not read yet.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

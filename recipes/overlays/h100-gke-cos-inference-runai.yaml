@@ -367,9 +367,12 @@ spec:
               effect: NoSchedule
 
   # The parent chain stops at five conformance checks. This block is the one
-  # the -nim leaves declare, which this recipe's component set matches. On a
-  # Run:ai recipe gang-scheduling needs AICR_RUNAI_PROJECT_NAMESPACE and fails
-  # without it. No performance check: inference-perf drives Dynamo.
+  # the -nim leaves declare, which this recipe's component set matches, less
+  # robust-controller: that check validates kubeflow-trainer or
+  # dynamo-platform, this recipe ships neither, and it could only skip
+  # (#4230). On a Run:ai recipe gang-scheduling needs
+  # AICR_RUNAI_PROJECT_NAMESPACE and fails without it. No performance check:
+  # inference-perf drives Dynamo.
   validation:
     deployment:
       checks:
@@ -391,6 +394,5 @@ spec:
         - gang-scheduling
         - pod-autoscaling
         - cluster-autoscaling
-        - robust-controller
         - secure-accelerator-access
         - driver-runtime-management

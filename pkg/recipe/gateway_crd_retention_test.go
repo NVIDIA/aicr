@@ -24,13 +24,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// crdRetentionGuards are the annotations a vendored CRD whose objects users
-// author must carry: every Gateway API and Inference Extension CRD, and the
-// Kubeflow Training Operator CRDs. Without them, uninstalling or pruning the
-// release or Application that owns the CRD deletes it, with every resource of
-// its kind. Helm reads keep from the release's stored manifest on uninstall, so
-// they have to ship in the bundle that installs the CRD, not only on the live
-// object.
+// crdRetentionGuards are the annotations a vendored CRD must carry when its
+// objects have to outlive the release that installs it: every Gateway API and
+// Inference Extension CRD, the Kubeflow Training Operator and MPI Operator
+// CRDs, and NVSentinel's DrainRequest CRD. Without them, a Helm uninstall of
+// the release that owns the CRD, a Helm upgrade of that release to a manifest
+// that no longer holds it, or an Argo CD sync that prunes it, deletes it, with
+// every resource of its kind. Helm reads keep from the release's stored
+// manifest when it uninstalls the release, so they have to ship in the bundle
+// that installs the CRD, not only on the live object.
 var crdRetentionGuards = map[string]string{
 	"helm.sh/resource-policy":         "keep",
 	"argocd.argoproj.io/sync-options": "Delete=false,Prune=false",

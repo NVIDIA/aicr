@@ -90,7 +90,10 @@ const (
 	//     version 2.
 	//   - v14 added the report environment's catalog identity
 	//     (boundEnvironment).
-	PolicyVersion = "v14"
+	//   - v15 added the GPU hardware driver-version reading, so published
+	//     evidence names the driver that ran even where the node image, not
+	//     the GPU Operator, installed it.
+	PolicyVersion = "v15"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -147,6 +150,7 @@ var snapshotAllowlist = map[measurement.Type]map[string]subtypePolicy{
 			"gpu-present",
 			"gpu-count",
 			"driver-loaded",
+			"driver-version",
 			"detection-source",
 			"model",
 		),

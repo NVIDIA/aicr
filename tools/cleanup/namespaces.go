@@ -52,14 +52,9 @@ var sharedNamespaces = map[string]string{
 }
 
 // ownedNamespaces returns the sorted namespaces any recipe in the embedded
-// catalog can deploy a component into, plus runtimeNamespaces, minus
-// notOwnedNamespaces.
-func ownedNamespaces(ctx context.Context) ([]string, error) {
-	registry, err := recipe.GetComponentRegistry()
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "load component registry", err)
-	}
-
+// catalog can deploy a component of registry into, plus runtimeNamespaces,
+// minus notOwnedNamespaces.
+func ownedNamespaces(ctx context.Context, registry *recipe.ComponentRegistry) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
 	defer cancel()
 	store, err := recipe.LoadMetadataStoreFor(ctx, nil)

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/labels"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -47,6 +49,11 @@ const (
 	testRunaiProjectNamespace = "runai-aicr-gang"
 	testRunaiQueue            = "aicr-gang"
 )
+
+// runaiFixedSource is the evidence the Run:ai target records for its namespace,
+// which the runai-cluster chart fixes whatever the recipe says.
+var runaiFixedSource = fmt.Sprintf("fixed (the %s chart installs into %s whatever the release namespace)",
+	runaiClusterComponent, runaiNamespace)
 
 // runaiRecipe is the shape of the shipped Run:ai leaves: runai-cluster
 // enabled and AICR's kai-scheduler disabled.
@@ -74,6 +81,7 @@ func TestResolveGangTarget(t *testing.T) {
 		wantScheduler    string
 		wantQueue        string
 		wantTestNS       string
+		wantSource       string // checked when set
 		wantErrCode      errors.ErrorCode
 		wantErrContains  string
 	}{
@@ -98,6 +106,7 @@ func TestResolveGangTarget(t *testing.T) {
 			projectNamespace: testRunaiProjectNamespace,
 			wantComponent:    runaiClusterComponent, wantNamespace: runaiNamespace,
 			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
+			wantSource: runaiFixedSource,
 		},
 		{
 			name:             "Run:ai recipe trims the input",
@@ -105,6 +114,28 @@ func TestResolveGangTarget(t *testing.T) {
 			projectNamespace: "  " + testRunaiProjectNamespace + "\n",
 			wantComponent:    runaiClusterComponent, wantNamespace: runaiNamespace,
 			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
+			wantSource: runaiFixedSource,
+		},
+		{
+			// The scheduler Deployments are looked for where the recipe
+			// installs them (#4239).
+			name:          "KAI recipe that moves kai-scheduler",
+			input:         validationInputWithRefs(recipe.ComponentRef{Name: kaiSchedulerName, Namespace: "kai-moved"}),
+			wantComponent: kaiSchedulerName, wantNamespace: "kai-moved",
+			wantScheduler: kaiSchedulerName, wantQueue: kaiDefaultQueue,
+			wantSource: "resolved recipe componentRef " + kaiSchedulerName,
+		},
+		{
+			// The runai-cluster chart names runai in its templates whatever the
+			// release namespace, so a namespace on the ref does not move the
+			// scheduler, and the check keeps looking in runai.
+			name: "Run:ai recipe with a namespace on runai-cluster still probes runai",
+			input: validationInputWithRefs(disabledRef(kaiSchedulerName),
+				recipe.ComponentRef{Name: runaiClusterComponent, Namespace: "runai-moved"}),
+			projectNamespace: testRunaiProjectNamespace,
+			wantComponent:    runaiClusterComponent, wantNamespace: runaiNamespace,
+			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
+			wantSource: runaiFixedSource,
 		},
 		{
 			name:            "Run:ai recipe without the input fails, not skips",
@@ -169,6 +200,9 @@ func TestResolveGangTarget(t *testing.T) {
 
 				t.Errorf("target = %+v, want component=%s namespace=%s scheduler=%s queue=%q testNamespace=%q",
 					target, tt.wantComponent, tt.wantNamespace, tt.wantScheduler, tt.wantQueue, tt.wantTestNS)
+			}
+			if tt.wantSource != "" && target.namespaceSource != tt.wantSource {
+				t.Errorf("namespaceSource = %q, want %q", target.namespaceSource, tt.wantSource)
 			}
 			if target.probeDeployment == "" || len(target.deployments) == 0 {
 				t.Errorf("target %+v has no deployments to verify", target)

@@ -47,6 +47,7 @@ func TestValidatePath(t *testing.T) {
 		{name: "closed scalar key on aks pools", path: "K8s.aks-gpu-pools.gpu-driver"},
 		{name: "closed scalar key on gke pools", path: "K8s.gke-gpu-pools.gpu-driver-installation"},
 		{name: "closed scalar key on gpu hardware", path: "GPU.hardware.driver-loaded"},
+		{name: "driver version on gpu hardware", path: "GPU.hardware.driver-version"},
 		{name: "open scalar key on os release", path: "OS.release.VERSION_ID"},
 		{name: "open scalar key with dots", path: "OS.sysctl./proc/sys/kernel/osrelease"},
 		{name: "open subtype and key on systemd", path: "SystemD.containerd.service.ActiveState"},
