@@ -1,0 +1,660 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Posts to Slack when a scheduled maintenance run on main fails.
+#
+# Most scheduled workflows report their result as their last step, so a run
+# that fails earlier, times out or never starts says nothing, and a failed week
+# looks like a quiet one. This listener sees the run from outside, so it also
+# covers the failures a step inside the run cannot report.
+#
+# A failed maintenance run says nothing about whether main is green, so these
+# messages are separate from main-red-notify.yaml's, though both post through
+# the same SLACK_SERVICE webhook. The workflows in
+# POSTED_BY_MAIN_RED below are watched by both. main-red-notify.yaml posts
+# their failure, and this posts the conclusions it ignores. A watched workflow
+# that posts to Slack uses the same webhook, so a webhook Slack rejects fails
+# its post and this message alike, which then show only as failed runs.
+#
+# What posts:
+#   - failure and startup_failure.
+#   - timed_out, which GitHub documents but does not report for a job that
+#     exceeds its timeout-minutes. Such a run concludes cancelled instead.
+#   - cancelled, except in two cases. In the first, a job's annotation shows
+#     that a newer run in the same concurrency group replaced it, no job timed
+#     out, a newer scheduled run was waiting to report in its place, and the
+#     newest completed run among the ten newest listed scheduled runs created
+#     before it exists and was not cancelled. In the second, it was cancelled
+#     before any job was created, which happens when it is replaced while it
+#     waits behind another run of the same workflow, and a newer scheduled
+#     run was waiting to run in its place. A newer scheduled run was waiting
+#     when it was created before the cancelled run completed. A timeout, an
+#     unreadable cancel reason or an unrecognized one posts, and so does a
+#     run with more than 50 cancelled jobs, since only that many are read. A
+#     person's cancel of a run that has a job leaves no annotation that says
+#     so, so it posts too.
+#   - For the workflows in SELF_REPORTING and POSTED_BY_MAIN_RED below, a plain
+#     failure does not post. Every other conclusion is handled as above.
+#   - A re-run attempt never posts. A person started it, as with a dispatch.
+#
+# A run that would post stays quiet when the previous run would also have
+# posted by the rules above, completed on the same UTC date, and this
+# notifier's run for its first attempt left a receipt, so a workflow that
+# keeps failing posts about once per UTC day. A receipt is that notifier
+# run's "Post to Slack" step succeeding, which it does only once Slack
+# accepted the message with HTTP 200 and the body "ok", or its "Held by an
+# earlier message" step succeeding, which it does only when this rule held it
+# on an earlier receipt. A notifier run that stayed quiet for any other
+# reason, and a re-run's notifier run, hold nothing. Only the previous run and
+# its receipt are read, so a message passed on this way stands for the rest
+# of the day even after the run it names succeeds on a re-run. That success
+# says nothing of the later runs, which each failed on their own. The chain
+# ends at a run that would not post, a run re-run before the next one decides,
+# a missing receipt, or the end of the UTC day. The previous run is the
+# newest completed run among the ten newest listed scheduled runs created
+# before this one, skipping a run whose only attempt was cancelled before any
+# job was created, which never stands for the day's message. When a newer
+# run replaced that previous run while a newer scheduled run was waiting, and
+# no job of it timed out, the scheduled run before it decides whether it
+# posted, so the run posts if that one was re-run, is still running,
+# completed after the previous one, or may exist past the listed page of
+# runs. A previous run that timed out, or that a dispatched run replaced,
+# posted whatever the run before it was. A run that would post still posts
+# when a lookup it needs fails.
+#
+# COUPLING: the `workflows:` list matches by workflow NAME, not filename, and
+# each entry is a filter pattern, so `\`, `+`, `*`, `?`, `[` and a leading `!`
+# must be escaped with `\` in a single-quoted entry to match literally. That
+# is the filter's escaping. YAML's own quoting also applies, so in a
+# single-quoted entry an apostrophe is written twice, as in
+# 'Bob''s Nightly Scan'. A renamed workflow stops posting with no error
+# anywhere. tests/releasepolicy/scheduled_run_notify_test.go fails when an
+# entry is not a workflow's exact name escaped this way, or when a scheduled
+# workflow is neither watched here nor exempt
+# with a reason.
+
+name: Notify on Scheduled Run Failure
+# The decide step finds the notifier run for a given run's first attempt by
+# this prefix.
+run-name: Notify for run ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }} of ${{ github.event.workflow_run.name }}
+
+on:
+  workflow_run:
+    workflows:
+      - "BOM Refresh"
+      - "CodeQL"
+      - "Coverage Matrix Refresh"
+      - "Daily Issue Report"
+      - "Daily Vulnerability Scan"
+      - 'GPU Inference Test (nvkind \+ H100 x1)'
+      - 'GPU Operator on Mokka (GPU-free)'
+      - 'GPU Smoke Test (nvkind \+ L40G)'
+      - 'GPU Training Test (nvkind \+ H100 x1)'
+      - "Inactive PR Reminder"
+      - "KWOK Cluster Validation"
+      - "Lock Stale Threads"
+      - "NVSentinel Mixin Render Checks"
+      - "NVSentinel Preflight Render Check"
+      - "Operator Nightly (main AICR)"
+      - "PR Approval Reminder"
+      - "Recipe Health Refresh"
+      - "Registry Drift Report"
+      - "Rekor Monitor"
+      - "Release Re-Verification"
+      - "Renovate"
+      - "Stale Issues and PRs"
+      - "TestGrid Link Check"
+      - "UAT Daytime Human-Access"
+      - "UAT Janitor"
+      - "UAT Status Dashboard"
+      - "Weekly Image Vulnerability Scan"
+    types:
+      - completed
+    branches:
+      - main
+
+permissions: {}
+
+jobs:
+
+  notify:
+    name: Post to Slack
+    # The event filter is load-bearing. Several watched workflows also run on
+    # push, pull_request or workflow_dispatch, and only a scheduled run is
+    # maintenance nobody is watching. A fork has no SLACK_SERVICE.
+    if: >-
+      github.repository == 'NVIDIA/aicr'
+      && github.event.workflow_run.event == 'schedule'
+      && github.event.workflow_run.head_branch == 'main'
+      && (github.event.workflow_run.conclusion == 'failure'
+          || github.event.workflow_run.conclusion == 'timed_out'
+          || github.event.workflow_run.conclusion == 'startup_failure'
+          || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Read only, to find the scheduled runs before this one, why a cancelled
+    # run was cancelled, whether this notifier's run for the previous one
+    # left a receipt, and whether the previous run was re-run since.
+    permissions:
+      actions: read  # GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs, /actions/runs/{run_id} and /actions/runs/{run_id}/attempts/{attempt_number}/jobs
+      checks: read   # GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations
+    steps:
+
+      - name: Decide whether to post
+        id: decide
+        # Below the job timeout so a hung lookup fails this step, and the post
+        # step below still runs, instead of cancelling the job. A failure here
+        # leaves the job's conclusion to the post step, so a run whose
+        # fallback message Slack accepted does not read as failed.
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          UPDATED_AT: ${{ github.event.workflow_run.updated_at }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          # Workflows whose own steps classify every failure inside the job. A
+          # security finding opens an issue and posts to Slack at once, and an
+          # operational one opens an issue after three failed runs in a row.
+          # That count reads the workflow's own run history, and a failed read
+          # counts nothing, so an outage that fails both the run and the read
+          # reports nowhere. One name per line.
+          SELF_REPORTING: |
+            Rekor Monitor
+            Release Re-Verification
+          # Workflows main-red-notify.yaml watches, which posts their failure.
+          # One name per line.
+          POSTED_BY_MAIN_RED: |
+            Operator Nightly (main AICR)
+        run: |
+          set -euo pipefail
+
+          decide() {
+            printf 'post=%s\ndetail=%s\nnote=%s\n' "$1" "$2" "$3" >> "${GITHUB_OUTPUT}"
+            printf 'post=%s %s\n' "$1" "$2"
+          }
+
+          # Whether a plain failure of this workflow is reported elsewhere.
+          # Sets detail to say where.
+          reported_elsewhere() {
+            if grep -qxF -- "${WORKFLOW}" <<< "${SELF_REPORTING}"; then
+              detail="${WORKFLOW} reports its own failures"
+            elif grep -qxF -- "${WORKFLOW}" <<< "${POSTED_BY_MAIN_RED}"; then
+              detail="main-red-notify.yaml posts its failures"
+            else
+              return 1
+            fi
+          }
+
+          # A person started a re-run attempt and sees its result, as with a
+          # dispatch. Anything but a number above 1 counts as a first attempt.
+          if [[ "${RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]] && (( RUN_ATTEMPT > 1 )); then
+            decide false "it is re-run attempt ${RUN_ATTEMPT}, which a person started" ""
+            exit 0
+          fi
+
+          # Decided before any lookup, so a hung API cannot turn a failure
+          # that is reported elsewhere into a message.
+          if [[ "${CONCLUSION}" == failure ]] && reported_elsewhere; then
+            decide false "${detail}" ""
+            exit 0
+          fi
+
+          # The scheduled runs of this workflow on main around this one. The
+          # first line is "newer=true" when a scheduled run was created after
+          # this one and no later than this one completed, so it was waiting
+          # when this one was cancelled and can be what replaced it. A
+          # scheduled run created later does not show that a scheduled run
+          # took over, since a dispatched run can share the concurrency
+          # group. The second line is "more=true" when runs exist past the
+          # listed page or the response does not say. Each later line
+          # describes one of the eleven newest runs of any status created
+          # before it, newest first, as "id conclusion updated_at recent
+          # attempt status waited". Runs are ordered by creation time,
+          # excluding this run's id, rather than by list position. recent
+          # says the run was created less than two days before this one,
+          # since an old run's updated_at can change long after it completed.
+          # waited is that run's own newer flag, read the same way from its
+          # creation and update times, with this run among the candidates,
+          # so this run judges an earlier run as that run's notifier did.
+          # The conclusion, updated_at, attempt and status are those of the
+          # run's latest attempt.
+          scheduled_runs() {
+            gh api "repos/${REPO}/actions/workflows/${WORKFLOW_ID}/runs?event=schedule&branch=main&per_page=30" \
+              | jq -r --argjson id "${RUN_ID}" --arg created "${CREATED_AT}" --arg updated "${UPDATED_AT}" '
+                  [.workflow_runs[] | select(.id != $id)] as $runs
+                  | ($runs + [{created_at: $created}]) as $all
+                  | "newer=\(any($runs[]; .created_at > $created and .created_at <= $updated))",
+                    "more=\(.total_count == null or .total_count > (.workflow_runs | length))",
+                    ($runs
+                     | map(select(.created_at < $created))
+                     | sort_by(.created_at) | reverse | .[:11][]
+                     | . as $run
+                     | any($all[]; .created_at > $run.created_at and .created_at <= $run.updated_at) as $waited
+                     | "\(.id) \(.conclusion) \(.updated_at) \(($created | fromdateiso8601) - (.created_at | fromdateiso8601) < 172800) \(.run_attempt) \(.status) \($waited)")'
+          }
+
+          # The jobs of a run are read only for its first attempt: this run,
+          # since a re-run exits above, and earlier runs whose latest attempt
+          # is the first. Naming the attempt keeps a re-run started after this
+          # run completed, or after the runs were listed, from changing what
+          # is read.
+
+          # Whether a run's first attempt has no job at all, read from a page
+          # of one job. Returns 2 on any API or parse error.
+          no_jobs() {
+            local jobs all
+            jobs="$(gh api "repos/${REPO}/actions/runs/$1/attempts/1/jobs?per_page=1")" || return 2
+            all="$(jq -r '.jobs[].id' <<< "${jobs}")" || return 2
+            [[ -z "${all}" ]]
+          }
+
+          # Whether this notifier's run for the first attempt of the run
+          # given, created on or after the date given, left a receipt in any
+          # of its attempts. Its "Post to Slack" step succeeded, so Slack
+          # accepted the message, or its "Held by an earlier message" step
+          # succeeded, so an earlier receipt stood for it. A notifier run that
+          # stayed quiet for any other reason succeeds too, so the run's
+          # conclusion is never read, and a re-run of the notifier run that
+          # failed or is still running cannot hide an earlier attempt's
+          # receipt. The workflow's run-name starts with the run id and
+          # attempt, so a re-run attempt's notifier run is never read. Fails
+          # on any API or parse error.
+          notified() {
+            local runs id attempts attempt receipts
+            runs="$(gh api --paginate "repos/${REPO}/actions/workflows/scheduled-run-failure-notify.yaml/runs?event=workflow_run&created=%3E%3D$2&per_page=100" \
+              | jq -r --arg title "Notify for run $1 attempt 1 of " \
+                  '.workflow_runs[] | select(.display_title // "" | startswith($title)) | "\(.id) \(.run_attempt)"')" || return 1
+            while read -r id attempts; do
+              if [[ -z "${id}" ]]; then
+                continue
+              fi
+              if ! [[ "${attempts}" =~ ^[0-9]+$ ]]; then
+                return 1
+              fi
+              for (( attempt = 1; attempt <= attempts; attempt++ )); do
+                receipts="$(gh api "repos/${REPO}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100" \
+                  | jq -r '[.jobs[].steps[]?
+                            | select((.name == "Post to Slack" or .name == "Held by an earlier message")
+                                     and .conclusion == "success")] | length')" || return 1
+                if (( receipts > 0 )); then
+                  return 0
+                fi
+              done
+            done <<< "${runs}"
+            return 1
+          }
+
+          # The annotation messages that say why a job was cancelled.
+          timeout_message="The job has exceeded the maximum execution time of "
+          superseded_message="Canceling since a higher priority waiting request for "
+
+          # The failure-level annotations of the cancelled jobs of a run's
+          # first attempt, up to the first job that timed out, since a
+          # timeout outranks every other reason. A large run can have hundreds
+          # of cancelled jobs, and each costs a request, so at most
+          # max_cancelled_jobs of a run are read. A step reads the annotations
+          # of two runs at most, this one and the previous one. Returns 2 when
+          # the run has no job at all, 3 when more cancelled jobs remain
+          # unread, and 1 on any API or parse error.
+          max_cancelled_jobs=50
+          cancel_messages() {
+            local jobs all ids id messages message read_jobs=0
+            jobs="$(gh api --paginate "repos/${REPO}/actions/runs/$1/attempts/1/jobs?per_page=100")" || return 1
+            all="$(jq -r '.jobs[].id' <<< "${jobs}")" || return 1
+            if [[ -z "${all}" ]]; then
+              return 2
+            fi
+            ids="$(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<< "${jobs}")" || return 1
+            for id in ${ids}; do
+              if (( read_jobs == max_cancelled_jobs )); then
+                return 3
+              fi
+              read_jobs=$((read_jobs + 1))
+              messages="$(gh api --paginate "repos/${REPO}/check-runs/${id}/annotations?per_page=100" \
+                | jq -r '.[] | select(.annotation_level == "failure") | .message')" || return 1
+              if [[ -n "${messages}" ]]; then
+                printf '%s\n' "${messages}"
+              fi
+              while IFS= read -r message; do
+                if [[ "${message}" == "${timeout_message}"* ]]; then
+                  return 0
+                fi
+              done <<< "${messages}"
+            done
+          }
+
+          # Whether one run posts, by every rule except the one-per-day rule.
+          # Takes the run id, its conclusion, the conclusion of the scheduled
+          # run before it (empty when there is none), whether a newer
+          # scheduled run exists (empty when the runs could not be listed),
+          # and optionally false when that earlier run's conclusion may not
+          # be the one this run's own notifier saw. Sets post and detail, and
+          # sets certain=false when the answer rests on something it could
+          # not read or that may have changed. Sets lasting=false when the
+          # next scheduled run, which judges this run with a newer scheduled
+          # run in place, could reach a different answer. Sets prior_read=true
+          # when the answer rests on the earlier run, which only a cancel
+          # replaced while a newer scheduled run was waiting, with no job
+          # timed out, does.
+          classify() {
+            local messages message timeout=false superseded=false rc=0
+            certain=true
+            lasting=true
+            prior_read=false
+            case "$2" in
+              failure)
+                post=true
+                detail=""
+                if reported_elsewhere; then
+                  post=false
+                fi
+                return 0
+                ;;
+              timed_out|startup_failure)
+                post=true
+                detail=""
+                return 0
+                ;;
+              cancelled) ;;
+              *)
+                post=false
+                detail="it did not fail"
+                return 0
+                ;;
+            esac
+
+            post=true
+            messages="$(cancel_messages "$1")" || rc=$?
+            if (( rc == 2 )); then
+              # Cancelled before any job was created, while it waited for a
+              # run of the same workflow to finish. It stays quiet only when
+              # a newer scheduled run was waiting to run in its place.
+              if [[ -z "$4" ]]; then
+                certain=false
+                lasting=false
+                detail="it was cancelled before any job was created, and the scheduled runs around it could not be listed"
+              elif [[ "$4" != true ]]; then
+                lasting=false
+                detail="it was cancelled before any job was created, and no newer scheduled run was waiting"
+              else
+                post=false
+                detail="it was cancelled before any job was created, and a newer scheduled run was waiting"
+              fi
+              return 0
+            fi
+            # Every notifier that reads these jobs finds that this run posts,
+            # whatever it finds among them, so the answer is certain and
+            # lasting.
+            if (( rc == 3 )); then
+              detail="more than ${max_cancelled_jobs} of its jobs were cancelled, and the notifier reads only ${max_cancelled_jobs}"
+              return 0
+            fi
+            if (( rc != 0 )); then
+              certain=false
+              lasting=false
+              detail="the reason for the cancel could not be read"
+              return 0
+            fi
+
+            while IFS= read -r message; do
+              case "${message}" in
+                "${timeout_message}"*) timeout=true ;;
+                "${superseded_message}"*) superseded=true ;;
+              esac
+            done <<< "${messages}"
+
+            if [[ "${superseded}" == true && "${timeout}" != true && "$4" == true ]]; then
+              prior_read=true
+              if [[ "${5:-true}" != true ]]; then
+                certain=false
+              fi
+            fi
+            if [[ "${timeout}" == true ]]; then
+              detail="a job exceeded its timeout"
+            elif [[ "${superseded}" == true && -z "$4" ]]; then
+              certain=false
+              lasting=false
+              detail="a newer run replaced it, and the scheduled runs around it could not be listed"
+            elif [[ "${superseded}" == true && "$4" != true ]]; then
+              lasting=false
+              detail="a run that is not scheduled replaced it"
+            elif [[ "${superseded}" == true && "$3" == cancelled ]]; then
+              # The run before it can still be re-run, or complete later.
+              lasting=false
+              detail="a newer run replaced it, and the scheduled run before it was cancelled too"
+            elif [[ "${superseded}" == true && -z "$3" ]]; then
+              lasting=false
+              detail="a newer run replaced it, and no earlier scheduled run was found"
+            elif [[ "${superseded}" == true ]]; then
+              post=false
+              detail="a newer run replaced it, and a newer scheduled run was waiting"
+            elif [[ -z "${messages}" ]]; then
+              detail="no job recorded why it was cancelled"
+            else
+              detail="the reason for the cancel was not recognized"
+            fi
+          }
+
+          newer=""
+          more=""
+          if runs="$(scheduled_runs)"; then
+            newer="$(sed -n 's/^newer=//p' <<< "${runs}")"
+            more="$(sed -n 's/^more=//p' <<< "${runs}")"
+          else
+            runs=""
+          fi
+          earlier="$(sed -n '3,$p' <<< "${runs}")"
+          # The conclusion of the newest completed run among the ten newest
+          # created before this one, which the cancel rules read.
+          prior_conclusion="$(awk 'NR <= 10 && $6 == "completed" { print $2; exit }' <<< "${earlier}")"
+
+          classify "${RUN_ID}" "${CONCLUSION}" "${prior_conclusion}" "${newer}"
+          if [[ "${post}" != true ]]; then
+            decide false "${detail}" ""
+            exit 0
+          fi
+          run_detail="${detail}"
+          run_lasting="${lasting}"
+
+          # The previous run for the one-per-day rule is the newest completed
+          # run among the ten newest created before this one, skipping a run
+          # whose only attempt was cancelled before any job was created, and
+          # the line after it is the run before it. The eleventh line serves
+          # only as that run. A failed job lookup leaves no previous run. A
+          # re-run is never looked up, since it never holds this run, and
+          # never skipped, since its first attempt may have ended the day's
+          # run of failures. A re-run still in progress ends the walk with no
+          # previous run for the same reason, while a first attempt still in
+          # progress has ended nothing yet and is skipped.
+          prev_id=""
+          prev_conclusion=""
+          prev_updated=""
+          prev_recent=""
+          prev_attempt=""
+          prev_waited=""
+          before_prev_line=""
+          seen=0
+          while read -r r_id r_conclusion r_updated r_recent r_attempt r_status r_waited; do
+            if [[ -n "${prev_id}" ]]; then
+              before_prev_line="${r_id} ${r_conclusion} ${r_updated} ${r_recent} ${r_attempt} ${r_status}"
+              break
+            fi
+            seen=$((seen + 1))
+            if (( seen > 10 )); then
+              break
+            fi
+            if [[ -n "${r_id}" && "${r_status}" != completed && "${r_attempt}" != 1 ]]; then
+              break
+            fi
+            if [[ -z "${r_id}" || "${r_status}" != completed ]]; then
+              continue
+            fi
+            if [[ "${r_conclusion}" == cancelled && "${r_attempt}" == 1 ]]; then
+              rc=0
+              no_jobs "${r_id}" || rc=$?
+              if (( rc == 0 )); then
+                continue
+              fi
+              if (( rc == 2 )); then
+                break
+              fi
+            fi
+            prev_id="${r_id}"
+            prev_conclusion="${r_conclusion}"
+            prev_updated="${r_updated}"
+            prev_recent="${r_recent}"
+            prev_attempt="${r_attempt}"
+            prev_waited="${r_waited}"
+          done <<< "${earlier}"
+          read -r before_prev_id before_prev_conclusion before_prev_updated _ before_prev_attempt before_prev_status \
+            <<< "${before_prev_line}"
+          # The previous run's own notifier may have seen a different run, or a
+          # different conclusion, in place of the run before the previous one
+          # when that run has been re-run, is still running, or completed
+          # after the previous one.
+          before_prev_seen=true
+          if [[ -n "${before_prev_conclusion}" \
+                && ( "${before_prev_attempt}" != 1 || "${before_prev_status}" != completed \
+                     || "${before_prev_updated}" > "${prev_updated}" ) ]]; then
+            before_prev_seen=false
+          fi
+          # With runs past the listed page, a missing run before the previous
+          # one may exist, and the previous run's own notifier may have seen
+          # it.
+          if [[ -n "${prev_id}" && -z "${before_prev_line}" && "${more}" == true ]]; then
+            before_prev_seen=false
+          fi
+
+          # A previous run whose latest attempt is a re-run did not post that
+          # attempt, so it cannot stand for today's message.
+          if [[ -n "${prev_id}" && "${prev_recent}" == true && "${prev_attempt}" == 1 \
+                && "${prev_updated:0:10}" == "${UPDATED_AT:0:10}" ]]; then
+            # Whether a newer scheduled run was waiting when the previous run
+            # completed is read from that run's own times, as its notifier
+            # read it, so a dispatched run that replaced it does not count.
+            # This holds whether or not this run's own answer was certain. A
+            # cancel whose reason could not be read either posts, and the
+            # previous run's message stands for it, or stays quiet anyway.
+            classify "${prev_id}" "${prev_conclusion}" "${before_prev_conclusion}" "${prev_waited}" "${before_prev_seen}"
+            if [[ "${certain}" == true && "${post}" == true ]] \
+                && notified "${prev_id}" "${prev_updated:0:10}"; then
+              # The run list may predate a re-run of the previous run, so its
+              # latest attempt is read again once the receipt is found. A
+              # receipt, once left, stays, so the run's state at this read and
+              # the receipt describe one moment. A re-run started after it
+              # started after this run decided, which the note's "re-run
+              # first" excludes.
+              prev_attempt_now="$(gh api "repos/${REPO}/actions/runs/${prev_id}" | jq -r '.run_attempt')" \
+                || prev_attempt_now=""
+              # When the previous run's answer rests on the run before it,
+              # that run's attempt is read again too, and must still be the
+              # one listed.
+              before_prev_attempt_now="${before_prev_attempt}"
+              if [[ "${prior_read}" == true && -n "${before_prev_id}" ]]; then
+                before_prev_attempt_now="$(gh api "repos/${REPO}/actions/runs/${before_prev_id}" | jq -r '.run_attempt')" \
+                  || before_prev_attempt_now=""
+              fi
+              if [[ "${prev_attempt_now}" == 1 && "${before_prev_attempt_now}" == "${before_prev_attempt}" ]]; then
+                printf 'held=true\n' >> "${GITHUB_OUTPUT}"
+                decide false "the scheduled run before it failed earlier today (UTC)" ""
+                exit 0
+              fi
+            fi
+          fi
+
+          # The next scheduled run stays quiet only if it reaches the same
+          # answer about this run, only while this run's latest attempt is
+          # its first, and only if it finds this notifier run's receipt. It
+          # also reads this run only once it completed and while it was
+          # created less than two days earlier, which a long or overlapping
+          # run may miss, so the note says it may stay quiet. A re-run or a
+          # missing receipt only keeps this message from standing for the
+          # next run, which may still stay quiet by another rule, such as a
+          # plain failure that is reported elsewhere. The one-per-day rule
+          # compares the dates the two runs completed, so the note names this
+          # run's, not the date the message arrives.
+          note=""
+          if [[ "${run_lasting}" == true ]]; then
+            note="If the next scheduled run also fails by the end of ${UPDATED_AT:0:10} (UTC), this message may stand for it, and it may not post."
+            note+=" This message stands for no later run if this run is re-run first or the notifier cannot confirm it."
+          fi
+          decide true "${run_detail}" "${note}"
+
+      # A later run reads this step's success, like the post step's, as a
+      # receipt. The previous run's receipt stood for this run, so it passes
+      # on to the next one.
+      - name: Held by an earlier message
+        if: ${{ steps.decide.outcome == 'success' && steps.decide.outputs.held == 'true' }}
+        run: echo "The previous scheduled run's message stands for this run."
+
+      - name: Post to Slack
+        if: ${{ !cancelled() && (steps.decide.outcome != 'success' || steps.decide.outputs.post == 'true') }}
+        env:
+          SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DECIDED: ${{ steps.decide.outcome }}
+          DETAIL: ${{ steps.decide.outputs.detail }}
+          NOTE: ${{ steps.decide.outputs.note }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${DECIDED}" != success ]]; then
+            DETAIL="the notifier could not tell why the run ended"
+            NOTE=""
+          fi
+
+          # Workflow names come from files any merged pull request can change,
+          # so the payload is built with jq, and the characters Slack treats as
+          # markup (&, < and >) are escaped. An apostrophe, a quote or a
+          # newline would otherwise produce invalid JSON, and `<!channel>`
+          # would notify the whole channel.
+          PAYLOAD="$(jq -n \
+            --arg wf "${WORKFLOW}" \
+            --arg conclusion "${CONCLUSION}" \
+            --arg detail "${DETAIL}" \
+            --arg note "${NOTE}" \
+            --arg url "${RUN_URL}" \
+            'def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+             {text: ("Scheduled run of " + ($wf | slack) + " failed (" + $conclusion
+                     + (if $detail == "" then "" else ", " + ($detail | slack) end)
+                     + ")\n" + $url
+                     + (if $note == "" then "" else "\n" + $note end))}')"
+          printf '%s\n' "${PAYLOAD}"
+
+          if [[ -z "${SLACK_SERVICE}" ]]; then
+            echo "::error::SLACK_SERVICE secret is not configured"
+            exit 1
+          fi
+          # A later failure the same day stays quiet only when this step
+          # succeeds, so retry a transient Slack error, and succeed only on
+          # Slack's acceptance, HTTP 200 with the body "ok". curl -f passes a
+          # 3xx, and curl follows no redirect here.
+          response="$(mktemp)"
+          status="$(curl -sSf --connect-timeout 10 --max-time 30 --retry 3 --retry-max-time 90 -X POST \
+            -o "${response}" -w '%{http_code}' \
+            -H 'Content-type: application/json' \
+            --data "${PAYLOAD}" \
+            "https://hooks.slack.com/services/${SLACK_SERVICE}")"
+          if [[ "${status}" != 200 || "$(< "${response}")" != ok ]]; then
+            echo "::error::Slack did not accept the message (HTTP ${status})"
+            exit 1
+          fi
