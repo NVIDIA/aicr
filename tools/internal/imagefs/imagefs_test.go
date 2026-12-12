@@ -41,6 +41,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -468,9 +469,9 @@ func TestFiles(t *testing.T) {
 		})
 	}
 	// mutate.Extract keeps the first entry at a path in a layer.
-	t.Run("link after a directory at the same path over an older layer", func(t *testing.T) {
-		wantFiles(t, "shadowed", map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b"},
-			lower, tarLayer(t, tarEntry{name: "var/s", typ: tar.TypeDir}, symlink("var/s", "x")))
+	t.Run("link after a directory at the same path, under a recreated directory", func(t *testing.T) {
+		wantFiles(t, "shadowed", map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b", "var/s/c.yaml": "c"},
+			lower, tarLayer(t, tarEntry{name: "var/s", typ: tar.TypeDir}, symlink("var/s", "x")), recreated)
 	})
 
 	// mutate.Extract rejects a relative name it takes for a Windows path.
@@ -638,8 +639,13 @@ func TestRootedNames(t *testing.T) {
 		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/\\lead", "z"), reg("/.wh.c:", ""), reg("/.wh.\\gone", ""),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader}, symlink("/bin", "usr/bin"))
 	var out bytes.Buffer
-	if err := rootedNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
+	upperDirNames := []string{"/d/a", "/bin", "/d/x"}
+	upperDirs := sets.New(upperDirNames...)
+	if err := rootedNames(t.Context(), bytes.NewReader(stream), &out, upperDirs); err != nil {
 		t.Fatalf("rootedNames() error = %v", err)
+	}
+	if want := sets.New("/d/a", "/bin", "/d/x", "/"); !upperDirs.Equal(want) {
+		t.Errorf("upperDirs = %q, want %q", sets.List(upperDirs), sets.List(want))
 	}
 	outLen := out.Len()
 	var got []string
@@ -665,8 +671,7 @@ func TestRootedNames(t *testing.T) {
 	opq := func(name string) string { return name + "/.wh..wh..opq=" }
 	want := []string{"/d/a=aaaa", "/=", "/x=x", "/" + long + "=f", "/d/l->/d/a", "/d/up->/d/../../x", "/d/abs->/../y", "/d/t->/d/s/../value", "/d/e=",
 		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a", "/bin->/usr/bin",
-		opq("/d/a"), "/d/.wh.gone=", opq("/x"), opq("/" + long), opq("/d/l"), opq("/d/up"), opq("/d/abs"), opq("/d/t"), opq("/d/e"),
-		opq("/" + longDir + "/l"), opq("/c:/x"), opq("/a\\b"), opq("/\\lead"), "/.wh.c:=", "/.wh.\\gone=", opq("/e/h"), opq("/bin")}
+		opq("/d/a"), "/d/.wh.gone=", "/.wh.c:=", "/.wh.\\gone=", opq("/bin")}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
@@ -688,7 +693,7 @@ func TestRootedNames(t *testing.T) {
 		if err := tw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := rootedNames(t.Context(), &in, &out); err != nil {
+		if err := rootedNames(t.Context(), &in, &out, sets.New[string]()); err != nil {
 			t.Fatalf("rootedNames() error = %v", err)
 		}
 		tr := tar.NewReader(&out)
@@ -706,9 +711,8 @@ func TestRootedNames(t *testing.T) {
 				t.Errorf("%s size = %d, want 0", hdr.Name, hdr.Size)
 			}
 		}
-		// The four non-directories each add an opaque marker.
-		if entries != 9 {
-			t.Errorf("entries = %d, want 9", entries)
+		if entries != 5 {
+			t.Errorf("entries = %d, want 5", entries)
 		}
 	})
 	canceled, cancel := context.WithCancel(t.Context())
@@ -750,7 +754,7 @@ func TestRootedNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errorstest.WantError(t, rootedNames(tt.ctx, tt.r, tt.w), tt.code, tt.msg)
+			errorstest.WantError(t, rootedNames(tt.ctx, tt.r, tt.w, sets.New(upperDirNames...)), tt.code, tt.msg)
 		})
 	}
 }

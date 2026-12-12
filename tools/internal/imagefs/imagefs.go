@@ -81,7 +81,7 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	if err != nil {
 		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "fetch image", err, errCtx)
 	}
-	rc := mutate.Extract(rootedImage{Image: img, ctx: ctx})
+	rc := mutate.Extract(rootedImage{Image: img, ctx: ctx, upperDirs: sets.New[string]()})
 	defer rc.Close() // read-only stream
 	out, err := read(rc)
 	if err != nil {
@@ -103,10 +103,12 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 
 // rootedImage is an image whose layers name their entries by absolute path.
 // mutate.Extract matches a whiteout or a replaced path by name, so a path
-// spelled two ways would not mask itself in a lower layer.
+// spelled two ways would not mask itself in a lower layer. Its layers share
+// upperDirs, which relies on Extract reading them from the top, one at a time.
 type rootedImage struct {
 	v1.Image
-	ctx context.Context
+	ctx       context.Context
+	upperDirs sets.Set[string]
 }
 
 func (i rootedImage) Layers() ([]v1.Layer, error) {
@@ -116,14 +118,15 @@ func (i rootedImage) Layers() ([]v1.Layer, error) {
 	}
 	out := make([]v1.Layer, len(layers))
 	for n, l := range layers {
-		out[n] = rootedLayer{Layer: l, ctx: i.ctx}
+		out[n] = rootedLayer{Layer: l, ctx: i.ctx, upperDirs: i.upperDirs}
 	}
 	return out, nil
 }
 
 type rootedLayer struct {
 	v1.Layer
-	ctx context.Context
+	ctx       context.Context
+	upperDirs sets.Set[string]
 }
 
 func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
@@ -134,7 +137,7 @@ func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 	pr, pw := io.Pipe()
 	go func() {
 		defer rc.Close() // read-only stream
-		pw.CloseWithError(rootedNames(l.ctx, rc, pw))
+		pw.CloseWithError(rootedNames(l.ctx, rc, pw, l.upperDirs))
 	}()
 	return pr, nil
 }
@@ -142,12 +145,13 @@ func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 // rootedNames copies the tar stream r to w with each entry name cleaned and
 // made absolute, unless it leaves the root, each link target made absolute,
 // the size of each entry with no body zeroed, and global headers dropped.
-// Whiteouts, and an opaque marker below each non-directory entry that no
-// directory at its path precedes in the layer, follow the layer's other
-// entries. It reads r to its end. A non-directory entry at the
+// Whiteouts follow the layer's other entries, with an opaque marker below each
+// non-directory entry at a path that upperDirs, the directories of the layers
+// above, holds and no earlier entry in this layer does. It reads r to its end,
+// then adds this layer's directories to upperDirs. A non-directory entry at the
 // root, a sparse file, or a failed read or write is an ErrCodeUnavailable
 // error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
-func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
+func rootedNames(ctx context.Context, r io.Reader, w io.Writer, upperDirs sets.Set[string]) error {
 	fail := func(msg string, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, msg)
@@ -181,6 +185,9 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 			}
 			if err != nil {
 				return fail("finish layer", err)
+			}
+			for dir := range dirs {
+				upperDirs.Insert(dir)
 			}
 			return nil
 		}
@@ -240,12 +247,13 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		}
 		// mutate.Extract skips this entry, and the mask it records for the
 		// paths below it, when a layer above has a directory at its path. An
-		// opaque marker hides those paths in the layers below either way.
-		// Extract keeps the first entry at a path in a layer, so an entry after
-		// a directory at its path adds no marker.
+		// opaque marker hides those paths in the layers below. Any other
+		// reason Extract skips it already hides them. Extract keeps the first
+		// entry at a path in a layer, so an entry after a directory at its
+		// path adds no marker.
 		if hdr.Typeflag == tar.TypeDir {
 			dirs.Insert(hdr.Name)
-		} else if !dirs.Has(hdr.Name) {
+		} else if upperDirs.Has(hdr.Name) && !dirs.Has(hdr.Name) {
 			deferWhiteout(hdr.Name + "/.wh..wh..opq")
 		}
 	}
