@@ -159,6 +159,7 @@ error that names both, never a silent override:
 | The same overlay name, or the same mixin name; an overlay name is compared under its current spelling, so `vr200-x` collides with `vera-rubin-nvl72-x` | any `.yaml` file, at any path |
 | The same file path (values, manifests, health checks, upgrade records); a manifest renamed with the accelerator counts under both its earlier and current path | any |
 | A second base recipe | a `base.yaml` in any `overlays/` directory, at any depth |
+| An overlay other than the base recipe named `base` | any `.yaml` file, at any path |
 
 A composition has exactly one base recipe, the resolution root of every
 overlay that does not name another overlay as its `spec.base`. Two base
@@ -202,7 +203,10 @@ also given.
   signing a composed bundle would record the recipe as built from embedded
   data. Remove `--attest`, or build the bundle from one `--data` catalog.
 - `--require-evidence` fails for any composed source, like `--data`.
-- Capturing a catalog artifact from a composed catalog is not supported.
+- Capturing a catalog artifact from a composed catalog is not supported, and a
+  catalog directory that ships `artifacts/inventory.yaml` is rejected by
+  `--with`. Apply an inventory to a single catalog with `--data` and
+  `--external-only`.
 - A recipe resolved from a composition carries no `metadata.catalog`, and
   `WithRequiredCatalogCapture` refuses a composed source. A digest per declared
   catalog is a later phase.

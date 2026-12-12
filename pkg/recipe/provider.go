@@ -1060,30 +1060,38 @@ type catalogForMerge struct {
 	Validators []validatorEntry `yaml:"validators"`
 }
 
-// validatorEntry is one validator kept as a generic map, so merging preserves
-// fields this package does not model. Its name is decoded the way the typed
-// validator loader decodes it, as the scalar's text: `name: 404` and
-// `name: "404"` are the same validator, and `name: 010` stays "010" rather
-// than becoming the number 8.
-type validatorEntry map[string]any
+// validatorEntry is one validator as its catalog wrote it. Merging replaces
+// whole entries by name and never edits one, so each is kept as its YAML node
+// and written back unchanged: a generic map would reread an unquoted scalar
+// such as 0644 or 010 as a number and write 420 or 8 into a Job's arguments
+// or environment. The name is read the way the typed validator loader reads
+// it, as the scalar's text, so `name: 404` and `name: "404"` are one validator.
+type validatorEntry struct {
+	name string
+	node *yaml.Node
+}
 
 // validatorNameKey is the field that names a validator in its catalog.
 const validatorNameKey = "name"
 
+//nolint:unparam // the error result is yaml.Unmarshaler's fixed contract
 func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
-	var m map[string]any
-	if err := node.Decode(&m); err != nil {
-		return err
-	}
+	*v = validatorEntry{node: node}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			if node.Content[i].Value == validatorNameKey && node.Content[i+1].Kind == yaml.ScalarNode {
-				m[validatorNameKey] = node.Content[i+1].Value
+				v.name = node.Content[i+1].Value
 			}
 		}
 	}
-	*v = m
 	return nil
+}
+
+// MarshalYAML writes the entry back as it was read.
+//
+//nolint:unparam // the (any, error) shape is yaml.Marshaler's fixed contract
+func (v validatorEntry) MarshalYAML() (any, error) {
+	return v.node, nil
 }
 
 // getMergedCatalog returns the merged catalogFileName content.
@@ -1120,7 +1128,7 @@ func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Validators: mergeByName(embedded.Validators, external.Validators,
-			func(v validatorEntry) string { s, _ := v[validatorNameKey].(string); return s }),
+			func(v validatorEntry) string { return v.name }),
 	}
 	if embedded.APIVersion == "" && embedded.Kind == "" {
 		// The base shipped no validator catalog, so the external one supplies

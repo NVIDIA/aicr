@@ -574,3 +574,121 @@ func TestLayeredValidatorOverrideMatchesNumericNames(t *testing.T) {
 		})
 	}
 }
+
+// TestComposedProviderRejectsArtifactInventory pins that a directory catalog
+// shipping an artifact inventory is refused in a composition, which would
+// otherwise resolve the registry pins and ignore the inventory.
+func TestComposedProviderRejectsArtifactInventory(t *testing.T) {
+	t.Parallel()
+
+	inventory := dirCatalogInput(t, map[string]string{
+		"registry.yaml":       registryDoc("inv"),
+		"overlays/base.yaml":  overlayDoc("base", "", ""),
+		artifactInventoryPath: "apiVersion: aicr.run/v1beta1\nkind: ArtifactInventory\n",
+	})
+	_, err := NewComposedDataProvider(t.Context(), []CatalogInput{inventory})
+	if err == nil || !strings.Contains(err.Error(), "artifact inventory cannot be applied to a composition") {
+		t.Fatalf("error = %v, want the inventory rejection", err)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+// TestComposedProviderReservesBaseName pins that no overlay but the base
+// recipe may be named "base", where resolution stops.
+func TestComposedProviderReservesBaseName(t *testing.T) {
+	t.Parallel()
+
+	partner := mapCatalog("./partner", false, map[string]string{
+		"registry.yaml":           registryDoc("partner"),
+		"overlays/extension.yaml": overlayDoc("base", "nv-leaf", "partner-service"),
+	})
+	_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), partner})
+	if err == nil || !strings.Contains(err.Error(), "reserved for the base recipe") {
+		t.Fatalf("error = %v, want the reserved-name rejection", err)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+// TestValidatorEntriesKeepTheirScalars pins that merging validator catalogs
+// writes each entry back as written: an unquoted 0644 argument or 010
+// environment value stays the string the loader reads, not 420 or 8.
+func TestValidatorEntriesKeepTheirScalars(t *testing.T) {
+	t.Parallel()
+
+	catalogYAML := "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n" +
+		"  - name: site-check\n    args: [--mode, 0644]\n    env:\n      - name: SITE_ID\n        value: 010\n"
+	acme := mapCatalog("./acme", false, map[string]string{
+		"registry.yaml": registryDoc("acme"),
+		catalogFileName: catalogYAML,
+	})
+	composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), acme})
+	if err != nil {
+		t.Fatalf("NewComposedDataProvider: %v", err)
+	}
+	override := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		catalogFileName: []byte("validators:\n  - name: other\n    args: [0755]\n"),
+	})
+	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type entry struct {
+		Name string   `yaml:"name"`
+		Args []string `yaml:"args"`
+		Env  []struct {
+			Name  string `yaml:"name"`
+			Value string `yaml:"value"`
+		} `yaml:"env"`
+	}
+	for name, dp := range map[string]DataProvider{"composition": composed, "--data over it": layered} {
+		data, readErr := dp.ReadFile(t.Context(), catalogFileName)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var doc struct {
+			Validators []entry `yaml:"validators"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range doc.Validators {
+			switch v.Name {
+			case "site-check":
+				if !slices.Equal(v.Args, []string{"--mode", "0644"}) || len(v.Env) != 1 || v.Env[0].Value != "010" {
+					t.Errorf("%s: site-check = %+v, want args [--mode 0644] and SITE_ID=010", name, v)
+				}
+			case "other":
+				if !slices.Equal(v.Args, []string{"0755"}) {
+					t.Errorf("%s: other args = %v, want [0755]", name, v.Args)
+				}
+			}
+		}
+	}
+}
+
+// TestComposedWalkDirMissingRootInDirectoryCatalogs pins that a walk rooted
+// at a directory no catalog has reports it missing even when every catalog is
+// a directory, which skips a missing root without a callback.
+func TestComposedWalkDirMissingRootInDirectoryCatalogs(t *testing.T) {
+	t.Parallel()
+
+	a := dirCatalogInput(t, map[string]string{
+		"registry.yaml":      registryDoc("alpha"),
+		"overlays/base.yaml": overlayDoc("base", "", ""),
+	})
+	b := dirCatalogInput(t, map[string]string{"registry.yaml": registryDoc("beta")})
+	p, err := NewComposedDataProvider(t.Context(), []CatalogInput{a, b})
+	if err != nil {
+		t.Fatalf("NewComposedDataProvider: %v", err)
+	}
+	var reported error
+	walkErr := p.WalkDir(t.Context(), "nowhere", func(_ string, _ fs.DirEntry, entryErr error) error {
+		reported = entryErr
+		return entryErr
+	})
+	if !isNotExist(reported) || !isNotExist(walkErr) {
+		t.Errorf("callback err = %v, walk err = %v, want fs.ErrNotExist for both", reported, walkErr)
+	}
+}

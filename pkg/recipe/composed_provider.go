@@ -311,6 +311,15 @@ func (p *ComposedDataProvider) indexFiles(ctx context.Context) ([]int, error) {
 				validatorCatalogs = append(validatorCatalogs, i)
 				return nil
 			}
+			// An artifact inventory pins the catalog's charts by digest and
+			// changes what it resolves to. Only a single --data catalog applies
+			// one; a composition would resolve the registry pins instead and
+			// say nothing, so it is refused.
+			if rel == artifactInventoryPath {
+				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("catalog %q ships %s, and an artifact inventory cannot be applied to a composition (--with); "+
+						"use it as a single catalog with --data and --external-only", c.name, artifactInventoryPath))
+			}
 			if !p.carriesContent(rel) {
 				p.unclaimed[rel] = append(p.unclaimed[rel], i)
 				return nil
@@ -531,6 +540,13 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) (bool, error)
 			name, _ = CurrentRecipeName(name)
 			base, _ = CurrentRecipeName(base)
 		}
+		// "base" names the root of resolution, where the resolver stops, so an
+		// overlay claiming it would be dropped from every recipe it belongs to.
+		if kind == nodeKindOverlay && name == baseRecipeName {
+			return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+				fmt.Sprintf("catalog %q: %s declares the overlay name %q, which is reserved for the base recipe (overlays/base.yaml)",
+					p.catalogs[idx].name, path, baseRecipeName))
+		}
 		key := nodeKey{kind: kind, name: name}
 		if prev, dup := seen[key]; dup {
 			if prev.catalog != idx {
@@ -693,7 +709,7 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 		}
 		// validatorEntry decodes each name as the loader reads it, a string.
 		for _, v := range cat.Validators {
-			name, _ := v[validatorNameKey].(string)
+			name := v.name
 			if name != "" {
 				if prev, dup := validatorOwner[name]; dup {
 					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
@@ -894,7 +910,12 @@ func (p *ComposedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 			return nil
 		}
 	}
-	if !rootFound && rootMissing != nil {
+	if !rootFound {
+		// A directory catalog skips a root it lacks without a callback, so
+		// the absence is reported here when no catalog has the root.
+		if rootMissing == nil {
+			rootMissing = &fs.PathError{Op: "lstat", Path: root, Err: fs.ErrNotExist}
+		}
 		fnErr := fn(root, nil, rootMissing)
 		if fnErr != nil && !stderrors.Is(fnErr, fs.SkipDir) && !stderrors.Is(fnErr, fs.SkipAll) {
 			return fnErr
