@@ -49,16 +49,16 @@ floors:
       through v1.4.0 (applies to every aws reservation)
   - lane: azure
     intents: [training]
-    min-release: v0.18.0
+    min-release: v1.5.0
     reason: >-
-      main's AKS cluster-config sets gpuDriverInstall: true; pre-v0.18.0 embeds the
-      GPU-Operator-managed driver profile and deploys a second driver stack
+      #4272: v1.4.0 predates #4158 (nodewright jobBackoffLimit on AKS H100); its NicClusterPolicy
+      never goes ready on the standing cluster. Pre-v0.18.0 also lacks gpuDriverInstall
   - lane: azure
     intents: [inference]
-    min-release: v0.18.0
+    min-release: v1.5.0
     reason: >-
-      AKS ND H100 v5 inference-perf fix (nvidia-tuned 0.3.2, #1767); older releases
-      pin 0.3.1 and fail inference-perf
+      #4272: v1.4.0 predates #4158 (nodewright jobBackoffLimit on AKS H100); GPU nodes reboot
+      mid-install on the standing cluster. Pre-v0.18.0 also fails inference-perf (#1767)
   - lane: kind
     intents: [training, inference]
     min-release: v0.18.0
