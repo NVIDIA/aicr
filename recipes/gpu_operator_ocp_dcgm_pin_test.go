@@ -15,46 +15,78 @@
 package recipes
 
 import (
-	"os"
+	"io/fs"
 	"regexp"
-	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/manifest"
 )
 
-// TestGPUOperatorOCPDCGMPins guards the OpenShift DCGM operand pin (#4146).
-// It is a static check, not a render: the gpu-operator-ocp ClusterPolicy
-// template must emit repository, image and version for both operands, and the
-// shipped values must set a sha256 digest version for each, so a dropped field
-// cannot silently restore the CSV's default exporter.
+// TestGPUOperatorOCPDCGMPins renders the gpu-operator-ocp ClusterPolicy with
+// its shipped values and checks the OpenShift DCGM operand pin (#4146): both
+// operands must render repository, image and a sha256 digest version, because
+// a lost field breaks the operator's image lookup and losing all three
+// silently restores the installed CSV's images.
 func TestGPUOperatorOCPDCGMPins(t *testing.T) {
-	policy, err := os.ReadFile("components/gpu-operator-ocp/manifests/clusterpolicy.yaml")
-	if err != nil {
-		t.Fatalf("read ClusterPolicy template: %v", err)
-	}
-	values, err := os.ReadFile("components/gpu-operator-ocp/values.yaml")
+	const component = "gpu-operator-ocp"
+	raw, err := fs.ReadFile(FS, "components/"+component+"/values.yaml")
 	if err != nil {
 		t.Fatalf("read values: %v", err)
 	}
-	for _, operand := range []string{"dcgm", "dcgmExporter"} {
-		t.Run(operand, func(t *testing.T) {
-			for _, field := range []string{"repository", "image", "version"} {
-				want := field + ": {{ $v." + operand + "." + field + " }}"
-				if !strings.Contains(string(policy), want) {
-					t.Errorf("ClusterPolicy template does not render %q", want)
-				}
+	values := map[string]any{}
+	if err = yaml.Unmarshal(raw, &values); err != nil {
+		t.Fatalf("parse values: %v", err)
+	}
+	content, err := fs.ReadFile(FS, "components/"+component+"/manifests/clusterpolicy.yaml")
+	if err != nil {
+		t.Fatalf("read ClusterPolicy template: %v", err)
+	}
+	rendered, err := manifest.Render(content, manifest.RenderInput{
+		ComponentName: component,
+		Namespace:     "nvidia-gpu-operator",
+		ChartName:     component,
+		ChartVersion:  "0.0.0",
+		Values:        values,
+	})
+	if err != nil {
+		t.Fatalf("render ClusterPolicy: %v", err)
+	}
+	var policy struct {
+		Kind string         `yaml:"kind"`
+		Spec map[string]any `yaml:"spec"`
+	}
+	if err = yaml.Unmarshal(rendered, &policy); err != nil {
+		t.Fatalf("decode rendered ClusterPolicy: %v", err)
+	}
+	if policy.Kind != "ClusterPolicy" {
+		t.Fatalf("rendered kind = %q, want ClusterPolicy", policy.Kind)
+	}
+
+	repository := regexp.MustCompile(`^[a-z0-9.-]+(/[a-z0-9._-]+)+$`)
+	digest := regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	tests := []struct {
+		operand string
+		image   string
+	}{
+		{operand: "dcgm", image: "dcgm"},
+		{operand: "dcgmExporter", image: "dcgm-exporter"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.operand, func(t *testing.T) {
+			spec, ok := policy.Spec[tt.operand].(map[string]any)
+			if !ok {
+				t.Fatalf("rendered ClusterPolicy has no spec.%s", tt.operand)
 			}
-			block := regexp.MustCompile(`(?ms)^` + operand + `:\n(.*?)(?:^[^\s#]|\z)`).FindSubmatch(values)
-			if block == nil {
-				t.Fatalf("values.yaml has no %s block", operand)
+			if got, _ := spec["repository"].(string); !repository.MatchString(got) {
+				t.Errorf("spec.%s.repository = %q, want a registry path", tt.operand, got)
 			}
-			for field, re := range map[string]string{
-				"repository": `(?m)^  repository: \S+`,
-				"image":      `(?m)^  image: \S+`,
-				"version":    `(?m)^  version: sha256:[0-9a-f]{64}\b`,
-			} {
-				if !regexp.MustCompile(re).Match(block[1]) {
-					t.Errorf("values.yaml %s.%s is not set (version must be a sha256 digest)", operand, field)
-				}
+			if got, _ := spec["image"].(string); got != tt.image {
+				t.Errorf("spec.%s.image = %q, want %q", tt.operand, got, tt.image)
+			}
+			if got, _ := spec["version"].(string); !digest.MatchString(got) {
+				t.Errorf("spec.%s.version = %q, want a sha256 digest", tt.operand, got)
 			}
 		})
 	}
