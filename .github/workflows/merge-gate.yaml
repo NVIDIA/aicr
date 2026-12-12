@@ -89,6 +89,7 @@ jobs:
       crdcmd: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdcmd }}
       crdinv: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdinv }}
       classcol: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.classcol }}
+      nicdigest: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.nicdigest }}
       tuning: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.tuning }}
       notices: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.notices }}
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
@@ -265,6 +266,17 @@ jobs:
               # cannot skip it.
               - 'docs/user/component-catalog.md'
               - 'pkg/recipe/component_class_test.go'
+              - '.github/workflows/merge-gate.yaml'
+            nicdigest:
+              # TestNICDaemonImageDigestMatchesRecipePins requires the air-gap
+              # guide to name the nic-configuration-daemon image by the pinned
+              # version and digest. The `tests` job runs it on any code change
+              # (a pin edit is code), but a docs-only PR rewriting that line
+              # skips `tests`, so it is gated here on the doc. The test is
+              # listed so renaming it re-runs the check, and this workflow so
+              # a change to the job cannot skip it.
+              - 'docs/user/air-gap-mirror.md'
+              - 'pkg/snapshotter/nicdaemon_test.go'
               - '.github/workflows/merge-gate.yaml'
             tuning:
               # Inputs that can change the committed tuning-status table
@@ -1027,6 +1039,50 @@ jobs:
       - run: echo "No catalog Class column inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # NIC daemon image pin: keeps the image named in docs/user/air-gap-mirror.md
+  # equal to the pinned version and digest on docs-only PRs that skip the
+  # `tests` job (mirrors catalog-class-column).
+  # ---------------------------------------------------------------------------
+
+  nic-daemon-image-pin:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.nicdigest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: true
+      - name: Verify the air-gap guide names the pinned NIC daemon image
+        # Requires the PASS line for the same reason nvcre-wiring does: a
+        # renamed test makes `go test -run` exit 0 having run nothing.
+        run: |
+          set -uo pipefail
+          out=$(go test ./pkg/snapshotter/ -run '^TestNICDaemonImageDigestMatchesRecipePins$' -v -count=1 2>&1) && rc=0 || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if ! grep -q "^--- PASS: TestNICDaemonImageDigestMatchesRecipePins" <<<"$out"; then
+            echo "::error::TestNICDaemonImageDigestMatchesRecipePins did not execute (renamed or removed?); the NIC daemon image pin gate would silently pass. Update this job to run it."
+            exit 1
+          fi
+
+  nic-daemon-image-pin-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.nicdigest != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No NIC daemon image pin inputs changed, so the check is not required"
+
+  # ---------------------------------------------------------------------------
   # Tuning-status doc freshness — ensures the committed tuning table in
   # docs/integrator/components/nodewright.md matches the recipe catalog and the
   # nodewright package pins, on PRs touching its inputs (mirrors bom-freshness).
@@ -1273,6 +1329,8 @@ jobs:
       - crd-inventory-skip
       - catalog-class-column
       - catalog-class-column-skip
+      - nic-daemon-image-pin
+      - nic-daemon-image-pin-skip
       - tuning-freshness
       - tuning-freshness-skip
       - notices-generator
