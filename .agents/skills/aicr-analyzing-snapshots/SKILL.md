@@ -83,7 +83,7 @@ Key fields from `GPU.hardware`:
 
 | Field | Example | Significance |
 |-------|---------|-------------|
-| `model` | vera-rubin-nvl72 | Normalized SKU resolved from the PCI device ID; absent when the ID is unrecognized, and when the node carries more than one distinct SKU (deliberate, so heterogeneity is not flattened to whichever device enumerated first) |
+| `model` | vera-rubin-nvl72 | The one SKU every *recognized* device on the node resolved to. Absent when none resolved, and when two or more distinct SKUs did — heterogeneity is not flattened to whichever device enumerated first. A present `model` does **not** mean every GPU shares it: an unrecognized device raises `gpu-count` without joining the SKU set, so one recognized H100 beside one unknown board still reports `h100` |
 | `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
 | `driver-loaded` | true | Whether the nvidia kernel module is loaded |
