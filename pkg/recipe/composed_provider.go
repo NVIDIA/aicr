@@ -315,12 +315,27 @@ func (p *ComposedDataProvider) indexFiles(ctx context.Context) ([]int, error) {
 				p.unclaimed[rel] = append(p.unclaimed[rel], i)
 				return nil
 			}
-			if prev, dup := p.owner[rel]; dup {
+			// The same catalog can already own rel through the other spelling
+			// of a renamed manifest; its provider decides between the two.
+			if prev, dup := p.owner[rel]; dup && prev != i {
 				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("catalog collision: file %q is provided by both catalog %q and catalog %q",
 						rel, p.catalogs[prev].name, c.name))
 			}
 			p.owner[rel] = i
+			// A renamed manifest is one file under two paths: recipe
+			// resolution asks for the current one, and a catalog written
+			// before the rename ships the earlier one. Index both, so the
+			// request reaches the catalog that ships it and a second catalog
+			// shipping either spelling collides.
+			if other, renamed := renamedCatalogFile(rel); renamed {
+				if prev, dup := p.owner[other]; dup && prev != i {
+					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+						fmt.Sprintf("catalog collision: manifest %q (renamed from or to %q) is provided by both catalog %q and catalog %q",
+							rel, other, p.catalogs[prev].name, c.name))
+				}
+				p.owner[other] = i
+			}
 			return nil
 		})
 		if walkErr != nil {
@@ -649,8 +664,9 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 		return nil
 	}
 	merged := &catalogForMerge{}
+	headerFrom := ""
 	validatorOwner := make(map[string]int)
-	for n, idx := range indexes {
+	for _, idx := range indexes {
 		c := p.catalogs[idx]
 		data, err := c.provider.ReadFile(ctx, catalogFileName)
 		if err != nil {
@@ -662,12 +678,20 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("failed to parse %s from catalog %q", catalogFileName, c.name), unmarshalErr)
 		}
-		if n == 0 {
+		// The validator loader requires apiVersion and kind only when the
+		// document carries metadata, so a catalog without a header is valid.
+		// The header comes from the first catalog that has one; a catalog
+		// without one contributes its validators only.
+		hasHeader := cat.APIVersion != "" || cat.Kind != "" || cat.Metadata != nil
+		switch {
+		case hasHeader && headerFrom == "":
 			merged.APIVersion, merged.Kind, merged.Metadata = cat.APIVersion, cat.Kind, cat.Metadata
-		} else if cat.APIVersion != "" && cat.APIVersion != merged.APIVersion {
+			headerFrom = c.name
+		case cat.APIVersion != "" && cat.APIVersion != merged.APIVersion:
 			slog.Warn("catalog has a different validator catalog API version",
-				"catalog", c.name, "version", cat.APIVersion, "expected", merged.APIVersion)
+				"catalog", c.name, "version", cat.APIVersion, "expected", merged.APIVersion, "header_from", headerFrom)
 		}
+		// validatorEntry decodes each name as the loader reads it, a string.
 		for _, v := range cat.Validators {
 			name, _ := v["name"].(string)
 			if name != "" {

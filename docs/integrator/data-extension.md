@@ -106,8 +106,11 @@ Each value is `nvidia`, the built-in catalog, or the path of a catalog
 directory. Repeat the flag to add a catalog. Each value is taken whole, so a
 directory whose path contains a comma can be named. `--with` is available
 wherever `--external-only` is, except `recipe validate`, which checks one
-directory and rejects it. In an `AICRConfig`, list the catalogs under
-`spec.recipe.catalogs`; each entry is also taken whole.
+directory and rejects it. Give `--with`, `--data`, `--external-only` and
+`--config` after the subcommand that reads them: `aicr recipe --with ./a list`
+is rejected, because `recipe list` reads only its own flags; use
+`aicr recipe list --with ./a`. In an `AICRConfig`,
+list the catalogs under `spec.recipe.catalogs`; each entry is also taken whole.
 `--with` on the command line replaces that list. With neither `--with` nor
 `spec.recipe.catalogs`, nothing changes: the built-in catalog is used, and
 `--data` and `--external-only` behave as described above.
@@ -154,7 +157,7 @@ error that names both, never a silent override:
 | The same override key: a component name or a `valueOverrideKeys` alias that another catalog's component also uses | `registry.yaml` |
 | The same validator name | `validators/catalog.yaml` |
 | The same overlay name, or the same mixin name; an overlay name is compared under its current spelling, so `vr200-x` collides with `vera-rubin-nvl72-x` | any `.yaml` file, at any path |
-| The same file path (values, manifests, health checks, upgrade records) | any |
+| The same file path (values, manifests, health checks, upgrade records); a manifest renamed with the accelerator counts under both its earlier and current path | any |
 | A second base recipe | a `base.yaml` in any `overlays/` directory, at any depth |
 
 A composition has exactly one base recipe, the resolution root of every

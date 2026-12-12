@@ -391,3 +391,39 @@ func TestBundleAttestRejectsComposedDirectory(t *testing.T) {
 		t.Error("the output directory was created for a rejected bundle")
 	}
 }
+
+// TestCatalogFlagsBeforeSubcommandRejected pins that a catalog flag given to
+// "recipe" fails when the subcommand that runs declares its own copy, which is
+// the only one it reads, instead of being silently ignored.
+func TestCatalogFlagsBeforeSubcommandRejected(t *testing.T) {
+	alpha, _, override := withCatalogs(t)
+	cfgPath := filepath.Join(t.TempDir(), "select.yaml")
+	if err := os.WriteFile(cfgPath, []byte("apiVersion: "+appconfig.APIVersion+"\nkind: "+appconfig.Kind+"\nmetadata:\n  name: select\nspec:\n  recipe:\n    catalogs:\n      - "+alpha+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"--with before list", []string{"recipe", "--with", alpha, "list"}},
+		{"--data before list", []string{"recipe", "--with", alpha, "--data", override, "list", "--with", alpha}},
+		{"--external-only before list", []string{"recipe", "--external-only", "list", "--data", override}},
+		{"--config before list", []string{"recipe", "--config", cfgPath, "list"}},
+		{"--data before validate", []string{"recipe", "--data", override, "validate", override}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runFresh(t, append([]string{"aicr"}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), "pass it after the subcommand") {
+				t.Fatalf("error = %v, want the placement rejection", err)
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		})
+	}
+
+	t.Run("after the subcommand is accepted", func(t *testing.T) {
+		if _, err := runFresh(t, "aicr", "recipe", "list", "--with", alpha, "--data", override); err != nil {
+			t.Fatalf("recipe list --with --data: %v", err)
+		}
+	})
+}

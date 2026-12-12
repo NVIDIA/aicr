@@ -17,12 +17,16 @@ package recipe
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 // overlayWithRefs is an overlay on the base whose one componentRef names
@@ -313,4 +317,260 @@ func TestComposedProviderOverrideKeyCollision(t *testing.T) {
 			t.Fatalf("NewComposedDataProvider: %v", err)
 		}
 	})
+}
+
+// dirCatalogInput serves files from a directory catalog, as --with does.
+func dirCatalogInput(t *testing.T, files map[string]string) CatalogInput {
+	t.Helper()
+	data := make(map[string][]byte, len(files))
+	for name, content := range files {
+		data[name] = []byte(content)
+	}
+	dir := providertest.WriteDir(t, data)
+	dp, err := NewLayeredDataProvider(nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return CatalogInput{Provider: dp, Label: dir}
+}
+
+// TestComposedProviderRenamedManifests pins that a manifest renamed with the
+// accelerator is one file under both paths: a catalog shipping the earlier
+// path serves a request for the current one, and two catalogs shipping either
+// spelling collide.
+func TestComposedProviderRenamedManifests(t *testing.T) {
+	t.Parallel()
+
+	renamed := RenamedManifests()
+	earlier := slices.Sorted(maps.Keys(renamed))[0]
+	current := renamed[earlier]
+
+	partner := func() CatalogInput {
+		return dirCatalogInput(t, map[string]string{
+			"registry.yaml":      registryDoc("partner"),
+			"overlays/base.yaml": overlayDoc("base", "", ""),
+			earlier:              "partner: earlier\n",
+		})
+	}
+
+	t.Run("the current path reads the earlier file", func(t *testing.T) {
+		t.Parallel()
+		p, err := NewComposedDataProvider(t.Context(), []CatalogInput{partner()})
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		data, err := p.ReadFile(t.Context(), current)
+		if err != nil || string(data) != "partner: earlier\n" {
+			t.Fatalf("ReadFile(%s) = %q, %v; want the partner's file", current, data, err)
+		}
+		if got := p.CatalogOf(current); got != "partner" {
+			t.Errorf("CatalogOf(%s) = %q, want partner", current, got)
+		}
+	})
+
+	t.Run("a peer shipping the current path collides", func(t *testing.T) {
+		t.Parallel()
+		peer := mapCatalog("./peer", false, map[string]string{
+			"registry.yaml": registryDoc("peer"),
+			current:         "peer: current\n",
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{partner(), peer})
+		if err == nil || !strings.Contains(err.Error(), "catalog collision") {
+			t.Fatalf("error = %v, want a collision between the two spellings", err)
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	})
+}
+
+// TestComposedProviderValidatorCatalogHeader pins that the merged validator
+// catalog takes its header from a catalog that has one, and writes none when
+// no catalog does, since the loader checks the header whenever metadata is
+// present.
+func TestComposedProviderValidatorCatalogHeader(t *testing.T) {
+	t.Parallel()
+
+	headerless := "validators:\n  - name: acme-check\n"
+	read := func(t *testing.T, inputs ...CatalogInput) map[string]any {
+		t.Helper()
+		p, err := NewComposedDataProvider(t.Context(), inputs)
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		data, err := p.ReadFile(t.Context(), catalogFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+
+	t.Run("a headerless catalog sorting first", func(t *testing.T) {
+		t.Parallel()
+		acme := mapCatalog("./acme", false, map[string]string{
+			"registry.yaml": registryDoc("acme"),
+			catalogFileName: headerless,
+		})
+		doc := read(t, nvidiaCatalog(), acme)
+		if doc["apiVersion"] != "validator.nvidia.com/v1alpha1" || doc["kind"] != "ValidatorCatalog" {
+			t.Errorf("header = %v/%v, want nvidia's", doc["apiVersion"], doc["kind"])
+		}
+	})
+
+	t.Run("no catalog has a header", func(t *testing.T) {
+		t.Parallel()
+		acme := mapCatalog("./acme", false, map[string]string{
+			"registry.yaml":      registryDoc("acme"),
+			"overlays/base.yaml": overlayDoc("base", "", ""),
+			catalogFileName:      headerless,
+		})
+		doc := read(t, acme)
+		for _, key := range []string{"apiVersion", "kind", "metadata"} {
+			if _, ok := doc[key]; ok {
+				t.Errorf("merged catalog has %s = %v, want none", key, doc[key])
+			}
+		}
+	})
+}
+
+// TestComposedProviderValidatorNamesAsStrings pins that validator names are
+// compared the way the loader reads them, so `name: 404` and `name: "404"`
+// collide.
+func TestComposedProviderValidatorNamesAsStrings(t *testing.T) {
+	t.Parallel()
+
+	acme := mapCatalog("./acme", false, map[string]string{
+		"registry.yaml": registryDoc("acme"),
+		catalogFileName: "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n  - name: 404\n",
+	})
+	beta := mapCatalog("./beta", false, map[string]string{
+		"registry.yaml": registryDoc("beta"),
+		catalogFileName: "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n  - name: \"404\"\n",
+	})
+	_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), acme, beta})
+	if err == nil || !strings.Contains(err.Error(), `validator "404" is defined by both catalog "acme" and catalog "beta"`) {
+		t.Fatalf("error = %v, want a collision on validator 404", err)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+// TestComposedValidatorNamesKeepTheirSpelling pins that a validator name YAML
+// would read as a number, such as 010, stays the string the loader reads.
+func TestComposedValidatorNamesKeepTheirSpelling(t *testing.T) {
+	t.Parallel()
+
+	acme := mapCatalog("./acme", false, map[string]string{
+		"registry.yaml": registryDoc("acme"),
+		catalogFileName: "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n  - name: 010\n",
+	})
+	p, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), acme})
+	if err != nil {
+		t.Fatalf("NewComposedDataProvider: %v", err)
+	}
+	data, err := p.ReadFile(t.Context(), catalogFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var typed struct {
+		Validators []struct {
+			Name string `yaml:"name"`
+		} `yaml:"validators"`
+	}
+	if err := yaml.Unmarshal(data, &typed); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range typed.Validators {
+		names = append(names, v.Name)
+	}
+	if !slices.Contains(names, "010") {
+		t.Errorf("validator names = %v, want 010 kept as written", names)
+	}
+}
+
+// TestLayeredOverHeaderlessComposition pins that a --data validator catalog
+// layered over a composition whose catalogs have no header writes none either.
+func TestLayeredOverHeaderlessComposition(t *testing.T) {
+	t.Parallel()
+
+	acme := mapCatalog("./acme", false, map[string]string{
+		"registry.yaml":      registryDoc("acme"),
+		"overlays/base.yaml": overlayDoc("base", "", ""),
+		catalogFileName:      "validators:\n  - name: acme-check\n",
+	})
+	composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{acme})
+	if err != nil {
+		t.Fatalf("NewComposedDataProvider: %v", err)
+	}
+	override := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		catalogFileName: []byte("validators:\n  - name: override-check\n"),
+	})
+	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := layered.ReadFile(t.Context(), catalogFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"apiVersion", "kind", "metadata"} {
+		if _, ok := doc[key]; ok {
+			t.Errorf("merged catalog has %s = %v, want none", key, doc[key])
+		}
+	}
+}
+
+// TestLayeredValidatorOverrideMatchesNumericNames pins that a --data validator
+// replaces a base validator of the same name however either spells a name YAML
+// reads as a number, as the typed loader treats them as one name.
+func TestLayeredValidatorOverrideMatchesNumericNames(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ base, override string }{
+		{`404`, `"404"`}, {`"404"`, `"404"`}, {`"404"`, `404`}, {`404`, `404`},
+	} {
+		t.Run(tc.base+" over "+tc.override, func(t *testing.T) {
+			t.Parallel()
+			acme := mapCatalog("./acme", false, map[string]string{
+				"registry.yaml":      registryDoc("acme"),
+				"overlays/base.yaml": overlayDoc("base", "", ""),
+				catalogFileName:      "validators:\n  - name: " + tc.base + "\n    image: base\n",
+			})
+			composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{acme})
+			if err != nil {
+				t.Fatalf("NewComposedDataProvider: %v", err)
+			}
+			override := providertest.WriteDir(t, map[string][]byte{
+				"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+				catalogFileName: []byte("validators:\n  - name: " + tc.override + "\n    image: override\n"),
+			})
+			layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := layered.ReadFile(t.Context(), catalogFileName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Validators []struct {
+					Name  string `yaml:"name"`
+					Image string `yaml:"image"`
+				} `yaml:"validators"`
+			}
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Validators) != 1 || doc.Validators[0].Name != "404" || doc.Validators[0].Image != "override" {
+				t.Errorf("validators = %+v, want one 404 from the override", doc.Validators)
+			}
+		})
+	}
 }

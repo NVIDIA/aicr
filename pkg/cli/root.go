@@ -526,6 +526,41 @@ func catalogRefsFromCmd(cmd *cli.Command, cfg *aicr.Config) ([]string, error) {
 	return out, nil
 }
 
+// catalogFlags are the flags that select a command's recipe catalog.
+var catalogFlags = []string{"config", "data", "external-only", "with"}
+
+// rejectShadowedCatalogFlags fails when a catalog flag was given to a parent
+// command whose subcommand declares the same flag. The subcommand reads only
+// its own, so "aicr recipe --data ./x list" would otherwise run without ./x
+// and say nothing. Rejecting the placement keeps one source per flag.
+func rejectShadowedCatalogFlags(cmd *cli.Command) error {
+	lineage := cmd.Lineage()
+	for _, name := range catalogFlags {
+		if !declaresFlag(cmd, name) {
+			continue
+		}
+		for _, parent := range lineage[1:] {
+			for _, f := range parent.Flags {
+				if slices.Contains(f.Names(), name) && f.IsSet() {
+					return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"--%s was given before %q, which reads its own --%s; pass it after the subcommand (%s --%s ...)",
+						name, cmd.Name, name, cmd.FullName(), name))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func declaresFlag(cmd *cli.Command, name string) bool {
+	for _, f := range cmd.Flags {
+		if slices.Contains(f.Names(), name) {
+			return true
+		}
+	}
+	return false
+}
+
 // rejectAttestedComposition fails --attest for a bundle built from a
 // composition that includes a catalog directory. The bundle does not carry that
 // catalog's files in data/, so the attestation would record the recipe source
@@ -551,6 +586,9 @@ func rejectAttestedComposition(cmd *cli.Command, cfg *aicr.Config) error {
 }
 
 func catalogInputsFromCmd(cmd *cli.Command, cfg *aicr.Config) (string, bool, error) {
+	if err := rejectShadowedCatalogFlags(cmd); err != nil {
+		return "", false, err
+	}
 	dataDir := cmd.String("data")
 	if dataDir == "" && cfg.Unwrap() != nil {
 		dataDir = cfg.Unwrap().Recipe().DataDir()

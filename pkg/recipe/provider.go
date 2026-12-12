@@ -1050,11 +1050,37 @@ func mergeRegistries(embedded, external *ComponentRegistry) *ComponentRegistry {
 // Uses generic map types to avoid importing pkg/validator/catalog (which would
 // create a circular dependency). All validator entry fields are preserved through
 // the map[string]any round-trip.
+// catalogForMerge omits an absent header when serialized: the validator
+// loader checks apiVersion and kind whenever metadata is present, so writing an
+// empty metadata for headerless catalogs would make a valid merge fail it.
 type catalogForMerge struct {
-	APIVersion string           `yaml:"apiVersion"`
-	Kind       string           `yaml:"kind"`
-	Metadata   map[string]any   `yaml:"metadata"`
-	Validators []map[string]any `yaml:"validators"`
+	APIVersion string           `yaml:"apiVersion,omitempty"`
+	Kind       string           `yaml:"kind,omitempty"`
+	Metadata   map[string]any   `yaml:"metadata,omitempty"`
+	Validators []validatorEntry `yaml:"validators"`
+}
+
+// validatorEntry is one validator kept as a generic map, so merging preserves
+// fields this package does not model. Its name is decoded the way the typed
+// validator loader decodes it, as the scalar's text: `name: 404` and
+// `name: "404"` are the same validator, and `name: 010` stays "010" rather
+// than becoming the number 8.
+type validatorEntry map[string]any
+
+func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
+	var m map[string]any
+	if err := node.Decode(&m); err != nil {
+		return err
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "name" && node.Content[i+1].Kind == yaml.ScalarNode {
+				m["name"] = node.Content[i+1].Value
+			}
+		}
+	}
+	*v = m
+	return nil
 }
 
 // getMergedCatalog returns the merged catalogFileName content.
@@ -1091,7 +1117,7 @@ func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Validators: mergeByName(embedded.Validators, external.Validators,
-			func(v map[string]any) string { s, _ := v["name"].(string); return s }),
+			func(v validatorEntry) string { s, _ := v["name"].(string); return s }),
 	}
 	if embedded.APIVersion == "" && embedded.Kind == "" {
 		// The base shipped no validator catalog, so the external one supplies
