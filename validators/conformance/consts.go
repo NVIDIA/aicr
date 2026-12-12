@@ -177,6 +177,7 @@ const (
 //	robust-controller:         6m30s work + 30s cleanup + 60s margin =  8m catalog timeout
 //	inference-gateway:        13m30s work + 30s cleanup + 60s margin = 15m catalog timeout
 //	workload-sandboxing:       8m30s work + 30s cleanup + 60s margin = 10m catalog timeout
+//	dynamo-snapshot-restore:  30m30s work + 3m DGD teardown + 30s cleanup + 60s margin = 35m catalog timeout
 //
 // dra-support can run TWO namespace-creating behavioral subtests in sequence
 // (the MNNVL IMEX channel probe, then the full-GPU DRA probe). The reserve

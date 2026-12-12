@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/validators"
+	"aicr.run/validators/internal/dynamoimage"
 	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -125,7 +126,7 @@ const (
 func cacheWorkerImage(config *inferenceWorkloadConfig) string {
 	// The workers' own vLLM runtime image, so the Job writes HF_HOME in the
 	// layout the offline workers read.
-	return dynamoRuntimeImage(dynamoVLLMRuntimeImageName, config.dynamoRuntimeTag)
+	return dynamoimage.RuntimeImage(dynamoimage.VLLMRuntime, config.dynamoRuntimeTag)
 }
 
 // storageCompatibilityRule declares that on a given CSI provisioner, the
