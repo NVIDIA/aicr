@@ -22,8 +22,22 @@ name: cluster-policy
 operator:
   defaultRuntime: crio
 
+# Operand pin (#4135, #4146). ClusterPolicy fields override the DCGM_IMAGE and
+# DCGM_EXPORTER_IMAGE references in the certified operator's CSV, so these pin
+# the dcgm and dcgm-exporter images the certified v26.7.1 bundle ships, by
+# digest. They come from v26.7.1, not the v26.7.3 bundle the OLM pin installs,
+# so an air-gapped cluster must mirror them in addition to that bundle, and
+# the pins hold whatever CSV is approved. repository,
+# image and version are set together so the operator builds
+# repository/image@digest. Without this pin the operator falls back to the CSV
+# the OLM pin installs, and v26.7.3 ships exporter 4.9.0, so remove it only once
+# gpu-operator-ocp-olm pins a CSV whose exporter survives a refused watch (see
+# the Helm-path pin in gpu-operator/values.yaml).
 dcgm:
   enabled: true
+  repository: nvcr.io/nvidia/cloud-native
+  image: dcgm
+  version: sha256:e27d66b5b7a7a56a95fc7fe8538fadd73122aa22cbec02ab1543f1d5d01b48a1 # dcgm 4.6.1-1-ubi10
 
 toolkit:
   enabled: true
@@ -36,6 +50,9 @@ toolkit:
 
 dcgmExporter:
   enabled: true
+  repository: nvcr.io/nvidia/k8s
+  image: dcgm-exporter
+  version: sha256:148b0c025e5f2850256816fa33754fbf4733b7a086697a95613fc0ba3db5b003 # dcgm-exporter 4.6.1-4.8.4-distroless, shipped in the certified v26.7.1 bundle
   serviceMonitor:
     enabled: true
   config:
