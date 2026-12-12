@@ -64,12 +64,13 @@ spec:
     - name: OS.sysctl./proc/sys/kernel/osrelease
       value: ">= 7.0"
   # NOTE: the 615-branch host-driver floor is deliberately NOT expressed as
-  # a constraint. AICR snapshots carry no driver-version measurement today
-  # — the GPU collector emits only GPU.hardware (gpu-present/gpu-count/
-  # driver-loaded/model) — so any GPU.* driver constraint would exclude
-  # this leaf from snapshot-backed generation and fail validate readiness
-  # with NOT_FOUND before any phase runs. Enforce >= 615 out-of-band until
-  # a driver-version measurement or deployment validator exists.
+  # a constraint. GPU.hardware.driver-version is an optional reading — it is
+  # absent whenever the nvidia module is unloaded or its version files are
+  # unreadable — so a GPU.* driver constraint would still exclude this leaf
+  # from snapshot-backed generation on those nodes and fail validate
+  # readiness with NOT_FOUND before any phase runs. Enforce >= 615
+  # out-of-band until the reading is mandatory or a deployment validator
+  # checks it.
 
   componentRefs:
     # Vera Rubin NVL72 driver strategy: the reference image pre-bakes the Vera Rubin

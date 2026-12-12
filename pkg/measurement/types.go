@@ -36,6 +36,7 @@ const (
 	// GPU hardware detection keys (NFD-based, no driver required)
 	KeyGPUPresent         = "gpu-present"
 	KeyGPUDriverLoaded    = "driver-loaded"
+	KeyGPUDriverVersion   = "driver-version"
 	KeyGPUDetectionSource = "detection-source"
 )
 

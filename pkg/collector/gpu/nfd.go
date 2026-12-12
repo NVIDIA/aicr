@@ -95,6 +95,17 @@ func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error)
 
 	info := extractHardwareInfo(pciFeatures, kernelFeatures)
 	info.DetectionSource = detectionSourceNFD
+	if info.DriverLoaded {
+		info.DriverVersion = readDriverVersion(ctx, sysfsDriverVersionPath, procDriverVersionPath)
+		if info.DriverVersion == "" {
+			// A loaded module whose version will not resolve is an anomaly, and
+			// the snapshot records only its absence. Name the paths so the gap
+			// is diagnosable.
+			slog.Warn("nvidia module is loaded but its version could not be read",
+				slog.String("sysfsPath", sysfsDriverVersionPath),
+				slog.String("procPath", procDriverVersionPath))
+		}
+	}
 
 	return info, nil
 }

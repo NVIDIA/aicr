@@ -45,6 +45,11 @@ const (
 	// reading from sysfs/procfs, so a short timeout is sufficient.
 	NFDDetectionTimeout = 5 * time.Second
 
+	// GPUDriverVersionMaxBytes bounds a driver-version read. The sysfs and
+	// procfs files hold one short line; procfs reports size 0, so the cap is
+	// the only bound available.
+	GPUDriverVersionMaxBytes = int64(4 << 10)
+
 	// HostReadTimeout is how long the OS collector waits on one procfs read
 	// before skipping the file. A healthy read returns in microseconds.
 	HostReadTimeout = 1 * time.Second

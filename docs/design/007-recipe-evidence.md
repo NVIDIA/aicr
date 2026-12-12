@@ -729,7 +729,9 @@ The minimal policy (`policy: minimal`, `version: v1`) applies two transforms:
   and `NodeTopology.summary` (counts). It drops `OS.{grub,sysctl,kmod}`, the
   entire `SystemD` measurement, and `NodeTopology.{label,taint}`. The snapshot
   header metadata is likewise allowlisted to `{timestamp, version}`, so
-  `source-node` (and any future key) is dropped by default.
+  `source-node` (and any future key) is dropped by default. `v15` is the first
+  policy to retain `GPU.hardware.driver-version`, so bundles redacted under an
+  earlier policy carry no driver version even where the snapshot recorded one.
 - **CTRF — log omission.** Per-test `stdout` and `message` are removed; the
   pass/fail signal (name, status, duration, suite, summary counts) is kept.
 
