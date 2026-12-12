@@ -149,6 +149,7 @@ components:
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
 | `hasSelfRefCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` (chart ships CRD + CR in same release) |
 | `manifestsUseChartCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` on the release carrying the attached manifests — the injected `-post` wrapper under both vendored and non-vendored layouts (manifests create CRs of CRDs the chart installs) |
+| `diffAPIVersions` | []string | no | API versions helmfile passes to helm-diff on the component's `disableValidation` releases, which otherwise see none of the cluster's API versions. Needed when a chart gates on `.Capabilities.APIVersions.Has`. Each entry is `group/version/Kind`, `group/version` or `version/Kind` and must equal the string the chart passes to `Has`, which matches exactly. Requires `hasSelfRefCRDs` or `manifestsUseChartCRDs` |
 
 **Class direction and prerequisites.** Because `kube-prometheus-stack` is
 `ops` and installs no CRDs (`crds.enabled: false`), a `core` component that
