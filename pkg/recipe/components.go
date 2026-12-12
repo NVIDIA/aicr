@@ -254,6 +254,20 @@ type ComponentConfig struct {
 	// ClusterTrainingRuntime CR whose CRD the chart installs).
 	ManifestsUseChartCRDs bool `yaml:"manifestsUseChartCRDs,omitempty"`
 
+	// DiffAPIVersions lists the API versions (e.g.
+	// "monitoring.coreos.com/v1/ServiceMonitor") that the helmfile
+	// deployer passes to helm-diff for this component's releases that
+	// carry `disableValidation: true`. Disabling validation also drops
+	// the cluster's discovered API versions from the render, so a chart
+	// that gates on `.Capabilities.APIVersions.Has` sees none of them
+	// and either omits the resource or, as kubeflow-trainer's JobSet
+	// ServiceMonitor does, fails the render. Every helmfile diff and
+	// apply then fails, a first install included unless it runs with
+	// --skip-diff-on-install. Valid only with HasSelfRefCRDs or
+	// ManifestsUseChartCRDs.
+	// See https://github.com/NVIDIA/aicr/issues/4346.
+	DiffAPIVersions []string `yaml:"diffAPIVersions,omitempty"`
+
 	// MixinSafeOverridePaths declares the exact dotted value paths (e.g.
 	// "global.tracing.enabled") a RecipeMixin may set on THIS component
 	// via ComponentRef.Overrides. Declared by the component owner, not the
@@ -682,6 +696,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateArgoCDSyncRetry(comp); err != nil {
 			return nil, err
 		}
+		if err := validateDiffAPIVersions(comp); err != nil {
+			return nil, err
+		}
 	}
 
 	if errs := registry.validateTelemetry(); len(errs) > 0 {
@@ -970,6 +987,9 @@ func (r *ComponentRegistry) Validate() []error {
 					fmt.Sprintf("component %q: ownsCRDsExcludeSubcharts entry %q must be a bare subchart name", comp.Name, name)))
 			}
 		}
+		if err := validateDiffAPIVersions(&comp); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	// requiredValues and installTimeSecretPaths name value paths, so an
@@ -1079,6 +1099,35 @@ func (r *ComponentRegistry) validateArgoCDWhenComponents() []error {
 		}
 	}
 	return errs
+}
+
+// diffAPIVersionSegment is one segment of a diffAPIVersions entry: a
+// Kubernetes group, version or Kind. It admits no leading "-" or "=", because
+// helmfile passes each entry to helm-diff as its own argv element, where an
+// option-shaped value such as --kube-context=a/b would be read as a flag.
+var diffAPIVersionSegment = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// validateDiffAPIVersions runs at load, so an external registry cannot hand
+// helm-diff a malformed --api-versions value either.
+func validateDiffAPIVersions(comp *ComponentConfig) error {
+	if len(comp.DiffAPIVersions) > 0 && !comp.HasSelfRefCRDs && !comp.ManifestsUseChartCRDs {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component %q: diffAPIVersions is set without hasSelfRefCRDs or manifestsUseChartCRDs", comp.Name))
+	}
+	seen := make(map[string]bool, len(comp.DiffAPIVersions))
+	for _, v := range comp.DiffAPIVersions {
+		parts := strings.Split(v, "/")
+		malformed := len(parts) < 2 || len(parts) > 3 || slices.ContainsFunc(parts, func(seg string) bool {
+			return !diffAPIVersionSegment.MatchString(seg)
+		})
+		if malformed || seen[v] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: diffAPIVersions entry %q must be a unique group/version/Kind, group/version or version/Kind equal to the chart's .Capabilities.APIVersions.Has argument",
+				comp.Name, v))
+		}
+		seen[v] = true
+	}
+	return nil
 }
 
 // validateArgoCDSyncRetry rejects a registry argocd.syncRetry that would not
