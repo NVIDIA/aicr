@@ -26,9 +26,9 @@
     "status": "pass"
   },
   {
-    "id": "aws-l4",
-    "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])"
+    "id": "aws-l4/inference",
+    "status": "no-run",
+    "detail": "no run in the last 3 days"
   },
   {
     "id": "azure-h100/inference",
@@ -41,14 +41,14 @@
   {
     "id": "gcp-h100/inference",
     "status": "fail",
-    "detail": "validate (all phases) + emit signed evidence failed",
-    "signal": "product"
+    "detail": "bringup infra failed",
+    "signal": "infra"
   },
   {
     "id": "gcp-h100/training",
     "status": "fail",
-    "detail": "install (apply) failed",
-    "signal": "ambiguous"
+    "detail": "bringup infra failed",
+    "signal": "infra"
   },
   {
     "id": "kind-h100/inference",
