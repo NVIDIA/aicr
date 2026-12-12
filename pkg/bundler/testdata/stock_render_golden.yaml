@@ -508,16 +508,16 @@ b200-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: bad123c044b8ed9a79f612840db5e277dffc4c38b7c25ba0aa1c642d9620c9ba
 b200-gke-cos-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -599,12 +599,12 @@ b200-gke-cos-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 2d73b471f4159350c155bf14104f6eecca488343b6c12022f76b926b946a4277
+  README.md: 3a627df988114c872b240a0b4186fe3cdd7343a80adabcd278e1c1a533a6ca1b
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 7114ef1af411accf73cfad0ad569dba4c2ecc56d1e0be9af8aa4319876b31c19
-  checksums.txt: bcfe8ceaaf03aa1d49d72aec0bc645c8642eb6b300630b5ddb1fe5236cd542b5
-  deploy.sh: 4ece2e701ce0a52405f85e95ef4cdd4e4bdb1f2a04097f3d31b9c74546b5f608
-  recipe.yaml: 56bf983191b13975e9eb2899530941f79db30731cca4dabe9f58444bfbceeada
+  bundle-info.yaml: ecf86c58abd250a89eef3efd49668d8121eb7104001ef557f4005cef3152a0ca
+  checksums.txt: 3b228fe0d88e06c85a8f0e455099d34cb714a104a9a6826e73c9c1c61f4d336d
+  deploy.sh: c16abdb2c8a703fec38cc71ed14b988a6a0bed2e9c725eed6871bc02847e6355
+  recipe.yaml: aa6825420fd3891402703588a512f9bd5fd5ce2d07927d19af71ef2b4d29e99d
 b200-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -783,16 +783,16 @@ b300-mk8s-ubuntu-inference-dynamo:
   deploy.sh: 872714ef4d58d0491bc20c40a69771f20cec05af068b5b7191a14ab0f8ec21c6
   recipe.yaml: 4901b07a62d6c515807db5a0180851e24977ea2da209163fd5a25f63d8ebab65
 bcm-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -857,12 +857,12 @@ bcm-inference:
   017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   017-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   017-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 71c86e417eb9f2afa6c90fd3e3392341d63e58b378dc05ec96b452dbbef465ca
+  README.md: 809035b64983b39254dbd427838dff56418fb52de7e1a6cba560c1af85638d4c
   UPGRADING.md: 8d6c0b9118207899316d739a9e285e4183eefb377d5b9190df456efe925d49e0
-  bundle-info.yaml: 31d95ad42bacaba19bd20d303dd7fc618042367674aa22db0e37dc1509684807
-  checksums.txt: 3ee6c644c8dc54c6b58c407de5b1bacbd6251f778c7a44c7fc5585228b9d602b
-  deploy.sh: a2122e8af6a7359567ae9bf588b1fc6bdd0b0d1a92240acf3815fb2d51351555
-  recipe.yaml: e8acda37aaa84931375e2bbe88cb6c99d8b176bd04b46c4b79171aa73779ab1e
+  bundle-info.yaml: 3fa5a71e017c2aa495f73a97a438f2d10b09b4786dbbec65266e8565406b847e
+  checksums.txt: 61b9e9bc63ca3411dd4c010609fde88f54e1b42cc87c07fae5326d402280bda0
+  deploy.sh: f31e2635103298aa07827a986be664bf4f1dc236c7ece1cb69ef5a246cfbd6ed
+  recipe.yaml: 9d552570d3aa2825e12c16b81b90406a19a3318b1f1ee90ce92c1acb8035f7de
 eks-ubuntu:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -929,16 +929,16 @@ eks-ubuntu:
   deploy.sh: cb8181431c6e39de479b089101b0e04489231cc567783b5b436bfecc106a0ee8
   recipe.yaml: 93c0a1e96e37fb7c3420c6ff91ea084df6ecd88638e7f15d60785944620bf691
 gb10-nvke-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -1006,12 +1006,12 @@ gb10-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 6689166fae13175d37fe39ecfd07ca9d316f7d617b027f65b90231707452933a
+  README.md: 2afedd0453f672c16604c5ae80f8bd3613bb036a0961877417cb9866d9f58dd5
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 8abf3bf5b3041238b73312f586b3ea7f2e211d1cc3823db28c62f4adf92c730f
-  checksums.txt: e5db7992d3e90c5fe8c9bbe7c76b843c584909a747bbf7dc7ed7c9f6dff99580
-  deploy.sh: 4445adf5d429b788e2160cdf7bcd4c1ac853968b4b453abfa82907b27ee89ce5
-  recipe.yaml: 8d8ef47307d90973f08353e4f8ee3e71e8e67565666628861a44b06bf3d39a61
+  bundle-info.yaml: 3013b50c737acb8dcb12910fbdca7554e257cb8a4abd33d75b46a73dfa5d5d08
+  checksums.txt: 8463966fac98843567a298a2ced764543f7d98f5153245fbf8f5a0fa971901af
+  deploy.sh: bc516558c7fa4767fb93dab3530c27001cbd6f369624396a54bedc305831ea0e
+  recipe.yaml: 701111f0b3e5a936a1c6b78e61fa356a9efe58fd775915996af8311a9ecd7501
 gb10-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -1145,20 +1145,20 @@ gb200-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: 2417f7028e5b3c28ac8940af64a9215d30d21bb5324c2916a508b4cf264b1942
 gb200-eks-amazonlinux-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -1227,27 +1227,27 @@ gb200-eks-amazonlinux-inference:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: ce5653b3caa339d42e93ba550af6e21994eea08d8fd7c9159ab297f1243071df
+  README.md: 52be84a48091749ea7e48201d8f9d69f12ba2f5f0ae445c08d31087ba9012c8c
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
-  bundle-info.yaml: d9f99730b7be1981b66bad7bcd1d82cfa3c16d9b0d7e64b166aaa262c8170250
-  checksums.txt: 31aa84f0c9a9290537b95b57436a9cc975776ff2676886d583306ef24245a5cd
-  deploy.sh: 74954947e5b90754b88d155d27abfc9ce3b9c4a7b95e6c47d843e03d61f149b6
-  recipe.yaml: 7488f86882e7b0878f38db02304a3289299ceca35f5098a1c6735ebc1048d00a
+  bundle-info.yaml: 2c9de3aa9fe9e6fa1252ace977519efce070385ef5107784330aface9a598fe6
+  checksums.txt: 8b1694ebb991f47273ed66373ef34230318574607b127642505cd46a3890cc71
+  deploy.sh: 0c4695d2f7fe9b1c63359ef885b1b139f9366ace2f5a491eea71b3dee8096066
+  recipe.yaml: f39de97f44a87e46c35a2533fc4ec90c065a0824d81a41c6991a9e2089317a00
 gb200-eks-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -1329,12 +1329,12 @@ gb200-eks-ubuntu-inference-dynamo:
   022-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   022-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   022-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: a801c8f19d355c614888f2880e6044d096326f38f6bffca9d92126f95e42406f
+  README.md: 11f9b95e11e322ce5694f88c9b05354b9c4efabbd3aaa595a818fc57eb179cd2
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
-  bundle-info.yaml: 2e1aee3600e357972a6aa10ed0bf37fa2747d77a8b20291d1f3f936e633469a0
-  checksums.txt: 17f9c4ac78294a5696bdc4caab6c0bddbfa495bba28bdc5dc32e1d581eab51fa
-  deploy.sh: ba326ec848a521bead621c800dc0129ca101e584678d662c47993d44a23e06ff
-  recipe.yaml: 16f6226869358dc7649ed8cd6796697121d647e91e061decbf1439524ff6f45b
+  bundle-info.yaml: 022611e27f65a611e359adc16b7d565e5d36d520e0180d10501a4253fc36192d
+  checksums.txt: 6e8cd7352d4496217c9feb18dd26ee3eb1078e8c4a53bad2f8da714a2fad833c
+  deploy.sh: 680085eae3d438e01be064f26b8020f3e5933e622bcd5ca316a324a472b34b09
+  recipe.yaml: 62393557c96a77a26bf7ded7e5369eb1ec42411e191bee2882a8b6d04bc2dad9
 gb200-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -1513,16 +1513,16 @@ gb200-eks-ubuntu-training-slurm:
   deploy.sh: 4c76a4ddb2596fc2d388508e17b7a397f4d76a6d2ee01f806c8aa2919a8f3589
   recipe.yaml: 3b085cfb2ade2573dba2ffc7a4bb5d8d61fb2b8f38229438a08ae3547d5a8d4f
 gb200-gke-cos-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -1615,12 +1615,12 @@ gb200-gke-cos-inference-dynamo:
   023-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   023-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   023-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 068e835af3766377e151554e6322ca3eaa545d25ffc26764cd2988515e5f2454
+  README.md: f9f70a30b2d891496583e9cfa03f581473998a38cb2b602080bc6eb69f3658ad
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 66122f17dff53cb22d2677d1ce860e2e44f4940c58d5e5cc13866fa5a8983488
-  checksums.txt: d4b07eccbace78f711a6835ebe4318a940ba8407be03b42c392caf130b42f512
-  deploy.sh: 5eae7d982322790c0c8c1fb2f641098b3f46518999bb043993cc224790da0dbf
-  recipe.yaml: 3dde6dd8bcfcc9b2de3b953c4ced93bb52b74b8f1ac841fb05d6bed35af0f4b2
+  bundle-info.yaml: bc08e0c85459a6d10b03966b1ef020023acd6c8f5297df6127f8dc54f9955efe
+  checksums.txt: 931e42a3d44c1f64a90862fed67337493759541c849c256ddaaf70d94af247f8
+  deploy.sh: 4a22231c66dac9d501de84852e73ffd4aeef2cde11a0098b0c6d5fa45cbed9fc
+  recipe.yaml: 74169e147e665efd6e8952cb08dec18cb7a814ecd406e4ebb6e7c7a604bff261
 gb200-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1804,16 +1804,16 @@ gb200-gke-cos-training-slurm:
   deploy.sh: a2720a8bb3cc54ba2e4e55bf4fa5a4f73c257ce73de4c9dbcc5dafd6a2c5f6f7
   recipe.yaml: c74bd04a3c71dba80379d834b5a847f1692a4d37d08a994b58463c47ea77ab3b
 gb200-nvke-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -1881,12 +1881,12 @@ gb200-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 39f9c21ebce6d9f1e5876c6b32fefdcfe663f837a752ef8b4742419c996ba27a
+  README.md: 6e222ca5802debc2792aa8701599767b551d36ec646321e47be621af234585b2
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 34472094ccfe07aaa377a2f8e0c8bbccd8a4b46e2ace609736b5775ae98abc56
-  checksums.txt: aa4222d9f229cadf756044132f9e8c671deaa4f513832b342c3ff2d524680ea6
-  deploy.sh: 87b3682f26ec10bebba785a845a1497f23d7cdbaf243ae14aca4c0837cb738ce
-  recipe.yaml: b6f476a93e8f809343967025768cf9585fa2114739f6037cabaa8bda2e6b3fb5
+  bundle-info.yaml: 43909d744c471d656e62c449ae11a4cc3830165dac02438b63bf13d61da5c19b
+  checksums.txt: de81167e17a5d8726467a6630d6be364e6ee29a773878715b2d1e3777ea61ae2
+  deploy.sh: fdff55c2c84edd9082d10e759b3e7e13a5e30a2708192b01630c081bb3eb317f
+  recipe.yaml: d42f0b81a40a15ff2560917a024fa8482edb0d57e4acdc36ecff5211c116ea54
 gb200-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -1978,16 +1978,16 @@ gb200-nvke-ubuntu-training-kubeflow:
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
   recipe.yaml: 9c10d574fb0adcaa95c19d46a4b39c2dc310fd6e74bfd7e0b5c3f55d3d81a7ed
 gb200-oke-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2060,12 +2060,12 @@ gb200-oke-ubuntu-inference-dynamo:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 1e233f2f10b91058b088c2050e26ff2e6f9d719af3aa73290e65eba2ec536ab9
+  README.md: 07461c841d904fe57196b0746278acd63bda3bb19953cb733f321c850042a850
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 1b6a9ae422fb2c34a2644aaba2187f18344c3b60fcfcb471907214b0f2a7343f
-  checksums.txt: 846cf476c83b436094c21b644dc6439650faaff3947f326296ef3c04050b08f6
-  deploy.sh: 8ba45ee2011e080e3cdeef53f2918b50bfa4ab2638907fff5b0117e62631e1d1
-  recipe.yaml: 51445a0d6300189b35f1e88095b0527851459700794026d34db5511b15efcc2d
+  bundle-info.yaml: ce62f0da02459c71ed7019652ff5d6615af5f5b5365b7022303bd031969b68aa
+  checksums.txt: 68441f64428acb6da59ead39b0aca66b070d985989e818251058bad36bd66e66
+  deploy.sh: ebc7b4d9333b8364c44d84cc22d142a9009c7b3ad5c3de2ebb2a670cde991cd8
+  recipe.yaml: 4cb3a6e85e6d2f5f8a732408b919c6cb1e6fb6b7d60647eb3f98842c9d1c3d88
 gb200-oke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -2209,20 +2209,20 @@ gb300-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: d40e3d6127398d89d76a38a8567d9f3fb5ce48bd534b5db3329c7037a6240210
 gb300-eks-amazonlinux-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2291,27 +2291,27 @@ gb300-eks-amazonlinux-inference:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 6905af1db9bf425f9b021b18e2945380fba867652f8a51ce4f92d5d16009d024
+  README.md: c30950ece7fdc8f35dd6b685dd02650d071adc21d92cd08ab85409c7e5824f4e
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
-  bundle-info.yaml: 4a0aa46cb9bdea19b066dc865e346d1cf7fc98e6d868020083765f19dc453999
-  checksums.txt: 49fecf01fb4699e8fdb5d7b74ece886bc403746895b0676107dccb51453d5f70
-  deploy.sh: 74954947e5b90754b88d155d27abfc9ce3b9c4a7b95e6c47d843e03d61f149b6
-  recipe.yaml: e46ad05c9967aca8802c6c7f06c2fa92ac92357e538b439884546c9dc70c5bcd
+  bundle-info.yaml: c72466503999f1f75801c0b51399c747f2ee2848d27ae80a99083083e9237daa
+  checksums.txt: 0e38c93571d4c1c46cabf25c9d4d7d9afb64d3f7627ae6f40bf83d77e208ace5
+  deploy.sh: 0c4695d2f7fe9b1c63359ef885b1b139f9366ace2f5a491eea71b3dee8096066
+  recipe.yaml: c015e35987f26a8d3c75917dc5fcac0fd59beac15030eab1ba015c1d701d6faa
 gb300-eks-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2393,12 +2393,12 @@ gb300-eks-ubuntu-inference-dynamo:
   022-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   022-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   022-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: cbce780b925c82129ff6759a26b60b9a7701afc9809e65bb106c25a39dbf7105
+  README.md: b0b057fd76c5f1f96f8852489ab350b9b21163977c55988b0c37582ab999f533
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
-  bundle-info.yaml: 77c3c56184ba2835b949908680d2be4f5b0c3e8053e4ff0a8745cc3b577cdbcc
-  checksums.txt: 76f1d72547ce628e3649ceba26e620c9526b6d872378b4b815c867827c6a6988
-  deploy.sh: ba326ec848a521bead621c800dc0129ca101e584678d662c47993d44a23e06ff
-  recipe.yaml: 37ffcae2f09cc51f9aa66625caa20cc030299761c3c9d67b3298388ee623449b
+  bundle-info.yaml: dda1e6994cac6fe9cf5695e3c7c3a0f9400ba8dfeeb304535af225263cf6bb27
+  checksums.txt: 7f2f069eb3a6b1ff2e4578a647f9a7d12c9cb13c8c2797e7f89c75a170f955e0
+  deploy.sh: 680085eae3d438e01be064f26b8020f3e5933e622bcd5ca316a324a472b34b09
+  recipe.yaml: 6ad27d54d8734abf092feef66a0e819f1fc51dd7c10010b1147d3a246c57a866
 gb300-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -2653,16 +2653,16 @@ gb300-generic-ubuntu-training:
   deploy.sh: 87051e22f1a9e31a93804193326c200de7816c385a29f51d28f1c04aa97b60e7
   recipe.yaml: e5ee6b57849e3d58d8bd5f42b9ad86a08ebc1c1be3b8d77fa16d6c5510a09f36
 gb300-gke-cos-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -2744,12 +2744,12 @@ gb300-gke-cos-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: e5c44a9dfc72c5a2358222203b3159477c8fc40154b5a1f99dbecae1251307fc
+  README.md: c8eeec4ef279bc5c16c85e12cd4a7cd1011edebf74dd8103fc15c7abcadedaea
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: d04de37652f44bd5adc06e6694ecd1357f044431ee1517a9aa5d872ff804e622
-  checksums.txt: cf2cf74ddf3498233ad1e8d9e406a91270d129730f27f1b9e7bdf236e49b1371
-  deploy.sh: 4ece2e701ce0a52405f85e95ef4cdd4e4bdb1f2a04097f3d31b9c74546b5f608
-  recipe.yaml: dd15c148071b3a31a15c5bf8a9752055adfcfaac1fe6ead7a2952f7a157264e5
+  bundle-info.yaml: bd956adfbe5c440c221156beb558469e617a9a836497fd9c950675c26a5b81b5
+  checksums.txt: f8d5fe84e49973b026271c31bceafcb61c8ac6a6ea8b355e85b7c1dbda8df79c
+  deploy.sh: c16abdb2c8a703fec38cc71ed14b988a6a0bed2e9c725eed6871bc02847e6355
+  recipe.yaml: f62736757ef22c29261cbf297b23920772093e7d4a02be8b71b49345ed76db8b
 gb300-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2881,16 +2881,16 @@ gb300-mistral-ubuntu-training:
   deploy.sh: 16848abcb82b3b47e1202f8ae3458650334dbe52dcbfa8421b423e234253bffc
   recipe.yaml: bdca7b707a0dbed9220f48a27df474499b36a487bd9fba7a91832efdb1d26606
 gb300-nvke-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2958,12 +2958,12 @@ gb300-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 5b2d902d37c6f54c8b8d52f933565c07cdbe580e44e7bb28f412be834ffc1206
+  README.md: ff9ddb288e665da1ea9e3e64a5910bb79e984dc1b672071bed365d7c14bfc273
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: f573cc280f84a5605ed803f87cad6c4763cfaea60935a0ce81baa19f107ab0f0
-  checksums.txt: d4060ec39808234a2a982c0dcf61b28eeb7ceab8938b79581101dae0883852dd
-  deploy.sh: 87b3682f26ec10bebba785a845a1497f23d7cdbaf243ae14aca4c0837cb738ce
-  recipe.yaml: 4f810b319387d6317174e313a7fab36bc30776807bc6dba849e888899752b115
+  bundle-info.yaml: ca0268c5f253bf71d41476a9ec398eb9123bae66707daebdee648360e6ce7277
+  checksums.txt: c24f8e5dd1d8adb4b2cb9b67cc1b5a643ade54bafa0884b3220a2d4734432bc0
+  deploy.sh: fdff55c2c84edd9082d10e759b3e7e13a5e30a2708192b01630c081bb3eb317f
+  recipe.yaml: b4dda148e1991c0c591f310ea71e45ef6926c66561ff2a5e401d084cca3feeb8
 gb300-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -3104,16 +3104,16 @@ gb300-oke-ubuntu-training:
   deploy.sh: 4ba968b8fd1f1acab904ebe4c7a3db4177f749fafd09562c91fe2cb72b0ab078
   recipe.yaml: 3fb18d4613ad4de63ec48c1acc0d56f04e43ae043dea553f568df9c4775ab172
 h100-aks-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -3198,12 +3198,12 @@ h100-aks-ubuntu-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: e9142080e83cbcd1ba79f1f2584513101cdeea61ede941b2e72af3cc7aeadd68
+  README.md: df3f21cb5f949d27cb09aaee58a8b02e9d2573d9dd7a00f2b10299160b9b59ee
   UPGRADING.md: 8200e50c4d4d4586ed5bc965d6ddf4bf0960f7f2696b50ae545720e25b606089
-  bundle-info.yaml: 5b2c79dabd6d779701d9cb2538a76dea533995c5c25845f45beaab490660d933
-  checksums.txt: 185e2ebe0af40abc2db8a01edb4a553099934446f3742a72747da14403e087dd
-  deploy.sh: e1ba7010852e217963fb1725528c2c4eeb059720e7c75375bc2ef5b9badbd6aa
-  recipe.yaml: 24f9d30c9c1bf389c1d68a8869de90e2c43dd890c8b1cbd1a6d3c303bcc54e87
+  bundle-info.yaml: 33d4b196f7f5bee33349cbf9ea4db8e35f6ea79604a864aaa413c758bca80796
+  checksums.txt: a9814a881b712b3684de39583a5c746dde4314e3d3c500758c23c004e161ba3b
+  deploy.sh: b88c7aedc92adf0a592ff69d73c5e34c5ef59a2c5cd59dfabc0165d872d2c4af
+  recipe.yaml: 8604312c5aa5cf2a99384366cb6de7350ff2b99b9742894f284ea7bd0238862c
 h100-aks-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -3548,20 +3548,20 @@ h100-cks-ubuntu-training:
   deploy.sh: 6ef45cc5788702a9f0e1fa90fcff29b2c5dca627be9bcbaf5ac5bee2f0abfd21
   recipe.yaml: 4a38f6afc435eaa9ce4fffa6dfeb3f658ce91ad18139c66e5bcd8fb29edd26b0
 h100-eks-amazonlinux-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -3633,27 +3633,27 @@ h100-eks-amazonlinux-inference-dynamo:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   020-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 122f466d2005050a5c43e459a004b842c2e5c718079ce8c536a933b98c452e94
+  README.md: 70cc40635ec1625adf2611a6cd222efbd606c3eb0fcd1cde133cd8296ae891cf
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
-  bundle-info.yaml: cb2181dabe072a2099bad84b79496f66b05f03cb9eb8c4caaf05191a40f8792d
-  checksums.txt: d28fd32fed337a425985d68fee6d964097d435be8eecd348a2b27d396b05c8bb
-  deploy.sh: e85d58b789988e871754054a9e3e076f70aa6880dda9943df74a74ffa29dfa19
-  recipe.yaml: 7a959d2adb3d223e57702614f0cb6d3268ca2de27ef42996177114220e03fc45
+  bundle-info.yaml: e2e46971f133a29a8a3dd51e2b668260ea4b3d95f74d848a6e5c180e28cabbc6
+  checksums.txt: cf8a631db1f2e97f2a37cbecc62d4573171281e78c298ce33ee57d48cba031a7
+  deploy.sh: 9d65fe85898b1e5aeccc944a974176f5e851a6302b2a5422cfa853c1f72c4f19
+  recipe.yaml: 89fcadd30cb5ad877fbd2bdb09fcc212873bc912fae92436bc4d385e5a7fa71a
 h100-eks-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -3730,27 +3730,27 @@ h100-eks-ubuntu-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 538abd93d759a211404ec1dcf0b16e983518c025cc4c2cf1ed494e437a3924f8
+  README.md: 4d595581ffe764f52c343373aa33eacc6b3def8bdb26260a7e78920bb71112e2
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
-  bundle-info.yaml: f00b4527bc106f903ad15f10138ec516ee1bd0bc0457ebb896dae0830d7fa093
-  checksums.txt: 5645b0ecb665b00c19957231a9c7a9cb0186c95b967f6b71f5d4744d2f0657f1
-  deploy.sh: ba326ec848a521bead621c800dc0129ca101e584678d662c47993d44a23e06ff
-  recipe.yaml: 96872833605b2aaa68ebc361b4498c82f3dd9db43d7fb95f03f10033da915006
+  bundle-info.yaml: de35a0a38e78a4d9e06cb0a837dcd2d805fd3790012479831ceb0756cb52ee82
+  checksums.txt: 0b330694ae31adde86e82e6b286a84ce1eb2c3ea26c21b21db81a8937c95ec8e
+  deploy.sh: 680085eae3d438e01be064f26b8020f3e5933e622bcd5ca316a324a472b34b09
+  recipe.yaml: e67fcce85c74ba3c7d95960cf610eded8a82391348c85b6bece59f5c6efca1c4
 h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -3831,29 +3831,29 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   022-dynamo-platform/install.sh: 406031b93913d35623fa03f917e48e0f84e1bf191bff50bb81f69fe0d1a0fdc6
   022-dynamo-platform/upstream.env: 5def06082a3b9d09b8e5038d44449acd93c805122d38ffdd84b5000b15d761e4
   022-dynamo-platform/values.yaml: f36027861a4bc1576716d7158b373f1eecce90811cdbc10749918949297920eb
-  README.md: a414dd5ad888fb29ef84677a3cdbe53884b208b997ff160c346f2b2ffee3f391
+  README.md: 0f280d361449ef8af6a1ff8bac0c8e63cbf58d817fd1489778af2f383b6d72df
   UPGRADING.md: bb1d0b6851ee63749cffbd4669fb62fec7c16c3b48f914be1874a980f2e75176
-  bundle-info.yaml: 892d8429d2b01fc578318bf6b89a59c35d5565d75e7597f4e5baa2d5770ab1b7
-  checksums.txt: 730bef5718748ac52518e587d043de3aa8b783a3d8c62a830f6e5b1f22b36872
+  bundle-info.yaml: 591273805050e8bca952d3c458317a2f266fbd5d2735f97597327f2dcbb56cb4
+  checksums.txt: bae726002edd2fefbac61a4070c56eeea7c1dc5b90f75266e2709739d6b14066
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 782d135af4fe5c9c75407002d00e17528b8fb7dfaecaf6a82c71af46214cda73
-  recipe.yaml: 8d32d3b3aa6ff93658ae331e2db6b024c4766fa8abe3ce5ee9774eea7f87baee
+  deploy.sh: ef1ab5cf42e932df04aef01a7d06c56d1fa0b2dd53d1bd4b888396c0c7ce986b
+  recipe.yaml: 5f40e348a93ef9907ed44e63db523e7a1ed1e36cc98496365f296dc6bb0e0be5
 h100-eks-ubuntu-inference-nim:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -3926,27 +3926,27 @@ h100-eks-ubuntu-inference-nim:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   020-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: b093b1114e6aaa45813f0dfefe553bcc1fd992e67830dc9a87d57a8d29484918
+  README.md: e188b7b44594b403ce5ad0036056b7be60526fd24f5cc27ac0d2837ba609cc57
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
-  bundle-info.yaml: cd87d22a2f3e066b718c79ec52fc9e3e21bbfbcd082ccc12f5ced27a21d66982
-  checksums.txt: c81ddb1df12c8c7a64afbe2e940cf0c21999b8c52e70f25f101c44d884456c7c
-  deploy.sh: 41d2a54ca9091b7da6ee47c127fe8a2dfba40a6b21eed1fdd1ee23b6a5391eef
-  recipe.yaml: 21a31daa5dd354a60912c742ed2e014db6e39f50bac1881d2d3d2f8f06f0a508
+  bundle-info.yaml: 7fe47b72cab8fff3df872ff075ea002d48db233aaffe17267bca02a7f71ce871
+  checksums.txt: 54fba572b3e426f43f91764163ec2d4dd452084fe5b87002c1c631c48af06ff8
+  deploy.sh: 8c0fe6047fc52f648d320529de06672d9fde08c2df3bf314524e66f507185024
+  recipe.yaml: 62847ca356ac9e8b564bacf4aecab876af64ea857a9108488357e11c519e4732
 h100-eks-ubuntu-inference-nim+lws:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-lws/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-lws/install.sh: cd5289ab75246e8cb42a45b45f0b5fb0b384dc95d936c6974928aeabf8539690
   004-lws/upstream.env: a6493f4dc8f02da76c60ba89142126dd58577daf7c66f9ddb5839d60876b3a75
@@ -4023,29 +4023,29 @@ h100-eks-ubuntu-inference-nim+lws:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 64527a2ce1a700a9302435785da223a20422c01b89efa945bc3b5634f0b9ef45
+  README.md: ac9992829d9edcc6d57d49fed3b40463f97775248b3e41029dd3b16e6ac650bd
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
-  bundle-info.yaml: ff0bfed8f87c0b96ba55994f1a5382b9235f841ce0db75f5d486bd4b674be6fb
-  checksums.txt: 100ba7f7f6fe0e5afeb1171b564379029320205e76c39210cd9906c5db22e18c
+  bundle-info.yaml: 0b6fffeb7294217e281536d7e6ec2125e061f6e18f457ccc62d253a1fa104596
+  checksums.txt: 0840d4c60901212dbf91a367c66ab99a5fc73b5bac5130e7722773a4fd19a513
   data/overlays/stock-render-opt-in.yaml: e9edcffa5bcbdb0d8b4d3417351f10384501f368791b9cc30934d0deaed6100b
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: e91b305505cdd7fb6af306c3c238945a11ca93955321efa054fd454130cca6a9
-  recipe.yaml: 566c05f6ace5ca51be06827c4b15054a41fb396eba69c0858bf9d9562d838b1b
+  deploy.sh: 777f7947010e146fed803de47f27dc63009d737aa19562524488aac2f2b2ff1f
+  recipe.yaml: 2265d449dc81f890d9108e266095dc24e889dd36e11f48357c378d569ce7f36f
 h100-eks-ubuntu-inference-runai:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-knative-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-knative-operator/install.sh: 9e5a4924425b157409ef1480d15e2a8d53fb7a457ef767fed2ca6b727f644122
   004-knative-operator/upstream.env: d996ee12087757ee3846fe55255af9094f9d037e2a87ebbf9ae8ae53c94850ba
@@ -4131,12 +4131,12 @@ h100-eks-ubuntu-inference-runai:
   023-runai-cluster/install.sh: ae940398e95bd7ff34c733dd2c0d83c660a396acb0516ac65c57543ecb15e5a1
   023-runai-cluster/upstream.env: cefc53873a73bc2c6782645d393c283bd0ff5209bb331e9071ad4155839c598e
   023-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
-  README.md: bda0aca3daa7e9ec22269bdee8ddb64edfc8dbe520c6431b67bc0f5ca4cd1c58
+  README.md: 50c4f041f2667f0cd5f5965889693e56bcd63de8cf6a1c293449124dc5107abc
   UPGRADING.md: e5fd3334ec042e3b09b215c5c1a3e1459fc99c1744d50d9afbfbc2d31be60808
-  bundle-info.yaml: a136b20a1c8652a01f65357a1fa81352e266abbcd5de75eb18276702231fd6c8
-  checksums.txt: 5e844f9febc8ba011dd0cca7d0fb79f324da6208d3866e9ab4f9f6194c5ef7ae
-  deploy.sh: 39420a4ee01daf2c4076da2d86f36e095bbe3a9e774d8ebac35cea04ec0de385
-  recipe.yaml: 010018f626d8ef75c07df814f9a09896b496120d767d8e5ec5e077de6c4bc2c2
+  bundle-info.yaml: 0ba4f325075550b1f2204243fdc5cdc6b50db033902dbac60435b5f70ef161fb
+  checksums.txt: 02f963902cec6572cdd6621743215a102f6cd4750d372cdeac8c3676b90acb83
+  deploy.sh: 1433ae885bae9e8af07722b9f032af489d289594594ebddf8e56f32580472b3c
+  recipe.yaml: 31cf02a526a3cd1c5b44f556876388abe08eb43456fa29e8966621ddd792c6ae
 h100-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -4310,98 +4310,6 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   checksums.txt: 9cca8e795ed85d1b860b54c3e09a33fb7a1144d482de34ad5492b5fe2cbe6063
   deploy.sh: 403426dbf471048b197cd538e70f1211f2c8e8dc99db45356cb5218b3a77c5df
   recipe.yaml: 83dfdbeba0613f56e0dc60b5c22de38bb8296c9f0980e36e460bdc1e5537824d
-h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
-  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
-  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
-  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
-  002-gateway-api-crds/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-gateway-api-crds/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
-  003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
-  003-nodewright-operator/values.yaml: 51fa2415047c28bd86ba33936eaa3de9f79c6ad8ed584a152570dd02e3112299
-  004-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
-  004-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  004-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  004-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
-  004-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
-  005-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  005-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
-  005-prometheus-operator-crds/upstream.env: e04172a7dacf508a709f2c22ec97d22f62eb65a9a45d28c5e07cb2819afba27d
-  005-prometheus-operator-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  006-aws-ebs-csi-driver/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  006-aws-ebs-csi-driver/install.sh: 08b9c236862f606ba75641433574c16e2e24445e9b6554f2f7a0f66269fa1409
-  006-aws-ebs-csi-driver/upstream.env: 14330cd8972c00e05e2850aa3107b735cb45726cebd6d77cd7d31667dbcef0d4
-  006-aws-ebs-csi-driver/values.yaml: 26021a90cb7e8c6692afae0ac3c443f33d94ee152a022c4fe33d4999e0819347
-  007-cert-manager/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  007-cert-manager/install.sh: 19fc4cb7a616f3ff925b0dbe42b8108c6de86533d22fb00869c39fc837ba7c0d
-  007-cert-manager/upstream.env: 2764a90d7fc112a85e6fedb47e28f526d950fab96e89657ac0991ea4f0b1f157
-  007-cert-manager/values.yaml: ce084da8e50e390f133c8b1598cc26d5cdc6655fc7e4a2a475a7fcbee4d8b22e
-  008-kube-prometheus-stack/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  008-kube-prometheus-stack/install.sh: 18bcfbf9b31b0aacfc29725d9bb636048f220dbff22fa21133d821e4f6eab24e
-  008-kube-prometheus-stack/upstream.env: 9403866dec8193f142353552bc95ad3be92f5d9854bf2e8c103bbc99b93d4767
-  008-kube-prometheus-stack/values.yaml: 4c81e1bef3e2dab901eba66a058faad6bd0cee7f061b07bcb51704c13a3c6568
-  009-k8s-ephemeral-storage-metrics/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  009-k8s-ephemeral-storage-metrics/install.sh: a481bd2562a1da4bb83f9a83c94926cb8db228655ce6b05087c5992e93dd3610
-  009-k8s-ephemeral-storage-metrics/upstream.env: 09dbc75f5ee13bfcad59410f7934b5ddec2f7dc5d57f8580428c0b4c30ff39c6
-  009-k8s-ephemeral-storage-metrics/values.yaml: bd965e10e0f6eca07d732ea00d66e8327c176acfdc52d998809f7d4d53e056e8
-  010-nfd/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  010-nfd/install.sh: 3c026e5973fb39ab50caab7562f820bbbbbf7148450767a576ff17030968dd52
-  010-nfd/upstream.env: d32e82295f07818de16529268751b4274b225110ad6b0ae02948a8084ccc311e
-  010-nfd/values.yaml: 87aaa7960bf7454e54cab513ac6a1de11746869c3f6f6dd4a65457396fc98915
-  011-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  011-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
-  011-gpu-operator/upstream.env: 8f416c0219ea7b7cb5cfa43c49405745eca2fb94d9f2175cf782b5b71334532d
-  011-gpu-operator/values.yaml: 7f465d78b38dd5d7aad6e8a7728d490205aa112316bf996e91f6705ddd3a20e7
-  012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  012-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
-  012-kai-scheduler/upstream.env: 36f56a0bb461a34a99d6c21ed0cd22ff4ea331b203a53f2fe0a4955546184ed4
-  012-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
-  013-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  013-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  013-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
-  013-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  014-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
-  014-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  014-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
-  014-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
-  014-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  015-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
-  015-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  015-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
-  015-nktp/upstream.env: 94169fe94a82d7b5544e2cb69c55ee3e1d009d7704307622fcfd074e002bcc2b
-  015-nktp/values.yaml: 1e07de644620a6405256863f12d6608f3f47c2688e46598990cabb32e91152d1
-  016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
-  016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  016-nvcre/install.sh: ddc06a43cecddb0289d472e0208f2383c93f84a756a2e815c411909890e86fba
-  016-nvcre/upstream.env: 1516d9d9b44093d7761cd5f0001b0436ac435f5398ab0c2ef880b74be3be6440
-  016-nvcre/values.yaml: 213c38a661cf5606f0e061303a022580ef57046d254abdf2ebe6b620efc8c451
-  017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
-  017-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
-  017-nvidia-dra-driver-gpu/values.yaml: 7bf8985108e1da33b92ff8b0f697a28c1e4e1d40f1d29745036e0074c3ddfed0
-  018-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
-  018-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  018-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
-  018-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  018-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
-  019-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
-  019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
-  019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 913670446e57a00dac5837c31f3120756fb42f7b6e04b43f6db0e2c950947cdb
-  UPGRADING.md: a71eab506897fce6ae33eae78ea7b1ee6c95dc557961b006e15e51c003df8745
-  bundle-info.yaml: feb1a4bd5976950cd68379b8a4e301d7bbef1bb1ce7e9f23500154feeca28bc3
-  checksums.txt: c5d2f7b6b2c805794773884f911e8488e42f626a02e15801c03d72a6d680b26d
-  data/overlays/stock-render-opt-in.yaml: f535ed282bac88a7db8b83a67d41298bc8bc80ad1f6c95ec5b1513c82b296da2
-  data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: a116f67781a30e33f60c2cad1ddb95f965c85082fac1bd2afe1f1ec183a4cac2
-  recipe.yaml: c581dce95a11e84ab8c63d87715416b94512c9e915025b2cc0f2ff86e9873c68
 h100-eks-ubuntu-training-kubeflow+nktp:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -5141,16 +5049,16 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   deploy.sh: 03a20bb76eb8bd7084401f8035a742129a8efbc1700df46c6f6264c7cb61c8b2
   recipe.yaml: c582ad2173ed48b6c263298ee2622bbad62d11cae95c0e1c5e127db4a12de12a
 h100-gke-cos-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -5237,23 +5145,23 @@ h100-gke-cos-inference-dynamo:
   022-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   022-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   022-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: fd63e09d718431794703a7a956b3bf78fa869b563ec54a80f4c053024e731e12
+  README.md: 3cf4e9c63ab630d5f4504496f0c7f1be75c558483a857695a5762366118a1492
   UPGRADING.md: 0bdec3b661ba049b49fa373ead1082138e27991e139daec27fe8d10425cc29bb
-  bundle-info.yaml: 27b886d03ed9c0e8371ec78251c210d2a43009ee85799f999518c04caa454121
-  checksums.txt: e7fd4fdbf830f245d98fa7ffd737504f89fd17e9b321437c74d76212a81ad88b
-  deploy.sh: 5874dda2f1c10a452246f49c78a8d342eafdcd66add7a924f964c238a17f0f11
-  recipe.yaml: c51990276d6c5f42b322ef93cbe15a45e91ff39a5171e91cd3a874135a8976ff
+  bundle-info.yaml: 524edc2bc11322a04edd8c62029259845eae6a1470c37e428ca25e5eccc5b75a
+  checksums.txt: 47a527b9d38a34a8f1fbd9fc1df94b2e1d9fdb60a0b439f19fb3caa6d7c9e7f6
+  deploy.sh: ff58d522de8bb63975b9a4be5ca8c294a58299faea7f03e3924af60eb54dfdcf
+  recipe.yaml: 7abdb185b234abec3443e9cd581fee3394fe5e712a023465bbb11463b7f16e2f
 h100-gke-cos-inference-dynamo+knative:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -5349,25 +5257,25 @@ h100-gke-cos-inference-dynamo+knative:
   024-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   024-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   024-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 47d0cd3e384a3b9fea7fb5b93da53512049c6122b34b983a933a3d8d2c89376e
+  README.md: e4058c08c2151a187ee029a3c2e1f193667f0eb0b4fdc0fb668b66a8d06b24b7
   UPGRADING.md: 0bdec3b661ba049b49fa373ead1082138e27991e139daec27fe8d10425cc29bb
-  bundle-info.yaml: ac648ced8f1181647cf3f620834b521b6cf35d93d524dc5524574afd24bb3cb8
-  checksums.txt: c3fcf638632dc6d936d7ce23fd3736c29860203ad9d745e04aadf1363071d630
+  bundle-info.yaml: 7e0ee4912ce8f84c76f17475fd3edcc834aa2b1c9f3866720e04c85ef87a8ccb
+  checksums.txt: e058fd9d98bb347308622bfd46ec7411c4be22b260a274a96534f47bdeba56ec
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: d0bfc13cddc97bddec7f3b344d469bae8d3d8197ba399f8e1f14bdd2d80f2a60
-  recipe.yaml: a6324d795a410da6c9b5ecd048d32a6b4b7a0e6b4e48a563764efd11e134ac47
+  deploy.sh: 285421c436462efae85c7b85feed1f0a1606918ed8aa3e8057fda7c22195d23e
+  recipe.yaml: 4e66b2dbc064241d17f1b9b92138e9ad96dd55917c8c570f340f8cd05fd29562
 h100-gke-cos-inference-runai:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
@@ -5463,12 +5371,12 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/install.sh: ae940398e95bd7ff34c733dd2c0d83c660a396acb0516ac65c57543ecb15e5a1
   024-runai-cluster/upstream.env: cefc53873a73bc2c6782645d393c283bd0ff5209bb331e9071ad4155839c598e
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
-  README.md: 76ef35b41238449b34b66e6bd847695b1365028cb5c1159c3ea9e8ad5cf3f07f
+  README.md: 86e2292d10605708759633acfea6354f62ac8b4005ed2708a5009762b6c6026a
   UPGRADING.md: ce4447a2240c1c69fdd73ee89eca6a632cb88eeb2117601203486b25e4ae3dbf
-  bundle-info.yaml: ad990c1eea424c0cd22fd55fd6678d18ce0756c8b67d7d74838b2aea69b7f051
-  checksums.txt: 1a0a7a282e12807375d756579c52a19a8d94501ca0de105bdee32763dafd7bf0
-  deploy.sh: 5f159e67928caa2580c7e90221ca04d33c811c04069bc3f9752d92b10685951a
-  recipe.yaml: fa676a41f8812b499ec0cd6c5b6877d966cc65304f850c81bcdbb2eff4d7ef6d
+  bundle-info.yaml: c53062a7548128a2aee9aa8353ec4e8e5ddc3d857c287511e332d498bccdd8f5
+  checksums.txt: 7a78859bec2ee62ffde99b18bd7db530ec35ffcd55bff647e4dd855fa27f4aac
+  deploy.sh: 4b702e9f958c40a0c163f06346581ce4af3676f4005cc4dafef61dd49be26d50
+  recipe.yaml: 48851d6b14c0f3dab700be5fb1e4f999e7818cfd9e368ad64ab92e543908f7fd
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5929,16 +5837,16 @@ h100-gke-cos-training-slurm:
   deploy.sh: bde27280860eb170808cbf0b58aaa8e2a16d0f1f10192ee5594f89f427e7c23e
   recipe.yaml: ae35974980626aa6055a903f79538b0aec6b756330758ae39e528911d65e4dad
 h100-kind-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -6010,12 +5918,12 @@ h100-kind-inference-dynamo:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: d147eda7530aed611f284b125cc7607f8751c7db33d2bcc48d567d70d3db9fae
+  README.md: c092d3f638086b7f5465707320e95e1b4a9d81b2bad24089ee7eeda979d1fedd
   UPGRADING.md: 5dc7e207fab248f7bdbc3aff77730b2e185b22b0b20d3cf4ec73875baf393803
-  bundle-info.yaml: 962f34f48ebc82751b574d9c81ddf9e060e6a926ce881eca8aae8865b583a30b
-  checksums.txt: d30798b566a939dbcdedd681ed7c36365bd20365156de89e8ceee1bd8ef8d8ba
-  deploy.sh: 53db37e379cc06613d1977eba76d997d237de49053af172527629bad961f583a
-  recipe.yaml: fab386d7371314d35021934393504237e4cb3eba64aa32b8bf54cf16301b3509
+  bundle-info.yaml: db05113ee68a03015bda06b04ca6974f56de4ef71d79a89087c5434578b6a39b
+  checksums.txt: 3cc95dfc05c1395ab968fb2e418b6130a401722cae556002f41ebdb6ba44d338
+  deploy.sh: 97f0d0f0d2acddb85e5d16bda2c643370949509469281e12e4a70c6c91cf3040
+  recipe.yaml: dee69bc923b7989234f2aebd8a298410195067581cd0fc4635f531965dbd1f38
 h100-kind-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6303,20 +6211,20 @@ h200-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: e4d55f7e71cd6c40a6aa2537cee35a3ff9fe5ed772dcc5b37d2c7c45e81f32cb
 h200-eks-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -6385,12 +6293,12 @@ h200-eks-inference:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: c7ebab63d1780d7b44af71b62e3074df8e573ce283d262a04390910ef1553815
+  README.md: 1595065d5f7c4a078ccd119d8e9f2b87b3efd54b2d439743afc978edbf8e4236
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
-  bundle-info.yaml: a129752ce3351a9866405347e5a061f144ad48f00fb1e1693760acdcfbb37e39
-  checksums.txt: 54ffdaa48bbe0ff57128b8031529f5bca0cc31ff1dd0bea3b3fcc6eca7a01994
-  deploy.sh: 79d8784d8a3889a41f3d41e84c74dadb1ae77630f3131c1bb04186bd57133abd
-  recipe.yaml: 19741119e1106286d850db08055a6f07d5ffe45c22985882a34c6ac810ef7f38
+  bundle-info.yaml: de8de1eda4856de1a364e7ddbdf981a446de7a41ef2873ff7a887b8dad164d15
+  checksums.txt: a242d2b7d1a28c1f03d4b48dc269a4c9eb96f755569ce26098304c094b3f0112
+  deploy.sh: 54a2bf94505d867268c42878317e6830abe7e6a9e20e187587b58cb48203cd9c
+  recipe.yaml: e85de5f1ab5e0c79e7f40d4541f3f03b13c5d24e63fb50004527f217e02315da
 h200-eks-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -6585,20 +6493,20 @@ l4-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: 6b42466230a1ed6bba2e0984f7cb8ba87f256963e79d112c3455be5c49822afc
 l4-eks-ubuntu-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -6662,12 +6570,12 @@ l4-eks-ubuntu-inference:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 2f10a2ffad42bec644996e71004dfd5cd153d45094ce9e88cb66a8557efc7695
+  README.md: 5362922e2c7e521abbc8dfe3c3ee1d40a7e4062700cd60cb33b2cd0d1082ae01
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
-  bundle-info.yaml: 67974711653776c1ca4f7e9c2414b796eae3874fa22b7d40867ce09576b1f97b
-  checksums.txt: 00d234bf5e92b9369036542349a956dfdc93b9a530f382ee7973bc4154764c83
-  deploy.sh: 09e3824aeba99a34678551ba185911f0588b2552c5dbb29a223d142bd8d02ecc
-  recipe.yaml: 7c04488914e5ea401ea1cf6fb6bc16b4d07fe3039512248ebde6b69f69d91fcb
+  bundle-info.yaml: e771b38072399efb9d4bc8f0f79bd395abe981a95e2b8e00efd2bd40573e4b5e
+  checksums.txt: 772ef7c51722fbb44900b18d24cae8cb33e2e3ba3d57e320ad16c12ec10b8e30
+  deploy.sh: 4c99a337d2cfa754677cbced26cfa4d20f7342be7f10ebfc2b86afeefdb46e3b
+  recipe.yaml: 0cd0873c973faaaf6cb656fa1e045d261d29b637281860c6db6fcac8d684e578
 l40-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6783,16 +6691,16 @@ l40s-any:
   deploy.sh: ff780856d8986514eddd2218a8a01aa2625992ff0b47a24c8e10d160057876ea
   recipe.yaml: 3c8765183cf18e25b24ec03a7d1d3f62781bac54d8c8c142cbdd201f76459f3b
 l40s-oke-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -6857,12 +6765,12 @@ l40s-oke-inference:
   017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   017-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   017-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 728fee6b06c2339388bf1b56bb5f3ded49d6fc221fe3be6d4b63dd22960e024f
+  README.md: 545c549e5c93fabe04368f29f2816c49ea3c185c48e175004d1d90be2d739aec
   UPGRADING.md: 8d6c0b9118207899316d739a9e285e4183eefb377d5b9190df456efe925d49e0
-  bundle-info.yaml: cbabb3757e32027e3c317f5e4a78f06af4dbfdb1b7d13bc3d52e4cad0048043e
-  checksums.txt: 5597b653757a9f304c9a0ce689122b372c396c644dda3888aea9e89fe5bcfdc8
-  deploy.sh: b576f2bec8a847933d8ad7f30bff01b50dcef2fd798e23924312e538e3e4de3f
-  recipe.yaml: 3ec03ff255be33a8e8f88fd81398f59a5ec2aafdf507b1200b499ff3f54e4d5d
+  bundle-info.yaml: e683354d4638ea456e021aebdacaf81713b665855a976fa3860abb09ae883996
+  checksums.txt: 7f39c139ab5018ad75cfd7ace7438bd70f705638eb1e3f0a04b38c53e436de90
+  deploy.sh: 42e9227289d76ce8af57d4add5cf87d6b532733b2f9cd6e4fa5ba107528a3f86
+  recipe.yaml: 17f75c1cf2cdb75fb7a4b283ffee19eeb91c8663a74f62d1093c18249e0031bd
 l40s-oke-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7316,20 +7224,20 @@ rtx-pro-6000-cks-ubuntu-training:
   deploy.sh: 6ef45cc5788702a9f0e1fa90fcff29b2c5dca627be9bcbaf5ac5bee2f0abfd21
   recipe.yaml: 220039f349715bad31a4bbd189a2e263507e10a9a3542de9a3238d54e08567fd
 rtx-pro-6000-eks-amazonlinux-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7393,27 +7301,27 @@ rtx-pro-6000-eks-amazonlinux-inference:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 0804e77df5bf7bc1ba359a3f11d28a67a80ae65f0afe8d39f26b396f14bac527
+  README.md: a7d0fdcc312efc5ba063966af2a147732fd125596de466d8f30f3e1ed43d66b6
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
-  bundle-info.yaml: 27a314b0d2d8c5677fd716a76bd58f8ade84490ce9fde94f95fa33841aee76fc
-  checksums.txt: f9cc0b9174d9d9443658b5f0392ee43360fadfab8d78f4e68bdc0d381142c1e0
-  deploy.sh: 74954947e5b90754b88d155d27abfc9ce3b9c4a7b95e6c47d843e03d61f149b6
-  recipe.yaml: 4e65140897e2dfb104696150aa595fdd511a993cb408241f9dbfcf42261c184e
+  bundle-info.yaml: 4a67a7613c830417a40304e8ca668913e7523af1f22b1c328621dba9bf9c806c
+  checksums.txt: 92affd9b3404f3b9c1eb47b8adcd1c59de667a0639d9de616b17e64ba9336cb2
+  deploy.sh: 0c4695d2f7fe9b1c63359ef885b1b139f9366ace2f5a491eea71b3dee8096066
+  recipe.yaml: f237dd15379b0c9950fe03f495deba807e53ddb4120067904be759e22f089571
 rtx-pro-6000-eks-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7490,27 +7398,27 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: b48a24d452ffcf0c8673b449230e9ab3984c99bb26bfad2bd7db5ff774a24ae4
+  README.md: 28eff2e1f5f067a8b2edc3ddab58f9e97c496fb2834d51a1b618c353359bc39a
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
-  bundle-info.yaml: 4290babb3a74de762a6b27b98fd03ec48eebb9e61c31ac525484e0697dd55a4e
-  checksums.txt: bed07f423b8f5eda858bc866f94dc81bc7983830a4e968d055918d0fbad8a99a
-  deploy.sh: ba326ec848a521bead621c800dc0129ca101e584678d662c47993d44a23e06ff
-  recipe.yaml: 15ce962092e3c5d6f5f81dfc2dd237a325cb3b0a9db7ed00ac0e67aaf1ff3647
+  bundle-info.yaml: 9b0e564827848154644677090ea65315a1baf15de6d3d6b66b8072b484783149
+  checksums.txt: 9285fef7acc905dff452e0ea390737250eac90b023f97d3e2065cb10788912ac
+  deploy.sh: 680085eae3d438e01be064f26b8020f3e5933e622bcd5ca316a324a472b34b09
+  recipe.yaml: 232f8c549e8ce666071ab62b0889730b92d4bd74422c4796b5240f89915aef3f
 rtx-pro-6000-eks-ubuntu-inference-nim:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
-  003-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
-  003-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
+  001-aws-efa/upstream.env: 40ada2eece29de0a159d1011f6c62b05f1e6841ee4d746098ef9c8ae1b472342
+  001-aws-efa/values.yaml: f30e2e4b1075d963a7e248bbb8a232a49673890eccd1e16c84ce6fa70990764b
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7583,12 +7491,12 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   020-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 8721bdb31cf3b69b6bada6a4c3525a351925728ac17ea2be8b42780a2f2abe40
+  README.md: 361cb71d04ef94e11fe645f382a5afa9ff49da7c9f637798316e49b12b62751c
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
-  bundle-info.yaml: 8687320504793bc22498e9d3bea28b98819657637b46942c95dea4e254f2fa3a
-  checksums.txt: a840bf54415169b547018c9fc938604ebd11c6350f0290d4dd3df28a980930de
-  deploy.sh: 41d2a54ca9091b7da6ee47c127fe8a2dfba40a6b21eed1fdd1ee23b6a5391eef
-  recipe.yaml: a79ce98c63afe3064c73a26325512bf34801f34ddfd356b12a3d597e0dfa2b17
+  bundle-info.yaml: 05ba61ba4021eebafcd31f78bc367acd41467174ae619b2f1f9a4e5be02683a1
+  checksums.txt: bda7e828fef83873f47a5683b74c59831083d8188c7516dfb9043c7575b99752
+  deploy.sh: 8c0fe6047fc52f648d320529de06672d9fde08c2df3bf314524e66f507185024
+  recipe.yaml: ed8e2dfba389dca602a8c6545e2507472ee560a8f6fa968b33a54c65183101dd
 rtx-pro-6000-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -7669,16 +7577,16 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   deploy.sh: cfd87db1fa830dd0ad92c54894d4447835960ffcc65eaa7797c201b679c7d27c
   recipe.yaml: bddf88a077f6fcd18f06e9d9a5a855e5ca617b6ea909978601a647af0a61729c
 rtx-pro-6000-lke-ubuntu-inference:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7738,12 +7646,12 @@ rtx-pro-6000-lke-ubuntu-inference:
   016-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   016-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   016-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 6badbc6ffc006085e7e8bc722a67f44683036a37debc7b67fb241f00b0cb448a
+  README.md: 55d906143845b48397e57c506503952104f2a6724912e1195e030767d11d5768
   UPGRADING.md: 8d6c0b9118207899316d739a9e285e4183eefb377d5b9190df456efe925d49e0
-  bundle-info.yaml: c7a057bd3160ba4f05bb1beb07c7ceca77a3541bd815c8d83751514f12f4e911
-  checksums.txt: 2a399426e52d379ef8d0cab13cfa46dfdfce483ba832ae2a8cb7902b8a81444f
-  deploy.sh: 433698ff751da262d02e8a0d227c7236008f4dd8fba3663a937040ae579f5b7a
-  recipe.yaml: 7707e1d367396acc1848d6e837fc46de021bf5e032077736a2076a6f01d08642
+  bundle-info.yaml: 7836061497387f3ea9077cc73cbe3ddda73b2dbfa75a7e7ec74f2d6889383e11
+  checksums.txt: c9b0ccdb8d19348629975709d999ddb3f97721d6d291d377582bb7f0759404f9
+  deploy.sh: 5fb3b9df5c0178f430a7dd40a468fdfca05ab8ab6e445f4f7daa11687ff07fd8
+  recipe.yaml: 10c099395aa945cb626f71c28d0b738467946e53d20be249851458b42d1f8499
 rtx-pro-6000-lke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7811,16 +7719,16 @@ rtx-pro-6000-lke-ubuntu-training-kubeflow:
   deploy.sh: 42ce635ea3d5c50c050dbdf44c2e64269227aacb4f2d8501e90a48b0cb994eda
   recipe.yaml: 205adb20d8ea3b30e053aebde346bf8ba3b8390019e502f222290f8cdcefbbff
 vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
+  001-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  001-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  001-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  001-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  001-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  002-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  002-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   003-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   003-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7888,12 +7796,12 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: a961db6436de204c17d8bae7126ddf9e9d323014f81d8de78828c81bd0c7e93d
+  README.md: 325b4e470c2b51823c0d7f722219e66113d897c49ad48db239047b199837019b
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: c8588906e44d862336bf85561515f5e182b9027b6968f0934e29ca7e55860e1e
-  checksums.txt: ce086551a83049e0bab6cf35f524feeae4cb6851f48cbb81e11c209eee17ffce
-  deploy.sh: 87b3682f26ec10bebba785a845a1497f23d7cdbaf243ae14aca4c0837cb738ce
-  recipe.yaml: 378cca49a3aab317435a6e3b4669ddef71fddda035dc39c35e5c31d19dab4f56
+  bundle-info.yaml: b5e28d611243adf1db97ee27c38096402a0eebe70911c6a3a46bf6118af59311
+  checksums.txt: 9672a1345084b66554807cd66255bc4a6bf061515a5856b5cb6f22e184b5d07e
+  deploy.sh: fdff55c2c84edd9082d10e759b3e7e13a5e30a2708192b01630c081bb3eb317f
+  recipe.yaml: 8ab6970a7d71ffbe8711c4374dfe32df10a64373ac391e65732fbfaa2cdd6c79
 vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7980,22 +7888,22 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
   recipe.yaml: 053acfebae53964d978e689a4c63c681f09bc9344df757f7172cb397af5e5145
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
-  001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
-  001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
-  001-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  002-agentgateway-crds-post/Chart.yaml: df6bc193db72dc2f74895e329d5fa8c7e185ed5908ead02ec92fcd0ffaae7aec
-  002-agentgateway-crds-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  002-agentgateway-crds-post/install.sh: 24d659ee11abd79f8be8243ad3c589aaf53dbc26eed49318af2d5e413ae400a4
-  002-agentgateway-crds-post/templates/gateway-api-crds.yaml: b5c4de4a535e22ca770f68f2f514007c53b23b4eca7dcedee53e1e430fe0d8c8
-  002-agentgateway-crds-post/templates/inference-extension-crds.yaml: 1c436040dbd2be09155c7201edefb9120f75b603590e7fb197aa7bd98149e60d
-  002-agentgateway-crds-post/templates/tlsroute-crd.yaml: 4b6a385fb81697ab6e11e05199542b6ca9ebe8d88afd6296e9b4f35d94b090b9
-  002-agentgateway-crds-post/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
-  003-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
-  003-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  003-dranet/install.sh: 73c95f06b87cec0844c51cffb5eff5cf4333d51d6bde9750b935fb3089756a4b
-  003-dranet/templates/dranet.yaml: 3eb494a0fd51202ca8bb57147aff0414af1f3771e388548482caedd3b27cc5d5
-  003-dranet/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
+  001-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  001-dranet/install.sh: 73c95f06b87cec0844c51cffb5eff5cf4333d51d6bde9750b935fb3089756a4b
+  001-dranet/templates/dranet.yaml: 3eb494a0fd51202ca8bb57147aff0414af1f3771e388548482caedd3b27cc5d5
+  001-dranet/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/Chart.yaml: e994306ce475a5f04794ffa3c4d5a076f06e7c1cb567050794d5248eb6e93845
+  002-gateway-api-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  002-gateway-api-crds/install.sh: b00af8654d98f225c599845cd467f20424b9a047bdfdacae386984c0dab40fc8
+  002-gateway-api-crds/templates/gateway-api-crds.yaml: f9ac57ba0943f08d1e2faadccf04f31256119e5caecfd8263a6a515b7cd82db3
+  002-gateway-api-crds/templates/inference-extension-crds.yaml: 742aedd0f96486aeaa156312d6a8682552a00cb1282aead247b52e96ea59dcb5
+  002-gateway-api-crds/templates/tlsroute-crd.yaml: 4b6a385fb81697ab6e11e05199542b6ca9ebe8d88afd6296e9b4f35d94b090b9
+  002-gateway-api-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  003-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
+  003-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
+  003-agentgateway-crds/values.yaml: f6ded79ccc11132cec0b9dbbf1248ba5862248b9e4daea35c21e60e28c078b12
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -8068,12 +7976,12 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   020-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 48f4a9c19f5ba2628b6dade5f11cc311a64c14022e6652af48ba36b92282866d
+  README.md: 259444d5199138e68f121aab16ec69792f5db336f2b10905bd11a3d9b033b547
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: b9cacfc64fc4cfa1977cee252946ea33c35949f134954985c294a89b93ee3645
-  checksums.txt: 629bda28e028aeb3d47ff57db69f0205f8a05b04167a5ceea0a0db94f2eeb293
-  deploy.sh: 4ece2e701ce0a52405f85e95ef4cdd4e4bdb1f2a04097f3d31b9c74546b5f608
-  recipe.yaml: ce0c295d59608f5917375af9f9b66aaadfe3792b54340122d18a1deab2abac5e
+  bundle-info.yaml: 66353ab24ea07351f04a9c811ca4df8a82ae314e7748e1b5dfe92cab97cae293
+  checksums.txt: f049958c3d77882e66c726f4f6e69c354199d726620552b5648dc6024f6551b8
+  deploy.sh: 237aff9684bcbfa24b7ee06edfa62c98611ed9aec4c04a374b759c31e4779ea4
+  recipe.yaml: 060c3ef13435d84353524a305d665d1eaf8d8e43d6e0f1fd541a51c671a91ba3
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   001-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
   001-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26

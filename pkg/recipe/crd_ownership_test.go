@@ -921,9 +921,9 @@ func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
 	}
 }
 
-// conflictingInferenceOverlay returns the eks-inference overlay with a
-// gateway-api-crds ref that lists the manifest agentgateway-crds already
-// carries, plus extra lines appended to that ref.
+// conflictingInferenceOverlay returns the eks-inference overlay with a ref to
+// example-crds, a component of the external registry, that lists a manifest
+// gateway-api-crds already carries, plus extra lines appended to that ref.
 func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, extra string) *LayeredDataProvider {
 	t.Helper()
 	ctx := context.Background()
@@ -933,20 +933,26 @@ func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, e
 	}
 	conflicting := strings.Replace(string(overlay), "  componentRefs: []",
 		"  componentRefs:\n"+
-			"    - name: gateway-api-crds\n"+
+			"    - name: example-crds\n"+
 			"      type: Helm\n"+
 			"      manifestFiles:\n"+
-			"        - components/agentgateway-crds/manifests/gateway-api-crds.yaml\n"+extra, 1)
+			"        - components/gateway-api-crds/manifests/gateway-api-crds.yaml\n"+extra, 1)
 	if conflicting == string(overlay) {
 		t.Fatal("eks-inference overlay no longer has an empty componentRefs list to extend")
 	}
-	registry, err := embedded.ReadFile(ctx, RegistryFileName)
-	if err != nil {
-		t.Fatalf("read registry: %v", err)
-	}
+	const registry = `apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: example-crds
+    displayName: example-crds
+    class: ops
+    helm:
+      defaultRepository: ""
+      defaultNamespace: example-system
+`
 	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
-			RegistryFileName:                   registry,
+			RegistryFileName:                   []byte(registry),
 			overlaysDir + "eks-inference.yaml": []byte(conflicting),
 		}),
 	})
@@ -976,9 +982,8 @@ func TestBuilderAllowsOverlayDisabledCRDOwner(t *testing.T) {
 
 // Guards a sentence in docs/integrator/data-extension.md, not a rule of the
 // ownership check: on a recipe that takes agentgateway-crds from the
-// platform-inference mixin, an overlay cannot disable that component, so only
-// gateway-api-crds can be disabled there. Update the page if the mixin merge
-// rule is relaxed and this starts to pass.
+// platform-inference mixin, an overlay cannot disable that component. Update
+// the page if the mixin merge rule is relaxed and this starts to pass.
 func TestBuilderRejectsDisablingMixinCRDOwner(t *testing.T) {
 	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
 		"    - name: agentgateway-crds\n      overrides:\n        enabled: false\n")
@@ -1008,9 +1013,9 @@ func captureCRDOwnershipWarnings(t *testing.T) (*bytes.Buffer, *[]deprecation.No
 	return &logs, &notices
 }
 
-// An external overlay that adds gateway-api-crds beside the agentgateway-crds
-// ref the platform-inference mixin carries, both listing the same vendored
-// manifests, resolved before the check existed. Through v1.x it still
+// An external overlay that adds a component beside the gateway-api-crds ref
+// the platform-inference mixin carries, both listing the same vendored
+// manifest, resolved before the check existed. Through v1.x it still
 // resolves, with a warning that names both owners and a deprecation notice.
 func TestBuilderWarnsOnDuplicateCRDOwners(t *testing.T) {
 	ctx := context.Background()
@@ -1022,7 +1027,7 @@ func TestBuilderWarnsOnDuplicateCRDOwners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildFromCriteria() error = %v, want the recipe accepted with a warning", err)
 	}
-	if want := "installed by both agentgateway-crds and gateway-api-crds"; !strings.Contains(logs.String(), want) {
+	if want := "installed by both example-crds and gateway-api-crds"; !strings.Contains(logs.String(), want) {
 		t.Errorf("warning %q does not contain %q", logs, want)
 	}
 	if len(*notices) != 1 || (*notices)[0] != crdOwnershipNotice {
@@ -1240,9 +1245,9 @@ func TestYAMLDocuments(t *testing.T) {
 // manifests, the largest CRD files a shipped recipe lists, is worth watching.
 func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
 	ctx := context.Background()
-	refs := []ComponentRef{{Name: "agentgateway-crds", ManifestFiles: []string{
-		"components/agentgateway-crds/manifests/gateway-api-crds.yaml",
-		"components/agentgateway-crds/manifests/inference-extension-crds.yaml",
+	refs := []ComponentRef{{Name: "gateway-api-crds", ManifestFiles: []string{
+		"components/gateway-api-crds/manifests/gateway-api-crds.yaml",
+		"components/gateway-api-crds/manifests/inference-extension-crds.yaml",
 	}}}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -1252,9 +1257,9 @@ func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
 	}
 }
 
-// On a recipe that takes agentgateway-crds from the platform-inference mixin,
-// an overlay cannot swap the CRD owner, but a --data directory can replace the
-// mixin file. The replacement declares gateway-api-crds and another gateway.
+// On a recipe that takes agentgateway from the platform-inference mixin, an
+// overlay cannot take it out, but a --data directory can replace the mixin
+// file. The replacement declares gateway-api-crds and another gateway.
 func TestBuilderResolvesReplacedInferenceMixin(t *testing.T) {
 	const (
 		registry = `apiVersion: aicr.run/v1beta1
@@ -1278,8 +1283,8 @@ spec:
     - name: gateway-api-crds
       type: Helm
       manifestFiles:
-        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
-        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+        - components/gateway-api-crds/manifests/gateway-api-crds.yaml
+        - components/gateway-api-crds/manifests/inference-extension-crds.yaml
 
     - name: example-gateway
       type: Helm

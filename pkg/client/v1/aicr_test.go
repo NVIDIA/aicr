@@ -3555,7 +3555,7 @@ func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
 		t.Fatal("setup: baseline resolved fewer than two Helm components")
 	}
 
-	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	const crds = "components/gateway-api-crds/manifests/gateway-api-crds.yaml"
 	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n"
 	for _, name := range helm {
 		doc += "  - name: " + name + "\n    type: Helm\n    manifestFiles:\n      - " + crds + "\n"
@@ -3579,7 +3579,7 @@ func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
 // The CRD ownership warning describes the recipe that is emitted, so it is
 // issued once, after the prior artifact's manifest lists are applied.
 func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
-	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	const crds = "components/gateway-api-crds/manifests/gateway-api-crds.yaml"
 	ctx := t.Context()
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
 	overlay, err := embedded.ReadFile(ctx, "overlays/eks-inference.yaml")
@@ -3587,16 +3587,23 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 		t.Fatalf("setup: read eks-inference overlay: %v", err)
 	}
 	conflicting := strings.Replace(string(overlay), "  componentRefs: []",
-		"  componentRefs:\n    - name: gateway-api-crds\n      type: Helm\n      manifestFiles:\n        - "+crds+"\n", 1)
+		"  componentRefs:\n    - name: example-crds\n      type: Helm\n      manifestFiles:\n        - "+crds+"\n", 1)
 	if conflicting == string(overlay) {
 		t.Fatal("setup: eks-inference overlay no longer has an empty componentRefs list to extend")
 	}
-	registry, err := embedded.ReadFile(ctx, recipe.RegistryFileName)
-	if err != nil {
-		t.Fatalf("setup: read registry: %v", err)
-	}
+	// example-crds is a second owner of a manifest gateway-api-crds carries.
+	const registry = `apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: example-crds
+    displayName: example-crds
+    class: ops
+    helm:
+      defaultRepository: ""
+      defaultNamespace: example-system
+`
 	dir := providertest.WriteDir(t, map[string][]byte{
-		recipe.RegistryFileName:       registry,
+		recipe.RegistryFileName:       []byte(registry),
 		"overlays/eks-inference.yaml": []byte(conflicting),
 	})
 
@@ -3631,7 +3638,7 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 	}
 	manifests := []struct {
 		name string
-		// priorManifest is what the prior artifact lists for gateway-api-crds.
+		// priorManifest is what the prior artifact lists for example-crds.
 		priorManifest string
 		wantWarnings  int
 	}{
@@ -3665,7 +3672,7 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 
 			prior := filepath.Join(t.TempDir(), "prior.yaml")
 			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
-				"  - name: gateway-api-crds\n    type: Helm\n    manifestFiles:\n      - " + tt.priorManifest + "\n"
+				"  - name: example-crds\n    type: Helm\n    manifestFiles:\n      - " + tt.priorManifest + "\n"
 			if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
 				t.Fatalf("setup: write prior: %v", writeErr)
 			}
