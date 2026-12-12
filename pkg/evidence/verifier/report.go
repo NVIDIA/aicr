@@ -145,10 +145,11 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 //
 // Otherwise the two absent outcomes are listed by name rather than ranked, and
 // both are reported when both occur. Naming them is what makes the line worth
-// reading: intent and platform are recorded as unknown on every run, because
-// pkg/fingerprint.MatchWith passes fingerprintCaptured=false for them and no
-// measurement can yield them, so a bare "some dimension is unknown" would be
-// true of every report and would distinguish nothing. Naming the dimensions
+// reading: intent and platform are recorded as unknown whenever the recipe
+// declares them, because pkg/fingerprint.MatchWith passes
+// fingerprintCaptured=false for them and no measurement can yield them. Every
+// leaf recipe declares an intent, so a bare "some dimension is unknown" would
+// be true of nearly every report and would distinguish nothing. Naming them
 // separates that routine case from the one this exists for — an accelerator
 // the recipe specified and the snapshot never resolved.
 func fingerprintVerdict(m fingerprint.MatchResult) string {

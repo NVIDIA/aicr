@@ -46,10 +46,12 @@ func TestRenderMarkdown_FingerprintVerdicts(t *testing.T) {
 			wantRow:     "| service | not-inferable recipe=generic snapshot=metal3 |",
 		},
 		{
-			// The shape MatchWith actually emits: all six dimensions, with
-			// intent and platform unknown by construction (it passes
-			// fingerprintCaptured=false for both). A healthy run still carries
-			// unknowns, so the verdict has to name them to say anything.
+			// The shape MatchWith actually emits: all six dimensions. Intent
+			// and platform are unknown whenever the recipe declares them,
+			// since MatchWith passes fingerprintCaptured=false for both; a
+			// recipe that leaves one wildcard matches instead, as platform
+			// does here. A healthy run still carries unknowns, so the verdict
+			// has to name them to say anything.
 			name: "healthy run still has intent unknown",
 			match: fingerprint.MatchResult{Matched: true, PerDimension: []fingerprint.DimensionDiff{
 				{Dimension: fingerprint.DimensionService, RecipeRequires: "eks", FingerprintProvides: "eks", Match: fingerprint.DimensionMatched},
@@ -77,6 +79,20 @@ func TestRenderMarkdown_FingerprintVerdicts(t *testing.T) {
 			}},
 			wantVerdict: "✓ no criteria dimensions mismatched; not verified: accelerator, intent (see rows)",
 			wantRow:     "| accelerator | unknown recipe=vera-rubin-nvl72 snapshot=(not captured) |",
+		},
+		{
+			// os and intent are unknown in that order in PerDimension, which is
+			// not alphabetical. Sorting the names in dimensionsWith would
+			// render "intent, os" and fail here; the previous two-name fixture
+			// happened to be alphabetical and could not catch it.
+			name: "names follow PerDimension order, not alphabetical",
+			match: fingerprint.MatchResult{Matched: true, PerDimension: []fingerprint.DimensionDiff{
+				{Dimension: fingerprint.DimensionService, RecipeRequires: "eks", FingerprintProvides: "eks", Match: fingerprint.DimensionMatched},
+				{Dimension: fingerprint.DimensionOS, RecipeRequires: "ubuntu", Match: fingerprint.DimensionUnknown},
+				{Dimension: fingerprint.DimensionIntent, RecipeRequires: "training", Match: fingerprint.DimensionUnknown},
+			}},
+			wantVerdict: "✓ no criteria dimensions mismatched; not verified: os, intent (see rows)",
+			wantRow:     "| os | unknown recipe=ubuntu snapshot=(not captured) |",
 		},
 		{
 			// Both caveats at once. The generic-service disclosure that
@@ -115,8 +131,13 @@ func TestRenderMarkdown_FingerprintVerdicts(t *testing.T) {
 				Predicate: &attestation.Predicate{CriteriaMatch: tt.match},
 				Exit:      ExitValidPassed,
 			})
-			if !strings.Contains(md, tt.wantVerdict) {
-				t.Errorf("verdict %q missing from:\n%s", tt.wantVerdict, md)
+			// The whole line, not a substring of it. Contains alone would pass
+			// when caveats are appended to a verdict that claims to stand
+			// alone — which is exactly what "mismatch subsumes unknown" is
+			// there to rule out. writeFingerprint renders the verdict on its
+			// own line between the heading and the table.
+			if !strings.Contains(md, "\n"+tt.wantVerdict+"\n") {
+				t.Errorf("verdict line %q missing from:\n%s", tt.wantVerdict, md)
 			}
 			if !strings.Contains(md, tt.wantRow) {
 				t.Errorf("row %q missing from:\n%s", tt.wantRow, md)
