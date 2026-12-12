@@ -572,7 +572,7 @@ A `FAILED` verdict with no rule flags ends with the verdict itself.
 | `only the first 300 files checked` | A file list the compare API capped. |
 | A path label, such as `CI definition`, `Makefile`, `tools/`, `script`, `Go module files`, `agent instructions` or `CodeRabbit config` | A changed or renamed file under a path that decides what CI runs, how it builds, or what agents are told. |
 | A code label, such as `runs processes`, `network access`, `reads the environment`, `TestMain`, `credential name`, `network tool` or `home or runner path` | An added line that does more than build and test AICR. The Go labels apply only to `.go` files. |
-| `long base64-like string`, `hex-escaped bytes`, `hidden Unicode` | An added line that could hide a payload or disguise code. |
+| `long base64-like string`, `hex-escaped bytes`, `hidden Unicode` | An added line that could hide a payload or disguise code. Hidden Unicode is any character Unicode marks as default-ignorable, such as zero-width, direction-control and tag characters, plus the Arabic letter mark. The emoji variation selector U+FE0F is not flagged. |
 | `very long added line` | An added line over 4,000 characters. The other line rules skip it. |
 | `no text diff (binary or too large)` | An added or changed file with no patch to read. |
 | `text aimed at automated reviewers` | An added line, or the PR title or description, addressed to a reviewing bot or model. |

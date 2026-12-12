@@ -96,7 +96,9 @@ const anyPatterns = [
   [/\b(curl|wget|nc|ncat)\s/, 'network tool'],
   [/[A-Za-z0-9+/]{200,}={0,2}/, 'long base64-like string'],
   [/(\\x[0-9a-fA-F]{2}){8,}/, 'hex-escaped bytes'],
-  [/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u, 'hidden Unicode'],
+  // Characters Unicode marks as invisible, plus the Arabic letter mark; U+FE0F
+  // only selects the emoji form of the character before it.
+  [/(?!\uFE0F)[\p{Default_Ignorable_Code_Point}\u061C]/u, 'hidden Unicode'],
 ];
 // Docs mention these paths legitimately, so only other files are checked.
 const homePathPattern = [
