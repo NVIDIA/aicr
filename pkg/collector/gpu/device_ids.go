@@ -179,7 +179,9 @@ var gpuDeviceIDToSKU = map[string]string{
 // table assigns the rest of 3041's subsystems, 2304 through 230a, to the
 // board's vGPU profiles ("Vera Rubin NVL72-1-35C" and siblings), which this
 // table excludes by scope along with every other vGPU/GRID identity. See
-// src/nvidia/generated/g_nv_name_released.h in NVIDIA/open-gpu-kernel-modules.
+// src/nvidia/generated/g_nv_name_released.h in NVIDIA/open-gpu-kernel-modules
+// at 620.70.10; the rows first appear in 620.70.06, and the 615 branch that
+// motivated this lookup carries none of them.
 var subsystemQualifiedSKUs = map[string]map[string]string{
 	// Rubin.
 	"3041": {"221a": skuVRNVL72}, // Vera Rubin NVL72
