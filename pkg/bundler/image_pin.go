@@ -30,7 +30,8 @@ import (
 // pinRenderedImage pins item.Image to dgst by writing each string of
 // item.PinValues(dgst) into values at its dotted path, creating missing
 // intermediate maps. item must come from bom.ParseDeclaredImages, which checks
-// its image and that its paths are well formed and overlap no other item's.
+// its image and that its paths are well formed and overlap no other path of
+// the same or another item.
 // A path that is absent or holds a string, a number, a bool or null is written
 // whatever it held. It returns an ErrCodeInvalidRequest error naming the image,
 // and leaves values unchanged, when:

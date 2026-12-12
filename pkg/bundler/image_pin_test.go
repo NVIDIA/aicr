@@ -406,6 +406,23 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			want:   `path "operator.image" holds a map or a list`,
 		},
 		{
+			name:   "path holds an array",
+			values: map[string]any{"operator": map[string]any{"image": [1]string{pinTestSecret}}},
+			item:   valid,
+			dgst:   pinTestDigest,
+			want:   `path "operator.image" holds a map or a list`,
+		},
+		{
+			name: "two paths fail and the error names the first in sorted order",
+			values: map[string]any{
+				"a": map[string]any{"image": map[string]any{"token": pinTestSecret}},
+				"z": map[string]any{"tag": map[string]any{"token": pinTestSecret}},
+			},
+			item: pinItem(&bom.ImagePin{Tag: pinPath("z.tag")}, &bom.ImagePin{Reference: pinPath("a.image")}),
+			dgst: pinTestDigest,
+			want: `path "a.image" holds a map or a list`,
+		},
+		{
 			name:   "second pin fails and the first stays unwritten",
 			values: map[string]any{"z": pinTestSecret},
 			item:   pinItem(&bom.ImagePin{Reference: pinPath("a.image")}, &bom.ImagePin{Tag: pinPath("z.tag")}),
