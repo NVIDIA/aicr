@@ -1071,20 +1071,66 @@ type validatorEntry struct {
 	node *yaml.Node
 }
 
-// validatorNameKey is the field that names a validator in its catalog.
-const validatorNameKey = "name"
-
-//nolint:unparam // the error result is yaml.Unmarshaler's fixed contract
 func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
-	*v = validatorEntry{node: node}
-	if node.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			if node.Content[i].Value == validatorNameKey && node.Content[i+1].Kind == yaml.ScalarNode {
-				v.name = node.Content[i+1].Value
+	// Aliases are expanded so the entry stands alone: merging reorders and
+	// replaces entries, which would otherwise put an alias before its anchor,
+	// or leave a name written as an alias unread.
+	budget := maxYAMLExpandNodes
+	resolved, err := expandYAMLAliases(node, 0, &budget)
+	if err != nil {
+		return err
+	}
+	// The name is decoded the way the typed loader decodes it, so a merge
+	// key (<<) and a name that overrides a merged one resolve the same way.
+	// A name that is not a string is left empty for the loader to report.
+	var named struct {
+		Name string `yaml:"name"`
+	}
+	if decodeErr := resolved.Decode(&named); decodeErr != nil {
+		named.Name = ""
+	}
+	*v = validatorEntry{name: named.Name, node: resolved}
+	return nil
+}
+
+// Alias expansion is bounded in depth and in the nodes it creates, so a cycle
+// or an alias bomb fails instead of exhausting the stack or memory.
+const (
+	maxYAMLExpandDepth = 100
+	maxYAMLExpandNodes = 100000
+)
+
+// expandYAMLAliases returns a copy of node with every alias replaced by a copy
+// of the node it names and every anchor dropped. Scalars keep their tag and
+// style, so their values read back exactly as written.
+func expandYAMLAliases(node *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
+	if depth > maxYAMLExpandDepth {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("validator catalog nests deeper than %d levels once its YAML aliases are expanded", maxYAMLExpandDepth))
+	}
+	if *budget--; *budget < 0 {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("validator catalog entry expands to more than %d YAML nodes once its aliases are expanded", maxYAMLExpandNodes))
+	}
+	if node.Kind == yaml.AliasNode {
+		if node.Alias == nil {
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "validator catalog has a YAML alias with no anchor")
+		}
+		return expandYAMLAliases(node.Alias, depth+1, budget)
+	}
+	out := *node
+	out.Anchor = ""
+	if len(node.Content) > 0 {
+		out.Content = make([]*yaml.Node, len(node.Content))
+		for i, child := range node.Content {
+			expanded, err := expandYAMLAliases(child, depth+1, budget)
+			if err != nil {
+				return nil, err
 			}
+			out.Content[i] = expanded
 		}
 	}
-	return nil
+	return &out, nil
 }
 
 // MarshalYAML writes the entry back as it was read.

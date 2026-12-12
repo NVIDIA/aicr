@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -691,4 +692,176 @@ func TestComposedWalkDirMissingRootInDirectoryCatalogs(t *testing.T) {
 	if !isNotExist(reported) || !isNotExist(walkErr) {
 		t.Errorf("callback err = %v, walk err = %v, want fs.ErrNotExist for both", reported, walkErr)
 	}
+}
+
+// TestValidatorEntriesExpandAliases pins that validator entries stand alone
+// once merged: an alias the merge moves ahead of its anchor still reads, and
+// a name written as an alias is the name used for collisions and overrides.
+func TestValidatorEntriesExpandAliases(t *testing.T) {
+	t.Parallel()
+
+	type entry struct {
+		Name  string `yaml:"name"`
+		Image string `yaml:"image"`
+	}
+	readEntries := func(t *testing.T, dp DataProvider) []entry {
+		t.Helper()
+		data, err := dp.ReadFile(t.Context(), catalogFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Validators []entry `yaml:"validators"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("merged catalog does not parse: %v\n%s", err, data)
+		}
+		return doc.Validators
+	}
+	base := func() *ComposedDataProvider {
+		acme := mapCatalog("./acme", false, map[string]string{
+			"registry.yaml":      registryDoc("acme"),
+			"overlays/base.yaml": overlayDoc("base", "", ""),
+			catalogFileName:      "validators:\n  - name: b-check\n    image: base-b\n  - name: c-check\n    image: base-c\n",
+		})
+		p, err := NewComposedDataProvider(t.Context(), []CatalogInput{acme})
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		return p
+	}
+
+	t.Run("an override that moves an alias ahead of its anchor", func(t *testing.T) {
+		t.Parallel()
+		override := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+			catalogFileName: []byte("validators:\n  - name: a-new\n    image: &img shared:v1\n  - name: b-check\n    image: *img\n"),
+		})
+		layered, err := NewLayeredDataProviderOver(base(), LayeredProviderConfig{ExternalDir: override})
+		if err != nil {
+			t.Fatal(err)
+		}
+		images := map[string]string{}
+		for _, v := range readEntries(t, layered) {
+			images[v.Name] = v.Image
+		}
+		if images["b-check"] != "shared:v1" || images["a-new"] != "shared:v1" || images["c-check"] != "base-c" {
+			t.Errorf("images = %v, want b-check and a-new shared:v1, c-check base-c", images)
+		}
+	})
+
+	t.Run("a name written as an alias overrides", func(t *testing.T) {
+		t.Parallel()
+		override := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+			catalogFileName: []byte("validators:\n  - args: [&dispatch b-check]\n    name: *dispatch\n    image: override-b\n"),
+		})
+		layered, err := NewLayeredDataProviderOver(base(), LayeredProviderConfig{ExternalDir: override})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := readEntries(t, layered)
+		if len(got) != 2 || got[0].Name != "b-check" || got[0].Image != "override-b" {
+			t.Errorf("validators = %+v, want b-check replaced by the override", got)
+		}
+	})
+
+	t.Run("a name written as an alias collides", func(t *testing.T) {
+		t.Parallel()
+		peer := mapCatalog("./peer", false, map[string]string{
+			"registry.yaml": registryDoc("peer"),
+			catalogFileName: "validators:\n  - args: [&dispatch nv-check]\n    name: *dispatch\n",
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), peer})
+		if err == nil || !strings.Contains(err.Error(), `validator "nv-check" is defined by both`) {
+			t.Fatalf("error = %v, want a collision on nv-check", err)
+		}
+	})
+
+	t.Run("an alias bomb fails", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		b.WriteString("x0: &x0 [a, a, a, a, a, a, a, a, a, a]\n")
+		for i := 1; i <= 8; i++ {
+			fmt.Fprintf(&b, "x%d: &x%d [*x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d]\n", i, i, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1)
+		}
+		b.WriteString("validators:\n  - name: bomb\n    args: *x8\n")
+		peer := mapCatalog("./peer", false, map[string]string{
+			"registry.yaml": registryDoc("peer"),
+			catalogFileName: b.String(),
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), peer})
+		if err == nil || !strings.Contains(err.Error(), "YAML nodes") {
+			t.Fatalf("error = %v, want the expansion bound", err)
+		}
+	})
+}
+
+// TestValidatorNamesFromMergeKeys pins that a validator named through a YAML
+// merge key (<<) is named as the typed loader names it, including an entry
+// whose own name overrides the merged one.
+func TestValidatorNamesFromMergeKeys(t *testing.T) {
+	t.Parallel()
+
+	shared := "validators:\n" +
+		"  - <<: &health\n      name: operator-health\n      phase: deployment\n      image: example.invalid/deployment:v1\n    args: [operator-health]\n" +
+		"  - <<: *health\n    name: site-resources\n    args: [expected-resources]\n"
+
+	t.Run("a --data override replaces by the merged name", func(t *testing.T) {
+		t.Parallel()
+		acme := mapCatalog("./acme", false, map[string]string{
+			"registry.yaml":      registryDoc("acme"),
+			"overlays/base.yaml": overlayDoc("base", "", ""),
+			catalogFileName:      "validators:\n  - name: operator-health\n    image: base\n",
+		})
+		composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{acme})
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		override := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+			catalogFileName: []byte(shared),
+		})
+		layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := layered.ReadFile(t.Context(), catalogFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Validators []struct {
+				Name  string `yaml:"name"`
+				Image string `yaml:"image"`
+			} `yaml:"validators"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("merged catalog does not parse: %v", err)
+		}
+		names := make([]string, 0, len(doc.Validators))
+		for _, v := range doc.Validators {
+			names = append(names, v.Name)
+		}
+		if !slices.Equal(names, []string{"operator-health", "site-resources"}) || doc.Validators[0].Image != "example.invalid/deployment:v1" {
+			t.Errorf("validators = %+v, want operator-health replaced and site-resources added", doc.Validators)
+		}
+	})
+
+	t.Run("a merged name collides", func(t *testing.T) {
+		t.Parallel()
+		nvidia := mapCatalog("embedded", true, map[string]string{
+			"registry.yaml":      registryDoc("nvidia"),
+			"overlays/base.yaml": overlayDoc("base", "", ""),
+			catalogFileName:      validatorsDoc("operator-health"),
+		})
+		peer := mapCatalog("./peer", false, map[string]string{
+			"registry.yaml": registryDoc("peer"),
+			catalogFileName: shared,
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidia, peer})
+		if err == nil || !strings.Contains(err.Error(), `validator "operator-health" is defined by both`) {
+			t.Fatalf("error = %v, want a collision on operator-health", err)
+		}
+	})
 }
