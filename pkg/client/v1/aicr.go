@@ -458,7 +458,11 @@ func newClientWithContextAndDependencies(
 	// capture existed, so it keeps loading uncaptured, without an identity,
 	// until uncapturedCatalogNotice's removal release. A case-insensitive
 	// refusal is not deprecated and keeps loading after that release.
-	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
+	//
+	// A catalog composed with ComposedSource is not captured, and records no
+	// identity: the identity describes one embedded catalog, or one --data
+	// directory over it, and per-catalog digests are a later phase.
+	if layered, ok := dp.(*recipe.LayeredDataProvider); ok && !recipe.IsComposedCatalog(layered) {
 		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
 		switch {
 		case snapshotErr == nil:
@@ -530,6 +534,13 @@ func newClientWithContextAndDependencies(
 // validateSourceConfiguration validates the order-independent combination of
 // recipe-source and source-only options before any provider or registry I/O.
 func validateSourceConfiguration(c *Client) error {
+	// WithRequiredCatalogCapture promises a captured catalog, whose identity a
+	// recipe records. A composition has no captured identity yet: per-catalog
+	// digests are a later phase.
+	if c.source.kind == sourceKindComposed && c.requireCapture {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"a captured catalog is required, and a catalog composed with ComposedSource cannot be captured")
+	}
 	if c.source.kind == sourceKindOCI && c.artifactOptions != nil {
 		return artifact.Invalid("artifact-source-unsupported", "OCI catalog composition is not supported")
 	}
@@ -1723,11 +1734,60 @@ func buildDataProvider(
 		return layered, nil
 	case sourceKindEmbedded:
 		return recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."), nil
+	case sourceKindComposed:
+		return buildComposedDataProvider(ctx, s)
 	case sourceKindOCI:
 		return buildOCIDataProvider(ctx, s, sourceConfig, deps)
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
+}
+
+// buildComposedDataProvider unions the catalogs of a ComposedSource and, when
+// an override directory is set, layers it over the union with last-wins
+// precedence. The embedded catalog is read only when the composition names it.
+func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.DataProvider, error) {
+	if s.composed == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "composed source has no catalogs")
+	}
+	inputs := make([]recipe.CatalogInput, 0, len(s.composed.children))
+	for _, child := range s.composed.children {
+		switch child.kind {
+		case sourceKindEmbedded:
+			inputs = append(inputs, recipe.CatalogInput{
+				Provider: recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+				Label:    recipe.CatalogSourceEmbedded,
+				Embedded: true,
+			})
+		case sourceKindFilesystem:
+			dir, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{
+				ExternalDir:  child.path,
+				ExternalOnly: true,
+			})
+			if err != nil {
+				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("construct catalog provider for %q", child.path))
+			}
+			inputs = append(inputs, recipe.CatalogInput{Provider: dir, Label: child.path})
+		case sourceKindUnset, sourceKindOCI, sourceKindComposed:
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"only EmbeddedSource and filesystem sources can be composed")
+		}
+	}
+	composed, err := recipe.NewComposedDataProvider(ctx, inputs)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "compose catalogs")
+	}
+	override := s.composed.override
+	if override == "" {
+		return composed, nil
+	}
+	layered, err := recipe.NewLayeredDataProviderOver(composed, recipe.LayeredProviderConfig{ExternalDir: override})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("layer %q over the composed catalogs", override))
+	}
+	return layered, nil
 }
 
 // layeredProviderError returns the error for a failure to open a
