@@ -223,7 +223,8 @@
 // Credentials are loaded from the standard Docker configuration (~/.docker/config.json),
 // using the ORAS credentials package for pushes and pulls and
 // go-containerregistry's default keychain for ImageResolver, which reads the
-// Podman auth file when there is no Docker configuration.
+// Podman auth file when there is no Docker configuration and prefers
+// DOCKER_AUTH_CONFIG over a configuration it finds.
 //
 // # Artifact Type
 //

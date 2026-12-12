@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/distribution/reference"
@@ -45,7 +46,10 @@ import (
 // up, and each call asks the registry again. Create one with
 // NewImageResolver. It is safe for concurrent use.
 type ImageResolver struct {
-	plainHTTP   []string
+	plainHTTP []string
+	// base sends the requests that pass the resolver's own transport
+	// checks.
+	base        http.RoundTripper
 	remote      []remote.Option
 	timeout     time.Duration
 	concurrency int
@@ -56,13 +60,18 @@ type ImageResolverOption func(*ImageResolver)
 
 // WithPlainHTTPHosts lets the registries at hosts be reached over plain HTTP.
 // go-containerregistry tries HTTPS first, starts a plain HTTP attempt 300ms
-// later, and uses whichever answers first, so plain HTTP can be chosen while
-// HTTPS is merely slow. Plain HTTP protects neither the request, credentials
-// included, nor the digest in transit, so it suits only local and test
-// registries. Each host must match the registry as written in the image
-// reference: the host alone, such as registry.local, or host:port when the
-// reference sets a port, such as localhost:5000. Every other registry is
-// reached over HTTPS only.
+// later or as soon as HTTPS fails, and uses whichever succeeds first, so
+// plain HTTP can be chosen whenever HTTPS fails or is merely slow. Plain HTTP
+// protects neither the request, credentials included, nor the digest in
+// transit, so it suits only local and test registries. Each host must match
+// the registry as written in the image reference: the host alone, such as
+// registry.local, or host:port when the reference sets a port, such as
+// localhost:5000. Docker Hub is matched as index.docker.io. The list applies
+// to every request of every lookup, so a plain HTTP token realm or redirect
+// target is refused unless its host, as written in that URL, is listed too.
+// Listing does not override the redirect and token realm checks that
+// go-containerregistry applies on its own. Every other registry is reached
+// over HTTPS only.
 func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 	return func(r *ImageResolver) {
 		r.plainHTTP = append(r.plainHTTP, hosts...)
@@ -72,13 +81,18 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // NewImageResolver returns an ImageResolver that authenticates with the
 // credentials the Docker configuration holds for each registry, or, when
 // there is no Docker configuration, the Podman auth file (REGISTRY_AUTH_FILE
-// or containers/auth.json). When the credentials of a registry cannot be
-// read, because the configuration does not parse or its credential helper
-// fails, it logs a warning and looks up that registry anonymously. A lookup
-// stops waiting for a credential helper when its timeout or ctx ends, and the
-// helper finishes in the background. go-containerregistry reads credentials
-// for one lookup at a time, so a slow helper delays the lookups queued behind
-// it until it returns or their own timeouts end.
+// or containers/auth.json). When a configuration is found, credentials in
+// DOCKER_AUTH_CONFIG take precedence over it. When the credentials of a
+// registry cannot be read, because the configuration does not parse or its
+// credential helper fails, it logs a warning and looks up that registry
+// anonymously. A lookup stops waiting for a credential helper when its
+// timeout or ctx ends, and the helper finishes in the background. Credentials
+// are read for one lookup at a time across the process, so a slow helper
+// delays the lookups queued behind it until it returns or their own timeouts
+// end.
+//
+// Each lookup is bounded by defaults.ImageDigestLookupTimeout, and ResolveAll
+// runs at most defaults.ImageDigestLookupConcurrency lookups at once.
 //
 // Registry requests that fail with status 408, 429, 499, 500, 502, 503, 504
 // or 522, or with a temporary network error, are retried with backoff.
@@ -87,6 +101,7 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // timeout or ctx ends.
 func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
 	r := &ImageResolver{
+		base:        remote.DefaultTransport,
 		timeout:     defaults.ImageDigestLookupTimeout,
 		concurrency: defaults.ImageDigestLookupConcurrency,
 	}
@@ -95,15 +110,16 @@ func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
 	}
 	r.remote = []remote.Option{
 		remote.WithAuthFromKeychain(&dockerKeychain{}),
-		remote.WithTransport(boundedBodies{next: httpsOnly{next: remote.DefaultTransport, plainHTTP: r.plainHTTP}}),
+		remote.WithTransport(boundedBodies{next: recordManifestHead{
+			next: httpsOnly{next: r.base, plainHTTP: r.plainHTTP}}}),
 	}
 	return r
 }
 
-// dockerKeychain reads each registry's credentials from the Docker
-// configuration and falls back to anonymous for a registry whose credentials
-// cannot be read, so that registry's failure leaves the others' credentials
-// in use. It warns once per registry.
+// dockerKeychain reads each registry's credentials through
+// authn.DefaultKeychain and falls back to anonymous for a registry whose
+// credentials cannot be read, so that registry's failure leaves the others'
+// credentials in use. It warns once per registry.
 type dockerKeychain struct {
 	warned sync.Map
 }
@@ -112,7 +128,7 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 	auth, err := authn.DefaultKeychain.Resolve(target)
 	if err != nil {
 		if _, seen := k.warned.LoadOrStore(target.RegistryStr(), true); !seen {
-			slog.Warn("failed to read Docker credentials, looking up the registry anonymously",
+			slog.Warn("failed to read registry credentials, looking up the registry anonymously",
 				"registry", target.RegistryStr(), "error", err)
 		}
 		return authn.Anonymous, nil
@@ -128,7 +144,7 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 var credentialReads = make(chan struct{}, 1)
 
 // ResolveContext resolves target as Resolve does but returns once ctx ends,
-// without starting a read if ctx ends while it waits for credentialReads. A
+// without starting a read if ctx ends before it holds credentialReads. A
 // credential helper cannot be interrupted, so a read already started keeps
 // running until the helper exits, and its result is dropped.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
@@ -137,6 +153,11 @@ func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resour
 	case credentialReads <- struct{}{}:
 	case <-ctx.Done():
 		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout, message)
+	}
+	// select picks at random when the slot is free and ctx has already ended.
+	if err := ctx.Err(); err != nil {
+		<-credentialReads
+		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
 	}
 	type resolved struct {
 		auth authn.Authenticator
@@ -276,18 +297,21 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid image reference %s", key), err)
 	}
-	opts := append([]remote.Option{remote.WithContext(ctx)}, r.remote...)
-
-	desc, err := remote.Head(tag, opts...)
-	_, refused := stderrors.AsType[*transport.Error](err)
+	head := &manifestHead{tag: tag}
+	desc, err := remote.Head(tag, append([]remote.Option{
+		remote.WithContext(context.WithValue(ctx, manifestHeadKey{}, head))}, r.remote...)...)
+	status, refused := stderrors.AsType[*transport.Error](err)
 	_, unreached := stderrors.AsType[*url.Error](err)
-	if err != nil && !refused && !unreached && ctx.Err() == nil {
-		// The HEAD failed with neither an HTTP status nor a transport error,
-		// as when a registry answers 200 without a usable digest, content
-		// type or length. A GET returns the manifest itself, which is then
-		// digested.
+	headUnsupported := refused && askedForManifest(status.Request, tag) &&
+		(status.StatusCode == http.StatusMethodNotAllowed || status.StatusCode == http.StatusNotImplemented)
+	if err != nil && head.answered.Load() && (headUnsupported || !refused && !unreached) && ctx.Err() == nil {
+		// The registry answered the HEAD but does not serve HEAD, or answered
+		// it without a usable digest, content type or length. A GET returns
+		// the manifest itself, which is then digested. A failure before the
+		// HEAD was answered, such as a malformed token response, would only
+		// repeat in the GET.
 		var got *remote.Descriptor
-		if got, err = remote.Get(tag, opts...); err == nil {
+		if got, err = remote.Get(tag, append([]remote.Option{remote.WithContext(ctx)}, r.remote...)...); err == nil {
 			desc = &got.Descriptor
 		}
 	}
@@ -344,6 +368,32 @@ func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.next.RoundTrip(req)
 }
 
+// manifestHead records whether the registry answered one lookup's HEAD of
+// tag's manifest. lookup passes it in the request context under
+// manifestHeadKey.
+type manifestHead struct {
+	tag      name.Tag
+	answered atomic.Bool
+}
+
+type manifestHeadKey struct{}
+
+// recordManifestHead marks the manifestHead in a request's context answered
+// when the registry responds to that HEAD or to a redirect of it.
+type recordManifestHead struct {
+	next http.RoundTripper
+}
+
+func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err == nil && req.Method == http.MethodHead {
+		if head, ok := req.Context().Value(manifestHeadKey{}).(*manifestHead); ok && askedForManifest(req, head.tag) {
+			head.answered.Store(true)
+		}
+	}
+	return resp, err
+}
+
 // boundedBodies fails a registry response whose body grows past
 // defaults.ImageManifestMaxBytes, so a lookup never holds more than that much
 // of a manifest it only digests. It bounds every response, not only those to
@@ -377,13 +427,17 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 
 // classifyImageLookupError maps a failed lookup of tag, written ref, onto an
 // error code. ctx is the lookup's own context, so a lookup that ran past its
-// timeout is reported as a timeout whatever error the transport surfaced. A
-// 404 means the tag is missing only when it answered the manifest request for
-// tag, not the ping or token exchange before it.
+// timeout is reported as a timeout whatever error the transport surfaced,
+// keeping that error's text so the step that stalled stays named. A 404 means
+// the tag is missing only when it answered the manifest request for tag, not
+// the ping or token exchange before it.
 func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message)
+		if stderrors.Is(err, ctxErr) {
+			return apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
+		}
+		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message+": "+err.Error())
 	}
 	code := apperrors.ErrCodeUnavailable
 	if response, ok := stderrors.AsType[*transport.Error](err); ok {

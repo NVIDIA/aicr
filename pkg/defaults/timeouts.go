@@ -2074,7 +2074,7 @@ const (
 // Image digest lookup bounds.
 const (
 	// ImageDigestLookupTimeout bounds one tag-to-digest lookup against a
-	// registry, from the token exchange to the manifest requests, retries
+	// registry, from the credential read to the manifest requests, retries
 	// included. A lookup in a retry wait ends when that wait does.
 	ImageDigestLookupTimeout = 30 * time.Second
 
@@ -2083,9 +2083,9 @@ const (
 	// requests nor holds many connections open.
 	ImageDigestLookupConcurrency = 8
 
-	// ImageManifestMaxBytes caps a manifest read only to compute its digest.
-	// The OCI distribution specification asks registries to accept
-	// manifests of at least 4 MiB.
+	// ImageManifestMaxBytes caps each registry response body read while
+	// looking up a digest, the manifest included. The OCI distribution
+	// specification asks registries to accept manifests of at least 4 MiB.
 	ImageManifestMaxBytes int64 = 4 << 20
 )
 

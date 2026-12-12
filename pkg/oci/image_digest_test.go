@@ -19,8 +19,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -160,7 +162,7 @@ func pushTestContent(t *testing.T, server *httptest.Server, host, repository, me
 	if err != nil {
 		t.Fatalf("NewRepository() error = %v", err)
 	}
-	repo.PlainHTTP = true
+	repo.PlainHTTP = server.TLS == nil
 	repo.Client = server.Client()
 	desc := ociv1.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(content), Size: int64(len(content))}
 	if tag == "" {
@@ -538,7 +540,11 @@ func TestImageResolverErrors(t *testing.T) {
 	}
 	// Rows with blocked set leave the manifest HEAD unanswered until the
 	// lookup ends. They use go-containerregistry's default retry backoff, so a
-	// retry after the context ends would take at least a second.
+	// retry after the context ends would take at least a second. Their
+	// deadlines outlast the 300ms after which go-containerregistry tries plain
+	// HTTP even while its HTTPS attempt is still pending, so the HEAD is sent
+	// before they end.
+	const blockedLimit = time.Second
 	tests := []struct {
 		name     string
 		wrap     func(http.Handler) http.Handler
@@ -560,9 +566,9 @@ func TestImageResolverErrors(t *testing.T) {
 		{name: "500", wrap: status(http.StatusInternalServerError), wantCode: apperrors.ErrCodeUnavailable},
 		{name: "502", wrap: status(http.StatusBadGateway), wantCode: apperrors.ErrCodeUnavailable},
 		{name: "unreachable registry", closed: true, wantCode: apperrors.ErrCodeUnavailable},
-		{name: "lookup timeout", wrap: blockManifests, blocked: true, timeout: 50 * time.Millisecond,
+		{name: "lookup timeout", wrap: blockManifests, blocked: true, timeout: blockedLimit,
 			wantCode: apperrors.ErrCodeTimeout},
-		{name: "caller deadline", wrap: blockManifests, blocked: true, deadline: 50 * time.Millisecond,
+		{name: "caller deadline", wrap: blockManifests, blocked: true, deadline: blockedLimit,
 			wantCode: apperrors.ErrCodeTimeout},
 		{name: "caller canceled during the manifest request", wrap: blockManifests, blocked: true, cancel: true,
 			wantCode: apperrors.ErrCodeCanceled},
@@ -586,6 +592,7 @@ func TestImageResolverErrors(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, tt.deadline)
 				defer cancel()
 			}
+			var canceledAt atomic.Pointer[time.Time]
 			if tt.cancel {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
@@ -593,6 +600,8 @@ func TestImageResolverErrors(t *testing.T) {
 				go func() {
 					select {
 					case <-requests.seen:
+						now := time.Now()
+						canceledAt.Store(&now)
 						cancel()
 					case <-ctx.Done():
 					}
@@ -601,6 +610,11 @@ func TestImageResolverErrors(t *testing.T) {
 			ref := host + "/team/app:v1"
 			start := time.Now()
 			got, err := resolver.Resolve(ctx, ref)
+			// A retry would add its backoff after the context ends, so the
+			// cancel row is timed from the cancel.
+			if at := canceledAt.Load(); at != nil {
+				start = *at
+			}
 			elapsed := time.Since(start)
 			errorstest.WantError(t, err, tt.wantCode, ref)
 			if got != "" {
@@ -615,8 +629,8 @@ func TestImageResolverErrors(t *testing.T) {
 			if n := requests.total(); n != 1 {
 				t.Errorf("manifest requests = %d, want 1", n)
 			}
-			if elapsed >= time.Second {
-				t.Errorf("Resolve() took %s, want under a second with no retry", elapsed)
+			if limit := tt.timeout + tt.deadline + 800*time.Millisecond; elapsed >= limit {
+				t.Errorf("Resolve() took %s, want under %s with no retry", elapsed, limit)
 			}
 		})
 	}
@@ -669,16 +683,27 @@ func TestRegistryTag(t *testing.T) {
 	}
 }
 
-func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
+// installCredentialHelper makes the Docker configuration name a credential
+// helper for host that records each run and then waits until released. It
+// returns a function that counts the runs so far and one that releases every
+// run, now and later. The test's cleanup releases them too and waits for a
+// running one to exit.
+func installCredentialHelper(t *testing.T, host string) (runs func() int, release func()) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake credential helper is a shell script")
 	}
-	host, requests, _ := startTestRegistry(t, nil)
+	isolateRegistryCredentials(t)
 	helpers := t.TempDir()
-	runs := filepath.Join(helpers, "runs")
-	t.Setenv("AICR_TEST_HELPER_RUNS", runs)
-	helper := filepath.Join(helpers, "docker-credential-aicr-test-hung")
-	script := "#!/bin/sh\necho run >> \"$AICR_TEST_HELPER_RUNS\"\nsleep 1\n"
+	runsFile := filepath.Join(helpers, "runs")
+	releaseFile := filepath.Join(helpers, "release")
+	t.Setenv("AICR_TEST_HELPER_RUNS", runsFile)
+	t.Setenv("AICR_TEST_HELPER_RELEASE", releaseFile)
+	helper := filepath.Join(helpers, "docker-credential-aicr-test")
+	// The wait gives up after about 30s, so a test that dies before releasing
+	// the helper leaves no process behind.
+	script := "#!/bin/sh\necho run >> \"$AICR_TEST_HELPER_RUNS\"\ni=0\n" +
+		"while [ ! -e \"$AICR_TEST_HELPER_RELEASE\" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done\n"
 	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
 		t.Fatalf("write credential helper: %v", err)
 	}
@@ -686,14 +711,67 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("DOCKER_CONFIG", config)
 	writeTestFile(t, filepath.Join(config, "config.json"),
-		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-hung"}}`, host)))
-	helperRuns := func() int {
-		data, err := os.ReadFile(runs)
-		if err != nil {
+		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test"}}`, host)))
+	release = func() {
+		if err := os.WriteFile(releaseFile, nil, 0o600); err != nil {
+			t.Errorf("release credential helper: %v", err)
+		}
+	}
+	// Cleanups run in reverse, so this one waits for the helper to exit
+	// before its directory, and the release file in it, are removed.
+	t.Cleanup(func() {
+		release()
+		select {
+		case credentialReads <- struct{}{}:
+			<-credentialReads
+		case <-time.After(5 * time.Second):
+			t.Error("the credential helper did not exit after its release")
+		}
+	})
+	runs = func() int {
+		data, err := os.ReadFile(runsFile)
+		if stderrors.Is(err, fs.ErrNotExist) {
 			return 0
+		}
+		if err != nil {
+			t.Fatalf("read credential helper runs: %v", err)
 		}
 		return strings.Count(string(data), "run\n")
 	}
+	return runs, release
+}
+
+func TestCredentialReadSkippedForEndedContext(t *testing.T) {
+	const host = "registry.example.com"
+	helperRuns, release := installCredentialHelper(t, host)
+	release()
+	target, err := name.NewRegistry(host)
+	if err != nil {
+		t.Fatalf("parse registry: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	keychain := &dockerKeychain{}
+	// With both the free slot and ctx.Done ready, select picks at random, so
+	// one attempt would miss a read started half the time.
+	for range 50 {
+		_, err := keychain.ResolveContext(ctx, target)
+		errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
+	}
+	select {
+	case credentialReads <- struct{}{}:
+		<-credentialReads
+	case <-time.After(5 * time.Second):
+		t.Fatal("the credential slot was never released")
+	}
+	if n := helperRuns(); n != 0 {
+		t.Errorf("credential helper ran %d times for an ended context, want 0", n)
+	}
+}
+
+func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
+	host, requests, _ := startTestRegistry(t, nil)
+	helperRuns, release := installCredentialHelper(t, host)
 
 	resolver := newTestImageResolver(t, host, false)
 	resolver.timeout = 100 * time.Millisecond
@@ -702,7 +780,10 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 		start := time.Now()
 		_, err := resolver.Resolve(t.Context(), ref)
 		elapsed := time.Since(start)
-		errorstest.WantError(t, err, apperrors.ErrCodeTimeout, ref)
+		errorstest.WantError(t, err, apperrors.ErrCodeTimeout, "read registry credentials for "+host)
+		if err != nil && !strings.Contains(err.Error(), ref) {
+			t.Errorf("error %q does not name %s", err, ref)
+		}
 		if elapsed >= time.Second {
 			t.Errorf("lookup %d took %s, want it to stop waiting at its timeout", i, elapsed)
 		}
@@ -713,13 +794,14 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 
 	// Once the first helper exits, a lookup that already returned must not
 	// start another one.
+	release()
 	select {
 	case credentialReads <- struct{}{}:
 		<-credentialReads
 	case <-time.After(5 * time.Second):
 		t.Fatal("the credential read never finished")
 	}
-	for deadline := time.Now().Add(1500 * time.Millisecond); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); {
 		if n := helperRuns(); n > 1 {
 			t.Fatalf("credential helper ran %d times, want 1", n)
 		}
@@ -854,6 +936,55 @@ func TestImageResolverRefusesUnlistedPlainHTTP(t *testing.T) {
 	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
 	if n := requests.total(); n != 0 {
 		t.Errorf("manifest requests = %d, want 0", n)
+	}
+}
+
+// go-containerregistry would reach a loopback registry such as this one over
+// plain HTTP on its own, starting a plain HTTP attempt when HTTPS has not
+// answered the ping within 300ms. The ping here takes longer, so this proves
+// an unlisted one is reached over HTTPS only and still resolves.
+func TestImageResolverReachesUnlistedLoopbackRegistryOverHTTPS(t *testing.T) {
+	requests := &manifestRequests{counts: map[string]int{}, seen: make(chan struct{}, 1)}
+	handler := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/" && r.Method == http.MethodGet {
+			time.Sleep(400 * time.Millisecond)
+		}
+		requests.record(r)
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	host := strings.TrimPrefix(server.URL, "https://")
+	if registry, err := name.NewRegistry(host); err != nil || registry.Scheme() != "http" {
+		t.Fatalf("go-containerregistry no longer tries plain HTTP for %s on its own, so this test proves nothing", host)
+	}
+	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	isolateRegistryCredentials(t)
+
+	var plainHTTP atomic.Int32
+	trusted := server.Client().Transport
+	resolver := NewImageResolver(func(r *ImageResolver) {
+		r.base = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Scheme != "https" {
+				plainHTTP.Add(1)
+			}
+			return trusted.RoundTrip(req)
+		})
+	})
+	ref := host + "/team/app:v1"
+	got, err := resolver.Resolve(t.Context(), ref)
+	if err != nil || got != image.Digest.String() {
+		t.Errorf("Resolve(%s) = %q, %v, want %s", ref, got, err, image.Digest)
+	}
+	missing := host + "/team/app:missing"
+	_, err = resolver.Resolve(t.Context(), missing)
+	errorstest.WantError(t, err, apperrors.ErrCodeNotFound, missing)
+	if n := plainHTTP.Load(); n != 0 {
+		t.Errorf("plain HTTP requests sent = %d, want 0", n)
+	}
+	if n := requests.count(http.MethodHead, "team/app", "v1"); n != 1 {
+		t.Errorf("HEAD requests = %d, want 1", n)
 	}
 }
 
@@ -994,6 +1125,98 @@ func TestImageResolverHeadWithoutDigest(t *testing.T) {
 		if n := requests.count(http.MethodGet, tc.repository, "v1"); n != 1 {
 			t.Errorf("GET %s requests = %d, want 1", tc.repository, n)
 		}
+	}
+}
+
+func TestImageResolverFallsBackToGetWhenHeadUnsupported(t *testing.T) {
+	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if isManifestHead(r) {
+						w.WriteHeader(status)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			resolver := newTestImageResolver(t, host, true)
+			got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+			if err != nil || got != image.Digest.String() {
+				t.Errorf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+			}
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+				t.Errorf("GET requests = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestImageResolverMalformedTokenResponseMakesNoGet(t *testing.T) {
+	var tokens atomic.Int32
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case "/token":
+				tokens.Add(1)
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, "<html>sign in</html>")
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:v1"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+	if n := tokens.Load(); n != 1 {
+		t.Errorf("token requests = %d, want 1", n)
+	}
+	if n := requests.total(); n != 0 {
+		t.Errorf("manifest requests = %d, want 0", n)
+	}
+}
+
+func TestImageResolverRefreshRefusedDuringHeadMakesNoGet(t *testing.T) {
+	var tokens atomic.Int32
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
+			switch {
+			case r.URL.Path == "/v2/":
+				w.Header().Set("WWW-Authenticate", challenge)
+				w.WriteHeader(http.StatusUnauthorized)
+			case r.URL.Path == "/token":
+				// The first exchange succeeds. The refresh that the manifest
+				// HEAD's challenge starts is refused with 405.
+				if tokens.Add(1) > 1 {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				_, _ = io.WriteString(w, `{"token":"test"}`)
+			case isManifestHead(r):
+				w.Header().Set("WWW-Authenticate", challenge+`,scope="repository:team/app:pull"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:v1"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+	if n := tokens.Load(); n != 2 {
+		t.Errorf("token requests = %d, want 2, with no GET to start another exchange", n)
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+		t.Errorf("GET requests = %d, want 0", n)
 	}
 }
 
