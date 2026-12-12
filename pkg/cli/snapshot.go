@@ -128,9 +128,12 @@ type snapshotCmdOptions struct {
 	// live-discovery path (l8k DiscoverReadOnly against the resolved
 	// kubeconfig).
 	discoverNetwork bool
-	requests        corev1.ResourceList
-	limits          corev1.ResourceList
-	tmplOpts        *snapshotTemplateOptions
+	// bootstrapNICDaemon installs the discovery nic-configuration-daemon
+	// from the CLI before the agent Job, when none exists. Job mode only.
+	bootstrapNICDaemon bool
+	requests           corev1.ResourceList
+	limits             corev1.ResourceList
+	tmplOpts           *snapshotTemplateOptions
 }
 
 // toAgentConfig converts the resolved options into the facade AgentConfig that
@@ -171,6 +174,7 @@ func (o *snapshotCmdOptions) toAgentConfig() *aicr.AgentConfig {
 		OKEAddonsPath:      o.okeAddonsPath,
 		GKEGPUPoolsPath:    o.gkeGPUPoolsPath,
 		DiscoverNetwork:    o.discoverNetwork,
+		BootstrapNICDaemon: o.bootstrapNICDaemon,
 		Requests:           o.requests,
 		Limits:             o.limits,
 		NameBase:           name,
@@ -247,6 +251,11 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"--require-gpu and --runtime-class are mutually exclusive; "+
 				"prefer --runtime-class, which provides nvidia-smi access via the container runtime without consuming a GPU allocation")
+	}
+
+	if cmd.Bool("bootstrap-nic-daemon") && !cmd.Bool("discover-network") {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--bootstrap-nic-daemon requires --discover-network")
 	}
 
 	// Parse output format. The config-provided format only kicks in
@@ -329,21 +338,22 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 		timeout:            durationFlagOrConfig(cmd, "timeout", timeoutFallback),
 		// cleanupFallback is already the inverted spec.snapshot.execution.noCleanup;
 		// invert it back to merge with --no-cleanup, then invert once more.
-		cleanup:           !boolFlagOrConfig(cmd, "no-cleanup", !cleanupFallback),
-		debug:             cmd.Bool("debug"),
-		privileged:        boolFlagOrConfig(cmd, "privileged", privilegedFallback),
-		requireGPU:        requireGPU,
-		runtimeClass:      runtimeClass,
-		os:                osVal,
-		maxNodesPerEntry:  intFlagOrConfig(cmd, "max-nodes-per-entry", agent.MaxNodesPerEntry),
-		clusterConfigPath: cmd.String("cluster-config"),
-		aksGPUPoolsPath:   cmd.String("aks-gpu-pools"),
-		okeAddonsPath:     cmd.String("oke-addons"),
-		gkeGPUPoolsPath:   cmd.String("gke-gpu-pools"),
-		discoverNetwork:   cmd.Bool("discover-network"),
-		requests:          resourceRequests,
-		limits:            resourceLimits,
-		tmplOpts:          tmplOpts,
+		cleanup:            !boolFlagOrConfig(cmd, "no-cleanup", !cleanupFallback),
+		debug:              cmd.Bool("debug"),
+		privileged:         boolFlagOrConfig(cmd, "privileged", privilegedFallback),
+		requireGPU:         requireGPU,
+		runtimeClass:       runtimeClass,
+		os:                 osVal,
+		maxNodesPerEntry:   intFlagOrConfig(cmd, "max-nodes-per-entry", agent.MaxNodesPerEntry),
+		clusterConfigPath:  cmd.String("cluster-config"),
+		aksGPUPoolsPath:    cmd.String("aks-gpu-pools"),
+		okeAddonsPath:      cmd.String("oke-addons"),
+		gkeGPUPoolsPath:    cmd.String("gke-gpu-pools"),
+		discoverNetwork:    cmd.Bool("discover-network"),
+		bootstrapNICDaemon: cmd.Bool("bootstrap-nic-daemon"),
+		requests:           resourceRequests,
+		limits:             resourceLimits,
+		tmplOpts:           tmplOpts,
 	}, nil
 }
 
@@ -632,8 +642,14 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     "discover-network",
-			Usage:    "Enable read-only live l8k discovery to populate the NetworkTopology Measurement. Reads nodes, Network Operator pods, and the NicDevice objects an already-running nic-configuration-daemon publishes; creates, patches, and deletes nothing, and never execs into pods. Skipped with a warning when the daemon is not installed. If some daemon pods are not Ready (for example on NotReady nodes) discovery waits up to 5 minutes before proceeding with the Ready ones, so raise --timeout to at least 8m in Job mode on such clusters. If you need the node labels or NicClusterPolicy tuning that `l8k discover` applies, run l8k yourself first.",
+			Usage:    "Enable read-only live l8k discovery to populate the NetworkTopology Measurement. Reads nodes, Network Operator pods, and the NicDevice objects an already-running nic-configuration-daemon publishes; creates, patches, and deletes nothing, and never execs into pods. Skipped with a warning when the daemon is not installed or discovery fails; that is deprecated and fails the snapshot from v2.0.0. On a cluster without the Network Operator add --bootstrap-nic-daemon, which fails the snapshot now. If some daemon pods are not Ready (for example on NotReady nodes) discovery waits up to 5 minutes before proceeding with the Ready ones, so raise --timeout to at least 8m in Job mode on such clusters. If you need the node labels or NicClusterPolicy tuning that `l8k discover` applies, run l8k yourself first.",
 			Sources:  cli.EnvVars("AICR_DISCOVER_NETWORK"),
+			Category: catAgentDeployment,
+		},
+		&cli.BoolFlag{
+			Name:     "bootstrap-nic-daemon",
+			Usage:    "WRITES TO THE CLUSTER. With --discover-network on a cluster that has no nic-configuration-daemon, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards, so the NetworkTopology Measurement is populated. Meant for an empty cluster with no Network Operator. Runs with your credentials, not the agent's: creates the nvidia-k8s-launch-kit namespace, labeled for privileged Pod Security, a ResourceQuota for critical-priority pods, a privileged DaemonSet (hostPID, host /sys) on the Ready schedulable nodes --node-selector matches (the nvidia.com/gpu.present=true nodes when it is unset; with no such node --node-selector is required), a ClusterRole and binding, and the NIC configuration CRDs, then deletes what it created and removes the node label the daemon sets. A failed discovery fails the snapshot. Installs and removes nothing when a daemon already exists, and fails with CONFLICT when NicDevice objects already exist, because the daemon applies their spec and deletes the ones it does not observe. --no-cleanup leaves the daemon in place; remove it before installing the Network Operator. Requires --discover-network.",
+			Sources:  cli.EnvVars("AICR_BOOTSTRAP_NIC_DAEMON"),
 			Category: catAgentDeployment,
 		},
 		outputFlag(),
@@ -750,15 +766,17 @@ See examples/templates/snapshot-template.md.tmpl for a sample template.
 			// consistent with the in-pod path.
 			//
 			// Both the factory and the serializer are built HERE rather than
-			// above the branch: createSnapshotSerializer opens the destination
-			// with os.Create, which truncates it. Building it on the Job path —
-			// which never uses it, delivering raw agent bytes instead — would
-			// erase an existing snapshot file before the Job had produced a
-			// replacement, so a failed collection would destroy the previous
-			// capture. Job-mode destinations are instead validated without
+			// above the branch: createSnapshotSerializer creates the destination
+			// file. Building it on the Job path — which never uses it,
+			// delivering raw agent bytes instead — would leave an empty file
+			// behind when the Job fails. Job-mode destinations are instead validated without
 			// side effects: parseSnapshotCmdOptions checks the template, and
 			// DeployAndCollect parses a cm:// URI before touching the cluster.
 			if os.Getenv("AICR_AGENT_MODE") == "true" {
+				if opts.bootstrapNICDaemon {
+					return errors.New(errors.ErrCodeInvalidRequest,
+						"--bootstrap-nic-daemon is not supported with AICR_AGENT_MODE=true: the bootstrap runs from the CLI that deploys the agent Job")
+				}
 				factory := collector.NewDefaultFactory(
 					collector.WithMaxNodesPerEntry(opts.maxNodesPerEntry),
 					collector.WithOS(opts.os),

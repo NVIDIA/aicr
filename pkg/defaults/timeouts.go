@@ -71,6 +71,38 @@ const (
 	TopologyListPageSize = int64(500)
 )
 
+// NIC configuration daemon bootstrap constants, for the opt-in bootstrap that
+// precedes network discovery on a cluster with no daemon.
+//
+// NICDaemonReadyTimeout bounds the wait for the daemon's pods to become
+// Ready; it matches the 5 minutes k8s-launch-kit allows its own bootstrap,
+// which the image pull on every node dominates. NICDeviceWaitTimeout bounds
+// the wait for each daemon node to publish a NicDevice once its pod is Ready.
+// NICDaemonTeardownTimeout bounds the wait for the daemon's namespace to
+// finish deleting, and matches k8s-launch-kit's own namespace wait.
+// NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes a
+// bootstrap watch early. NICDaemonDiagnosisTimeout bounds the reads that
+// explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
+// warning events quoted there. NICDaemonNodePatchConcurrency caps the
+// parallel node patches that remove the daemon's node label.
+// NICDaemonQuotaPodsPerNode sizes the pod cap of the ResourceQuota in the
+// daemon's namespace: one daemon pod per node, and room for its replacement
+// while the old one terminates. NICDaemonBootstrapBudget is what
+// Client.CollectSnapshot adds to its deadline when the bootstrap is
+// requested, so the bootstrap does not consume the agent Job's completion
+// budget.
+const (
+	NICDaemonReadyTimeout         = 5 * time.Minute
+	NICDeviceWaitTimeout          = 3 * time.Minute
+	NICDaemonTeardownTimeout      = 2 * time.Minute
+	NICDaemonWatchRetryDelay      = 2 * time.Second
+	NICDaemonDiagnosisTimeout     = 10 * time.Second
+	NICDaemonFailureEventLimit    = 5
+	NICDaemonNodePatchConcurrency = 16
+	NICDaemonQuotaPodsPerNode     = 2
+	NICDaemonBootstrapBudget      = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
+)
+
 // Network topology collector constants. Network discovery delegates to
 // k8s-launch-kit's read-only path: a poll for an already-installed
 // nic-configuration-daemon's pods to report Ready, then a handful of List

@@ -645,3 +645,62 @@ func TestExecuteTemplateToBytes_URL(t *testing.T) {
 		t.Errorf("unexpected result:\ngot:  %q\nwant: %q", string(result), expected)
 	}
 }
+
+// A non-regular destination cannot be truncated on Linux.
+func TestNewTemplateFileWriter_NonRegularFile(t *testing.T) {
+	templatePath := filepath.Join(t.TempDir(), "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("text"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	writer, err := NewTemplateFileWriter(templatePath, os.DevNull)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	if err = writer.Serialize(context.Background(), map[string]string{}); err != nil {
+		t.Errorf("Serialize() error = %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Errorf("Close() error = %v", err)
+	}
+}
+
+func TestNewTemplateFileWriter_KeepsExistingFileUntilSerialize(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := filepath.Join(dir, "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("new"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	outputPath := filepath.Join(dir, "out.txt")
+	const previous = "a longer document than the one written next"
+	if err := os.WriteFile(outputPath, []byte(previous), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewTemplateFileWriter(templatePath, outputPath)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(got) != previous {
+		t.Fatalf("file before Serialize = %q, want the previous content", got)
+	}
+
+	if err = writer.Serialize(context.Background(), map[string]string{}); err != nil {
+		t.Fatalf("Serialize() error = %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err = os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(got) != "new" {
+		t.Errorf("file after Serialize = %q, want %q", got, "new")
+	}
+}

@@ -44,6 +44,9 @@ const (
 
 const defaultValueKey = "value"
 
+// outputFileMode is the mode os.Create gives a new file, before umask.
+const outputFileMode = 0o666
+
 func (f Format) IsUnknown() bool {
 	switch f {
 	case FormatJSON, FormatYAML, FormatTable:
@@ -69,6 +72,11 @@ type Writer struct {
 	format Format
 	output io.Writer
 	closer io.Closer
+
+	// truncate empties a file destination before its first write. The file
+	// is opened without truncating, so a caller that fails before Serialize
+	// keeps what the file held.
+	truncate func() error
 }
 
 // NewWriter creates a new Writer with the specified format and output destination.
@@ -123,9 +131,9 @@ func NewFileWriterOrStdoutWithKubeconfig(format Format, path, kubeconfig string)
 		return NewConfigMapWriterWithKubeconfig(namespace, name, kubeconfig, format), nil
 	}
 
-	file, err := os.Create(trimmed)
+	file, truncate, err := openOutputFile(trimmed)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create output file %q", trimmed), err)
+		return nil, err
 	}
 
 	if format.IsUnknown() {
@@ -134,9 +142,37 @@ func NewFileWriterOrStdoutWithKubeconfig(format Format, path, kubeconfig string)
 	}
 
 	return &Writer{
-		format: format,
-		output: file,
-		closer: file,
+		format:   format,
+		output:   file,
+		closer:   file,
+		truncate: truncate,
+	}, nil
+}
+
+// openOutputFile opens path for writing without truncating it and returns
+// the truncation to run before the first write, so a caller that fails
+// before writing leaves an existing file as it was. The truncation is nil
+// for anything but a regular file: only that holds earlier content, and
+// ftruncate on a device or pipe (/dev/null, /dev/stdout, a FIFO) fails with
+// EINVAL on Linux.
+func openOutputFile(path string) (*os.File, func() error, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, outputFileMode)
+	if err != nil {
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create output file %q", path), err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to stat output file %q", path), err)
+	}
+	if !info.Mode().IsRegular() {
+		return file, nil, nil
+	}
+	return file, func() error {
+		if truncErr := file.Truncate(0); truncErr != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to truncate output file", truncErr)
+		}
+		return nil
 	}, nil
 }
 
@@ -172,6 +208,13 @@ func (w *Writer) Close() error {
 // Context is provided for consistency with the Serializer interface,
 // but is not actively used for file/stdout writes (which are fast and blocking).
 func (w *Writer) Serialize(ctx context.Context, config any) error {
+	if w.truncate != nil {
+		truncate := w.truncate
+		w.truncate = nil
+		if err := truncate(); err != nil {
+			return err
+		}
+	}
 	switch w.format {
 	case FormatJSON:
 		return w.serializeJSON(config)

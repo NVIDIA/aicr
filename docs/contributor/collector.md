@@ -28,7 +28,11 @@ collector.
 > daemon publishes; it creates, patches, and deletes nothing. The collector
 > never passes a REST config, so l8k's `pods/exec` fallback is unreachable and
 > a daemon node without a `NicDevice` fails the collector instead. Without a
-> running daemon it returns `NOT_FOUND` and the measurement is skipped. The
+> running daemon it returns `NOT_FOUND` and the measurement is skipped with
+> a deprecation warning. A run with `--bootstrap-nic-daemon` sets
+> `AICR_REQUIRE_NETWORK_TOPOLOGY` on the agent Job, whether or not it
+> installed a daemon, which makes a network collector error fail the
+> snapshot. The
 > two l8k entry points are package-level seams (`newL8kClient`,
 > `discoverReadOnly`) so the error mapping is unit-tested without a cluster.
 
@@ -145,7 +149,8 @@ type Factory interface {
 it does not import collector subpackages directly. To add a new
 collector kind, extend the `Factory` interface, add a constructor on
 `DefaultFactory`, and add a `g.Go(collectSafe(..., factory.CreateXxx()))`
-line in the snapshotter's `measure` function.
+line in the snapshotter's `runCollectors` function. The network collector is the
+one exception: it is registered with `collectNetwork`.
 
 There is no `init()`-based self-registration. Adding a collector is
 explicit — both factory and snapshotter must reference it, which is the
@@ -278,6 +283,9 @@ belongs in `pkg/validator`, not `pkg/collector`.
 No collector performs mutating calls, including the network collector's
 `DiscoverNetwork` mode (see the note at the top of this page), which uses
 k8s-launch-kit's read-only entry point precisely so that this rule holds.
+The opt-in `--bootstrap-nic-daemon` install of that daemon is a mutation, so
+it lives in `pkg/snapshotter` (`nicdaemon.go`) and runs from the CLI with the
+caller's credentials before the agent Job; the collector is unchanged.
 
 ## Concurrency Rules
 
@@ -290,11 +298,12 @@ k8s-launch-kit's read-only entry point precisely so that this rule holds.
 - Do not block on another collector's output. If a dimension depends
   on another, fold both into the same collector or compose them at
   validation time.
-- The snapshotter's `errgroup` is configured to cancel siblings on
-  hard error today only structurally (`collectSafe` swallows errors
-  and logs them). Returning a real error from `Collect` is reserved
-  for future fail-closed cases — flag a discussion before flipping a
-  collector to that mode.
+- The snapshotter's `errgroup` cancels siblings on a hard error.
+  `collectSafe` swallows a collector's error and logs it, so only the
+  network collector can cause one. It is registered with `collectNetwork`,
+  which returns its error when `AICR_REQUIRE_NETWORK_TOPOLOGY` is set (a run
+  with `--bootstrap-nic-daemon`) and otherwise logs it with a deprecation
+  warning. Flag a discussion before making another collector's error fatal.
 
 ## Error Wrapping
 

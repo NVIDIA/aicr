@@ -425,6 +425,11 @@ the images AICR itself runs in the cluster, so mirror these separately:
 - The validator images under `ghcr.io/nvidia/aicr-validators/` (`deployment`,
   `performance`, `conformance`, and `aiperf-bench` for inference performance
   checks), run by `aicr validate`.
+- The NIC configuration daemon,
+  `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon:network-operator-v26.10.0@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`,
+  run by `aicr snapshot --bootstrap-nic-daemon`. Its reference is fixed, so
+  the cluster must resolve `nvcr.io` to your mirror, for example with a
+  containerd registry mirror.
 
 A CNCF submission run (`aicr validate --cncf-submission`) cannot complete
 offline: its last step runs the upstream submission validator on the machine

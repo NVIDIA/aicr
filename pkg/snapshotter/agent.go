@@ -44,6 +44,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/rest"
 )
 
 // logWriter returns an io.Writer for streaming agent logs.
@@ -180,6 +181,15 @@ type AgentConfig struct {
 	// configuration.net.nvidia.com nicdevices get/list.
 	DiscoverNetwork bool
 
+	// BootstrapNICDaemon installs k8s-launch-kit's discovery
+	// nic-configuration-daemon with the CALLER's credentials before the
+	// agent is deployed, when no daemon is already installed, and removes
+	// it afterwards when Cleanup is set. The daemon runs on the nodes
+	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
+	// it is unset. Requires DiscoverNetwork, and makes a failed discovery
+	// fail the snapshot. The agent's ServiceAccount stays read-only.
+	BootstrapNICDaemon bool
+
 	// Requests overrides the agent container's per-resource requests.
 	// When nil, the privileged/restricted defaults baked into
 	// pkg/k8s/agent are used. Useful for right-sizing the agent on
@@ -236,27 +246,28 @@ type AgentConfig struct {
 // AgentConfig.RunID).
 func buildAgentConfig(config *AgentConfig, runID, agentOutput string, ownsOutput bool) agent.Config {
 	return agent.Config{
-		Namespace:           config.Namespace,
-		ServiceAccountName:  config.ServiceAccountName,
-		JobName:             config.JobName,
-		RunID:               runID,
-		NameBase:            config.NameBase,
-		Image:               config.Image,
-		ImagePullSecrets:    config.ImagePullSecrets,
-		NodeSelector:        config.NodeSelector,
-		Tolerations:         effectiveAgentTolerations(config.Tolerations),
-		Output:              agentOutput,
-		Debug:               config.Debug,
-		Privileged:          config.Privileged,
-		RequireGPU:          config.RequireGPU,
-		RuntimeClassName:    config.RuntimeClassName,
-		MaxNodesPerEntry:    config.MaxNodesPerEntry,
-		OS:                  config.OS,
-		ClusterConfigPath:   config.ClusterConfigPath,
-		DiscoverNetwork:     config.DiscoverNetwork,
-		Requests:            config.Requests,
-		Limits:              config.Limits,
-		OwnsOutputConfigMap: ownsOutput,
+		Namespace:              config.Namespace,
+		ServiceAccountName:     config.ServiceAccountName,
+		JobName:                config.JobName,
+		RunID:                  runID,
+		NameBase:               config.NameBase,
+		Image:                  config.Image,
+		ImagePullSecrets:       config.ImagePullSecrets,
+		NodeSelector:           config.NodeSelector,
+		Tolerations:            effectiveAgentTolerations(config.Tolerations),
+		Output:                 agentOutput,
+		Debug:                  config.Debug,
+		Privileged:             config.Privileged,
+		RequireGPU:             config.RequireGPU,
+		RuntimeClassName:       config.RuntimeClassName,
+		MaxNodesPerEntry:       config.MaxNodesPerEntry,
+		OS:                     config.OS,
+		ClusterConfigPath:      config.ClusterConfigPath,
+		DiscoverNetwork:        config.DiscoverNetwork,
+		RequireNetworkTopology: config.BootstrapNICDaemon,
+		Requests:               config.Requests,
+		Limits:                 config.Limits,
+		OwnsOutputConfigMap:    ownsOutput,
 	}
 }
 
@@ -272,7 +283,7 @@ func buildAgentConfig(config *AgentConfig, runID, agentOutput string, ownsOutput
 // rewriteMergedSnapshotConfigMap for how each consumes it.
 //
 // runID is the resolved run ID for this invocation; see buildAgentConfig.
-func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, config *AgentConfig, runID, agentOutput string, ownsOutput bool) ([]byte, error) {
+func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, restConfig *rest.Config, config *AgentConfig, runID, agentOutput string, ownsOutput bool) ([]byte, error) {
 	// The pool projection is pure file processing on the caller's host —
 	// project it BEFORE deploying so a bad file fails in milliseconds,
 	// not after a Job round-trip, and merge it into the returned snapshot
@@ -312,6 +323,21 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	agentConfig := buildAgentConfig(config, runID, agentOutput, ownsOutput)
 
 	deployer := agent.NewDeployer(clientset, agentConfig)
+
+	// After the provider projections and the agent's own read-only gate, so
+	// nothing that can reject the run for free does so with the daemon
+	// already installed. Deferred ahead of the agent cleanup below, so the
+	// daemon outlives the agent Job and is removed last.
+	if config.BootstrapNICDaemon {
+		if err := deployer.Preflight(ctx); err != nil {
+			return nil, err
+		}
+		teardown, err := bootstrapNICDaemon(ctx, clientset, restConfig, config)
+		if err != nil {
+			return nil, err
+		}
+		defer teardown()
+	}
 
 	//nolint:contextcheck // intentional: need fresh context for cleanup when parent is canceled
 	defer func() {
@@ -389,7 +415,8 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	if waitErr != nil {
 		dumpAgentLogs(ctx, deployer)
 		isTransient := errors.IsTransient(waitErr)
-		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient)
+		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient,
+			stderrors.Is(waitErr, pod.ErrJobFailed))
 		// A wait that exceeded the deadline (pending pod, image pull, no schedulable
 		// node) is transient and retryable — classify it as ErrCodeTimeout rather
 		// than masking it as a deterministic ErrCodeInternal failure.
@@ -449,12 +476,14 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	return snapshotData, nil
 }
 
-// jobFailureMessage returns the error message for a failed agent Job. It
-// suggests --require-gpu only when privileged, the only mode in which that
-// flag requests a GPU.
-func jobFailureMessage(autoInjected, privileged, transient bool) string {
+// jobFailureMessage returns the error message for a failed agent Job.
+// Placement hints go only on a transient failure, the wait that timed out: a
+// Job that ran and failed was placed. It suggests --require-gpu only when
+// privileged, the only mode in which that flag requests a GPU, and points at
+// the agent logs only when the Job itself reported failure.
+func jobFailureMessage(autoInjected, privileged, transient, jobFailed bool) string {
 	switch {
-	case autoInjected:
+	case autoInjected && transient:
 		msg := "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
 			"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
 			"explicitly cleared or replaced, pass a matching --toleration " +
@@ -468,8 +497,10 @@ func jobFailureMessage(autoInjected, privileged, transient bool) string {
 		return "job failed (verify target nodes are Ready and schedulable; if " +
 			"tolerations were explicitly cleared or replaced, pass a matching " +
 			"--toleration key=value:effect)"
+	case jobFailed:
+		return "job failed (the agent exited with an error; its logs above show the cause)"
 	default:
-		return "job failed"
+		return "job did not complete"
 	}
 }
 
@@ -652,20 +683,22 @@ func mergeProviderProjection(snapshotData []byte, subtype measurement.Subtype) (
 	return merged, nil
 }
 
-// getKubeClient returns a Kubernetes client, using the kubeconfig override if provided.
-func getKubeClient(kubeconfig string) (k8sclient.Interface, error) {
+// getKubeClient returns a Kubernetes client and the REST config it was built
+// from, using the kubeconfig override if provided.
+func getKubeClient(kubeconfig string) (k8sclient.Interface, *rest.Config, error) {
 	var clientset k8sclient.Interface
+	var restConfig *rest.Config
 	var err error
 
 	if kubeconfig != "" {
-		clientset, _, err = k8sclient.GetKubeClientWithConfig(kubeconfig)
+		clientset, restConfig, err = k8sclient.GetKubeClientWithConfig(kubeconfig)
 	} else {
-		clientset, _, err = k8sclient.GetKubeClient()
+		clientset, restConfig, err = k8sclient.GetKubeClient()
 	}
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create Kubernetes client")
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create Kubernetes client")
 	}
-	return clientset, nil
+	return clientset, restConfig, nil
 }
 
 // DeployAndCollect deploys the agent Job, waits for it, and returns both the
@@ -705,8 +738,10 @@ func getKubeClient(kubeconfig string) (k8sclient.Interface, error) {
 // up front — before the Kubernetes client is even built, so a rejection is
 // never masked by a kubeconfig error and never leaves RBAC or a Job behind
 // (with Cleanup false, the zero value, they would persist). That covers a
-// malformed cm:// Output, an empty Namespace, and a Job-mode
-// ClusterConfigPath.
+// malformed cm:// Output, an empty Namespace, a Job-mode
+// ClusterConfigPath, BootstrapNICDaemon without DiscoverNetwork, and
+// BootstrapNICDaemon with a Namespace or cm:// Output in the namespace the
+// bootstrap creates.
 //
 // The *Snapshot return has no consumer inside this package —
 // measureWithAgent only delivers the bytes — but it is the value
@@ -734,6 +769,11 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 		return nil, nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 			"--cluster-config is not supported in agent Job mode (the host path is not visible to the in-pod CLI); use --discover-network for live cluster discovery, or run with AICR_AGENT_MODE=true to use --cluster-config locally",
 			map[string]any{"path": config.ClusterConfigPath})
+	}
+
+	if config.BootstrapNICDaemon && !config.DiscoverNetwork {
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--bootstrap-nic-daemon requires --discover-network: the daemon is installed only to serve network discovery")
 	}
 
 	// The Job, its RBAC, and the internal result ConfigMap all live in
@@ -775,27 +815,45 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 	if err != nil {
 		return nil, nil, err
 	}
+	if config.BootstrapNICDaemon {
+		if err = rejectNICDaemonNamespace(config.Namespace, agentOutput); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	slog.Debug("starting agent deployment for snapshot capture")
 
-	clientset, err := getKubeClient(config.Kubeconfig)
+	clientset, restConfig, err := getKubeClient(config.Kubeconfig)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	snapshotData, err := deployAndWaitForResult(ctx, clientset, config, runID, agentOutput, ownsOutput)
+	snapshotData, err := deployAndWaitForResult(ctx, clientset, restConfig, config, runID, agentOutput, ownsOutput)
 	if err != nil {
 		return nil, nil, err
 	}
 
+	snap, err := parseAgentSnapshot(config, snapshotData)
+	if err != nil {
+		return nil, nil, err
+	}
+	return snap, snapshotData, nil
+}
+
+// parseAgentSnapshot decodes the agent's result and reports, in the calling
+// process, what the document shows went wrong in the pod.
+func parseAgentSnapshot(config *AgentConfig, snapshotData []byte) (*Snapshot, error) {
 	var snap Snapshot
 	if err := yaml.Unmarshal(snapshotData, &snap); err != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse snapshot data", err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse snapshot data", err)
 	}
 
 	warnOnGPUPlacementMismatch(&snap)
+	if err := checkNetworkTopology(config, &snap); err != nil {
+		return nil, err
+	}
 
-	return &snap, snapshotData, nil
+	return &snap, nil
 }
 
 // agentConfigMapTarget resolves where the agent Job stages its result and

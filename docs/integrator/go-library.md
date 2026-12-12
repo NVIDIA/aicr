@@ -1976,7 +1976,7 @@ the CLI does with `--os`. An unparsed `Talos` would miss the agent's exact
 errors here instead of traveling.
 
 `Kubeconfig`, `Debug`, `ClusterConfigPath`, `AKSGPUPoolsPath`,
-`OKEAddonsPath`, `GKEGPUPoolsPath`, `DiscoverNetwork`, `RunID` and `NameBase` have no config
+`OKEAddonsPath`, `GKEGPUPoolsPath`, `DiscoverNetwork`, `BootstrapNICDaemon`, `RunID` and `NameBase` have no config
 counterpart and stay
 zero — they are per-invocation or caller-owned.
 

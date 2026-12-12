@@ -151,6 +151,11 @@ type Config struct {
 	// Network Operator's nic-configuration-daemon to already be running.
 	DiscoverNetwork bool
 
+	// RequireNetworkTopology, when true, forwards via
+	// AICR_REQUIRE_NETWORK_TOPOLOGY so a failed network collector fails the
+	// in-pod snapshot.
+	RequireNetworkTopology bool
+
 	// Requests overrides the per-resource container requests on the agent pod.
 	// When nil, the privileged/restricted defaults in job.go are used. Keys
 	// must match standard Kubernetes resource names (cpu, memory,

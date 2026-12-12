@@ -311,6 +311,63 @@ func TestNewFileWriterOrStdout_Success(t *testing.T) {
 	}
 }
 
+func TestNewFileWriterOrStdout_KeepsExistingFileUntilSerialize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.json")
+	previous := `{"previous":"a longer document than the one written next"}`
+	if err := os.WriteFile(path, []byte(previous), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewFileWriterOrStdout(FormatJSON, path)
+	if err != nil {
+		t.Fatalf("NewFileWriterOrStdout() error = %v", err)
+	}
+	closer, ok := writer.(Closer)
+	if !ok {
+		t.Fatal("file writer is not a Closer")
+	}
+	t.Cleanup(func() { _ = closer.Close() })
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(got) != previous {
+		t.Fatalf("file before Serialize = %q, want the previous content", got)
+	}
+
+	if err = writer.Serialize(context.Background(), map[string]string{"a": "b"}); err != nil {
+		t.Fatalf("Serialize() error = %v", err)
+	}
+	if err = closer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if want := "{\n  \"a\": \"b\"\n}\n"; string(got) != want {
+		t.Errorf("file after Serialize = %q, want %q", got, want)
+	}
+}
+
+func TestNewFileWriterOrStdout_NonRegularFile(t *testing.T) {
+	writer, err := NewFileWriterOrStdout(FormatJSON, os.DevNull)
+	if err != nil {
+		t.Fatalf("NewFileWriterOrStdout() error = %v", err)
+	}
+	closer, ok := writer.(Closer)
+	if !ok {
+		t.Fatal("file writer is not a Closer")
+	}
+	if err = writer.Serialize(context.Background(), map[string]string{"a": "b"}); err != nil {
+		t.Errorf("Serialize() error = %v", err)
+	}
+	if err = closer.Close(); err != nil {
+		t.Errorf("Close() error = %v", err)
+	}
+}
+
 func TestNewFileWriterOrStdout_InvalidPath(t *testing.T) {
 	// Try to create a file in a non-existent directory
 	writer, err := NewFileWriterOrStdout(FormatJSON, "/nonexistent/path/file.json")
