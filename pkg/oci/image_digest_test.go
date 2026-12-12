@@ -675,8 +675,11 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 	}
 	host, requests, _ := startTestRegistry(t, nil)
 	helpers := t.TempDir()
+	runs := filepath.Join(helpers, "runs")
+	t.Setenv("AICR_TEST_HELPER_RUNS", runs)
 	helper := filepath.Join(helpers, "docker-credential-aicr-test-hung")
-	if err := os.WriteFile(helper, []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+	script := "#!/bin/sh\necho run >> \"$AICR_TEST_HELPER_RUNS\"\nsleep 1\n"
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
 		t.Fatalf("write credential helper: %v", err)
 	}
 	t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -684,19 +687,46 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", config)
 	writeTestFile(t, filepath.Join(config, "config.json"),
 		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-hung"}}`, host)))
+	helperRuns := func() int {
+		data, err := os.ReadFile(runs)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "run\n")
+	}
 
 	resolver := newTestImageResolver(t, host, false)
 	resolver.timeout = 100 * time.Millisecond
 	ref := host + "/team/app:v1"
-	start := time.Now()
-	_, err := resolver.Resolve(t.Context(), ref)
-	elapsed := time.Since(start)
-	errorstest.WantError(t, err, apperrors.ErrCodeTimeout, ref)
-	if elapsed >= time.Second {
-		t.Errorf("Resolve() took %s, want it to stop waiting for the helper at its timeout", elapsed)
+	for i := range 3 {
+		start := time.Now()
+		_, err := resolver.Resolve(t.Context(), ref)
+		elapsed := time.Since(start)
+		errorstest.WantError(t, err, apperrors.ErrCodeTimeout, ref)
+		if elapsed >= time.Second {
+			t.Errorf("lookup %d took %s, want it to stop waiting at its timeout", i, elapsed)
+		}
 	}
 	if n := requests.total(); n != 0 {
 		t.Errorf("manifest requests = %d, want 0", n)
+	}
+
+	// Once the first helper exits, a lookup that already returned must not
+	// start another one.
+	select {
+	case credentialReads <- struct{}{}:
+		<-credentialReads
+	case <-time.After(5 * time.Second):
+		t.Fatal("the credential read never finished")
+	}
+	for deadline := time.Now().Add(1500 * time.Millisecond); time.Now().Before(deadline); {
+		if n := helperRuns(); n > 1 {
+			t.Fatalf("credential helper ran %d times, want 1", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := helperRuns(); n != 1 {
+		t.Errorf("credential helper ran %d times, want 1", n)
 	}
 }
 

@@ -120,16 +120,31 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 	return auth, nil
 }
 
-// ResolveContext resolves target as Resolve does but returns once ctx ends.
-// A credential helper cannot be interrupted, so it keeps running until it
-// exits and its result is dropped.
+// credentialReads admits one credential read at a time across the process.
+// authn.DefaultKeychain already holds a process-wide lock while it reads, so
+// the slot costs no parallelism. It is released when the read returns, not
+// when its caller stops waiting, so a hung credential helper leaves at most
+// one read running and no reads queued behind it.
+var credentialReads = make(chan struct{}, 1)
+
+// ResolveContext resolves target as Resolve does but returns once ctx ends,
+// without starting a read if ctx ends while it waits for credentialReads. A
+// credential helper cannot be interrupted, so a read already started keeps
+// running until the helper exits, and its result is dropped.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
+	message := "read registry credentials for " + target.RegistryStr()
+	select {
+	case credentialReads <- struct{}{}:
+	case <-ctx.Done():
+		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout, message)
+	}
 	type resolved struct {
 		auth authn.Authenticator
 		err  error
 	}
 	done := make(chan resolved, 1)
 	go func() {
+		defer func() { <-credentialReads }()
 		auth, err := k.Resolve(target)
 		done <- resolved{auth: auth, err: err}
 	}()
@@ -137,8 +152,7 @@ func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resour
 	case r := <-done:
 		return r.auth, r.err
 	case <-ctx.Done():
-		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout,
-			"read registry credentials for "+target.RegistryStr())
+		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout, message)
 	}
 }
 
