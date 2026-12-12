@@ -56,6 +56,7 @@ func TestParseGPUSKU(t *testing.T) {
 		{"label GB300 NVL", "NVIDIA-GB300-NVL", "gb300"},
 		// Vera Rubin NVL72: the driver names it "NVIDIA VR NVL72".
 		{"VR NVL72", "NVIDIA VR NVL72", "vera-rubin-nvl72"},
+		{"VR without NVL72", "NVIDIA VR NVL4", ""},
 		// L4 (distinct silicon from L40 / L40S) and L40 / L40S.
 		{"L4 bare", "NVIDIA L4", "l4"},
 		{"L4 lowercase", "nvidia l4", "l4"},
