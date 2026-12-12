@@ -190,12 +190,11 @@ type MatchResult struct {
 
 // unmeasurableDimensions are the criteria dimensions no measurement can ever
 // yield: they are recipe-author choices, not cluster state. MatchWith records
-// them as unknown whenever the recipe names a value, which every leaf recipe
-// does for intent — so "some dimension is unknown" is true of nearly every
-// result and distinguishes nothing on its own.
+// them as unknown whenever the recipe names a value, so "some dimension is
+// unknown" is true of nearly every result and distinguishes nothing on its own.
 //
-// Kept beside MatchWith's fingerprintCaptured=false arguments for those same
-// dimensions; TestUnmeasurableDimensionsMatchMatchWith fails if the two drift.
+// This set restates what MatchWith encodes in its fingerprintCaptured=false
+// arguments; TestUnmeasurableDimensionsMatchMatchWith fails when the two drift.
 var unmeasurableDimensions = map[DimensionName]struct{}{
 	DimensionIntent:   {},
 	DimensionPlatform: {},
@@ -206,11 +205,9 @@ var unmeasurableDimensions = map[DimensionName]struct{}{
 // could have measured. It is empty for a result whose only unknowns are
 // structural.
 //
-// This is the distinction DimensionUnknown does not draw by itself. Consumers
-// that key on it would otherwise re-derive the exclusion from the dimension
-// names, putting knowledge that belongs here into each of them. Reporting that
-// a dimension was not verified is the use; see issue #4381 for why the
-// classification itself is unchanged.
+// This is the distinction DimensionUnknown does not draw by itself, and
+// deriving it from dimension names at a call site puts knowledge that belongs
+// here into every consumer.
 func (r MatchResult) UnverifiedDimensions() []DimensionName {
 	var names []DimensionName
 	for _, d := range r.PerDimension {

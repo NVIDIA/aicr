@@ -339,10 +339,10 @@ func TestUnverifiedDimensions(t *testing.T) {
 // TestUnmeasurableDimensionsMatchMatchWith guards the duplication: the
 // unmeasurableDimensions set names what MatchWith passes
 // fingerprintCaptured=false for. Given a fingerprint that captured everything
-// capturable and criteria naming every dimension, the unknown dimensions are
-// exactly that set. Teaching MatchWith to capture one, or adding a dimension it
-// cannot capture, fails here rather than silently skewing
-// UnverifiedDimensions.
+// capturable and criteria that name every dimension — which the test asserts
+// rather than assumes — the unknown dimensions are exactly that set. Teaching
+// MatchWith to capture one, dropping one, or adding a dimension it cannot
+// capture all fail here rather than silently skewing UnverifiedDimensions.
 func TestUnmeasurableDimensionsMatchMatchWith(t *testing.T) {
 	got := h100Fingerprint().Match(&recipe.Criteria{
 		Service:     recipe.CriteriaServiceEKS,
@@ -352,6 +352,17 @@ func TestUnmeasurableDimensionsMatchMatchWith(t *testing.T) {
 		Platform:    recipe.CriteriaPlatformKubeflow,
 		Nodes:       12,
 	})
+
+	// The guard is only meaningful for dimensions the criteria actually names:
+	// matchDim checks isAny first, so a dimension this fixture leaves unset
+	// resolves to matched and never reaches the unknown branch. Fail loudly
+	// rather than silently skipping it, so a dimension added later forces both
+	// the fixture and the unmeasurableDimensions decision.
+	for _, d := range got.PerDimension {
+		if isAny(d.RecipeRequires) {
+			t.Fatalf("criteria fixture does not name dimension %q; the guard is vacuous for it", d.Dimension)
+		}
+	}
 
 	unknown := map[DimensionName]struct{}{}
 	for _, d := range got.PerDimension {
