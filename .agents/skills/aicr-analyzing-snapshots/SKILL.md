@@ -79,25 +79,30 @@ If `provider-id` is absent, check `K8s.server.version` for vendor substrings.
 
 ### Step 3: Extract GPU Info
 
-Key fields from `GPU.smi`:
+Key fields from `GPU.hardware`:
 
 | Field | Example | Significance |
 |-------|---------|-------------|
-| `gpu.model` | NVIDIA GB300 | Maps to accelerator criteria |
-| `gpu.product-architecture` | Blackwell | GPU generation |
+| `model` | vera-rubin-nvl72 | Normalized SKU resolved from the PCI device ID; absent when the ID is unrecognized |
+| `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
-| `driver` | 580.126.16 | NVIDIA driver version |
-| `cuda-version` | 13.0 | CUDA toolkit version |
-| `gpu.addressing-mode` | ATS | ATS = unified CPU-GPU memory (Grace) |
-| `gpu.persistence-mode` | Disabled/Enabled | Should be Enabled for production |
-| `gpu.vbios-version` | 97.10.4A.00.1A | Firmware version |
-| `gpu.gsp-firmware-version` | 580.126.16 | GSP firmware |
+| `driver-loaded` | true | Whether the nvidia kernel module is loaded |
+| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded |
+| `detection-source` | nfd | How the hardware was enumerated |
 
-**Accelerator mapping** (case-insensitive, on whole words of the model name split
-at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does not
-matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
+Detection is driver-free: it reads PCI identity from sysfs and never links NVML
+or executes `nvidia-smi`. An earlier `GPU.smi` subtype did shell out to
+`nvidia-smi` and carried CUDA, VBIOS, GSP-firmware, persistence-mode and
+addressing-mode readings; it was removed once the PCI device ID could name the
+SKU, so none of those appear in a current snapshot. Do not look for them.
 
-| gpu.model word(s) | Accelerator |
+**Accelerator mapping** (case-insensitive, on whole words of the product name
+split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does
+not matter: `GB200` is never read as `B200`, nor `L40S` as `L4`). This maps the
+`nvidia.com/gpu.product` label value; `GPU.hardware.model` is already a
+normalized SKU and needs no mapping:
+
+| gpu.product word(s) | Accelerator |
 |-------------------|-------------|
 | `VR NVL72` | vera-rubin-nvl72 |
 | `GB300` | gb300 |
