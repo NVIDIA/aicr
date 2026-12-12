@@ -28,7 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
-| List images an operator launches at run time, for the BOM and `aicr mirror list` | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
+| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
