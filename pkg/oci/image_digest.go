@@ -15,6 +15,7 @@
 package oci
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"github.com/distribution/reference"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -312,7 +314,9 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		// repeat in the GET.
 		var got *remote.Descriptor
 		if got, err = remote.Get(tag, append([]remote.Option{remote.WithContext(ctx)}, r.remote...)...); err == nil {
-			desc = &got.Descriptor
+			if err = checkManifestBody(got); err == nil {
+				desc = &got.Descriptor
+			}
 		}
 	}
 	if err != nil {
@@ -322,7 +326,7 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		return "", apperrors.New(apperrors.ErrCodeUnavailable,
 			fmt.Sprintf("resolve image %s: registry returned a %s digest, not sha256", key, desc.Digest.Algorithm))
 	}
-	if !isImageManifestContentType(desc.MediaType) {
+	if _, ok := imageManifestMediaType(desc.MediaType); !ok {
 		return "", apperrors.New(apperrors.ErrCodeUnavailable,
 			fmt.Sprintf("resolve image %s: registry answered with %q, not an image manifest or index", key, desc.MediaType))
 	}
@@ -345,11 +349,48 @@ func registryTag(named reference.NamedTagged, plainHTTP []string) (name.Tag, err
 	return registry.Repo(reference.Path(named)).Tag(named.Tag()), nil
 }
 
-// isImageManifestContentType reports whether a Content-Type header names an
-// image manifest or index, ignoring parameters such as charset.
-func isImageManifestContentType(contentType types.MediaType) bool {
+// imageManifestMediaType returns the media type a Content-Type header names
+// and whether it is an image manifest or index. Parameters such as charset are
+// ignored, malformed ones included, because only the type itself is checked.
+func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool) {
 	mediaType, _, err := mime.ParseMediaType(string(contentType))
-	return err == nil && isImageManifestMediaType(mediaType)
+	if err != nil && !stderrors.Is(err, mime.ErrInvalidMediaParameter) {
+		return "", false
+	}
+	return types.MediaType(mediaType), isImageManifestMediaType(mediaType)
+}
+
+// checkManifestBody fails when a fetched manifest does not parse as the image
+// manifest or index its content type names, such as an error page served with
+// a manifest content type, whose digest would pin nothing pullable. A content
+// type that names neither is left to lookup's own check.
+func checkManifestBody(got *remote.Descriptor) error {
+	mediaType, ok := imageManifestMediaType(got.MediaType)
+	if !ok {
+		return nil
+	}
+	var schemaVersion int64
+	var err error
+	if mediaType.IsIndex() {
+		var index *v1.IndexManifest
+		if index, err = v1.ParseIndexManifest(bytes.NewReader(got.Manifest)); err == nil {
+			schemaVersion = index.SchemaVersion
+		}
+	} else {
+		var manifest *v1.Manifest
+		if manifest, err = v1.ParseManifest(bytes.NewReader(got.Manifest)); err == nil {
+			schemaVersion = manifest.SchemaVersion
+		}
+	}
+	if err != nil {
+		return apperrors.Wrap(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("registry served a body that is not the %s its content type names", mediaType), err)
+	}
+	if schemaVersion != 2 {
+		return apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("registry served a %s with schemaVersion %d, not 2", mediaType, schemaVersion))
+	}
+	return nil
 }
 
 // httpsOnly refuses a plain HTTP request to a host that WithPlainHTTPHosts
@@ -379,14 +420,16 @@ type manifestHead struct {
 type manifestHeadKey struct{}
 
 // recordManifestHead marks the manifestHead in a request's context answered
-// when the registry responds to that HEAD or to a redirect of it.
+// when the registry responds to that HEAD or to a redirect of it with anything
+// but a 401. A 401 is a challenge that starts a token refresh, and only the
+// HEAD sent after that refresh succeeds is an answer.
 type recordManifestHead struct {
 	next http.RoundTripper
 }
 
 func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(req)
-	if err == nil && req.Method == http.MethodHead {
+	if err == nil && req.Method == http.MethodHead && resp.StatusCode != http.StatusUnauthorized {
 		if head, ok := req.Context().Value(manifestHeadKey{}).(*manifestHead); ok && askedForManifest(req, head.tag) {
 			head.answered.Store(true)
 		}
@@ -415,14 +458,27 @@ type boundedBody struct {
 	read int64
 }
 
+// Read reads at most one byte past the cap from the body, to tell a body of
+// exactly the cap from a longer one, and never returns that byte.
 func (b *boundedBody) Read(p []byte) (int, error) {
+	const limit = defaults.ImageManifestMaxBytes
+	if b.read > limit {
+		return 0, errResponseTooLarge()
+	}
+	if room := limit - b.read + 1; int64(len(p)) > room {
+		p = p[:room]
+	}
 	n, err := b.ReadCloser.Read(p)
 	b.read += int64(n)
-	if b.read > defaults.ImageManifestMaxBytes {
-		return n, apperrors.New(apperrors.ErrCodeUnavailable,
-			fmt.Sprintf("registry response exceeds %d bytes", defaults.ImageManifestMaxBytes))
+	if b.read > limit {
+		return n - int(b.read-limit), errResponseTooLarge()
 	}
 	return n, err
+}
+
+func errResponseTooLarge() error {
+	return apperrors.New(apperrors.ErrCodeUnavailable,
+		fmt.Sprintf("registry response exceeds %d bytes", defaults.ImageManifestMaxBytes))
 }
 
 // classifyImageLookupError maps a failed lookup of tag, written ref, onto an
@@ -456,7 +512,9 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 }
 
 // askedForManifest reports whether req, or the request whose redirects led to
-// it, was the HEAD or GET of tag's manifest at its registry.
+// it, was the HEAD or GET of tag's manifest at its registry. The manifest URL
+// has no query, so a token request to a realm at the same path, which carries
+// scope and service parameters, does not match.
 func askedForManifest(req *http.Request, tag name.Tag) bool {
 	for req != nil && req.Response != nil && req.Response.Request != nil {
 		req = req.Response.Request
@@ -465,5 +523,6 @@ func askedForManifest(req *http.Request, tag name.Tag) bool {
 		return false
 	}
 	return req.URL.Host == tag.RegistryStr() &&
-		req.URL.Path == "/v2/"+tag.RepositoryStr()+"/manifests/"+tag.TagStr()
+		req.URL.Path == "/v2/"+tag.RepositoryStr()+"/manifests/"+tag.TagStr() &&
+		req.URL.RawQuery == ""
 }

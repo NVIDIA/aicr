@@ -51,14 +51,17 @@ import (
 const dockerContentDigestHeader = "Docker-Content-Digest"
 
 // manifestRequests counts the manifest requests other than PUT that a test
-// registry receives, keyed by method and request path.
+// registry receives, keyed by method and request path, and in all every
+// request it receives, pings and pushes included.
 type manifestRequests struct {
 	mu     sync.Mutex
 	counts map[string]int
 	seen   chan struct{}
+	all    atomic.Int64
 }
 
 func (m *manifestRequests) record(r *http.Request) {
+	m.all.Add(1)
 	if !strings.Contains(r.URL.Path, "/manifests/") || r.Method == http.MethodPut {
 		return
 	}
@@ -253,7 +256,7 @@ func TestImageResolverResolve(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := newTestImageResolver(t, host, true)
-			before := requests.total()
+			before := requests.all.Load()
 			got, err := resolver.Resolve(t.Context(), tt.ref)
 			if err != nil {
 				t.Fatalf("Resolve(%q) error = %v", tt.ref, err)
@@ -262,8 +265,8 @@ func TestImageResolverResolve(t *testing.T) {
 				t.Errorf("Resolve(%q) = %s, want %s", tt.ref, got, tt.want)
 			}
 			if tt.wantPath == "" {
-				if n := requests.total() - before; n != 0 {
-					t.Errorf("Resolve(%q) made %d manifest requests, want 0", tt.ref, n)
+				if n := requests.all.Load() - before; n != 0 {
+					t.Errorf("Resolve(%q) made %d requests, want 0", tt.ref, n)
 				}
 				return
 			}
@@ -354,8 +357,8 @@ func TestImageResolverInvalidReferenceMakesNoRequest(t *testing.T) {
 	ref := host + "/team/app:bad tag"
 	_, err := resolver.Resolve(t.Context(), ref)
 	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, ref)
-	if n := requests.total(); n != 0 {
-		t.Errorf("manifest requests = %d, want 0", n)
+	if n := requests.all.Load(); n != 0 {
+		t.Errorf("requests = %d, want 0", n)
 	}
 }
 
@@ -526,6 +529,22 @@ func TestImageResolverErrors(t *testing.T) {
 			}
 		})
 	}
+	// go-containerregistry adds scope and service parameters to a token
+	// request, so this realm's 404 answers a URL with a query.
+	tokenRealmAtManifest := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/v2/team/app/manifests/v1",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case r.URL.RawQuery != "":
+				http.NotFound(w, r)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	}
 	redirectToMissing := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
@@ -559,6 +578,8 @@ func TestImageResolverErrors(t *testing.T) {
 		{name: "manifest redirected to a 404", wrap: redirectToMissing, wantCode: apperrors.ErrCodeNotFound},
 		{name: "404 before the manifest request", wrap: status(http.StatusNotFound), wantCode: apperrors.ErrCodeUnavailable},
 		{name: "404 from a token realm whose path names manifests", wrap: tokenRealmMissing,
+			wantCode: apperrors.ErrCodeUnavailable},
+		{name: "404 from a token realm at the manifest URL", wrap: tokenRealmAtManifest,
 			wantCode: apperrors.ErrCodeUnavailable},
 		{name: "401", wrap: status(http.StatusUnauthorized), wantCode: apperrors.ErrCodeUnauthorized},
 		{name: "403", wrap: status(http.StatusForbidden), wantCode: apperrors.ErrCodeUnauthorized},
@@ -788,8 +809,8 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 			t.Errorf("lookup %d took %s, want it to stop waiting at its timeout", i, elapsed)
 		}
 	}
-	if n := requests.total(); n != 0 {
-		t.Errorf("manifest requests = %d, want 0", n)
+	if n := requests.all.Load(); n != 0 {
+		t.Errorf("requests = %d, want 0", n)
 	}
 
 	// Once the first helper exits, a lookup that already returned must not
@@ -932,10 +953,11 @@ func TestImageResolverRefusesUnlistedPlainHTTP(t *testing.T) {
 	isolateRegistryCredentials(t)
 	resolver := NewImageResolver()
 	ref := host + "/team/app:v1"
+	before := requests.all.Load()
 	_, err := resolver.Resolve(t.Context(), ref)
 	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
-	if n := requests.total(); n != 0 {
-		t.Errorf("manifest requests = %d, want 0", n)
+	if n := requests.all.Load() - before; n != 0 {
+		t.Errorf("requests = %d, want 0", n)
 	}
 }
 
@@ -1029,10 +1051,11 @@ func TestImageResolverCanceledContext(t *testing.T) {
 	t.Run("canceled before the call makes no request", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
+		before := requests.all.Load()
 		_, err := resolver.Resolve(ctx, host+"/team/app:v1")
 		errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host+"/team/app:v1")
-		if n := requests.total(); n != 0 {
-			t.Errorf("manifest requests = %d, want 0", n)
+		if n := requests.all.Load() - before; n != 0 {
+			t.Errorf("requests = %d, want 0", n)
 		}
 	})
 
@@ -1183,40 +1206,56 @@ func TestImageResolverMalformedTokenResponseMakesNoGet(t *testing.T) {
 	}
 }
 
-func TestImageResolverRefreshRefusedDuringHeadMakesNoGet(t *testing.T) {
-	var tokens atomic.Int32
-	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
-			switch {
-			case r.URL.Path == "/v2/":
-				w.Header().Set("WWW-Authenticate", challenge)
-				w.WriteHeader(http.StatusUnauthorized)
-			case r.URL.Path == "/token":
-				// The first exchange succeeds. The refresh that the manifest
-				// HEAD's challenge starts is refused with 405.
-				if tokens.Add(1) > 1 {
-					w.WriteHeader(http.StatusMethodNotAllowed)
-					return
-				}
-				_, _ = io.WriteString(w, `{"token":"test"}`)
-			case isManifestHead(r):
-				w.Header().Set("WWW-Authenticate", challenge+`,scope="repository:team/app:pull"`)
-				w.WriteHeader(http.StatusUnauthorized)
-			default:
-				next.ServeHTTP(w, r)
+func TestImageResolverRefreshFailedDuringHeadMakesNoGet(t *testing.T) {
+	tests := []struct {
+		name    string
+		refresh func(http.ResponseWriter)
+	}{
+		{name: "refused with 405", refresh: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}},
+		{name: "malformed token response", refresh: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html>sign in</html>")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var tokens atomic.Int32
+			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
+					switch {
+					case r.URL.Path == "/v2/":
+						w.Header().Set("WWW-Authenticate", challenge)
+						w.WriteHeader(http.StatusUnauthorized)
+					case r.URL.Path == "/token":
+						// The first exchange succeeds. The refresh that the
+						// manifest HEAD's challenge starts fails.
+						if tokens.Add(1) > 1 {
+							tt.refresh(w)
+							return
+						}
+						_, _ = io.WriteString(w, `{"token":"test"}`)
+					case isManifestHead(r):
+						w.Header().Set("WWW-Authenticate", challenge+`,scope="repository:team/app:pull"`)
+						w.WriteHeader(http.StatusUnauthorized)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			resolver := newTestImageResolver(t, host, true)
+			ref := host + "/team/app:v1"
+			_, err := resolver.Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+			if n := tokens.Load(); n != 2 {
+				t.Errorf("token requests = %d, want 2, with no GET to start another exchange", n)
+			}
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+				t.Errorf("GET requests = %d, want 0", n)
 			}
 		})
-	})
-	resolver := newTestImageResolver(t, host, true)
-	ref := host + "/team/app:v1"
-	_, err := resolver.Resolve(t.Context(), ref)
-	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
-	if n := tokens.Load(); n != 2 {
-		t.Errorf("token requests = %d, want 2, with no GET to start another exchange", n)
-	}
-	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
-		t.Errorf("GET requests = %d, want 0", n)
 	}
 }
 
@@ -1330,6 +1369,80 @@ func TestImageResolverHeadWithoutDigestThenNotAManifest(t *testing.T) {
 	}
 }
 
+func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
+	const page = "<html>sign in</html>"
+	tests := []struct {
+		name      string
+		mediaType string
+		body      string
+		wantErr   string
+	}{
+		{name: "page served as an image manifest", mediaType: ociv1.MediaTypeImageManifest, body: page,
+			wantErr: "not the " + ociv1.MediaTypeImageManifest},
+		{name: "page served as an image index", mediaType: ociv1.MediaTypeImageIndex, body: page,
+			wantErr: "not the " + ociv1.MediaTypeImageIndex},
+		{name: "manifest without schemaVersion 2", mediaType: ociv1.MediaTypeImageManifest, body: "{}",
+			wantErr: "schemaVersion 0, not 2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !strings.Contains(r.URL.Path, "/manifests/") {
+						next.ServeHTTP(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", tt.mediaType)
+					w.Header().Set("Content-Length", fmt.Sprint(len(tt.body)))
+					w.WriteHeader(http.StatusOK)
+					if r.Method == http.MethodGet {
+						_, _ = io.WriteString(w, tt.body)
+					}
+				})
+			})
+			ref := host + "/team/app:v1"
+			got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
+			if got != "" {
+				t.Errorf("Resolve() = %q, want empty", got)
+			}
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+				t.Errorf("GET requests = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestBoundedBodyReturnsNoBytesPastTheCap(t *testing.T) {
+	limit := int(defaults.ImageManifestMaxBytes)
+	tests := []struct {
+		name    string
+		size    int
+		wantErr bool
+	}{
+		{name: "exactly the cap", size: limit},
+		{name: "one byte past the cap", size: limit + 1, wantErr: true},
+		{name: "far past the cap", size: 2 * limit, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &boundedBody{ReadCloser: io.NopCloser(bytes.NewReader(make([]byte, tt.size)))}
+			data, err := io.ReadAll(body)
+			if tt.wantErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "registry response exceeds")
+			} else if err != nil {
+				t.Fatalf("ReadAll() error = %v", err)
+			}
+			if len(data) > limit {
+				t.Errorf("read %d bytes, want at most %d", len(data), limit)
+			}
+			if !tt.wantErr && len(data) != limit {
+				t.Errorf("read %d bytes, want %d", len(data), limit)
+			}
+		})
+	}
+}
+
 func TestImageResolverChecksManifestContentType(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1338,6 +1451,8 @@ func TestImageResolverChecksManifestContentType(t *testing.T) {
 	}{
 		{name: "media type with a parameter",
 			contentType: func(original string) string { return original + "; charset=utf-8" }},
+		{name: "media type with a malformed parameter",
+			contentType: func(original string) string { return original + "; charset" }},
 		{name: "OCI image index",
 			contentType: func(string) string { return ociv1.MediaTypeImageIndex }},
 		{name: "Docker image manifest",
