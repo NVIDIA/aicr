@@ -96,7 +96,7 @@ const anyPatterns = [
   [/\b(curl|wget|nc|ncat)\s/, 'network tool'],
   [/[A-Za-z0-9+/]{200,}={0,2}/, 'long base64-like string'],
   [/(\\x[0-9a-fA-F]{2}){8,}/, 'hex-escaped bytes'],
-  [/[؜​-‏‪-‮⁠-⁤⁦-⁩﻿\u{E0000}-\u{E007F}]/u, 'hidden Unicode'],
+  [/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u, 'hidden Unicode'],
 ];
 // Docs mention these paths legitimately, so only other files are checked.
 const homePathPattern = [
