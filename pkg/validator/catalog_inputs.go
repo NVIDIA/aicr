@@ -35,11 +35,13 @@ const kubeflowTrainerComponent = "kubeflow-trainer"
 // themselves; a controller that calls EnsureDataConfigMaps and plans the Jobs
 // itself must call it first, with the provider it resolved the recipe from
 // and the validator catalog it plans from. What only the expected-resources
-// check reads is derived when vi declares an entry of cat that runs that
-// check, under any name and in any phase.
+// or secondary-network-attachment check reads is derived when vi declares an
+// entry of cat that runs that check, under any name and in any phase.
 //
 // Errors:
-//   - ErrCodeInvalidRequest when cat is nil.
+//   - ErrCodeInvalidRequest when cat is nil, or when a network manifest
+//     declares different networks or IPPool subnets as Flux renders it than
+//     as the local bundle formats do.
 //   - the provider's error, or ErrCodeInternal, when the catalog cannot be
 //     read or a manifest cannot be rendered.
 //   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
@@ -47,15 +49,51 @@ func DeriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, cat *catal
 	if cat == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "a validator catalog is required to derive check inputs")
 	}
-	return deriveCatalogInputs(ctx, dp, vi, runsCheck(cat, PhaseOrder, vi, v1.ExpectedResourcesCheckName, nil))
+	return deriveCatalogInputs(ctx, dp, vi, checksToDerive{
+		components:        runsCheck(cat, PhaseOrder, vi, v1.ExpectedResourcesCheckName, nil),
+		secondaryNetworks: runsCheck(cat, PhaseOrder, vi, v1.SecondaryNetworkAttachmentCheckName, nil),
+	})
 }
 
 // deriveCatalogInputs is DeriveCatalogInputs for this Validator's catalog
-// and run: what only the expected-resources check reads is derived only when
-// phases will run that check, so a manifest it alone renders cannot fail a
-// run that leaves it out. Nothing has been written to the cluster yet.
+// and run: what only one check reads is derived only when phases will run
+// that check, so a manifest it alone renders cannot fail a run that leaves it
+// out. Nothing has been written to the cluster yet.
 func (v *Validator) deriveCatalogInputs(ctx context.Context, cat *catalog.ValidatorCatalog, phases []Phase, vi *v1.ValidationInput) error {
-	return deriveCatalogInputs(ctx, v.dataProvider, vi, runsCheck(cat, phases, vi, v1.ExpectedResourcesCheckName, v.skipsCheck))
+	checks := checksToDerive{
+		components:        runsCheck(cat, phases, vi, v1.ExpectedResourcesCheckName, v.skipsCheck),
+		secondaryNetworks: runsCheck(cat, phases, vi, v1.SecondaryNetworkAttachmentCheckName, v.skipsCheck),
+	}
+	if v.bundleDir != "" {
+		deployment, err := derive.ReadDeployment(ctx, v.bundleDir)
+		if err != nil {
+			return err
+		}
+		checks.deployment = deployment
+	}
+	return deriveCatalogInputs(ctx, v.dataProvider, vi, checks)
+}
+
+// preflightBundle reads the bundle WithBundle names before the no-cluster
+// short-circuit, so a directory that is not a bundle fails every run, not
+// only one that derives secondary networks from it.
+func (v *Validator) preflightBundle(ctx context.Context) error {
+	if v.bundleDir == "" {
+		return nil
+	}
+	_, err := derive.ReadDeployment(ctx, v.bundleDir)
+	return err
+}
+
+// checksToDerive says which check-specific inputs a run needs: those of
+// expected-resources (CatalogInputs.Components) and of
+// secondary-network-attachment (CatalogInputs.SecondaryNetworks).
+type checksToDerive struct {
+	components        bool
+	secondaryNetworks bool
+	// deployment is the bundle that deployed the recipe, or nil
+	// (derive.SecondaryNetworksDeployed).
+	deployment *derive.Deployment
 }
 
 // runsCheck reports whether vi declares, in one of phases, an entry of cat
@@ -75,7 +113,7 @@ func runsCheck(cat *catalog.ValidatorCatalog, phases []Phase, vi *v1.ValidationI
 	return false
 }
 
-func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.ValidationInput, components bool) error {
+func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.ValidationInput, checks checksToDerive) error {
 	if vi == nil {
 		return nil
 	}
@@ -90,13 +128,21 @@ func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.Val
 	if trainer := registry.Get(kubeflowTrainerComponent); trainer != nil {
 		inputs.KubeflowTrainerVersion = trainer.Helm.DefaultVersion
 	}
-	if components {
+	if checks.components {
 		derived, err := derive.Components(ctx, dp, vi.ComponentRefs)
 		if err != nil {
 			return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to derive the "+v1.ExpectedResourcesCheckName+" check's inputs from the recipe catalog")
 		}
 		inputs.Components = derived
+	}
+	if checks.secondaryNetworks {
+		networks, err := derive.SecondaryNetworksDeployed(ctx, dp, vi.ComponentRefs, checks.deployment)
+		if err != nil {
+			return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				"failed to derive the "+v1.SecondaryNetworkAttachmentCheckName+" check's inputs from the recipe catalog")
+		}
+		inputs.SecondaryNetworks = networks
 	}
 	vi.Catalog = inputs
 	return nil

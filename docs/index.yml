@@ -134,6 +134,8 @@ navigation:
         path: integrator/nvke-gb300-setup.md
       - page: NVKE GB10 Setup
         path: integrator/nvke-gb10-setup.md
+      - page: Mistral GB300 Setup
+        path: integrator/mistral-gb300-setup.md
       - page: EKS Dynamo Networking
         path: integrator/eks-dynamo-networking.md
       - page: GKE TCPXO Networking
@@ -179,6 +181,8 @@ navigation:
         path: contributor/component.md
       - page: Upgrade Transition Records
         path: contributor/upgrade-records.md
+      - page: Component Memory Sizing
+        path: contributor/component-sizing.md
       - page: Collectors
         path: contributor/collector.md
       - page: Validators

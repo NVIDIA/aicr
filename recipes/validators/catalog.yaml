@@ -71,7 +71,7 @@ validators:
     # pins it above that sum. The deployment phase's total envelope is
     # bounded by the operator's ValidationJobDeadline
     # (TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline), which leaves
-    # less than 1m55s for this entry.
+    # less than 6m20s for this entry.
     timeout: 1m45s
     args: ["secondary-network-attachment"]
     env: []
@@ -105,6 +105,13 @@ validators:
     image: ghcr.io/nvidia/aicr-validators/deployment:latest
     timeout: 2m
     args: ["gke-gpu-nic-topology"]
+    env: []
+  - name: snapshot-requirements
+    phase: deployment
+    description: "Verify the cluster meets Snapshot's prerequisites: kernel, runtime, GPU Operator, driver, MIG, checkpoint store, privileged namespace (skipped unless the recipe declares snapshot)"
+    image: ghcr.io/nvidia/aicr-validators/deployment:latest
+    timeout: 1m
+    args: ["snapshot-requirements"]
     env: []
   # Performance phase
   #

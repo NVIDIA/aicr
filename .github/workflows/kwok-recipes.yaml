@@ -52,6 +52,12 @@ on:
       - '.github/workflows/kwok-recipes.yaml'
       - '.github/workflows/kwok-test-run.yaml'
       - '.github/actions/kwok-test/**'
+      # A pin bump runs only the cells whose deployer reads that pin; the
+      # route job below decides (#4281). Not on push, where any pin change
+      # would start the full Tier 3 matrix.
+      - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '!**.md'
   schedule:
     # Nightly at 03:00 UTC — Tier 3 full matrix backstop
@@ -72,12 +78,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether a pull request whose only trigger is a .settings.yaml
+  # change runs here, and for which deployers (#4281). Any routing failure
+  # runs everything. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+      full: ${{ steps.route.outputs.full }}
+      groups: ${{ steps.route.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: kwok,kwok-git,kwok-argocd,kwok-flux
+
   # Runs beside discover so its wall-clock-bound suites (they assert that a
   # hanging pull or exhausted budget stays inside its deadline) stay off the
   # path that gates the tiers.
   script-tests:
     name: KWOK Script Tests
-    if: github.event_name != 'schedule' || github.repository == 'nvidia/aicr'
+    needs: [route]
+    # Runs on pin-only changes too: image-cache_test.sh checks the image
+    # pins' registry hosts in .settings.yaml.
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -102,7 +137,8 @@ jobs:
 
   discover:
     name: Discover Recipes
-    if: github.event_name != 'schedule' || github.repository == 'nvidia/aicr'
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -122,6 +158,8 @@ jobs:
         shell: bash
         env:
           DISPATCH_RECIPE: ${{ github.event.inputs.recipe }}
+          ROUTE_FULL: ${{ needs.route.outputs.full }}
+          ROUTE_GROUPS: ${{ needs.route.outputs.groups }}
         run: |
           set -euo pipefail
 
@@ -455,6 +493,37 @@ jobs:
                   | {id: ($i / $size | floor), pairs: .[$i:$i+$size]} ]
             ')
 
+          # --- Routing (#4281) ---
+          # When only pins changed, keep the Tier 1 cells whose deployer
+          # reads one of them and drop the diff-aware Tier 2. Which groups a
+          # deployer's cells belong to is kwok_cell_selected's answer, shared
+          # with kwok-nvsentinel-remediation and tested in
+          # deployer-map_test.sh. An empty ROUTE_FULL, from a failed route
+          # job, keeps everything.
+          if [[ ${ROUTE_FULL} == false ]]; then
+            # shellcheck source=/dev/null
+            source kwok/scripts/lib/deployer-map.sh
+            pairs=$(jq -c '.[]' <<<"${tier1_pairs}")
+            kept='[]'
+            while IFS= read -r pair; do
+              [[ -n ${pair} ]] || continue
+              deployer=$(jq -r '.deployer' <<<"${pair}")
+              rc=0
+              kwok_cell_selected "${deployer}" "${ROUTE_GROUPS}" || rc=$?
+              case ${rc} in
+                0) kept=$(jq -c --argjson p "${pair}" '. + [$p]' <<<"${kept}") ;;
+                1) ;;
+                *)
+                  echo "::error::could not decide whether the route selects ${deployer} (groups=${ROUTE_GROUPS})"
+                  exit 1
+                  ;;
+              esac
+            done <<<"${pairs}"
+            tier1_pairs="${kept}"
+            tier2_pairs='[]'
+            echo "Routed to ${ROUTE_GROUPS}: $(jq -c '[.[].deployer]' <<<"${tier1_pairs}")"
+          fi
+
           # --- Output ---
           echo "tier1_pairs=${tier1_pairs}"     >> "$GITHUB_OUTPUT"
           echo "tier2_pairs=${tier2_pairs}"     >> "$GITHUB_OUTPUT"
@@ -503,7 +572,8 @@ jobs:
   # at the end of a job only when that job succeeds.
   prime-images:
     name: 'Prime Image Cache (${{ matrix.image }})'
-    if: github.event_name != 'schedule' || github.repository == 'nvidia/aicr'
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # A failed kind_node pull must not skip every tier. Lanes that miss the
@@ -549,7 +619,8 @@ jobs:
   # artifact name must match the download in .github/actions/kwok-test.
   build-aicr:
     name: Build aicr
-    if: github.event_name != 'schedule' || github.repository == 'nvidia/aicr'
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -615,9 +686,11 @@ jobs:
     name: 'Tier 1'
     needs: [discover, prime-images, build-aicr]
     if: >-
-      github.event_name != 'schedule' &&
-      needs.discover.outputs.tier1_pairs != '[]' &&
-      needs.discover.outputs.tier1_pairs != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        github.event_name != 'schedule' &&
+        needs.discover.outputs.tier1_pairs != '[]' &&
+        needs.discover.outputs.tier1_pairs != ''
+      ) }}
     uses: ./.github/workflows/kwok-test-run.yaml
     with:
       pairs: ${{ needs.discover.outputs.tier1_pairs }}
@@ -628,9 +701,11 @@ jobs:
     name: 'Tier 2'
     needs: [discover, prime-images, build-aicr]
     if: >-
-      github.event_name == 'pull_request' &&
-      needs.discover.outputs.tier2_pairs != '[]' &&
-      needs.discover.outputs.tier2_pairs != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        github.event_name == 'pull_request' &&
+        needs.discover.outputs.tier2_pairs != '[]' &&
+        needs.discover.outputs.tier2_pairs != ''
+      ) }}
     uses: ./.github/workflows/kwok-test-run.yaml
     with:
       pairs: ${{ needs.discover.outputs.tier2_pairs }}
@@ -649,9 +724,11 @@ jobs:
       group: kwok-tier3-${{ github.sha }}-${{ matrix.batch.id }}
       cancel-in-progress: false
     if: >-
-      (github.event_name == 'push' || (github.event_name == 'schedule' && github.repository == 'nvidia/aicr')) &&
-      needs.discover.outputs.tier3_batches != '[]' &&
-      needs.discover.outputs.tier3_batches != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        (github.event_name == 'push' || (github.event_name == 'schedule' && github.repository == 'nvidia/aicr')) &&
+        needs.discover.outputs.tier3_batches != '[]' &&
+        needs.discover.outputs.tier3_batches != ''
+      ) }}
     strategy:
       fail-fast: false
       matrix:
@@ -663,10 +740,12 @@ jobs:
   # ── Summary: aggregate all tiers ──
   summary:
     name: KWOK Test Summary (advisory)
-    needs: [script-tests, discover, prime-images, build-aicr, test-tier1, test-tier2, test-tier3]
+    needs: [route, script-tests, discover, prime-images, build-aicr, test-tier1, test-tier2, test-tier3]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    if: always()
+    # Skipped with the tests when routing decided this PR needs none, so it
+    # never reports a pass for tests that did not run.
+    if: always() && needs.route.outputs.run != 'false'
     steps:
       - name: Check test results
         run: |

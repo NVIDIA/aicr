@@ -402,3 +402,54 @@ func TestRDMAFabricResourcesUsesTheConfiguredPrefix(t *testing.T) {
 		})
 	}
 }
+
+// Helm deploys neither a chart's notes nor its partials, so a plain-text
+// NOTES.txt does not fail derivation and a policy in a partial declares no
+// resource the fabric gate polls, for both the NicClusterPolicy and the
+// SR-IOV node policies.
+func TestRDMAFabricResourcesSkipsHelmNotesAndPartials(t *testing.T) {
+	const (
+		ncpManifest   = "components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml"
+		sriovManifest = "components/sriov-ib-networks/manifests/nvke-gb200.yaml"
+	)
+	notes := "Thank you for installing {{ .Chart.Name }}.\nRun kubectl get nicclusterpolicy to see the fabric.\n"
+	ncpPartial := "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nspec:\n  rdmaSharedDevicePlugin:\n" +
+		"    config: '{\"configList\":[{\"resourceName\":\"from_a_partial\"}]}'\n"
+	sriovPartial := "apiVersion: sriovnetwork.openshift.io/v1\nkind: SriovNetworkNodePolicy\nspec:\n  resourceName: from_a_partial\n"
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	baseline := func(t *testing.T) []string {
+		t.Helper()
+		ncp := recipe.ComponentRef{Name: networkOperatorComponent, Namespace: "network-operator", ManifestFiles: []string{ncpManifest}}
+		sriov := recipe.ComponentRef{Name: "sriov-ib-networks", Namespace: "nvidia-network-operator", ManifestFiles: []string{sriovManifest}}
+		got, err := RDMAFabricResources(t.Context(), embedded, ncp, []recipe.ComponentRef{ncp, sriov})
+		if err != nil {
+			t.Fatalf("RDMAFabricResources() error = %v", err)
+		}
+		return got
+	}
+	want := baseline(t)
+	for name, tt := range map[string]struct {
+		ncpExtra, sriovExtra, content string
+	}{
+		"policy notes":   {ncpExtra: "components/network-operator/manifests/nic-cluster-policy-NOTES.txt", content: notes},
+		"policy partial": {ncpExtra: "components/network-operator/manifests/_nic-cluster-policy-extra.yaml", content: ncpPartial},
+		"SR-IOV notes":   {sriovExtra: "components/sriov-ib-networks/manifests/sriov-NOTES.txt", content: notes},
+		"SR-IOV partial": {sriovExtra: "components/sriov-ib-networks/manifests/_sriov-extra.yaml", content: sriovPartial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			extra := tt.ncpExtra + tt.sriovExtra
+			dp := &addingProvider{DataProvider: embedded, files: map[string]string{extra: tt.content}}
+			ncp := recipe.ComponentRef{Name: networkOperatorComponent, Namespace: "network-operator", ManifestFiles: []string{ncpManifest}}
+			sriov := recipe.ComponentRef{Name: "sriov-ib-networks", Namespace: "nvidia-network-operator", ManifestFiles: []string{sriovManifest}}
+			if tt.ncpExtra != "" {
+				ncp.ManifestFiles = append(ncp.ManifestFiles, extra)
+			} else {
+				sriov.ManifestFiles = append(sriov.ManifestFiles, extra)
+			}
+			got, err := RDMAFabricResources(t.Context(), dp, ncp, []recipe.ComponentRef{ncp, sriov})
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("RDMAFabricResources() = %v, %v; want %v", got, err, want)
+			}
+		})
+	}
+}

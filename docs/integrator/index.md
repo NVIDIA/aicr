@@ -39,6 +39,7 @@ To bring an environment into the built-in catalog, from proposal through signed 
 | [NVKE GB300 Setup](nvke-gb300-setup.md) | NVKE bare-metal GB300 NVL72 Preview coordinates (training, Kubeflow, inference, Dynamo) on Ubuntu 26.04 arm64 |
 | [NVKE GB10 Setup](nvke-gb10-setup.md) | NVKE DGX Spark (GB10) Preview coordinates on DGX OS: the two-Spark ConnectX-7 link the training leaves' RoCE NCCL check runs over, and a control plane that sees a GPU |
 | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | NVKE bare-metal Vera Rubin NVL72 Preview coordinates (training, Kubeflow, inference, Dynamo) on Ubuntu 26.04 arm64 |
+| [Mistral GB300 Setup](mistral-gb300-setup.md) | Mistral Compute GB300 NVL72 training; Mistral owns the Network Operator, `gpuStack` selects who installs the GPU Operator; Preview |
 | [Talos Integration](talos-integration.md) | Running AICR on Talos Linux |
 | [OpenShift Deployment](openshift.md) | OpenShift/OCP-specific Helm and OLM integration and two-phase operator deployment |
 | [Recipe Development](recipe-development.md) | Creating and modifying recipe metadata for custom environments |

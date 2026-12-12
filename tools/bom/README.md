@@ -81,9 +81,26 @@ supply-chain dashboards without conversion.
   entry for each surveyed chart version, default and variant, with or
   without `-skip-helm`. A file with no entry for a surveyed version, an
   invalid file, a file on a component that deploys no Helm chart, or a
-  missing file for a component in `declaredRequiredComponents` fails the
-  run in every mode. See
+  missing file for a component in `launchingComponents` in
+  `pkg/bom/declared.go` fails the run in every mode. An entry of such a
+  component that lists no `launched` images makes the file invalid. A
+  template that does not resolve to its `image`, or that reads a value from
+  one of the component's manifests, fails the run too, but only without
+  `-skip-helm` and when the chart renders with no warning. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
+- When the entry also has a `rendered` list, each chart version that
+  renders is checked against it, and rendered once more with a probe digest
+  at each pin path, unless every item is a `blockedBy` item. When that
+  render shows no problem and two or more items have a `reference` pin or
+  share a repository with another item, it is also rendered once for each
+  of them with only that item's pins written. A mismatch fails the run in
+  every mode.
+  Under `-skip-helm`, or when the chart fails to render, the list is not
+  checked. The check covers the images the BOM lists. A reference with no
+  tag, no digest and no registry host, such as `busybox`, is not in the BOM,
+  so the list cannot name it yet. An item for it fails as listed but not
+  rendered. Nor does the check cover a driver descriptor, whose tag its
+  operator completes with the node OS, so the list does not name it.
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
   an unlisted chart with zero images fails, and a listed chart that starts
@@ -97,6 +114,21 @@ supply-chain dashboards without conversion.
   reference. Other fields are ignored. Descriptors that rely on separate
   `registry` or `digest` fields are unsupported and can yield an incomplete or
   incorrectly resolved reference.
+- A mapping with an `image:` scalar is treated as a container. Each of its
+  `args` and `command` elements and each `env` entry's `value` is also listed
+  when it parses on its own as an image reference, with a lowercase path and
+  no whitespace, URL scheme, or leading `/` or `.`. Its first path segment
+  must be a registry host that contains a `.` or is `localhost` (optionally
+  with a port), followed by a repository path, and it must carry a tag or
+  digest. For an `args` or `command` element that starts with `-`, such as
+  `--flag=value` or `-flag=value`, the part after the first `=` is checked,
+  and a flag with no `=` is skipped. An `env` value is checked only as a
+  whole, and one that a later entry of the same name always replaces is
+  skipped. A value with neither a tag nor a digest, such as a repository prefix
+  an operator completes, is not listed. A value tagged with a taint effect
+  (`nvidia.com/gpu:NoSchedule`, or `nvidia.com/gpu:NoSchedule-` to remove it)
+  is taken to be a taint and is not listed. An extended resource and quantity
+  such as `example.com/foo:1` cannot be told apart from an image and is listed.
 - False positives are possible but rare in valid Kubernetes manifests. CRDs
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they

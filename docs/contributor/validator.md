@@ -827,7 +827,7 @@ set on one, both bounded by `PodImage.Valid` and a record cap.
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
-`v1.ValidationInputVersion` of the caller that wrote it (currently `2`).
+`v1.ValidationInputVersion` of the caller that wrote it (currently `3`).
 `validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
 overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
 with `INVALID_REQUEST` before either data ConfigMap is written.
@@ -846,21 +846,27 @@ the catalog built into the image instead, which a layered or standalone
 catalog can differ from.
 
 `v1.CatalogInputVersion` lists each such check with the first input version
-that carries its inputs. Version 2 lists four:
+that carries its inputs:
 
-- `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and `nccl-all-reduce-bw-nvls`
-  read the selected catalog's `kubeflow-trainer` pin
+- Version 2: `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and
+  `nccl-all-reduce-bw-nvls` read the selected catalog's `kubeflow-trainer` pin
   (`catalog.kubeflowTrainerVersion`), the last source for the Trainer release
   they self-install.
-- `expected-resources` reads `catalog.components`: whether a value-gated
-  component renders no object, the Nodewright CR names a recipe's manifests
-  render, and the extended resources an RDMA fabric advertises.
+- Version 2: `expected-resources` reads `catalog.components`: whether a
+  value-gated component renders no object, the Nodewright CR names a recipe's
+  manifests render, and the extended resources an RDMA fabric advertises.
+- Version 3: `secondary-network-attachment` reads `catalog.secondaryNetworks`:
+  each NetworkAttachmentDefinition the enabled components render, directly or
+  as the NAD the SR-IOV Network Operator renders from a `SriovNetwork` or
+  `SriovIBNetwork`, and each nv-ipam IPPool's subnet. An empty value means the
+  recipe ships none; a missing one means the caller did not derive it.
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
-before any validator Job runs. What only `expected-resources` reads is derived only
-when that check will run. A value that cannot be derived, such as a manifest
-that fails to render, stops the run before the validator prepares the cluster
+before any validator Job runs. What only `expected-resources` or
+`secondary-network-attachment` reads is derived only when that check will
+run. A value that cannot be derived, such as a manifest that fails to render,
+stops the run before the validator prepares the cluster
 or launches a Job. Without `--snapshot`, `aicr validate` has already run its
 snapshot agent by then.
 
@@ -873,8 +879,9 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. That function derives what `expected-resources` reads whenever the
-input declares an entry that runs the check, whichever Jobs the controller
+fail. That function derives what `expected-resources` or
+`secondary-network-attachment` reads whenever the input declares an entry
+that runs the check, whichever Jobs the controller
 goes on to plan, so a manifest that fails to render stops such a controller
 too. See `pkg/validator/v1/README.md`.
 
@@ -885,7 +892,86 @@ a manifest-only component in a generated chart stamped with the AICR version.
 Flux also renders a component's post-manifests in a separate `-post` chart.
 So a manifest should not make the name or presence of an object a check
 derives, such as a Nodewright CR, depend on `.Chart.Version` or
-`.Chart.Name`.
+`.Chart.Name`. Without the deploying bundle, secondary-network discovery
+also renders each network manifest as Flux would, with the Flux chart's name, under two probe chart
+versions and, for a component that names no namespace, two probe release
+namespaces, since it cannot know the AICR build's version or the Flux
+install namespace. It fails with `INVALID_REQUEST` naming the manifest when
+any Flux rendering, an empty one included, declares different networks or
+IPPool subnets than the Helm bundle's render. A rendering that fails to render
+or decode under a probe value is left out of the comparison, since the probe
+is a guess; a local render that fails either way is an error. When every
+probe rendering of a templated network manifest is left out, the comparison
+does not run for it and discovery logs a warning naming the manifest.
+
+That comparison catches common cases, but it is not exhaustive. Validation
+derives networks as the local bundle formats render them, so every field the
+attachment check reads must follow from the recipe's values: a network's
+name, namespace and presence, its kind, the resource it requests, whether it
+declares IPAM, and its IPAM ranges or pool subnets. A template that makes
+any of them depend on deployment settings is not supported for a checked
+object, and without the deploying bundle some such templates go
+undetected: for example, one
+that strips a release-namespace suffix with `trimSuffix` keeps the name under
+both probes but not under a `--flux-namespace` that matches the suffix, and
+one that emits a network only on chart major version 1 renders the same
+under both probe versions.
+
+Given the bundle that deployed the recipe (`aicr validate --bundle <dir>`,
+`WithValidationBundle` in the SDK, `validator.WithBundle`), discovery does not
+guess. `derive.ReadDeployment` reads the deployer from `bundle-info.yaml`
+and, for a Flux bundle, each local chart's version from its `Chart.yaml` and
+its install namespace from its `helmrelease.yaml` (`spec.targetNamespace`, or
+the HelmRelease's own namespace when that is empty). Each network manifest is
+then rendered once, as that deployer rendered it. For Flux that is the whole
+chart the bundle builds, rendered as one template set with
+`manifest.RenderChart` (partials included, so a manifest that includes,
+templates or overrides a `block` with another file's define gets Helm's
+result). Each file is named as Helm names it,
+`<chart>/templates/<cleaned path>`, which sets its place in Helm's parse
+order and is the name another template calls it by. The chart is rendered
+with Helm's `default`, at that version and in that namespace. For every
+other deployer it is the local bundle formats' rendering.
+No probe comparison runs, with one exception: a chart Flux pulls from an
+OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
+the artifact digest as build metadata on its version from helm-controller,
+unless chart digest tracking is disabled, and the bundle records neither the
+digest nor that setting. That manifest is rendered at the chart's version
+and under two stand-in digests that differ in every character. Any of the
+three failing to render or decode is an error, and the run fails with
+`INVALID_REQUEST` when their networks differ. This catches some
+digest-dependent networks, such as one that prints the digest or depends on
+whether one is present, but not all: a network that exists only when the
+digest ends in `a` is absent under all three versions. The networks must not
+depend on the digest.
+
+A component the bundle leaves out, such as `dra-node-labeler` without DRA
+eviction, is skipped when its manifests declare no secondary network, as
+the local bundle formats render them; the bundle's releases list the
+components it deploys. A left-out component whose manifests declare one
+fails with `INVALID_REQUEST`, so the check does not skip that network as
+absent from the recipe. The SR-IOV resource prefix is resolved from the
+components the bundle deploys too, so a `network-operator` the bundle leaves
+out does not set it.
+
+An image that derives the networks itself reads the recipe's refs, not the
+bundle, so with a bundle the `secondary-network-attachment` verdict needs
+validation input version 3 whatever the catalog mode
+(`requireCatalogInputVersion`); an older image's verdict is reported `other`.
+A Flux bundle that deploys a component but builds no chart from a manifest
+that declares a secondary network fails with `INVALID_REQUEST`; the bundler
+builds no chart when every manifest of one renders empty, and such a
+manifest declares nothing to probe. These checks run where the inputs are
+derived, so a `--no-cluster` run makes none of them. A directory that is not
+a bundle fails before the `--no-cluster` short-circuit. Nothing else ties
+the bundle to the recipe: a bundle of another recipe that builds the same
+charts is accepted.
+
+The bundle supplies only the render context. Manifests and values are still
+read from the selected catalog and the recipe, so a value set at bundle time
+with `--set` is not seen, and a template must use functions the AICR renderer
+provides (`pkg/manifest`). A function only Helm has, such as
+`semverCompare`, fails validation with or without `--bundle`.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The
@@ -895,8 +981,11 @@ entry's name.
 For a listed check, when the selected catalog is layered or standalone,
 records no identity, or was composed with an artifact inventory:
 
-- a pass, failure or skip whose result reports an older version, or none, is
-  reported `other`, with a message naming the version the check needs. A
+- a pass, failure or skip whose result reports a version below the one that
+  check needs (`v1.CatalogInputVersion`), or none, is reported `other`, with
+  a message naming the version the check needs. The cutoff is per check: an
+  image at version 2 keeps its NCCL and `expected-resources` verdicts, and
+  only its `secondary-network-attachment` verdict is reported `other`. A
   result reports none when the image predates the version, and also when a
   failure's or skip's logs could not be read;
 - a result that is not the container's own verdict is reported as before: a
@@ -906,11 +995,13 @@ records no identity, or was composed with an artifact inventory:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog and no inventory, no verdict is withheld. An image
-that reads input version 2 takes the caller's inputs, which then come from
-the embedded catalog; an image that predates version 2 reads the catalog
+With the embedded catalog and no inventory, no verdict is withheld, except
+the `secondary-network-attachment` verdict of a run given the deploying
+bundle (see above). An image
+that reads the version a check needs takes the caller's inputs, which then
+come from the embedded catalog; an image that predates it reads the catalog
 built into it, as before. A result that reports no version does not say
-which: its image may predate version 2, or its logs may not have been read. An artifact inventory counts as
+which: its image may predate the version, or its logs may not have been read. An artifact inventory counts as
 external although the recipe records `mode: embedded`, because it rewrites
 chart pins and image values the caller reads.
 
@@ -929,10 +1020,21 @@ To move a check's catalog read to the caller:
 
 The CTRF report of each phase that ran its checks names the catalog the
 caller selected, in `results.environment.extra.catalog`, with the same `mode`
-and `digest` a recipe records as `metadata.catalog`. It does not show that
-every verdict was computed from that catalog: a check not listed in
-`v1.CatalogInputVersion` still reads the catalog built into its image; today
-that is `secondary-network-attachment`. It is absent when the
+and `digest` a recipe records as `metadata.catalog`. Every check that derives
+its expectations from the recipe catalog is listed in
+`v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
+unless it is reported `other` as above. The exception is the embedded catalog
+with no inventory and no deploying bundle, where no verdict is withheld; with
+a bundle, an image below version 3 has its `secondary-network-attachment`
+verdict reported `other`. The cutoff is per check: an
+image that reports a version below a check's minimum computes that check's
+verdict from the catalog built into the image, while checks at or below the
+image's version use the caller's inputs. A version-2 image with a version-3
+`aicr`, for example, reads the caller's inputs for `expected-resources` and,
+without a bundle, its own catalog for `secondary-network-attachment`. Such a verdict matches the
+reported digest when the image's built-in catalog has the same contents,
+whichever builds the two come from, and not otherwise, as after an image tag
+override (`AICR_VALIDATOR_IMAGE_TAG`). It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run
@@ -2275,11 +2377,11 @@ unrecognized value, which keeps a typo'd severity non-silent.
 | Function | Checks |
 |----------|--------|
 | `CheckWorkloadSelectorMissing` | nodewright `--workload-selector` set when conditions match; skipped when every manifest the component wires is on the `nodewrightNoInterruptManifests` allowlist (today `toolkit-hardening-aks.yaml` and `toolkit-hardening-oke.yaml`) |
-| `CheckAcceleratedSelectorMissing` | nodewright `--accelerated-node-selector` set; skipped when every manifest the component wires is on the `nodewrightNoInterruptManifests` allowlist (today `toolkit-hardening-aks.yaml` and `toolkit-hardening-oke.yaml`, which select nodes by a fixed label); wired at `severity: error` for `service: oke` + `accelerator: gb300`, whose tuning CR reboots every node it matches and makes CRI-O wait for Multus; skipped when the component is disabled |
+| `CheckAcceleratedSelectorMissing` | nodewright `--accelerated-node-selector` set; skipped when every manifest the component wires is on the `nodewrightNoInterruptManifests` allowlist (today `toolkit-hardening-aks.yaml` and `toolkit-hardening-oke.yaml`, which select nodes by a fixed label); wired at `severity: error` for `service: oke` + `accelerator: gb300`, whose tuning CR reboots every node it matches and makes CRI-O wait for Multus, and for `service: mistral` + `accelerator: gb300`, whose tuning CR tolerates every taint and reboots every node it matches; skipped when the component is disabled |
 | `CheckHostMofedWithoutNetworkOperator` | Host-mode MOFED component paired with `network-operator` |
 | `CheckWildcardAcceleratedToleration` | Accelerated-node tolerations carry no wildcard (keyless) entry — on AKS a wildcard deadlocks nodewright interrupt packages ([nodewright#296](https://github.com/NVIDIA/nodewright/issues/296)); wired at `severity: error`; skipped when every manifest the component wires is on the `nodewrightNoInterruptManifests` allowlist (today `toolkit-hardening-aks.yaml` and `toolkit-hardening-oke.yaml`) or the component is disabled via `--set` |
 | `CheckNodewrightRuntimeRequiredTaintKey` | The nodewright runtime-required taint key, from `--workload-gate` or the final effective values, has no DNS prefix and is at most 53 characters. The operator writes the key into the `nodewright.nvidia.com/autoTaint_<key>` annotation, and from v0.20.0 refuses to start on one that cannot form it. A `--dynamic` declaration on the path is rejected, since its install-time value is never checked. Blocking |
-| `CheckGB300HostKernelGranule` | Bare-metal GB300 (`service: generic`, `accelerator: gb300`) applies a tuned profile that sizes hugepages for a 64k-granule ARM64 host kernel. A 4k-granule host still boots — Linux rejects the `hugepagesz=512M` clause and drops its paired `hugepages=` count — so the node just runs without that pool. Advisory only (`severity: info`); skipped when the component is disabled or `tuningEnabled` resolves to false on the final effective values (recipe merge plus scalar `--set` and typed `--set-json`/`--set-file`, under the canonical name and its registry aliases). |
+| `CheckGB300HostKernelGranule` | GB300 without `nvidia-setup` to pin a kernel (`service: generic`, `mistral` or `oke`, `accelerator: gb300`) applies a tuned profile that sizes hugepages for a 64k-granule ARM64 host kernel. A 4k-granule host still boots — Linux rejects the `hugepagesz=512M` clause and drops its paired `hugepages=` count — so the node just runs without that pool. Advisory only (`severity: info`); skipped when the component is disabled or `tuningEnabled` resolves to false on the final effective values (recipe merge plus scalar `--set` and typed `--set-json`/`--set-file`, under the canonical name and its registry aliases). |
 | `CheckDriverOwnershipCoherence` | GPU driver-ownership coherence on the final effective values (recipe merge + `--set`/`--set-json`/`--set-file` under canonical names and registry aliases): a recipe whose snapshot observed no NVIDIA driver (`metadata.gpuDriverState: absent`) must not bundle with the preinstalled-driver assumption. When GPU Operator manages the driver, `nvidia-dra-driver-gpu.nvidiaDriverRoot` must equal `gpu-operator hostPaths.driverInstallDir`; with a preinstalled driver, the DRA root must avoid the unpopulated operator container root and may intentionally differ from `hostPaths.driverInstallDir` ([#1087](https://github.com/NVIDIA/aicr/issues/1087), [#1757](https://github.com/NVIDIA/aicr/issues/1757)). Wired at `severity: error`. The paths it verifies (`config.DriverOwnershipFamilies`) are also rejected at install time by the `argocd-helm` deployer's `aicr-driver-ownership-lock` template. |
 | `CheckMariaDBOperatorOwnershipCoherence` | MariaDB Operator installation safety for AICR-provided Slurm accounting: `metadata.mariaDBOperatorState` values `crs-detected` and `unknown` block bundling, `api-detected` or omitted evidence warns, and `absent` proceeds silently. Wired at `severity: warning` so warning results remain non-blocking while returned errors still fail the bundle. |
 | `CheckNetworkOperatorEnabled` | A component that needs network-operator is in the bundle without it: network-operator absent from the recipe, disabled there, or disabled with `--set` under any registered key. Registered on `nodewright-customizations` for OKE GB300 at `severity: error`, because the GB300 tuning CR sets CRI-O's default network to Multus, which network-operator installs, and the tuned nodes would otherwise stay NotReady. |

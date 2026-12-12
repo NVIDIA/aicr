@@ -19,13 +19,15 @@
 // resources that reports what an upgrade might disturb.
 //
 // Read is the entry point for the version table. It builds both clients from
-// one resolved kubeconfig, since a second authentication path could land on a
-// different context and an inventory assembled from two clusters is a
+// one resolved kubeconfig by default, since a second authentication path could
+// land on a different context and an inventory assembled from two clusters is a
 // confident wrong answer, then reads the one source the named deployer
 // writes. Helm's release records for helm, helmfile, terraform, flux and fleet: one paged List
-// per storage driver, reduced to the newest revision of each release, decoded
-// from the stored payload. Argo CD's Applications for argocd and argocd-helm:
-// one paged List of the CRD. Both project onto one shape.
+// per storage driver (per admitted namespace when Options.Namespaces is set),
+// reduced to the newest revision of each release, decoded from the stored
+// payload. Argo CD's Applications for argocd and argocd-helm:
+// one paged List of the CRD (per admitted namespace when Options.Namespaces is
+// set). Both project onto one shape.
 //
 // A component the read places but cannot version is kept in the table with
 // no version, never dropped: an absent component reads as newly installed,
@@ -36,7 +38,14 @@
 // ReadReleases reads the same source with the same naming but stops before the
 // version table. It returns every record attributed to each component, plus
 // the AICR-stamped Helm records that match none, for a caller that acts on the
-// records themselves, such as one removing what AICR installed.
+// records themselves, such as one removing what AICR installed. Its Record
+// projection contains only source, release or Application name, storage
+// namespace or an Application's destination namespace, install namespace, status
+// and the injected-folder flag. It does not expose chart
+// name/version, revision or app version, even though the internal version
+// reader decodes them. Neither result retains Secret objects, release values,
+// manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
+// transiently during newest-revision selection and discarded after decoding.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
 // same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:
@@ -45,10 +54,61 @@
 // none at all. Whether that release then fails to install depends on whether
 // its deployer takes ownership over.
 //
+// # Caller-owned access
+//
+// Options.Client supplies the typed Kubernetes client for Helm reads;
+// Options.DynamicClient supplies the Argo CD client. Supplying either bypasses
+// kubeconfig resolution and the process-wide client cache entirely. The client
+// required by the selected deployer must be supplied; the other is unused.
+// Callers supplying both are responsible for targeting the same cluster.
+//
+// Options.Namespaces limits Helm release and Argo CD Application reads to
+// explicit storage/Application namespaces. It does not constrain workload
+// destinations, which may differ from storage namespaces. When scoped, Argo CD
+// cluster Secret reads use only Options.ArgoNamespaces (default "argocd"),
+// independently of Options.Namespaces. Setting Options.ArgoNamespaces requires
+// non-empty Options.Namespaces. To resolve named destinations, name every
+// needed Argo instance namespace there and grant list Secrets in those namespaces.
+// For example, Namespaces=[apps] and ArgoNamespaces=[argocd] lists Applications
+// only in apps and cluster Secrets only in argocd.
+// The reader does not detect instances; custom or multiple instances must be
+// named explicitly. Application-only namespaces need no cluster Secret access
+// and cannot supply cluster registrations. Missing or conflicting
+// destinations fail confident matches and leave loose matches unproven.
+// Read's operator plans use only Options.OperatorNamespace (default "aicr-system"), independently of
+// Options.Namespaces. A matched, synced operator-managed Application in apps
+// can therefore resolve its version with only list ConfigMaps in the operator
+// namespace; no Application or Helm reads are added there. Plans are read only
+// when a matched operator Application has a deployed digest. ReadReleases
+// never reads plans.
+// With non-empty Namespaces, an absent component means no record in the read
+// namespaces; it may still be installed elsewhere.
+//
+// Options.MaxPages caps the total List calls, including empty pages and
+// auxiliary reads, across all resources and namespaces. Exhaustion fails with
+// ErrCodeInvalidRequest and no partial result. Zero preserves unlimited paging;
+// page sizes, decode cap and reader timeouts still apply. Caller
+// deadlines can tighten those timeouts. Response byte caps, transport retries,
+// warnings and credential lifetime are controlled by the injected client.
+//
+// For example, a caller that already owns a typed Kubernetes client can read
+// just two admitted Helm storage namespaces:
+//
+//	releases, err := inventory.ReadReleases(ctx, inventory.Options{
+//		Client:     client,
+//		Deployer:   inventory.DeployerHelm,
+//		Components: components,
+//		Namespaces: []string{"tenant-a", "tenant-b"},
+//		MaxPages:   10,
+//	})
+//
+// All of these options also apply to Read. Leaving them zero preserves ambient
+// client resolution, cluster-wide lists and unlimited paging.
+//
 // # What it answers for
 //
-// Both readers list cluster-wide and are given a scope: the set of component
-// names the caller is comparing. Scope is decided per record, from the name,
+// Both readers list cluster-wide by default and are given a scope: the set
+// of component names the caller is comparing. Scope is decided per record, from the name,
 // before anything about that record is validated.
 //
 // This is what keeps a cluster's unrelated workloads out of the answer, and it
@@ -190,7 +250,8 @@
 // authentication path, since the Argo CD reader and the at-risk scan read the
 // cluster through client-go anyway and a second path through the helm binary
 // could resolve a different context.
-// One paged List per storage driver instead of the N+1 subprocesses
+// One paged List per storage driver (per admitted namespace when
+// Options.Namespaces is set) instead of the N+1 subprocesses
 // `helm list` plus `helm get metadata` per release would cost. And no
 // dependency on helm.sh/helm/v4, whose linked module graph adds 38
 // permanently scanned modules (a WebAssembly runtime and a Postgres driver

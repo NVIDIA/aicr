@@ -57,9 +57,9 @@ const (
 
 // scope is the set of component names an inventory read answers for.
 //
-// It is what keeps a cluster's unrelated workloads out of the answer. Both
-// readers list cluster-wide, so they see every Helm release and every Argo CD
-// Application in the cluster, most of which belong to no component this
+// It is what keeps a cluster's unrelated workloads out of the answer. By
+// default both readers list cluster-wide, so they see every Helm release and
+// every Argo CD Application in the cluster, most of which belong to no component this
 // project knows: another team's Application with no spec.destination.namespace
 // is well-formed for its own purposes, and a release record in a format this
 // build cannot read is only a problem if something reads it. Validating those
@@ -83,6 +83,8 @@ type scope struct {
 	// decoded and skipped if unreadable. It costs a decode of every release
 	// in the cluster.
 	anyName bool
+
+	access *readAccess
 }
 
 // newScope builds a scope from component names, confident in each bare name

@@ -18,6 +18,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -349,4 +350,150 @@ func TestDeriveCatalogInputsFollowsTheDeclaration(t *testing.T) {
 func TestDeriveCatalogInputsRequiresTheCatalog(t *testing.T) {
 	err := DeriveCatalogInputs(t.Context(), nil, nil, installerInput())
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+}
+
+const rdmaNetManifest = "components/network-operator/manifests/rdma-net-oke-gb300.yaml"
+
+// networkCatalog is a validator catalog with secondary-network-attachment,
+// an entry that runs it under another name, and another deployment check.
+func networkCatalog() *catalog.ValidatorCatalog {
+	return &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: v1.SecondaryNetworkAttachmentCheckName, Phase: "deployment", Args: []string{v1.SecondaryNetworkAttachmentCheckName}},
+		{Name: "site-networks", Phase: "deployment", Args: []string{v1.SecondaryNetworkAttachmentCheckName}},
+		{Name: "operator-health", Phase: "deployment", Args: []string{"operator-health"}},
+	}}
+}
+
+// networkInput declares checks for the OKE GB300 network-operator, which
+// ships the rdma-net NAD.
+func networkInput(checks ...string) *v1.ValidationInput {
+	vi := validationWithChecks(map[Phase][]string{PhaseDeployment: checks})
+	vi.ComponentRefs = []recipe.ComponentRef{{
+		Name: "network-operator", Namespace: "nvidia-network-operator", Type: recipe.ComponentTypeHelm,
+		ValuesFile:    "components/network-operator/values-oke-gb300.yaml",
+		ManifestFiles: []string{rdmaNetManifest},
+	}}
+	return vi
+}
+
+// renamedNADCatalog serves the OKE GB300 NAD manifest under another name, as
+// a --data directory overriding it at the same path does.
+func renamedNADCatalog(t *testing.T) recipe.DataProvider {
+	t.Helper()
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	content, err := embedded.ReadFile(t.Context(), rdmaNetManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := strings.Replace(string(content), "\n  name: rdma-net\n", "\n  name: site-rdma-net\n", 1)
+	if renamed == string(content) {
+		t.Fatal("the embedded NAD's name was not found")
+	}
+	return &overlayProvider{DataProvider: embedded, files: map[string][]byte{rdmaNetManifest: []byte(renamed)}}
+}
+
+// The secondary networks come from the selected catalog: a NAD the catalog
+// renames is the one the check probes, so a stale NAD of the embedded name
+// cannot stand in for it.
+func TestDeriveSecondaryNetworksReadsTheSelectedCatalog(t *testing.T) {
+	for name, tt := range map[string]struct {
+		provider recipe.DataProvider
+		want     string
+	}{
+		"embedded catalog": {nil, "rdma-net"},
+		"another catalog":  {renamedNADCatalog(t), "site-rdma-net"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vi := networkInput(v1.SecondaryNetworkAttachmentCheckName)
+			if err := New(WithDataProvider(tt.provider)).deriveCatalogInputs(t.Context(), networkCatalog(), []Phase{PhaseDeployment}, vi); err != nil {
+				t.Fatalf("deriveCatalogInputs() error = %v", err)
+			}
+			networks := vi.Catalog.SecondaryNetworks
+			if networks == nil || len(networks.Networks) != 1 || networks.Networks[0].Name != tt.want ||
+				networks.Networks[0].Namespace != "nvidia-network-operator" {
+
+				t.Errorf("secondary networks = %+v, want nvidia-network-operator/%s", networks, tt.want)
+			}
+		})
+	}
+}
+
+// The secondary networks are derived only when an entry that runs the check
+// will run, so a manifest only that check reads cannot fail a run without it.
+func TestDeriveSecondaryNetworksOnlyWhenTheCheckRuns(t *testing.T) {
+	unreadable := func(checks ...string) *v1.ValidationInput {
+		vi := networkInput(checks...)
+		vi.ComponentRefs[0].ManifestFiles = []string{"components/network-operator/manifests/no-such-file.yaml"}
+		return vi
+	}
+	tests := []struct {
+		name    string
+		input   *v1.ValidationInput
+		skip    []string
+		derives bool
+	}{
+		{name: "check declared", input: unreadable(v1.SecondaryNetworkAttachmentCheckName), derives: true},
+		{name: "entry that runs the check under another name", input: unreadable("site-networks"), derives: true},
+		{name: "check not declared", input: unreadable("operator-health")},
+		{name: "check skipped by the caller", input: unreadable(v1.SecondaryNetworkAttachmentCheckName),
+			skip: []string{v1.SecondaryNetworkAttachmentCheckName}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := New(WithSkipChecks(tt.skip...)).deriveCatalogInputs(t.Context(), networkCatalog(), []Phase{PhaseDeployment}, tt.input)
+			if tt.derives {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+				if err == nil || !strings.Contains(err.Error(), "no-such-file.yaml") {
+					t.Errorf("error = %v, want it to name the missing manifest", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("deriveCatalogInputs() error = %v, want the manifest left unread", err)
+			}
+			if tt.input.Catalog == nil || tt.input.Catalog.SecondaryNetworks != nil {
+				t.Errorf("catalog inputs = %+v, want no secondary networks", tt.input.Catalog)
+			}
+		})
+	}
+
+	declared := networkInput(v1.SecondaryNetworkAttachmentCheckName)
+	if err := DeriveCatalogInputs(t.Context(), nil, networkCatalog(), declared); err != nil || declared.Catalog.SecondaryNetworks == nil {
+		t.Errorf("DeriveCatalogInputs: catalog = %+v, err = %v; want secondary networks", declared.Catalog, err)
+	}
+}
+
+// What the caller derives survives the ConfigMap, including a recipe that
+// ships no secondary network, which reads back as an empty value and not as
+// one the caller did not derive.
+func TestDerivedSecondaryNetworksSurviveTheConfigMap(t *testing.T) {
+	for name, vi := range map[string]*v1.ValidationInput{
+		"a shipped NAD": networkInput(v1.SecondaryNetworkAttachmentCheckName),
+		"no network":    validationWithChecks(map[Phase][]string{PhaseDeployment: {v1.SecondaryNetworkAttachmentCheckName}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := DeriveCatalogInputs(t.Context(), nil, networkCatalog(), vi); err != nil {
+				t.Fatalf("DeriveCatalogInputs() error = %v", err)
+			}
+			cs := newFakeClusterClient()
+			if err := EnsureDataConfigMaps(t.Context(), cs, "ns", "run", &snapshotter.Snapshot{}, vi); err != nil {
+				t.Fatalf("EnsureDataConfigMaps() error = %v", err)
+			}
+			cm, err := cs.CoreV1().ConfigMaps("ns").Get(t.Context(), defaults.ValidationConfigMapPrefix+"run", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var read v1.ValidationInput
+			if err = yaml.Unmarshal([]byte(cm.Data[validationInputKey]), &read); err != nil {
+				t.Fatal(err)
+			}
+			inputs, err := v1.RequireCatalogInputs(&read, v1.ValidationInputVersion)
+			if err != nil {
+				t.Fatalf("the written input does not satisfy the checks: %v", err)
+			}
+			if inputs.SecondaryNetworks == nil || !reflect.DeepEqual(inputs.SecondaryNetworks, vi.Catalog.SecondaryNetworks) {
+				t.Errorf("secondary networks after the round trip = %+v, want %+v", inputs.SecondaryNetworks, vi.Catalog.SecondaryNetworks)
+			}
+		})
+	}
 }

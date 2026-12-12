@@ -66,7 +66,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no operator job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: operator
+
   matrix:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -104,6 +130,8 @@ jobs:
   # from attest-images.yaml at the release's tag. `make test` checks that the
   # pins agree.
   aicr-pins:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: AICR pin provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -135,6 +163,8 @@ jobs:
   # KWOK lanes share (kwok/scripts/lib/image-cache.sh, #2483), so the matrix
   # does not hit the per-IP anonymous pull limit. A cache hit pulls nothing.
   prime-images:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Prime image cache (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -173,6 +203,8 @@ jobs:
   e2e:
     name: AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -208,6 +240,8 @@ jobs:
   skeleton:
     name: Walking skeleton with AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     strategy:
@@ -250,6 +284,8 @@ jobs:
   qualify:
     name: Qualify a candidate with AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     strategy:
@@ -308,6 +344,8 @@ jobs:
   qualify-published:
     name: Qualify an upgrade from the published release on Kubernetes newest
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     # Above the 45m test timeout make operator-qualify-published sets, plus
     # kind setup and the candidate build.

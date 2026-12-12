@@ -31,7 +31,7 @@ see [Recipe catalog](../user/api-reference.md#recipe-catalog).
 
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
-manifest, upgrade record and health-check assertion. Validator operations
+manifest, upgrade record, sizing file and health-check assertion. Validator operations
 also require `validators/catalog.yaml`. An NCCL check that self-installs
 Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
 unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without
@@ -40,6 +40,9 @@ missing produce an error naming the missing input. Optional files remain
 optional; they never inherit embedded content. `aicr recipe validate --data
 ./catalog --external-only` reports every referenced file that is missing in
 one run, without a cluster.
+
+Without its own `components/<name>/images.yaml`, a component declares none of
+the images its operator launches, and `aicr mirror list` gives no warning.
 
 The invoking CLI's catalog provider does not read, enumerate, merge or fall
 back to embedded catalog files.
@@ -55,14 +58,29 @@ external-only mode. `aicr validate` instead reads your catalog itself and
 sends the checks what they need from it:
 
 - the `kubeflow-trainer` pin the NCCL checks self-install when neither the
-  recipe nor an environment override supplies a version; and
+  recipe nor an environment override supplies a version;
 - what `expected-resources` derives from component values and manifests:
-  value-gated health checks, Nodewright CR names and RDMA fabric resources.
+  value-gated health checks, Nodewright CR names and RDMA fabric resources;
+  and
+- the secondary networks `secondary-network-attachment` probes: each
+  NetworkAttachmentDefinition the recipe renders, directly or from a
+  `SriovNetwork` or `SriovIBNetwork`, and each nv-ipam IPPool's subnet.
 
-One check still reads the image's own catalog: `secondary-network-attachment`.
-A validator image that does not read these inputs reports an older input
-version than your `aicr` writes, or none. With `--data` or an artifact
-inventory, its verdict for those checks is reported `other`. The reverse
+If you deploy with Flux and your network manifests are templates, pass the
+bundle you deployed with `aicr validate --bundle <dir>`. Flux renders those
+templates in the cluster, with a chart version and namespace that only the
+bundle records, and `--bundle` makes validation render them in that context.
+Validation still reads the manifests and values from your catalog and the
+recipe, so validate with the catalog the bundle was built from; a value
+changed with `aicr bundle --set` is not seen.
+
+Each validator image reports the input version it reads. With `--data` or
+an artifact inventory, a check's verdict is reported `other` when its image
+reports a version below the one that check needs, or none. With `--bundle`,
+the same applies to `secondary-network-attachment` with any catalog. The cutoff is per
+check: an image that reads version 2 keeps its NCCL and `expected-resources`
+verdicts, and only its `secondary-network-attachment` verdict is reported
+`other`. The reverse
 skew fails, whatever the catalog: a check in a newer image that needs a
 derived value fails with `INVALID_REQUEST` on the older input. Use a
 validator image that matches your `aicr`; a newer image, such as `edge`,
@@ -136,7 +154,20 @@ full embedded entry and change that one field, or the other coordinates
 (repository, chart, scheduling paths) are silently dropped. If the entry sets
 `helm.defaultDigest`, update or remove it with the version: the digest names
 one chart archive, so a stale one fails every `--vendor-charts` bundle of
-that component.
+that component. To keep `--vendor-charts` verifying a version you choose,
+override the registry entry with its digest rather than pinning the version
+in an overlay: an overlay or mixin that pins another chart source, name or
+version leaves that component unchecked, and overlays cannot carry a digest
+(`componentRefs[].archiveDigest` is rejected there).
+
+If the component has a `components/<name>/images.yaml`, copy it into your
+directory and add an entry for the new version. When the file
+`aicr mirror list` reads has no entry for that version, it warns and omits the
+images the component's operator launches. With `--external-only`, a directory without the
+file omits them with no warning. The copy replaces the embedded file, so keep
+the entries your other recipes still use.
+[Declared Images](../contributor/component.md#declared-images) describes how
+entries are matched.
 
 Overriding a component's `defaultVersion` this way takes effect for every
 embedded overlay that references the component: embedded overlays do not pin
@@ -572,8 +603,8 @@ mechanics:
   each added value must assign exactly the path set the embedded values
   assign. A value that assigns other paths or leaves some out fails closed.
   An added value must also mark each component `optional` exactly where the
-  embedded values do; the GKE-COS and OKE `gpuStack` values reference
-  `nvsentinel` with `optional: true`.
+  embedded values do; the GKE-COS, OKE and Mistral `gpuStack` values
+  reference `nvsentinel` with `optional: true`.
   An overlay that also carries `spec.criteria`, `componentRefs` or any other
   field is not a patch and follows the replacement rule below.
 - **A same-path replacement replaces the declaration too.** An external
@@ -632,11 +663,16 @@ mechanics:
      (`pkg/bundler/deployer/argocdhelm/argocdhelm.go`).
   4. *Component presence (the synthetic `enabled` owned path)*: not
      changeable by profile reselection — fragments cannot assign
-     `enabled`, so no `--profile` choice adds or removes a component;
-     the lock rejects removing (or bundle-subsetting away) an owned
-     component, except one referenced with `optional: true`. Presence
-     changes are catalog/composition changes.
-     Reselecting a profile changes owned VALUE paths only.
+     `enabled`, so no `--profile` choice adds a component or drops one
+     from the recipe; the lock rejects removing (or bundle-subsetting
+     away) an owned component, except one referenced with
+     `optional: true`. Presence changes are catalog/composition changes.
+     Reselecting a profile changes owned VALUE paths only. The root
+     `install` gate is one such path: a value that sets it to `false`
+     keeps the component in the recipe but out of every deployment, as
+     Mistral's `mistral-managed` does for `gpu-operator` and
+     `prometheus-adapter`, and a bundle-time `install` that diverges
+     from the selected value is rejected.
 - **Selection is explicit.** Pick a value with `aicr recipe --profile
   name=value` (or `spec.recipe.profile` in `--config`); omission applies the
   declared default.
@@ -773,10 +809,8 @@ metadata:
 - **Validation reports carry it.** The CTRF report of each phase that
   `aicr validate` runs records the catalog selected for the run, in
   `results.environment.extra.catalog`, with the same `mode` and `digest`. It
-  can differ from the catalog the recipe records, and it does not show that
-  every check used it: the secondary network attachment check still reads
-  the catalog built into the validator image. A `--no-cluster` run, or a catalog that records
-  no identity, records none. With an artifact
+  can differ from the catalog the recipe records. A `--no-cluster` run, or a
+  catalog that records no identity, records none. With an artifact
   inventory it is the catalog before bindings are applied, so it does not
   identify the inventory or the bindings; the recipe's `metadata.artifacts`
   does.

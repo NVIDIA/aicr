@@ -836,6 +836,7 @@ paths:
         - $ref: "#/components/parameters/WorkloadGate"
         - $ref: "#/components/parameters/WorkloadSelector"
         - $ref: "#/components/parameters/BundleNodes"
+        - $ref: "#/components/parameters/BundleSizeMemory"
         - $ref: "#/components/parameters/RuntimeMetricsSeries"
         - $ref: "#/components/parameters/RuntimeMetricsNamespace"
         - $ref: "#/components/parameters/VendorCharts"
@@ -935,7 +936,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: A vendored chart's archive does not match the digest its registry entry pins (helm.defaultDigest)
+          description: >-
+            A vendored chart's archive does not match its pinned digest (the
+            registry entry's helm.defaultDigest, or else the recipe's
+            componentRefs[].archiveDigest), or a recipe's archiveDigest differs
+            from the registry's digest for the same chart pin
           headers:
             X-Catalog-Mode:
               $ref: '#/components/headers/CatalogMode'
@@ -1179,7 +1184,7 @@ components:
         x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral, any]
         default: any
     Accelerator:
       name: accelerator
@@ -1461,11 +1466,29 @@ components:
       name: nodes
       in: query
       required: false
-      description: Estimated GPU node count for bundle-time injections.
+      description: >-
+        Estimated GPU node count for bundle-time injections. With
+        size-memory=true it also selects the memory tier of controllers with
+        a sizing table, and an override that leaves a sized memory request
+        above the selected tier's limit returns 400 (INVALID_REQUEST). 0
+        means unset.
       schema:
         type: integer
         minimum: 0
         default: 0
+    BundleSizeMemory:
+      name: size-memory
+      in: query
+      required: false
+      description: >-
+        Lower the memory of controllers with a sizing table to the measured
+        tier for the nodes count. With deployer=argocd-helm it sets the
+        default deployer.sizing.nodeCount instead for upstream charts that are not
+        vendored; vendored and local charts are sized at bundle time.
+        Rejected without nodes.
+      schema:
+        type: boolean
+        default: false
     RuntimeMetricsSeries:
       name: runtime-metrics-series
       in: query
@@ -1679,7 +1702,7 @@ components:
         service:
           type: string
           description: Kubernetes service type
-          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral, any]
           example: eks
         accelerator:
           type: string
@@ -2000,6 +2023,22 @@ components:
                   manifest-only Helm components, but when set there the same
                   whitespace and bare-`v` rules apply (the value lands in the
                   rendered chart's `helm.sh/chart` label).
+              archiveDigest:
+                type: string
+                pattern: '^sha256:[0-9a-f]{64}$'
+                description: >-
+                  SHA-256 of the chart archive (the `.tgz`, for OCI charts too)
+                  that `source`, `chart` and `version` name: the registry
+                  entry's `helm.defaultDigest`, for a ref that keeps the
+                  entry's chart pin. AICR does not generate it yet, but
+                  accepts it on input. On an enabled ref it must be well
+                  formed and sit on a Helm ref with a `source`, or the
+                  request is rejected with 400, and it must equal the
+                  registry's digest when the ref keeps the entry's chart pin,
+                  or the request is rejected with 409. `POST /v1/bundle`
+                  with `vendor-charts=true` verifies each pulled archive
+                  against the registry's digest, or else this one, and the
+                  bundle's `recipe.yaml` carries this value as given.
               tag:
                 type: string
                 description: >-
@@ -2299,6 +2338,7 @@ components:
                     - type
                     - source
                     - version
+                    - archiveDigest
                     - tag
                     - valuesFile
                     - overrides
@@ -2455,6 +2495,7 @@ components:
                     - type
                     - source
                     - version
+                    - archiveDigest
                     - tag
                     - valuesFile
                     - overrides

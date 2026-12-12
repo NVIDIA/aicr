@@ -198,6 +198,10 @@ func validateStaticArtifactDocument(ctx context.Context, dp DataProvider, path, 
 }
 
 func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, dataDir string, data []byte, hdr RecipeMetadataHeader, add func(string, string, error)) error {
+	// Opened here, on the provider artifact composition has settled on, so
+	// every overlay this run resolves shares one hydration read of each
+	// assertFile.
+	defer beginAssertFileScope(dp)()
 	registry, err := GetComponentRegistryFor(dp)
 	if err != nil {
 		add("registry.yaml", "components", err)
@@ -479,7 +483,7 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 		if err := validateRecipeMixinCatalogHeader(mix.Kind, mix.APIVersion, path); err != nil {
 			add(path, "apiVersion", err)
 		}
-		if err := renamedManifestNamedTwice(mix.Spec.ComponentRefs, path); err != nil {
+		if err := validateAuthoredComponentRefs(mix.Spec.ComponentRefs, path); err != nil {
 			add(path, "spec.componentRefs", err)
 		}
 		if err := validateConstraintPaths(mix.Spec.Constraints, path, locSpecConstraints); err != nil {
@@ -496,7 +500,7 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 		add(path, "spec", err)
 		return
 	}
-	if err := renamedManifestNamedTwice(overlay.Spec.ComponentRefs, path); err != nil {
+	if err := validateAuthoredComponentRefs(overlay.Spec.ComponentRefs, path); err != nil {
 		add(path, "spec.componentRefs", err)
 	}
 	normalizeDeprecatedOverlay(&overlay, path)
@@ -528,13 +532,16 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 // overlay resolves to for its own criteria; a file that only a profile
 // value's recipe reads is reported without failing.
 type staticReferences struct {
-	// read holds the values and manifest files of every enabled component in
-	// the recipes resolved so far.
+	// read holds the values, manifest and sizing files of every enabled
+	// component in the recipes resolved so far.
 	read map[string]bool
 }
 
-// record adds the files that bundling result reads.
-func (s *staticReferences) record(result *RecipeResult) {
+// record adds the files that bundling result reads. A sizing file counts
+// for every enabled component whose registry entry names one: a bundle
+// that sizes memory loads it, and an argocd-helm bundle of an upstream
+// chart that is not vendored loads it on every build.
+func (s *staticReferences) record(result *RecipeResult, registry *ComponentRegistry) {
 	if s.read == nil {
 		s.read = map[string]bool{}
 	}
@@ -552,6 +559,9 @@ func (s *staticReferences) record(result *RecipeResult) {
 		for _, name := range ref.ManifestFiles {
 			s.read[readKey(name)] = true
 		}
+		if comp := registry.Get(ref.Name); comp != nil && comp.Sizing.File != "" {
+			s.read[readKey(comp.Sizing.File)] = true
+		}
 	}
 }
 
@@ -560,8 +570,8 @@ func (s *staticReferences) record(result *RecipeResult) {
 // recipe keeps, a disabled one included. Catalog validation does not use it,
 // since it checks what bundling reads; a server, which also answers queries,
 // does.
-func (s *staticReferences) recordQueried(result *RecipeResult) {
-	s.record(result)
+func (s *staticReferences) recordQueried(result *RecipeResult, registry *ComponentRegistry) {
+	s.record(result, registry)
 	for i := range result.ComponentRefs {
 		if file := result.ComponentRefs[i].ValuesFile; file != "" {
 			s.read[readKey(file)] = true
@@ -637,7 +647,7 @@ func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *
 		result, err := store.BuildRecipeResult(ctx, NewCriteria())
 		switch {
 		case err == nil:
-			resolved.record(result)
+			resolved.record(result, registry)
 		case ctx.Err() != nil:
 			return aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "static validation canceled")
 		default:
@@ -746,7 +756,7 @@ func validateStaticOverlay(ctx context.Context, store *MetadataStore, overlay *R
 		if err != nil {
 			add(file, "spec.criteria", err)
 		} else {
-			resolved.record(result)
+			resolved.record(result, registry)
 			found := false
 			for _, name := range result.Metadata.AppliedOverlays {
 				if name == overlay.Metadata.Name {
@@ -762,7 +772,8 @@ func validateStaticOverlay(ctx context.Context, store *MetadataStore, overlay *R
 }
 
 // validateStaticRegistry reports problems in registry and returns the check
-// of its manifest files and upgrade records, for the caller to report.
+// of its manifest files, upgrade records and sizing files, for the caller to
+// report.
 func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp DataProvider, file string, local bool, add func(string, string, error)) *catalogReferenceCheck {
 	if err := validateComponentRegistryHeader(registry, file); err != nil {
 		add(file, "apiVersion", err)
@@ -783,7 +794,7 @@ func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp
 		}
 	}
 	check := newCatalogReferenceCheck(ctx, read)
-	check.registry(registry, CatalogReferenceManifestFile, CatalogReferenceUpgradeRecord)
+	check.registry(registry, CatalogReferenceManifestFile, CatalogReferenceUpgradeRecord, CatalogReferenceSizingFile)
 	for _, comp := range registry.Components {
 		if err := validateComponentClass(&comp); err != nil {
 			add(file, "components.class", err)

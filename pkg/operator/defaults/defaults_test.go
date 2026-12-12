@@ -34,3 +34,13 @@ func TestShutdownIsBounded(t *testing.T) {
 		t.Fatal("GracefulShutdownTimeout must be positive; an unbounded shutdown can hang a rollout")
 	}
 }
+
+// Once a cached registry token is too close to expiry to serve, registry calls
+// and pushing Jobs fail, so the runtime must already report
+// RegistryCredentialsStale.
+func TestRepoCredsGoStaleWhenTheCachedTokenStopsBeingServed(t *testing.T) {
+	t.Parallel()
+	if RepoCredsStaleAfter != RegistryTokenMinServeValidity {
+		t.Fatalf("RepoCredsStaleAfter %v must equal RegistryTokenMinServeValidity %v", RepoCredsStaleAfter, RegistryTokenMinServeValidity)
+	}
+}

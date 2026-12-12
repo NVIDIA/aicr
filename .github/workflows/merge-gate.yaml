@@ -94,6 +94,7 @@ jobs:
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
       docs: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.docs }}
       operator: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.operator }}
+      aiperf: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.aiperf }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -412,6 +413,23 @@ jobs:
               - 'Makefile'
               - '.github/actions/load-versions/**'
               - '.github/actions/setup-build-tools/**'
+              - '.github/workflows/merge-gate.yaml'
+            aiperf:
+              # Inputs to the aiperf-bench image build: the Dockerfile and
+              # everything it COPYs, both build context filters (BuildKit reads
+              # a Dockerfile-specific .dockerignore in place of the root one),
+              # the Docker Hub mirror pin the job reads through load-versions,
+              # and this workflow, so a change to the job cannot skip its own
+              # gate. TestMergeGateWatchesAIPerfBenchInputs
+              # (tests/releasepolicy) fails when a COPY source is missing here.
+              - 'validators/performance/aiperf-bench.Dockerfile'
+              - 'validators/performance/aiperf-bench.Dockerfile.dockerignore'
+              - 'validators/performance/requirements.txt'
+              - 'validators/performance/requirements-overrides.txt'
+              - 'validators/performance/aiperf_entrypoint.py'
+              - '.dockerignore'
+              - '.settings.yaml'
+              - '.github/actions/load-versions/**'
               - '.github/workflows/merge-gate.yaml'
 
       # code = true iff at least one changed file is NOT docs/markdown/LICENSE.
@@ -1179,6 +1197,49 @@ jobs:
       - run: echo "No operator API, chart or generator inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # aiperf-bench image build — the ancillary Python image the inference-perf
+  # check runs. No E2E test runs it, so it builds only on PRs that touch its
+  # inputs instead of inside every E2E run. Not run on push: on-push.yaml owns
+  # the multi-architecture build and publication on main. No layer cache, for
+  # the reason on-push.yaml gives (#2086).
+  # ---------------------------------------------------------------------------
+
+  aiperf-bench:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.aiperf == 'true' && github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      # The python:3.13-slim builder stage resolves through the Docker Hub
+      # mirror; anonymous Docker Hub pulls are rate-limited per runner IP.
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        with:
+          driver-opts: image=${{ steps.versions.outputs.dockerhub_mirror_host }}/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["${{ steps.versions.outputs.dockerhub_mirror_host }}"]
+      - name: Build aiperf-bench
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: validators/performance/aiperf-bench.Dockerfile
+          platforms: linux/amd64
+          push: false
+
+  aiperf-bench-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.aiperf != 'true' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No aiperf-bench inputs changed, or a push run that on-push.yaml already builds"
+
+  # ---------------------------------------------------------------------------
   # Aggregate gate — the single required status check
   # ---------------------------------------------------------------------------
 
@@ -1220,6 +1281,8 @@ jobs:
       - coverage-freshness-skip
       - operator-generated
       - operator-generated-skip
+      - aiperf-bench
+      - aiperf-bench-skip
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:

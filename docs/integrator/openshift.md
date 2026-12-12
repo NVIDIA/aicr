@@ -59,35 +59,62 @@ The Operator Lifecycle Manager provides a declarative approach to managing opera
 - **Security Context Constraints (SCC)**: Operators may require privileged access for driver installation
 - **Entitlement**: RHEL-based driver builds may require Red Hat entitlement ConfigMaps
 - **Version Alignment**: Operator channel versions must align with OpenShift Container Platform (OCP) version. The GPU Operator Subscription tracks the certified `v26.7` channel, which is published for OCP 4.18 through 4.22.
-- **Pinned operators wait for approval**: the GPU Operator and cert-manager Subscriptions pin an exact CSV with Manual approval, so their first install and every later upgrade wait for an approved InstallPlan. See [Operator Version Pinning](#operator-version-pinning).
-- **Channel changes upgrade in place**: Subscriptions under Automatic approval (NFD and the Network Operator) upgrade the running operator as soon as a redeployed bundle moves their channel.
+- **Pinned operators wait for approval**: the GPU Operator, cert-manager and Network Operator Subscriptions pin an exact CSV with Manual approval, and so does NFD's when the bundle pins it with `openshiftVersion` or `subscription.startingCSV`, so their first install and every later upgrade wait for an approved InstallPlan. See [Operator Version Pinning](#operator-version-pinning).
+- **Channel changes upgrade in place**: Subscriptions under Automatic approval (NFD, unless pinned) upgrade the running operator as soon as a redeployed bundle moves their channel.
 
 ### Operator Version Pinning
 
-Two OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists, on every cluster (#3660). No AICR check verifies the installed CSV: the readiness gate accepts any `Succeeded` CSV, and a cluster already on another version, for example after an earlier Automatic install, keeps it while every deployer reports success. Confirm the installed CSV as [Existing installs](#existing-installs) describes.
+Three OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists, on every cluster (#3660). NFD's does too when the bundle names the cluster's OpenShift release; see [NFD](#nfd). No AICR check verifies the installed CSV's version: the GPU Operator and cert-manager readiness gates accept any `Succeeded` CSV in their namespace, the Network Operator's and NFD's accept any `Succeeded` CSV of their own package, and a cluster already on another version, for example after an earlier Automatic install, keeps it while every deployer reports success. Confirm the installed CSV as [Existing installs](#existing-installs) describes.
 
 | Component | Pinned CSV | Channel |
 |---|---|---|
 | `gpu-operator-ocp-olm` | `gpu-operator-certified.v26.7.3` | `v26.7` |
 | `cert-manager-ocp-olm` | `cert-manager-operator.v1.20.1` | `stable-v1` |
+| `network-operator-ocp-olm` | `nvidia-network-operator.v26.7.1` | `v26.7` |
 
-The catalogs of every supported OpenShift release (4.19 to 4.22) carry both CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
+The catalogs of every supported OpenShift release (4.19 to 4.22) carry all three CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
 
-Two Subscriptions are not pinned and keep following their channel under Automatic approval:
+The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images: the `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values. A node pulls the DOCA driver at that tag plus a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`; only with `forcePrecompiled: true` does it need a kernel-specific precompiled tag instead. See [Driver images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#driver-images) and [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2610/advanced/images-sha256.html#doca-ofed-driver-container-images).
 
-- `nfd-ocp-olm`: Red Hat builds NFD separately for each OpenShift release (`nfd.4.19…`, `nfd.4.22…`), so no single CSV resolves on every supported release.
-- `network-operator-ocp-olm`: no CSV of its `nvidia-network-operator` package has yet been verified against the catalog of every supported release, so it keeps Automatic approval. Its pin is tracked in [#3660](https://github.com/NVIDIA/aicr/issues/3660).
+#### NFD
+
+Red Hat builds NFD separately for each OpenShift release (`nfd.4.19…`, `nfd.4.22…`) and publishes a new build in each release's `stable` channel every one to three weeks, so no single CSV resolves on every supported release. `nfd-ocp-olm` therefore pins NFD only when the bundle names the cluster's OpenShift minor release:
+
+```bash
+aicr bundle -r recipe.yaml -o ./bundles --set nfdocpolm:openshiftVersion=4.20
+```
+
+The values carry one reviewed build per release (`subscription.pins`), each the head of that release's `stable` channel when it was chosen:
+
+| `openshiftVersion` | Pinned CSV |
+|---|---|
+| `4.19` | `nfd.4.19.0-202611210346` |
+| `4.20` | `nfd.4.20.0-202611210552` |
+| `4.21` | `nfd.4.21.0-202611202020` |
+| `4.22` | `nfd.4.22.0-202611210521` |
+
+With `openshiftVersion` set, the Subscription sets `startingCSV` to that release's build, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`, as for the other pinned operators. The pin applies to package `nfd` on channel `stable` from any catalog, including a mirrored one in `subscription.source`. While `subscription.startingCSV` is unset, `aicr bundle` fails instead of leaving NFD unpinned when `openshiftVersion` names a release with no pinned build, or when `subscription.name` or `subscription.channel` is overridden alongside it; set `subscription.startingCSV` to pin another build or package, and `openshiftVersion` is then not checked. The Flux deployer skips that bundle-time check for a component with a value passed to `--dynamic`; there, helm-controller fails the `nfd-ocp-olm` release when it renders it. A value that is not a release, such as `false` or `4.219`, fails the same way. `--set` reads `4.2` and `4.20` as the same number, so both select the 4.20 build; to match the release exactly as a string, pass it with `--set-json nfdocpolm:openshiftVersion='"4.20"'`. Name the release the cluster's catalog serves, as major.minor, and read it from that catalog rather than from the cluster version: during an OpenShift upgrade the cluster version already shows the target release while the catalog may still serve the previous release's builds. A build pinned for a release the catalog does not serve does not exist there, and the Subscription reports `ResolutionFailed`. The NFD channel head in the catalog the Subscription uses names the release:
+
+```bash
+CATALOG="redhat-operators"                # replace with subscription.source, if set
+CATALOG_NAMESPACE="openshift-marketplace" # replace with subscription.sourceNamespace, if set
+oc get packagemanifests -n "${CATALOG_NAMESPACE}" \
+  -l catalog="${CATALOG}",catalog-namespace="${CATALOG_NAMESPACE}" --field-selector metadata.name=nfd \
+  -o jsonpath='{.items[0].status.channels[?(@.name=="stable")].currentCSV}' | cut -d. -f2,3
+```
+
+Without `openshiftVersion` or `subscription.startingCSV`, NFD keeps following its channel, as in earlier releases: under Automatic approval by default, or, with `subscription.installPlanApproval` set to `Manual`, waiting for each InstallPlan, the first included, to be approved. A disconnected cluster's mirrored catalog must carry the pinned build itself, whether `openshiftVersion` or `subscription.startingCSV` chose it, not only the channel head.
 
 #### Approving the install
 
 OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the operator's CRDs can succeed until the plan is approved and the CSV is installed, so deploy in stages:
 
-1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. In the stock bundle that is `cert-manager-ocp`, before the GPU Operator's Subscription exists: approve cert-manager with the steps below and run `deploy.sh` again. That run creates the GPU Operator's Subscription and stops at `gpu-operator-ocp`; approve the GPU Operator and run it once more. `network-operator-ocp` deploys between them, and the Network Operator installs under Automatic approval, so if that run stops at `network-operator-ocp` because its `NicClusterPolicy` CRD is not installed yet, wait for the Network Operator CSV to reach `Succeeded` and run it again. `./deploy.sh --best-effort` instead continues past those failures, so one run creates both Subscriptions; approve both, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's gate can pass before approval: it accepts any `Succeeded` CSV in `gpu-operator`, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and `gpu-operator-ocp` fails on its missing CRD until you approve the GPU Operator plan.
+1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. With NFD pinned, that is `nfd-ocp`, before any other pinned Subscription exists: approve NFD with the steps below and run `deploy.sh` again. In the stock bundle, and in the next run, it is `cert-manager-ocp`: approve cert-manager and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates every pinned Subscription; approve them all, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's gate can pass before approval: it accepts any `Succeeded` CSV in `gpu-operator`, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and `gpu-operator-ocp` fails on its missing CRD until you approve the GPU Operator plan. The Network Operator's and NFD's gates accept only the CSV OLM installed for their own package, so they wait for that operator's own plan.
 2. Inspect the InstallPlan the Subscription references. Approve it only if it installs the pinned CSV, plus any dependency you expect:
 
    ```bash
-   NAMESPACE="gpu-operator"              # cert-manager-operator for cert-manager
-   SUBSCRIPTION="gpu-operator-certified" # openshift-cert-manager-operator for cert-manager
+   NAMESPACE="gpu-operator"              # or cert-manager-operator, nvidia-network-operator, openshift-nfd
+   SUBSCRIPTION="gpu-operator-certified" # or openshift-cert-manager-operator, nvidia-network-operator, nfd
    PLAN="$(oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installPlanRef.name}')"
    oc get installplan "${PLAN}" -n "${NAMESPACE}" -o jsonpath='{.spec.clusterServiceVersionNames}{"\n"}'
    ```
@@ -95,25 +122,25 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
 3. Approve it, then wait until the pinned CSV itself has `Succeeded`:
 
    ```bash
-   PIN="gpu-operator-certified.v26.7.3"   # cert-manager-operator.v1.20.1 for cert-manager
+   PIN="gpu-operator-certified.v26.7.3"   # or cert-manager-operator.v1.20.1, nvidia-network-operator.v26.7.1, NFD's build
    oc patch installplan "${PLAN}" -n "${NAMESPACE}" --type merge -p '{"spec":{"approved":true}}'
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=create --timeout=5m
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
    ```
 
-   Wait for the pinned CSV by name: the readiness gate accepts any `Succeeded` CSV in the namespace, so it can pass on an older version or, in `gpu-operator`, on cert-manager's copied CSV.
+   Wait for the pinned CSV by name: no readiness gate checks the version, so a gate can pass on an older version of the operator, and the GPU Operator's gate, which accepts any `Succeeded` CSV in `gpu-operator`, can pass on cert-manager's copied CSV.
 
-4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp` and `gpu-operator-ocp` fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). `gpu-operator-ocp` depends on `network-operator-ocp`, and `--force` does not bypass that: if `network-operator-ocp` failed while its CRD was missing, reconcile it first, as [Network Operator Subscription Rename](#network-operator-subscription-rename) describes.
+4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp`, `network-operator-ocp` and `gpu-operator-ocp`, and `nfd-ocp` when NFD is pinned, fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). Reconcile `nfd-ocp` first and `network-operator-ocp` before `gpu-operator-ocp`: the later releases depend on them, and `--force` does not bypass that dependency.
 
 #### Later versions
 
 Once the pin is installed, OLM holds the next version as another InstallPlan awaiting approval if the channel offers an eligible upgrade; `oc get installplan -n "${NAMESPACE}"` lists it with `APPROVED` `false`. When the pin is the channel head, no such plan appears until the catalog publishes a newer version. Leave any such plan unapproved to stay on the pin, but read it first: an in-channel upgrade can carry a security fix for the operator or for the operand images its CSV lists. Under Automatic approval a cluster picked that fix up on its own; a pinned cluster gets it only when someone approves the plan, and the deployers and readiness gates still report success meanwhile. Moving the pin alone leaves the plan pending: to take the fix and keep the bundle matching the installed version, update the pin and approve the matching plan. Check a pending plan against the operator's security advisories rather than leaving it unread.
 
-To move to a new version, set the pin to the CSV that pending plan installs (`--set gpuoperatorocpolm:subscription.startingCSV=<CSV>`, or the `certmanagerocpolm` key), redeploy, and approve the plan as above. OLM upgrades one step at a time along the operator's upgrade graph and never downgrades, so a new pin takes effect only when it is OLM's next step. If OLM offers a different version than the one you want, either pin and approve that version, or reinstall at the pin you want: stop the deployer from reconciling, delete the Subscription and its CSV, redeploy, approve, and resume reconciliation.
+To move to a new version, set the pin to the CSV that pending plan installs (`--set gpuoperatorocpolm:subscription.startingCSV=<CSV>`, or the `certmanagerocpolm`, `networkoperatorocpolm` or `nfdocpolm` key), redeploy, and approve the plan as above. OLM upgrades one step at a time along the operator's upgrade graph and never downgrades, so a new pin takes effect only when it is OLM's next step. If OLM offers a different version than the one you want, either pin and approve that version, or reinstall at the pin you want: stop the deployer from reconciling, delete the Subscription and its CSV, redeploy, approve, and resume reconciliation.
 
 #### Changing the channel or turning the pin off
 
-The pin belongs to its package, channel and catalog. Overriding any of them, for example with `--set gpuoperatorocpolm:subscription.channel=v25.10` or a mirrored catalog in `subscription.source`, drops the stock pin: the Subscription gets no `startingCSV` and, unless `installPlanApproval` is set, Automatic approval, so it follows the chosen channel as in earlier releases. To pin a version in the new channel, set `subscription.startingCSV` with it; approval then defaults to Manual.
+The pin belongs to its package, channel and catalog. Overriding any of them, for example with `--set gpuoperatorocpolm:subscription.channel=v25.10` or a mirrored catalog in `subscription.source`, drops the stock pin: the Subscription gets no `startingCSV` and, unless `installPlanApproval` is set, Automatic approval, so it follows the chosen channel as in earlier releases. To pin a version in the new channel, set `subscription.startingCSV` with it; approval then defaults to Manual. NFD's pins are chosen by `openshiftVersion` instead and keep applying to a mirrored catalog; [NFD](#nfd) describes the overrides that fail the bundle.
 
 To follow the stock channel instead, set `installPlanApproval` to `Automatic`, for example `--set gpuoperatorocpolm:subscription.installPlanApproval=Automatic`. `startingCSV` then picks only the first version installed. OLM does not approve a plan created under Manual approval, so after switching, approve any plan still pending by hand, or delete it so OLM creates a new one.
 
@@ -122,8 +149,8 @@ To follow the stock channel instead, set `installPlanApproval` to `Automatic`, f
 Clusters installed with an earlier AICR release follow the channel under Automatic approval, so they may run a newer version than the pin, or be upgrading to one. Switching the Subscription to Manual does not withdraw an approval OLM already gave, so before deploying, check that no approved InstallPlan is still running, and the installed version:
 
 ```bash
-NAMESPACE="gpu-operator"              # cert-manager-operator for cert-manager
-SUBSCRIPTION="gpu-operator-certified" # openshift-cert-manager-operator for cert-manager
+NAMESPACE="gpu-operator"              # or cert-manager-operator, nvidia-network-operator, openshift-nfd
+SUBSCRIPTION="gpu-operator-certified" # or openshift-cert-manager-operator, nvidia-network-operator, nfd
 oc get installplan -n "${NAMESPACE}" \
   -o custom-columns=NAME:.metadata.name,CSV:.spec.clusterServiceVersionNames,APPROVED:.spec.approved,PHASE:.status.phase
 oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
@@ -135,11 +162,11 @@ The check above and the switch to Manual approval are not atomic: OLM can still 
 
 - If it is the pinned CSV, deploying switches the Subscription to Manual approval and nothing needs approving.
 - If it is older, OLM offers its next version; continue as in [Later versions](#later-versions).
-- If it is newer, OLM cannot move back to the pin. Pin the installed version instead (`--set gpuoperatorocpolm:subscription.startingCSV=<installed CSV>`), keep Automatic approval, or reinstall at the pin.
+- If it is newer, OLM cannot move back to the pin. Pin the installed version instead (`--set gpuoperatorocpolm:subscription.startingCSV=<installed CSV>`, or the `certmanagerocpolm`, `networkoperatorocpolm` or `nfdocpolm` key), keep Automatic approval, or reinstall at the pin.
 
 #### Deployers
 
-- **Flux:** earlier releases made the OperatorGroup and the Subscription Helm hooks, which Flux deleted and re-created on every upgrade; OLM fails to resolve a re-created Subscription whose installed CSV is behind the channel head (`ResolutionFailed`). For the two pinned components they are now ordinary release resources, and the first upgrade to this layout adopts the existing objects. A release that Flux first installed client-side (helm-controller older than v1.5.0, or `install.serverSideApply: false`) adopts them without applying the new spec; set `spec.upgrade.serverSideApply: enabled` on those HelmReleases first, as described for the Network Operator in [fabric CRs are no longer Helm hooks](../user/component-catalog.md#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only). The field exists from helm-controller v1.5.0: on Flux older than v2.8.0, which rejects it, upgrade Flux to v2.8.0 or later before applying the patch. Do not roll a release back past that upgrade: the rollback removes both objects, because they are release resources in the current revision, and the earlier revision's `post-install,post-upgrade` hooks do not run on rollback to re-create them, so rolling back again does not restore them either. If that already happened, deploy the current bundle again so the release re-creates both, then check the installed CSV as in [Existing installs](#existing-installs); a CSV left without its Subscription may need to be deleted and installed again.
+- **Flux:** earlier releases made the OperatorGroup and the Subscription Helm hooks, which Flux deleted and re-created on every upgrade; OLM fails to resolve a re-created Subscription whose installed CSV is behind the channel head (`ResolutionFailed`). For the three pinned components and `nfd-ocp-olm`, pinned or not, they are now ordinary release resources, and the first upgrade to this layout adopts the existing objects. A release that Flux first installed client-side (helm-controller older than v1.5.0, or `install.serverSideApply: false`) adopts them without applying the new spec; set `spec.upgrade.serverSideApply: enabled` on those HelmReleases first, as described for the Network Operator in [fabric CRs are no longer Helm hooks](../user/component-catalog.md#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only). The field exists from helm-controller v1.5.0: on Flux older than v2.8.0, which rejects it, upgrade Flux to v2.8.0 or later before applying the patch. Do not roll a release back past that upgrade: the rollback removes both objects, because they are release resources in the current revision, and the earlier revision's `post-install,post-upgrade` hooks do not run on rollback to re-create them, so rolling back again does not restore them either, and the installed CSV fails with `NoOperatorGroup`. That includes a rollback Flux performs itself after a failed upgrade: AICR's HelmReleases configure no upgrade remediation, and Flux's default does not roll back, but any `spec.upgrade.remediation` you add can: a positive `retries`, `retries: -1` (retry indefinitely), or `remediateLastFailure: true` even with `retries: 0`. Remove `spec.upgrade.remediation` from these HelmReleases entirely until the first upgrade to this layout has succeeded. If that already happened, deploy the current bundle again so the release re-creates both, then check the installed CSV as in [Existing installs](#existing-installs); a CSV left without its Subscription may need to be deleted and installed again.
 - **Argo CD:** a Subscription under Manual approval carries `argocd.argoproj.io/ignore-healthcheck: "true"`, because the upgrade it holds keeps it `Progressing` for as long as it waits. The Application therefore reports `Healthy` before the install is approved, and later sync waves apply resources that need the operator's CRDs and fail until it is installed. If their sync retries run out first, Argo CD does not sync the same revision again by itself: once the pinned CSV has `Succeeded`, sync the failed Applications again, for example with `argocd app sync <application>`. The annotation also hides failures: a Subscription that reports `ResolutionFailed`, for example because the catalog does not offer the pin, still leaves the Application `Healthy`. Check the Subscription's conditions and the pinned CSV's phase directly before treating the operator as installed, including before letting an AICR Operator rollout continue past it.
 - **Uninstall:** removing a component's release removes its OperatorGroup and Subscription; the installed CSV stays, and without an OperatorGroup OLM marks it `Failed` with `NoOperatorGroup`. So does any other operator's CSV in the same namespace; the stock layout gives each operator its own namespace, but a shared-namespace deployment must keep or restore the OperatorGroup for the operators that remain. With Argo CD, delete the Application with cascading deletion (the default for `argocd app delete`), or delete its Subscription and OperatorGroup yourself; a non-cascading delete leaves them in place. To remove the operator too, note its CSV first (`{.status.installedCSV}` above), check that the Subscription is gone (`oc get subscription -n <namespace>`), then delete the CSV.
 
@@ -147,16 +174,19 @@ The check above and the switch to Manual approval are not atomic: OLM can still 
 
 Each OLM component carries a `readiness.yaml` with Chainsaw assertions:
 
-1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this.
+1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this; the Network Operator's and NFD's gates count only the CSV OLM installed for their package (`nvidia-network-operator`, `nfd`), which OLM labels `operators.coreos.com/<package>.<namespace>`. Their namespace and package are fixed in the gate. A bundle that overrides `subscription.name` times out at such a gate unless you supply a matching one as `components/<component>/readiness.yaml` in the directory you pass to `aicr bundle --data` (with the [`registry.yaml`](data-extension.md#registryyaml-is-required) that directory needs), which replaces the embedded gate, where earlier releases' gate passed on any `Succeeded` CSV in the namespace; a `namespace` override needed a matching gate before as well.
 2. **Subscription installed** — the Subscription's `status.installedCSV` is not empty. Only the cert-manager gate checks this.
 
 OLM advances the CSV to `Succeeded` only once the operator's install strategy
-(its Deployment) reports available. The CSV check matches any `Succeeded` CSV in
-the namespace, not the operator's own: in `gpu-operator`, OLM's copy of the
-cert-manager CSV (cert-manager installs for all namespaces) can satisfy it
-unless CSV copying is disabled. To confirm the operator itself installed,
-check its CSV by name as [Approving the install](#approving-the-install)
-describes.
+(its Deployment) reports available. The GPU Operator and cert-manager CSV
+checks match any `Succeeded` CSV in the namespace, not the operator's own: in
+`gpu-operator`, OLM's copy of the cert-manager CSV (cert-manager installs for
+all namespaces) can satisfy it unless CSV copying is disabled. cert-manager's
+gate also checks that its Subscription reports an `installedCSV`. The Network
+Operator's and NFD's checks match only their own package's CSV. No gate checks the pinned
+version, so an older CSV of the operator's own package still passes.
+To confirm the operator itself installed, check its CSV by name as
+[Approving the install](#approving-the-install) describes.
 
 When `--readiness-hooks` is enabled, the bundler emits a `-readiness` folder between the OLM and CR folders for each operator. The readiness Job runs with `helm install --wait --timeout`, blocking that deployment step until the gate's assertions pass or the wait times out. A passing gate does not prove the pinned CSV installed; check it by name as [Approving the install](#approving-the-install) describes.
 
@@ -288,7 +318,7 @@ cd ocp-bundle
 ./deploy.sh
 ```
 
-The deployment proceeds through the three-folder cycle per operator: OLM install → readiness gate → CR apply. The GPU Operator and cert-manager wait for a manual InstallPlan approval. With `--readiness-hooks`, as built above, the first run waits in the `cert-manager-ocp-olm` readiness gate, for up to 90 minutes, until that plan is approved, so approve it while the run waits; without readiness hooks, the run stops at the first CR that needs an unapproved operator. See [Approving the install](#approving-the-install).
+The deployment proceeds through the three-folder cycle per operator: OLM install → readiness gate → CR apply. The GPU Operator, cert-manager and the Network Operator wait for a manual InstallPlan approval. With `--readiness-hooks`, as built above, the first run waits in the `cert-manager-ocp-olm` readiness gate, for up to 90 minutes, until that plan is approved, so approve it while the run waits; without readiness hooks, the run stops at the first CR that needs an unapproved operator. See [Approving the install](#approving-the-install).
 
 **Manual step-by-step deployment** is also supported. Each folder can be installed independently using standard Helm:
 
@@ -333,7 +363,7 @@ NAMESPACE="gpu-operator"  # replace with the operator's namespace
 oc get deployment -n "${NAMESPACE}"
 ```
 
-The readiness gate asserts only the first of these, the CSV phase — OLM advances a CSV to `Succeeded` only once the operator's Deployment reports available, so that one signal covers both. If you used `--readiness-hooks`, Helm waited for the gate's assertions to pass before applying CRs, but the gate accepts any `Succeeded` CSV in the namespace (see [Readiness Gates](#readiness-gates)), so check the operator's CSV by name as [Approving the install](#approving-the-install) describes.
+The readiness gate asserts only the first of these, the CSV phase — OLM advances a CSV to `Succeeded` only once the operator's Deployment reports available, so that one signal covers both. If you used `--readiness-hooks`, Helm waited for the gate's assertions to pass before applying CRs, but no gate checks the version, and the GPU Operator and cert-manager gates accept any `Succeeded` CSV in the namespace (see [Readiness Gates](#readiness-gates)), so check the operator's CSV by name as [Approving the install](#approving-the-install) describes.
 
 ### 5. Monitor Component Rollout
 
@@ -468,39 +498,35 @@ Argo CD bundles emit `Application` CRs with sync-wave annotations that enforce t
 aicr bundle -r recipe.yaml -o ./ocp-bundle
 ```
 
-Without `--readiness-hooks`, OLM and CR charts still deploy but there is no gate between them. The CR may be applied before the operator is ready, which can cause transient errors until the operator catches up. Either way, the pinned GPU Operator and cert-manager install only after their InstallPlans are approved, so neither form deploys unattended; see [Approving the install](#approving-the-install).
+Without `--readiness-hooks`, OLM and CR charts still deploy but there is no gate between them. The CR may be applied before the operator is ready, which can cause transient errors until the operator catches up. Either way, the pinned GPU Operator, cert-manager and Network Operator install only after their InstallPlans are approved, so neither form deploys unattended; see [Approving the install](#approving-the-install).
 
 ### Network Operator Subscription Rename
 
 Bundles from earlier releases subscribed `network-operator-ocp-olm` to package `nvidia-network-operator-certified` on channel `v24.7`, which the certified-operators catalog does not offer, so OLM never installed the Network Operator. The component now subscribes to package `nvidia-network-operator` on channel `v26.7`, and its OperatorGroup targets the component's namespace unless `operatorGroup.targetNamespaces` lists others, since the operator supports only the OwnNamespace and SingleNamespace install modes. The package name is also the Subscription's name, so upgrading replaces one Subscription with another.
 
-Every deployer except Flux manages the Subscription as a release resource and removes the old one on upgrade. Flux manages it as a Helm hook, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. After the first Flux upgrade, remove it and wait for the operator:
+Every deployer except Flux applied the old Subscription as a release resource and removes it on upgrade. Under Flux, those bundles made it a Helm hook, which no release owns, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. Those bundles also made the all-namespaces OperatorGroup a hook. If Flux first installed the release client-side (helm-controller older than v1.5.0, or `install.serverSideApply: false`), set `spec.upgrade.serverSideApply: enabled` on the `network-operator-ocp-olm` HelmRelease before upgrading, as [Deployers](#deployers) describes: otherwise the upgrade adopts that OperatorGroup without its new target namespace, and the approved CSV fails with `UnsupportedOperatorGroup`. After the first Flux upgrade, remove the old Subscription:
 
 ```bash
 NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
 oc get subscription -n "${NAMESPACE}" -o custom-columns=NAME:.metadata.name,PACKAGE:.spec.name,CHANNEL:.spec.channel
 oc delete subscription nvidia-network-operator-certified -n "${NAMESPACE}" --ignore-not-found
-oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
-  --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
-CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
-oc wait csv "${CSV}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
 ```
 
-OLM retries resolution after a back-off, so the install can take a few minutes to start. Once the CSV has `Succeeded`, reconcile the `network-operator-ocp` HelmRelease so its `NicClusterPolicy` applies. `--reset` clears the retries it used up while the CRD was missing:
+OLM retries resolution after a back-off, so the InstallPlan for the pinned CSV can take a few minutes to appear. Approve it and wait for the pinned CSV as [Approving the install](#approving-the-install) describes. Once the CSV has `Succeeded`, reconcile the `network-operator-ocp` HelmRelease so its `NicClusterPolicy` applies. `--reset` clears the retries it used up while the CRD was missing:
 
 ```bash
 FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
 flux reconcile helmrelease network-operator-ocp -n "${FLUX_NS}" --reset
 ```
 
-**Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again. Under Flux, then delete only the old Subscription; do not wait for the operator yet, because the CSV recovery below may be needed first:
+**Rolling back.** Deploying a bundle from an earlier release is an upgrade to the older chart, and it brings back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. It also replaces the corrected Subscription with the old `nvidia-network-operator-certified` one, which does not resolve. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. A native rollback (`helm rollback`, or a Flux rollback remediation) differs: it does not run the earlier chart's hooks, so under Flux it removes the current OperatorGroup and Subscription without re-creating the old ones, as [Deployers](#deployers) describes, and the CSV fails with `NoOperatorGroup` instead. Either way, deploy this layout again. If an earlier bundle already restored the old objects, under Flux, the old Subscription is a Helm hook that the redeploy leaves in place, so then delete it; do not approve anything yet, because the CSV recovery below may be needed first:
 
 ```bash
 NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
 oc delete subscription nvidia-network-operator-certified -n "${NAMESPACE}" --ignore-not-found
 ```
 
-The redeploy leaves the CSV installed but the corrected Subscription re-created: every deployer except Flux deletes it on rollback, and Flux deletes and re-creates it as a hook. The new Subscription then stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Check the condition message:
+The redeploy leaves the CSV installed but the corrected Subscription re-created, because the rollback deleted it. The new Subscription then stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Check the condition message:
 
 ```bash
 NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
@@ -508,18 +534,16 @@ oc get subscription nvidia-network-operator -n "${NAMESPACE}" \
   -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}{"\n"}'
 ```
 
-If the message names an unreferenced Network Operator CSV, set `CSV` to that exact name and run the block. The operator restarts, and its CRDs and the `NicClusterPolicy` stay in place.
+If the message names an unreferenced Network Operator CSV, compare it with the pin first. If it is newer, approving the pinned plan would move the operator back under the CRDs the newer version installed: pin that version instead (`--set networkoperatorocpolm:subscription.startingCSV=<CSV>`) and redeploy before going on. Then set `CSV` to that exact name and run the block. OLM then creates an InstallPlan for the pinned CSV: approve it as [Approving the install](#approving-the-install) describes. The operator is stopped from the delete until that plan installs it again; its CRDs and the `NicClusterPolicy` stay in place.
 
 ```bash
 CSV="<csv-name>"   # replace with the CSV named in the message
 if [ -n "${CSV}" ]; then
-  oc delete csv "${CSV}" -n "${NAMESPACE}" &&
-    oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
-      --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
+  oc delete csv "${CSV}" -n "${NAMESPACE}"
 fi
 ```
 
-**Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them, first confirm `FLUX_NS` holds the bundle's releases. The block prints that release's name first. If either command prints an error, stop; otherwise, no further output means no release depends on the Network Operator:
+**Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That removes this component's Subscription and OperatorGroup, which are release resources, but not the operator: its CSV stays, and without an OperatorGroup OLM marks it `Failed` with `NoOperatorGroup`. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them, first confirm `FLUX_NS` holds the bundle's releases. The block prints that release's name first. If either command prints an error, stop; otherwise, no further output means no release depends on the Network Operator:
 
 ```bash
 FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
@@ -551,7 +575,37 @@ Then uninstall in stages:
      fi
    ```
 
-2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscriptions it leaves, so OLM stops managing the operator. The current Subscription is named by the component's `subscription.name` value, `nvidia-network-operator` unless overridden. After an interrupted upgrade, the old `nvidia-network-operator-certified` Subscription can remain beside it, so the block handles both names. It deletes them only after the release is gone, the namespace is confirmed to exist, and the lookup succeeds; a name that does not exist is skipped, and a Subscription is deleted even when the operator never installed and it records no CSV, so OLM cannot install it later. Note the CSVs it prints, because step 3 needs them:
+2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block identifies the Network Operator's CSVs by the package label OLM sets on its Subscription, `operators.coreos.com/<package>.<namespace>` (OLM shortens a long one to 63 characters, so the block reads it rather than building it), and stops if the Subscription is missing or carries no such label. It stops on any CSV of the namespace's own without that label, and on any Subscription other than the two Network Operator ones, including one that has no CSV yet. Those two are matched by name and package together: the current Subscription, whose name is also its package, and the `nvidia-network-operator-certified` Subscription of earlier bundles, which subscribed to the package of the same name. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
+
+   ```bash
+   NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
+   SUBSCRIPTION="nvidia-network-operator"   # replace with the component's subscription.name, if set
+   oc get namespace "${NAMESPACE}" -o name &&
+     PACKAGE_LABEL="$(oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" \
+       -o go-template='{{range $k, $v := .metadata.labels}}{{$k}}{{"\n"}}{{end}}' |
+       grep '^operators\.coreos\.com/')" &&
+     [ "$(printf '%s\n' "${PACKAGE_LABEL}" | wc -l)" -eq 1 ] || {
+       echo "Stop: cannot read one OLM package label from Subscription ${SUBSCRIPTION} in ${NAMESPACE}"
+       false
+     } &&
+     SELECTOR='!olm.copiedFrom,!'"${PACKAGE_LABEL}" &&
+     CSVS="$(oc get csv -n "${NAMESPACE}" -l "${SELECTOR}" -o name)" &&
+     SUBS="$(oc get subscription -n "${NAMESPACE}" \
+       -o jsonpath='{range .items[*]}{"subscription/"}{.metadata.name}{" package: "}{.spec.name}{"\n"}{end}')" &&
+     OTHERS="$( { printf '%s\n' "${CSVS}" | grep -v -e '^$'
+       printf '%s\n' "${SUBS}" |
+         grep -v -x -F -e '' -e "subscription/${SUBSCRIPTION} package: ${SUBSCRIPTION}" \
+           -e 'subscription/nvidia-network-operator-certified package: nvidia-network-operator-certified'
+     } || true)" &&
+     if [ -z "${OTHERS}" ]; then
+       echo "No other operator in ${NAMESPACE}; remove the release"
+     else
+       echo "Do not remove the release; these need the OperatorGroup: ${OTHERS}"
+       false
+     fi
+   ```
+
+   Then remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Removing that release removes the current Subscription, named by the component's `subscription.name` value (`nvidia-network-operator` unless overridden), and the OperatorGroup. After an interrupted upgrade from an earlier bundle, the old `nvidia-network-operator-certified` Subscription, a Helm hook that no release owns, can remain, so the block deletes any Subscription left under either name, so OLM cannot install the operator again. It deletes them only after the release is gone, the namespace is confirmed to exist, the lookup succeeds, and each Subscription it found still subscribes to the package of its own name, as both Network Operator Subscriptions do; if either name now belongs to a Subscription for another package, it deletes nothing and lists it. It deletes only the Subscriptions that lookup found and checked: a name that does not exist is skipped, even if it is created after the lookup, and a Subscription is deleted even when the operator never installed and it records no CSV. The release normally deletes the current Subscription before this block runs, so it usually prints that none remain; step 3 lists the namespace's CSVs instead:
 
    ```bash
    NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
@@ -561,13 +615,20 @@ Then uninstall in stages:
      oc get namespace "${NAMESPACE}" -o name &&
      SUBS="$(oc get subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
        -n "${NAMESPACE}" --ignore-not-found \
-       -o jsonpath='{range .items[*]}{.metadata.name}{" CSV: "}{.status.installedCSV}{"\n"}{end}')" &&
+       -o jsonpath='{range .items[*]}{.metadata.name}{" package: "}{.spec.name}{" CSV: "}{.status.installedCSV}{"\n"}{end}')" &&
      echo "${SUBS:-No Subscriptions remain}" &&
-     oc delete subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
-       -n "${NAMESPACE}" --ignore-not-found
+     OTHER_PACKAGE="$(printf '%s\n' "${SUBS}" | awk 'NF && $1 != $3')" &&
+     if [ -n "${OTHER_PACKAGE}" ]; then
+       echo "Do not delete; these Subscriptions are for another package: ${OTHER_PACKAGE}"
+       false
+     fi &&
+     FOUND="$(printf '%s\n' "${SUBS}" | awk 'NF {print $1}')" &&
+     if [ -n "${FOUND}" ]; then
+       printf '%s\n' "${FOUND}" | xargs oc delete subscription -n "${NAMESPACE}" --ignore-not-found
+     fi
    ```
 
-3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`. Set `CSV` to a name step 2 printed, or to the Network Operator CSV the listing shows; leave it empty when step 2 printed no CSV and the listing shows no Network Operator CSV. The block deletes the OperatorGroup only when no CSV of the namespace's own remains, so it can be rerun if it stopped after the CSV was deleted; it prints the remaining CSVs instead when one, such as an unedited or wrong `CSV`, is still installed:
+3. Delete the operator's CSV to remove the operator. Step 2 removed the OperatorGroup, so OLM shows the CSV as `Failed` with `NoOperatorGroup` until then. Set `CSV` to a name step 2 printed, or to the Network Operator CSV the listing shows; leave it empty when step 2 printed no CSV and the listing shows no Network Operator CSV. The block then deletes an OperatorGroup an earlier bundle left as a Helm hook, but only when no CSV of the namespace's own remains, so it can be rerun if it stopped after the CSV was deleted; it prints the remaining CSVs instead when one, such as an unedited or wrong `CSV`, is still installed:
 
    ```bash
    NAMESPACE="nvidia-network-operator"        # replace with the component's namespace
@@ -579,7 +640,8 @@ Then uninstall in stages:
        oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found &&
          oc wait csv "${CSV}" -n "${NAMESPACE}" --for=delete --timeout=5m
      fi &&
-     REMAINING="$(oc get csv -n "${NAMESPACE}" -l '!olm.copiedFrom' -o name)" &&
+     SELECTOR='!olm.copiedFrom' &&
+     REMAINING="$(oc get csv -n "${NAMESPACE}" -l "${SELECTOR}" -o name)" &&
      if [ -z "${REMAINING}" ]; then
        oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
      else
@@ -593,23 +655,26 @@ All OCP components follow a consistent values structure. Understanding this patt
 
 ### OLM Values (Phase 1)
 
-Every `*-ocp-olm` component uses this values shape to control the OLM Subscription. Only `gpu-operator-ocp-olm` and `cert-manager-ocp-olm` support `pin`, `startingCSV` and the approval default; `nfd-ocp-olm` and `network-operator-ocp-olm` ignore the first two and require `installPlanApproval`:
+Every `*-ocp-olm` component uses this values shape to control the OLM Subscription. `gpu-operator-ocp-olm`, `cert-manager-ocp-olm` and `network-operator-ocp-olm` choose their pin with `pin`; `nfd-ocp-olm` chooses it with `openshiftVersion` and `pins` instead. All four support `startingCSV` and the approval default:
 
 ```yaml
 namespace: <operator-namespace>
+openshiftVersion: "4.20"                   # nfd-ocp-olm only: selects pins.<release>; empty = unpinned
 subscription:
   name: <subscription-name>
   channel: <olm-channel>
-  pin:                                     # pinned components only: the version to install
+  pin:                                     # gpu, cert-manager and network operator: the version to install
     package: <subscription-name>           # applies only while all four match
     channel: <olm-channel>
     source: <catalog-source>
     sourceNamespace: openshift-marketplace
     csv: <csv-name>
-  startingCSV: <csv-name>                  # pinned components only: pins this version instead
+  pins:                                    # nfd-ocp-olm only: the build for each OpenShift release
+    "4.20": <csv-name>
+  startingCSV: <csv-name>                  # pins this version instead
   source: <catalog-source>                 # e.g., certified-operators, redhat-operators
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Manual              # pinned components: defaults to Manual with a pin, Automatic without; required elsewhere
+  installPlanApproval: Manual              # defaults to Manual with a pin, Automatic without
 operatorGroup:
   name: <operator-group-name>
   targetNamespaces:                        # empty list = AllNamespaces install mode

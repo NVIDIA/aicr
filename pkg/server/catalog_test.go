@@ -18,11 +18,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/cli"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -50,6 +52,16 @@ func serverCatalog() map[string][]byte {
 func captureOnEveryHost(t *testing.T) {
 	t.Helper()
 	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+}
+
+// clearAllowListEnv unsets the allowlist variables newCatalogClient reads, so
+// an allowlist exported on the host does not change what a test resolves.
+func clearAllowListEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices,
+		recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
+		t.Setenv(name, "")
+	}
 }
 
 func TestCatalogSelectionFromEnv(t *testing.T) {
@@ -86,6 +98,7 @@ func TestCatalogSelectionFromEnv(t *testing.T) {
 // The server refuses to start on a catalog that lacks a file its recipes
 // read, and names the file.
 func TestNewCatalogClientRefusesMissingFile(t *testing.T) {
+	clearAllowListEnv(t)
 	captureOnEveryHost(t)
 	standalone := serverCatalog()
 	delete(standalone, "components/custom/values.yaml")
@@ -110,23 +123,88 @@ func TestNewCatalogClientRefusesMissingFile(t *testing.T) {
 	}
 }
 
+// standaloneFixtureDir is the standalone catalog the #3921 acceptance tests
+// share, maintained outside recipes/.
+func standaloneFixtureDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The server refuses to start on the standalone fixture without the manifest
+// its recipe reads, and names the file.
+func TestNewCatalogClientRefusesFixtureWithoutItsManifest(t *testing.T) {
+	clearAllowListEnv(t)
+	captureOnEveryHost(t)
+	const manifest = "components/site-operator/manifests/fixture-rdma-net.yaml"
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(standaloneFixtureDir(t))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(manifest))); err != nil {
+		t.Fatal(err)
+	}
+	client, _, err := newCatalogClient(t.Context(), catalogSelection{dataDir: dir, externalOnly: true}, version)
+	if client != nil {
+		t.Error("newCatalogClient() returned a client with the error")
+		_ = client.Close()
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if err == nil || !strings.Contains(err.Error(), manifest) {
+		t.Errorf("newCatalogClient() = %v, want it to name %s", err, manifest)
+	}
+}
+
+// cliRecipeJSON runs `aicr recipe` with the catalog flags sel stands for and
+// returns the recipe it writes as JSON.
+func cliRecipeJSON(t *testing.T, sel catalogSelection, intent string) []byte {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "recipe.json")
+	args := []string{"aicr", "recipe", "--service", "eks", "--format", "json", "--output", out}
+	if sel.dataDir != "" {
+		args = append(args, "--data", sel.dataDir)
+	}
+	if sel.externalOnly {
+		args = append(args, "--external-only")
+	}
+	if intent != "" {
+		args = append(args, "--intent", intent)
+	}
+	if err := cli.RootCommand().Run(t.Context(), args); err != nil {
+		t.Fatalf("aicr %s: %v", strings.Join(args[1:], " "), err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 // A server over an external catalog returns the recipe the CLI resolves from
 // the same --data and --external-only, and every response names the catalog.
 func TestServerServesSelectedCatalog(t *testing.T) {
+	clearAllowListEnv(t)
 	captureOnEveryHost(t)
 	dir := providertest.WriteDir(t, serverCatalog())
 	layer := providertest.WriteDir(t, map[string][]byte{"registry.yaml": serverCatalog()["registry.yaml"]})
+	fixture := standaloneFixtureDir(t)
 	tests := []struct {
-		sel  catalogSelection
-		cli  aicr.RecipeSourceOption
-		mode string
+		name   string
+		sel    catalogSelection
+		mode   string
+		intent string
 	}{
-		{catalogSelection{}, aicr.EmbeddedSource(), recipe.CatalogModeEmbedded},
-		{catalogSelection{dataDir: layer}, aicr.FilesystemSource(layer), recipe.CatalogModeLayered},
-		{catalogSelection{dataDir: dir, externalOnly: true}, aicr.ExternalFilesystemSource(dir), recipe.CatalogModeStandalone},
+		{"embedded", catalogSelection{}, recipe.CatalogModeEmbedded, ""},
+		{"layered", catalogSelection{dataDir: layer}, recipe.CatalogModeLayered, ""},
+		{"standalone", catalogSelection{dataDir: dir, externalOnly: true}, recipe.CatalogModeStandalone, ""},
+		{"standalone fixture", catalogSelection{dataDir: fixture, externalOnly: true},
+			recipe.CatalogModeStandalone, "training"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.mode, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			client, identity, err := newCatalogClient(t.Context(), tt.sel, version)
 			if err != nil {
 				t.Fatal(err)
@@ -136,19 +214,13 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 				t.Fatalf("identity = %+v, want mode %s", identity, tt.mode)
 			}
 
-			cli, err := aicr.NewClientContext(t.Context(), aicr.WithRecipeSource(tt.cli), aicr.WithVersion(version))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = cli.Close() })
-			want, err := cli.ResolveRecipe(t.Context(), aicr.RecipeRequest{Service: "eks"})
-			if err != nil {
-				t.Fatal(err)
-			}
-
 			routes := withCatalogHeaders(newRoutes(newRecipeHandler(client, nil), nil), identity)
 			w := httptest.NewRecorder()
-			routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, "/v1/recipe?service=eks", nil))
+			target := "/v1/recipe?service=eks"
+			if tt.intent != "" {
+				target += "&intent=" + tt.intent
+			}
+			routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, target, nil))
 			if w.Code != http.StatusOK {
 				t.Fatalf("GET /v1/recipe = %d: %s", w.Code, w.Body.String())
 			}
@@ -163,11 +235,7 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 			if err = json.Unmarshal(w.Body.Bytes(), &served); err != nil {
 				t.Fatal(err)
 			}
-			body, err := json.Marshal(want.Resolved())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = json.Unmarshal(body, &resolved); err != nil {
+			if err = json.Unmarshal(cliRecipeJSON(t, tt.sel, tt.intent), &resolved); err != nil {
 				t.Fatal(err)
 			}
 			servedMeta, _ := served["metadata"].(map[string]any)
@@ -205,6 +273,7 @@ func TestWithCatalogHeadersWithoutIdentity(t *testing.T) {
 // The identity headers ride on every response a route handler writes,
 // errors included, not only on a served recipe.
 func TestWithCatalogHeadersOnEveryRouteAndStatus(t *testing.T) {
+	clearAllowListEnv(t)
 	client, identity, err := newCatalogClient(t.Context(), catalogSelection{}, version)
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +303,7 @@ func TestWithCatalogHeadersOnEveryRouteAndStatus(t *testing.T) {
 // A directory the capture refuses would be read live, so the server could
 // serve bytes the startup check never saw. It refuses to start instead.
 func TestNewCatalogClientRequiresCapture(t *testing.T) {
+	clearAllowListEnv(t)
 	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
 	sel := catalogSelection{dataDir: providertest.WriteDir(t, serverCatalog()), externalOnly: true}
 	client, identity, err := newCatalogClient(t.Context(), sel, version)
@@ -249,9 +319,35 @@ func TestNewCatalogClientRequiresCapture(t *testing.T) {
 	}
 }
 
+// A catalog the server may not read names the permission fix, not the
+// catalog's contents.
+func TestNewCatalogClientNamesUnreadableCatalog(t *testing.T) {
+	clearAllowListEnv(t)
+	captureOnEveryHost(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files regardless of mode")
+	}
+	dir := providertest.WriteDir(t, serverCatalog())
+	unreadable := filepath.Join(dir, "unreferenced.txt")
+	if err := os.WriteFile(unreadable, []byte("x"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
+	client, _, err := newCatalogClient(t.Context(), catalogSelection{dataDir: dir, externalOnly: true}, version)
+	if client != nil {
+		t.Error("newCatalogClient() returned a client, want an error")
+		_ = client.Close()
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if err == nil || !strings.Contains(err.Error(), "or remove a file that must stay private") {
+		t.Errorf("newCatalogClient() = %v, want it to name the permission fix", err)
+	}
+}
+
 // An allowlist names values of the served catalog, not only the built-in
 // criteria, so a server can be restricted to the service its catalog adds.
 func TestNewCatalogClientParsesAllowListsAgainstTheCatalog(t *testing.T) {
+	clearAllowListEnv(t)
 	captureOnEveryHost(t)
 	files := serverCatalog()
 	files["overlays/sample.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: site-sample\n" +

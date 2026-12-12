@@ -45,6 +45,10 @@
 #     file:              Path to a ComponentUpgrades YAML file, relative to
 #                        the data directory (e.g.,
 #                        "components/nodewright-operator/upgrades.yaml")
+#   sizing:            Node-count memory sizing tiers (ADR-030)
+#     file:              Path to a ComponentSizing YAML file, relative to
+#                        the data directory (e.g.,
+#                        "components/gpu-operator/sizing.yaml")
 #   telemetry:         Runtime metrics contract (ADR-026)
 #     promql:            monitorsFrom (components exposing the data) and series
 #                        (RE2 patterns) a component queries from Prometheus
@@ -126,6 +130,8 @@ components:
       assertFile: checks/gpu-operator/health-check.yaml
     upgrades:
       file: components/gpu-operator/upgrades.yaml
+    sizing:
+      file: components/gpu-operator/sizing.yaml
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/gpu-operator
@@ -221,6 +227,12 @@ components:
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/network-operator
+      # Not sized by node count (ADR-030): both controllers cache every Pod,
+      # so their memory tracks pods, not GPU nodes. Measure each on a fixed
+      # release and add components/network-operator/sizing.yaml then:
+      # operator.resources from 26.10.0 (Mellanox/network-operator#3173),
+      # maintenance-operator-chart.operator.resources from the release that
+      # carries Mellanox/maintenance-operator#276.
       # renovate: datasource=helm depName=network-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
       defaultVersion: "26.7.1"
       defaultNamespace: nvidia-network-operator
@@ -540,6 +552,20 @@ components:
         message: "The OKE GB300 tuning CR reboots every node it matches and
           makes CRI-O depend on Multus. Pass --accelerated-node-selector with a
           label only the GB300 pool carries."
+      - function: CheckAcceleratedSelectorMissing
+        # Blocking for Mistral GB300: tuning-gb300.yaml tolerates every taint
+        # and its bootloader profile reboots each node it matches, so an
+        # unscoped CR would retune and reboot the CPU and system pools.
+        severity: error
+        conditions:
+          service:
+            - mistral
+          accelerator:
+            - gb300
+        message: "The GB300 tuning CR tolerates every taint and reboots every
+          node it matches, so without a selector it retunes the CPU and system
+          nodes too. Pass --accelerated-node-selector with a label only the
+          GB300 nodes carry; see docs/integrator/mistral-gb300-setup.md."
       - function: CheckNetworkOperatorEnabled
         # Blocking for OKE GB300: tuning-oke-gb300.yaml sets CRI-O's default
         # network to Multus, which network-operator installs; without it, pod
@@ -575,6 +601,7 @@ components:
         conditions:
           service:
             - generic
+            - mistral
             - oke
           accelerator:
             - gb300
@@ -797,15 +824,17 @@ components:
       # driver pod. Where the driver ships in the node image (or the host)
       # and no driver pod exists (AKS gpuStack=azure-managed, GKE COS
       # gpuStack=gke-default, OKE gpuStack=oci-managed,
-      # Kind), the label is never applied and
+      # Kind), or its pods lack the labeler's app label (Mistral
+      # gpuStack=mistral-managed), the label is never applied and
       # metadata-collector plus both syslog-health-monitor DaemonSets sit
       # at 0 desired pods — with no error and no event, while
       # gpu-health-monitor stays healthy on the DCGM label. The chart
       # automates the remedy via labeler.assumeDriverInstalled
       # (--assume-driver-installed, NVSentinel design 018's Manual
       # Labeling Procedure). Every one of those recipes now assigns it
-      # itself — from the gpuStack profile on AKS, GKE-COS, and OKE, at
-      # overlay level on Kind (#2181) — so this gate is defense in depth
+      # itself — from the gpuStack profile on AKS, GKE-COS, OKE, and
+      # Mistral, at overlay level on Kind (#2181) — so this gate is defense
+      # in depth
       # rather than the primary mechanism. GKE
       # gpuStack=bundle-installer and gpuStack=dra, and AKS
       # gpuStack=operator-managed,
@@ -1758,6 +1787,12 @@ components:
     # the primary release (#929); this flag extends the helm-diff
     # bypass to the manifest-bearing folder. See #1666.
     manifestsUseChartCRDs: true
+    # disableValidation also hides the cluster's API versions from
+    # helm-diff, and the JobSet subchart fails its render when
+    # ServiceMonitor is absent (jobset.prometheus.enable), which failed
+    # every `helmfile diff` and `helmfile apply`. See #4346.
+    diffAPIVersions:
+      - monitoring.coreos.com/v1/ServiceMonitor
     healthCheck:
       assertFile: checks/kubeflow-trainer/health-check.yaml
     upgrades:

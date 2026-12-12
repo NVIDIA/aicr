@@ -507,9 +507,9 @@ jobs:
           - image: docker.io/percona/mongodb_exporter
             tag: 0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
           - image: docker.io/percona/percona-backup-mongodb
-            tag: 2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d
+            tag: 2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9
           - image: docker.io/percona/fluentbit
-            tag: 5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992
+            tag: 5.2.1-1@sha256:a8a37acf33a24892faf40b55c0a016ebfc23b46634283f79d8fc025400311c79
           - image: docker.io/percona/pmm-client
             tag: 3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587
           # Versioned independently of the nvsentinel chart -- this comes from
@@ -530,6 +530,23 @@ jobs:
       - name: Load versions
         id: versions
         uses: ./.github/actions/load-versions
+
+      # NVSentinel publishes OpenVEX statements for its own images. Read at a
+      # pinned commit and checksum, so a change upstream reaches this scan
+      # only through a reviewed bump of both values here.
+      - name: Fetch NVSentinel OpenVEX
+        id: nvsentinel-vex
+        if: startsWith(matrix.image, 'ghcr.io/nvidia/nvsentinel/')
+        env:
+          NVSENTINEL_VEX_COMMIT: 0d692680e5df09e1fbcf560ffb84bedc795804b5
+          NVSENTINEL_VEX_SHA256: fdf1c4702015faaf746ba1422e7348a9e74692dc5b33b3a4f733ec7021f6efc2
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/nvsentinel.openvex.json"
+          curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 -o "${out}" \
+            "https://raw.githubusercontent.com/NVIDIA/NVSentinel/${NVSENTINEL_VEX_COMMIT}/.openvex.json"
+          echo "${NVSENTINEL_VEX_SHA256}  ${out}" | sha256sum -c -
+          echo "path=${out}" >> "${GITHUB_OUTPUT}"
 
       - name: Scan container image
         id: scan
@@ -554,11 +571,12 @@ jobs:
           # scan reports is the one the release gate would.
           grype-version: ${{ steps.versions.outputs.grype }}
           config: .grype.yaml
-          # OpenVEX statements with per-CVE reachability evidence for
-          # aiperf-bench suppressions. Grype applies statements only to
-          # products whose PURL matches, so this is a no-op for the other
-          # images in the matrix.
-          vex: .openvex.json
+          # One document per leg: the action passes this input as a single
+          # --vex. NVSentinel legs get NVSentinel's; every other leg gets
+          # AICR's, whose statements cover aiperf-bench only. NVSentinel's
+          # products are bare pkg:oci/<name> PURLs, which would match any
+          # image of that name, so its document stays on its own legs.
+          vex: ${{ steps.nvsentinel-vex.outputs.path || '.openvex.json' }}
 
       - name: Extract severity counts and IDs
         shell: bash

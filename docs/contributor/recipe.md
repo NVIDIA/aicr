@@ -32,8 +32,8 @@ on the embedded catalog. The flag also works with a positional file to check
 its references against only the external catalog. An `error` diagnostic causes
 a non-zero exit status; an `info` diagnostic does not.
 
-Validation also reports a values file, manifest file, health check or
-upgrade record that the catalog names by path and does not have. It fails
+Validation also reports a values file, manifest file, health check,
+upgrade record or sizing file that the catalog names by path and does not have. It fails
 for a missing health check, and when a recipe it resolves reads the missing
 file, so a renamed or deleted file is caught here. It reports the rest as
 `info`. See
@@ -142,12 +142,14 @@ components:
 | `validations` | []`ComponentValidationConfig` | no | Bundle-time validation checks (function, severity, conditions, message) |
 | `healthCheck.assertFile` | string | **yes** | Chainsaw assert YAML (relative to data dir) consumed by `aicr validate --phase deployment` (runtime — #1220) and by `make check-health` locally. Content is restricted to the read-only `assert` / `error` operation allowlist. Enforced at PR time by `pkg/recipe.TestComponentRegistry_RequiresHealthCheck` (every component must declare a path) and `pkg/chainsaw.TestValidateTestReadOnly_RegistryContent` (every declared path must pass the allowlist) — see #1223. |
 | `upgrades.file` | string | no | Path to a `ComponentUpgrades` transition record (relative to data dir, e.g. `components/nodewright-operator/upgrades.yaml`), ADR-021. Empty means the component has no transition records. See [Transition records](#transition-records) below. |
+| `sizing.file` | string | no | Path to a `ComponentSizing` file of node-count memory tiers (relative to data dir, e.g. `components/gpu-operator/sizing.yaml`), ADR-030. Empty means the component is never sized. See [Component Memory Sizing](component-sizing.md). |
 | `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Non-empty, a mixin introducing it fresh sets no `valuesFile` and only listed paths; for `dynamo-platform` that only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)). Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
 | `telemetry` | `TelemetryConfig` | no | Runtime metrics contract (ADR-026): a consumer declares `promql.monitorsFrom` and `promql.series`; the runtime Prometheus server declares `promqlServer` value paths the bundler fills. See [Runtime metrics declarations](../integrator/recipe-development.md#runtime-metrics-declarations) |
 | `argocd.syncRetry` | `ArgoCDSyncRetryConfig` | no | Default `spec.syncPolicy.retry` for the component's primary Application under the `argocd` and `argocd-helm` deployers, applied only when the recipe includes every component in `whenComponents`. A sync retry set for the bundle (`--argocd-sync-retry-*` or the config file) replaces it. The limit must be at least `1`, and `whenComponents` must name other registry components |
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
 | `hasSelfRefCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` (chart ships CRD + CR in same release) |
 | `manifestsUseChartCRDs` | bool | no | Tells helmfile to emit `disableValidation: true` on the release carrying the attached manifests — the injected `-post` wrapper under both vendored and non-vendored layouts (manifests create CRs of CRDs the chart installs) |
+| `diffAPIVersions` | []string | no | API versions helmfile passes to helm-diff on the component's `disableValidation` releases, which otherwise see none of the cluster's API versions. Needed when a chart gates on `.Capabilities.APIVersions.Has`. Each entry is `group/version/Kind`, `group/version` or `version/Kind` and must equal the string the chart passes to `Has`, which matches exactly. Requires `hasSelfRefCRDs` or `manifestsUseChartCRDs` |
 
 **Class direction and prerequisites.** Because `kube-prometheus-stack` is
 `ops` and installs no CRDs (`crds.enabled: false`), a `core` component that
@@ -239,7 +241,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
-| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks` |
+| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
 | `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
@@ -303,7 +305,10 @@ so an unknown field cannot silently disappear.
 The core `ProfileValue` contract is closed to `advertiser`, `constraints`,
 `readinessConstraints`, and `componentRefs{name,optional,overrides}`. It rejects `valuesFile`, component
 identity/deployment fields, root `overrides.enabled`, literal dotted keys,
-and nested empty maps. The `advertiser` field accepts exactly one non-empty
+and nested empty maps. Root `overrides.install` is accepted as a bool on a
+non-optional reference (ADR-015's install-gate amendment): `false` keeps the
+component in the recipe but out of the deployment, and on `gpu-operator` or
+`gpu-operator-ocp` it requires `advertiser: external`. The `advertiser` field accepts exactly one non-empty
 value, `external` (validated against `pkg/allocpolicy`, the canonical
 append-only #1327 descriptor). A profile that owns advertisement — a
 declared `advertiser: external`, or explicit ownership of a non-synthetic
@@ -844,6 +849,7 @@ externally-visible product. Fields beyond `ComponentRefs` and
 | `ExpectedResources` | List of `{Kind, Name, Namespace}` the deployment phase validator asserts exist. Overlay wholesale-replaces. |
 | `HealthCheckAsserts` | Raw Chainsaw assert YAML loaded from the registry's `healthCheck.assertFile`; overlay wins if set. |
 | `Cleanup` | Bundler uninstalls this component after validation (used for ephemeral validators like `nccl-doctor`). |
+| `ArchiveDigest` | `sha256:<hex>` of the chart archive the ref's source, chart and version name: the registry's `helm.defaultDigest`, for a ref that keeps the registry's chart pin. Output only: an overlay, mixin or direct overlay input that sets it is rejected (`authoredArchiveDigest`), and the `schema:"emitted"` tag keeps it out of the `RecipeMetadata` and `RecipeMixin` schemas. `ValidateCoherence` rejects a malformed one, or one on a ref with no chart source, and `PrepareAndValidate` one that differs from the registry's digest for the same pin (`PinnedArchiveDigest`, `CONFLICT`). `--vendor-charts` verifies a pulled archive against the registry's digest, or else this one (`deployer.ResolveChartDigests`), and a bundle's `recipe.yaml` carries it as given. Readers accept it a release before AICR generates it (ADR-022 §3, [#3221](https://github.com/NVIDIA/aicr/issues/3221)). |
 
 ## Adding a Recipe
 

@@ -107,8 +107,8 @@ func TestParseTitle(t *testing.T) {
 		},
 		{
 			name:  "manual dispatch carries no key",
-			title: "UAT aws-h100-ct-1 training @ main",
-			want:  ParsedTitle{Reservation: "aws-h100-ct-1", Intent: "training", Version: "main"},
+			title: "UAT aws-h100-dev-1 training @ main",
+			want:  ParsedTitle{Reservation: "aws-h100-dev-1", Intent: "training", Version: "main"},
 			ok:    true,
 		},
 		{
@@ -924,9 +924,9 @@ func TestBuildReportInProgressLinksTheActiveRun(t *testing.T) {
 	}
 }
 
-// The opt-out row states only what the registry knows. aws-h100 is out on
-// capacity and aws-h100-ct-1 holds the daytime slot, so asserting "bring-up
-// mode" printed a falsehood on two rows every day.
+// The opt-out row states only what the registry knows. aws-h100-dev-1 holds the
+// daytime slot, so asserting "bring-up mode" printed a falsehood on that row
+// every day.
 func TestBuildReportOptOutDetailClaimsNoReason(t *testing.T) {
 	rep, _, err := BuildReport(mustRegistry(t), nil, &Notes{}, Options{WindowDays: 3})
 	if err != nil {

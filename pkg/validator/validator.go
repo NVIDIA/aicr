@@ -399,6 +399,9 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	// --no-cluster: report all as skipped, no K8s calls
 	if v.NoCluster {
@@ -530,6 +533,9 @@ func (v *Validator) ValidatePhase(
 	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	if v.NoCluster {
 		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
@@ -561,6 +567,10 @@ type catalogSelection struct {
 	// built into a validator image: a layered or standalone catalog, one
 	// that records no identity, or one composed with an artifact inventory.
 	external bool
+	// bundle reports a run given the bundle that deployed the recipe
+	// (WithBundle), whose secondary networks an image that derives them
+	// itself does not see.
+	bundle bool
 }
 
 // selectedCatalog identifies the catalog of v's data provider. A Validator
@@ -569,6 +579,13 @@ type catalogSelection struct {
 // records none: the run needed no identity before, and an unidentified
 // catalog is held to the external rule.
 func (v *Validator) selectedCatalog() catalogSelection {
+	selected := v.selectedCatalogIdentity()
+	selected.bundle = v.bundleDir != ""
+	return selected
+}
+
+// selectedCatalogIdentity is selectedCatalog without the bundle.
+func (v *Validator) selectedCatalogIdentity() catalogSelection {
 	if v.dataProvider == nil {
 		return catalogSelection{}
 	}
@@ -601,7 +618,8 @@ func (v *Validator) selectedCatalog() catalogSelection {
 // derived from Job state, such as a Job stopped at its deadline.
 func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(check)
-	if !selected.external || !derives || !result.FromContainer || result.InputVersion >= required {
+	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
+	if (!selected.external && !fromBundle) || !derives || !result.FromContainer || result.InputVersion >= required {
 		return
 	}
 	verdict := result.CTRFStatus()
@@ -615,6 +633,13 @@ func requireCatalogInputVersion(selected catalogSelection, check string, result 
 		cause = "the image reads version " + strconv.Itoa(result.InputVersion) + ", so it read the catalog built into the image"
 	}
 	result.ExitCode = -1
+	if !selected.external {
+		result.TerminationMsg = fmt.Sprintf(
+			"check %q is not credited with the bundle that deployed the recipe, whose secondary networks an image "+
+				"that derives them itself does not see: it needs validation input version %d and %s; its %s verdict is withheld",
+			result.Name, required, cause, verdict)
+		return
+	}
 	result.TerminationMsg = fmt.Sprintf(
 		"check %q is not credited with the selected recipe catalog, which can differ from the one built into the validator "+
 			"image (a layered or standalone catalog, one composed with an artifact inventory, or one with no identity): "+

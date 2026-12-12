@@ -702,6 +702,22 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			t.Errorf("NVKE tolerations = %v, want tolerate-all", tols)
 		}
 	})
+	t.Run("Mistral pins to shared gpu.product and tolerates taints", func(t *testing.T) {
+		nodes := []corev1.Node{
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+		}
+		ns, tols, err := platformWorkerScheduling(recipe.CriteriaServiceMistral, "", nodes)
+		if err != nil {
+			t.Fatalf("platformWorkerScheduling() error = %v", err)
+		}
+		if ns[gpuProductLabel] != "NVIDIA-GB300" {
+			t.Errorf("Mistral nodeSelector = %v, want %s=NVIDIA-GB300", ns, gpuProductLabel)
+		}
+		if len(tols) != 1 || tols[0].Operator != corev1.TolerationOpExists {
+			t.Errorf("Mistral tolerations = %v, want tolerate-all", tols)
+		}
+	})
 	t.Run("unknown service returns nil", func(t *testing.T) {
 		ns, tols, err := platformWorkerScheduling("unknown", "", nil)
 		if err != nil {
@@ -1241,6 +1257,19 @@ func TestGB300NVKENVLSRuntimeMatchesGB200(t *testing.T) {
 	if gb200 != gb300 {
 		t.Errorf("testdata/gb300/nvke/runtime-nvls.yaml diverged from the GB200 NVKE NVLS template "+
 			"(comparing bodies after stripping leading comment headers).\nGB200:\n%s\nGB300:\n%s", gb200, gb300)
+	}
+}
+
+// TestGB300MistralNVLSRuntimeMatchesGeneric enforces the "starts from the
+// gb300/generic NVLS runtime" contract in the header of
+// testdata/gb300/mistral/runtime-nvls.yaml, whose recipe floor is the generic
+// GB300 floor.
+func TestGB300MistralNVLSRuntimeMatchesGeneric(t *testing.T) {
+	generic := readTemplateBody(t, filepath.Join("testdata", "gb300", "generic", "runtime-nvls.yaml"))
+	mistral := readTemplateBody(t, filepath.Join("testdata", "gb300", "mistral", "runtime-nvls.yaml"))
+	if generic != mistral {
+		t.Errorf("testdata/gb300/mistral/runtime-nvls.yaml diverged from the generic GB300 NVLS template "+
+			"(comparing bodies after stripping leading comment headers).\nGeneric:\n%s\nMistral:\n%s", generic, mistral)
 	}
 }
 

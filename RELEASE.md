@@ -62,8 +62,9 @@ breaking.
 ### Criteria enums name recognized values, not covered ones
 
 The recipe criteria enums (`service`, `accelerator`, `os`, `intent`,
-`platform`, in `api/aicr/v1/server.yaml` and `pkg/recipe/criteria.go`) list the
-values AICR *recognizes*, not the values a recipe covers. A recognized value
+`platform`, in `pkg/recipe/criteria.go`, listed in `api/aicr/v1/server.yaml` as
+`x-aicr-builtin-values` rather than a closed `enum:`) list the values AICR
+*recognizes*, not the values a recipe covers. A recognized value
 with no recipe resolves to `INVALID_REQUEST` naming the gap, which is intended:
 the request was well-formed, and coverage does not exist.
 

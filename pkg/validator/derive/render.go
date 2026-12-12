@@ -21,6 +21,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // RendersNoObjects reports whether the component's manifests, read from dp,
@@ -42,6 +43,9 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 	}
 	renderInput := componentRenderInput(ref, values)
 	for _, path := range ref.ManifestFiles {
+		if !v1.DeploysObjects(path) {
+			continue
+		}
 		// Preserve the validator cancellation contract: reads and renders in
 		// this loop must stop once the deployment phase is canceled.
 		select {
