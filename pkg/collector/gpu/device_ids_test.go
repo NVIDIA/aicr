@@ -115,7 +115,7 @@ func TestSKUForDevice(t *testing.T) {
 		want            string
 	}{
 		{"Vera Rubin NVL72", "3041", "221a", "vera-rubin-nvl72"},
-		{"NVL4 vGPU profile shares the device ID", "3041", "23cd", ""},
+		{"NVL72 vGPU profile shares the device ID", "3041", "2304", ""},
 		{"unknown subsystem on a qualified device", "3041", "ffff", ""},
 		{"missing subsystem on a qualified device", "3041", "", ""},
 		{"uppercase subsystem", "3041", "221A", "vera-rubin-nvl72"},

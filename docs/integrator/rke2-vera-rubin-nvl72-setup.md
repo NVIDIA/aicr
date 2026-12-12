@@ -219,11 +219,14 @@ evidence.
 This coordinate is Preview, not Supported. Explicit gaps beyond the [Preview
 recipes definition](recipe-development.md#preview-recipes):
 
-- **SKU auto-detection cannot identify `vera-rubin-nvl72` yet.** The pre-release driver
-  reports the generic `NVIDIA Graphics Device` placeholder, so
-  snapshot-backed recipe generation on Vera Rubin NVL72 hardware resolves
-  `accelerator: any`; the coordinate must be selected explicitly with
-  `--accelerator vera-rubin-nvl72` (or the equivalent query parameter).
+- **SKU auto-detection does not rely on the driver-reported name.** The
+  pre-release driver reports the generic `NVIDIA Graphics Device` placeholder,
+  so the node-label path cannot name the board. The driver-free PCI fallback
+  resolves it instead, from device ID `3041` with subsystem `10de:221a`, and
+  snapshot-backed recipe generation selects this coordinate without
+  `--accelerator`. Passing `--accelerator vera-rubin-nvl72` (or the equivalent
+  query parameter) still works and is the fallback if PCI enumeration is
+  unavailable.
 - **`Deployment.gpu-operator.version >= v26.7.0` does not gate
   `nvidia-dra-driver-gpu`'s deployed version.** No per-component deployment
   check exists for the DRA driver. The current registry default is

@@ -183,7 +183,7 @@ func TestExtractHardwareInfo(t *testing.T) {
 						Elements: []nfdv1alpha1.InstanceFeature{
 							{Attributes: map[string]string{
 								"vendor": nvidiaVendorID, "class": pciClass3D,
-								"device": "3041", "subsystem_device": "23cd",
+								"device": "3041", "subsystem_device": "2304",
 							}},
 						},
 					},

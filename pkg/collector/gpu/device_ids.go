@@ -174,8 +174,12 @@ var gpuDeviceIDToSKU = map[string]string{
 // converged) cannot hold if a shared device ID matches unconditionally — a
 // missing entry degrades safely, a wrong one does not degrade at all.
 //
-// Rubin NVL72 reports device 3041 with subsystem 10de:221a. NVIDIA also
-// assigns 3041 to NVL4 vGPU profiles, which this table excludes by scope.
+// Vera Rubin NVL72 reports device 3041 with subsystem 10de:221a, which is the
+// entry NVIDIA's released name table carries for the physical board. That
+// table assigns the rest of 3041's subsystems, 2304 through 230a, to the
+// board's vGPU profiles ("Vera Rubin NVL72-1-35C" and siblings), which this
+// table excludes by scope along with every other vGPU/GRID identity. See
+// src/nvidia/generated/g_nv_name_released.h in NVIDIA/open-gpu-kernel-modules.
 var subsystemQualifiedSKUs = map[string]map[string]string{
 	// Rubin.
 	"3041": {"221a": skuVRNVL72}, // Vera Rubin NVL72
