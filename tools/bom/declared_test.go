@@ -325,6 +325,8 @@ func TestVerifyTemplates(t *testing.T) {
 		// gatedEnv is a manifest whose INIT_IMAGE renders only when extra is on.
 		gatedEnv = opDeployment + "        {{- if .Values.op.extra }}\n" + initEnv + "        {{- end }}\n"
 		initFlag = opDeployment + "        args: [--init-image=example.com/op/initc:1.0.0]\n"
+		initPod  = "kind: Pod\nspec:\n  initContainers: [{name: init, image: example.com/op/operator:1.0.0, " +
+			"env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}]\n"
 	)
 	initc := []bom.DeclaredImage{{Image: "example.com/op/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`}}
 	tests := []struct {
@@ -345,6 +347,9 @@ func TestVerifyTemplates(t *testing.T) {
 			{Image: "example.com/op/initc:1.0.0", Template: `{{envOr "INIT_IMAGE" "example.com/op/initc:1.0.0"}}`},
 		}, chart: opDeployment, manifest: render, wantMsg: readsManifest},
 		{name: "env the chart and a manifest both set", declared: initc, chart: render, manifest: render,
+			wantMsg: `component "op": images.yaml template depends on the component's manifests at chart version 1.0.0: ` +
+				"template of example.com/op/initc:1.0.0 " + readsManifest},
+		{name: "init container env the chart and a manifest both set", declared: initc, chart: initPod, manifest: initPod,
 			wantMsg: readsManifest},
 		{name: "flag the chart and a manifest both set", declared: []bom.DeclaredImage{
 			{Image: "example.com/op/initc:1.0.0", Template: `{{arg "--init-image"}}`},
