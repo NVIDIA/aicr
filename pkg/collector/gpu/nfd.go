@@ -95,6 +95,7 @@ func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error)
 
 	info := extractHardwareInfo(pciFeatures, kernelFeatures)
 	info.DetectionSource = detectionSourceNFD
+	info = withDriverVersion(ctx, info, sysfsDriverVersionPath, procDriverVersionPath)
 
 	return info, nil
 }

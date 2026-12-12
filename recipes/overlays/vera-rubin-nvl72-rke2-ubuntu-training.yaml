@@ -63,13 +63,18 @@ spec:
       value: "26.04"
     - name: OS.sysctl./proc/sys/kernel/osrelease
       value: ">= 7.0"
-  # NOTE: the 615-branch host-driver floor is deliberately NOT expressed as
-  # a constraint. AICR snapshots carry no driver-version measurement today
-  # — the GPU collector emits only GPU.hardware (gpu-present/gpu-count/
-  # driver-loaded/model) — so any GPU.* driver constraint would exclude
-  # this leaf from snapshot-backed generation and fail validate readiness
-  # with NOT_FOUND before any phase runs. Enforce >= 615 out-of-band until
-  # a driver-version measurement or deployment validator exists.
+  # NOTE: the 615-branch host-driver floor is deliberately NOT expressed as a
+  # snapshot constraint. GPU.hardware.driver-version is an optional reading —
+  # it is absent whenever the nvidia module is unloaded or its version files
+  # are unreadable — so a GPU.* driver constraint would exclude this leaf from
+  # snapshot-backed generation on those nodes and fail validate readiness with
+  # NOT_FOUND before any phase runs. That limit is specific to snapshot
+  # constraints: the deployment phase already has Deployment.gpu-driver.version
+  # (#1995), which check-nvidia-smi evaluates against the nvidia-smi banner on
+  # each node and which works with driver.enabled: false, as here. Declaring a
+  # floor there is a recipe behavior change rather than a collection one, and
+  # belongs with the fleet's 620 upgrade (#4367); until then the floor is
+  # enforced out-of-band.
 
   componentRefs:
     # Vera Rubin NVL72 driver strategy: the reference image pre-bakes the Vera Rubin
