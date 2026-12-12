@@ -668,7 +668,8 @@ The snapshot process:
   6. Clean up the Job (optionally keep RBAC for reuse)
 
 The snapshot Job must run on a GPU node to collect GPU hardware information
-(nvidia-smi, device properties, driver version). In heterogeneous clusters
+(PCI device enumeration from sysfs, and the driver version from the loaded
+kernel module). In heterogeneous clusters
 with both CPU and GPU nodes, use --node-selector to ensure the Job lands
 on a GPU node. Before GPU Operator is installed, use the node name or a
 user-defined label; after installation, nvidia.com/gpu.present=true is

@@ -61,8 +61,9 @@ const (
 //     labels, which advertise installed Talos system extensions such as
 //     nvidia-container-toolkit and nvidia-open-gpu-kernel-modules. This
 //     surfaces information that no other AICR collector captures (the GPU
-//     collector reports the runtime/loaded driver via nvidia-smi, which
-//     can disagree with the installation manifest during upgrades).
+//     collector reports the running kernel-module version read from sysfs
+//     and procfs, which can disagree with the installation manifest during
+//     upgrades).
 //
 // The host-file subtypes from pkg/collector/os (grub, sysctl, kmod,
 // kmod-param) are
