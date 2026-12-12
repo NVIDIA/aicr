@@ -40,7 +40,7 @@ import (
 //   - a file that cannot be read
 //   - a file with no entry for the deployed chart version, or one in which
 //     several entries from other repositories match, unless no entry lists
-//     launched images, so that nothing is omitted
+//     launched images, since then nothing is omitted
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
