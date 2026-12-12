@@ -26,6 +26,8 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/Masterminds/sprig/v3"
+
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/serializer"
@@ -260,7 +262,11 @@ func sprigEmpty(v any) bool {
 
 // helmFuncMap returns Helm-compatible template functions for manifest rendering.
 func helmFuncMap() template.FuncMap {
+	sprigFuncs := sprig.TxtFuncMap()
 	return template.FuncMap{
+		"hasKey":     sprigFuncs["hasKey"],
+		"kindIs":     sprigFuncs["kindIs"],
+		"regexMatch": sprigFuncs["regexMatch"],
 		"toYaml": func(v any) string {
 			out, err := serializer.MarshalYAMLDeterministic(v)
 			if err != nil {
