@@ -57,10 +57,11 @@
 //   - Deployed container images
 //   - GPU Operator ClusterPolicy configuration
 //
-// GPU: Gathers GPU hardware and driver information including:
-//   - GPU model, architecture, and compute capability
-//   - Driver version, CUDA version, and firmware
-//   - GPU-specific settings (MIG mode, persistence mode)
+// GPU: Gathers GPU hardware and driver information, driver-free, from PCI
+// enumeration and kernel-owned files:
+//   - GPU presence, count, and the accelerator SKU resolved from the PCI device ID
+//   - Whether the nvidia module is loaded, and its version when it is
+//   - How the hardware was enumerated (detection source)
 //
 // Operating System (os): Captures OS-level configuration:
 //   - GRUB boot parameters and kernel arguments

@@ -257,7 +257,11 @@ existence of an external database such as RDS. Never infer
 
 ### Step 8: Check SystemD Services
 
-From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`:
+From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`,
+and — when the snapshot was taken with them configured —
+`SystemD.nvidia-persistenced.service` and `SystemD.nvidia-dcgm.service`. Since the
+`GPU.smi` subtype was removed, the persistence daemon's unit state is the only
+place persistence mode is observable:
 
 | Field | What to Check |
 |-------|---------------|
@@ -283,13 +287,13 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 ## Provider-Differentiating Insights
 ### 1. Provider Type (cloud vs bare-metal, managed vs self-managed)
 ### 2. CPU Architecture (homogeneous vs heterogeneous, ARM vs x86)
-### 3. GPU Hardware (model, architecture, memory, driver, CUDA, MIG, persistence)
+### 3. GPU Hardware (model, driver, count from `GPU.hardware`; architecture, memory, CUDA, MIG from `nvidia.com/*` labels)
 ### 4. Network Topology (NVLink blocks, cliques, compute domains, RDMA, SR-IOV)
 ### 5. Management Layer (K8SaaS, NVSentinel health, cordon state)
 ### 6. Job Scheduling (Slurm/Slinky presence, HPC vs cloud-native)
 ### 7. Networking Stack (CNI, RDMA, SR-IOV, DOCA/MOFED)
 ### 8. Security (Confidential Computing, PSA, DRA)
-### 9. Operational Signals (sysctl tuning, hugepages, persistence mode)
+### 9. Operational Signals (sysctl tuning, hugepages, `nvidia-persistenced` unit state)
 
 ## Software Stack
 ### Key Container Images (table)
@@ -299,7 +303,7 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 List nodes by rack/block/pool
 
 ## Operational Flags
-Anything unusual: GPU health issues, disabled persistence mode,
+Anything unusual: GPU health issues, an inactive `nvidia-persistenced` unit,
 missing hugepages, NVSentinel remediation failures, etc.
 ```
 
