@@ -754,12 +754,15 @@ func hpaPhaseFailure(err error, what string, last hpaState) error {
 	return wrapWithCode(err, errors.ErrCodeInternal, what)
 }
 
-// hpaHeldWhileUnreadable reports an HPA that cannot read its metric while the
-// Deployment stays at the minimum: the HPA controller does not scale on an
-// unreadable metric, so the negative control may ride the gap out.
+// hpaHeldWhileUnreadable reports an HPA that cannot read its metric while both
+// its desired replicas and the Deployment stay at the minimum: the HPA
+// controller does not scale on an unreadable metric, so the negative control
+// may ride the gap out. A failed read leaves the previous desiredReplicas in
+// status, so a scale-up decision is checked there as well.
 func hpaHeldWhileUnreadable(st hpaState) bool {
 	_, unreadable := hpaMetricsUnreadable(st.hpa)
-	return unreadable && st.deployment != nil && ptr.Deref(st.deployment.Spec.Replicas, 0) == hpaMinReplicas
+	return unreadable && st.hpa.Status.DesiredReplicas == hpaMinReplicas &&
+		st.deployment != nil && ptr.Deref(st.deployment.Spec.Replicas, 0) == hpaMinReplicas
 }
 
 // hpaMetricsUnreadable returns the HPA's own report that it cannot read its
@@ -1301,6 +1304,14 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 			return last, gaps, classifyK8sReadError(err, "HPA test workload")
 		default:
 			slog.Debug("transient read during the negative control; retrying", "error", err)
+			if !gapStart.IsZero() {
+				gap := s.now().Sub(gapStart)
+				gaps.longest = max(gaps.longest, gap)
+				if gap > grace {
+					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
+						fmt.Sprintf("not recovered within %s", grace), gapProblem)
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():

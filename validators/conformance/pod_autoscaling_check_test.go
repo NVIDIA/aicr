@@ -1536,6 +1536,21 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 			wantErr: "not recovered within 30s", wantGaps: 1, wantLongest: 35 * time.Second, wantReads: 9,
 		},
 		{
+			// The API stays down after the gap opens, so no read recovers;
+			// the grace still bounds the gap.
+			name: "API read errors past the grace fail without a recovering read",
+			script: func(read int) holdRead {
+				if read == 2 {
+					return unreadable()
+				}
+				if read > 2 {
+					return apiDown
+				}
+				return ok()
+			},
+			wantErr: "not recovered within 30s", wantGaps: 1, wantLongest: 35 * time.Second, wantReads: 9,
+		},
+		{
 			name: "the gap is measured through the recovering read",
 			script: func(read int) holdRead {
 				switch {
@@ -1646,6 +1661,8 @@ func TestHPAHeldWhileUnreadable(t *testing.T) {
 	}{
 		{name: "unreadable at one replica", st: hpaState{hpa: unreadable, deployment: deploy(1)}, want: true},
 		{name: "unreadable after scaling", st: hpaState{hpa: unreadable, deployment: deploy(2)}},
+		{name: "unreadable with a scale-up decision", st: hpaState{
+			hpa: hpaWithStatus(corev1.ConditionFalse, "FailedGetPodsMetric", 1, 2, 1), deployment: deploy(1)}},
 		{name: "unreadable without a Deployment", st: hpaState{hpa: unreadable}},
 		{name: "readable", st: hpaState{hpa: hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", 1, 1, 1), deployment: deploy(1)}},
 		{name: "inactive for another reason", st: hpaState{hpa: hpaWithStatus(corev1.ConditionFalse, "InvalidSelector", 1, 1, 1), deployment: deploy(1)}},
