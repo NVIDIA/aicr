@@ -46,6 +46,39 @@ func TestRenderMarkdown_FingerprintVerdicts(t *testing.T) {
 			wantRow:     "| service | not-inferable recipe=generic snapshot=metal3 |",
 		},
 		{
+			// The shipped vera-rubin-nvl72-rke2-* bundles are this case: the
+			// recipe names an accelerator, the driver reported no product name
+			// for the board, and the dimension never resolved. Matched stays
+			// true, so without its own branch this prints as fully satisfied.
+			name: "unknown dimension",
+			match: fingerprint.MatchResult{Matched: true, PerDimension: []fingerprint.DimensionDiff{
+				{Dimension: fingerprint.DimensionAccelerator, RecipeRequires: "vera-rubin-nvl72", FingerprintProvides: "", Match: fingerprint.DimensionUnknown},
+			}},
+			wantVerdict: "✓ no criteria dimensions mismatched; dimensions recorded as unknown were not verified",
+			wantRow:     "| accelerator | unknown recipe=vera-rubin-nvl72 snapshot=(not captured) |",
+		},
+		{
+			// unknown outranks not-inferable: one dimension went unverified,
+			// which the weaker verdict would not say.
+			name: "unknown outranks not-inferable",
+			match: fingerprint.MatchResult{Matched: true, PerDimension: []fingerprint.DimensionDiff{
+				{Dimension: fingerprint.DimensionService, RecipeRequires: "generic", FingerprintProvides: "metal3", Match: fingerprint.DimensionNotInferable},
+				{Dimension: fingerprint.DimensionAccelerator, RecipeRequires: "vera-rubin-nvl72", FingerprintProvides: "", Match: fingerprint.DimensionUnknown},
+			}},
+			wantVerdict: "✓ no criteria dimensions mismatched; dimensions recorded as unknown were not verified",
+			wantRow:     "| accelerator | unknown recipe=vera-rubin-nvl72 snapshot=(not captured) |",
+		},
+		{
+			// A mismatch outranks unknown: the run is not merely unverified.
+			name: "mismatch outranks unknown",
+			match: fingerprint.MatchResult{Matched: false, PerDimension: []fingerprint.DimensionDiff{
+				{Dimension: fingerprint.DimensionAccelerator, RecipeRequires: "h100", FingerprintProvides: "", Match: fingerprint.DimensionUnknown},
+				{Dimension: fingerprint.DimensionService, RecipeRequires: "eks", FingerprintProvides: "gke", Match: fingerprint.DimensionMismatched},
+			}},
+			wantVerdict: "✗ one or more criteria dimensions mismatched",
+			wantRow:     "| service | mismatched recipe=eks snapshot=gke |",
+		},
+		{
 			name: "mismatch",
 			match: fingerprint.MatchResult{Matched: false, PerDimension: []fingerprint.DimensionDiff{
 				{Dimension: fingerprint.DimensionService, RecipeRequires: "eks", FingerprintProvides: "metal3", Match: fingerprint.DimensionMismatched},

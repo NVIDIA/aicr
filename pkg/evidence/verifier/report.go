@@ -126,7 +126,9 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 	switch {
 	case !p.CriteriaMatch.Matched:
 		verdict = "✗ one or more criteria dimensions mismatched"
-	case hasNotInferable(p.CriteriaMatch):
+	case hasDimension(p.CriteriaMatch, fingerprint.DimensionUnknown):
+		verdict = "✓ no criteria dimensions mismatched; dimensions recorded as unknown were not verified (see rows)"
+	case hasDimension(p.CriteriaMatch, fingerprint.DimensionNotInferable):
 		verdict = "✓ criteria satisfied; opt-in-only dimensions recorded as not-inferable (see rows)"
 	}
 	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", verdict)
@@ -144,9 +146,16 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 	b.WriteString("\n")
 }
 
-func hasNotInferable(m fingerprint.MatchResult) bool {
+// hasDimension reports whether any dimension carries the given match outcome.
+//
+// unknown and not-inferable are both absent values but are not equivalent, and
+// the verdict ranks them: not-inferable means an opt-in-only dimension is
+// expected to be absent, while unknown means the recipe named a value that
+// should have been determined and was not. Only the second leaves something
+// unverified, so it is the stronger caveat and is reported first.
+func hasDimension(m fingerprint.MatchResult, want fingerprint.DimensionMatch) bool {
 	for _, d := range m.PerDimension {
-		if d.Match == fingerprint.DimensionNotInferable {
+		if d.Match == want {
 			return true
 		}
 	}
