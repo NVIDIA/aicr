@@ -89,9 +89,11 @@ supply-chain dashboards without conversion.
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest
-  at each pin path. When two or more items have a `reference` pin, it is
-  also rendered once for each of them with only that item's pins written.
-  A mismatch fails the run in every mode.
+  at each pin path, unless every item is a `blockedBy` item. When that
+  render shows no problem and two or more items have a `reference` pin or
+  share a repository with another item, it is also rendered once for each
+  of them with only that item's pins written. A mismatch fails the run in
+  every mode.
   Under `-skip-helm`, or when the chart fails to render, the list is not
   checked. The check covers the images the BOM lists. A reference with no
   tag, no digest and no registry host, such as `busybox`, is not in the BOM,

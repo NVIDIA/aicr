@@ -37,6 +37,9 @@ var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a"
 //   - app, app2 and app3 read app.image, app2.image and app3.image as the
 //     whole reference.
 //   - appside renders the app image, reading appside.tag.
+//   - twin1 and twin2 render example.com/op/twin, tagged 1 and 2. twin1 reads
+//     twin1.digest, and twin1.tag unless it is empty. twin2 reads twin2.image
+//     as the whole reference, and otherwise twin2.tag.
 //   - sidecar reads sidecar.tag.
 //   - agent reads agent.digest, and agent.tag unless it is empty.
 //   - logger1 and logger2 render example.com/op/logger, reading logger.a.tag
@@ -116,6 +119,17 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 			image = value(name+".image", image)
 		case "appside":
 			image = "example.com/op/app:" + value("appside.tag", "1.0.0")
+		case "twin1":
+			tag := value("twin1.tag", "1")
+			image = "example.com/op/twin:" + tag
+			if d := value("twin1.digest", ""); d != "" {
+				image = "example.com/op/twin@" + d
+				if tag != "" {
+					image = "example.com/op/twin:" + tag + "@" + d
+				}
+			}
+		case "twin2":
+			image = value("twin2.image", "example.com/op/twin:"+value("twin2.tag", "2"))
 		case "sidecar":
 			image = "example.com/op/sidecar:" + value("sidecar.tag", "1.0.0")
 		case "agent":
@@ -317,6 +331,51 @@ func TestVerifyRenderedPins(t *testing.T) {
 				`writing only the pins of image "example.com/op/app2:1.0.0" changes image "example.com/op/app3:1.0.0"`,
 				`writing only the pins of image "example.com/op/app3:1.0.0" changes image "example.com/op/app:1.0.0"`,
 			},
+		},
+		// Within one repository the tag form and the digest form with clearTag
+		// also decide which image renders, so items that share a repository
+		// are rendered alone too.
+		{
+			name: "tag form swap within one repository",
+			file: renderedFixture(`{image: "example.com/op/twin:1", pins: [{tag: twin2.tag}]}`,
+				`{image: "example.com/op/twin:2", pins: [{tag: twin1.tag}]}`),
+			images:     []string{"twin1", "twin2"},
+			wantRender: 3,
+			wantMsgs: []string{
+				`writing only the pins of image "example.com/op/twin:1" changes image "example.com/op/twin:2"`,
+				`writing only the pins of image "example.com/op/twin:2" changes image "example.com/op/twin:1"`,
+			},
+		},
+		{
+			name: "tag form pair within one repository with correct paths",
+			file: renderedFixture(`{image: "example.com/op/twin:1", pins: [{tag: twin1.tag}]}`,
+				`{image: "example.com/op/twin:2", pins: [{tag: twin2.tag}]}`),
+			images:     []string{"twin1", "twin2"},
+			wantRender: 3,
+		},
+		{
+			name: "digest with clearTag and reference swapped within one repository",
+			file: renderedFixture(`{image: "example.com/op/twin:1", pins: [{reference: twin2.image}]}`,
+				`{image: "example.com/op/twin:2", pins: [{digest: twin1.digest, clearTag: twin1.tag}]}`),
+			images:     []string{"twin1", "twin2"},
+			wantRender: 3,
+			wantMsgs: []string{
+				`writing only the pins of image "example.com/op/twin:1" changes image "example.com/op/twin:2"`,
+				`writing only the pins of image "example.com/op/twin:2" changes image "example.com/op/twin:1"`,
+			},
+		},
+		{
+			name: "digest with clearTag and reference within one repository with correct paths",
+			file: renderedFixture(`{image: "example.com/op/twin:1", pins: [{digest: twin1.digest, clearTag: twin1.tag}]}`,
+				`{image: "example.com/op/twin:2", pins: [{reference: twin2.image}]}`),
+			images:     []string{"twin1", "twin2"},
+			wantRender: 3,
+		},
+		{
+			name:       "items of the other forms in different repositories",
+			file:       renderedFixture(sidecarItem, agentItem),
+			images:     []string{"sidecar", "agent"},
+			wantRender: 1,
 		},
 		{
 			name:       "one reference item beside items of the other forms",

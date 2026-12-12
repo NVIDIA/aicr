@@ -128,8 +128,9 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error 
 		}
 		for _, p := range itemPaths {
 			if !wellFormedValuePath(p) {
-				return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path",
-					key, i.Image, p))
+				return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. "+
+					"A path names map keys separated by dots, with no empty segment and no whitespace, bracket "+
+					"or backslash, so it cannot index a list or escape a dot", key, i.Image, p))
 			}
 			if _, dup := seen[p]; dup {
 				return overlap(i.Image, p, p)

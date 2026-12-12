@@ -45,12 +45,19 @@ import (
 // the only repository with that digest. A pinned image must no longer render
 // by tag, and every image no pin writes must render as in defaultRender.
 //
-// A reference pin writes its own repository, so that render cannot tell two
-// items whose reference paths are swapped from two correct ones. When it
-// shows no problem and two or more items have a reference pin, the chart is
-// rendered once for each of those items, with the same digests written
-// through that item's pins only. Every other image must then render as in
-// defaultRender, so a path that sets another image fails.
+// A reference pin writes its own repository, and within one repository a tag
+// pin or a digest pin with clearTag also decides which image renders, so that
+// render cannot tell two items whose paths are swapped from two correct ones.
+// When it shows no problem and two or more items have a reference pin or
+// share a repository with another item, the chart is rendered once for each
+// of those items, with the same digests written through that item's pins
+// only. Every other image must then render as in defaultRender, so a path
+// that sets another image fails.
+//
+// The check compares the images each render shows, not the value each one
+// comes from, so it cannot show that a path sets no workload of another
+// image. The rendered bullet of "Declared Images" in
+// docs/contributor/component.md says when such a path passes.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
 // no registry host, such as busybox, is not in the BOM, so a list cannot name
@@ -148,24 +155,31 @@ type probePin struct {
 }
 
 // probeAloneProblems renders c once for each item of probed that has a
-// reference pin, when two or more do, writing that item's pins only, and
-// returns the problems of those renders. Each problem names the item rendered
-// alone, so none repeats. It returns the error of a render that times out or
-// is canceled, and makes no further render.
+// reference pin or shares its repository with another item of probed, when two
+// or more qualify, writing that item's pins only, and returns the problems of
+// those renders. Each problem names the item rendered alone, so none repeats.
+// It returns the error of a render that times out or is canceled, and makes no
+// further render.
 func probeAloneProblems(ctx context.Context, repoRoot string, c component, r helm.Renderer,
 	probed []bom.RenderedImage, defaults []renderedRef) ([]string, error) {
 
-	var withReference []bom.RenderedImage
+	repositories := map[string]int{}
 	for _, item := range probed {
-		if slices.ContainsFunc(item.Pins, func(p *bom.ImagePin) bool { return p.Reference != nil }) {
-			withReference = append(withReference, item)
+		repositories[parseRenderedRef(item.Image).name]++
+	}
+	var qualifying []bom.RenderedImage
+	for _, item := range probed {
+		if repositories[parseRenderedRef(item.Image).name] > 1 ||
+			slices.ContainsFunc(item.Pins, func(p *bom.ImagePin) bool { return p.Reference != nil }) {
+
+			qualifying = append(qualifying, item)
 		}
 	}
-	if len(withReference) < 2 {
+	if len(qualifying) < 2 {
 		return nil, nil
 	}
 	var problems []string
-	for _, item := range withReference {
+	for _, item := range qualifying {
 		alone, err := probeProblems(ctx, repoRoot, c, r, []bom.RenderedImage{item}, true, defaults)
 		if err != nil {
 			return nil, err
