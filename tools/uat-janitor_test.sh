@@ -405,7 +405,8 @@ chmod +x "${STUB_DIR}/az" "${STUB_DIR}/docker"
 mkdir -p "${STUB_DIR}/home/.azure"
 AZ_CFG="${STUB_DIR}/azure-config.yaml"
 printf 'deployment:\n  id: aicr-uat\n  location: westus\n  destroy: false\n' >"${AZ_CFG}"
-azure_reap() { # azure_reap <relogin-rc>; echoes "rc=<n> trace=<calls>"
+AZ_REAP_LOG="${STUB_DIR}/azure-reap.log"
+azure_reap() { # azure_reap <relogin-rc>; echoes "rc=<n> trace=<calls>"; output in AZ_REAP_LOG
     rm -f "${AZ_TRACE}"
     local rc relogin_rc="$1"
     (
@@ -414,7 +415,7 @@ azure_reap() { # azure_reap <relogin-rc>; echoes "rc=<n> trace=<calls>"
         export AZURE_SUBSCRIPTION_ID=sub
         # shellcheck disable=SC2329  # invoked by the sourced reap()
         az_federated_relogin() { echo "relogin" >>"${AZ_TRACE}"; return "${relogin_rc}"; }
-        reap aicr-uat-7 >/dev/null 2>&1
+        reap aicr-uat-7 >"${AZ_REAP_LOG}" 2>&1
     )
     rc=$?
     echo "rc=${rc} trace=$(tr '\n' ',' <"${AZ_TRACE}" 2>/dev/null)"
@@ -431,6 +432,16 @@ if ! mktemp -u --suffix=.yaml >/dev/null 2>&1; then
 else
     check "re-logins before state access and destroy" "rc=0 trace=relogin,az storage,docker," "$(azure_reap 0)"
     check "failed re-login fails the reap, no destroy"  "rc=1 trace=relogin,"                  "$(azure_reap 1)"
+    check "failed re-login is an ::error::"             "1" \
+        "$(grep -c '^::error::janitor could not refresh the az session for aicr-uat-7 ' "${AZ_REAP_LOG}")"
+    STAGE_LOG="${STUB_DIR}/stage-fail.log"
+    (
+        export CLOUD=gcp DRY_RUN=true JANITOR_CONFIG="${STUB_DIR}/no-such-config.yaml"
+        reap aicr-uat-7 >"${STAGE_LOG}" 2>&1
+    )
+    check "unreadable config fails the reap"            "1" "$?"
+    check "unreadable config is an ::error::"           "1" \
+        "$(grep -c '^::error::janitor could not stage destroy config for aicr-uat-7 ' "${STAGE_LOG}")"
 
     echo "aws reap staging:"
     # GB300's committed config carries a placeholder instanceType that the
@@ -601,7 +612,8 @@ STUB
     echo "azure_sweep_aks:"
     # Azure sweep-and-retry stubs, in their own directory and prepended only
     # inside the helpers' subshells. az logs its argv to AZR_ARGV; `aks show`
-    # exits AZ_SHOW_RC and `aks delete` succeeds, each appending to AZR_TRACE;
+    # exits AZ_SHOW_RC (printing an error when nonzero), `aks delete` exits
+    # AZ_DELETE_RC and `aks wait` exits AZ_WAIT_RC, each appending to AZR_TRACE;
     # any other az call fails. docker appends "destroy" to AZR_TRACE when its
     # az config mount exists (else "destroy-without-az-config"), records the
     # staged deployment id in AZR_IDS, and exits 1 for DOCKER_FAIL_ID when set,
@@ -614,8 +626,12 @@ STUB
 #!/usr/bin/env bash
 echo "az $*" >>"${AZR_ARGV}"
 case "${1:-} ${2:-}" in
-    "aks show")   echo show >>"${AZR_TRACE}"; exit "${AZ_SHOW_RC:-0}" ;;
-    "aks delete") echo delete >>"${AZR_TRACE}"; exit 0 ;;
+    "aks show")
+        echo show >>"${AZR_TRACE}"
+        [ "${AZ_SHOW_RC:-0}" -eq 0 ] || printf '(ResourceNotFound) stub\nsecond line\n' >&2
+        exit "${AZ_SHOW_RC:-0}" ;;
+    "aks delete") echo delete >>"${AZR_TRACE}"; exit "${AZ_DELETE_RC:-0}" ;;
+    "aks wait")   echo wait >>"${AZR_TRACE}"; exit "${AZ_WAIT_RC:-0}" ;;
 esac
 exit 1
 STUB
@@ -640,21 +656,33 @@ exit "${rcs[n - 1]:-0}"
 STUB
     chmod +x "${AZR_STUBS}/az" "${AZR_STUBS}/docker"
 
-    # azure_sweep <id> [show-rc]: echoes "rc=<n> az=<argv lines, ;-terminated>".
+    # azure_sweep <id> [show-rc] [delete-rc] [wait-rc]: echoes "rc=<n> az=<argv
+    # lines, ;-terminated>"; the sweep's output lands in AZR_LOG.
     azure_sweep() {
         : >"${AZR_TRACE}"
         : >"${AZR_ARGV}"
         (
             PATH="${AZR_STUBS}:${PATH}"
-            export AZURE_SUBSCRIPTION_ID=sub AZ_SHOW_RC="${2:-0}"
-            azure_sweep_aks "$1" >/dev/null 2>&1
+            export AZURE_SUBSCRIPTION_ID=sub AZ_SHOW_RC="${2:-0}" AZ_DELETE_RC="${3:-0}" AZ_WAIT_RC="${4:-0}"
+            azure_sweep_aks "$1" >"${AZR_LOG}" 2>&1
         )
         echo "rc=$? az=$(tr '\n' ';' <"${AZR_ARGV}")"
     }
     SHOW7="az aks show --resource-group aicr-uat-7-rg --name aicr-uat-7 --subscription sub"
-    DELETE7="az aks delete --resource-group aicr-uat-7-rg --name aicr-uat-7 --subscription sub --yes"
-    check "deletes the deployment's own AKS cluster" "rc=0 az=${SHOW7};${DELETE7};" "$(azure_sweep aicr-uat-7)"
+    DELETE7="az aks delete --resource-group aicr-uat-7-rg --name aicr-uat-7 --subscription sub --yes --no-wait"
+    WAIT7="az aks wait --deleted --resource-group aicr-uat-7-rg --name aicr-uat-7 --subscription sub --timeout 900"
+    check "deletes the deployment's own AKS cluster, bounded wait" \
+        "rc=0 az=${SHOW7};${DELETE7};${WAIT7};" "$(azure_sweep aicr-uat-7)"
     check "no delete when show fails"                "rc=0 az=${SHOW7};"            "$(azure_sweep aicr-uat-7 1)"
+    check "show failure is logged with its error on one line" "1" \
+        "$(grep -c "no AKS cluster aicr-uat-7 to sweep, or az aks show failed: (ResourceNotFound) stub second line" "${AZR_LOG}")"
+    check "no wait when delete fails"                "rc=0 az=${SHOW7};${DELETE7};" "$(azure_sweep aicr-uat-7 0 1)"
+    check "delete failure is logged"                 "1" \
+        "$(grep -c 'AKS delete failed for aicr-uat-7; the retry decides the reap' "${AZR_LOG}")"
+    check "failed wait still returns 0"              "rc=0 az=${SHOW7};${DELETE7};${WAIT7};" \
+        "$(azure_sweep aicr-uat-7 0 0 1)"
+    check "failed wait is logged"                    "1" \
+        "$(grep -c 'AKS delete of aicr-uat-7 did not complete; the retry decides the reap' "${AZR_LOG}")"
     check "deletes a daytime deployment's AKS cluster" "1" \
         "$(azure_sweep aicr-uat-day-gh1-0-7 | grep -c 'az aks delete --resource-group aicr-uat-day-gh1-0-7-rg --name aicr-uat-day-gh1-0-7 ')"
     for n in '' aicr-uat-identity aicr-uat-7-rg 'aicr-uat-7 x' 'aicr-uat-*'; do
@@ -684,13 +712,13 @@ STUB
         echo "rc=$? trace=$(tr '\n' ',' <"${AZR_TRACE}")"
     }
     check "retry after a failed destroy succeeds" \
-        "rc=0 trace=relogin,destroy,relogin,show,delete,relogin,destroy," "$(azure_retry_reap '1 0' '0')"
+        "rc=0 trace=relogin,destroy,relogin,show,delete,wait,relogin,destroy," "$(azure_retry_reap '1 0' '0')"
     check "both destroys fail: the retry's rc is the result" \
-        "rc=3 trace=relogin,destroy,relogin,show,delete,relogin,destroy," "$(azure_retry_reap '1 3' '0')"
+        "rc=3 trace=relogin,destroy,relogin,show,delete,wait,relogin,destroy," "$(azure_retry_reap '1 3' '0')"
     check "relogin fails after the first failure: no sweep, no retry" \
         "rc=1 trace=relogin,destroy,relogin,"                             "$(azure_retry_reap '1' '0 1')"
     check "relogin fails after the sweep: no retry" \
-        "rc=1 trace=relogin,destroy,relogin,show,delete,relogin,"         "$(azure_retry_reap '1' '0 0 1')"
+        "rc=1 trace=relogin,destroy,relogin,show,delete,wait,relogin,"         "$(azure_retry_reap '1' '0 0 1')"
     # Guard (passes before and after by design): a first destroy that succeeds sweeps nothing.
     check "guard: a successful destroy sweeps nothing" "rc=0 trace=relogin,destroy," "$(azure_retry_reap '0' '0')"
 

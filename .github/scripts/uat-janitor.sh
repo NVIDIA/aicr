@@ -388,18 +388,32 @@ azure_actuator_destroy() {
 # name, never a listing or a pattern, and only for an allowlisted id.
 # Best-effort like uat-aws-cleanup-lb.sh sweep: always returns 0, and the
 # destroy retry is the source of truth.
+#
+# The wait for the delete is bounded so one slow delete cannot spend the Azure
+# job's 60-minute timeout before the retry or the later candidates run. `az aks
+# wait` exits 0 at the bound (azure-cli returns its timeout error rather than
+# raising it), so a delete still in progress then is caught by the retry, which
+# fails, and the reap with it. A nonzero wait means the delete failed or the
+# wait could not read the cluster.
+AKS_DELETE_WAIT_SECONDS=900
 azure_sweep_aks() {
-  local id="$1"
+  local id="$1" err
   if [[ ! "$id" =~ ^aicr-uat-[0-9]+$ ]] && [[ ! "$id" =~ ^aicr-uat-day-[a-z0-9-]+-[0-9]+$ ]]; then
     log "refusing to sweep AKS for '${id}': not a UAT deployment id"
     return 0
   fi
-  if az aks show --resource-group "${id}-rg" --name "$id" \
-    --subscription "$AZURE_SUBSCRIPTION_ID" >/dev/null 2>&1; then
-    log "deleting AKS cluster ${id} before the retry"
-    az aks delete --resource-group "${id}-rg" --name "$id" \
-      --subscription "$AZURE_SUBSCRIPTION_ID" --yes ||
-      log "AKS delete failed for ${id}; the retry decides the reap"
+  if ! err="$(az aks show --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" 2>&1 >/dev/null)"; then
+    log "no AKS cluster ${id} to sweep, or az aks show failed: $(tr '\n' ' ' <<<"$err")"
+    return 0
+  fi
+  log "deleting AKS cluster ${id} before the retry"
+  if ! az aks delete --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" --yes --no-wait; then
+    log "AKS delete failed for ${id}; the retry decides the reap"
+  elif ! az aks wait --deleted --resource-group "${id}-rg" --name "$id" \
+    --subscription "$AZURE_SUBSCRIPTION_ID" --timeout "$AKS_DELETE_WAIT_SECONDS"; then
+    log "AKS delete of ${id} did not complete; the retry decides the reap"
   fi
   return 0
 }
@@ -417,12 +431,12 @@ reap() {
   # destroy=false, which in ENFORCE mode would make the actuator APPLY
   # (provision/update) a cluster while this logged a reap. Fail closed instead.
   if ! cfg="$(mktemp --suffix=.yaml)"; then
-    echo "::warning::janitor could not create temp config for ${id}"
+    echo "::error::janitor could not create temp config for ${id} (destroy NOT attempted)"
     return 1
   fi
   if ! yq '.' "$JANITOR_CONFIG" >"$cfg" ||
      ! DEPLOY_ID="$id" yq -i '.deployment.id = strenv(DEPLOY_ID) | .deployment.destroy = true' "$cfg"; then
-    echo "::warning::janitor could not stage destroy config for ${id} (destroy NOT attempted)"
+    echo "::error::janitor could not stage destroy config for ${id} (destroy NOT attempted)"
     rm -f "$cfg"
     return 1
   fi
@@ -466,7 +480,7 @@ reap() {
   # The job's azure/login session cannot self-refresh, so without a fresh
   # login every reap that starts after it expires fails AADSTS700024.
   if [ "$CLOUD" = azure ] && ! az_federated_relogin; then
-    echo "::warning::janitor could not refresh the az session for ${id} (destroy NOT attempted)"
+    echo "::error::janitor could not refresh the az session for ${id} (destroy NOT attempted)"
     rm -f "$cfg"
     return 1
   fi
