@@ -1295,10 +1295,11 @@ func declaredComponents(r *RecipeResult) []string {
 // Releases are told apart by name and by the recipe, not by the component a
 // bundle records for them: some deployers record the release of a component
 // named "<component>-post" under this component. So a release named
-// "<component>-post" is one injected around component only when the recipe,
-// whose components declared names, declares no component of that name, and a
-// component's own release is the one that carries its name.
-func manifestRelease(releases []bundleinfo.Release, declared []string, component string, pre bool) *bundleinfo.Release {
+// "<component>-post" is one injected around component only when owners, the
+// component names the caller treats as owning a release of their own, does
+// not hold that name, and a component's own release is the one that carries
+// its name.
+func manifestRelease(releases []bundleinfo.Release, owners []string, component string, pre bool) *bundleinfo.Release {
 	named := func(name string) *bundleinfo.Release {
 		for i := range releases {
 			if releases[i].Name == name {
@@ -1308,7 +1309,7 @@ func manifestRelease(releases []bundleinfo.Release, declared []string, component
 		return nil
 	}
 	injected := func(name string) *bundleinfo.Release {
-		if slices.Contains(declared, name) {
+		if slices.Contains(owners, name) {
 			return nil
 		}
 		return named(name)

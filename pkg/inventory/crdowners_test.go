@@ -428,7 +428,7 @@ func TestScanCRDOwnersRestartsAnExpiredList(t *testing.T) {
 				t.Errorf("restarts = %d, want %d (tokens sent: %q)", restarts, tt.wantRestart, tokens)
 			}
 			if tt.wantErr {
-				errorstest.WantError(t, err, errors.ErrCodeUnavailable, "snapshot")
+				errorstest.WantError(t, err, errors.ErrCodeUnavailable, "times in a row")
 
 				return
 			}
