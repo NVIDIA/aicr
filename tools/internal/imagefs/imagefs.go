@@ -54,7 +54,8 @@ const (
 // non-directory entry at the root, or a sparse file fails Read. A whiteout
 // hides only the layers below it, whatever its order in its own layer. A
 // non-directory entry hides the paths below it in the layers below, even where
-// a layer above makes its path a directory again. Link targets are made
+// a layer above makes its path a directory again. Only the first entry at a
+// path in a layer counts, as mutate.Extract keeps it. Link targets are made
 // absolute, resolving to the same file, so a link masks the layers below it
 // wherever it points. The fetch and read together are bounded by a timeout.
 //
@@ -141,8 +142,9 @@ func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 // rootedNames copies the tar stream r to w with each entry name cleaned and
 // made absolute, unless it leaves the root, each link target made absolute,
 // the size of each entry with no body zeroed, and global headers dropped.
-// Whiteouts, and an opaque marker below each non-directory entry, follow the
-// layer's other entries. It reads r to its end. A non-directory entry at the
+// Whiteouts, and an opaque marker below each non-directory entry that no
+// directory at its path precedes in the layer, follow the layer's other
+// entries. It reads r to its end. A non-directory entry at the
 // root, a sparse file, or a failed read or write is an ErrCodeUnavailable
 // error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
 func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
@@ -324,8 +326,9 @@ func (c ctxReader) Read(p []byte) (int, error) {
 // A filesystem that fails while it is read is an ErrCodeUnavailable error,
 // or an ErrCodeCanceled or ErrCodeTimeout one when ctx is done or the tar
 // stream fails with a context error. A layer failure reported after the tar
-// stream ends is returned by Read as ErrCodeUnavailable, even at Read's own
-// timeout.
+// stream ends is returned by Read as ErrCodeUnavailable, unless ctx, including
+// Read's own timeout, is done by then, which gives ErrCodeCanceled or
+// ErrCodeTimeout.
 func Files(ctx context.Context, image string, dirs []string) (map[string][]byte, error) {
 	f, err := newFileFilter(ctx, dirs, map[string]any{imageContextKey: image})
 	if err != nil {

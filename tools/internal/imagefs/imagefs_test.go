@@ -375,6 +375,8 @@ func TestFiles(t *testing.T) {
 	push(t, "esc1", lower, tarLayer(t, reg("../d/a\\b", "x")))
 	push(t, "esc2", lower, tarLayer(t, reg("d\\..\\..\\x", "x")))
 	push(t, "esc3", lower, tarLayer(t, reg("c:\\..\\..\\x", "x")))
+	push(t, "esc4", lower, tarLayer(t, tarEntry{name: "..", link: "x", typ: tar.TypeSymlink}))
+	push(t, "esc5", lower, tarLayer(t, reg("a/../..", "x")))
 
 	got, err := Files(t.Context(), host+"/op:1", []string{"var/s", "/var/i"})
 	if err != nil {
@@ -535,6 +537,8 @@ func TestFiles(t *testing.T) {
 		{"name with a backslash that leaves the root", host + "/op:esc1", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"backslash traversal that leaves the root", host + "/op:esc2", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"drive name that leaves the root", host + "/op:esc3", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
+		{"symlink named ..", host + "/op:esc4", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
+		{"name that cleans to ..", host + "/op:esc5", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"no directories", strings.TrimPrefix(closed.URL, "http://") + "/op:1", nil, errors.ErrCodeInvalidRequest, "no directories"},
 	}
 	for _, tt := range tests {
@@ -632,7 +636,7 @@ func TestRootedNames(t *testing.T) {
 	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), reg("d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
 		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
 		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/\\lead", "z"), reg("/.wh.c:", ""), reg("/.wh.\\gone", ""),
-		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
+		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader}, symlink("/bin", "usr/bin"))
 	var out bytes.Buffer
 	if err := rootedNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
 		t.Fatalf("rootedNames() error = %v", err)
@@ -660,9 +664,9 @@ func TestRootedNames(t *testing.T) {
 	}
 	opq := func(name string) string { return name + "/.wh..wh..opq=" }
 	want := []string{"/d/a=aaaa", "/=", "/x=x", "/" + long + "=f", "/d/l->/d/a", "/d/up->/d/../../x", "/d/abs->/../y", "/d/t->/d/s/../value", "/d/e=",
-		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a",
+		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a", "/bin->/usr/bin",
 		opq("/d/a"), "/d/.wh.gone=", opq("/x"), opq("/" + long), opq("/d/l"), opq("/d/up"), opq("/d/abs"), opq("/d/t"), opq("/d/e"),
-		opq("/" + longDir + "/l"), opq("/c:/x"), opq("/a\\b"), opq("/\\lead"), "/.wh.c:=", "/.wh.\\gone=", opq("/e/h")}
+		opq("/" + longDir + "/l"), opq("/c:/x"), opq("/a\\b"), opq("/\\lead"), "/.wh.c:=", "/.wh.\\gone=", opq("/e/h"), opq("/bin")}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
