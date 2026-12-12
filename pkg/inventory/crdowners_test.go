@@ -17,8 +17,12 @@ package inventory
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
-	"sync/atomic"
+	"strings"
+	"sync"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -294,32 +298,59 @@ func TestScanCRDOwnersCountsInstalledPerOwner(t *testing.T) {
 	}
 }
 
+// crdPage is a CRD list page as the apiserver serves it, with each item named
+// by names and helm-owned by release old in namespace old-system.
+func crdPage(continueToken string, names ...string) string {
+	items := make([]string, 0, len(names))
+	for _, name := range names {
+		items = append(items, fmt.Sprintf(`{"kind":"PartialObjectMetadata","apiVersion":"meta.k8s.io/v1",`+
+			`"metadata":{"name":%q,"labels":{%q:%q},"annotations":{%q:"old",%q:"old-system"}}}`,
+			name, labels.ManagedBy, helmManagedByValue, helmReleaseNameAnnotation, helmReleaseNamespaceAnnotation))
+	}
+
+	return fmt.Sprintf(`{"kind":"PartialObjectMetadataList","apiVersion":"meta.k8s.io/v1",`+
+		`"metadata":{"continue":%q},"items":[%s]}`, continueToken, strings.Join(items, ","))
+}
+
+// expiredCRDList is the 410 the apiserver answers an expired continue token
+// with, carrying fresh, a token into its latest snapshot.
+func expiredCRDList(fresh string) string {
+	return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","metadata":{"continue":%q},"status":"Failure",`+
+		`"message":"The provided continue parameter is too old","reason":"Expired","code":410}`, fresh)
+}
+
 func TestScanCRDOwnersPages(t *testing.T) {
 	t.Parallel()
 
 	want := gatewayOwner()
-	pages := []*metav1.List{
-		metadataPage("page-2", partialObject(crdGVK, "", "widgets.example.io", nil, nil)),
-		metadataPage("", helmOwnedCRD(want.Name, "old", "old-system")),
-	}
-	var calls atomic.Int32
-	client := scanClient()
-	client.PrependReactor("list", "customresourcedefinitions",
-		func(k8stesting.Action) (bool, runtime.Object, error) {
-			return true, pages[min(int(calls.Add(1)), len(pages))-1], nil
-		})
+	var mu sync.Mutex
+	var tokens []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.URL.Query().Get("continue")
+		mu.Lock()
+		tokens = append(tokens, token)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if token == "" {
+			_, _ = w.Write([]byte(crdPage("page-2", "widgets.example.io")))
 
-	got, err := scanCRDOwners(t.Context(), client, []CRDOwner{want})
+			return
+		}
+		_, _ = w.Write([]byte(crdPage("", want.Name)))
+	}))
+	t.Cleanup(srv.Close)
+
+	got, err := scanCRDOwners(t.Context(), metadataClient(t, srv), []CRDOwner{want})
 	if err != nil {
 		t.Fatalf("scanCRDOwners() error = %v", err)
 	}
 	if len(got.Findings) != 1 || got.Findings[0].LiveRelease != "old" {
 		t.Errorf("Findings = %+v, want the CRD on the second page", got.Findings)
 	}
-	// The fake client drops the continue token from the recorded action, so
-	// the count is what shows the list stopping on the page without one.
-	if calls.Load() != 2 {
-		t.Errorf("list calls = %d, want 2", calls.Load())
+	mu.Lock()
+	defer mu.Unlock()
+	if wantTokens := []string{"", "page-2"}; !reflect.DeepEqual(tokens, wantTokens) {
+		t.Errorf("continue tokens sent = %q, want %q", tokens, wantTokens)
 	}
 }
 
