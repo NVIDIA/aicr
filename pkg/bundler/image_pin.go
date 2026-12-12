@@ -112,7 +112,7 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 			}
 			ptr := reflect.ValueOf(m).Pointer()
 			if other, seen := ancestors[ptr]; seen && other != path[:i] {
-				return refuse(fmt.Sprintf("%q and %q are the same map, so a write through one changes the other", other, path[:i]))
+				return refuse(fmt.Sprintf("%s and %q are the same map, so a write through one changes the other", ancestorName(other), path[:i]))
 			}
 			ancestors[ptr] = path[:i]
 		}
@@ -127,4 +127,13 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 		return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("pin image %q", item.Image), err)
 	}
 	return nil
+}
+
+// ancestorName names an ancestor prefix in an error, calling the empty prefix
+// the values root.
+func ancestorName(prefix string) string {
+	if prefix == "" {
+		return "the values root"
+	}
+	return fmt.Sprintf("%q", prefix)
 }

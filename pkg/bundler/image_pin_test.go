@@ -489,9 +489,9 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 	}
 }
 
-// TestPinRenderedImageNamesFirstSortedPath repeats the call because map
-// iteration over two keys starts at the sorted-last key only about one time in
-// eight, so a single call would rarely catch an unsorted loop.
+// TestPinRenderedImageNamesFirstSortedPath repeats the call because a single
+// call misses an unsorted loop about one time in eight, when map iteration
+// over the two keys happens to start at the sorted-first key.
 func TestPinRenderedImageNamesFirstSortedPath(t *testing.T) {
 	item := pinItem(&bom.ImagePin{Tag: pinPath("z.tag")}, &bom.ImagePin{Reference: pinPath("a.image")})
 	for range 64 {
@@ -504,6 +504,18 @@ func TestPinRenderedImageNamesFirstSortedPath(t *testing.T) {
 		if t.Failed() {
 			return
 		}
+	}
+}
+
+// TestPinRenderedImageRefusesValuesHoldingThemselves stands apart from the
+// refusal table, whose DeepCopyMap of the values would recurse forever here.
+func TestPinRenderedImageRefusesValuesHoldingThemselves(t *testing.T) {
+	values := map[string]any{}
+	values["x"] = values
+	err := pinRenderedImage(values, pinItem(&bom.ImagePin{Reference: pinPath("x.image")}), pinTestDigest)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `the values root and "x" are the same map`)
+	if len(values) != 1 {
+		t.Errorf("values has %d keys after a refusal, want only x", len(values))
 	}
 }
 
