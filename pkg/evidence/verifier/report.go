@@ -122,15 +122,7 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 	if p == nil || len(p.CriteriaMatch.PerDimension) == 0 {
 		return
 	}
-	verdict := "✓ all recipe criteria dimensions satisfied"
-	switch {
-	case !p.CriteriaMatch.Matched:
-		verdict = "✗ one or more criteria dimensions mismatched"
-	case hasDimension(p.CriteriaMatch, fingerprint.DimensionUnknown):
-		verdict = "✓ no criteria dimensions mismatched; dimensions recorded as unknown were not verified (see rows)"
-	case hasDimension(p.CriteriaMatch, fingerprint.DimensionNotInferable):
-		verdict = "✓ criteria satisfied; opt-in-only dimensions recorded as not-inferable (see rows)"
-	}
+	verdict := fingerprintVerdict(p.CriteriaMatch)
 	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", verdict)
 	for _, d := range p.CriteriaMatch.PerDimension {
 		req := d.RecipeRequires
@@ -146,20 +138,48 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 	b.WriteString("\n")
 }
 
-// hasDimension reports whether any dimension carries the given match outcome.
+// fingerprintVerdict summarizes a MatchResult in one line.
 //
-// unknown and not-inferable are both absent values but are not equivalent, and
-// the verdict ranks them: not-inferable means an opt-in-only dimension is
-// expected to be absent, while unknown means the recipe named a value that
-// should have been determined and was not. Only the second leaves something
-// unverified, so it is the stronger caveat and is reported first.
-func hasDimension(m fingerprint.MatchResult, want fingerprint.DimensionMatch) bool {
+// A mismatch is the only outcome that fails: it alone clears Matched, and it
+// subsumes any caveat, so it is reported on its own.
+//
+// Otherwise the two absent outcomes are listed by name rather than ranked, and
+// both are reported when both occur. Naming them is what makes the line worth
+// reading: intent and platform are recorded as unknown on every run, because
+// pkg/fingerprint.MatchWith passes fingerprintCaptured=false for them and no
+// measurement can yield them, so a bare "some dimension is unknown" would be
+// true of every report and would distinguish nothing. Naming the dimensions
+// separates that routine case from the one this exists for — an accelerator
+// the recipe specified and the snapshot never resolved.
+func fingerprintVerdict(m fingerprint.MatchResult) string {
+	if !m.Matched {
+		return "✗ one or more criteria dimensions mismatched"
+	}
+	unknown := dimensionsWith(m, fingerprint.DimensionUnknown)
+	notInferable := dimensionsWith(m, fingerprint.DimensionNotInferable)
+	if len(unknown) == 0 && len(notInferable) == 0 {
+		return "✓ all recipe criteria dimensions satisfied"
+	}
+	verdict := "✓ no criteria dimensions mismatched"
+	if len(unknown) > 0 {
+		verdict += "; not verified: " + strings.Join(unknown, ", ")
+	}
+	if len(notInferable) > 0 {
+		verdict += "; opt-in-only, not inferable: " + strings.Join(notInferable, ", ")
+	}
+	return verdict + " (see rows)"
+}
+
+// dimensionsWith names the dimensions carrying the given match outcome, in the
+// order MatchWith emits them.
+func dimensionsWith(m fingerprint.MatchResult, want fingerprint.DimensionMatch) []string {
+	var names []string
 	for _, d := range m.PerDimension {
 		if d.Match == want {
-			return true
+			names = append(names, string(d.Dimension))
 		}
 	}
-	return false
+	return names
 }
 
 func writePhases(b *strings.Builder, p *attestation.Predicate) {
