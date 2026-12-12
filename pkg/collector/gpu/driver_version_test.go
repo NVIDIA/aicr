@@ -46,8 +46,8 @@ func TestReadDriverVersion(t *testing.T) {
 		{"sysfs garbage falls through to proc", "not-a-version\n", procBanner, "580.173.02"},
 		{"both unusable", "not-a-version\n", "no version here\n", ""},
 		// A bare integer is not a version. Relaxing the pattern's required dot
-		// to an optional one would resolve these to "580" and "", not the
-		// banner's version and "".
+		// to an optional one would resolve both rows to "580" — the sysfs value
+		// wins before procfs is read — rather than the banner's version and "".
 		{"bare integer in sysfs falls through to proc", "580\n", procBanner, "580.173.02"},
 		{"bare integer with no proc yields nothing", "580\n", "", ""},
 		// The cap bounds the read: a version beyond it is never seen. Without
