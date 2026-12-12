@@ -171,7 +171,8 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 // component in declaredRequiredComponents is checked without one. A file with
 // manifests entries is the only problem reported for it, whatever its pins
 // and registry entry. So is any other file on a component the registry
-// deploys with no Helm chart. make bom-docs rejects both outright.
+// deploys with no Helm chart. make bom-docs rejects both outright for a
+// component in the registry.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
