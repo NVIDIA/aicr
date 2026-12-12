@@ -79,25 +79,35 @@ If `provider-id` is absent, check `K8s.server.version` for vendor substrings.
 
 ### Step 3: Extract GPU Info
 
-Key fields from `GPU.smi`:
+Key fields from `GPU.hardware`:
 
 | Field | Example | Significance |
 |-------|---------|-------------|
-| `gpu.model` | NVIDIA GB300 | Maps to accelerator criteria |
-| `gpu.product-architecture` | Blackwell | GPU generation |
+| `model` | vera-rubin-nvl72 | Normalized SKU resolved from the PCI device ID; absent when the ID is unrecognized, and when the node carries more than one distinct SKU (deliberate, so heterogeneity is not flattened to whichever device enumerated first) |
+| `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
-| `driver` | 580.126.16 | NVIDIA driver version |
-| `cuda-version` | 13.0 | CUDA toolkit version |
-| `gpu.addressing-mode` | ATS | ATS = unified CPU-GPU memory (Grace) |
-| `gpu.persistence-mode` | Disabled/Enabled | Should be Enabled for production |
-| `gpu.vbios-version` | 97.10.4A.00.1A | Firmware version |
-| `gpu.gsp-firmware-version` | 580.126.16 | GSP firmware |
+| `driver-loaded` | true | Whether the nvidia kernel module is loaded |
+| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded, and when it is loaded but neither source file yields a version — the latter is a node anomaly the collector warns about, not "no driver" |
+| `detection-source` | nfd | How the hardware was enumerated |
 
-**Accelerator mapping** (case-insensitive, on whole words of the model name split
-at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does not
-matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
+Detection is driver-free: it reads PCI identity from sysfs and never links NVML
+or executes `nvidia-smi`. An earlier `GPU.smi` subtype did shell out to
+`nvidia-smi` and carried CUDA, VBIOS, GSP-firmware, persistence-mode and
+addressing-mode readings; it was removed once the PCI device ID could name the
+SKU, so none of those appear in a current snapshot. Do not look for them, and do
+not substitute a proxy: GPU persistence mode in particular is a per-GPU setting
+that only `nvidia-smi` reported, and `nvidia-persistenced.service` being active
+does not establish it — the daemon keeps running after `nvidia-smi -pm 0`
+disables persistence on every GPU. A current snapshot cannot tell you the
+persistence mode.
 
-| gpu.model word(s) | Accelerator |
+**Accelerator mapping** (case-insensitive, on whole words of the product name
+split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does
+not matter: `GB200` is never read as `B200`, nor `L40S` as `L4`). This maps the
+`nvidia.com/gpu.product` label value; `GPU.hardware.model` is already a
+normalized SKU and needs no mapping:
+
+| gpu.product word(s) | Accelerator |
 |-------------------|-------------|
 | `VR NVL72` | vera-rubin-nvl72 |
 | `GB300` | gb300 |
@@ -252,7 +262,11 @@ existence of an external database such as RDS. Never infer
 
 ### Step 8: Check SystemD Services
 
-From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`:
+From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`
+— the three units the collector gathers by default
+(`pkg/collector/factory.go`). Any other unit, `nvidia-persistenced.service`
+among them, is collected only if the caller configured it, which no shipped
+snapshot path does:
 
 | Field | What to Check |
 |-------|---------------|
@@ -278,13 +292,13 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 ## Provider-Differentiating Insights
 ### 1. Provider Type (cloud vs bare-metal, managed vs self-managed)
 ### 2. CPU Architecture (homogeneous vs heterogeneous, ARM vs x86)
-### 3. GPU Hardware (model, architecture, memory, driver, CUDA, MIG, persistence)
+### 3. GPU Hardware (model, driver, count from `GPU.hardware`; family, memory, CUDA, MIG from `nvidia.com/*` labels)
 ### 4. Network Topology (NVLink blocks, cliques, compute domains, RDMA, SR-IOV)
 ### 5. Management Layer (K8SaaS, NVSentinel health, cordon state)
 ### 6. Job Scheduling (Slurm/Slinky presence, HPC vs cloud-native)
 ### 7. Networking Stack (CNI, RDMA, SR-IOV, DOCA/MOFED)
 ### 8. Security (Confidential Computing, PSA, DRA)
-### 9. Operational Signals (sysctl tuning, hugepages, persistence mode)
+### 9. Operational Signals (sysctl tuning, hugepages)
 
 ## Software Stack
 ### Key Container Images (table)
@@ -294,8 +308,8 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 List nodes by rack/block/pool
 
 ## Operational Flags
-Anything unusual: GPU health issues, disabled persistence mode,
-missing hugepages, NVSentinel remediation failures, etc.
+Anything unusual: GPU health issues, missing hugepages, NVSentinel
+remediation failures, etc.
 ```
 
 ## What Makes Each Provider Unique
@@ -320,7 +334,6 @@ missing hugepages, NVSentinel remediation failures, etc.
 - ARM64 Grace CPUs (heterogeneous with x86 head node)
 - Slurm/Slinky HPC scheduling
 - RDMA + SR-IOV networking with DOCA drivers
-- ATS GPU addressing mode (unified memory)
 - Liquid-cooled chassis machine types (LCC in machine name)
 
 ### Self-Managed / Kind
