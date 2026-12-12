@@ -593,10 +593,11 @@ regular, init and ephemeral container in the pod specs, injected ones such as
 those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
 deleted after it succeeds.
 
-A declared image is listed at the reference its `images.yaml` names (see
+A declared image with no `template`, or whose template does not resolve, is
+listed at the reference its `images.yaml` names (see
 [Declared Images](#declared-images)). When a `--set` override changes the
-registry or tag the operator reads, the cluster pulls a reference the list
-does not name, so the tool prints it as missing.
+registry or tag the operator reads for such an image, the cluster pulls a
+reference the list does not name, so the tool prints it as missing.
 
 #### Running the comparison
 
@@ -712,9 +713,12 @@ charts:
   Read it from the chart and operator source at that version, and check
   that it pulls, for example with `crane digest`.
 - `template` rebuilds the reference from the rendered containers. Add one
-  whenever the reference comes from the render, such as an env var or
-  flag on the operator container. `image` stays the reference at the base
-  `values.yaml`. The template is a Go `text/template` with these
+  whenever the reference comes from the chart render, such as an env var
+  or flag on the operator container. An image whose reference only a
+  component manifest sets takes no template, and a template reads no env
+  var, flag or container name that a component manifest also sets.
+  `image` stays the reference at the base `values.yaml`. The template is a
+  Go `text/template` with these
   functions. Each fails when the render sets more than one distinct
   value, and each but `envOr` fails when it sets none:
   - `env NAME`, the value of env var `NAME` on any container
@@ -744,21 +748,22 @@ charts:
     source: INIT_REPOSITORY env of the operator, tagged with its own tag.
   ```
 
-  Only the BOM generator behind `make bom-docs` resolves the template
-  today.
   `make bom-docs` fails unless the template resolves to `image` in the
   render of each chart version it surveys, the registry pin and every
   overlay or mixin variant, with the base `values.yaml`. The component's
-  manifests count too, rendered with that `values.yaml` the way every
+  manifests are rendered too, with that `values.yaml` the way every
   deployer but Flux renders them, and one that does not render fails the
   check. Flux ships manifests unrendered in a generated `<name>-pre` or
   `<name>-post` chart and renders them with that chart name and the AICR
   version, so a manifest that reads `.Chart.Name` or `.Chart.Version`
   renders differently there. The check needs a chart render, so
   `-skip-helm` and a chart that fails to render skip it, and
-  `make bom-docs` fails on a failed render anyway. `aicr mirror list` resolving the template follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
-  operator compiles in, which no value changes, needs no template.
+  `make bom-docs` fails on a failed render anyway. `aicr mirror list` also
+  resolves the template, against the chart render only and not the
+  component's manifests. So `make bom-docs` also fails when a template reads
+  a value from one of the component's manifests, such as an env var, a flag
+  or an image tag, even when the template resolves to `image`. A reference
+  the operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
   `rendered`, or both. A chart version whose operator launches no image
@@ -880,7 +885,7 @@ component that deploys no Helm chart has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
 such a component that lists no `launched` images makes the file invalid.
 `make bom-docs` also fails when a template does not resolve to its
-`image`.
+`image`, or reads a value from one of the component's manifests.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart
@@ -905,9 +910,16 @@ bump that touches only `recipes/` runs it.
 adds the `launched` images of the entry for the chart repository, chart
 and version the recipe deploys, matched the same way as for the BOM. It
 reads the file through the recipe's data, so `components/<name>/images.yaml`
-in a `--data` directory replaces the embedded one. A declared image is listed
-at the reference the file names. A `--set` override of the registry or tag
-the operator reads does not change it. Where the BOM fails, `mirror list`
+in a `--data` directory replaces the embedded one. An image with a
+`template` is listed at the reference the template resolves to in the chart
+render, which uses the recipe's values and any `--set` override, so it
+follows an override of the registry or tag the operator reads. The
+component's manifests are not read for it. An image with no template is
+listed at the reference the file names. A template that does not resolve
+lists its image at the reference the file names, with a warning that names
+the image and gives the reason. When the chart does not render, or its
+render does not parse, every templated image is listed that way, with one
+warning for the component. Where the BOM fails, `mirror list`
 warns on the component and omits its declared images, still listing its
 other images, when:
 

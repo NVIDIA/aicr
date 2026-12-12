@@ -84,8 +84,9 @@ supply-chain dashboards without conversion.
   missing file for a component in `launchingComponents` in
   `pkg/bom/declared.go` fails the run in every mode. An entry of such a
   component that lists no `launched` images makes the file invalid. A
-  template that does not resolve to its `image` fails the run too, but
-  only without `-skip-helm` and when the chart renders with no warning. See
+  template that does not resolve to its `image`, or that reads a value from
+  one of the component's manifests, fails the run too, but only without
+  `-skip-helm` and when the chart renders with no warning. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest
