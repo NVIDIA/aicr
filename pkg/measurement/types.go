@@ -33,7 +33,9 @@ const (
 	KeyGPUModel  = "model"
 	KeyGPUCount  = "gpu-count"
 
-	// GPU hardware detection keys (NFD-based, no driver required)
+	// GPU hardware detection keys. Detection itself is NFD-based and needs no
+	// driver; driver-version is a kernel-file read, present only while the
+	// module is loaded.
 	KeyGPUPresent         = "gpu-present"
 	KeyGPUDriverLoaded    = "driver-loaded"
 	KeyGPUDriverVersion   = "driver-version"

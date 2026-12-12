@@ -81,7 +81,11 @@ Each `/proc` read (sysctl, `/proc/cmdline`, `/proc/modules`) is abandoned if it 
 
 **GPU Hardware:**
 - Source: NFD/PCI enumeration via sysfs (driver-free; no `nvidia-smi`)
-- Data: GPU presence, count, kernel-module state, and the accelerator SKU resolved from the PCI device ID
+- Data: GPU presence, count, kernel-module state, the accelerator SKU resolved
+  from the PCI device ID, and — when the module is loaded — the running driver
+  version, read from `/sys/module/nvidia/version` and falling back to the NVRM
+  banner in `/proc/driver/nvidia/version`. The version is omitted when the
+  module is not loaded or neither file yields one
 
 ### Snapshot Data Structure
 

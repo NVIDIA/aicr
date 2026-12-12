@@ -43,9 +43,28 @@ var driverVersionTimeout = defaults.HostReadTimeout
 
 // driverVersionPattern matches a dotted numeric driver version such as
 // "580.173.02" or "615.23". Used to validate the sysfs read as well as to
-// extract the version from the procfs banner, so a banner word is never
-// mistaken for a version.
+// extract the version from the procfs banner. At least one dot is required, so
+// neither a banner word nor a bare integer is mistaken for a version.
 var driverVersionPattern = regexp.MustCompile(`\b\d+(?:\.\d+)+\b`)
+
+// withDriverVersion returns info with DriverVersion filled from the given
+// paths, and is a no-op when the module is not loaded: the files exist only
+// while it is, so reading them otherwise could only report a stale version.
+func withDriverVersion(ctx context.Context, info *HardwareInfo, sysfsPath, procPath string) *HardwareInfo {
+	if !info.DriverLoaded {
+		return info
+	}
+	info.DriverVersion = readDriverVersion(ctx, sysfsPath, procPath)
+	if info.DriverVersion == "" {
+		// A loaded module whose version will not resolve is an anomaly, and the
+		// snapshot records only its absence. Name the paths so the gap is
+		// diagnosable.
+		slog.Warn("nvidia module is loaded but its version could not be read",
+			slog.String("sysfsPath", sysfsPath),
+			slog.String("procPath", procPath))
+	}
+	return info
+}
 
 // readDriverVersion returns the running NVIDIA kernel-module version, or ""
 // when neither source yields a usable value.
@@ -65,10 +84,11 @@ func readDriverVersion(ctx context.Context, sysfsPath, procPath string) string {
 // before ctx ends.
 //
 // The read runs on its own goroutine and is abandoned rather than joined,
-// mirroring pkg/collector/os.readHostFile: /proc/driver/nvidia/version is an
-// NVRM handler that takes the driver's RM lock, and a procfs handler blocked
-// on a kernel lock sleeps uninterruptibly, out of reach of ctx and signals. A
-// size cap bounds how much is read, not how long it takes.
+// mirroring pkg/collector/os.readHostFile. The procfs handler itself only
+// prints two static strings, but it is bound to nv_system_pm_lock, which the
+// module holds across suspend and resume; a procfs handler blocked on a kernel
+// lock sleeps uninterruptibly, out of reach of ctx and signals. A size cap
+// bounds how much is read, not how long it takes.
 func readHostVersionFile(ctx context.Context, path string) string {
 	// Buffered so an abandoned read that eventually returns can still exit.
 	done := make(chan string, 1)

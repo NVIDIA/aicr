@@ -15,6 +15,7 @@
 package gpu
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,11 @@ func TestReadDriverVersion(t *testing.T) {
 		{"sysfs blank falls through to proc", "\n", procBanner, "580.173.02"},
 		{"sysfs garbage falls through to proc", "not-a-version\n", procBanner, "580.173.02"},
 		{"both unusable", "not-a-version\n", "no version here\n", ""},
+		// A bare integer is not a version. Relaxing the pattern's required dot
+		// to an optional one would resolve these to "580" and "", not the
+		// banner's version and "".
+		{"bare integer in sysfs falls through to proc", "580\n", procBanner, "580.173.02"},
+		{"bare integer with no proc yields nothing", "580\n", "", ""},
 		// The cap bounds the read: a version beyond it is never seen. Without
 		// the io.LimitReader this case would resolve to "620.70.10".
 		{"version past the cap is not read", strings.Repeat("x", int(defaults.GPUDriverVersionMaxBytes)+1) + " 620.70.10\n", "", ""},
@@ -126,5 +132,76 @@ func TestDriverVersionPathsAreHostPaths(t *testing.T) {
 	}
 	if procDriverVersionPath != "/proc/driver/nvidia/version" {
 		t.Errorf("procDriverVersionPath = %q", procDriverVersionPath)
+	}
+}
+
+// TestReadDriverVersionContextCancelled covers the ctx.Done() arm: the caller's
+// deadline ends the wait even while driverVersionTimeout has far to run.
+func TestReadDriverVersionContextCancelled(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "proc-version")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo unsupported here: %v", err)
+	}
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+			_ = f.Close()
+		}
+		_ = os.Remove(fifo)
+	})
+
+	// Far above both the cancellation below and the test's own deadline, so a
+	// return through the timer would mean the ctx arm never fired.
+	restore := driverVersionTimeout
+	driverVersionTimeout = time.Hour
+	t.Cleanup(func() { driverVersionTimeout = restore })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if got := readDriverVersion(ctx, filepath.Join(dir, "absent"), fifo); got != "" {
+		t.Errorf("readDriverVersion() = %q, want %q", got, "")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("read outlived its context: took %v", elapsed)
+	}
+}
+
+// TestWithDriverVersion covers the production path Detect takes, including the
+// guard: an unloaded module reports no version even when the files are there.
+func TestWithDriverVersion(t *testing.T) {
+	tests := []struct {
+		name         string
+		driverLoaded bool
+		sysfs        string // file content; "" means the file is absent
+		proc         string
+		want         string
+	}{
+		{"loaded, sysfs present", true, "620.70.10\n", "", "620.70.10"},
+		{"loaded, proc fallback", true, "", procBanner, "580.173.02"},
+		{"loaded, neither file present", true, "", "", ""},
+		{"not loaded, files present", false, "620.70.10\n", procBanner, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			sysfsPath := filepath.Join(dir, "sysfs-version")
+			procPath := filepath.Join(dir, "proc-version")
+			if tt.sysfs != "" {
+				writeFile(t, sysfsPath, tt.sysfs)
+			}
+			if tt.proc != "" {
+				writeFile(t, procPath, tt.proc)
+			}
+
+			got := withDriverVersion(t.Context(), &HardwareInfo{DriverLoaded: tt.driverLoaded}, sysfsPath, procPath)
+			if got.DriverVersion != tt.want {
+				t.Errorf("DriverVersion = %q, want %q", got.DriverVersion, tt.want)
+			}
+			if got.DriverLoaded != tt.driverLoaded {
+				t.Errorf("DriverLoaded = %v, want %v", got.DriverLoaded, tt.driverLoaded)
+			}
+		})
 	}
 }
