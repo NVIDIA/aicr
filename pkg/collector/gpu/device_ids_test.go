@@ -86,6 +86,10 @@ func TestSKUForDeviceID(t *testing.T) {
 		// NVSwitch (not a GPU class device),
 		{"A100 NVSwitch", "1af1", ""},
 
+		// Subsystem-qualified: 3041 alone never identifies a SKU, because
+		// NVIDIA reuses it beyond this table's scope. See TestSKUForDevice.
+		{"Vera Rubin NVL72 device ID alone", "3041", ""},
+
 		// Edge cases.
 		{"empty", "", ""},
 		{"unknown id", "ffff", ""},
@@ -94,6 +98,38 @@ func TestSKUForDeviceID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := skuForDeviceID(tt.deviceID); got != tt.want {
 				t.Errorf("skuForDeviceID(%q) = %q, want %q", tt.deviceID, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestSKUForDevice covers the subsystem-qualified lookup. The paired cases are
+// the point: the same device ID must resolve to Vera Rubin NVL72 for the board
+// this table covers and to "" for one it does not, so a device ID NVIDIA
+// reuses cannot fail open into a supported SKU.
+func TestSKUForDevice(t *testing.T) {
+	tests := []struct {
+		name            string
+		deviceID        string
+		subsystemDevice string
+		want            string
+	}{
+		{"Vera Rubin NVL72", "3041", "221a", "vera-rubin-nvl72"},
+		{"NVL4 vGPU profile shares the device ID", "3041", "23cd", ""},
+		{"unknown subsystem on a qualified device", "3041", "ffff", ""},
+		{"missing subsystem on a qualified device", "3041", "", ""},
+		{"uppercase subsystem", "3041", "221A", "vera-rubin-nvl72"},
+		{"0x-prefixed subsystem", "0x3041", "0x221a", "vera-rubin-nvl72"},
+		// An unqualified device ID ignores the subsystem entirely.
+		{"unqualified device ignores subsystem", "2330", "ffff", "h100"},
+		{"unqualified device with no subsystem", "26b9", "", "l40s"},
+		{"unknown device with a known subsystem", "ffff", "221a", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := skuForDevice(tt.deviceID, tt.subsystemDevice); got != tt.want {
+				t.Errorf("skuForDevice(%q, %q) = %q, want %q",
+					tt.deviceID, tt.subsystemDevice, got, tt.want)
 			}
 		})
 	}
