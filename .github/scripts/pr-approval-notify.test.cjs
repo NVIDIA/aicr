@@ -646,6 +646,10 @@ test('flags paths that decide what CI runs', async t => {
     ['Makefile', 'Makefile'],
     ['build/release.mk', 'Makefile'],
     ['GNUmakefile', 'Makefile'],
+    ['validators/performance/aiperf-bench.Dockerfile', 'container build'],
+    ['validators/performance/requirements.txt', 'Python dependencies'],
+    ['validators/performance/requirements-overrides.txt', 'Python dependencies'],
+    ['pkg/bundler/deployer/helm/templates/deploy.sh.tmpl', 'script'],
     ['makefile', 'Makefile'],
     ['.goreleaser.yaml', 'goreleaser config'],
     ['tools/bom/main.go', 'tools/'],
@@ -825,6 +829,16 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `docker.io/evilorg`: `recipes/components/x/values.yaml`',
     ],
     ['a Docker Hub org main uses', 'recipes/components/x/values.yaml', '  image: percona/x:1.0', 'no flags'],
+    [
+      'a Docker Hub image with an inline comment',
+      'recipes/components/x/values.yaml', '  image: fluent/fluent-bit:3.2  # log collector',
+      'flags: image or chart source not used on main `docker.io/fluent`: `recipes/components/x/values.yaml`',
+    ],
+    [
+      'a new publisher in the operator chart',
+      'charts/aicr-operator/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
+      'flags: image or chart source not used on main `registry.attacker.dev`: `charts/aicr-operator/templates/registry.yaml`',
+    ],
     [
       'an image under a key that names no source',
       'kwok/x/deploy.yaml', '      name: evil.io/payload:1',
