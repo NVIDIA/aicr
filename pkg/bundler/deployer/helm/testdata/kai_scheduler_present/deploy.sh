@@ -227,8 +227,8 @@ fi
 # Remediation commands printed below are meant to be copy-pasted, so they carry
 # the same connection this script acts on rather than whatever the reader's
 # ambient kubeconfig happens to select. Several of those commands delete
-# webhooks, APIServices, or CRDs, so a hint that silently resolves elsewhere
-# is worse than no hint.
+# webhooks or APIServices, so a hint that silently resolves elsewhere is worse
+# than no hint.
 #
 # Both halves of the selection are carried, not just the context: a cluster
 # chosen through KUBECONFIG alone has an empty KUBE_CONTEXT, and a hint
@@ -469,15 +469,17 @@ else
   echo "NOTE: jq not found — skipping API service pre-flight checks."
 fi
 
-# Check for orphaned CRDs from previous deployments.
-# Scoped to CRD groups belonging to components in this bundle to avoid
-# false positives from unrelated platform installs on shared clusters.
+# List the CRDs already present in the groups the releases in this bundle
+# install, matched exactly: a subgroup of a scanned group is scanned only when
+# the bundle installs the release that owns it. No delete hint: a chart's
+# crds/ directory leaves no owner on a CRD, so one from an earlier run of this
+# bundle or from a provider looks the same as a leftover.
 ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} kai.scheduler scheduling.run.ai"
 for group in ${ORPHANED_CRD_GROUPS}; do
-  orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "\.${group}$" || true)
-  if [[ -n "${orphaned}" ]]; then
-    echo "WARNING: orphaned CRDs from previous deployment: ${orphaned}"
-    echo "  These may cause conflicts. Delete with: ${KUBECTL_HINT} delete ${orphaned}"
+  existing=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group//./\\.}$" || true)
+  if [[ -n "${existing}" ]]; then
+    echo "NOTE: CRDs already present in ${group}: ${existing}"
+    echo "  Expected on a re-run or when another installer owns them. Left over from a removed install, they may conflict."
   fi
 done
 

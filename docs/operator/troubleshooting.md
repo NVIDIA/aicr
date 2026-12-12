@@ -176,7 +176,7 @@ get registry credentials:
 Resolution resumes once credentials work.
 
 **`RegistryCredentialsStale`** (`EngineAvailable=False`, `aws` only). Argo CD's
-`repo-creds` Secret holds a token that expires within an hour, or none. The
+`repo-creds` Secret holds a token that expires within 75 minutes, or none. The
 operator refreshes it at start and every 6 hours; after a failed refresh it
 retries with backoff from 10 seconds to 5 minutes, logging each failure. No new
 rollout or step starts while it is stale. Fix the AWS identity; the next retry,
@@ -195,19 +195,21 @@ after the refresh.
 
 **Minting a new ECR token fails while the current one is valid** (`aws`
 only). The operator keeps using its current token for its own registry calls
-and pushing Jobs until it has an hour left, and Argo CD keeps the token in
-`repo-creds`. `EngineAvailable` stays `True`, and its message says when minting
-started to fail and why. `aicr_operator_registry_token_mint_failures_total`
-counts each failure, and the refresh timestamp stays at the last success. Fix
-the AWS identity as above. Once the token is within an hour of expiry, this
-turns into `RegistryCredentialsStale`.
+and pushing Jobs until it has 75 minutes left, enough for the longest pushing
+Job (deployment validation: 70 minutes plus its termination grace), and Argo
+CD keeps the token in `repo-creds`. `EngineAvailable` stays `True`, and its
+message says when minting started to fail and why.
+`aicr_operator_registry_token_mint_failures_total` counts each failure, and
+the refresh timestamp stays at the last success. Fix the AWS identity as
+above. Once the token is within 75 minutes of expiry, this turns into
+`RegistryCredentialsStale`.
 
 An operator that restarts or takes over leadership during the outage holds no
 token of its own. Its registry calls and pushing Jobs fail with
 `RegistryCredentialsUnavailable` until a mint succeeds. Argo CD keeps using
 the token in `repo-creds` only until it expires. The `EngineAvailable` message
-says the operator holds no token it can use, and within an hour of the token's
-expiry this turns into `RegistryCredentialsStale`.
+says the operator holds no token it can use, and within 75 minutes of the
+token's expiry this turns into `RegistryCredentialsStale`.
 
 ## AICR version mismatch
 
@@ -475,8 +477,8 @@ deleted when the rollout ends. Each failed run is recorded as an
 `AICRRunFailed` Event on the runtime, which the cluster keeps only for its
 Event TTL (an hour by default), and as an `AICR run failed` line in the
 operator's log. Retries lengthen `Validating`, never past
-`spec.rollout.deadline`: each run is bounded by the hour a validation Job is
-allowed and by the time the rollout has left.
+`spec.rollout.deadline`: each run is bounded by the 70 minutes a validation
+Job is allowed and by the time the rollout has left.
 
 **Validation failed.** The rollout ends `Failed`. AICR exits 8 when checks
 fail, after pushing their evidence, and 2 when it refuses the recipe or its

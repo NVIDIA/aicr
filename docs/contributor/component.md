@@ -111,7 +111,7 @@ in `recipes/components/my-operator/images.yaml` so the BOM and
 - `storageClassPaths:` — where `--storage-class` is injected
 - `sharedStorageClassPaths:` — where `--shared-storage-class` is injected
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
-- `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
+- `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs`, `diffAPIVersions` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
 
 **6. Run `make bom-docs`** and commit the regenerated
 `docs/user/container-images.md` in the same PR. CLAUDE.md treats this
@@ -155,7 +155,7 @@ One-liner per field:
 | `helm.defaultRepository` | Helm repo URL injected when an overlay leaves it empty |
 | `helm.defaultChart` | Chart name (e.g. `nvidia/gpu-operator`) |
 | `helm.defaultVersion` | Default chart version |
-| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
+| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version. An overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin, since the entry holds no digest for it. Overlays and mixins cannot set a digest of their own: `componentRefs[].archiveDigest` is rejected there, and a recipe whose `archiveDigest` differs from this digest for the same pin is rejected with `CONFLICT` |
 | `helm.defaultNamespace` | Install namespace |
 | `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
 | `kustomize.defaultSource` | Git repository URL |
@@ -182,7 +182,7 @@ One-liner per field:
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
 | `telemetry.promqlServer` | `namespaceSelectorPaths`, `monitorSelectorPaths`, `scrapeClassesPath`: value paths the bundler owns on the runtime Prometheus server and fills from the enabled consumers' declarations |
 | `argocd.syncRetry` | Default `spec.syncPolicy.retry` (`limit`, `backoff.duration`, `backoff.factor`, `backoff.maxDuration`) for the component's primary Argo CD Application, applied only when the recipe includes every component in `whenComponents`. A bundle-wide sync retry replaces it. `dynamo-platform` uses it to wait out its Grove preflight hook |
-| `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` | Narrow service-specific flags (see godoc) |
+| `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs`, `diffAPIVersions` | Narrow service-specific flags (see godoc) |
 
 ## `nodeScheduling.system` vs `accelerated`
 
@@ -744,19 +744,33 @@ charts:
     source: INIT_REPOSITORY env of the operator, tagged with its own tag.
   ```
 
-  Only the parser reads the template today. A `make bom-docs` check that
-  it resolves to `image`, and `aicr mirror list` resolving it, follow in
+  Only the BOM generator behind `make bom-docs` resolves the template
+  today.
+  `make bom-docs` fails unless the template resolves to `image` in the
+  render of each chart version it surveys, the registry pin and every
+  overlay or mixin variant, with the base `values.yaml`. The component's
+  manifests count too, rendered with that `values.yaml` the way every
+  deployer but Flux renders them, and one that does not render fails the
+  check. Flux ships manifests unrendered in a generated `<name>-pre` or
+  `<name>-post` chart and renders them with that chart name and the AICR
+  version, so a manifest that reads `.Chart.Name` or `.Chart.Version`
+  renders differently there. The check needs a chart render, so
+  `-skip-helm` and a chart that fails to render skip it, and
+  `make bom-docs` fails on a failed render anyway. `aicr mirror list` resolving the template follows in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
   operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
-  `rendered`, or both. Each item's `image` is the reference the chart
-  renders, with its tag, and the item has exactly one of a non-empty
-  `pins` and `blockedBy`. One item covers one image, and its `pins` list
-  every values path that renders that image. `blockedBy` is the https URL
-  of the upstream issue, for an image no chart value can pin. Each pin
-  names one value that pins the image, as a dot-separated path into the
-  chart's values, in exactly one form:
+  `rendered`, or both. A chart version whose operator launches no image
+  and whose chart renders none by tag has no valid entry, so a file cannot
+  record a `rendered` list for another version the BOM surveys. Each
+  item's `image` is the reference the chart renders, with its tag, and the
+  item has exactly one of a non-empty `pins` and `blockedBy`. One item
+  covers one image, and its `pins` list every values path that renders
+  that image. `blockedBy` is the https URL of the upstream issue, for an
+  image no chart value can pin. Each pin names one value that pins the
+  image, as a dot-separated path into the chart's values, in exactly one
+  form:
 
   ```yaml
   rendered:
@@ -778,10 +792,26 @@ charts:
   Read each path from the chart's templates at that version, not from the
   value's name. An entry with no `rendered` list, or an empty one, has not
   recorded its rendered images. A non-empty list must name every image the
-  chart renders that is not already pinned by digest, and no other.
+  chart renders that is not already pinned by digest, and no other, apart
+  from the images the check below does not cover.
 
-  Nothing checks a list against the chart or writes its pins yet. Both
-  follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  `make bom-docs` checks the list of each chart version it surveys, the
+  registry pin and each overlay or mixin variant. It renders the chart with
+  the component's `values.yaml`, and fails when the chart renders an image
+  by tag that the list does not name, or the list names an image the chart
+  does not render. The failure names the component, chart version and
+  image. `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does
+  not run this check, and neither does `make test`. The check covers the
+  images the BOM lists. A reference with no tag, no digest and no registry
+  host, such as `busybox`, is not in the BOM, so the list cannot name it
+  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
+  listed but not rendered. Nor does the check cover a driver descriptor,
+  such as a ClusterPolicy `spec.driver`. Its operator completes the tag
+  with the node OS, so no values path pins one image, and the list does not
+  name it.
+
+  Nothing proves that a pin path pins its image, or writes these pins, yet.
+  Both follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, a duplicate entry or image,
   an entry with no launched or rendered image, a launched image with no tag
@@ -822,6 +852,8 @@ entries from other repositories match, when the file is invalid, when a
 component that deploys no Helm chart has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
 such a component that lists no `launched` images makes the file invalid.
+`make bom-docs` also fails when a template does not resolve to its
+`image`.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart
@@ -831,12 +863,12 @@ entry, when an entry matches none of them, when the file is invalid, or
 when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
-matches the new version, so re-reading the images the operator launches
-at the new pin and, for any `rendered` list, which images the chart
-renders by tag and every values path that renders each, is a manual
-check. The entry for the old pin goes in the same
-change once nothing pins it. The test reads the recipes
-and the registry only, and renders no chart. In CI it runs in the
+matches the new version. `make bom-docs` checks which images a
+`rendered` list names, for each version it surveys, so re-reading the
+images the operator launches at the new pin, and the values paths of any
+`rendered` list, is a manual check. The entry for the old pin goes in the
+same change once nothing pins it. The test reads the recipes and the
+registry only, and renders no chart. In CI it runs in the
 `Race + coverage` job of the merge gate's `tests` job, which runs for
 every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
 touches only `recipes/` runs it.

@@ -142,6 +142,22 @@ recipes:
     sources:
       - slug: 5bf9e82f0e90a11528ac85f4bcb866c8
         class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-inference
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-inference-dynamo
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-training
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
   - id: vr200-nvke-ubuntu-inference-dynamo
     sources:
       - slug: c0e6951cd501b85118706a01b76f2bb5

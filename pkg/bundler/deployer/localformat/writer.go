@@ -46,11 +46,11 @@ type Component struct {
 	ChartName  string
 	Version    string
 	IsOCI      bool
-	// ChartDigest is the registry-pinned sha256:<hex> of the chart archive,
-	// checked against the pulled bytes when the chart is vendored (see
-	// VerifyChartDigest). Callers set it from deployer.ResolveChartDigests,
-	// which leaves it empty for a ref that overrides source, chart or
-	// version, because the pin identifies the registry's chart only.
+	// ChartDigest is the pinned sha256:<hex> of the chart archive, checked
+	// against the pulled bytes when the chart is vendored (see
+	// VerifyChartDigest). Callers set it from deployer.ResolveChartDigests:
+	// the registry's helm.defaultDigest for a ref that keeps its entry's
+	// chart pin, else the recipe's componentRefs[].archiveDigest.
 	ChartDigest string
 	// Kustomize (empty for helm components)
 	Tag  string

@@ -1238,7 +1238,8 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 	fail-loud signal for offline deployability — vendored bundles silently
 	install a frozen chart version even after upstream yank. A chart that keeps
 	its registry pin must match the registry's helm.defaultDigest when one is
-	set, or the bundle fails. Requires the 'helm' binary on PATH at bundle time.`,
+	set, or else the recipe's componentRefs[].archiveDigest when that is set,
+	or the bundle fails. Requires the 'helm' binary on PATH at bundle time.`,
 				Category: "Deployment",
 			},
 			&cli.BoolFlag{

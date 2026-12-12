@@ -93,6 +93,7 @@ func FromMeasurements(measurements []*measurement.Measurement) *Fingerprint {
 	if topo != nil {
 		reconcileAccelerator(fp, topo)
 		reconcileManagedService(fp, topo)
+		reconcileMistralService(fp, topo)
 	}
 	if gpu != nil {
 		populatePCIDiscovery(fp, gpu)
@@ -114,6 +115,25 @@ func reconcileManagedService(fp *Fingerprint, topo *measurement.Measurement) {
 	for _, value := range distinctLabelValues(st, label) {
 		if strings.HasPrefix(value, "mk8snodegroup-") && len(value) > len("mk8snodegroup-") {
 			fp.Service = Dimension{Value: string(recipe.CriteriaServiceMK8s), Source: "nodeTopology.label." + label}
+			return
+		}
+	}
+}
+
+// reconcileMistralService requires a Mistral node-pool label as well as the
+// Metal3 provider: Metal3 alone identifies only the bare-metal provisioner.
+func reconcileMistralService(fp *Fingerprint, topo *measurement.Measurement) {
+	if fp.Service.Value != string(recipe.CriteriaServiceMetal3) && !strings.HasPrefix(fp.Service.Value, "metal3://") {
+		return
+	}
+	const label = "mistralcompute.ai/node-pool"
+	st := topo.GetSubtype(subtypeTopologyLabel)
+	if st == nil {
+		return
+	}
+	for _, value := range distinctLabelValues(st, label) {
+		if value != "" {
+			fp.Service = Dimension{Value: string(recipe.CriteriaServiceMistral), Source: "nodeTopology.label." + label}
 			return
 		}
 	}
@@ -518,4 +538,36 @@ func normalizeOSID(id string) string {
 	default:
 		return ""
 	}
+}
+
+// GPUNodeLabelsMissing reports whether measurements show NVIDIA GPU hardware
+// on the agent's node while no node carries the nvidia.com/gpu.product label,
+// which GPU Feature Discovery sets. That pairing means the GPU stack has not
+// finished labeling the nodes, typically right after it was installed, so
+// GPUNodeCount reads 0. It returns false when either signal was not collected.
+func GPUNodeLabelsMissing(measurements []*measurement.Measurement) bool {
+	var gpuPresent, labelsCollected bool
+	gpuNodes := 0
+	for _, m := range measurements {
+		if m == nil {
+			continue
+		}
+		if m.Type == measurement.TypeGPU {
+			if st := m.GetSubtype(subtypeGPUHardware); st != nil {
+				if v := st.Get(measurement.KeyGPUPresent); v != nil {
+					b, ok := v.Any().(bool)
+					gpuPresent = ok && b
+				}
+			}
+		}
+		if m.Type == measurement.TypeNodeTopology {
+			// The collector writes an empty label subtype when it has no
+			// Kubernetes client; a cluster always carries some labels.
+			if st := m.GetSubtype(subtypeTopologyLabel); st != nil && (len(st.Data) > 0 || topology.HasLosslessReadings(st)) {
+				labelsCollected = true
+				gpuNodes = countGPUNodes(st)
+			}
+		}
+	}
+	return gpuPresent && labelsCollected && gpuNodes == 0
 }
