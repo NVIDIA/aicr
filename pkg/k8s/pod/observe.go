@@ -34,7 +34,7 @@ import (
 const terminalPodFieldSelector = "status.phase!=Pending,status.phase!=Running"
 
 // jobObserverMaxBackoff caps the growth of the retry delay while the observer's
-// List or Watch keeps failing, so a persistent failure (an RBAC gap, an
+// List or Watch, or resumeJobWatch's resync, keeps failing, so a persistent failure (an RBAC gap, an
 // unavailable apiserver) costs a request roughly every half minute (up to
 // ~36s once jitter is applied) rather than every jobWatchResumeBackoff for the
 // whole wait.

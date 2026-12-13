@@ -17,6 +17,7 @@ package pod
 import (
 	"context"
 	stderrors "errors"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -276,6 +277,9 @@ func TestIsTransientAPIError(t *testing.T) {
 		want bool
 	}{
 		{"connection refused", connRefused(), true},
+		{"EOF", &url.Error{Op: "Get", URL: "https://apiserver/apis", Err: io.EOF}, true},
+		{"unexpected EOF", &url.Error{Op: "Get", URL: "https://apiserver/apis", Err: io.ErrUnexpectedEOF}, true},
+		{"http2 connection lost", stderrors.New("http2: client connection lost"), true},
 		{"service unavailable", apierrors.NewServiceUnavailable("down"), true},
 		{"server timeout", apierrors.NewServerTimeout(gr, "list", 1), true},
 		{"gateway timeout", apierrors.NewTimeoutError("slow", 1), true},

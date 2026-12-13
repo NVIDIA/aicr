@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -158,11 +159,14 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 }
 
 // isTransientAPIError reports whether err is an apiserver failure that heals
-// on its own: a refused or dropped connection, 503, 504, 429, or a 500 such as
-// an etcd leader change. Authentication, authorization and not-found errors
-// are not transient.
+// on its own: a refused, reset or dropped connection (including an EOF or a
+// lost HTTP/2 connection, which client-go stops retrying after about ten
+// attempts), 503, 504, 429, or a 500 such as an etcd leader change.
+// Authentication, authorization and not-found errors are not transient.
 func isTransientAPIError(err error) bool {
 	return errors.IsNetworkError(err) ||
+		utilnet.IsProbableEOF(err) ||
+		utilnet.IsHTTP2ConnectionLost(err) ||
 		apierrors.IsServiceUnavailable(err) ||
 		apierrors.IsServerTimeout(err) ||
 		apierrors.IsTimeout(err) ||
