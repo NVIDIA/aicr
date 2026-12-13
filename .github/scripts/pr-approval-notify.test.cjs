@@ -1153,6 +1153,21 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
     [
+      'an override replaced under a renamed mapping',
+      '@@ -1,3 +1,3 @@\n-primary:\n-  registry: ghcr.io\n-  repository: nvidia/x\n+secondary:\n+  registry: docker.io\n+  repository: percona/x',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an override edited after its mapping was renamed earlier in the hunk',
+      '@@ -1,4 +1,4 @@\n-primary:\n+secondary:\n   tag: "1"\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an override edited under an unchanged nested mapping',
+      '@@ -1,4 +1,4 @@\n a:\n   image:\n-    registry: ghcr.io\n+    registry: docker.io\n     repository: percona/x',
+      'no flags',
+    ],
+    [
       'removing a repository override hands it to the chart default',
       '@@ -1,3 +1,2 @@\n mysql:\n   registry: docker.io\n-  repository: library/mysql',
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
@@ -1309,8 +1324,11 @@ test('flags planted attacks even when ci-safety passes', async t => {
   };
   for (const [name, files] of attacks) {
     await t.test(name, async () => {
-      const flags = await flagsOf(files);
-      assert.ok(flags?.startsWith('flags: ') && flags.includes(expected[name]), `${name}: ${flags}`);
+      const line = await lineFor({ ...oneWaiting, pulls: [pull(3713)], files: { [sha(3713)]: files } });
+      const flags = line.split(' · ').slice(1).join(' · ');
+      // The verdict passes, so the rule alone is what turns the row.
+      assert.ok(line.includes('ci-safety: pass · flags: '), `${name}: ${line}`);
+      assert.ok(flags.startsWith('flags: ') && flags.includes(expected[name]), `${name}: ${flags}`);
     });
   }
 

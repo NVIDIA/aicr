@@ -514,7 +514,7 @@ function patchHunks(file) {
   let addedInRun = 0;
   for (const line of typeof file.patch === 'string' ? file.patch.split('\n') : []) {
     if (line.startsWith('@@')) {
-      hunks.push({ lines: [], removed: [], skippedRemoval: false });
+      hunks.push({ lines: [], old: [], removed: [], skippedRemoval: false });
       removedRun = [];
       addedInRun = 0;
     } else if (hunks.length > 0 && line.length > longLineLimit + 1) {
@@ -530,6 +530,7 @@ function patchHunks(file) {
         const removed = { text, replacement: null };
         removedRun.push(removed);
         hunks.at(-1).removed.push(removed);
+        hunks.at(-1).old.push(removed);
       } else if (line.startsWith('+')) {
         if (addedInRun < removedRun.length) {
           removedRun[addedInRun].replacement = text;
@@ -540,6 +541,7 @@ function patchHunks(file) {
         removedRun = [];
         addedInRun = 0;
         hunks.at(-1).lines.push({ added: false, text });
+        hunks.at(-1).old.push({ text, replacement: text });
       }
     }
   }
@@ -585,15 +587,34 @@ function jsonOverrideFields(text) {
   return fields;
 }
 
+// A replacement stays in the removed line's mapping only if every enclosing
+// key the hunk shows is unchanged; a renamed parent moves it to another one.
+function mappingKept(hunk, removed, indent) {
+  let depth = indent;
+  for (let i = hunk.old.indexOf(removed) - 1; i >= 0 && depth > 0; i--) {
+    const { text, replacement } = hunk.old[i];
+    const own = /^\s*/.exec(text)[0].length;
+    if (text.trim() !== '' && own < depth) {
+      if (replacement !== text) {
+        return false;
+      }
+      depth = own;
+    }
+  }
+  return true;
+}
+
 // Removing a registry or repository override hands the choice back to the
 // chart default, which the screen cannot read; an in-place edit is read
 // through its replacement instead. A removed line too long to read may have
 // been one.
 function removedHelmSource(hunk) {
-  return hunk.skippedRemoval || hunk.removed.some(({ text, replacement }) => {
+  return hunk.skippedRemoval || hunk.removed.some(removed => {
+    const { text, replacement } = removed;
     const helm = [helmRegistry, helmRepository].some(pattern => {
       const match = pattern.exec(text);
-      return match && (replacement === null || pattern.exec(replacement)?.[1] !== match[1]);
+      return match && (replacement === null || pattern.exec(replacement)?.[1] !== match[1] ||
+        !mappingKept(hunk, removed, match[1].length));
     });
     const kept = replacement === null ? new Set() : jsonOverrideFields(replacement);
     return helm || [...jsonOverrideFields(text)].some(field => !kept.has(field));
