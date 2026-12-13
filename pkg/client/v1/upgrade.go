@@ -326,16 +326,35 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 		return clusterRead{}, err
 	}
 
+	unproven := reportUnprovenFrom(result.Unproven)
+	// A stamped candidate selection passed over rides the unproven channel,
+	// the only per-row diagnostic the report carries, with its own reason
+	// distinguishing it from records that could not be read. It proves a
+	// genuine install exists without authenticating the chosen version.
+	if len(result.PassedOverStamped) > 0 && unproven == nil {
+		unproven = make(map[string][]upgrade.ReportUnproven, len(result.PassedOverStamped))
+	}
+	for component, records := range result.PassedOverStamped {
+		for _, record := range records {
+			unproven[component] = append(unproven[component], upgrade.ReportUnproven{
+				Source:    record.Source,
+				Name:      record.Name,
+				Namespace: record.Namespace,
+				Reason:    reasonStampedPassedOver,
+			})
+		}
+	}
+
 	return clusterRead{
 		versions: result.Versions,
 		stamped:  result.Stamped,
 		// Matched stays the unfiltered read count even though
-		// clusterIdentities drops unstamped foreign removals from the
-		// comparison: the source block accounts for what the read
+		// dropForeignRemovals suppresses unstamped foreign removals from
+		// the comparison: the source block accounts for what the read
 		// resolved, and the read resolved those records either way.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
-		unproven: reportUnprovenFrom(result.Unproven),
+		unproven: unproven,
 	}, nil
 }
 
@@ -418,6 +437,11 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 	return table
 }
 
+// reasonStampedPassedOver is the ReportUnproven reason for a stamped
+// record selection passed over for an unstamped chosen install. It rides
+// the unproven channel because the report has no second per-row diagnostic.
+const reasonStampedPassedOver = "stamped-passed-over"
+
 // dropForeignRemovals suppresses the ordinary removed rows a Helm-sourced
 // cluster read cannot attribute to AICR (#3031). It runs after matching, on
 // results rather than on the from table: a declared replacement has already
@@ -433,11 +457,14 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 //
 // Two exemptions keep evidence the filter has no standing to erase. A
 // component whose attributed records carry named unproven reasons keeps its
-// row at an empty version with those records named: the diagnostic
-// survives without claiming a version AICR cannot prove, and a removed row
-// carries no verdict, so strict behavior is unchanged. An Argo CD read
-// passes helmSourced false and is returned untouched, since an Application
-// carries no stamp to check.
+// row with those records named, and a stamped candidate selection passed
+// over for the unstamped chosen install keeps its row the same way: both
+// diagnostics survive at an empty version, so neither claims a version
+// AICR cannot prove (the passed-over case would otherwise print the
+// foreign selected version as if it were the genuine install's), and a
+// removed row carries no verdict, so strict behavior is unchanged. An
+// Argo CD read passes helmSourced false and is returned untouched, since
+// an Application carries no stamp to check.
 func dropForeignRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
 	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) []upgrade.ComponentResult {
 
@@ -446,8 +473,11 @@ func dropForeignRemovals(results []upgrade.ComponentResult, stamped map[string]b
 	}
 	kept := make([]upgrade.ComponentResult, 0, len(results))
 	for _, r := range results {
-		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] && len(unproven[r.Component]) == 0 {
-			continue
+		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] {
+			if len(unproven[r.Component]) == 0 {
+				continue
+			}
+			r.From = ""
 		}
 		kept = append(kept, r)
 	}

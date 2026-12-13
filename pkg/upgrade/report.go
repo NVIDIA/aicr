@@ -204,7 +204,9 @@ type ReportSourceArgo struct {
 }
 
 // ReportUnproven names one cluster record that placed a component without
-// establishing its version.
+// establishing its version. A "stamped-passed-over" record is the exception:
+// it did not place the component, and names a genuine stamped install that
+// selection passed over for an unstamped chosen record.
 type ReportUnproven struct {
 	// Source is "helm" for a Helm release record or "argocd" for an Argo CD
 	// Application.
@@ -220,7 +222,8 @@ type ReportUnproven struct {
 	// "dual-driver" for a Helm release with a well-formed record under each
 	// storage driver, whose revisions cannot be compared, or "unplaced" for an
 	// Application matched by a prefixed name that deploys into none of the
-	// component's namespaces.
+	// component's namespaces, or "stamped-passed-over" for a stamped
+	// release selection passed over for an unstamped chosen install.
 	Reason string `json:"reason" yaml:"reason"`
 }
 

@@ -491,6 +491,7 @@ func TestInstalledVersions(t *testing.T) {
 		records      []installedRelease
 		want         map[string]string
 		wantStamped  map[string]bool
+		wantPassed   map[string][]Record
 		wantUnproven map[string][]UnprovenRecord
 		counts       mappingCounts
 		wantErr      bool
@@ -674,6 +675,9 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			}},
 		},
 		{
 			// The same pair in the other record order: the foreign record
@@ -685,6 +689,9 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			}},
 		},
 		{
 			// No install can be chosen when every candidate is unproven,
@@ -873,6 +880,9 @@ func TestInstalledVersions(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got.stamped, tt.wantStamped) {
 				t.Errorf("installedVersions() stamped = %v, want %v", got.stamped, tt.wantStamped)
+			}
+			if !reflect.DeepEqual(got.passedOverStamped, tt.wantPassed) {
+				t.Errorf("installedVersions() passedOverStamped = %v, want %v", got.passedOverStamped, tt.wantPassed)
 			}
 			if !reflect.DeepEqual(got.unproven, tt.wantUnproven) {
 				t.Errorf("installedVersions() unproven = %+v, want %+v", got.unproven, tt.wantUnproven)

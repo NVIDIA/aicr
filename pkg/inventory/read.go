@@ -209,6 +209,16 @@ type Result struct {
 	// nothing read was stamped.
 	Stamped map[string]bool
 
+	// PassedOverStamped names, per component, stamped records attributed
+	// to it that selection passed over for an unstamped chosen install.
+	// Such a record proves a genuine AICR install exists in another
+	// namespace without authenticating the chosen record or its version,
+	// so a comparison can surface it as a diagnostic while keeping the
+	// selected version unattributed. An Argo CD Application carries no
+	// stamp and never appears here. Nil when no stamped record was
+	// passed over.
+	PassedOverStamped map[string][]Record
+
 	// Unproven names, per component, the records that left it unversioned.
 	// Those are the install chosen for it, when that record could not
 	// establish a version, and every unplaced Application matched to it. An
@@ -532,11 +542,19 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 		}
 		stamped[name] = true
 	}
+	passedOver := helmMapped.passedOverStamped
+	for name, records := range argoMapped.passedOverStamped {
+		if passedOver == nil {
+			passedOver = make(map[string][]Record, len(argoMapped.passedOverStamped))
+		}
+		passedOver[name] = append(passedOver[name], records...)
+	}
 
 	return Result{
-		Versions: versions,
-		Stamped:  stamped,
-		Unproven: unproven,
+		Versions:          versions,
+		Stamped:           stamped,
+		PassedOverStamped: passedOver,
+		Unproven:          unproven,
 		Source: SourceInfo{
 			Helm: HelmInfo{
 				Read:             readsHelm(d),
@@ -568,6 +586,11 @@ type mapping struct {
 	// comparison to spend, kept beside the versions because the stamp is
 	// read off the same records and not recoverable from a version string.
 	stamped map[string]bool
+
+	// passedOverStamped names stamped candidates selection passed over
+	// for an unstamped chosen install, beside stamped because the two are
+	// the provenance split the comparison spends: chosen or not.
+	passedOverStamped map[string][]Record
 
 	// unproven names the records behind each component this reader left
 	// unversioned.
@@ -644,9 +667,21 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		}
 		// Provenance follows the chosen record, which supplied the version
 		// below: a stamped install in another namespace must not stamp a
-		// version an unstamped record supplied.
+		// version an unstamped record supplied. Stamped candidates it
+		// passed over are kept beside that denial, as evidence a genuine
+		// install exists somewhere without authenticating this version.
 		if stamped(found[chosen]) {
 			out.markStamped(comps[i].Name)
+		} else {
+			for j, record := range found {
+				if j != chosen && stamped(record) {
+					if out.passedOverStamped == nil {
+						out.passedOverStamped = make(map[string][]Record)
+					}
+					name := comps[i].Name
+					out.passedOverStamped[name] = append(out.passedOverStamped[name], publicRecord(record, false))
+				}
+			}
 		}
 		version := versionFor(found[chosen], comps[i])
 		out.versions[comps[i].Name] = version
