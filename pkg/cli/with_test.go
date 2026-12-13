@@ -324,16 +324,17 @@ func TestCatalogRefsFromCmd(t *testing.T) {
 }
 
 // TestRejectAttestedComposition pins the --attest guard: a bundle built from a
-// composition that includes a catalog directory is refused before signing,
-// whether the catalogs came from --with or from spec.recipe.catalogs.
+// composition that includes a catalog directory or a --data layer is refused
+// before signing, whether the catalogs came from --with or from
+// spec.recipe.catalogs.
 func TestRejectAttestedComposition(t *testing.T) {
-	alpha, _, _ := withCatalogs(t)
+	alpha, _, override := withCatalogs(t)
 
 	run := func(t *testing.T, cfg *aicr.Config, args ...string) error {
 		t.Helper()
 		cmd := &cli.Command{
 			Name:   "test",
-			Flags:  []cli.Flag{withFlag()},
+			Flags:  []cli.Flag{withFlag(), &cli.StringFlag{Name: "data"}},
 			Writer: &bytes.Buffer{},
 			Action: func(_ context.Context, cmd *cli.Command) error { return rejectAttestedComposition(cmd, cfg) },
 		}
@@ -354,6 +355,8 @@ func TestRejectAttestedComposition(t *testing.T) {
 		"flag replaces a configured directory": {
 			configWithCatalogs(alpha), []string{"--with", "nvidia"}, false,
 		},
+		"--data over the built-in catalog": {nil, []string{"--with", "nvidia", "--data", override}, true},
+		"--data without a composition":     {nil, []string{"--data", override}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := run(t, tt.cfg, tt.args...)

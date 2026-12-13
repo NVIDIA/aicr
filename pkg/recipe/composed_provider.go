@@ -759,10 +759,12 @@ func (p *ComposedDataProvider) sourceOf(indexes []int) string {
 	}
 }
 
-// ComposesExternalCatalogs reports whether dp is a composition, or a --data
-// layer over one, that includes a catalog other than the built-in one. Files of
-// such a catalog are not carried into a bundle's data/ directory, so a bundle
-// built from it must not claim to use embedded recipe data only.
+// ComposesExternalCatalogs reports whether dp is a composition that includes a
+// catalog other than the built-in one, or a --data layer over a composition or
+// over another layer. A bundle carries in data/ only the outermost --data
+// directory, and only a --data directory over the embedded catalog is captured
+// once and served from that capture, so a bundle built from any of these cannot
+// be attested.
 func ComposesExternalCatalogs(dp DataProvider) bool {
 	switch p := dp.(type) {
 	case *ComposedDataProvider:
@@ -772,7 +774,10 @@ func ComposesExternalCatalogs(dp DataProvider) bool {
 			}
 		}
 	case *LayeredDataProvider:
-		return ComposesExternalCatalogs(p.embedded)
+		switch p.embedded.(type) {
+		case *ComposedDataProvider, *LayeredDataProvider:
+			return true
+		}
 	}
 	return false
 }

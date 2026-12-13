@@ -562,25 +562,29 @@ func declaresFlag(cmd *cli.Command, name string) bool {
 }
 
 // rejectAttestedComposition fails --attest for a bundle built from a
-// composition that includes a catalog directory. The bundle does not carry that
-// catalog's files in data/, so the attestation would record the recipe source
-// as embedded and verification would trust it as built from embedded recipe
-// data only. It runs before any signing prompt; the bundler enforces the same
-// rule for SDK and server callers.
+// composition that includes a catalog directory or a --data layer. The bundle
+// does not carry a composed directory's files in data/, and a --data layer over
+// a composition is not captured, so the attestation would not describe the
+// recipe data the bundle was built from. It runs before any signing prompt; the
+// bundler enforces the same rule for SDK and server callers.
 func rejectAttestedComposition(cmd *cli.Command, cfg *aicr.Config) error {
 	refs, err := catalogRefsFromCmd(cmd, cfg)
 	if err != nil || len(refs) == 0 {
+		return err
+	}
+	dataDir, _, err := catalogInputsFromCmd(cmd, cfg)
+	if err != nil {
 		return err
 	}
 	catalogs := make([]aicr.RecipeSourceOption, 0, len(refs))
 	for _, ref := range refs {
 		catalogs = append(catalogs, aicr.CatalogSource(ref))
 	}
-	if aicr.ComposedSource(catalogs...).IncludesDirectoryCatalog() {
+	if dataDir != "" || aicr.ComposedSource(catalogs...).IncludesDirectoryCatalog() {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--attest cannot sign a bundle built from a composed catalog directory (--with, spec.recipe.catalogs): "+
-				"the bundle does not carry that catalog's files in data/, so the attestation would claim embedded recipe data only; "+
-				"remove --attest, or build the bundle from a single --data catalog, whose files are copied into the bundle")
+			"--attest cannot sign a bundle built from a composed catalog (--with, spec.recipe.catalogs) "+
+				"that includes a catalog directory or a --data layer: the bundle does not carry those files as captured in data/; "+
+				"remove --attest, or build the bundle from a single --data catalog, which is captured and copied into the bundle")
 	}
 	return nil
 }

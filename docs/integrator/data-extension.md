@@ -200,9 +200,11 @@ also given.
 **Limits.**
 
 - `aicr bundle --attest` is rejected when the composition includes a catalog
-  directory. A bundle carries `data/` only for a single `--data` directory, so
-  signing a composed bundle would record the recipe as built from embedded
-  data. Remove `--attest`, or build the bundle from one `--data` catalog.
+  directory or a `--data` layer. A bundle carries `data/` only for a single
+  `--data` directory, captured once so the files rendered are the files
+  copied. A composed directory is not copied, and a `--data` layer over a
+  composition is not captured. Remove `--attest`, or build the bundle from one
+  `--data` catalog.
 - `--require-evidence` fails for any composed source, like `--data`.
 - Capturing a catalog artifact from a composed catalog is not supported, and a
   catalog directory that ships `artifacts/inventory.yaml` is rejected by

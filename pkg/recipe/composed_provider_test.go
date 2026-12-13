@@ -744,6 +744,10 @@ func TestComposesExternalCatalogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nested, err := NewLayeredDataProviderOver(plain, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name string
@@ -754,9 +758,10 @@ func TestComposesExternalCatalogs(t *testing.T) {
 		{"embedded", NewEmbeddedDataProvider(GetEmbeddedFS(), ""), false},
 		{"nvidia only", nvidiaOnly, false},
 		{"nvidia and a directory", withPartner, true},
-		{"--data over nvidia only", layeredNvidia, false},
+		{"--data over nvidia only", layeredNvidia, true},
 		{"--data over a directory catalog", layeredPartner, true},
 		{"--data over embedded", plain, false},
+		{"--data over another --data layer", nested, true},
 	}
 	for _, tt := range tests {
 		if got := ComposesExternalCatalogs(tt.dp); got != tt.want {

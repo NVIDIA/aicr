@@ -107,6 +107,33 @@ func TestMake_AttestRejectsComposedDirectoryCatalog(t *testing.T) {
 		}
 	})
 
+	t.Run("attest with a --data layer over the built-in catalog is rejected", func(t *testing.T) {
+		t.Parallel()
+		override := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		})
+		layered, err := recipe.NewLayeredDataProviderOver(composedProvider(t, false),
+			recipe.LayeredProviderConfig{ExternalDir: override})
+		if err != nil {
+			t.Fatalf("NewLayeredDataProviderOver: %v", err)
+		}
+		b, err := New(
+			WithConfig(config.NewConfig(config.WithAttest(true))),
+			WithAttester(&recordingAttester{}),
+			WithVerifiedBinaryAttestation([]byte("stub")),
+		)
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		rr := closedWorldRecipeResult()
+		rr.BindDataProvider(layered)
+		_, err = b.Make(t.Context(), rr, filepath.Join(t.TempDir(), "out"))
+		if err == nil || !strings.Contains(err.Error(), "composed catalog") {
+			t.Fatalf("Make() error = %v, want the composed-catalog attestation rejection", err)
+		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	})
+
 	t.Run("attest over the built-in catalog alone is not affected", func(t *testing.T) {
 		t.Parallel()
 		b, err := New(
