@@ -293,6 +293,18 @@ func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
 			},
 		},
 		{
+			// Helmfile shares the helm gate and the bare-name transform,
+			// and is named in #3031 itself, so it gets its own row rather
+			// than riding on helm's: dropping it from HelmReleaseName's
+			// case list would otherwise pass every test here.
+			name:     "helmfile drops the foreign release and keeps the stamped removal",
+			deployer: "helmfile",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+		{
 			name:     "argocd keeps both removals, having no stamp to check",
 			deployer: "argocd",
 			want: map[string]upgrade.ChangeKind{

@@ -402,10 +402,12 @@ func withRecipeNamespaces(comps []inventory.Component, to *RecipeResult) []inven
 // component would then report its files as added.
 //
 // A Helm-sourced read (helmSourced) drops one more thing: a component the
-// target does not carry and no attributed record stamps (#3031). Attribution
-// matched it by name alone against the whole registry, so another team's
-// same-named release would otherwise report as a component AICR removed,
-// complete with a from version AICR never installed. The drop is from the
+// target does not carry whose chosen record is unstamped (#3031).
+// Attribution matched it by name alone against the whole registry, so
+// another team's same-named release would otherwise report as a component
+// AICR removed, complete with a from version AICR never installed, and a
+// stamped install in another namespace does not launder that version
+// because provenance follows the chosen record. The drop is from the
 // comparison only and only on that branch: in the target, an unstamped
 // release still compares, because a cluster installed before stamping
 // shipped has no stamp to offer and dropping it there would read a real
