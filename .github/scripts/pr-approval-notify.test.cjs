@@ -1163,6 +1163,11 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
     [
+      'a shallower comment does not hide a renamed mapping',
+      '@@ -1,4 +1,4 @@\n-primary:\n+secondary:\n # note\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
       'an override edited under an unchanged nested mapping',
       '@@ -1,4 +1,4 @@\n a:\n   image:\n-    registry: ghcr.io\n+    registry: docker.io\n     repository: percona/x',
       'no flags',

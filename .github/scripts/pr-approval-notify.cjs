@@ -594,7 +594,7 @@ function mappingKept(hunk, removed, indent) {
   for (let i = hunk.old.indexOf(removed) - 1; i >= 0 && depth > 0; i--) {
     const { text, replacement } = hunk.old[i];
     const own = /^\s*/.exec(text)[0].length;
-    if (text.trim() !== '' && own < depth) {
+    if (text.trim() !== '' && !text.trim().startsWith('#') && own < depth) {
       if (replacement !== text) {
         return false;
       }
