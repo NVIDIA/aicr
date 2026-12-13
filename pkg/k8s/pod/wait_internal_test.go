@@ -17,6 +17,11 @@ package pod
 import (
 	"context"
 	stderrors "errors"
+	"net"
+	"net/url"
+	"os"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -90,20 +95,106 @@ func TestResumeJobWatch_ContextEndsDuringBackoff(t *testing.T) {
 	}
 }
 
-// TestResumeJobWatch_ListFailsTransient covers the resync-List failure branch:
-// a transient (non-context) List error is classified ErrCodeUnavailable so an
-// apiserver hiccup is not mistaken for a defect.
-func TestResumeJobWatch_ListFailsTransient(t *testing.T) {
+// connRefused is the error client-go returns when the apiserver refuses the
+// connection, the shape seen in the nightly UAT run behind issue #4390.
+func connRefused() error {
+	return &url.Error{Op: "Get", URL: "https://apiserver/apis/batch/v1/namespaces/default/jobs",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
+}
+
+// runningJobList is a resync List result holding a non-terminal Job.
+func runningJobList() *batchv1.JobList {
+	return &batchv1.JobList{
+		ListMeta: metav1.ListMeta{ResourceVersion: "42"},
+		Items:    []batchv1.Job{{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"}}},
+	}
+}
+
+// TestResumeJobWatch_ListTransientRetries pins issue #4390: a resync List that
+// fails on a transient apiserver error is retried until it succeeds, so a
+// control plane that is briefly unreachable does not end the wait.
+func TestResumeJobWatch_ListTransientRetries(t *testing.T) {
+	tests := []struct {
+		name string
+		err  func() error
+	}{
+		{"connection refused", connRefused},
+		{"service unavailable", func() error { return apierrors.NewServiceUnavailable("apiserver down") }},
+		{"internal error", func() error { return apierrors.NewInternalError(stderrors.New("etcdserver: leader changed")) }},
+		{"too many requests", func() error { return apierrors.NewTooManyRequests("slow down", 1) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lists atomic.Int32
+			client := fake.NewSimpleClientset() //nolint:staticcheck
+			client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+				if lists.Add(1) <= 2 {
+					return true, nil, tt.err()
+				}
+				return true, runningJobList(), nil
+			})
+			client.PrependWatchReactor("jobs", k8stesting.DefaultWatchReactor(watch.NewFake(), nil))
+
+			terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+			if err != nil {
+				t.Fatalf("resumeJobWatch() error = %v, want a re-established watch", err)
+			}
+			if w == nil || terminal != nil {
+				t.Fatalf("expected a watcher and no terminal Job, got w=%v terminal=%v", w, terminal)
+			}
+			if got := lists.Load(); got != 3 {
+				t.Errorf("List calls = %d, want 3 (two transient failures, then success)", got)
+			}
+		})
+	}
+}
+
+// TestResumeJobWatch_ListTransientUntilDeadline pins that the caller's
+// deadline, not the retry, ends a resume against an apiserver that stays
+// unreachable: the result is ErrCodeTimeout after more than one attempt.
+func TestResumeJobWatch_ListTransientUntilDeadline(t *testing.T) {
+	var lists atomic.Int32
 	client := fake.NewSimpleClientset() //nolint:staticcheck
 	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+		lists.Add(1)
+		return true, nil, connRefused()
 	})
 
-	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
+	if w != nil || terminal != nil {
+		t.Fatalf("expected no watcher/terminal, got w=%v terminal=%v", w, terminal)
+	}
+	assertStructuredCode(t, err, errors.ErrCodeTimeout)
+	if got := lists.Load(); got < 2 {
+		t.Errorf("List calls = %d, want at least 2 (retried until the deadline)", got)
+	}
+}
+
+// TestResumeJobWatch_ListFailsNonTransient covers the resync-List failure
+// branch for an error that will not heal: it ends the resume on the first
+// attempt, classified ErrCodeUnavailable like the sibling pod-wait helpers.
+func TestResumeJobWatch_ListFailsNonTransient(t *testing.T) {
+	var lists atomic.Int32
+	client := fake.NewSimpleClientset() //nolint:staticcheck
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		lists.Add(1)
+		return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), "j", stderrors.New("rbac"))
+	})
+
+	// The deadline only bounds a regression that retries; a correct resume
+	// returns on the first attempt, long before it.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal on List failure, got w=%v terminal=%v", w, terminal)
 	}
 	assertStructuredCode(t, err, errors.ErrCodeUnavailable)
+	if got := lists.Load(); got != 1 {
+		t.Errorf("List calls = %d, want 1 (no retry on a non-transient error)", got)
+	}
 }
 
 // TestResumeJobWatch_JobDeleted covers the empty-List branch: the Job vanished
@@ -123,25 +214,85 @@ func TestResumeJobWatch_JobDeleted(t *testing.T) {
 }
 
 // TestResumeJobWatch_WatchFailsTransient covers the re-establish-Watch failure
-// branch: a transient Watch error after a successful resync List is classified
-// ErrCodeUnavailable, consistent with the List path (CodeRabbit job.go:98).
+// branch: a transient Watch error after a successful resync List is retried
+// from a fresh List, so the new watch starts from a current ResourceVersion.
 func TestResumeJobWatch_WatchFailsTransient(t *testing.T) {
+	var lists, watches atomic.Int32
 	client := fake.NewSimpleClientset() //nolint:staticcheck
 	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, &batchv1.JobList{
-			ListMeta: metav1.ListMeta{ResourceVersion: "42"},
-			Items:    []batchv1.Job{{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"}}},
-		}, nil
+		lists.Add(1)
+		return true, runningJobList(), nil
 	})
 	client.PrependWatchReactor("jobs", func(_ k8stesting.Action) (bool, watch.Interface, error) {
-		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+		if watches.Add(1) == 1 {
+			return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+		}
+		return true, watch.NewFake(), nil
 	})
 
 	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+	if err != nil {
+		t.Fatalf("resumeJobWatch() error = %v, want a re-established watch", err)
+	}
+	if w == nil || terminal != nil {
+		t.Fatalf("expected a watcher and no terminal Job, got w=%v terminal=%v", w, terminal)
+	}
+	if got := lists.Load(); got != 2 {
+		t.Errorf("List calls = %d, want 2 (the retry resyncs before re-watching)", got)
+	}
+}
+
+// TestResumeJobWatch_WatchFailsNonTransient covers a Watch error that will not
+// heal: it ends the resume on the first attempt as ErrCodeUnavailable.
+func TestResumeJobWatch_WatchFailsNonTransient(t *testing.T) {
+	var watches atomic.Int32
+	client := fake.NewSimpleClientset() //nolint:staticcheck
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, runningJobList(), nil
+	})
+	client.PrependWatchReactor("jobs", func(_ k8stesting.Action) (bool, watch.Interface, error) {
+		watches.Add(1)
+		return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), "j", stderrors.New("rbac"))
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal on Watch failure, got w=%v terminal=%v", w, terminal)
 	}
 	assertStructuredCode(t, err, errors.ErrCodeUnavailable)
+	if got := watches.Load(); got != 1 {
+		t.Errorf("Watch calls = %d, want 1 (no retry on a non-transient error)", got)
+	}
+}
+
+// TestIsTransientAPIError pins which apiserver failures the resume retries.
+func TestIsTransientAPIError(t *testing.T) {
+	gr := batchv1.Resource("jobs")
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"connection refused", connRefused(), true},
+		{"service unavailable", apierrors.NewServiceUnavailable("down"), true},
+		{"server timeout", apierrors.NewServerTimeout(gr, "list", 1), true},
+		{"gateway timeout", apierrors.NewTimeoutError("slow", 1), true},
+		{"too many requests", apierrors.NewTooManyRequests("slow down", 1), true},
+		{"internal error", apierrors.NewInternalError(stderrors.New("etcdserver: leader changed")), true},
+		{"forbidden", apierrors.NewForbidden(gr, "j", stderrors.New("rbac")), false},
+		{"unauthorized", apierrors.NewUnauthorized("expired token"), false},
+		{"not found", apierrors.NewNotFound(gr, "j"), false},
+		{"bad request", apierrors.NewBadRequest("bad selector"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isTransientAPIError(tt.err); got != tt.want {
+				t.Errorf("isTransientAPIError(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
 }
 
 // assertStructuredCode fails the test unless err is a *StructuredError with the
