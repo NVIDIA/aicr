@@ -460,8 +460,9 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 // observe the announcement without logger setup.
 var announceUnattributedRemovals = func(components []string) {
 	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established " +
-		"from a release stamp (AICR direct upstream installs are also unstamped); " +
-		"compare against the bundle or recipe you deployed for proof of ownership: " +
+		"from a release stamp (AICR direct upstream installs are also unstamped, and a " +
+		"stamp is recorded chart metadata, not verified ownership); your deployed bundle " +
+		"or recipe is your record of what AICR installed: " +
 		strings.Join(components, ", "))
 }
 
@@ -489,7 +490,10 @@ const reasonStampedPassedOver = "stamped-passed-over"
 // a selected unstamped record merely for sharing a component name, and
 // such a passed-over candidate already rides the row as a named
 // diagnostic. Rows carrying named unproven reasons are not warned about
-// again, since their diagnostic is already on the row. An Argo CD read
+// again, since their diagnostic is already on the row. A stamped row
+// drawing no warning is not verified ownership either: annotations are
+// chart metadata anyone publishing or installing the chart can set, so
+// silence must not be read as proof AICR installed it. An Argo CD read
 // passes helmSourced false and never warns, since an Application carries
 // no stamp to check.
 func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
