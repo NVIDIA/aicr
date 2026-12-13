@@ -619,6 +619,66 @@ func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
 	}
 }
 
+// TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins the
+// follow-up architecture finding: when selection picks an unstamped record
+// in the expected namespace over a genuine stamped install elsewhere, and
+// no replacement declaration joins the component, the departure row is
+// suppressed as foreign but the stamped candidate must not vanish without
+// a trace. It survives as a diagnostic at an empty version, naming the
+// passed-over release, without presenting the selected foreign version as
+// the genuine install's.
+func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta":    "1.0.0",
+			"synthetic-retired": "9.9.9",
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-retired": {
+				{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+
+	if len(report.Components) != 1 {
+		t.Fatalf("rows = %+v, want only the synthetic-retired diagnostic row", report.Components)
+	}
+	row := report.Components[0]
+	if row.Component != "synthetic-retired" || row.Change != upgrade.ChangeRemoved {
+		t.Errorf("row = %s/%s, want synthetic-retired removed", row.Component, row.Change)
+	}
+	if row.From != "" {
+		t.Errorf("From = %q, want empty: the selected foreign version must not be presented as the genuine install's", row.From)
+	}
+	if row.Verdict != "" || row.FailsRun {
+		t.Errorf("verdict %q, failsRun %v; want no verdict and no strict failure", row.Verdict, row.FailsRun)
+	}
+	wantUnproven := []upgrade.ReportUnproven{
+		{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", Reason: "stamped-passed-over"},
+	}
+	if !reflect.DeepEqual(row.Unproven, wantUnproven) {
+		t.Errorf("Unproven = %+v, want %+v", row.Unproven, wantUnproven)
+	}
+	if !strings.Contains(row.Notes, "stamped-passed-over") || !strings.Contains(row.Notes, "tenant-a") {
+		t.Errorf("Notes = %q, want the passed-over release named with its namespace", row.Notes)
+	}
+}
+
 // TestReportSourceFromKeepsTheReadersSeparate is the unit-level guard on the
 // one adapter with two same-shaped halves. The Helm side counts storage
 // records and the Argo side counts Applications; a crossed assignment reads
