@@ -193,11 +193,16 @@ type Result struct {
 	// so there is no sentinel to invent.
 	Versions map[string]string
 
-	// Stamped names the components at least one attributed Helm record
-	// carries an AICR stamp. The stamp is the only evidence a cluster
-	// read has that AICR, rather than another team installing a chart
-	// under the same release name, wrote the release, so it is what lets a
-	// comparison tell a genuine removal from a foreign install. An Argo CD
+	// Stamped names the components whose chosen install carries an AICR
+	// stamp. The stamp is the only evidence a cluster read has that AICR,
+	// rather than another team installing a chart under the same release
+	// name, wrote the release, so it is what lets a comparison tell a
+	// genuine removal from a foreign install. Provenance follows the
+	// chosen record because the version came from it: a stamped install
+	// in one namespace does not stamp a version another namespace's
+	// unstamped record supplied. Where every attributed record was
+	// unproven and no install could be chosen, at least one attributed
+	// record carrying a stamp names the component instead. An Argo CD
 	// Application carries no stamp and never appears here, and a Helm
 	// release installed before stamping shipped has none either: absence
 	// proves only that this read cannot prove AICR wrote it. Nil when
@@ -557,10 +562,11 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 type mapping struct {
 	versions map[string]string
 
-	// stamped names the components at least one candidate record carries
-	// an AICR stamp. It is provenance for the comparison to spend, kept
-	// beside the versions because the stamp is read off the same records
-	// and not recoverable from a version string.
+	// stamped names the components whose chosen install carries an AICR
+	// stamp, or, where every candidate was unproven and none could be
+	// chosen, at least one candidate does. It is provenance for the
+	// comparison to spend, kept beside the versions because the stamp is
+	// read off the same records and not recoverable from a version string.
 	stamped map[string]bool
 
 	// unproven names the records behind each component this reader left
@@ -621,16 +627,13 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		if len(found) == 0 {
 			continue
 		}
-		if anyStamped(found) {
-			if out.stamped == nil {
-				out.stamped = make(map[string]bool)
-			}
-			out.stamped[comps[i].Name] = true
-		}
 		// Present with no version, which fails the run. There is no install
 		// to choose between when none of them establishes one.
 		if allUnproven(found) {
 			out.versions[comps[i].Name] = ""
+			if anyStamped(found) {
+				out.markStamped(comps[i].Name)
+			}
 			out.markUnproven(comps[i].Name, found)
 
 			continue
@@ -638,6 +641,12 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		chosen, err := resolveInstall(comps[i], found)
 		if err != nil {
 			return mapping{}, err
+		}
+		// Provenance follows the chosen record, which supplied the version
+		// below: a stamped install in another namespace must not stamp a
+		// version an unstamped record supplied.
+		if stamped(found[chosen]) {
+			out.markStamped(comps[i].Name)
 		}
 		version := versionFor(found[chosen], comps[i])
 		out.versions[comps[i].Name] = version
@@ -663,6 +672,14 @@ func unversionedBy(records []installedRelease, chosen int) []installedRelease {
 	}
 
 	return out
+}
+
+// markStamped records that component's install carries an AICR stamp.
+func (m *mapping) markStamped(component string) {
+	if m.stamped == nil {
+		m.stamped = make(map[string]bool)
+	}
+	m.stamped[component] = true
 }
 
 // markUnproven names records as the ones that left component unversioned.
@@ -1000,11 +1017,10 @@ func stampsWrapperVersion(record installedRelease, c Component) bool {
 	return ok && generatedBy == record.Annotations[header.AnnotationComponentVersion]
 }
 
-// anyStamped reports whether any record carries AICR's stamp. Stamping is
-// existential rather than a property of the one install a comparison goes
-// on to use: AICR having installed a component in any namespace is what a
-// later removal has to answer for, even when another tenant's same-named
-// install is the one the version came from.
+// anyStamped reports whether any record carries AICR's stamp. It is
+// consulted only where every candidate was unproven and resolveInstall
+// never ran, so there is no chosen install to tie provenance to. On the
+// chosen path provenance follows the chosen record alone.
 func anyStamped(records []installedRelease) bool {
 	for _, record := range records {
 		if stamped(record) {

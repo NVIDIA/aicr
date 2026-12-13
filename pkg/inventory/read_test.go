@@ -640,8 +640,8 @@ func TestInstalledVersions(t *testing.T) {
 		},
 		{
 			// Two tenants' installs: the stamped one in the component's
-			// namespace wins the version, and either record being stamped
-			// is enough to say AICR installed this component somewhere.
+			// namespace wins the version, and it is the chosen record, so
+			// its stamp is the component's provenance.
 			name: "a stamped tenant install marks the component stamped", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("cert-manager", "tenant-a", "deployed", "1.19.0", nil),
@@ -649,6 +649,35 @@ func TestInstalledVersions(t *testing.T) {
 			},
 			want:        map[string]string{"cert-manager": "1.20.2"},
 			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// The mirror case: the unstamped record in the component's
+			// namespace wins the version, so the stamped record in
+			// another tenant's namespace must not stamp the component.
+			// Sharing a component name across namespaces does not transfer
+			// provenance to a foreign chosen install.
+			name: "a stamped tenant install does not stamp a foreign chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// No install can be chosen when every candidate is unproven,
+			// so provenance falls back to any stamped candidate.
+			name: "a stamped record behind an unproven component still marks it stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{
+					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
+					Unproven: true, UnprovenReason: UnprovenDualDriver, Annotations: stamp("1.20.2"),
+				},
+			},
+			want:        map[string]string{"cert-manager": ""},
+			wantStamped: map[string]bool{"cert-manager": true},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+			}},
 		},
 		{
 			// A stamped record whose newest revision never deployed still
