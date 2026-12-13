@@ -124,7 +124,7 @@ var (
 	value is taken whole, commas included. With no --with and no spec.recipe.catalogs
 	the built-in catalog is used. --data still layers one override directory over the
 	composition, last wins. Not compatible with --external-only, and not with --attest
-	when a value is a directory.`,
+	when a value is a directory or --data is also given.`,
 			Category: catInput,
 		}
 	}
