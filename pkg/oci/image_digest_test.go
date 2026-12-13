@@ -1371,18 +1371,35 @@ func TestImageResolverHeadWithoutDigestThenNotAManifest(t *testing.T) {
 
 func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 	const page = "<html>sign in</html>"
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":%q,"digest":%q,"size":2},"layers":[]}`,
+		ociv1.MediaTypeImageManifest, ociv1.MediaTypeImageConfig, digest.FromString("{}"))
+	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[]}`, ociv1.MediaTypeImageIndex)
 	tests := []struct {
 		name      string
 		mediaType string
 		body      string
 		wantErr   string
 	}{
+		{name: "image manifest", mediaType: ociv1.MediaTypeImageManifest, body: manifest},
+		{name: "image manifest with trailing whitespace", mediaType: ociv1.MediaTypeImageManifest, body: manifest + "\n"},
+		{name: "image index", mediaType: ociv1.MediaTypeImageIndex, body: index},
 		{name: "page served as an image manifest", mediaType: ociv1.MediaTypeImageManifest, body: page,
 			wantErr: "not the " + ociv1.MediaTypeImageManifest},
 		{name: "page served as an image index", mediaType: ociv1.MediaTypeImageIndex, body: page,
 			wantErr: "not the " + ociv1.MediaTypeImageIndex},
+		{name: "manifest followed by a page", mediaType: ociv1.MediaTypeImageManifest, body: manifest + page,
+			wantErr: "not a single JSON value"},
+		{name: "manifest followed by a second JSON value", mediaType: ociv1.MediaTypeImageManifest, body: manifest + "{}",
+			wantErr: "not a single JSON value"},
 		{name: "manifest without schemaVersion 2", mediaType: ociv1.MediaTypeImageManifest, body: "{}",
 			wantErr: "schemaVersion 0, not 2"},
+		{name: "index served as an image manifest", mediaType: ociv1.MediaTypeImageManifest, body: index,
+			wantErr: "it declares " + ociv1.MediaTypeImageIndex},
+		{name: "index without mediaType served as an image manifest", mediaType: ociv1.MediaTypeImageManifest,
+			body: `{"schemaVersion":2,"manifests":[]}`, wantErr: "it has no config"},
+		{name: "manifest without mediaType served as an image index", mediaType: ociv1.MediaTypeImageIndex,
+			body:    strings.Replace(manifest, `"mediaType":"`+ociv1.MediaTypeImageManifest+`",`, "", 1),
+			wantErr: "it has no manifests"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1402,9 +1419,15 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 			})
 			ref := host + "/team/app:v1"
 			got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
-			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
-			if got != "" {
-				t.Errorf("Resolve() = %q, want empty", got)
+			if tt.wantErr == "" {
+				if want := digest.FromString(tt.body).String(); err != nil || got != want {
+					t.Errorf("Resolve() = %q, %v, want %s", got, err, want)
+				}
+			} else {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
+				if got != "" {
+					t.Errorf("Resolve() = %q, want empty", got)
+				}
 			}
 			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
 				t.Errorf("GET requests = %d, want 1", n)

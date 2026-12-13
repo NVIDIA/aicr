@@ -17,6 +17,7 @@ package oci
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -360,35 +361,55 @@ func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool)
 	return types.MediaType(mediaType), isImageManifestMediaType(mediaType)
 }
 
-// checkManifestBody fails when a fetched manifest does not parse as the image
-// manifest or index its content type names, such as an error page served with
-// a manifest content type, whose digest would pin nothing pullable. A content
-// type that names neither is left to lookup's own check.
+// checkManifestBody fails when a fetched manifest is not the image manifest or
+// index its content type names, such as an error page served with a manifest
+// content type, whose digest would pin nothing pullable. The body must be one
+// JSON value with schemaVersion 2, any mediaType it declares must match the
+// content type, and it must carry the field that kind requires: config for a
+// manifest, manifests for an index. A content type that names neither kind is
+// left to lookup's own check.
 func checkManifestBody(got *remote.Descriptor) error {
 	mediaType, ok := imageManifestMediaType(got.MediaType)
 	if !ok {
 		return nil
 	}
+	notThat := fmt.Sprintf("registry served a body that is not the %s its content type names", mediaType)
+	// go-containerregistry's parsers decode only the first JSON value, so
+	// trailing data would otherwise pass while still changing the digest.
+	if !json.Valid(got.Manifest) {
+		return apperrors.New(apperrors.ErrCodeUnavailable, notThat+": not a single JSON value")
+	}
 	var schemaVersion int64
+	var declared types.MediaType
+	var missing string
 	var err error
 	if mediaType.IsIndex() {
 		var index *v1.IndexManifest
 		if index, err = v1.ParseIndexManifest(bytes.NewReader(got.Manifest)); err == nil {
-			schemaVersion = index.SchemaVersion
+			schemaVersion, declared = index.SchemaVersion, index.MediaType
+			if index.Manifests == nil {
+				missing = "manifests"
+			}
 		}
 	} else {
 		var manifest *v1.Manifest
 		if manifest, err = v1.ParseManifest(bytes.NewReader(got.Manifest)); err == nil {
-			schemaVersion = manifest.SchemaVersion
+			schemaVersion, declared = manifest.SchemaVersion, manifest.MediaType
+			if manifest.Config.Digest.Hex == "" {
+				missing = "config"
+			}
 		}
 	}
-	if err != nil {
-		return apperrors.Wrap(apperrors.ErrCodeUnavailable,
-			fmt.Sprintf("registry served a body that is not the %s its content type names", mediaType), err)
-	}
-	if schemaVersion != 2 {
+	switch {
+	case err != nil:
+		return apperrors.Wrap(apperrors.ErrCodeUnavailable, notThat, err)
+	case schemaVersion != 2:
 		return apperrors.New(apperrors.ErrCodeUnavailable,
-			fmt.Sprintf("registry served a %s with schemaVersion %d, not 2", mediaType, schemaVersion))
+			fmt.Sprintf("%s: schemaVersion %d, not 2", notThat, schemaVersion))
+	case declared != "" && declared != mediaType:
+		return apperrors.New(apperrors.ErrCodeUnavailable, fmt.Sprintf("%s: it declares %s", notThat, declared))
+	case missing != "":
+		return apperrors.New(apperrors.ErrCodeUnavailable, fmt.Sprintf("%s: it has no %s", notThat, missing))
 	}
 	return nil
 }
