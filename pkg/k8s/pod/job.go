@@ -168,9 +168,12 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 const clientGoBodyReadError = "when reading response body"
 
 // isTransientAPIError reports whether err is an apiserver failure that heals
-// on its own. An error carrying an API status is judged by that status alone:
-// 503, 504, 429, or a 500 such as an etcd leader change, and never a 401, 403,
-// 404 or 400, whatever text its message wraps. Any other error is transient
+// on its own. An error carrying an API status is judged by that status alone,
+// never by text its message wraps: the apimachinery predicates match its
+// reason, or its code when the reason is not a known one. That retries 503,
+// 504, 429 and a 500 such as an etcd leader change, and not a 401, 403, 404,
+// 400, or a 500 StoreReadError (an object that cannot be read or decrypted
+// from storage, which a retry does not fix). Any other error is transient
 // when it is a refused, reset or dropped connection, including an EOF, a
 // response body cut off mid-read, or a lost HTTP/2 connection, which client-go
 // stops retrying after about ten attempts.

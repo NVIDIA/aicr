@@ -291,6 +291,9 @@ func TestIsTransientAPIError(t *testing.T) {
 		{"too many requests", apierrors.NewTooManyRequests("slow down", 1), true},
 		{"internal error", apierrors.NewInternalError(stderrors.New("etcdserver: leader changed")), true},
 		{"forbidden", apierrors.NewForbidden(gr, "j", stderrors.New("rbac")), false},
+		{"store read error", &apierrors.StatusError{ErrStatus: metav1.Status{
+			Status: metav1.StatusFailure, Code: 500, Reason: metav1.StatusReasonStoreReadError,
+			Message: "failed to decrypt stored Job"}}, false},
 		{"forbidden wrapping connection refused", apierrors.NewForbidden(gr, "j",
 			stderrors.New(`authorizer: Post "https://authz": dial tcp 10.0.0.1:443: connect: connection refused`)), false},
 		{"forbidden wrapping a body-read error", apierrors.NewForbidden(gr, "j",
