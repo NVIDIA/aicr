@@ -159,3 +159,34 @@ func TestRBACDeleteRetryBudgetFitsCleanupTimeout(t *testing.T) {
 			2*defaults.K8sRBACDeleteRetryBudget, defaults.K8sCleanupTimeout)
 	}
 }
+
+// TestDeleteWithRetry_BudgetBoundsAHungDelete pins that each delete runs under
+// the retry budget, not the caller's context: a delete that never gets a reply
+// is cut off when the budget expires, so it cannot use up the cleanup timeout
+// the ServiceAccount delete and ConfigMap cleanup also need.
+func TestDeleteWithRetry_BudgetBoundsAHungDelete(t *testing.T) {
+	shrinkRBACDeleteRetry(t, 50*time.Millisecond)
+
+	// The outer deadline only stops a regression that ignores the budget.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	attempts := 0
+	start := time.Now()
+	err := deleteWithRetry(ctx, "ClusterRoleBinding", "x", func(ctx context.Context) error {
+		attempts++
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	elapsed := time.Since(start)
+
+	if !stderrors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deleteWithRetry() error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > time.Second {
+		t.Errorf("deleteWithRetry() took %v, want it cut off by the 50ms retry budget", elapsed)
+	}
+	if attempts != 1 {
+		t.Errorf("attempts = %d, want 1 (the budget expired during the first attempt)", attempts)
+	}
+}
