@@ -81,7 +81,7 @@ func GetManifestContentWithContext(ctx context.Context, dp DataProvider, path st
 		if stderrors.Is(err, fs.ErrNotExist) {
 			return nil, errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("manifest file not found: %q", path), err)
 		}
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read manifest file %q", path), err)
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read manifest file %q", path))
 	}
 	return content, nil
 }

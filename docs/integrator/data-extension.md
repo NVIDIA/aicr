@@ -181,10 +181,9 @@ Only files that a loader reads take part: `.yaml` files, any file under
 an overlay, base or mixin names in a `componentRef` (`valuesFile`,
 `manifestFiles` or `preManifestFiles`), whatever its extension or directory.
 Other files, such as a catalog's `README.md` or `LICENSE`, are not compared
-or walked, so two catalogs may each ship one. A path that one catalog names
-and another catalog ships is a collision like any other. A file only a
-`--data` overlay or registry names is read from the one composed catalog that
-ships it; if several ship it, reading it fails as a collision.
+or walked, so two catalogs may each ship one. A file only a `--data` overlay
+or registry names is read from the one composed catalog that ships it; if
+several ship it, reading it fails as a collision.
 
 **Identity is never silently overridden; behavior can still be extended.**
 Composition protects what a node is called. It does not stop a partner

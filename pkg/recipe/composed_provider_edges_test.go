@@ -921,26 +921,52 @@ func TestComposedProviderServesFilesALaterLayerNames(t *testing.T) {
 	})
 }
 
-// TestComponentValuesReportCollisionCode pins that a values file two composed
-// catalogs ship is reported to the values loader as the collision it is,
+// TestComponentValuesReportCollisionCode pins that a file two composed
+// catalogs ship is reported to every reader as the collision it is,
 // INVALID_REQUEST, not re-coded as an internal error.
 func TestComponentValuesReportCollisionCode(t *testing.T) {
 	t.Parallel()
 
 	peer := func(name string) CatalogInput {
 		return mapCatalog("./"+name, false, map[string]string{
-			"registry.yaml":  registryDoc(name),
-			"presets/ha.yml": "replicaCount: 3\n",
+			"registry.yaml":      registryDoc(name),
+			"presets/ha.yml":     "replicaCount: 3\n",
+			"presets/extra.tmpl": "kind: ConfigMap\n",
 		})
 	}
 	composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), peer("alpha"), peer("beta")})
 	if err != nil {
 		t.Fatalf("NewComposedDataProvider: %v", err)
 	}
-	ref := ComponentRef{Name: "gpu-operator", ValuesFile: "presets/ha.yml"}
-	_, err = GetComponentValuesWithContext(t.Context(), composed, &ref)
-	if err == nil || !strings.Contains(err.Error(), "catalog collision") {
-		t.Fatalf("error = %v, want the collision", err)
+
+	tests := []struct {
+		name string
+		read func() error
+	}{
+		{"values", func() error {
+			ref := ComponentRef{Name: "gpu-operator", ValuesFile: "presets/ha.yml"}
+			_, err := GetComponentValuesWithContext(t.Context(), composed, &ref)
+			return err
+		}},
+		{"manifest", func() error {
+			_, err := GetManifestContentWithContext(t.Context(), composed, "presets/extra.tmpl")
+			return err
+		}},
+		{"query hydration", func() error {
+			result := &RecipeResult{ComponentRefs: []ComponentRef{{Name: "gpu-operator", ValuesFile: "presets/ha.yml"}}}
+			result.BindDataProvider(composed)
+			_, err := HydrateResultWithContext(t.Context(), result)
+			return err
+		}},
 	}
-	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.read()
+			if err == nil || !strings.Contains(err.Error(), "catalog collision") {
+				t.Fatalf("error = %v, want the collision", err)
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
 }
