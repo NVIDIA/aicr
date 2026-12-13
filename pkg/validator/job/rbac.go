@@ -195,8 +195,9 @@ var (
 
 // deleteWithRetry runs del until it succeeds, reports NotFound, fails with an
 // error that is not transient, or rbacDeleteRetryBudget (or ctx) runs out. It
-// returns the last delete error rather than the deadline, so the caller's
-// message names the apiserver failure.
+// returns the last delete error, so the caller's message names the apiserver
+// failure; that error is a context deadline when the budget expired during an
+// attempt that never got a reply.
 func deleteWithRetry(ctx context.Context, kind, name string, del func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, rbacDeleteRetryBudget)
 	defer cancel()

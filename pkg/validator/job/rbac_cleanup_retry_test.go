@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -146,5 +147,15 @@ func TestCleanupRBAC_BudgetExhausted(t *testing.T) {
 	}
 	if *saDeletes != 1 {
 		t.Errorf("ServiceAccount deletes = %d, want 1 (still attempted)", *saDeletes)
+	}
+}
+
+// TestRBACDeleteRetryBudgetFitsCleanupTimeout pins the invariant the budget's
+// doc comment states: both deletes can use their whole budget inside the
+// callers' cleanup context, so the ServiceAccount delete always gets a turn.
+func TestRBACDeleteRetryBudgetFitsCleanupTimeout(t *testing.T) {
+	if 2*defaults.K8sRBACDeleteRetryBudget >= defaults.K8sCleanupTimeout {
+		t.Errorf("2 x K8sRBACDeleteRetryBudget (%v) must be less than K8sCleanupTimeout (%v)",
+			2*defaults.K8sRBACDeleteRetryBudget, defaults.K8sCleanupTimeout)
 	}
 }
