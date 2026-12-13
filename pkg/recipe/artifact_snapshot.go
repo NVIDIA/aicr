@@ -271,8 +271,16 @@ func captureArtifactLayers(ctx context.Context, provider DataProvider) (map[stri
 func captureLayers(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, map[string][]byte, error) {
 	embedded := map[string][]byte{}
 	if !p.externalOnly {
+		// Only the built-in catalog is the embedded layer. A composed base
+		// carries partner catalogs; recording them as embedded would
+		// mislabel their provenance in the artifact.
+		base, ok := p.embedded.(*EmbeddedDataProvider)
+		if !ok {
+			return nil, nil, artifact.Invalid("artifact-source-unsupported",
+				"artifact composition requires an embedded or filesystem source; a composed catalog (--with) is not supported")
+		}
 		var err error
-		embedded, err = captureArtifactFiles(ctx, p.embedded, nil)
+		embedded, err = captureArtifactFiles(ctx, base, nil)
 		if err != nil {
 			return nil, nil, err
 		}
