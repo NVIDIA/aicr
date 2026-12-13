@@ -33,7 +33,9 @@
 // Fingerprint.Match compares a Fingerprint against a recipe.Criteria
 // and returns a structured per-dimension diff with four states:
 // matched, mismatched, unknown, or not-inferable. "Unknown" covers
-// criteria fields the cluster cannot reveal (intent, platform);
+// both criteria fields the cluster cannot reveal (intent, platform) and
+// a measurable dimension that did not resolve; MatchResult's
+// UnverifiedDimensions reports only the second;
 // "not-inferable" covers opt-in-only criteria values that no
 // measurement yields (the generic service). The overall
 // MatchResult.Matched flag is true so long as no dimension is

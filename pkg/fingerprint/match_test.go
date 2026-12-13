@@ -319,6 +319,18 @@ func TestUnverifiedDimensions(t *testing.T) {
 			},
 			want: nil,
 		},
+		{
+			// service: generic with no providerID stays unknown rather than
+			// not-inferable (MatchWith reaches that only on a mismatch), so
+			// without the registry exclusion this would report a permanently
+			// unverified service on every generic run.
+			name: "opt-in-only service is not unverified",
+			in: []DimensionDiff{
+				{Dimension: DimensionService, RecipeRequires: string(recipe.CriteriaServiceGeneric), Match: DimensionUnknown},
+				{Dimension: DimensionAccelerator, RecipeRequires: "h100", Match: DimensionUnknown},
+			},
+			want: []DimensionName{DimensionAccelerator},
+		},
 		{name: "empty result", in: nil, want: nil},
 	}
 	for _, tt := range tests {
@@ -338,11 +350,17 @@ func TestUnverifiedDimensions(t *testing.T) {
 
 // TestUnmeasurableDimensionsMatchMatchWith guards the duplication: the
 // unmeasurableDimensions set names what MatchWith passes
-// fingerprintCaptured=false for. Given a fingerprint that captured everything
-// capturable and criteria that name every dimension — which the test asserts
-// rather than assumes — the unknown dimensions are exactly that set. Teaching
-// MatchWith to capture one, dropping one, or adding a dimension it cannot
-// capture all fail here rather than silently skewing UnverifiedDimensions.
+// fingerprintCaptured=false for.
+//
+// What it catches, given criteria that name every dimension — which it asserts
+// rather than assumes: a listed dimension MatchWith stops recording unknown
+// for, a dimension dropped from MatchWith, and a dimension added to the set
+// that does not belong.
+//
+// What it does not catch: MatchWith learning to capture intent or platform
+// from a new Fingerprint field, since h100Fingerprint would leave that field
+// empty and both would stay unknown. Extending the fixture is part of adding
+// such a field; this test cannot force it.
 func TestUnmeasurableDimensionsMatchMatchWith(t *testing.T) {
 	got := h100Fingerprint().Match(&recipe.Criteria{
 		Service:     recipe.CriteriaServiceEKS,
