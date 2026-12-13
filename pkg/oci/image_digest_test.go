@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -920,29 +921,50 @@ func TestImageResolverRetries(t *testing.T) {
 	}
 }
 
+// headStatusesBeforeFailure names each way a test's manifest HEADs can start
+// before they fail: failing from the first, or after one 503, which the
+// resolver retries and which marks the HEAD answered, so only the shape of
+// the final error keeps the lookup from sending a GET.
+var headStatusesBeforeFailure = []struct {
+	name   string
+	status int
+}{
+	{name: "first HEAD"},
+	{name: "HEAD after a 503", status: http.StatusServiceUnavailable},
+}
+
 func TestImageResolverDroppedConnectionMakesNoGet(t *testing.T) {
-	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !isManifestHead(r) {
-				next.ServeHTTP(w, r)
-				return
+	for _, before := range headStatusesBeforeFailure {
+		t.Run(before.name, func(t *testing.T) {
+			var heads atomic.Int32
+			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !isManifestHead(r) {
+						next.ServeHTTP(w, r)
+						return
+					}
+					if heads.Add(1) == 1 && before.status != 0 {
+						w.WriteHeader(before.status)
+						return
+					}
+					conn, _, err := http.NewResponseController(w).Hijack()
+					if err != nil {
+						t.Errorf("Hijack() error = %v", err)
+						return
+					}
+					_ = conn.Close()
+				})
+			})
+			ref := host + "/team/app:v1"
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+			if n := requests.count(http.MethodHead, "team/app", "v1"); n == 0 {
+				t.Errorf("HEAD requests = 0, want at least 1")
 			}
-			conn, _, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Errorf("Hijack() error = %v", err)
-				return
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+				t.Errorf("GET requests = %d, want 0", n)
 			}
-			_ = conn.Close()
 		})
-	})
-	ref := host + "/team/app:v1"
-	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
-	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
-	if n := requests.count(http.MethodHead, "team/app", "v1"); n == 0 {
-		t.Errorf("HEAD requests = 0, want at least 1")
-	}
-	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
-		t.Errorf("GET requests = %d, want 0", n)
 	}
 }
 
@@ -1220,42 +1242,46 @@ func TestImageResolverRefreshFailedDuringHeadMakesNoGet(t *testing.T) {
 		}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var tokens atomic.Int32
-			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
-					switch {
-					case r.URL.Path == "/v2/":
-						w.Header().Set("WWW-Authenticate", challenge)
-						w.WriteHeader(http.StatusUnauthorized)
-					case r.URL.Path == "/token":
-						// The first exchange succeeds. The refresh that the
-						// manifest HEAD's challenge starts fails.
-						if tokens.Add(1) > 1 {
-							tt.refresh(w)
-							return
+		for _, before := range headStatusesBeforeFailure {
+			t.Run(tt.name+" on the "+before.name, func(t *testing.T) {
+				var tokens, heads atomic.Int32
+				host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
+						switch {
+						case r.URL.Path == "/v2/":
+							w.Header().Set("WWW-Authenticate", challenge)
+							w.WriteHeader(http.StatusUnauthorized)
+						case r.URL.Path == "/token":
+							// The first exchange succeeds. The refresh that the
+							// manifest HEAD's challenge starts fails.
+							if tokens.Add(1) > 1 {
+								tt.refresh(w)
+								return
+							}
+							_, _ = io.WriteString(w, `{"token":"test"}`)
+						case isManifestHead(r) && heads.Add(1) == 1 && before.status != 0:
+							w.WriteHeader(before.status)
+						case isManifestHead(r):
+							w.Header().Set("WWW-Authenticate", challenge+`,scope="repository:team/app:pull"`)
+							w.WriteHeader(http.StatusUnauthorized)
+						default:
+							next.ServeHTTP(w, r)
 						}
-						_, _ = io.WriteString(w, `{"token":"test"}`)
-					case isManifestHead(r):
-						w.Header().Set("WWW-Authenticate", challenge+`,scope="repository:team/app:pull"`)
-						w.WriteHeader(http.StatusUnauthorized)
-					default:
-						next.ServeHTTP(w, r)
-					}
+					})
 				})
+				resolver := newTestImageResolver(t, host, true)
+				ref := host + "/team/app:v1"
+				_, err := resolver.Resolve(t.Context(), ref)
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+				if n := tokens.Load(); n != 2 {
+					t.Errorf("token requests = %d, want 2, with no GET to start another exchange", n)
+				}
+				if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+					t.Errorf("GET requests = %d, want 0", n)
+				}
 			})
-			resolver := newTestImageResolver(t, host, true)
-			ref := host + "/team/app:v1"
-			_, err := resolver.Resolve(t.Context(), ref)
-			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
-			if n := tokens.Load(); n != 2 {
-				t.Errorf("token requests = %d, want 2, with no GET to start another exchange", n)
-			}
-			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
-				t.Errorf("GET requests = %d, want 0", n)
-			}
-		})
+		}
 	}
 }
 
@@ -1294,6 +1320,36 @@ func TestImageResolverUnreadableDockerConfigResolvesAnonymously(t *testing.T) {
 	got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), host+"/team/app:v1")
 	if err != nil || got != image.Digest.String() {
 		t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+	}
+}
+
+func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	host, _, server := startTestRegistry(t, nil)
+	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	writeTestFile(t, filepath.Join(dir, "config.json"),
+		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-missing-helper"}}`, host)))
+	resolver := newTestImageResolver(t, host, false)
+	for range 2 {
+		got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+		if err != nil || got != image.Digest.String() {
+			t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+		}
+	}
+	warnings := 0
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, "registry="+host+" ") {
+			warnings++
+		}
+	}
+	if warnings != 1 {
+		t.Errorf("warnings naming %s = %d, want 1; logs:\n%s", host, warnings, logs.String())
 	}
 }
 
@@ -1577,6 +1633,28 @@ func TestImageResolverUsesDockerCredentials(t *testing.T) {
 		writeConfig(t, encoded, host)
 		_, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
 		errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, ref)
+	})
+
+	t.Run("failing credsStore keeps this registry's own helper", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the fake credential helper is a shell script")
+		}
+		helpers := t.TempDir()
+		script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\nprintf '%%s' '{\"Username\":%q,\"Secret\":%q}'\n",
+			username, password)
+		helper := filepath.Join(helpers, "docker-credential-aicr-test-registry")
+		if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+			t.Fatalf("write credential helper: %v", err)
+		}
+		t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
+		dir := t.TempDir()
+		t.Setenv("DOCKER_CONFIG", dir)
+		writeTestFile(t, filepath.Join(dir, "config.json"), []byte(fmt.Sprintf(
+			`{"credsStore":"aicr-test-missing-helper","credHelpers":{%q:"aicr-test-registry"}}`, host)))
+		got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		if err != nil || got != image.Digest.String() {
+			t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+		}
 	})
 
 	t.Run("no credential", func(t *testing.T) {

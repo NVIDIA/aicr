@@ -97,9 +97,8 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // Each lookup is bounded by defaults.ImageDigestLookupTimeout, and ResolveAll
 // runs at most defaults.ImageDigestLookupConcurrency lookups at once.
 //
-// Registry requests that fail with status 408, 429, 499, 500, 502, 503, 504
-// or 522, or with a temporary network error, are retried with backoff.
-// go-containerregistry sleeps between retries without watching the context,
+// Registry requests are retried with go-containerregistry's default retry
+// policy. go-containerregistry sleeps between retries without watching the context,
 // so a lookup can end one backoff wait, a few seconds at most, after its
 // timeout or ctx ends.
 func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
@@ -122,13 +121,27 @@ func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
 // dockerKeychain reads each registry's credentials through
 // authn.DefaultKeychain and falls back to anonymous for a registry whose
 // credentials cannot be read, so that registry's failure leaves the others'
-// credentials in use. It warns once per registry.
+// credentials in use. It warns once per registry. DefaultKeychain reads the
+// repository key before the registry key, and no credHelpers entry matches a
+// repository key, so a failing default credsStore ends the read before the
+// registry key, the one Docker reads, selects the registry's own helper. A
+// failed read is therefore retried with the registry key alone, unless its
+// lookup has stopped waiting.
 type dockerKeychain struct {
 	warned sync.Map
 }
 
 func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, error) {
+	return k.read(target, func() error { return nil })
+}
+
+// read reads target's credentials. ended reports whether the lookup has
+// stopped waiting, which skips the retry with the registry key.
+func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.Authenticator, error) {
 	auth, err := authn.DefaultKeychain.Resolve(target)
+	if err != nil && target.String() != target.RegistryStr() && ended() == nil {
+		auth, err = authn.DefaultKeychain.Resolve(registryResource(target.RegistryStr()))
+	}
 	if err != nil {
 		if _, seen := k.warned.LoadOrStore(target.RegistryStr(), true); !seen {
 			slog.Warn("failed to read registry credentials, looking up the registry anonymously",
@@ -138,6 +151,13 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 	}
 	return auth, nil
 }
+
+// registryResource is an authn.Resource that names a registry alone.
+type registryResource string
+
+func (r registryResource) String() string { return string(r) }
+
+func (r registryResource) RegistryStr() string { return string(r) }
 
 // credentialReads admits one credential read at a time across the process.
 // authn.DefaultKeychain already holds a process-wide lock while it reads, so
@@ -169,7 +189,7 @@ func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resour
 	done := make(chan resolved, 1)
 	go func() {
 		defer func() { <-credentialReads }()
-		auth, err := k.Resolve(target)
+		auth, err := k.read(target, ctx.Err)
 		done <- resolved{auth: auth, err: err}
 	}()
 	select {
