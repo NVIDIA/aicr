@@ -31,7 +31,6 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -261,11 +260,11 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
 	if fromCluster {
-		// Warning first, suppression deferred: through v1.x an unstamped
-		// ordinary removal still reports (see warnUnstampedRemovals), and
-		// the deprecation policy's next-major timing governs when it stops.
+		// Name the removals whose ownership this read cannot establish.
+		// Nothing is suppressed: an absent stamp is not proof of a foreign
+		// install, because AICR's own direct upstream installs carry none.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
-		warnUnstampedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
 		carryReplacementDiagnostics(results, cluster.unproven)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
@@ -456,20 +455,14 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 	}
 }
 
-// warnRemovedReporting is deprecation.Warn, a variable so tests can
-// observe the announcement without depending on process-wide dedup state.
-var warnRemovedReporting = deprecation.Warn
-
-// removedReportingNotice announces that cluster reads stop reporting
-// unstamped attributed releases as removed. Through v1.x the rows still
-// report and this notice warns; from v2.0.0 the suppression in
-// warnUnstampedRemovals takes effect, per the deprecation policy's
-// next-major timing for breaking changes on frozen surfaces.
-var removedReportingNotice = deprecation.Notice{
-	Subject:     "removed-row reporting for unstamped releases under upgrade-check --from cluster",
-	Replacement: "stamped chosen-record reporting (see the entry for what still reports)",
-	RemovedIn:   "v2.0.0",
-	Anchor:      "unstamped-releases-reported-as-removed-in-cluster-reads",
+// announceUnattributedRemovals is the warning hook for removed rows whose
+// ownership the cluster read cannot establish, a variable so tests can
+// observe the announcement without logger setup.
+var announceUnattributedRemovals = func(components []string) {
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established " +
+		"from a release stamp (AICR direct upstream installs are also unstamped); " +
+		"compare against the bundle or recipe you deployed for proof of ownership: " +
+		strings.Join(components, ", "))
 }
 
 // reasonStampedPassedOver is the ReportUnproven reason for a stamped
@@ -477,38 +470,42 @@ var removedReportingNotice = deprecation.Notice{
 // the unproven channel because the report has no second per-row diagnostic.
 const reasonStampedPassedOver = "stamped-passed-over"
 
-// warnUnstampedRemovals announces the coming suppression of ordinary
-// removed rows a Helm-sourced cluster read cannot attribute to AICR
-// (#3031). Through v1.x it changes nothing: the rows still report exactly
-// as before, including a passed-over stamped candidate's row at the
-// selected version, and this function only warns. From v2.0.0 the rows
-// counted here are the ones suppression drops, under the deprecation
-// policy's next-major timing for breaking changes on frozen surfaces.
+// warnUnattributedRemovals warns about ordinary removed rows whose
+// ownership a Helm-sourced cluster read cannot establish. It changes no
+// row: attribution is by name and namespace, and an absent stamp proves
+// nothing either way, because AICR's default bundles install upstream
+// charts directly with no wrapper stamp (as do pre-stamp installs), so
+// the warned set mixes genuine AICR installs with possibly foreign ones
+// and no available signal separates them. The warning names the affected
+// components once per run so no row is read as proof of ownership in
+// either direction; the bundle or recipe actually deployed is the proof.
 //
-// The counted set is defined against matched results, never the from
+// The warned set is defined against matched results, never the from
 // table: a declared replacement has already joined its predecessor during
 // matching (the join checks presence only, and the verdict and steps come
 // from the declaration), so no removed row exists for a joined
-// predecessor. Provenance follows the selected record, so a stamped
-// install in another namespace does not authenticate a selected foreign
-// version merely for sharing a component name. Rows carrying named
-// unproven reasons, passed-over stamped candidates included, are not
-// counted: under the v2 semantics they survive as diagnostics at an
-// empty version instead of being suppressed. An Argo CD read passes
-// helmSourced false and never warns, since an Application carries no
-// stamp to check.
-func warnUnstampedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
+// predecessor. Provenance follows the selected record for the stamp
+// question: a stamped install in another namespace does not authenticate
+// a selected unstamped record merely for sharing a component name, and
+// such a passed-over candidate already rides the row as a named
+// diagnostic. Rows carrying named unproven reasons are not warned about
+// again, since their diagnostic is already on the row. An Argo CD read
+// passes helmSourced false and never warns, since an Application carries
+// no stamp to check.
+func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
 	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
 	if !helmSourced {
 		return
 	}
+	var names []string
 	for _, r := range results {
 		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] && len(unproven[r.Component]) == 0 {
-			warnRemovedReporting(removedReportingNotice)
-
-			return
+			names = append(names, r.Component)
 		}
+	}
+	if len(names) > 0 {
+		announceUnattributedRemovals(names)
 	}
 }
 

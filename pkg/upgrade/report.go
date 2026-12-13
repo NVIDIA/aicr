@@ -52,7 +52,8 @@ type ReportOptions struct {
 	CRDOwners *CRDOwnersReport
 
 	// Unproven names, per component, the cluster records that left it
-	// unversioned. NewReport copies each list onto that component's row.
+	// unversioned, plus stamped-passed-over records, which can appear on
+	// a versioned row. NewReport copies each list onto that component's row.
 	Unproven map[string][]ReportUnproven
 
 	// ObjectNamesCompared says the object-name axis was assessed, and
@@ -251,7 +252,8 @@ type ReportComponent struct {
 	Notes string `json:"notes,omitempty" yaml:"notes,omitempty"`
 
 	// Unproven names the cluster records that left this component
-	// unversioned.
+	// unversioned, plus any stamped-passed-over record, which can appear
+	// on a versioned row.
 	Unproven []ReportUnproven `json:"unproven,omitempty" yaml:"unproven,omitempty"`
 
 	// Reason is the stable code for why Verdict is what it is, and Explanation

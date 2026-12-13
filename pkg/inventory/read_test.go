@@ -936,6 +936,43 @@ func TestCombineMergesHelmFirst(t *testing.T) {
 	}
 }
 
+// TestCombineCarriesStampProvenance pins that combine surfaces both halves
+// of the provenance split: the component whose chosen install is stamped
+// is stamped, and the component whose chosen install is unstamped instead
+// names the stamped candidate selection passed over, with the selected
+// (unstamped) record's version in the table.
+func TestCombineCarriesStampProvenance(t *testing.T) {
+	comps := []Component{fixtureGPUOperator, fixtureCertManager}
+
+	helmRead := inventoryRead{
+		Records: 3,
+		Releases: []installedRelease{
+			helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
+			helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+			helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+		},
+	}
+
+	got, err := combine(DeployerHelm, comps, helmRead, inventoryRead{})
+	if err != nil {
+		t.Fatalf("combine() error = %v", err)
+	}
+	wantVersions := map[string]string{"gpu-operator": "v25.3.3", "cert-manager": "1.20.2"}
+	if !reflect.DeepEqual(got.Versions, wantVersions) {
+		t.Errorf("Versions = %v, want %v", got.Versions, wantVersions)
+	}
+	wantStamped := map[string]bool{"gpu-operator": true}
+	if !reflect.DeepEqual(got.Stamped, wantStamped) {
+		t.Errorf("Stamped = %v, want %v", got.Stamped, wantStamped)
+	}
+	wantPassed := map[string][]Record{"cert-manager": {
+		{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+	}}
+	if !reflect.DeepEqual(got.PassedOverStamped, wantPassed) {
+		t.Errorf("PassedOverStamped = %+v, want %+v", got.PassedOverStamped, wantPassed)
+	}
+}
+
 // TestCombineAccountsForUnplacedApplications pins the unplaced count and the
 // unversioned component's record names. A component Helm answered keeps
 // Helm's answer.
