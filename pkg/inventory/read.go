@@ -194,10 +194,10 @@ type Result struct {
 	Versions map[string]string
 
 	// Stamped names the components whose chosen install carries an AICR
-	// stamp. The stamp is the only evidence a cluster read has that AICR,
-	// rather than another team installing a chart under the same release
-	// name, wrote the release, so it is what lets a comparison tell a
-	// genuine removal from a foreign install. Provenance follows the
+	// stamp. A stamp records that the release came through AICR's wrapper
+	// writer, but it is chart metadata anyone publishing or installing the
+	// chart can set, so it is recorded provenance, not verified ownership.
+	// Provenance follows the
 	// chosen record because the version came from it: a stamped install
 	// in one namespace does not stamp a version another namespace's
 	// unstamped record supplied. Where every attributed record was
@@ -211,8 +211,8 @@ type Result struct {
 
 	// PassedOverStamped names, per component, stamped records attributed
 	// to it that selection passed over for an unstamped chosen install.
-	// Such a record proves a genuine AICR install exists in another
-	// namespace without authenticating the chosen record or its version,
+	// Such a record claims a genuine AICR install exists in another
+	// namespace, without authenticating the chosen record or its version,
 	// so a comparison can surface it as a diagnostic while keeping the
 	// selected version unattributed. An Argo CD Application carries no
 	// stamp and never appears here. Nil when no stamped record was
