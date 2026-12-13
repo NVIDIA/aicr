@@ -86,7 +86,7 @@ Key fields from `GPU.hardware`:
 | `model` | vera-rubin-nvl72 | The one SKU every *recognized* device on the node resolved to. Absent when none resolved, and when two or more distinct SKUs did — heterogeneity is not flattened to whichever device enumerated first. A present `model` does **not** mean every GPU shares it: an unrecognized device raises `gpu-count` without joining the SKU set, so one recognized H100 beside one unknown board still reports `h100` |
 | `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
-| `driver-loaded` | true | Whether the nvidia kernel module is loaded. `false` is inconclusive when NFD kernel discovery failed — the collector logs a warning, leaves this false whatever the module is doing, and skips the version read — so read it with `driver-version`, which is then also absent |
+| `driver-loaded` | true | Whether NFD saw the nvidia module in `/proc/modules`. `false` is inconclusive: when NFD cannot read that file it records no modules and logs only through klog, so this reads false whatever the module is doing. `driver-version` cannot tell the two apart — it is absent either way. Cross-check `OS.kmod`, which reads the same file through a different collector: an `nvidia` entry there beside `driver-loaded: false` means the NFD read failed, not that the module is unloaded |
 | `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded. Before concluding anything from its absence beside `driver-loaded: true`, check the snapshot could carry it at all: the key was added in #4370, and evidence bundles redacted under a policy before `v15` drop it even when the snapshot recorded one. On a snapshot that does record it, an absent value with the module loaded is a node anomaly the collector warns about, not "no driver" |
 | `detection-source` | nfd | How the hardware was enumerated |
 
@@ -275,8 +275,12 @@ snapshot path does.
 
 Under `os: talos` the same `SystemD` measurement type is produced by the Talos
 service collector instead, which derives `containerd.service` and
-`kubelet.service` from Node info. There is no `docker.service`, and none of the
-unit properties below are present:
+`kubelet.service` from Node info. There is no `docker.service`. Of the
+properties below only `ActiveState` is present, and it is inferred rather than
+read from a unit: `active` when Node info names the expected runtime or a
+kubelet version, otherwise `unknown`. There, `unknown` means no Node info
+signal or a non-containerd runtime — not a failed unit. The remaining rows are
+absent:
 
 | Field | What to Check |
 |-------|---------------|
