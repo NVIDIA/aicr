@@ -270,15 +270,17 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 	}
 }
 
-// TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease pins #3031: a
-// Helm release another team installed under a component's name is attributed
-// to that component by the loose read, but when the target recipe does not
-// carry the component it must not become a removed row, because nothing
-// proves AICR ever installed it. A stamped release absent from the target
-// still reports removed, an unstamped release the target does carry still
-// compares, and an Argo CD read is unchanged because an Application carries
-// no stamp to check.
-func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
+// TestUpgradeCheckFromClusterStillReportsUnstampedRemovals pins the
+// warning-first step of #3031: through v1.x a Helm release another team
+// installed under a component's name still reports as removed when the
+// target does not carry the component, because suppressing it is a
+// breaking output change deferred to v2.0.0 under the deprecation policy
+// (the warning itself is pinned by
+// TestWarnUnstampedRemovalsAnnouncesSuppression). A stamped release absent
+// from the target reports removed as before, an unstamped release the
+// target does carry compares, and an Argo CD read is unchanged because an
+// Application carries no stamp to check.
+func TestUpgradeCheckFromClusterStillReportsUnstampedRemovals(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -287,10 +289,11 @@ func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
 		want     map[string]upgrade.ChangeKind
 	}{
 		{
-			name:     "helm drops the foreign release and keeps the stamped removal",
+			name:     "helm still reports the foreign release with its stamped removal",
 			deployer: "helm",
 			want: map[string]upgrade.ChangeKind{
 				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
 				"synthetic-retired": upgrade.ChangeRemoved,
 			},
 		},
@@ -299,10 +302,11 @@ func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
 			// and is named in #3031 itself, so it gets its own row rather
 			// than riding on helm's: dropping it from HelmReleaseName's
 			// case list would otherwise pass every test here.
-			name:     "helmfile drops the foreign release and keeps the stamped removal",
+			name:     "helmfile still reports the foreign release with its stamped removal",
 			deployer: "helmfile",
 			want: map[string]upgrade.ChangeKind{
 				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
 				"synthetic-retired": upgrade.ChangeRemoved,
 			},
 		},
@@ -357,7 +361,7 @@ func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
 				t.Errorf("rows = %v, want %v", got, tt.want)
 			}
 			// Matched accounts for the read, not the comparison: the read
-			// resolved all three records either way, so suppressing a row
+			// resolved all three records either way, so reporting policy
 			// must not rewrite what the read found.
 			if report.Source == nil || report.Source.Matched != 3 {
 				t.Errorf("report.Source = %+v, want Matched 3", report.Source)
@@ -420,8 +424,9 @@ func replacementSource(t *testing.T) RecipeSourceOption {
 // and its migration steps never render. The join checks predecessor
 // presence only, so a selected foreign version (the mixed-tenant case,
 // where inventory selection picked an unstamped record over a stamped one
-// elsewhere) still joins, while no declaration at all keeps suppressing
-// the ordinary foreign removal. Diagnostics keyed by the departing
+// elsewhere) still joins, while no declaration at all leaves the ordinary
+// foreign removal reporting through v1.x (suppression is deferred to
+// v2.0.0). Diagnostics keyed by the departing
 // component, passed-over stamped or unproven, are carried onto the
 // replaced row rather than orphaned under a name no row carries.
 func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
@@ -481,7 +486,8 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 			deployer: "helm",
 			versions: map[string]string{"synthetic-foreign": "2.0.0"},
 			wantRows: map[string]upgrade.ChangeKind{
-				"synthetic-newgate": upgrade.ChangeAdded,
+				"synthetic-newgate":   upgrade.ChangeAdded,
+				"synthetic-foreign": upgrade.ChangeRemoved,
 			},
 		},
 	}
@@ -664,11 +670,11 @@ func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
 // TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins the
 // follow-up architecture finding: when selection picks an unstamped record
 // in the expected namespace over a genuine stamped install elsewhere, and
-// no replacement declaration joins the component, the departure row is
-// suppressed as foreign but the stamped candidate must not vanish without
-// a trace. It survives as a diagnostic at an empty version, naming the
-// passed-over release, without presenting the selected foreign version as
-// the genuine install's.
+// no replacement declaration joins the component, the stamped candidate
+// must not vanish without a trace. Through v1.x its row still reports at
+// the selected version as before, with the passed-over release named
+// alongside it; from v2.0.0 the row survives only as that diagnostic at
+// an empty version.
 func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	t.Parallel()
 
@@ -704,8 +710,8 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	if row.Component != "synthetic-retired" || row.Change != upgrade.ChangeRemoved {
 		t.Errorf("row = %s/%s, want synthetic-retired removed", row.Component, row.Change)
 	}
-	if row.From != "" {
-		t.Errorf("From = %q, want empty: the selected foreign version must not be presented as the genuine install's", row.From)
+	if row.From != "9.9.9" {
+		t.Errorf("From = %q, want the selected version 9.9.9: through v1.x the row reports unchanged, with the diagnostic beside it", row.From)
 	}
 	if row.Verdict != "" || row.FailsRun {
 		t.Errorf("verdict %q, failsRun %v; want no verdict and no strict failure", row.Verdict, row.FailsRun)
@@ -721,12 +727,13 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	}
 }
 
-// TestDropForeignRemovalsAnnouncesSuppression pins the deprecation
-// announcement for the changed removed-row semantics: suppressing a row
-// warns once through the deprecation channel naming the register entry,
-// and a run that suppresses nothing stays silent. Not parallel: it swaps
-// the package-level warning hook, which parallel tests would race.
-func TestDropForeignRemovalsAnnouncesSuppression(t *testing.T) {
+// TestWarnUnstampedRemovalsAnnouncesSuppression pins the deprecation
+// announcement for the changed removed-row semantics: a row the next
+// major will suppress warns once through the deprecation channel naming
+// the register entry, the row itself still reports through v1.x, and a
+// run with nothing to announce stays silent. Not parallel: it swaps the
+// package-level warning hook, which parallel tests would race.
+func TestWarnUnstampedRemovalsAnnouncesSuppression(t *testing.T) {
 	var notices []struct{ subject, anchor string }
 	restore := warnRemovedReporting
 	warnRemovedReporting = func(n deprecation.Notice) {
@@ -739,17 +746,20 @@ func TestDropForeignRemovalsAnnouncesSuppression(t *testing.T) {
 		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
 	}
 	stamped := map[string]bool{"synthetic-retired": true}
-	kept := dropForeignRemovals(removed, stamped, nil, true)
-	if len(kept) != 1 || kept[0].Component != "synthetic-retired" {
-		t.Fatalf("kept = %+v, want only the stamped removal", kept)
+	warnUnstampedRemovals(removed, stamped, nil, true)
+	if len(removed) != 2 || removed[0].From != "2.0.0" {
+		t.Fatalf("results = %+v, want both rows reported unchanged through v1.x", removed)
 	}
 	if len(notices) != 1 || notices[0].anchor != removedReportingNotice.Anchor {
 		t.Fatalf("notices = %+v, want one announcement anchored at %q", notices, removedReportingNotice.Anchor)
 	}
+	if removedReportingNotice.RemovedIn != "v2.0.0" {
+		t.Fatalf("RemovedIn = %q, want the policy's next major v2.0.0", removedReportingNotice.RemovedIn)
+	}
 
-	kept = dropForeignRemovals(kept, stamped, nil, true)
-	if len(kept) != 1 || len(notices) != 1 {
-		t.Fatalf("second call kept %d rows, notices %+v; want silent when nothing is suppressed", len(kept), notices)
+	warnUnstampedRemovals(removed[1:], stamped, nil, true)
+	if len(notices) != 1 {
+		t.Fatalf("notices = %+v; want silent when nothing would be suppressed", notices)
 	}
 }
 

@@ -261,12 +261,11 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
 	if fromCluster {
-		// Suppression runs after matching, never on the from table: a
-		// declared replacement joins its predecessor during matching, and
-		// dropping the predecessor first would lose the manual or blocked
-		// verdict and its steps. See dropForeignRemovals.
+		// Warning first, suppression deferred: through v1.x an unstamped
+		// ordinary removal still reports (see warnUnstampedRemovals), and
+		// the deprecation policy's next-major timing governs when it stops.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
-		results = dropForeignRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+		warnUnstampedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
 		carryReplacementDiagnostics(results, cluster.unproven)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
@@ -350,10 +349,9 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 	return clusterRead{
 		versions: result.Versions,
 		stamped:  result.Stamped,
-		// Matched stays the unfiltered read count even though
-		// dropForeignRemovals suppresses unstamped foreign removals from
-		// the comparison: the source block accounts for what the read
-		// resolved, and the read resolved those records either way.
+		// Matched stays the unfiltered read count: it accounts for what
+		// the read resolved, including records a future major will stop
+		// reporting as removals.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
 		unproven: unproven,
@@ -463,12 +461,14 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 var warnRemovedReporting = deprecation.Warn
 
 // removedReportingNotice announces that cluster reads stop reporting
-// unstamped attributed releases as removed. RemovedIn is deliberately
-// empty: no removal release is scheduled for this semantics change, and
-// choosing one is a maintainer decision, not this code's.
+// unstamped attributed releases as removed. Through v1.x the rows still
+// report and this notice warns; from v2.0.0 the suppression in
+// warnUnstampedRemovals takes effect, per the deprecation policy's
+// next-major timing for breaking changes on frozen surfaces.
 var removedReportingNotice = deprecation.Notice{
 	Subject:     "removed-row reporting for unstamped releases under upgrade-check --from cluster",
 	Replacement: "stamped chosen-record reporting (see the entry for what still reports)",
+	RemovedIn:   "v2.0.0",
 	Anchor:      "unstamped-releases-reported-as-removed-in-cluster-reads",
 }
 
@@ -477,53 +477,39 @@ var removedReportingNotice = deprecation.Notice{
 // the unproven channel because the report has no second per-row diagnostic.
 const reasonStampedPassedOver = "stamped-passed-over"
 
-// dropForeignRemovals suppresses the ordinary removed rows a Helm-sourced
-// cluster read cannot attribute to AICR (#3031). It runs after matching, on
-// results rather than on the from table: a declared replacement has already
-// joined its predecessor into the arriving component's replaced row during
-// matching (the join checks presence only, and the verdict and steps come
-// from the declaration), so no removed row exists for a joined predecessor
-// here, while dropping the predecessor before matching would lose that
-// verdict, its steps, and the strict failure. What remains is the ordinary
-// removed row, which survives only when the chosen record behind its
-// version is stamped. Provenance follows the selected record, so a stamped
-// install in another namespace does not authenticate a selected foreign
-// version merely for sharing a component name.
+// warnUnstampedRemovals announces the coming suppression of ordinary
+// removed rows a Helm-sourced cluster read cannot attribute to AICR
+// (#3031). Through v1.x it changes nothing: the rows still report exactly
+// as before, including a passed-over stamped candidate's row at the
+// selected version, and this function only warns. From v2.0.0 the rows
+// counted here are the ones suppression drops, under the deprecation
+// policy's next-major timing for breaking changes on frozen surfaces.
 //
-// Two exemptions keep evidence the filter has no standing to erase. A
-// component whose attributed records carry named unproven reasons keeps its
-// row with those records named, and a stamped candidate selection passed
-// over for the unstamped chosen install keeps its row the same way: both
-// diagnostics survive at an empty version, so neither claims a version
-// AICR cannot prove (the passed-over case would otherwise print the
-// foreign selected version as if it were the genuine install's), and a
-// removed row carries no verdict, so strict behavior is unchanged. An
-// Argo CD read passes helmSourced false and is returned untouched, since
-// an Application carries no stamp to check.
-func dropForeignRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
-	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) []upgrade.ComponentResult {
+// The counted set is defined against matched results, never the from
+// table: a declared replacement has already joined its predecessor during
+// matching (the join checks presence only, and the verdict and steps come
+// from the declaration), so no removed row exists for a joined
+// predecessor. Provenance follows the selected record, so a stamped
+// install in another namespace does not authenticate a selected foreign
+// version merely for sharing a component name. Rows carrying named
+// unproven reasons, passed-over stamped candidates included, are not
+// counted: under the v2 semantics they survive as diagnostics at an
+// empty version instead of being suppressed. An Argo CD read passes
+// helmSourced false and never warns, since an Application carries no
+// stamp to check.
+func warnUnstampedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
+	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
 	if !helmSourced {
-		return results
+		return
 	}
-	kept := make([]upgrade.ComponentResult, 0, len(results))
-	suppressed := 0
 	for _, r := range results {
-		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] {
-			if len(unproven[r.Component]) == 0 {
-				suppressed++
+		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] && len(unproven[r.Component]) == 0 {
+			warnRemovedReporting(removedReportingNotice)
 
-				continue
-			}
-			r.From = ""
+			return
 		}
-		kept = append(kept, r)
 	}
-	if suppressed > 0 {
-		warnRemovedReporting(removedReportingNotice)
-	}
-
-	return kept
 }
 
 // reportSourceFrom restates a read's account of itself for the report.
