@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -28,6 +29,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	applycorev1 "k8s.io/client-go/applyconfigurations/core/v1"
 	applyrbacv1 "k8s.io/client-go/applyconfigurations/rbac/v1"
 	"k8s.io/client-go/kubernetes"
@@ -141,6 +143,11 @@ func EnsureRBAC(ctx context.Context, clientset kubernetes.Interface, namespace, 
 // delete fails, the ServiceAccount delete still runs so we do not leave both
 // behind.
 //
+// Each delete retries a transient apiserver failure (pod.IsTransientAPIError)
+// for up to rbacDeleteRetryBudget, so an apiserver that is briefly unreachable
+// at the end of a run does not leave the cluster-admin binding behind. Any
+// other failure is reported at once.
+//
 // When both deletes fail, the returned StructuredError wraps the joined
 // underlying errors via stderrors.Join so callers can inspect individual
 // failures with errors.Is / errors.As.
@@ -150,16 +157,16 @@ func CleanupRBAC(ctx context.Context, clientset kubernetes.Interface, namespace,
 
 	var errs []error
 
-	if err := clientset.RbacV1().ClusterRoleBindings().Delete(ctx, crbName, metav1.DeleteOptions{}); err != nil {
-		if !apierrors.IsNotFound(err) {
-			errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ClusterRoleBinding", err))
-		}
+	if err := deleteWithRetry(ctx, "ClusterRoleBinding", crbName, func(ctx context.Context) error {
+		return clientset.RbacV1().ClusterRoleBindings().Delete(ctx, crbName, metav1.DeleteOptions{})
+	}); err != nil {
+		errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ClusterRoleBinding", err))
 	}
 
-	if err := clientset.CoreV1().ServiceAccounts(namespace).Delete(ctx, saName, metav1.DeleteOptions{}); err != nil {
-		if !apierrors.IsNotFound(err) {
-			errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ServiceAccount", err))
-		}
+	if err := deleteWithRetry(ctx, "ServiceAccount", saName, func(ctx context.Context) error {
+		return clientset.CoreV1().ServiceAccounts(namespace).Delete(ctx, saName, metav1.DeleteOptions{})
+	}); err != nil {
+		errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ServiceAccount", err))
 	}
 
 	if len(errs) > 0 {
@@ -177,6 +184,42 @@ func CleanupRBAC(ctx context.Context, clientset kubernetes.Interface, namespace,
 		"namespace", namespace)
 
 	return nil
+}
+
+// rbacDeleteRetryBudget and rbacDeleteRetryInterval are package vars only so
+// tests can shrink them; production code never reassigns them.
+var (
+	rbacDeleteRetryBudget   = defaults.K8sRBACDeleteRetryBudget
+	rbacDeleteRetryInterval = defaults.K8sRBACDeleteRetryInterval
+)
+
+// deleteWithRetry runs del until it succeeds, reports NotFound, fails with an
+// error that is not transient, or rbacDeleteRetryBudget (or ctx) runs out. It
+// returns the last delete error rather than the deadline, so the caller's
+// message names the apiserver failure.
+func deleteWithRetry(ctx context.Context, kind, name string, del func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, rbacDeleteRetryBudget)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		err := del(ctx)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if ctx.Err() != nil || !pod.IsTransientAPIError(err) {
+			return err
+		}
+		level := slog.LevelWarn
+		if attempt > 1 {
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "RBAC delete failed on a transient apiserver error, retrying",
+			"kind", kind, "name", name, "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait.Jitter(rbacDeleteRetryInterval, 0.2)):
+		}
+	}
 }
 
 // VerifyServiceAccount vets an administrator-provisioned ServiceAccount that
