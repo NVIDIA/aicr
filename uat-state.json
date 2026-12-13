@@ -27,8 +27,7 @@
   },
   {
     "id": "aws-l4/inference",
-    "status": "no-run",
-    "detail": "no run in the last 3 days"
+    "status": "pass"
   },
   {
     "id": "azure-h100/inference",
@@ -41,14 +40,12 @@
   {
     "id": "gcp-h100/inference",
     "status": "fail",
-    "detail": "bringup infra failed",
-    "signal": "infra"
+    "detail": "validate (all phases) + emit signed evidence failed",
+    "signal": "product"
   },
   {
     "id": "gcp-h100/training",
-    "status": "fail",
-    "detail": "bringup infra failed",
-    "signal": "infra"
+    "status": "pass"
   },
   {
     "id": "kind-h100/inference",
