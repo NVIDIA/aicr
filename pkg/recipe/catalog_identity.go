@@ -421,7 +421,14 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	var external map[string][]byte
 	var err error
 	if !layered.externalOnly {
-		embedded, embeddedReferences, err = layered.embedded.capturedLayer(ctx)
+		base, ok := layered.embedded.(*EmbeddedDataProvider)
+		if !ok {
+			// A composition is not the embedded layer; capturing it as one
+			// would record partner catalogs as built in.
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"a catalog composed with --with cannot be captured: its base layer is not the built-in catalog")
+		}
+		embedded, embeddedReferences, err = base.capturedLayer(ctx)
 	}
 	if err == nil {
 		external, err = captureExternalLayer(ctx, layered, modes)

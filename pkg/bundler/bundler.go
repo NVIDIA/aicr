@@ -98,6 +98,13 @@ const (
 // literal would drift silently.
 const RecipeFileName = "recipe.yaml"
 
+// attestComposedCatalogMessage is why --attest refuses a bundle built from a
+// composition that includes a catalog directory or a --data layer.
+const attestComposedCatalogMessage = "--attest cannot sign a bundle built from a composed catalog (--with) " +
+	"that includes a catalog directory or a --data layer: the bundle does not carry those files as captured in data/, " +
+	"so the attestation would not describe the recipe data the bundle was built from; " +
+	"remove --attest, or build the bundle from a single --data catalog, which is captured and copied into the bundle"
+
 // errCtxKeyComponent is the structured-error context key carrying the
 // component name in bundle value-override failures.
 const errCtxKeyComponent = "component"
@@ -318,6 +325,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	}
 	if err := r.validateDeployerConfig(); err != nil {
 		return nil, err
+	}
+	// A composition that includes a catalog directory (--with) copies none of
+	// that catalog into data/, and a --data layer over a composition is not
+	// captured, so the files rendered and the files copied may differ. Refuse
+	// to sign either until compositions are captured and carried into the
+	// bundle.
+	if r.Config.Attest() && recipe.ComposesExternalCatalogs(recipeResult.DataProvider()) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, attestComposedCatalogMessage)
 	}
 
 	// Reject incoherent component refs (e.g. a Helm ref that also carries a

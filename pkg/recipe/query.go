@@ -202,8 +202,8 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 
 		values, err := result.GetValuesForComponentWithContext(ctx, ref.Name)
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to hydrate values for component %q", ref.Name), err)
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				fmt.Sprintf("failed to hydrate values for component %q", ref.Name))
 		}
 		// The values a query returns are the ones a caller deploys.
 		ResolveTunedAccelerator(ref.Name, values)
