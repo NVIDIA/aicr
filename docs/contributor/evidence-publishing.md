@@ -431,7 +431,9 @@ overlay cannot be bundled without extra settings (for example a Slurm overlay)
 or when the pointer records a `profile` (`aicr bundle` takes no `--profile`).
 It bundles with default settings, so a lane that bundles with settings that
 change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read
-as stale.
+as stale. Conversely, a match shows the evidence is current for the default
+bundle of the overlay; it does not prove currentness for a lane that bundles with
+such settings.
 
 ## See also
 
