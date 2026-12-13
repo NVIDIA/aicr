@@ -417,6 +417,22 @@ of which host ran which leg — but the committed *pointer path* still depends o
 the signer: `<src>` is derived from your signing identity, so a different
 signer lands the pointer under a different `<src>` directory.
 
+## Which digest the staleness gate compares
+
+The UAT lanes validate `bundle/recipe.yaml`, the recipe as the bundler filtered it,
+so the `predicate.recipe.digest` in a signed bundle is the digest of that file.
+The recipe-evidence gate (`.github/scripts/recipe-evidence-check.sh`) therefore
+bundles the overlay (`aicr bundle -r <overlay>`) and digests the bundle's
+`recipe.yaml`, rather than the hydrated overlay, so evidence is not reported
+stale only because the bundler dropped a component.
+
+The gate keeps digesting the hydrated overlay, and logs a warning, when the
+overlay cannot be bundled without extra settings (for example a Slurm overlay)
+or when the pointer records a `profile` (`aicr bundle` takes no `--profile`).
+It bundles with default settings, so a lane that bundles with settings that
+change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read
+as stale.
+
 ## See also
 
 - [ADR-007: Verifiable Recipe Test Evidence](https://github.com/NVIDIA/aicr/blob/main/docs/design/007-recipe-evidence.md) — trust model and bundle format.

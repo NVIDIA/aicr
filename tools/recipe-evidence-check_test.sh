@@ -45,7 +45,21 @@ STUB="${TMP}/aicr"
 cat >"${STUB}" <<'STUB_EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
-    "evidence digest") echo "sha256:0000" ;;
+    "evidence digest")
+        # A bundle's recipe.yaml digests to STUB_BUNDLE_DIGEST (default: the signed
+        # digest); an overlay digests to a different value, as in #3044.
+        case "$4" in
+            */recipe.yaml) echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
+            *) echo "sha256:overlay" ;;
+        esac ;;
+    "bundle -r")
+        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then exit 2; fi
+        out=""
+        while [[ $# -gt 0 ]]; do
+            if [[ "$1" == "-o" ]]; then out="$2"; fi
+            shift
+        done
+        mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
     "evidence verify") echo '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"sha256:0000"}}}' ;;
     *) echo '{}' ;;
 esac
@@ -158,6 +172,49 @@ new_repo "${OTHER}" site-x site-renamed-x
 run_check "${OTHER}" || true
 expect "an unrelated rename is not protected" "${OTHER}/log.txt" 'Protected \(have pointers\): 0'
 expect "an unrelated rename orphans the pointer" "${OTHER}/log.txt" 'Orphan evidence pointers: 1'
+
+# --- the staleness gate compares against the bundle's recipe.yaml (#3044) -----
+# The UAT lanes validate bundle/recipe.yaml, so the signed digest is of the
+# bundle recipe, not of the overlay.
+
+# new_repo_edit <dir> <name>: an overlay and its evidence pointer under one name;
+# the head commit edits the overlay so the recipe is affected.
+new_repo_edit() {
+    local dir="$1" name="$2"
+    mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${name}/source-a"
+    (
+        cd "${dir}" || exit 1
+        git init -q
+        git config user.email test@example.invalid
+        git config user.name test
+        git config commit.gpgsign false
+        overlay "${name}" >"recipes/overlays/${name}.yaml"
+        printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
+        git add -A && git commit -q -m base
+        printf '# touched\n' >>"recipes/overlays/${name}.yaml"
+        git add -A && git commit -q -m head
+    ) || { echo "FAIL could not build the fixture repository" >&2; exit 1; }
+}
+
+CURRENT="${TMP}/bundle-current"
+new_repo_edit "${CURRENT}" site-x
+run_check "${CURRENT}" || true
+# shellcheck disable=SC2016 # the backticks are literal Markdown
+expect "an evidence row is written for the overlay" "${CURRENT}/report.md" \
+    '^\| `site-x` \| `source-a` \| `sha256-aaaa` \|'
+expect_not "evidence matching the bundle recipe is not stale although the overlay digest differs" \
+    "${CURRENT}/report.md" ':warning: stale'
+
+CHANGED="${TMP}/bundle-changed"
+new_repo_edit "${CHANGED}" site-x
+STUB_BUNDLE_DIGEST=sha256:1111 run_check "${CHANGED}" || true
+expect "a changed bundle recipe is stale" "${CHANGED}/report.md" ':warning: stale'
+
+FALLBACK="${TMP}/bundle-fails"
+new_repo_edit "${FALLBACK}" site-x
+STUB_BUNDLE_FAIL=1 run_check "${FALLBACK}" || true
+expect "a failing bundle is reported" "${FALLBACK}/log.txt" 'bundle failed'
+expect "a failing bundle falls back to the overlay digest" "${FALLBACK}/report.md" ':warning: stale'
 
 if [[ "${failures}" -ne 0 ]]; then
     echo "recipe-evidence-check: ${failures} case(s) failed" >&2

@@ -631,7 +631,21 @@ while IFS= read -r slug; do
     [[ "$ptr_profile" == "null" ]] && ptr_profile=""
     profile_key="p:${ptr_profile}"
     if [[ -z "${digest_by_profile[$profile_key]+x}" ]]; then
-      digest_args=( evidence digest -r "$overlay" )
+      # The signed digest is of the bundle's recipe.yaml (#2848), so compare against
+      # the same filtered inventory: bundle the overlay and digest that. A profiled
+      # pointer (aicr bundle takes no --profile), or an overlay that cannot bundle
+      # without settings, keeps the overlay digest.
+      digest_target="$overlay"
+      bundle_tmp=""
+      if [[ -z "$ptr_profile" ]]; then
+        bundle_tmp=$(mktemp -d)
+        if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
+          digest_target="${bundle_tmp}/bundle/recipe.yaml"
+        else
+          echo "::warning::bundle failed for $(log_sanitize "$overlay"); comparing the overlay digest instead: $(log_sanitize "$(head -c 300 "${bundle_tmp}/err" 2>/dev/null)")"
+        fi
+      fi
+      digest_args=( evidence digest -r "$digest_target" )
       if [[ -n "$ptr_profile" ]]; then digest_args+=( --profile "$ptr_profile" ); fi
       digest_err=$(mktemp)
       if d_out=$(timeout "$AICR_TIMEOUT" "$AICR" "${digest_args[@]}" 2>"$digest_err"); then
@@ -641,6 +655,7 @@ while IFS= read -r slug; do
         digest_by_profile[$profile_key]=""
       fi
       rm -f "$digest_err"
+      if [[ -n "$bundle_tmp" ]]; then rm -rf "$bundle_tmp"; fi
     fi
     current_digest="${digest_by_profile[$profile_key]}"
     # Pointer identifier = bundle-digest filename (the immutable <bundle-digest>
