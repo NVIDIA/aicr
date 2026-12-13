@@ -28,6 +28,7 @@ import (
 
 	"aicr.run/pkg/errors"
 
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
 	"aicr.run/pkg/recipe/providertest"
@@ -717,6 +718,38 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	}
 	if !strings.Contains(row.Notes, "stamped-passed-over") || !strings.Contains(row.Notes, "tenant-a") {
 		t.Errorf("Notes = %q, want the passed-over release named with its namespace", row.Notes)
+	}
+}
+
+// TestDropForeignRemovalsAnnouncesSuppression pins the deprecation
+// announcement for the changed removed-row semantics: suppressing a row
+// warns once through the deprecation channel naming the register entry,
+// and a run that suppresses nothing stays silent. Not parallel: it swaps
+// the package-level warning hook, which parallel tests would race.
+func TestDropForeignRemovalsAnnouncesSuppression(t *testing.T) {
+	var notices []struct{ subject, anchor string }
+	restore := warnRemovedReporting
+	warnRemovedReporting = func(n deprecation.Notice) {
+		notices = append(notices, struct{ subject, anchor string }{n.Subject, n.Anchor})
+	}
+	t.Cleanup(func() { warnRemovedReporting = restore })
+
+	removed := []upgrade.ComponentResult{
+		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+	}
+	stamped := map[string]bool{"synthetic-retired": true}
+	kept := dropForeignRemovals(removed, stamped, nil, true)
+	if len(kept) != 1 || kept[0].Component != "synthetic-retired" {
+		t.Fatalf("kept = %+v, want only the stamped removal", kept)
+	}
+	if len(notices) != 1 || notices[0].anchor != removedReportingNotice.Anchor {
+		t.Fatalf("notices = %+v, want one announcement anchored at %q", notices, removedReportingNotice.Anchor)
+	}
+
+	kept = dropForeignRemovals(kept, stamped, nil, true)
+	if len(kept) != 1 || len(notices) != 1 {
+		t.Fatalf("second call kept %d rows, notices %+v; want silent when nothing is suppressed", len(kept), notices)
 	}
 }
 

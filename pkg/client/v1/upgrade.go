@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -457,6 +458,20 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 	}
 }
 
+// warnRemovedReporting is deprecation.Warn, a variable so tests can
+// observe the announcement without depending on process-wide dedup state.
+var warnRemovedReporting = deprecation.Warn
+
+// removedReportingNotice announces that cluster reads stop reporting
+// unstamped attributed releases as removed. RemovedIn is deliberately
+// empty: no removal release is scheduled for this semantics change, and
+// choosing one is a maintainer decision, not this code's.
+var removedReportingNotice = deprecation.Notice{
+	Subject:     "removed-row reporting for unstamped releases under upgrade-check --from cluster",
+	Replacement: "stamped chosen-record reporting (see the entry for what still reports)",
+	Anchor:      "unstamped-releases-reported-as-removed-in-cluster-reads",
+}
+
 // reasonStampedPassedOver is the ReportUnproven reason for a stamped
 // record selection passed over for an unstamped chosen install. It rides
 // the unproven channel because the report has no second per-row diagnostic.
@@ -492,14 +507,20 @@ func dropForeignRemovals(results []upgrade.ComponentResult, stamped map[string]b
 		return results
 	}
 	kept := make([]upgrade.ComponentResult, 0, len(results))
+	suppressed := 0
 	for _, r := range results {
 		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] {
 			if len(unproven[r.Component]) == 0 {
+				suppressed++
+
 				continue
 			}
 			r.From = ""
 		}
 		kept = append(kept, r)
+	}
+	if suppressed > 0 {
+		warnRemovedReporting(removedReportingNotice)
 	}
 
 	return kept
