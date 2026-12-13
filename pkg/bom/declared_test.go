@@ -213,7 +213,12 @@ charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.imageEnabled, source: s}],
      rendered: [{image: "b:1", pins: [{reference: x.image}]}]}
 `, ""},
-		{"enabledBy on a launched image equal to a pin path of another chart version", `component: c
+		{"enabledBy on a launched image equal to a pin path of an earlier chart version", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
+  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "a:1", enabledBy: x.image.tag, source: s}]}
+`, ""},
+		{"enabledBy on a launched image equal to a pin path of a later chart version", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.image.tag, source: s}]}
   - {repository: r, chart: c, sourceVersion: "2", rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
