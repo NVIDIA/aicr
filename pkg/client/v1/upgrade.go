@@ -247,7 +247,11 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		if err != nil {
 			return nil, err
 		}
-		fromTable = clusterIdentities(cluster.versions, toTable)
+		// An Argo CD read passes no stamp to check, an Application carrying
+		// none, so the stamped-removal rule in clusterIdentities applies
+		// only where the deployer writes Helm releases.
+		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
+		fromTable = clusterIdentities(cluster.versions, cluster.stamped, helmSourced, toTable)
 	}
 
 	set, comps, err := recipe.LoadUpgradeRecords(ctx, dp)
@@ -288,6 +292,9 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 // artifact comparison.
 type clusterRead struct {
 	versions map[string]string
+	// stamped is the read's stamp provenance, carried through untouched:
+	// clusterIdentities spends it, reportSourceFrom does not.
+	stamped  map[string]bool
 	source   *upgrade.ReportSource
 	unproven map[string][]upgrade.ReportUnproven
 }
@@ -317,6 +324,11 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 
 	return clusterRead{
 		versions: result.Versions,
+		stamped:  result.Stamped,
+		// Matched stays the unfiltered read count even though
+		// clusterIdentities drops unstamped foreign removals from the
+		// comparison: the source block accounts for what the read
+		// resolved, and the read resolved those records either way.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
 		unproven: reportUnprovenFrom(result.Unproven),
@@ -388,13 +400,28 @@ func withRecipeNamespaces(comps []inventory.Component, to *RecipeResult) []inven
 // fields empty instead is not neutral, because upgrade.identityChanges reads
 // an empty manifest file set as a stated one, and every manifest-based
 // component would then report its files as added.
-func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Identity) map[string]upgrade.Identity {
+//
+// A Helm-sourced read (helmSourced) drops one more thing: a component the
+// target does not carry and no attributed record stamps (#3031). Attribution
+// matched it by name alone against the whole registry, so another team's
+// same-named release would otherwise report as a component AICR removed,
+// complete with a from version AICR never installed. The drop is from the
+// comparison only and only on that branch: in the target, an unstamped
+// release still compares, because a cluster installed before stamping
+// shipped has no stamp to offer and dropping it there would read a real
+// install as newly added, which exits zero. An Argo CD read passes
+// helmSourced false, since an Application carries no stamp to check and
+// suppressing every removal there would lose genuine ones.
+func clusterIdentities(versions map[string]string, stamped map[string]bool, helmSourced bool, toTable map[string]upgrade.Identity) map[string]upgrade.Identity {
 	if versions == nil {
 		return nil
 	}
 	table := make(map[string]upgrade.Identity, len(versions))
 	for name, version := range versions {
-		id := toTable[name]
+		id, inTo := toTable[name]
+		if helmSourced && !inTo && !stamped[name] {
+			continue
+		}
 		id.Version = version
 		table[name] = id
 	}
