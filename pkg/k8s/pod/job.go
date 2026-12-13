@@ -17,7 +17,9 @@ package pod
 import (
 	"context"
 	stderrors "errors"
+	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"aicr.run/pkg/defaults"
@@ -158,14 +160,25 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 	}
 }
 
+// clientGoBodyReadError is the text client-go's REST client (rest/request.go,
+// transformResponse) puts in front of a failure to read a response body,
+// such as a connection cut off mid-response; both of its body-read error
+// branches use it and tell the caller to retry. The underlying error can be an
+// HTTP/2 stream reset, which no sentinel identifies.
+const clientGoBodyReadError = "when reading response body"
+
 // isTransientAPIError reports whether err is an apiserver failure that heals
-// on its own: a refused, reset or dropped connection (including an EOF or a
-// lost HTTP/2 connection, which client-go stops retrying after about ten
-// attempts), 503, 504, 429, or a 500 such as an etcd leader change.
-// Authentication, authorization and not-found errors are not transient.
+// on its own: a refused, reset or dropped connection (including an EOF, a
+// response body cut off mid-read, or a lost HTTP/2 connection, which client-go
+// stops retrying after about ten attempts), 503, 504, 429, or a 500 such as an
+// etcd leader change. Authentication, authorization and not-found errors are
+// not transient.
 func isTransientAPIError(err error) bool {
 	return errors.IsNetworkError(err) ||
 		utilnet.IsProbableEOF(err) ||
+		stderrors.Is(err, io.EOF) ||
+		stderrors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), clientGoBodyReadError) ||
 		utilnet.IsHTTP2ConnectionLost(err) ||
 		apierrors.IsServiceUnavailable(err) ||
 		apierrors.IsServerTimeout(err) ||

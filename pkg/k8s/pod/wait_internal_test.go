@@ -17,6 +17,7 @@ package pod
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -280,6 +281,10 @@ func TestIsTransientAPIError(t *testing.T) {
 		{"EOF", &url.Error{Op: "Get", URL: "https://apiserver/apis", Err: io.EOF}, true},
 		{"unexpected EOF", &url.Error{Op: "Get", URL: "https://apiserver/apis", Err: io.ErrUnexpectedEOF}, true},
 		{"http2 connection lost", stderrors.New("http2: client connection lost"), true},
+		{"wrapped unexpected EOF", fmt.Errorf("unexpected error when reading response body. Please retry. Original error: %w", io.ErrUnexpectedEOF), true},
+		{"wrapped EOF", fmt.Errorf("decoding list: %w", io.EOF), true},
+		{"truncated http2 body", fmt.Errorf("unexpected error when reading response body. Please retry. Original error: %w",
+			stderrors.New("stream error: stream ID 5; INTERNAL_ERROR; received from peer")), true},
 		{"service unavailable", apierrors.NewServiceUnavailable("down"), true},
 		{"server timeout", apierrors.NewServerTimeout(gr, "list", 1), true},
 		{"gateway timeout", apierrors.NewTimeoutError("slow", 1), true},
