@@ -168,23 +168,27 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 const clientGoBodyReadError = "when reading response body"
 
 // isTransientAPIError reports whether err is an apiserver failure that heals
-// on its own: a refused, reset or dropped connection (including an EOF, a
+// on its own. An error carrying an API status is judged by that status alone:
+// 503, 504, 429, or a 500 such as an etcd leader change, and never a 401, 403,
+// 404 or 400, whatever text its message wraps. Any other error is transient
+// when it is a refused, reset or dropped connection, including an EOF, a
 // response body cut off mid-read, or a lost HTTP/2 connection, which client-go
-// stops retrying after about ten attempts), 503, 504, 429, or a 500 such as an
-// etcd leader change. Authentication, authorization and not-found errors are
-// not transient.
+// stops retrying after about ten attempts.
 func isTransientAPIError(err error) bool {
+	var status apierrors.APIStatus
+	if stderrors.As(err, &status) {
+		return apierrors.IsServiceUnavailable(err) ||
+			apierrors.IsServerTimeout(err) ||
+			apierrors.IsTimeout(err) ||
+			apierrors.IsTooManyRequests(err) ||
+			apierrors.IsInternalError(err)
+	}
 	return errors.IsNetworkError(err) ||
 		utilnet.IsProbableEOF(err) ||
 		stderrors.Is(err, io.EOF) ||
 		stderrors.Is(err, io.ErrUnexpectedEOF) ||
 		strings.Contains(err.Error(), clientGoBodyReadError) ||
-		utilnet.IsHTTP2ConnectionLost(err) ||
-		apierrors.IsServiceUnavailable(err) ||
-		apierrors.IsServerTimeout(err) ||
-		apierrors.IsTimeout(err) ||
-		apierrors.IsTooManyRequests(err) ||
-		apierrors.IsInternalError(err)
+		utilnet.IsHTTP2ConnectionLost(err)
 }
 
 // retryResume reports whether resumeJobWatch should retry after err: only for
