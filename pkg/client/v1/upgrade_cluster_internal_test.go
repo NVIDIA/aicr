@@ -177,7 +177,13 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 				"synthetic-beta":  "0.18.0",
 				"synthetic-gone":  "2.0.0",
 			},
-			Source: distinctSourceInfo(),
+			// synthetic-gone is absent from the target, so a removed row for
+			// it survives only because its record is stamped: AICR provably
+			// wrote it. synthetic-beta is unstamped and in the target, and
+			// still compares, which is what a cluster installed before
+			// stamping shipped relies on.
+			Stamped: map[string]bool{"synthetic-gone": true},
+			Source:  distinctSourceInfo(),
 		},
 	}
 	client := f.client(t)
@@ -259,6 +265,90 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 	if report.ObjectNamesCompared || !strings.Contains(report.ObjectNamesSkipped, "cluster read") {
 		t.Errorf("ObjectNamesCompared = %v, ObjectNamesSkipped = %q; a cluster source must withdraw the "+
 			"object-name axis and say why", report.ObjectNamesCompared, report.ObjectNamesSkipped)
+	}
+}
+
+// TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease pins #3031: a
+// Helm release another team installed under a component's name is attributed
+// to that component by the loose read, but when the target recipe does not
+// carry the component it must not become a removed row, because nothing
+// proves AICR ever installed it. A stamped release absent from the target
+// still reports removed, an unstamped release the target does carry still
+// compares, and an Argo CD read is unchanged because an Application carries
+// no stamp to check.
+func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		deployer string
+		want     map[string]upgrade.ChangeKind
+	}{
+		{
+			name:     "helm drops the foreign release and keeps the stamped removal",
+			deployer: "helm",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+		{
+			name:     "argocd keeps both removals, having no stamp to check",
+			deployer: "argocd",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-beta": "0.19.0",
+			})
+			f := &fakeCluster{result: inventory.Result{
+				Versions: map[string]string{
+					// In the target and unstamped: still compared, which is
+					// the pre-stamp cluster's only evidence.
+					"synthetic-beta": "0.18.0",
+					// Absent from the target with no stamp: a foreign
+					// same-named install under helm, an ordinary Argo CD
+					// Application under argocd.
+					"synthetic-foreign": "2.0.0",
+					// Absent from the target and stamped: genuinely removed.
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			}}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			got := map[string]upgrade.ChangeKind{}
+			for _, c := range report.Components {
+				got[c.Component] = c.Change
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("rows = %v, want %v", got, tt.want)
+			}
+			// Matched accounts for the read, not the comparison: the read
+			// resolved all three records either way, so suppressing a row
+			// must not rewrite what the read found.
+			if report.Source == nil || report.Source.Matched != 3 {
+				t.Errorf("report.Source = %+v, want Matched 3", report.Source)
+			}
+		})
 	}
 }
 
@@ -1022,11 +1112,14 @@ func TestClusterIdentitiesClaimNoMoveTheReadCannotSee(t *testing.T) {
 		},
 		"gpu-operator": {Version: "v26.7.0", Namespace: "gpu-operator", Chart: "gpu-operator"},
 	}
+	// retired-component is absent from the target and stamped, so it stays
+	// in the from table as a genuine removal (#3031); an unstamped one
+	// would be dropped before identity copying ever saw it.
 	fromTable := clusterIdentities(map[string]string{
 		"nodewright-customizations": "0.19.0",
 		"gpu-operator":              "v26.3.0",
 		"retired-component":         "1.0.0",
-	}, toTable)
+	}, map[string]bool{"retired-component": true}, true, toTable)
 
 	if got, want := fromTable["retired-component"], (upgrade.Identity{Version: "1.0.0"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("component absent from the target = %+v, want version only", got)

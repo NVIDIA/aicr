@@ -490,6 +490,7 @@ func TestInstalledVersions(t *testing.T) {
 		comps        []Component
 		records      []installedRelease
 		want         map[string]string
+		wantStamped  map[string]bool
 		wantUnproven map[string][]UnprovenRecord
 		counts       mappingCounts
 		wantErr      bool
@@ -532,7 +533,8 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("gpu-operator-post", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v0.23.0")),
 				helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
 			},
-			want: map[string]string{"gpu-operator": "v25.3.3"},
+			want:        map[string]string{"gpu-operator": "v25.3.3"},
+			wantStamped: map[string]bool{"gpu-operator": true},
 		},
 		{
 			name: "an injected folder alone leaves the component unanswered", deployer: DeployerHelm, comps: comps,
@@ -597,7 +599,8 @@ func TestInstalledVersions(t *testing.T) {
 			records: []installedRelease{
 				helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
 			},
-			want: map[string]string{"gpu-operator": "v25.3.3"},
+			want:        map[string]string{"gpu-operator": "v25.3.3"},
+			wantStamped: map[string]bool{"gpu-operator": true},
 		},
 		{
 			name: "a stamped injected folder is matched, not counted", deployer: DeployerHelm, comps: comps,
@@ -605,6 +608,66 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("gpu-operator-pre", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v0.23.0")),
 			},
 			want: map[string]string{},
+		},
+		{
+			// The stamp is the only provenance a Helm record can offer that
+			// AICR wrote it. An unstamped record still answers the version
+			// here, because a cluster installed before stamping shipped has
+			// no other evidence; deciding what that provenance means for a
+			// removed row is the comparison's job, not this mapping's.
+			name: "a stamped primary record marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			name: "a generated-by stamp alone marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2",
+					map[string]string{header.AnnotationGeneratedBy: "v0.23.0"}),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			name: "an unstamped same-named record answers but is not stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// Two tenants' installs: the stamped one in the component's
+			// namespace wins the version, and either record being stamped
+			// is enough to say AICR installed this component somewhere.
+			name: "a stamped tenant install marks the component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "1.19.0", nil),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// A stamped record whose newest revision never deployed still
+			// proves AICR installed the component, at no version.
+			name: "a stamped failed release marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "failed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": ""},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// An Application carries no chart annotations, so annotations on
+			// one are not AICR's stamp even when a fixture sets them.
+			name: "an argo application is never stamped", deployer: DeployerArgoCD, comps: comps,
+			records: []installedRelease{
+				argoRec("cert-manager", "cert-manager-system", "1.20.2", stamp("1.20.2")),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
 		},
 		{
 			// An Application carries no chart annotations, so annotations on
@@ -755,6 +818,9 @@ func TestInstalledVersions(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got.versions, tt.want) {
 				t.Errorf("installedVersions() = %v, want %v", got.versions, tt.want)
+			}
+			if !reflect.DeepEqual(got.stamped, tt.wantStamped) {
+				t.Errorf("installedVersions() stamped = %v, want %v", got.stamped, tt.wantStamped)
 			}
 			if !reflect.DeepEqual(got.unproven, tt.wantUnproven) {
 				t.Errorf("installedVersions() unproven = %+v, want %+v", got.unproven, tt.wantUnproven)
