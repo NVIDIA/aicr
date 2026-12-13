@@ -696,8 +696,8 @@ CI also posts per-package deltas post-push via `go-coverage-report` (`on-push-co
 | Issue | Check |
 |-------|-------|
 | K8s connection fails | `~/.kube/config` or `KUBECONFIG` env |
-| GPU not detected | Agent ran on a GPU node (`--node-selector nvidia.com/gpu.present=true`); `/sys/bus/pci/devices` readable. Snapshot detection is driver-free PCI enumeration, not `nvidia-smi`, and matches vendor `10de` with class `0300`/`0302` |
-| Fingerprint accelerator is `unknown-sku` | Read `accelerator.source`, which names the path that set it. `nodeTopology.label.nvidia.com/gpu.product` means a cluster GPU label the SKU parser does not recognize — local PCI data may be absent entirely, e.g. the agent ran on a CPU node. `gpu.hardware.model` means the PCI path resolved the hardware (e.g. `a10`) but the SKU is outside `CriteriaAcceleratorType` in `pkg/recipe/criteria.go`. Neither reduces `gpu-count` |
+| GPU not detected | Agent placement first. After GPU Operator/NFD label nodes, `aicr snapshot` injects `nvidia.com/gpu.present=true` itself; before they do, no node carries it, so pass `--node-selector kubernetes.io/hostname=<gpu-node>` or a node-pool label instead — the auto-selector would leave the Job Pending. Then `/sys/bus/pci/devices` readable: detection is driver-free PCI enumeration, not `nvidia-smi`, matching vendor `10de` with class `0300`/`0302` |
+| Fingerprint accelerator is `unknown-sku` | Read `gpuModel`, not the source: the topology path runs first and keeps its note, so `accelerator.source` stays the label even when PCI later resolved the board. A present `gpuModel` (e.g. `a10`) means recognized hardware whose SKU is outside `CriteriaAcceleratorType` in `pkg/recipe/criteria.go`; an absent one means no local PCI SKU — an unrecognized `nvidia.com/gpu.product` label, or an agent that never saw the GPUs. Neither reduces `gpu-count` |
 | Linter errors | Use `errors.Is()` not `==`; add `return` after `t.Fatal()` |
 | Race conditions | Run with `-race` flag |
 | Build failures | Run `make tidy` |
