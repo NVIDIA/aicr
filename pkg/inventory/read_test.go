@@ -651,6 +651,18 @@ func TestInstalledVersions(t *testing.T) {
 			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
+			// The same pair in the other record order: selection is by
+			// namespace, not by arrival order, so the stamped record in
+			// the component's namespace is still the chosen install.
+			name: "a stamped tenant install listed first still marks the component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+				helmRec("cert-manager", "tenant-a", "deployed", "1.19.0", nil),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
 			// The mirror case: the unstamped record in the component's
 			// namespace wins the version, so the stamped record in
 			// another tenant's namespace must not stamp the component.
@@ -660,6 +672,17 @@ func TestInstalledVersions(t *testing.T) {
 			records: []installedRelease{
 				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
 				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The same pair in the other record order: the foreign record
+			// in the component's namespace still wins selection, and the
+			// stamped record listed after it still does not stamp it.
+			name: "a stamped tenant install listed last does not stamp a foreign chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
 		},

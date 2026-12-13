@@ -247,11 +247,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		if err != nil {
 			return nil, err
 		}
-		// An Argo CD read passes no stamp to check, an Application carrying
-		// none, so the stamped-removal rule in clusterIdentities applies
-		// only where the deployer writes Helm releases.
-		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
-		fromTable = clusterIdentities(cluster.versions, cluster.stamped, helmSourced, toTable)
+		fromTable = clusterIdentities(cluster.versions, toTable)
 	}
 
 	set, comps, err := recipe.LoadUpgradeRecords(ctx, dp)
@@ -263,6 +259,14 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	}
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
+	if fromCluster {
+		// Suppression runs after matching, never on the from table: a
+		// declared replacement joins its predecessor during matching, and
+		// dropping the predecessor first would lose the manual or blocked
+		// verdict and its steps. See dropForeignRemovals.
+		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
+		results = dropForeignRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"a deployer is required: at least one component needs operator steps, and steps differ per deployer. "+
@@ -400,35 +404,55 @@ func withRecipeNamespaces(comps []inventory.Component, to *RecipeResult) []inven
 // fields empty instead is not neutral, because upgrade.identityChanges reads
 // an empty manifest file set as a stated one, and every manifest-based
 // component would then report its files as added.
-//
-// A Helm-sourced read (helmSourced) drops one more thing: a component the
-// target does not carry whose chosen record is unstamped (#3031).
-// Attribution matched it by name alone against the whole registry, so
-// another team's same-named release would otherwise report as a component
-// AICR removed, complete with a from version AICR never installed, and a
-// stamped install in another namespace does not launder that version
-// because provenance follows the chosen record. The drop is from the
-// comparison only and only on that branch: in the target, an unstamped
-// release still compares, because a cluster installed before stamping
-// shipped has no stamp to offer and dropping it there would read a real
-// install as newly added, which exits zero. An Argo CD read passes
-// helmSourced false, since an Application carries no stamp to check and
-// suppressing every removal there would lose genuine ones.
-func clusterIdentities(versions map[string]string, stamped map[string]bool, helmSourced bool, toTable map[string]upgrade.Identity) map[string]upgrade.Identity {
+func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Identity) map[string]upgrade.Identity {
 	if versions == nil {
 		return nil
 	}
 	table := make(map[string]upgrade.Identity, len(versions))
 	for name, version := range versions {
-		id, inTo := toTable[name]
-		if helmSourced && !inTo && !stamped[name] {
-			continue
-		}
+		id := toTable[name]
 		id.Version = version
 		table[name] = id
 	}
 
 	return table
+}
+
+// dropForeignRemovals suppresses the ordinary removed rows a Helm-sourced
+// cluster read cannot attribute to AICR (#3031). It runs after matching, on
+// results rather than on the from table: a declared replacement has already
+// joined its predecessor into the arriving component's replaced row during
+// matching (the join checks presence only, and the verdict and steps come
+// from the declaration), so no removed row exists for a joined predecessor
+// here, while dropping the predecessor before matching would lose that
+// verdict, its steps, and the strict failure. What remains is the ordinary
+// removed row, which survives only when the chosen record behind its
+// version is stamped. Provenance follows the selected record, so a stamped
+// install in another namespace does not authenticate a selected foreign
+// version merely for sharing a component name.
+//
+// Two exemptions keep evidence the filter has no standing to erase. A
+// component whose attributed records carry named unproven reasons keeps its
+// row at an empty version with those records named: the diagnostic
+// survives without claiming a version AICR cannot prove, and a removed row
+// carries no verdict, so strict behavior is unchanged. An Argo CD read
+// passes helmSourced false and is returned untouched, since an Application
+// carries no stamp to check.
+func dropForeignRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
+	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) []upgrade.ComponentResult {
+
+	if !helmSourced {
+		return results
+	}
+	kept := make([]upgrade.ComponentResult, 0, len(results))
+	for _, r := range results {
+		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] && len(unproven[r.Component]) == 0 {
+			continue
+		}
+		kept = append(kept, r)
+	}
+
+	return kept
 }
 
 // reportSourceFrom restates a read's account of itself for the report.

@@ -30,6 +30,7 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
+	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/upgrade"
 )
 
@@ -359,6 +360,260 @@ func TestUpgradeCheckFromClusterDropsAnUnstampedForeignRelease(t *testing.T) {
 			// must not rewrite what the read found.
 			if report.Source == nil || report.Source.Matched != 3 {
 				t.Errorf("report.Source = %+v, want Matched 3", report.Source)
+			}
+		})
+	}
+}
+
+// replacementSource is a two-component registry whose arriving component
+// declares a manual replacement of the departing one. The shipped registry
+// declares no replacement today, so the joined-row behavior a cluster read
+// must preserve can only be exercised against a synthetic record like this.
+func replacementSource(t *testing.T) RecipeSourceOption {
+	t.Helper()
+
+	const registry = "apiVersion: aicr.run/v1beta1\n" +
+		"kind: ComponentRegistry\n" +
+		"components:\n" +
+		"  - name: synthetic-oldgate\n" +
+		"    helm:\n" +
+		"      defaultVersion: \"0.17.0\"\n" +
+		"  - name: synthetic-newgate\n" +
+		"    helm:\n" +
+		"      defaultVersion: \"0.18.0\"\n" +
+		"    upgrades:\n" +
+		"      file: components/synthetic-newgate/upgrades.yaml\n"
+	const record = "apiVersion: aicr.run/v1beta1\n" +
+		"kind: ComponentUpgrades\n" +
+		"component: synthetic-newgate\n" +
+		"transitions:\n" +
+		"  - from: \"<0.18.0\"\n" +
+		"    to: \">=0.18.0 <=0.18.0\"\n" +
+		"    verdict: manual\n" +
+		"    summary: synthetic-newgate replaces synthetic-oldgate\n" +
+		"    stepsByDeployer:\n" +
+		"      - steps:\n" +
+		"          - id: rename\n" +
+		"            description: do the thing\n" +
+		"replaces:\n" +
+		"  component: synthetic-oldgate\n" +
+		"  verdict: manual\n" +
+		"  summary: synthetic-newgate supersedes synthetic-oldgate\n" +
+		"  stepsByDeployer:\n" +
+		"    - steps:\n" +
+		"        - id: uninstall-oldgate\n" +
+		"          description: uninstall synthetic-oldgate before installing synthetic-newgate\n"
+
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(registry),
+		"components/synthetic-newgate/upgrades.yaml": []byte(record),
+	})
+
+	return FilesystemSource(dir)
+}
+
+// TestUpgradeCheckFromClusterPreservesDeclaredReplacement pins the
+// CodeRabbit major findings against the first head: suppression must not
+// drop an unstamped predecessor before a validated replaces declaration
+// joins it, or the arriving component reads as plain added, exits zero,
+// and its migration steps never render. The join checks predecessor
+// presence only, so a selected foreign version (the mixed-tenant case,
+// where inventory selection picked an unstamped record over a stamped one
+// elsewhere) still joins, while no declaration at all keeps suppressing
+// the ordinary foreign removal.
+func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		deployer   string
+		versions   map[string]string
+		wantRows   map[string]upgrade.ChangeKind
+		wantTicker string // component expected to carry the manual verdict, or ""
+	}{
+		{
+			name:     "unstamped predecessor joins the declared replacement",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-oldgate": "0.17.0"},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker: "synthetic-newgate",
+		},
+		{
+			name:     "selected foreign version does not block the declared replacement",
+			deployer: "helmfile",
+			versions: map[string]string{"synthetic-oldgate": "9.9.9"},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker: "synthetic-newgate",
+		},
+		{
+			name:     "no declaration joins an unrelated foreign release",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-foreign": "2.0.0"},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeAdded,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-newgate": "0.18.0",
+			})
+			src := replacementSource(t)
+			f := &fakeCluster{
+				source: &src,
+				result: inventory.Result{
+					Versions: tt.versions,
+					Source:   distinctSourceInfo(),
+				},
+			}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			rows := map[string]upgrade.ReportComponent{}
+			got := map[string]upgrade.ChangeKind{}
+			for _, c := range report.Components {
+				rows[c.Component] = c
+				got[c.Component] = c.Change
+			}
+			if !reflect.DeepEqual(got, tt.wantRows) {
+				t.Errorf("rows = %v, want %v", got, tt.wantRows)
+			}
+			if tt.wantTicker != "" {
+				row := rows[tt.wantTicker]
+				if row.Verdict != upgrade.VerdictManual || !row.FailsRun || len(row.Steps) == 0 {
+					t.Errorf("%s row = verdict %q, failsRun %v, %d steps; want manual, failing, with steps",
+						tt.wantTicker, row.Verdict, row.FailsRun, len(row.Steps))
+				}
+				if !strings.Contains(row.Notes, "synthetic-oldgate") && !strings.Contains(row.Explanation, "synthetic-oldgate") {
+					t.Errorf("%s row names no predecessor: notes %q, explanation %q",
+						tt.wantTicker, row.Notes, row.Explanation)
+				}
+			}
+		})
+	}
+}
+
+// TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics pins the other
+// architecture finding from the first review: an attributed release the
+// reader could not decode (unreadable, or held by both storage drivers)
+// carries no annotations, so stamp-based suppression must not discard its
+// named unproven records. The row survives at an empty version with the
+// records named and no verdict, which preserves the diagnostic without
+// presenting a confirmed version or changing strict-mode behavior.
+func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		versions  map[string]string
+		unproven  map[string][]inventory.UnprovenRecord
+		component string
+		wantFrom  string
+		wantFail  bool
+	}{
+		{
+			name: "undecodable release absent from the target keeps its diagnostic",
+			versions: map[string]string{
+				"synthetic-beta":   "1.0.0",
+				"synthetic-broken": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-broken": {
+					{Source: "helm", Name: "synthetic-broken", Namespace: "broken-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			component: "synthetic-broken",
+		},
+		{
+			name: "dual-driver release absent from the target keeps its diagnostic",
+			versions: map[string]string{
+				"synthetic-beta":     "1.0.0",
+				"synthetic-poisoned": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-poisoned": {
+					{Source: "helm", Name: "synthetic-poisoned", Namespace: "poisoned-ns", Reason: inventory.UnprovenDualDriver},
+				},
+			},
+			component: "synthetic-poisoned",
+		},
+		{
+			name: "unproven release in the target still fails as unversioned",
+			versions: map[string]string{
+				"synthetic-beta": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-beta": {
+					{Source: "helm", Name: "synthetic-beta", Namespace: "beta-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			component: "synthetic-beta",
+			wantFail:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-beta": "1.0.0",
+			})
+			f := &fakeCluster{result: inventory.Result{
+				Versions: tt.versions,
+				Unproven: tt.unproven,
+				Source:   distinctSourceInfo(),
+			}}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: "helm",
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			rows := map[string]upgrade.ReportComponent{}
+			for _, c := range report.Components {
+				rows[c.Component] = c
+			}
+			row, ok := rows[tt.component]
+			if !ok {
+				t.Fatalf("rows = %v, want a row for %q carrying its unproven diagnostic", rows, tt.component)
+			}
+			if row.From != tt.wantFrom {
+				t.Errorf("%s From = %q, want %q", tt.component, row.From, tt.wantFrom)
+			}
+			if row.FailsRun != tt.wantFail {
+				t.Errorf("%s FailsRun = %v, want %v (verdict %q)", tt.component, row.FailsRun, tt.wantFail, row.Verdict)
+			}
+			if len(row.Unproven) == 0 {
+				t.Fatalf("%s row names no unproven records: %+v", tt.component, row)
+			}
+			wantRecords := tt.unproven[tt.component]
+			if len(row.Unproven) != len(wantRecords) {
+				t.Errorf("%s Unproven = %+v, want %+v", tt.component, row.Unproven, wantRecords)
+			} else if row.Unproven[0].Name != wantRecords[0].Name || row.Unproven[0].Reason != string(wantRecords[0].Reason) {
+				t.Errorf("%s Unproven = %+v, want %+v", tt.component, row.Unproven, wantRecords)
+			}
+			if _, present := rows["synthetic-beta"]; tt.component != "synthetic-beta" && present {
+				t.Errorf("synthetic-beta is installed at the target version and must not report a row: %+v", rows["synthetic-beta"])
 			}
 		})
 	}
@@ -1124,14 +1379,11 @@ func TestClusterIdentitiesClaimNoMoveTheReadCannotSee(t *testing.T) {
 		},
 		"gpu-operator": {Version: "v26.7.0", Namespace: "gpu-operator", Chart: "gpu-operator"},
 	}
-	// retired-component is absent from the target and stamped, so it stays
-	// in the from table as a genuine removal (#3031); an unstamped one
-	// would be dropped before identity copying ever saw it.
 	fromTable := clusterIdentities(map[string]string{
 		"nodewright-customizations": "0.19.0",
 		"gpu-operator":              "v26.3.0",
 		"retired-component":         "1.0.0",
-	}, map[string]bool{"retired-component": true}, true, toTable)
+	}, toTable)
 
 	if got, want := fromTable["retired-component"], (upgrade.Identity{Version: "1.0.0"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("component absent from the target = %+v, want version only", got)
