@@ -420,7 +420,9 @@ func replacementSource(t *testing.T) RecipeSourceOption {
 // presence only, so a selected foreign version (the mixed-tenant case,
 // where inventory selection picked an unstamped record over a stamped one
 // elsewhere) still joins, while no declaration at all keeps suppressing
-// the ordinary foreign removal.
+// the ordinary foreign removal. Diagnostics keyed by the departing
+// component, passed-over stamped or unproven, are carried onto the
+// replaced row rather than orphaned under a name no row carries.
 func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 	t.Parallel()
 
@@ -428,8 +430,11 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 		name       string
 		deployer   string
 		versions   map[string]string
+		passedOver map[string][]inventory.Record
+		unproven   map[string][]inventory.UnprovenRecord
 		wantRows   map[string]upgrade.ChangeKind
 		wantTicker string // component expected to carry the manual verdict, or ""
+		wantReason string // diagnostic reason expected carried onto that row, or ""
 	}{
 		{
 			name:     "unstamped predecessor joins the declared replacement",
@@ -444,10 +449,31 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 			name:     "selected foreign version does not block the declared replacement",
 			deployer: "helmfile",
 			versions: map[string]string{"synthetic-oldgate": "9.9.9"},
+			passedOver: map[string][]inventory.Record{
+				"synthetic-oldgate": {
+					{Source: "helm", Name: "synthetic-oldgate", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+				},
+			},
 			wantRows: map[string]upgrade.ChangeKind{
 				"synthetic-newgate": upgrade.ChangeReplaced,
 			},
 			wantTicker: "synthetic-newgate",
+			wantReason: "stamped-passed-over",
+		},
+		{
+			name:     "undecodable predecessor joins and carries its diagnostic",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-oldgate": ""},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-oldgate": {
+					{Source: "helm", Name: "synthetic-oldgate", Namespace: "oldgate-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker: "synthetic-newgate",
+			wantReason: "unreadable",
 		},
 		{
 			name:     "no declaration joins an unrelated foreign release",
@@ -471,8 +497,10 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 			f := &fakeCluster{
 				source: &src,
 				result: inventory.Result{
-					Versions: tt.versions,
-					Source:   distinctSourceInfo(),
+					Versions:          tt.versions,
+					PassedOverStamped: tt.passedOver,
+					Unproven:          tt.unproven,
+					Source:            distinctSourceInfo(),
 				},
 			}
 			client := f.client(t)
@@ -502,6 +530,19 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 				if !strings.Contains(row.Notes, "synthetic-oldgate") && !strings.Contains(row.Explanation, "synthetic-oldgate") {
 					t.Errorf("%s row names no predecessor: notes %q, explanation %q",
 						tt.wantTicker, row.Notes, row.Explanation)
+				}
+				// Diagnostics keyed by the departing component ride onto
+				// the replaced row: matching consumed that component, and
+				// the report looks diagnostics up by the arriving name.
+				if tt.wantReason == "" && len(row.Unproven) != 0 {
+					t.Errorf("%s row carries %+v, want no diagnostics", tt.wantTicker, row.Unproven)
+				}
+				if tt.wantReason != "" {
+					carried := len(row.Unproven) == 1 && row.Unproven[0].Reason == tt.wantReason && row.Unproven[0].Name == "synthetic-oldgate"
+					if !carried {
+						t.Errorf("%s Unproven = %+v, want one %q diagnostic naming synthetic-oldgate",
+							tt.wantTicker, row.Unproven, tt.wantReason)
+					}
 				}
 			}
 		})

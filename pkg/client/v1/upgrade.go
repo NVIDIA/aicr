@@ -266,6 +266,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		// verdict and its steps. See dropForeignRemovals.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
 		results = dropForeignRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+		carryReplacementDiagnostics(results, cluster.unproven)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -435,6 +436,25 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 	}
 
 	return table
+}
+
+// carryReplacementDiagnostics moves diagnostics keyed by a departing
+// component onto its arriving component's replaced row. Matching consumes
+// the departing component, and the report looks diagnostics up by the
+// arriving row's name only, so without the move a predecessor's unproven
+// or stamped-passed-over records would vanish exactly when a declared
+// replacement joins it. Verdict and steps are the declaration's and are
+// not touched.
+func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map[string][]upgrade.ReportUnproven) {
+	for _, r := range results {
+		if r.Change != upgrade.ChangeReplaced || r.ReplacedComponent == "" {
+			continue
+		}
+		if records, ok := unproven[r.ReplacedComponent]; ok {
+			unproven[r.Component] = append(unproven[r.Component], records...)
+			delete(unproven, r.ReplacedComponent)
+		}
+	}
 }
 
 // reasonStampedPassedOver is the ReportUnproven reason for a stamped
