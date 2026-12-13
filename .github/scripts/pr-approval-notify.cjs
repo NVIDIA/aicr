@@ -77,6 +77,8 @@ const sensitivePaths = [
   [/^\.settings\.yaml$|^\.go-version$/, 'tool versions and checksums'],
   [/^\.(ko|golangci|yamllint|pre-commit)/, 'build or lint config'],
   [/^Tiltfile$/, 'Tiltfile'],
+  // make cluster-create applies these to the PR E2E job's kind cluster.
+  [/^\.ctlptl[^/]*\.yaml$/, 'kind cluster config'],
   [/^(\.agents|\.claude)\/|^(AGENTS|CLAUDE)(\.local)?\.md$/, 'agent instructions'],
   // A PR could otherwise weaken the ci-safety check that judges it.
   [/(^|\/)\.coderabbit/, 'CodeRabbit config'],
@@ -86,8 +88,8 @@ const sensitivePaths = [
 // Matched against added lines: the first list in .go files, the rest in all.
 const goPatterns = [
   [/"os\/exec"|exec\.Command|os\.StartProcess/, 'runs processes'],
-  [/"net"$|"net"\s|net\.Dial|http\.(Get|Post|Head)\(|http\.DefaultClient|http\.Client\b|http\.NewRequest/, 'network access'],
-  [/os\.(Getenv|LookupEnv|Environ)\(/, 'reads the environment'],
+  [/"net"$|"net"\s|"net\/http"|net\.Dial|http\.(Get|Post|PostForm|Head)\(|http\.DefaultClient|http\.Client\b|http\.NewRequest/, 'network access'],
+  [/os\.(Getenv|LookupEnv|Environ|ExpandEnv)\b/, 'reads the environment'],
   [/^\s*func init\(\)/, 'init()'],
   [/^\s*func TestMain\(/, 'TestMain'],
   [/"compress\/|"archive\/(tar|zip)"/, 'decompression'],
@@ -96,7 +98,7 @@ const goPatterns = [
 ];
 const anyPatterns = [
   [/GITHUB_TOKEN|GH_TOKEN|ACTIONS_(RUNTIME|ID_TOKEN|CACHE)|AWS_SECRET|NGC_API_KEY|id-token/, 'credential name'],
-  [/\b(curl|wget|nc|ncat)\s/, 'network tool'],
+  [/\b(curl|wget|nc|ncat)\s|["'](curl|wget|nc|ncat)["']/, 'network tool'],
   [/[A-Za-z0-9+/]{200,}={0,2}/, 'long base64-like string'],
   [/(\\x[0-9a-fA-F]{2}){8,}/, 'hex-escaped bytes'],
   // Characters Unicode marks as invisible, plus the Arabic letter mark. U+FE0F
@@ -680,11 +682,13 @@ function fileFlags(file, allowlist) {
       flags.push(match[1]);
     }
   }
-  // A pure rename keeps bytes already on the base branch; anything else
-  // without a patch is binary or too large to show.
-  const unchangedRename = file.status === 'renamed' && file.changes === 0;
-  if (typeof file.patch !== 'string' && file.status !== 'removed' && !unchangedRename) {
-    flags.push('no text diff (binary or too large)');
+  // Anything else without a patch is binary or too large to show. GitHub
+  // reports a binary as unchanged even when its bytes changed, so a rename
+  // without a patch is flagged too.
+  if (typeof file.patch !== 'string' && file.status !== 'removed') {
+    flags.push(file.status === 'renamed' && file.changes === 0
+      ? 'renamed, content not compared'
+      : 'no text diff (binary or too large)');
   }
   const patterns = [...anyPatterns, injectionPattern];
   if (!/\.mdx?$/.test(name) && !name.startsWith('docs/')) {
