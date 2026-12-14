@@ -1258,6 +1258,66 @@ func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	}
 }
 
+// go-containerregistry's ping client has no redirect check of its own. The
+// registry is named localhost so that 127.0.0.1 is another host.
+func TestImageResolverRefusesPingRedirectToPrivateAddress(t *testing.T) {
+	var privateHits atomic.Int32
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		privateHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(private.Close)
+	privateHost := strings.TrimPrefix(private.URL, "http://")
+	host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v2/" {
+				http.Redirect(w, r, private.URL+"/v2/", http.StatusTemporaryRedirect)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	host = strings.Replace(host, "127.0.0.1", "localhost", 1)
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	isolateRegistryCredentials(t)
+	resolver := NewImageResolver(WithPlainHTTPHosts(host, privateHost))
+	_, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable,
+		"refusing a redirect from localhost to the private address 127.0.0.1")
+	if n := privateHits.Load(); n != 0 {
+		t.Errorf("requests to the private address = %d, want 0", n)
+	}
+}
+
+func TestIsPrivateAddress(t *testing.T) {
+	tests := []struct {
+		host string
+		want bool
+	}{
+		{"10.1.2.3", true},
+		{"172.16.0.1", true},
+		{"192.168.1.1", true},
+		{"127.0.0.1", true},
+		{"169.254.169.254", true},
+		{"0.0.0.0", true},
+		{"::1", true},
+		{"fd00:ec2::254", true},
+		{"fe80::1%eth0", true},
+		{"::ffff:10.0.0.1", true},
+		{"8.8.8.8", false},
+		{"2001:4860:4860::8888", false},
+		{"localhost", false},
+		{"registry.example.com", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			if got := isPrivateAddress(tt.host); got != tt.want {
+				t.Errorf("isPrivateAddress(%q) = %v, want %v", tt.host, got, tt.want)
+			}
+		})
+	}
+}
+
 // net/http sets a redirected request's Referer to the previous URL, query
 // included, so a signed storage URL would reach the host it redirects to.
 func TestImageResolverSendsNoRefererAfterRedirect(t *testing.T) {

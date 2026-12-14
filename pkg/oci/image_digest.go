@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -517,6 +518,11 @@ func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error)
 // resends that body after a 307 or 308, and go-containerregistry's token
 // redirect check accepts any public HTTPS host.
 //
+// A redirect to another host given as a private, loopback, link-local or
+// unspecified IP address is refused. That is the rule go-containerregistry
+// applies to its manifest and token redirects, and its ping client has no
+// redirect check at all.
+//
 // A redirected request is also sent without the Referer header net/http gives
 // it, which quotes the previous URL with its query, such as a signed storage
 // URL's signature.
@@ -540,7 +546,26 @@ func (t boundedRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, apperrors.New(apperrors.ErrCodeUnavailable,
 			fmt.Sprintf("refusing to resend a POST to %s, which %s redirected it to", req.URL.Host, first.URL.Host))
 	}
+	if host := req.URL.Hostname(); req.Response != nil && !strings.EqualFold(host, first.URL.Hostname()) &&
+		isPrivateAddress(host) {
+
+		return nil, apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("refusing a redirect from %s to the private address %s", first.URL.Hostname(), host))
+	}
 	return t.next.RoundTrip(req)
+}
+
+// isPrivateAddress reports whether host is an IP address, in any form the Go
+// dialer accepts, that is private, loopback, link-local or unspecified.
+func isPrivateAddress(host string) bool {
+	host, _, _ = strings.Cut(host, "%")
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsUnspecified()
 }
 
 // boundedBodies fails a registry response whose body grows past
