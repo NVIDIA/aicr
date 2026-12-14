@@ -67,17 +67,16 @@ type ImageResolverOption func(*ImageResolver)
 // WithPlainHTTPHosts lets the registries at hosts be reached over plain HTTP.
 // go-containerregistry races a plain HTTP attempt against HTTPS and uses
 // whichever succeeds first, so plain HTTP can be chosen whenever HTTPS fails
-// or is merely slow. Plain HTTP
-// protects neither the request, credentials included, nor the digest in
-// transit, so it suits only local and test registries. Each host must match
-// the registry as written in the image reference: the host alone, such as
-// registry.local, or host:port when the reference sets a port, such as
-// localhost:5000. Docker Hub is matched as index.docker.io. The list applies
-// to every request of every lookup, so a plain HTTP token realm or redirect
-// target is refused unless its host, as written in that URL, is listed too.
-// Listing does not override the redirect and token realm checks that
-// go-containerregistry applies on its own. Every other registry is reached
-// over HTTPS only.
+// or is merely slow. Plain HTTP protects neither the request, credentials
+// included, nor the digest in transit, so it suits only local and test
+// registries. Each host must match the registry as written in the image
+// reference: the host alone, such as registry.local, or host:port when the
+// reference sets a port, such as localhost:5000. Docker Hub is matched as
+// index.docker.io. The list applies to every request of every lookup, so a
+// plain HTTP token realm or redirect target is refused unless its host, as
+// written in that URL, is listed too. Listing does not override the redirect
+// and token realm checks that go-containerregistry applies on its own. Every
+// other registry is reached over HTTPS only.
 func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 	return func(r *ImageResolver) {
 		r.plainHTTP = append(r.plainHTTP, hosts...)
