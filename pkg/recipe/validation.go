@@ -224,8 +224,8 @@ func unionChecks(base, overlay []string) []string {
 	case overlay != nil && len(overlay) == 0:
 		return []string{}
 	case len(base)+len(overlay) > 0:
-		seen := make(map[string]bool, len(base)+len(overlay))
-		out := make([]string, 0, len(base)+len(overlay))
+		seen := make(map[string]bool, len(base))
+		out := make([]string, 0, len(base))
 		for _, c := range base {
 			if !seen[c] {
 				seen[c] = true
