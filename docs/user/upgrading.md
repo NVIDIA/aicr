@@ -124,7 +124,7 @@ A listed CRD is exposed to two separate failures.
 | It is upgraded to a version without the CRD | the live CRD carries `helm.sh/resource-policy: keep`. Who owns the CRD by then makes no difference. |
 | It is uninstalled | the manifest the release was installed from marks the CRD `helm.sh/resource-policy: keep`. Adding the annotation to the live CRD afterwards does not count. Helm 4.3 and later also leave a CRD alone once it names another release, and so do Flux and Fleet versions that embed it: helm-controller 1.7 and later, and Fleet 0.17 and later. Earlier helm-controller and Fleet versions, Helm 3, Helm 4.0 through 4.2 and Terraform's Helm provider delete it anyway. |
 
-Most CRDs AICR ships carry the keep policy in their manifests, but not all of them do, and one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
+Most CRDs AICR ships carry the keep policy in their manifests, but one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
 
 ### Hand the CRDs over
 
@@ -220,7 +220,7 @@ Full flag and verdict reference lives in the [CLI reference](cli-reference.md#ai
 
 **`safe`:** nothing. Apply the new bundle.
 
-**`manual`:** read the steps under the table. They are scoped to the deployer you named, and they are ordered. Check the `PRECONDITION` line first: it states a cluster state that must hold before you start, and it is prose for you to verify, not something the tool evaluates. Run the steps in order: the step named `apply` is where that component is applied. When several rows are `manual`, check each one's `PRECONDITION` and do each one's steps before `apply` first, then do every row's `apply` step, then each one's steps after `apply`. Before a row's steps after `apply`, confirm its component runs the new version: one command or sync does not always cover every component. A record without an `apply` step does not mark when to apply, so check the component's own upgrade guidance.
+**`manual`:** read the steps under the table. They are scoped to the deployer you named, and they are ordered. Check the `PRECONDITION` line first: it states a cluster state that must hold before you start, and it is prose for you to verify, not something the tool evaluates. Run the steps in order: the step named `apply` is where that component is applied. When several rows are `manual`, check each one's `PRECONDITION` and do each one's steps before `apply` first, then do every row's `apply` step, then each one's steps after `apply`. Before a row's steps after `apply`, confirm its component runs the new version: one command or sync does not always cover every component. A step that says what to do if the `apply` failed in a specific way is the exception: do it only when that failure happened, then confirm the new version runs before the steps after it. A record without an `apply` step does not mark when to apply, so check the component's own upgrade guidance.
 
 **`blocked`:** do not make this jump in one step. The report always names the boundary it stops at, and the detail block under the row says which of four things happened. The first of them comes with instructions; the other three deliberately do not.
 

@@ -39,18 +39,29 @@
 #                                 create` (no extensions.talos.dev/*
 #                                 labels). OS therefore has only the
 #                                 `release` subtype.
-#   - GPU subtype data        -- on a Docker-Talos cluster the GPU
-#                                 collector emits hardware + smi with
-#                                 gpu-count=0 (no nvidia-smi, no
-#                                 NFD-detected hardware). We pin the
-#                                 subtype names, not the values.
+#   - GPU subtype data        -- on a Docker-Talos cluster PCI
+#                                 enumeration succeeds and finds no
+#                                 NVIDIA device, so `hardware` carries
+#                                 gpu-count=0. We pin the subtype
+#                                 names, not the values.
 kind: Snapshot
 apiVersion: aicr.run/v1
 measurements:
   (length(@)): 5
   (sort([*].type)): [GPU, K8s, NodeTopology, OS, SystemD]
-  (@[?type == 'GPU'] | [0].subtypes | sort([*].subtype)): [hardware, smi]
+  (@[?type == 'GPU'] | [0].subtypes | sort([*].subtype)): [hardware]
   (@[?type == 'OS'] | [0].subtypes | sort([*].subtype)): [release]
   (@[?type == 'NodeTopology'] | [0].subtypes | sort([*].subtype)): [label, summary, taint]
   (@[?type == 'SystemD'] | [0].subtypes | sort([*].subtype)): [containerd.service, kubelet.service]
-  (@[?type == 'K8s'] | [0].subtypes | sort([*].subtype)): [image, node, policy, server]
+  (@[?type == 'K8s'] | [0].subtypes | sort([*].subtype)):
+    - default-storage-class
+    - image
+    - mariadb-operator
+    - node
+    - oke-gpu-plugin
+    - oke-legacy-plugin
+    - percona-server-mongodb
+    - policy
+    - server
+    - slinky-slurm
+    - workload-images

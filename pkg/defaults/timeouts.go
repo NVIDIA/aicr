@@ -2105,3 +2105,8 @@ const AtRiskStepTimeout = 60 * time.Second
 // row, with no page served between them, that the at-risk scan resumes from
 // before it fails the list.
 const AtRiskExpiredContinueRetries = 3
+
+// CRDOwnersListRestarts is the most times the CRD owner scan reads the CRD
+// list again from its first page after the apiserver expires its continue
+// token, before it fails the scan.
+const CRDOwnersListRestarts = 3

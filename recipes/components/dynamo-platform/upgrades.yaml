@@ -114,16 +114,6 @@ transitions:
               minutes of waits. A sync retry set with
               --argocd-sync-retry-limit, or in a config file, replaces that
               default.
-          - id: recover-failed-preflight
-            description: >-
-              If the dynamo-platform upgrade failed in its Grove preflight
-              Job, wait for the grove-operator rollout to finish, then re-run
-              the installer. On Argo CD, if the sync still fails after its
-              automatic retries, wait for grove to be healthy and re-sync
-              dynamo-platform manually.
-            reason: >-
-              A failed preflight leaves the release failed until it is
-              applied again with grove ready.
           - id: mirror-preflight-image
             description: >-
               On mirrored or air-gapped registries, mirror
@@ -160,6 +150,20 @@ transitions:
               Apply the generated bundle through the selected deployer.
             reason: >-
               Moves dynamo-platform to the new version.
+          - id: recover-failed-preflight
+            description: >-
+              If the dynamo-platform upgrade failed in its Grove preflight
+              Job, wait for the grove-operator rollout to finish, then re-run
+              the installer. On Argo CD, if the sync still fails after its
+              automatic retries, wait for grove to be healthy and re-sync
+              dynamo-platform manually. Under the AICR Operator the failure
+              ends the rollout instead: once grove is healthy, request a
+              retry with the operator.aicr.run/retry annotation on the
+              ClusterRuntime. If the upgrade succeeded, there is nothing to
+              do.
+            reason: >-
+              Only a failed preflight needs this: it leaves the release
+              failed until it is applied again with grove ready.
           - id: verify-crds-and-webhooks
             description: >-
               Verify the Dynamo CRDs' storedVersions, webhook readiness and
