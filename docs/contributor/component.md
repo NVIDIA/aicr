@@ -844,6 +844,43 @@ charts:
   Nothing writes these pins yet. Pinning chart-default images when a
   bundle is built follows in
   [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+- `enabledBy` marks an image the chart deploys only when one of its values
+  is on, such as a subchart's `enabled` flag that the component's
+  `values.yaml` leaves off. It goes on a `launched` or `rendered` item of a
+  `charts` entry, not on an item of a `manifests` entry. Its value names
+  that chart value as a dot-separated path of map keys into the chart's
+  values, with the same rules as a pin path. The item's `image`,
+  `template` and `pins` then describe the chart rendered at the
+  component's values with that value on. An item without the key, or with
+  `enabledBy:` and no value, describes the chart rendered at the
+  component's values. The path cannot equal, contain or lie under a path
+  that a pin of the entry's `rendered` list writes, since the pin would
+  overwrite the value. Several items can name the same value. An item
+  names one value, and a list names an image once, so one list cannot
+  name an image behind two different values. `launched` compares images
+  as written, and `rendered` in fully qualified form. An image in both
+  lists of an entry can name a different value in each.
+
+  ```yaml
+  launched:
+    - image: registry.example.com/example/agent:v1.2.0
+      enabledBy: agent.enabled
+      template: '{{env "AGENT_IMAGE"}}'
+      source: AGENT_IMAGE env of the bundled agent operator.
+  rendered:
+    - image: registry.example.com/example/cache:7.2
+      enabledBy: cache.enabled
+      pins:
+        - digest: cache.image.digest
+  ```
+
+  Only the parser reads `enabledBy` today. Until the BOM,
+  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
+  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659) and
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662),
+  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
+  an `enabledBy` that has a value, and so does `make bom-docs` for a
+  component in the registry.
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -882,7 +919,10 @@ charts:
   with no form or several or that sets `clearTag` without `digest`, that
   has a path that is empty or malformed or that overlaps another path of
   any pin of the same or another item, or whose `blockedBy` is not an https
-  URL with a hostname and no credentials.
+  URL with a hostname and no credentials. So is an `enabledBy` that is an
+  empty string, that is not a well-formed dotted path, or that equals,
+  contains or lies under a path a pin of the same entry writes, and an
+  `enabledBy` with a value on an image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
   whose operators launch images. Every entry of such a component must list
   `launched` images, so an entry of one that lists only `rendered` images
