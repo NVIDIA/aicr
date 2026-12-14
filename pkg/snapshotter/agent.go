@@ -127,9 +127,9 @@ type AgentConfig struct {
 	RequireGPU bool
 
 	// RuntimeClassName sets runtimeClassName on the agent pod and injects
-	// NVIDIA_VISIBLE_DEVICES=all. Use instead of RequireGPU when all GPUs
-	// are allocated: it consumes no GPU from the Device Plugin. A non-empty
-	// value suppresses GPU node auto-targeting, so pair it with NodeSelector.
+	// NVIDIA_VISIBLE_DEVICES=all. It is the alternative to RequireGPU that
+	// consumes no GPU from the Device Plugin. A non-empty value suppresses
+	// GPU node auto-targeting, so pair it with NodeSelector.
 	RuntimeClassName string
 
 	// TemplatePath is the path to a Go template file for custom output formatting.

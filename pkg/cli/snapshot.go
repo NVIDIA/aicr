@@ -695,7 +695,7 @@ Combined node selector and custom tolerations:
     --toleration dedicated=user-workload:NoSchedule \
     --output cm://default/aicr-snapshot
 
-GPU nodes whose GPUs are all allocated (runtime class instead of a GPU request; needs --node-selector):
+Run under a runtime class without requesting a GPU (needs --node-selector to reach GPU nodes):
   aicr snapshot \
     --runtime-class nvidia \
     --node-selector nvidia.com/gpu.present=true \
