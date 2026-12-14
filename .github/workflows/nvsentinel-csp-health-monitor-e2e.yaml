@@ -21,10 +21,10 @@
 # cloud identity. Kind has no maintenance API, so the script writes maintenance
 # events into the datastore in place of the AWS poller and checks an event and
 # its completion are recorded without quarantining the node. The execution
-# scenarios (CSP_EXECUTION_SCENARIOS=true) are not run here: two of them fail
-# at NVSentinel v1.28.0 by design, documenting why the gate refuses
-# EXECUTE_REMEDIATION; the hold logic they exercise is unchanged through v1.34.0,
-# but they are not re-run on every bump.
+# scenarios (CSP_EXECUTION_SCENARIOS=true) are not run here. Two failed at
+# NVSentinel v1.28.0; in v1.36.0 maintenance notices for the same instance
+# still share a hold identity despite changes to how fault-quarantine matches
+# recoveries. The AICR gate continues to refuse EXECUTE_REMEDIATION.
 # Not wired into `make qualify`: it needs a Kind cluster.
 #
 # Path filter kept narrow for the same reason as nvsentinel-preflight-e2e.yaml.
