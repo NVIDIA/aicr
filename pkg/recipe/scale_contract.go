@@ -28,36 +28,52 @@ import (
 // scaleChecksField is the only key validation.scale accepts.
 const scaleChecksField = "checks"
 
-// scaleDocument is the part of a raw recipe document that carries
-// validation.scale. V is the decoder's raw value type: the key set is read
-// without decoding the values. The validation block sits under spec for
-// RecipeMetadata and at the top level for RecipeResult.
-type scaleDocument[V any] struct {
-	Validation *struct {
-		Scale map[string]V `json:"scale" yaml:"scale"`
-	} `json:"validation" yaml:"validation"`
+// scaleValidation is the validation block of a raw recipe document, reduced
+// to the scale key set. V is the decoder's raw value type: the keys are read
+// without decoding the values.
+type scaleValidation[V any] struct {
+	Scale map[string]V `json:"scale" yaml:"scale"`
+}
+
+// overlayScaleDocument and resultScaleDocument locate validation.scale in a
+// RecipeMetadata (under spec) and a RecipeResult (at the top level). Each
+// declares only its own path, so a key at the other kind's path, which the
+// lenient loader ignores, is not parsed here either.
+type overlayScaleDocument[V any] struct {
 	Spec *struct {
-		Validation *struct {
-			Scale map[string]V `json:"scale" yaml:"scale"`
-		} `json:"validation" yaml:"validation"`
+		Validation *scaleValidation[V] `json:"validation" yaml:"validation"`
 	} `json:"spec" yaml:"spec"`
 }
 
-// scaleKeys returns the validation.scale keys of one raw document: the
-// overlay's spec.validation.scale, or a RecipeResult's validation.scale.
-func (d *scaleDocument[V]) scaleKeys(overlay bool) []string {
+type resultScaleDocument[V any] struct {
+	Validation *scaleValidation[V] `json:"validation" yaml:"validation"`
+}
+
+// scaleKeys parses data with unmarshal and returns its validation.scale keys.
+func scaleKeys[V any](data []byte, unmarshal func([]byte, any) error, overlay bool) ([]string, error) {
 	var scale map[string]V
-	switch {
-	case overlay && d.Spec != nil && d.Spec.Validation != nil:
-		scale = d.Spec.Validation.Scale
-	case !overlay && d.Validation != nil:
-		scale = d.Validation.Scale
+	if overlay {
+		var doc overlayScaleDocument[V]
+		if err := unmarshal(data, &doc); err != nil {
+			return nil, err
+		}
+		if doc.Spec != nil && doc.Spec.Validation != nil {
+			scale = doc.Spec.Validation.Scale
+		}
+	} else {
+		var doc resultScaleDocument[V]
+		if err := unmarshal(data, &doc); err != nil {
+			return nil, err
+		}
+		if doc.Validation != nil {
+			scale = doc.Validation.Scale
+		}
 	}
 	keys := make([]string, 0, len(scale))
 	for key := range scale {
 		keys = append(keys, key)
 	}
-	return keys
+	return keys, nil
 }
 
 // rejectScaleExtraFields fails when the raw recipe document declares any
@@ -72,15 +88,9 @@ func rejectScaleExtraFields(data []byte, format serializer.Format, overlay bool,
 	var keys []string
 	var parseErr error
 	if format == serializer.FormatJSON {
-		var doc scaleDocument[json.RawMessage]
-		if parseErr = json.Unmarshal(data, &doc); parseErr == nil {
-			keys = doc.scaleKeys(overlay)
-		}
+		keys, parseErr = scaleKeys[json.RawMessage](data, json.Unmarshal, overlay)
 	} else {
-		var doc scaleDocument[yaml.Node]
-		if parseErr = yaml.Unmarshal(data, &doc); parseErr == nil {
-			keys = doc.scaleKeys(overlay)
-		}
+		keys, parseErr = scaleKeys[yaml.Node](data, yaml.Unmarshal, overlay)
 	}
 	if parseErr != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest,

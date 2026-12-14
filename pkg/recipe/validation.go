@@ -32,7 +32,7 @@ type ValidationConfig struct {
 
 	// Scale opts the recipe into named scale scenarios (ADR-033). It is
 	// explicit-only: the default validation run never includes it.
-	Scale *ScalePhase `json:"scale,omitempty" yaml:"scale,omitempty"`
+	Scale *ScalePhase `json:"scale,omitempty" yaml:"scale,omitempty" schema:"closed"`
 }
 
 // ScalePhase is the recipe's opt-in to scale scenarios. It declares check

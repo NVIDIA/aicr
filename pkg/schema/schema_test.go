@@ -516,6 +516,35 @@ func TestGenerateLeavesEmittedFieldsOutOfAuthoredArtifacts(t *testing.T) {
 	}
 }
 
+// TestGenerateClosesTaggedStructFields covers the schema:"closed" tag: the
+// tagged object rejects unknown keys and untagged siblings stay open.
+func TestGenerateClosesTaggedStructFields(t *testing.T) {
+	type inner struct {
+		Checks []string `json:"checks,omitempty"`
+	}
+	type holder struct {
+		Closed *inner `json:"closed,omitempty" schema:"closed"`
+		Open   *inner `json:"open,omitempty"`
+	}
+	generated, err := Generate(reflect.TypeOf(holder{}), Options{Title: "Holder", Authored: true})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got := generated.Properties["closed"].AdditionalProperties; got == nil || *got {
+		t.Errorf("closed.additionalProperties = %v, want false", got)
+	}
+	if got := generated.Properties["open"].AdditionalProperties; got != nil {
+		t.Errorf("open.additionalProperties = %v, want unset", *got)
+	}
+
+	type badHolder struct {
+		Name string `json:"name" schema:"closed"`
+	}
+	if _, err := Generate(reflect.TypeOf(badHolder{}), Options{Title: "Bad"}); err == nil {
+		t.Error("schema:\"closed\" on a non-struct field should fail generation")
+	}
+}
+
 // TestGenerateDescribesDefinedByteSlices covers a named type whose underlying
 // type is []byte.
 //
