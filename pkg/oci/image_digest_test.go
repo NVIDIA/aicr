@@ -1509,6 +1509,8 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 			wantErr: "it declares " + ociv1.MediaTypeImageIndex},
 		{name: "index without mediaType served as an image manifest", mediaType: ociv1.MediaTypeImageManifest,
 			body: `{"schemaVersion":2,"manifests":[]}`, wantErr: "it has no config"},
+		{name: "manifest without layers", mediaType: ociv1.MediaTypeImageManifest,
+			body: strings.Replace(manifest, `,"layers":[]`, "", 1), wantErr: "it has no layers"},
 		{name: "manifest without mediaType served as an image index", mediaType: ociv1.MediaTypeImageIndex,
 			body:    strings.Replace(manifest, `"mediaType":"`+ociv1.MediaTypeImageManifest+`",`, "", 1),
 			wantErr: "it has no manifests"},

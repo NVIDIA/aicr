@@ -141,7 +141,9 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 
 // read reads target's credentials. ended reports whether the lookup has
 // stopped waiting, which skips the read, or the retry with the registry key,
-// that has not started yet.
+// that has not started yet. Once a check passes, the read counts as started:
+// go-containerregistry then loads the configuration and may launch a helper
+// without consulting the lookup, so the helper can start after ctx ends.
 func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.Authenticator, error) {
 	if err := ended(); err != nil {
 		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
@@ -181,8 +183,8 @@ var credentialReads = make(chan struct{}, 1)
 // ResolveContext resolves target as Resolve does but returns once ctx ends,
 // and starts no read once ctx has ended, even when it holds credentialReads
 // by then. A credential helper cannot be interrupted, so a read that started
-// before ctx ended keeps running until the helper exits, and its result is
-// dropped.
+// before ctx ended, as read defines started, keeps running until the helper
+// exits, and its result is dropped.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
 	message := "read registry credentials for " + target.RegistryStr()
 	select {
@@ -400,8 +402,9 @@ func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool)
 // index its content type names, such as an error page served with a manifest
 // content type, whose digest would pin nothing pullable. The body must be one
 // JSON value with schemaVersion 2, any mediaType it declares must match the
-// content type, and it must carry the field that kind requires: config for a
-// manifest, manifests for an index. A content type that names neither kind is
+// content type, and it must carry the fields that kind requires: config and
+// layers for a manifest, manifests for an index. Empty layers or manifests
+// arrays are accepted. A content type that names neither kind is
 // left to lookup's own check.
 func checkManifestBody(got *remote.Descriptor) error {
 	mediaType, ok := imageManifestMediaType(got.MediaType)
@@ -430,8 +433,13 @@ func checkManifestBody(got *remote.Descriptor) error {
 		var manifest *v1.Manifest
 		if manifest, err = v1.ParseManifest(bytes.NewReader(got.Manifest)); err == nil {
 			schemaVersion, declared = manifest.SchemaVersion, manifest.MediaType
-			if manifest.Config.Digest.Hex == "" {
+			// An empty layers array decodes to a non-nil slice, so only a
+			// missing one is nil.
+			switch {
+			case manifest.Config.Digest.Hex == "":
 				missing = "config"
+			case manifest.Layers == nil:
+				missing = "layers"
 			}
 		}
 	}
