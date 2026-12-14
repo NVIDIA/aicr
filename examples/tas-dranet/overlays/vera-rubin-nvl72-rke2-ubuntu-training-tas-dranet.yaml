@@ -51,7 +51,9 @@ spec:
   # For tier-N labels, switch provider.name to one that writes them and key the
   # PodGroup on fabric.topograph.run/tier-0: "netq" (NVLink domain plus switch
   # tiers, needs a credentials Secret), "infiniband-bm" or "infiniband-k8s" (no
-  # credentials; infiniband-k8s needs a privileged node-data-broker), or on
+  # credentials; infiniband-k8s needs a privileged node-data-broker and makes
+  # the chart grant Topograph's ServiceAccount cluster-wide pods/exec create),
+  # or on
   # EKS/GKE "k8s-node-labels". Any provider that calls a cloud or NetQ API needs
   # a Secret or workload identity; never commit one. DRANET, inherited from the
   # base, allocates one RDMA NIC per pod through ResourceClaims.

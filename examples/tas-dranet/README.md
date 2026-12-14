@@ -4,9 +4,10 @@ An opt-in, external recipe (issue [#4234](https://github.com/NVIDIA/aicr/issues/
 that installs [Topograph](../../docs/user/component-catalog.md) and DRANET together.
 Topograph labels each node with its NVLink domain (`accelerator.topograph.run/domain`);
 DRANET hands each pod its own RDMA NIC through a `ResourceClaim`. Together, a
-multi-node job lands in one NVLink domain with one NIC per pod. The hardware
-overlay's `dra` provider writes no switch-tier labels, so it does not show
-tier-0 placement. It is loaded with `--data` and changes no
+multi-node job is constrained to one NVLink domain with one NIC per pod; the
+Kind test shows that enforcement, and the hardware path alone may not (see
+below). The hardware overlay's `dra` provider writes no switch-tier labels, so
+it does not show tier-0 placement. It is loaded with `--data` and changes no
 embedded recipe.
 
 ## Contents
@@ -31,12 +32,14 @@ adding `dranet` to that base or overlay first.
 ## Use
 
 Prerequisites for the hardware path, before applying the workload (the Kind
-test gets the same settings from `kind/kind-config.yaml`). The scheduler ignores
-the `PodGroup` topology constraint, with no error, if any of these is missing:
+test gets the same settings from `kind/kind-config.yaml`). A missing
+prerequisite breaks the demo, and each gap fails differently (see the list below
+the snippet):
 
 - Kubernetes `>= 1.37.0`.
-- The `GenericWorkload` and `TopologyAwareWorkloadScheduling` feature gates on
-  both `kube-apiserver` and `kube-scheduler`, and `scheduling.k8s.io/v1beta1`
+- `GenericWorkload` on `kube-apiserver`, `kube-scheduler` and
+  `kube-controller-manager`, `TopologyAwareWorkloadScheduling` on
+  `kube-apiserver` and `kube-scheduler`, and `scheduling.k8s.io/v1beta1`
   served. On RKE2, set them in `/etc/rancher/rke2/config.yaml` on each server
   node and restart `rke2-server`:
 
@@ -46,29 +49,30 @@ the `PodGroup` topology constraint, with no error, if any of these is missing:
     - runtime-config=scheduling.k8s.io/v1beta1=true
   kube-scheduler-arg:
     - feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true
+  kube-controller-manager-arg:
+    - feature-gates=GenericWorkload=true
   ```
 
   Verify with `kubectl api-versions | grep scheduling.k8s.io/v1beta1`.
+
+What a missing prerequisite does:
+
+- No API-server gate, or `scheduling.k8s.io/v1beta1` not served: `kubectl apply`
+  rejects the `PodGroup`.
+- No scheduler gate: the pods are accepted and the topology constraint is
+  silently ignored.
+- No controller-manager gate: the ResourceClaim controller refuses pods that
+  carry `schedulingGroup.podGroupName`, so all four pods stay `Pending` and no
+  `ResourceClaim` is created from the template.
 
 ```shell
 aicr recipe --data examples/tas-dranet \
   --service rke2 --accelerator vera-rubin-nvl72 --os ubuntu \
   --intent training --platform tas-dranet --output recipe.yaml
 aicr bundle --data examples/tas-dranet --recipe recipe.yaml --output ./bundles
-
-# After install
-kubectl get deviceclass mlnx-cx9
-kubectl apply -f examples/tas-dranet/workload/tas-dranet-demo.yaml
-kubectl get pods -l app=train -o wide   # all on nodes with one domain value
-kubectl get podgroup train -o jsonpath='{.status.conditions[0].message}{"\n"}'
-kubectl get resourceclaim               # one allocated claim per pod
 ```
 
-This check shows enforcement only if the cluster has two or more
-`accelerator.topograph.run/domain` values and the four pods land on more than one
-node. On a single-domain NVL72 every node carries the same value, so the gang
-passes with or without the constraint, and there is no negative control on
-hardware. The Kind test below is the one that shows the constraint is enforced.
+Install the bundle, then check the labels below before applying the workload.
 
 ### Check the labels first
 
@@ -96,6 +100,24 @@ kubectl get nodes -o custom-columns='NAME:.metadata.name,INSTANCE:.metadata.anno
 A node without the label belongs to no placement, so a gang that needs it
 stays Pending even when the node is free. Confirm the Vera Rubin NVL72
 pre-release driver exposes clique information to GFD; it is unchecked here.
+
+### Apply the workload
+
+Only after the label checks above pass:
+
+```shell
+kubectl get deviceclass mlnx-cx9
+kubectl apply -f examples/tas-dranet/workload/tas-dranet-demo.yaml
+kubectl get pods -l app=train -o wide   # all on nodes with one domain value
+kubectl get podgroup train -o jsonpath='{.status.conditions[0].message}{"\n"}'
+kubectl get resourceclaim               # one allocated claim per pod
+```
+
+This check shows enforcement only if the cluster has two or more
+`accelerator.topograph.run/domain` values and the four pods land on more than one
+node. On a single-domain NVL72 every node carries the same value, so the gang
+passes with or without the constraint, and there is no negative control on
+hardware. The Kind test below is the one that shows the constraint is enforced.
 
 ## Local test on Kind (no hardware)
 
@@ -197,6 +219,16 @@ What this does and does not show:
 - It is not evidence for real fabric accuracy or NIC injection; that needs
   hardware.
 - Do not apply the fake slices on a cluster that runs the real DRANET.
+- Kubelet deletes every `ResourceSlice` for its node at startup until a driver
+  registers, and no `dra.net` driver registers on Kind. Restarting a Kind node,
+  Docker or the host removes the fake slices while the Helm release still shows
+  installed, and the demo gang stays `Pending`. Restore them, then rerun the
+  slice precondition:
+
+  ```shell
+  kubectl apply -f examples/tas-dranet/components/tas-dranet-sim/manifests/fake-resourceslices.yaml
+  kubectl get resourceslice
+  ```
 - The `test` provider reads a model built into the image; `tas-lab-multitier.yaml`
   is in the Topograph 1.2.0 source tree (`tests/models/`) that AICR pins, though
   it has not been checked against the published image. The node names are fixed
@@ -214,8 +246,10 @@ leaf demonstrates domain-scoped placement, not tier-0 placement. For
 `fabric.topograph.run/tier-0`: `netq` writes both the switch tiers and the NVLink
 domain and needs a credentials Secret; `aws`/`gcp` need IAM (IRSA, Pod Identity
 or Workload Identity); `infiniband-bm` and `infiniband-k8s` need no credentials,
-but `infiniband-k8s` needs a privileged node-data-broker (Topograph 1.2.0 has no
-UFM provider); and on EKS/GKE `k8s-node-labels` needs none. Supply credentials from a Secret
+but `infiniband-k8s` needs a privileged node-data-broker and makes the chart
+grant the Topograph API server's ServiceAccount cluster-wide `pods/exec`
+`create`, so a compromised Topograph pod could exec into any pod (Topograph
+1.2.0 has no UFM provider); and on EKS/GKE `k8s-node-labels` needs none. Supply credentials from a Secret
 or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.
 

@@ -19,6 +19,10 @@
 # No dra.net kubelet plugin runs, so pods that get a claim are scheduled and
 # allocated but stay ContainerCreating. Do not install on a cluster that runs
 # the real DRANET: it would overwrite or delete these slices.
+# Kubelet deletes every ResourceSlice for its node at startup until a driver
+# registers, and no dra.net driver registers on Kind, so restarting a Kind node,
+# Docker or the host removes these slices while the Helm release still shows
+# installed. Re-apply this file to restore them (see the README, Kind section).
 # Node names must match the tas-lab model in Topograph (kind cluster "tas-lab").
 apiVersion: resource.k8s.io/v1
 kind: DeviceClass
