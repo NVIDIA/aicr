@@ -2099,8 +2099,8 @@ const (
 	// cap on error bodies, past which the response's status is lost.
 	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
 
-	// ImageLookupMaxRedirects caps the redirects one registry request
-	// follows, matching net/http's default.
+	// ImageLookupMaxRedirects is the most redirects one registry request
+	// follows.
 	ImageLookupMaxRedirects = 10
 )
 

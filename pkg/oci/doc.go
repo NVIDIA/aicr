@@ -213,20 +213,18 @@
 // normalize to the same image once, so pass every image of one bundle build
 // in one ResolveAll call to give each image one digest.
 //
-// ImageResolver talks to registries through go-containerregistry. It retries
-// throttled and failed requests, and it reaches a registry over plain HTTP
-// only when WithPlainHTTPHosts names it.
+// ImageResolver retries throttled and failed requests, and reaches a registry
+// over plain HTTP only when WithPlainHTTPHosts names it.
 //
 // # Authentication
 //
 // The package automatically uses Docker credential helpers for authentication.
 // Credentials are loaded from the standard Docker configuration (~/.docker/config.json),
-// using the ORAS credentials package for pushes and pulls and
-// go-containerregistry's default keychain for ImageResolver, which reads the
-// Podman auth file when there is no Docker configuration. NewImageResolver
-// documents the precedence between DOCKER_AUTH_CONFIG and the configuration's
-// credentials, which depends on whether a credential is keyed by repository
-// or by registry.
+// using the ORAS credentials package for pushes and pulls. ImageResolver
+// reads the same configuration, or the Podman auth file when there is none.
+// NewImageResolver documents the precedence between DOCKER_AUTH_CONFIG and
+// the configuration's credentials, which depends on whether a credential is
+// keyed by repository or by registry.
 //
 // # Artifact Type
 //

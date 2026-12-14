@@ -151,8 +151,8 @@ func newTestImageResolver(t *testing.T, host string, isolateConfig bool) *ImageR
 }
 
 // isolateRegistryCredentials clears DOCKER_AUTH_CONFIG and points the Podman
-// credential locations, which the default keychain reads when there is no
-// Docker config, at an empty directory.
+// credential locations, which a resolver reads when there is no Docker
+// configuration, at an empty directory.
 func isolateRegistryCredentials(t *testing.T) {
 	t.Helper()
 	t.Setenv("DOCKER_AUTH_CONFIG", "")
@@ -949,9 +949,9 @@ func TestImageResolverRetries(t *testing.T) {
 }
 
 // headStatusesBeforeFailure names each way a test's manifest HEADs can start
-// before they fail: failing from the first, or after one 503, which the
-// resolver retries and which marks the HEAD answered, so only the shape of
-// the final error keeps the lookup from sending a GET.
+// before they fail, from the first HEAD or after one 503. The resolver
+// retries a 503, which marks the HEAD answered, so only the shape of the
+// final error keeps the lookup from sending a GET.
 var headStatusesBeforeFailure = []struct {
 	name   string
 	status int
@@ -1010,10 +1010,9 @@ func TestImageResolverRefusesUnlistedPlainHTTP(t *testing.T) {
 	}
 }
 
-// go-containerregistry would reach a loopback registry such as this one over
-// plain HTTP on its own, starting a plain HTTP attempt when HTTPS has not
-// answered the ping within 300ms. The ping here takes longer, so this proves
-// an unlisted one is reached over HTTPS only and still resolves.
+// TestImageResolverReachesUnlistedLoopbackRegistryOverHTTPS checks that an
+// unlisted loopback registry resolves over HTTPS alone. Its ping takes longer
+// than the 300ms after which a plain HTTP attempt would otherwise start.
 func TestImageResolverReachesUnlistedLoopbackRegistryOverHTTPS(t *testing.T) {
 	requests := &manifestRequests{counts: map[string]int{}, seen: make(chan struct{}, 1)}
 	handler := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
@@ -1083,9 +1082,9 @@ func TestImageResolverRefusesRedirectToUnlistedPlainHTTP(t *testing.T) {
 	}
 }
 
-// go-containerregistry fails an error body longer than its 64 KiB cap without
-// the status, which would stop a 429 from being retried or reported as one.
-// The page outlasts both the retry's read and the status check's read.
+// TestImageResolverKeepsStatusOfLargeErrorPage checks that a 429 with a page
+// longer than 64 KiB is still retried and reported as a 429. The page outlasts
+// both the retry's read and the status check's read.
 func TestImageResolverKeepsStatusOfLargeErrorPage(t *testing.T) {
 	page := strings.Repeat("x", 4*int(defaults.ImageLookupErrorBodyMaxBytes))
 	tests := []struct {
@@ -1180,9 +1179,9 @@ func TestImageResolverBoundsManifestRedirects(t *testing.T) {
 	}
 }
 
-// A stored identity token is sent in the body of an OAuth token POST, which
-// net/http resends after a 307. go-containerregistry accepts a token redirect
-// to the non-IP host localhost.
+// TestImageResolverKeepsTokenRequestOnItsHost checks that an OAuth token POST,
+// whose body holds the stored identity token, follows a 307 only on its own
+// host. The other host is named localhost, which no IP address check refuses.
 func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	const (
 		identityToken = "aicr-test-identity-token"
@@ -1258,8 +1257,9 @@ func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	}
 }
 
-// go-containerregistry's ping client has no redirect check of its own. The
-// registry is named localhost so that 127.0.0.1 is another host.
+// TestImageResolverRefusesPingRedirectToPrivateAddress checks that the /v2/
+// ping is not redirected to another host's private address. The registry is
+// named localhost so that 127.0.0.1 is another host.
 func TestImageResolverRefusesPingRedirectToPrivateAddress(t *testing.T) {
 	var privateHits atomic.Int32
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1289,6 +1289,97 @@ func TestImageResolverRefusesPingRedirectToPrivateAddress(t *testing.T) {
 	}
 }
 
+func TestLoadCredentialConfig(t *testing.T) {
+	const registry = "registry.example.com"
+	authFile := func(user string) []byte {
+		auth := base64.StdEncoding.EncodeToString([]byte(user + ":secret"))
+		return []byte(fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, registry, auth))
+	}
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T, home, other string)
+		wantFound bool
+		wantUser  string
+		wantErr   bool
+	}{
+		{name: "nothing", setup: func(*testing.T, string, string) {}},
+		{name: "Docker configuration under HOME", wantFound: true, wantUser: "home",
+			setup: func(t *testing.T, home, _ string) {
+				writeTestFile(t, filepath.Join(home, ".docker", "config.json"), authFile("home"))
+			}},
+		{name: "Docker configuration under DOCKER_CONFIG", wantFound: true, wantUser: "docker",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("DOCKER_CONFIG", other)
+				writeTestFile(t, filepath.Join(other, "config.json"), authFile("docker"))
+			}},
+		{name: "REGISTRY_AUTH_FILE", wantFound: true, wantUser: "auth-file",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
+			}},
+		{name: "containers/auth.json under XDG_RUNTIME_DIR", wantFound: true, wantUser: "runtime",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("XDG_RUNTIME_DIR", other)
+				writeTestFile(t, filepath.Join(other, "containers", "auth.json"), authFile("runtime"))
+			}},
+		{name: "containers/auth.json under XDG_CONFIG_HOME", wantFound: true, wantUser: "config-home",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("XDG_CONFIG_HOME", other)
+				writeTestFile(t, filepath.Join(other, "containers", "auth.json"), authFile("config-home"))
+			}},
+		{name: "containers/auth.json under HOME/.config", wantFound: true, wantUser: "dot-config",
+			setup: func(t *testing.T, home, _ string) {
+				t.Setenv("XDG_CONFIG_HOME", "")
+				writeTestFile(t, filepath.Join(home, ".config", "containers", "auth.json"), authFile("dot-config"))
+			}},
+		{name: "Docker configuration over REGISTRY_AUTH_FILE", wantFound: true, wantUser: "docker",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("DOCKER_CONFIG", other)
+				writeTestFile(t, filepath.Join(other, "config.json"), authFile("docker"))
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
+			}},
+		{name: "REGISTRY_AUTH_FILE over containers/auth.json", wantFound: true, wantUser: "auth-file",
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
+				t.Setenv("XDG_RUNTIME_DIR", other)
+				writeTestFile(t, filepath.Join(other, "containers", "auth.json"), authFile("runtime"))
+			}},
+		{name: "unparseable REGISTRY_AUTH_FILE", wantErr: true,
+			setup: func(t *testing.T, _, other string) {
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), []byte("{"))
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home, other := t.TempDir(), t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("DOCKER_CONFIG", "")
+			isolateRegistryCredentials(t)
+			tt.setup(t, home, other)
+			cf, found, err := loadCredentialConfig()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("loadCredentialConfig() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if found != tt.wantFound {
+				t.Fatalf("loadCredentialConfig() found = %v, want %v", found, tt.wantFound)
+			}
+			if !found {
+				return
+			}
+			cfg, err := cf.GetAuthConfig(registry)
+			if err != nil {
+				t.Fatalf("GetAuthConfig() error = %v", err)
+			}
+			if cfg.Username != tt.wantUser {
+				t.Errorf("credential user = %q, want %q", cfg.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
 func TestIsPrivateAddress(t *testing.T) {
 	tests := []struct {
 		host string
@@ -1304,10 +1395,22 @@ func TestIsPrivateAddress(t *testing.T) {
 		{"fd00:ec2::254", true},
 		{"fe80::1%eth0", true},
 		{"::ffff:10.0.0.1", true},
+		{"::ffff:0.0.0.0", true},
+		{"ff02::1", true},
+		{"2130706433", true},
+		{"0x7f000001", true},
+		{"127.1", true},
+		{"0177.0.0.1", true},
+		{"2852039166", true},
+		{"10.0x10203", true},
 		{"8.8.8.8", false},
+		{"134744072", false},
 		{"2001:4860:4860::8888", false},
 		{"localhost", false},
 		{"registry.example.com", false},
+		{"127.0.0.1.5", false},
+		{"127.256", true},
+		{"0x100000000", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.host, func(t *testing.T) {
@@ -1318,8 +1421,8 @@ func TestIsPrivateAddress(t *testing.T) {
 	}
 }
 
-// net/http sets a redirected request's Referer to the previous URL, query
-// included, so a signed storage URL would reach the host it redirects to.
+// TestImageResolverSendsNoRefererAfterRedirect checks that a signed storage
+// URL's query does not reach the host it redirects to in a Referer header.
 func TestImageResolverSendsNoRefererAfterRedirect(t *testing.T) {
 	const signature = "aicr-test-signature"
 	referers := make(chan string, 1)
@@ -1671,6 +1774,10 @@ func TestSafeLookupCause(t *testing.T) {
 			err: &transport.Error{StatusCode: http.StatusNotFound, Errors: diagnostics,
 				Request: request(http.MethodGet, "https://registry.example.com/v2/team/app/manifests/v1")},
 			want: "GET https://registry.example.com/v2/team/app/manifests/v1: status 404 Not Found; MANIFEST_UNKNOWN"},
+		{name: "token POST to a realm at the manifest path drops the registry's errors",
+			err: &transport.Error{StatusCode: http.StatusNotFound, Errors: diagnostics,
+				Request: request(http.MethodPost, "https://registry.example.com/v2/team/app/manifests/v1")},
+			want: "POST https://registry.example.com/v2/team/app/manifests/v1: status 404 Not Found"},
 		{name: "token request drops the query and the registry's errors",
 			err: &transport.Error{StatusCode: http.StatusForbidden, Errors: diagnostics,
 				Request: request(http.MethodGet, "https://auth.example.com/token?scope=repository:team/app:pull&service=x")},
@@ -1737,6 +1844,9 @@ func TestClassifyImageLookupErrorAfterContextEnds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := classifyImageLookupError(tt.ctx, tag, ref, tt.err)
 			errorstest.WantError(t, got, tt.wantCode, tt.want)
+			if n := strings.Count(got.Error(), tt.ctx.Err().Error()); n != 1 {
+				t.Errorf("error %q names %q %d times, want once", got, tt.ctx.Err(), n)
+			}
 			if !stderrors.Is(got, tt.ctx.Err()) {
 				t.Errorf("error %q does not match %v", got, tt.ctx.Err())
 			}
@@ -1856,11 +1966,13 @@ func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
 	}
 	host, _, server := startTestRegistry(t, nil)
 	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
-	// The helper writes a credential and then fails, so its error carries
-	// the credential.
+	// The helper records each run, writes a credential and then fails, so
+	// its error carries the credential.
 	const secret = "aicr-test-helper-secret"
 	helpers := t.TempDir()
-	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\nprintf '%%s' '{\"Username\":\"user\",\"Secret\":%q}'\nexit 1\n", secret)
+	runs := filepath.Join(helpers, "runs")
+	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\necho run >>%q\n"+
+		"printf '%%s' '{\"Username\":\"user\",\"Secret\":%q}'\nexit 1\n", runs, secret)
 	helper := filepath.Join(helpers, "docker-credential-aicr-test-failing")
 	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
 		t.Fatalf("write credential helper: %v", err)
@@ -1885,6 +1997,11 @@ func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
 	}
 	if warnings != 1 {
 		t.Errorf("warnings naming %s = %d, want 1; logs:\n%s", host, warnings, logs.String())
+	}
+	if recorded, err := os.ReadFile(runs); err != nil {
+		t.Errorf("read helper runs: %v", err)
+	} else if n := strings.Count(string(recorded), "run\n"); n != 2 {
+		t.Errorf("credential helper runs = %d, want 2, one per lookup", n)
 	}
 	if strings.Contains(logs.String(), secret) {
 		t.Errorf("logs contain the credential helper's output:\n%s", logs.String())
@@ -2088,6 +2205,11 @@ func TestBoundedBodyReturnsNoBytesPastTheCap(t *testing.T) {
 			data, err := io.ReadAll(body)
 			if tt.wantErr {
 				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "registry response exceeds")
+				n, readErr := body.Read(make([]byte, 8))
+				if n != 0 {
+					t.Errorf("Read() after the cap = %d bytes, want 0", n)
+				}
+				errorstest.WantError(t, readErr, apperrors.ErrCodeUnavailable, "registry response exceeds")
 			} else if err != nil {
 				t.Fatalf("ReadAll() error = %v", err)
 			}
