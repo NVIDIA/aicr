@@ -1050,6 +1050,9 @@ func TestWaitNICDaemonReady_Timeout(t *testing.T) {
 
 			objects := append([]runtime.Object{nicTestDaemonSet(nicconfigdaemon.Namespace, tt.desired, tt.ready)}, tt.events...)
 			err := waitNICDaemonReady(context.Background(), fake.NewClientset(objects...))
+			if err == nil {
+				t.Fatal("waitNICDaemonReady() = nil, want a timeout")
+			}
 			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
 			for _, want := range tt.want {
 				if !strings.Contains(err.Error(), want) {
@@ -1366,10 +1369,7 @@ func TestRejectExistingNICDaemonObjects(t *testing.T) {
 				}
 				return
 			}
-			errorstest.WantReportedCode(t, err, tt.wantCode)
-			if !strings.Contains(err.Error(), tt.wantName) {
-				t.Errorf("error %q does not name %q", err, tt.wantName)
-			}
+			errorstest.WantError(t, err, tt.wantCode, tt.wantName)
 		})
 	}
 }
