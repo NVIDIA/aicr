@@ -47,6 +47,7 @@ var drainScopeDynamicPaths = []string{
 	drainscope.DeleteAfterTimeoutPath,
 	drainscope.EvictionTimeoutPath,
 	drainscope.DrainGPUPodsPath,
+	drainscope.DrainConfiguredDevicePodsPath,
 	drainscope.PartialDrainEnabledPath,
 	drainscope.GlobalPartialDrainEnabledPath,
 	faultQuarantinePartialDrainPath,
@@ -87,6 +88,7 @@ var drainScopeDynamicPaths = []string{
 //     [drainscope.MinEvictionTimeoutSeconds,
 //     drainscope.MaxEvictionTimeoutSeconds];
 //   - drainGPUPods or partialDrainEnabled is not an explicit boolean,
+//     drainOnlyConfiguredDevicePods is set to a non-boolean,
 //     global.partialDrainEnabled is set to a non-boolean or disagrees with
 //     node-drainer's, or partial drain renders on without fault-quarantine's
 //     copy in step.
@@ -208,6 +210,10 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 		fail("%s is %v, want an explicit true or false: the chart renders it unquoted, so anything else "+
 			"either inherits the chart default or fails node-drainer's config load", drainscope.DrainGPUPodsPath,
 			describe(raw, ok))
+	}
+	if raw, ok := component.GetValueByPath(values, drainscope.DrainConfiguredDevicePodsPath); ok && !isBool(raw) {
+		fail("%s is %v, want true or false: the chart combines it with %s and renders the result unquoted",
+			drainscope.DrainConfiguredDevicePodsPath, describe(raw, ok), drainscope.DrainGPUPodsPath)
 	}
 	errs = append(errs, partialDrainViolations(componentName, values)...)
 

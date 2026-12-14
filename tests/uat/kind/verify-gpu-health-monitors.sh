@@ -352,15 +352,20 @@ main() {
     done
     echo "all ${expected} monitor(s) connected to DCGM and watch ${GPUS_PER_WORKER} GPU(s) each"
 
-    # The sibling must stay at 0. If both ever schedule, the labeler wrote two
-    # versions and one monitor is reading a host engine that is not there. The
-    # chart renders both DaemonSets, so a read that fails or yields no count is
-    # an error, never a 0: defaulting it would pass the gate on a lookup that
-    # never happened.
-    if ! desired="$(ds_field "${context}" "${sibling}" desiredNumberScheduled)"; then
+    # NVSentinel v1.35+ does not render a DCGM 3.x DaemonSet. Older charts
+    # may still render it but it must not schedule alongside the 4.x monitor.
+    # The name distinguishes an absent DaemonSet from one with no status.
+    if ! desired="$(kubectl --context "${context}" --request-timeout="${KUBECTL_TIMEOUT}" \
+        get daemonset "${sibling}" -n "${NVSENTINEL_NAMESPACE}" --ignore-not-found \
+        -o 'jsonpath={.metadata.name}{" "}{.status.desiredNumberScheduled}' 2>/dev/null)"; then
         echo "error: could not read ${sibling}; a failed lookup does not prove it inactive" >&2
         return 1
     fi
+    if [[ -z "${desired}" && "${version}" == "4.x" ]]; then
+        echo "${sibling} is not installed"
+        return 0
+    fi
+    desired="${desired#"${sibling} "}"
     if [[ ! "${desired}" =~ ^[0-9]+$ ]]; then
         echo "error: ${sibling} reported desiredNumberScheduled '${desired}', not a count" >&2
         return 1

@@ -189,7 +189,7 @@ DCGM_ROLLOUT_TIMEOUT="${DCGM_ROLLOUT_TIMEOUT:-1200s}"
 # monitor's own pull still to happen. setup-gpu-sim_test.sh pins this to the
 # nvsentinel section of docs/user/container-images.md, which make bom-docs
 # re-renders from the chart on every nvsentinel bump.
-MONITOR_PREPULL_IMAGE="ghcr.io/nvidia/nvsentinel/gpu-health-monitor:v1.34.0-dcgm-4.x"
+MONITOR_PREPULL_IMAGE="ghcr.io/nvidia/nvsentinel/gpu-health-monitor:v1.36.0-dcgm-4.x"
 MONITOR_PREPULL_NAME="gpu-health-monitor-prepull"
 MONITOR_PREPULL_NAMESPACE="kube-system"
 # The linux/amd64 manifest carries 2,699,785,123 bytes of compressed layers

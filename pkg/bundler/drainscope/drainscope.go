@@ -53,6 +53,7 @@ const (
 	DeleteAfterTimeoutPath        = "node-drainer.deleteAfterTimeoutMinutes"
 	EvictionTimeoutPath           = "node-drainer.evictionTimeoutInSeconds"
 	DrainGPUPodsPath              = "node-drainer.drainGPUPods"
+	DrainConfiguredDevicePodsPath = "node-drainer.drainOnlyConfiguredDevicePods"
 	PartialDrainEnabledPath       = "node-drainer.partialDrainEnabled"
 	GlobalPartialDrainEnabledPath = "global.partialDrainEnabled"
 )

@@ -1001,3 +1001,80 @@ transitions:
     references:
       - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.33.0
       - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.34.0
+  - from: ">=1.34.0 <1.36.0"
+    to: "1.36.0"
+    verdict: manual
+    verifiedBy: >-
+      Upstream v1.35.0 and v1.36.0 upgrade notes and a comparison of the
+      published v1.34.0 and v1.36.0 chart archives. NodeHealth is the only
+      new CRD; the existing CRD files are byte-identical.
+    summary: >-
+      NVSentinel no longer runs GPU health monitoring on nodes labeled
+      for DCGM 3.x. Upgrading with stale Helm defaults can enable the
+      NVHV subchart without its required image and fail rendering.
+      Bundled MongoDB rolls its pods when the helper image changes.
+    precondition: >-
+      The GPU nodes monitored by NVSentinel run DCGM 4.x and have
+      nvsentinel.dgxc.nvidia.com/dcgm.version=4.x. For bundled MongoDB,
+      plan for a rolling restart and mirror the regenerated bundle's
+      images if nodes pull from a private registry.
+    stepsByDeployer:
+      - deployers: [helmfile, fleet, terraform]
+        steps:
+          - &nvsentinel136MigrateDCGM
+            id: migrate-dcgm
+            description: >-
+              Find GPU nodes labeled nvsentinel.dgxc.nvidia.com/dcgm.version=3.x
+              and migrate them to DCGM 4.x using the linked upstream guide.
+              Verify that every monitored GPU node has the 4.x label. In
+              external-hostengine or embedded mode, update the label yourself
+              after confirming the node runs DCGM 4.x.
+            reason: >-
+              The DCGM 3.x DaemonSet is gone; changing the label alone does
+              not upgrade the host engine.
+          - id: apply-nodehealth-crd
+            description: >-
+              Before applying the regenerated bundle, if the Kubernetes
+              datastore is enabled, apply the chart CRDs using the instructions
+              under "Upgrading components that own CRDs" in
+              docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/nvidia/nvsentinel, VERSION=v1.36.0 and
+              EXCLUDE_SUBCHARTS=mongodb-store. For Terraform set
+              MANAGER=terraform-provider-helm.
+            reason: >-
+              These deployers do not apply chart CRD additions on upgrade;
+              the Kubernetes datastore needs the new NodeHealth CRD.
+          - &nvsentinel136Apply
+            id: apply
+            description: >-
+              Regenerate the bundle with the new pin and apply its values.
+              Do not reuse old chart defaults. If applying a direct Helm
+              upgrade with existing user overrides, use
+              helm upgrade --reset-then-reuse-values (Helm 3.14 or later).
+            reason: >-
+              The new defaults disable the optional NVHV monitor; retaining
+              the old defaults can enable it without an image.
+          - &nvsentinel136CheckHealth
+            id: check-health
+            description: >-
+              After applying the bundle, verify gpu-health-monitor-dcgm-4.x
+              is ready on every monitored GPU node and connects to its DCGM
+              host engine. If a repaired GPU remains quarantined, check the
+              recovery event's entities against the original fault before
+              returning its node to service. If bundled MongoDB is enabled,
+              verify all StatefulSet replicas are ready and the setup Job
+              completes.
+            reason: >-
+              DaemonSet readiness alone does not prove that the monitor
+              connected to DCGM. Recovery now requires the healthy event's
+              entities to be a subset of the fault's, so some faults recorded
+              before the upgrade can persist after repair. The MongoDB helper
+              image change rolls the replica set.
+      - steps:
+          - *nvsentinel136MigrateDCGM
+          - *nvsentinel136Apply
+          - *nvsentinel136CheckHealth
+    references:
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.35.0
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.36.0
+      - https://github.com/NVIDIA/NVSentinel/blob/v1.36.0/docs/deprecations/gpu-health-monitor-dcgm-3-support-removal.md

@@ -219,7 +219,7 @@ func TestCheckNVSentinelPostRemediationValidationRunaiLeavesTemplateOverride(t *
 // runaiQuarantineRuleSetsVerifiedAt is the nvsentinel chart version the Run:ai
 // leaves' copy of fault-quarantine.ruleSets was last compared with, by
 // TestNVSentinelRunaiQuarantineTaintChartRender.
-const runaiQuarantineRuleSetsVerifiedAt = "v1.34.0"
+const runaiQuarantineRuleSetsVerifiedAt = "v1.36.0"
 
 // TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a pull request
 // that moves nvsentinel's pin while the Run:ai leaves still carry the rule

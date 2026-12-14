@@ -215,8 +215,10 @@ main_with() {
                     ;;
                 *" get daemonset ${MONITOR} "*desiredNumberScheduled*) printf '%s' "${stub_desired}" ;;
                 *" get daemonset ${MONITOR} "*numberReady*) printf '%s' "${stub_ready}" ;;
-                *" get daemonset ${SIBLING} "*desiredNumberScheduled*)
-                    printf '%s' "${stub_sibling}"
+                *" get daemonset ${SIBLING} "*--ignore-not-found*desiredNumberScheduled*)
+                    if [[ "${stub_sibling}" != "absent" ]]; then
+                        printf '%s %s' "${SIBLING}" "${stub_sibling}"
+                    fi
                     return "${stub_sibling_rc}"
                     ;;
                 *" get pods "*"${MONITOR}"*)
@@ -287,17 +289,18 @@ label_reads() {
     sed -n 's/^label reads: //p' <<<"$1"
 }
 
-# A FAILED SIBLING LOOKUP IS NOT A ZERO. The sibling is asserted at 0, and an
-# empty read used to default to 0, so an API error, a missing RBAC verb or a
-# renamed DaemonSet all printed "correctly inactive" and passed the gate.
+# Only a successful not-found read can stand in for a zero count.
 out="$(main_with "${ALL_WORKERS}" 4 4 "" 1)"; rc=$?
 check "a failed sibling lookup fails the gate" "1" "${rc}"
 check "and says the lookup failed rather than calling it inactive" "1" \
     "$(grep -cxF "error: could not read ${SIBLING}; a failed lookup does not prove it inactive" <<<"${out}")"
 out="$(main_with "${ALL_WORKERS}" 4 4 "" 0)"; rc=$?
-check "an empty sibling read fails the gate" "1" "${rc}"
+check "a sibling with missing status fails the gate" "1" "${rc}"
 check "and names the value it could not count" "1" \
     "$(grep -cxF "error: ${SIBLING} reported desiredNumberScheduled '', not a count" <<<"${out}")"
+out="$(main_with "${ALL_WORKERS}" 4 4 absent)"; rc=$?
+check "an absent DCGM 3.x sibling passes" "0" "${rc}"
+check "and reports the sibling absent" "1" "$(grep -cxF "${SIBLING} is not installed" <<<"${out}")"
 # The two controls: a successful read of 0 is the inactive state, and one
 # above 0 is the mutual-exclusion failure.
 out="$(main_with "${ALL_WORKERS}" 4 4 0)"; rc=$?
