@@ -375,6 +375,167 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 	}
 }
 
+// A manifest-only component gets no "-post" release, so a deployed component
+// named "<x>-post" is a release of its own and not where <x>'s CRDs go.
+func TestUpgradeCheckCRDOwnersReadsAManifestOnlyComponentBesideAPostNamedOne(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+	})}
+	recipePath := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n" +
+		"  - name: example-crds-post\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+		"    chart: synthetic\n    version: 1.0.0\n    namespace: other-system\n"
+	if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", recipePath, err)
+	}
+	client := f.client(t)
+	loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("setup: LoadRecipe: %v", err)
+	}
+	bundle := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)), OutputDir: bundle,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+	}
+
+	report, err := client.UpgradeCheck(t.Context(),
+		UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: string(bundleconfig.DeployerHelm)})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if !report.CRDOwners.Checked {
+		t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
+	}
+	want := []inventory.CRDOwner{
+		{Name: "widgets.example.io", Component: "example-crds", Release: "example-crds", Namespace: "example-system"},
+	}
+	if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+		t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, want)
+	}
+}
+
+// The bundler deploys a component named "<x>-pre" next to <x> only when every
+// pre-manifest of <x> renders empty, so <x> gets no "-pre" release and its
+// pre-manifests install no CRD. The check reads such a bundle like any other.
+func TestUpgradeCheckCRDOwnersReadsADeployedPreNamedComponent(t *testing.T) {
+	t.Parallel()
+
+	const preManifest = "components/example-crds/manifests/pre.yaml"
+	empty := append(append([]byte("{{- if .Values.neverSet }}\n"),
+		crdManifest("gadgets.example.io")...), []byte("{{- end }}\n")...)
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+		preManifest:      empty,
+	})}
+	recipePath := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n" +
+		"    preManifestFiles:\n      - " + preManifest + "\n" +
+		"  - name: example-crds-pre\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+		"    chart: synthetic\n    version: 1.0.0\n    namespace: example-system\n"
+	if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", recipePath, err)
+	}
+	client := f.client(t)
+	loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("setup: LoadRecipe: %v", err)
+	}
+	bundle := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)), OutputDir: bundle,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+	}
+
+	report, err := client.UpgradeCheck(t.Context(),
+		UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: string(bundleconfig.DeployerHelm)})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if !report.CRDOwners.Checked {
+		t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
+	}
+	want := []inventory.CRDOwner{
+		{Name: "widgets.example.io", Component: "example-crds", Release: "example-crds", Namespace: "example-system"},
+	}
+	if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+		t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, want)
+	}
+}
+
+// A bundle's recipe.yaml keeps a component the selected profile's install gate
+// turned off, though the bundle does not deploy it, so its name does not clash
+// with the "-pre" release the bundler injects for another component: the check
+// reads that release's CRDs instead of giving up on it.
+func TestUpgradeCheckCRDOwnersIgnoresAGatedPreNamedComponent(t *testing.T) {
+	t.Parallel()
+
+	const preManifest = "components/example-crds/manifests/pre.yaml"
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+		preManifest:      crdManifest("gadgets.example.io"),
+	})}
+	recipePath := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n" +
+		"    preManifestFiles:\n      - " + preManifest + "\n"
+	if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", recipePath, err)
+	}
+	client := f.client(t)
+	loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("setup: LoadRecipe: %v", err)
+	}
+	bundle := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)), OutputDir: bundle,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+	}
+	// The bundler appends a gated component to recipe.yaml with its install
+	// gate off; it would refuse the recipe if example-crds-pre were deployed.
+	bundled := filepath.Join(bundle, bundler.RecipeFileName)
+	written, err := os.ReadFile(bundled)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	gated := strings.Replace(string(written), "componentRefs:\n",
+		"componentRefs:\n  - name: example-crds-pre\n    type: Helm\n    source: https://charts.invalid/synthetic\n"+
+			"    version: 1.0.0\n    namespace: example-system\n    overrides:\n      install: false\n", 1)
+	if err = os.WriteFile(bundled, []byte(gated), 0o600); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	report, err := client.UpgradeCheck(t.Context(),
+		UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: string(bundleconfig.DeployerHelm)})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if !report.CRDOwners.Checked {
+		t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
+	}
+	want := []inventory.CRDOwner{
+		{Name: "gadgets.example.io", Component: "example-crds", Release: "example-crds-pre", Namespace: "example-system"},
+		{Name: "widgets.example.io", Component: "example-crds", Release: "example-crds", Namespace: "example-system"},
+	}
+	if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+		t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, want)
+	}
+}
+
 // A bundle the check cannot read the CRDs of is never reported clean, and
 // never read as this client's data instead.
 func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {

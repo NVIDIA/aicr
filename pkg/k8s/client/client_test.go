@@ -635,3 +635,53 @@ func TestIsMultiPathKubeconfig(t *testing.T) {
 		})
 	}
 }
+
+// TestGetKubeClientWithConfig_ContextPinnedPerPath verifies that a path's
+// first successful build is reused even after the file's current-context
+// changes. upgrade-check reads the cluster three times from one kubeconfig
+// path (the inventory, the at-risk scan, the CRD owner scan), and they must
+// all read the cluster the first one read.
+func TestGetKubeClientWithConfig_ContextPinnedPerPath(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	write := func(current string) {
+		t.Helper()
+		content := `apiVersion: v1
+kind: Config
+clusters:
+- name: a
+  cluster: {server: https://a.example:6443}
+- name: b
+  cluster: {server: https://b.example:6443}
+users:
+- name: u
+  user: {token: fake}
+contexts:
+- name: a
+  context: {cluster: a, user: u}
+- name: b
+  context: {cluster: b, user: u}
+current-context: ` + current + "\n"
+		if err := os.WriteFile(kubeconfig, []byte(content), 0o600); err != nil {
+			t.Fatalf("write kubeconfig: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		pathClientMu.Lock()
+		delete(pathClientCache, kubeconfig)
+		pathClientMu.Unlock()
+	})
+
+	write("a")
+	_, first, err := GetKubeClientWithConfig(kubeconfig)
+	if err != nil {
+		t.Fatalf("first build: %v", err)
+	}
+	write("b")
+	_, second, err := GetKubeClientWithConfig(kubeconfig)
+	if err != nil {
+		t.Fatalf("second build: %v", err)
+	}
+	if first.Host != "https://a.example:6443" || second.Host != first.Host {
+		t.Errorf("hosts = %q then %q; want both https://a.example:6443", first.Host, second.Host)
+	}
+}
