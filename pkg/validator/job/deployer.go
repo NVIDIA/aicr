@@ -399,8 +399,10 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 	jobStart := d.jobStart
 	for {
 		// pod.WaitForJobTerminal already returns structured errors with proper
-		// codes (ErrCodeTimeout, ErrCodeUnavailable, ErrCodeInternal). Propagate
-		// as-is so callers can distinguish retryable from terminal failures.
+		// codes: ErrCodeTimeout for its own deadline, ErrCodeUnavailable when
+		// the apiserver failed the wait (an outage lasting to the deadline, or
+		// a resync failure retrying cannot fix), ErrCodeInternal otherwise.
+		// Propagate as-is so callers can tell an outage from a slow check.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
 		_, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
 		if err == nil {

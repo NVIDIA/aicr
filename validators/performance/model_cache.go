@@ -386,8 +386,9 @@ func ensureModelCache(ctx *validators.Context, config *inferenceWorkloadConfig) 
 
 // wrapPopulateJobError classifies a WaitForJobCompletion failure for the model-
 // cache populate Job. WaitForJobCompletion returns coded errors (ErrCodeTimeout
-// on the deadline, ErrCodeUnavailable when the watch closes), and
-// errors.PropagateOrWrap keeps those codes — but on the timeout path (the exact
+// on the deadline, ErrCodeUnavailable when the apiserver stays unreachable
+// until the deadline or a watch resync fails with an error retrying cannot
+// fix), and errors.PropagateOrWrap keeps those codes — but on the timeout path (the exact
 // case #1859 targets) that would discard the actionable remediation. So on a
 // timeout, return a fresh ErrCodeTimeout error that carries the remedy in-band
 // (an operator triaging a red run won't be reading the env-var reference: the

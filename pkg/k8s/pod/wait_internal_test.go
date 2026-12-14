@@ -15,18 +15,23 @@
 package pod
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -153,7 +158,9 @@ func TestResumeJobWatch_ListTransientRetries(t *testing.T) {
 
 // TestResumeJobWatch_ListTransientUntilDeadline pins that the caller's
 // deadline, not the retry, ends a resume against an apiserver that stays
-// unreachable: the result is ErrCodeTimeout after more than one attempt.
+// unreachable, after more than one attempt. The result is ErrCodeUnavailable
+// wrapping the last apiserver error, without the deadline in its chain, so the
+// outage is not reported as the caller's own timeout.
 func TestResumeJobWatch_ListTransientUntilDeadline(t *testing.T) {
 	var lists atomic.Int32
 	client := fake.NewSimpleClientset() //nolint:staticcheck
@@ -168,10 +175,35 @@ func TestResumeJobWatch_ListTransientUntilDeadline(t *testing.T) {
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal, got w=%v terminal=%v", w, terminal)
 	}
-	assertStructuredCode(t, err, errors.ErrCodeTimeout)
+	assertStructuredCode(t, err, errors.ErrCodeUnavailable)
+	if !errors.IsNetworkError(err) {
+		t.Errorf("error %v does not carry the refused connection", err)
+	}
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error %v carries the deadline, so callers would report a timeout", err)
+	}
 	if got := lists.Load(); got < 2 {
 		t.Errorf("List calls = %d, want at least 2 (retried until the deadline)", got)
 	}
+}
+
+// TestResumeJobWatch_CanceledDuringOutage pins that an operator abort during a
+// streak of transient failures still reports ErrCodeCanceled; only a deadline
+// turns the streak into ErrCodeUnavailable.
+func TestResumeJobWatch_CanceledDuringOutage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var lists atomic.Int32
+	client := fake.NewSimpleClientset() //nolint:staticcheck
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		if lists.Add(1) == 2 {
+			cancel()
+		}
+		return true, nil, connRefused()
+	})
+
+	_, _, err := resumeJobWatch(ctx, client, "default", "j")
+	assertStructuredCode(t, err, errors.ErrCodeCanceled)
 }
 
 // TestResumeJobWatch_ListFailsNonTransient covers the resync-List failure
@@ -283,6 +315,10 @@ func TestIsTransientAPIError(t *testing.T) {
 		{"http2 connection lost", stderrors.New("http2: client connection lost"), true},
 		{"wrapped unexpected EOF", fmt.Errorf("unexpected error when reading response body. Please retry. Original error: %w", io.ErrUnexpectedEOF), true},
 		{"wrapped EOF", fmt.Errorf("decoding list: %w", io.EOF), true},
+		{"bare EOF", io.EOF, true},
+		{"wrapped unexpected EOF without body-read text", fmt.Errorf("decoding list: %w", io.ErrUnexpectedEOF), true},
+		{"GOAWAY", &url.Error{Op: "Get", URL: "https://apiserver/apis",
+			Err: stderrors.New("http2: server sent GOAWAY and closed the connection; LastStreamID=5, ErrCode=NO_ERROR")}, true},
 		{"truncated http2 body", fmt.Errorf("unexpected error when reading response body. Please retry. Original error: %w",
 			stderrors.New("stream error: stream ID 5; INTERNAL_ERROR; received from peer")), true},
 		{"service unavailable", apierrors.NewServiceUnavailable("down"), true},
@@ -560,4 +596,154 @@ func TestWatchClosedContext(t *testing.T) {
 			t.Errorf("message should be absent, got %v", ctxMap[keyMessage])
 		}
 	})
+}
+
+// clientWatchErrorEvent builds the watch.Error event client-go's stream
+// watcher emits when reading the watch stream fails with cause.
+func clientWatchErrorEvent(cause string) watch.Event {
+	reporter := apierrors.NewClientErrorReporter(500, "GET", clientWatchDecodingCause)
+	return watch.Event{Type: watch.Error,
+		Object: reporter.AsObject(fmt.Errorf("unable to decode an event from the watch stream: %s", cause))}
+}
+
+// TestIsRetryableWatchError pins which watch.Error events resume the wait: a
+// 410, and client-go's stream read error when the connection was lost. A
+// decode failure of a received event, or a server-sent error, stays fatal.
+func TestIsRetryableWatchError(t *testing.T) {
+	tests := []struct {
+		name  string
+		event watch.Event
+		want  bool
+	}{
+		{"resource expired", watch.Event{Type: watch.Error,
+			Object: &apierrors.NewResourceExpired("too old resource version").ErrStatus}, true},
+		{"client connection lost", clientWatchErrorEvent("http2: client connection lost"), true},
+		{"client connection refused", clientWatchErrorEvent("dial tcp 10.0.0.1:443: connect: connection refused"), true},
+		{"client decode failure", clientWatchErrorEvent("json: cannot unmarshal string into Go value of type int"), false},
+		{"server internal error", watch.Event{Type: watch.Error,
+			Object: &apierrors.NewInternalError(stderrors.New("http2: client connection lost")).ErrStatus}, false},
+		{"not an error event", watch.Event{Type: watch.Modified, Object: &batchv1.Job{}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRetryableWatchError(tt.event); got != tt.want {
+				t.Errorf("isRetryableWatchError() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestWaitForJobTerminal_WatchConnectionLostResumes covers an outage that
+// black-holes the watch connection: client-go ends the watch with an error
+// event rather than a close. The wait must resync and see the Job finish; a
+// decode failure of a received event still ends the wait.
+func TestWaitForJobTerminal_WatchConnectionLostResumes(t *testing.T) {
+	tests := []struct {
+		name     string
+		cause    string
+		wantCode errors.ErrorCode // empty: the wait returns the completed Job
+	}{
+		{"connection lost resumes", "http2: client connection lost", ""},
+		{"decode failure is fatal", "json: cannot unmarshal string into Go value of type int", errors.ErrCodeInternal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(&batchv1.Job{ //nolint:staticcheck
+				ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"},
+			})
+			client.PrependWatchReactor("jobs", func(k8stesting.Action) (bool, watch.Interface, error) {
+				w := watch.NewFakeWithChanSize(1, false)
+				ev := clientWatchErrorEvent(tt.cause)
+				w.Error(ev.Object)
+				return true, w, nil
+			})
+			client.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &batchv1.JobList{
+					ListMeta: metav1.ListMeta{ResourceVersion: "2"},
+					Items: []batchv1.Job{{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "2"},
+						Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
+							{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+						}},
+					}},
+				}, nil
+			})
+
+			job, err := WaitForJobTerminal(context.Background(), client, "default", "j", 2*time.Second)
+			if tt.wantCode != "" {
+				assertStructuredCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("WaitForJobTerminal() error = %v, want the completed Job", err)
+			}
+			if job == nil || !isJobTerminal(job) {
+				t.Fatalf("WaitForJobTerminal() = %v, want a terminal Job", job)
+			}
+		})
+	}
+}
+
+// TestResumeJobWatch_OutageBackoffGrows pins that the resync backoff grows
+// during an outage. At the production 2s base, delays of ~2s, 4s, 8s, 16s and
+// 30s make about 5 Lists in a virtual minute; a delay stuck at the base would
+// make about 25. It changes the package backoff, so it must not run in
+// parallel.
+func TestResumeJobWatch_OutageBackoffGrows(t *testing.T) {
+	old := jobWatchResumeBackoff
+	jobWatchResumeBackoff = defaults.K8sJobWatchResumeBackoff
+	defer func() { jobWatchResumeBackoff = old }()
+
+	var lists atomic.Int32
+	synctest.Test(t, func(t *testing.T) {
+		client := fake.NewSimpleClientset() //nolint:staticcheck
+		client.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+			lists.Add(1)
+			return true, nil, connRefused()
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		_, _, err := resumeJobWatch(ctx, client, "default", "j")
+		assertStructuredCode(t, err, errors.ErrCodeUnavailable)
+	})
+	if got := lists.Load(); got < 2 || got > 8 {
+		t.Errorf("List calls in a virtual minute = %d, want the backoff to grow (2..8)", got)
+	}
+}
+
+// TestResumeJobWatch_OutageLogLevels pins the log levels of a failure streak:
+// the first failure warns, repeats log at debug. It replaces the default
+// logger, so it must not run in parallel.
+func TestResumeJobWatch_OutageLogLevels(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(prev)
+
+	var lists atomic.Int32
+	client := fake.NewSimpleClientset() //nolint:staticcheck
+	client.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if lists.Add(1) <= 3 {
+			return true, nil, connRefused()
+		}
+		return true, runningJobList(), nil
+	})
+	if _, _, err := resumeJobWatch(context.Background(), client, "default", "j"); err != nil {
+		t.Fatalf("resumeJobWatch() error = %v", err)
+	}
+
+	var levels []string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if !strings.Contains(line, "Job watch resume failed on a transient apiserver error") {
+			continue
+		}
+		for _, lvl := range []string{"WARN", "DEBUG"} {
+			if strings.Contains(line, "level="+lvl) {
+				levels = append(levels, lvl)
+			}
+		}
+	}
+	if got, want := strings.Join(levels, ","), "WARN,DEBUG,DEBUG"; got != want {
+		t.Errorf("retry log levels = %s, want %s", got, want)
+	}
 }

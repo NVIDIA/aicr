@@ -558,7 +558,9 @@ func TestWaitForJobCompletion_ResumeReListRidesOutOutage(t *testing.T) {
 
 // TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline pins that an
 // apiserver that stays unavailable is bounded by the wait's own deadline: the
-// resume keeps retrying, and the wait reports ErrCodeTimeout when it ends.
+// resume keeps retrying, and when the deadline ends it the wait reports the
+// outage as ErrCodeUnavailable carrying the apiserver's error, not as a
+// timeout of the Job itself.
 func TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline(t *testing.T) {
 	t.Parallel()
 
@@ -585,8 +587,14 @@ func TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline(t *testing.T)
 	if !stderrors.As(err, &sErr) {
 		t.Fatalf("expected *errors.StructuredError, got %T", err)
 	}
-	if sErr.Code != aicrerrors.ErrCodeTimeout {
-		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeTimeout)
+	if sErr.Code != aicrerrors.ErrCodeUnavailable {
+		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeUnavailable)
+	}
+	if !apierrors.IsServiceUnavailable(err) {
+		t.Errorf("error %v does not carry the apiserver's 503", err)
+	}
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error %v carries the deadline, so callers would report a timeout", err)
 	}
 }
 
