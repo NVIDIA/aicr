@@ -78,7 +78,8 @@ ofedDriver:
 # injection (registry nodeScheduling) — no hardcoded affinity here.
 #
 # The working set grows with node count (about 7.9Gi peak at 2500 nodes,
-# #3148). The limit covers that; the request stays sized for small clusters.
+# #3148, measured before 26.10.0). The limit stays until #4309 measures
+# 26.10.1; the request stays sized for small clusters.
 operator:
   resources:
     limits:
