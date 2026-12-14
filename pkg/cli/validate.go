@@ -333,6 +333,28 @@ func validateScaleEvidenceFlags(phases []validator.Phase, explicitAttest, imageR
 	return nil
 }
 
+// resolveValidatePhases parses the phase selection (flag over config) and
+// applies the phase guards that must run before evidence preparation.
+func resolveValidatePhases(
+	cmd *cli.Command,
+	opts aicr.ValidateSettings,
+	cncfSubmission bool,
+	explicitAttest bool,
+) ([]validator.Phase, error) {
+
+	phases, err := validator.ParsePhaseSelection(stringSliceFlagOrConfig(cmd, "phase", phaseStringsFallback(opts)))
+	if err != nil {
+		return nil, err
+	}
+	if err = validateSubmissionPhases(cncfSubmission, phases); err != nil {
+		return nil, err
+	}
+	if err = validateScaleEvidenceFlags(phases, explicitAttest, cmd.IsSet(flagImageRefs)); err != nil {
+		return nil, err
+	}
+	return phases, nil
+}
+
 func scaleEvidenceRejected() error {
 	return errors.New(errors.ErrCodeInvalidRequest,
 		"--emit-attestation/--push/--image-refs cannot be combined with --phase scale (nor can spec.validate.evidence.attestation): scale results are not recipe evidence")
@@ -1486,14 +1508,8 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
-			phases, err := validator.ParsePhaseSelection(stringSliceFlagOrConfig(cmd, "phase", phaseStringsFallback(opts)))
+			phases, err := resolveValidatePhases(cmd, opts, cncfSubmission, explicitAttest)
 			if err != nil {
-				return err
-			}
-			if err = validateSubmissionPhases(cncfSubmission, phases); err != nil {
-				return err
-			}
-			if err = validateScaleEvidenceFlags(phases, explicitAttest, cmd.IsSet(flagImageRefs)); err != nil {
 				return err
 			}
 
