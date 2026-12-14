@@ -121,11 +121,8 @@ type Fingerprint struct {
 // DimensionMatch is the per-dimension outcome of Match.
 //
 // "unknown" means the criteria specifies a value but the fingerprint
-// could not determine it. Two unlike cases share it: intent and platform
-// are recipe-author choices no measurement can yield, so they are unknown
-// on every result that names them, while a dimension such as accelerator
-// is unknown only when it should have resolved and did not.
-// MatchResult.UnverifiedDimensions separates the second from the first.
+// could not determine it; MatchResult.UnverifiedDimensions reports the
+// unknowns worth acting on.
 // "not-inferable" means the criteria specifies an opt-in-only value
 // (recipe.CriteriaRegistry.IsOptInOnly) that no measurement can ever
 // yield, so the fingerprint's captured value is recorded but cannot
@@ -179,10 +176,8 @@ type DimensionDiff struct {
 // Matched is true when no dimension is Mismatched. Unknown and
 // not-inferable dimensions do not flip Matched to false: they surface in
 // PerDimension for the maintainer to evaluate, but the fingerprint cannot
-// disprove a match it did not capture. Unknown covers both criteria.intent and
-// criteria.platform, which no measurement yields, and a measurable dimension
-// such as accelerator that simply did not resolve; UnverifiedDimensions
-// reports only the second.
+// disprove a match it did not capture. UnverifiedDimensions reports the
+// unknowns worth acting on.
 //
 // PerDimension is an ordered slice so iteration is deterministic and
 // serialization is stable. Use Find for lookup by name.
@@ -213,8 +208,7 @@ var unmeasurableDimensions = map[DimensionName]struct{}{
 // The opt-in-only case needs its own exclusion because MatchWith reaches
 // not-inferable only on a mismatch: a `service: generic` recipe on a cluster
 // reporting no providerID stays unknown, and would otherwise be reported as
-// unverified on every such run. The registry is the default one; a caller that
-// passed MatchWith a custom registry should filter on its own.
+// unverified on every such run.
 func (r MatchResult) UnverifiedDimensions() []DimensionName {
 	var names []DimensionName
 	reg := recipe.NewCriteriaRegistry()

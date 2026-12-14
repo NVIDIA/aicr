@@ -331,6 +331,15 @@ func TestUnverifiedDimensions(t *testing.T) {
 			},
 			want: []DimensionName{DimensionAccelerator},
 		},
+		{
+			// nodes has no entry in dimensionCriteriaFields, so the opt-in-only
+			// exclusion must not drop it.
+			name: "an unresolved dimension the registry cannot classify is reported",
+			in: []DimensionDiff{
+				{Dimension: DimensionNodes, RecipeRequires: "12", Match: DimensionUnknown},
+			},
+			want: []DimensionName{DimensionNodes},
+		},
 		{name: "empty result", in: nil, want: nil},
 	}
 	for _, tt := range tests {
