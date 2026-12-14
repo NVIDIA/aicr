@@ -360,14 +360,50 @@ func TestPrepareAndValidateRejectsScaleDuplicate(t *testing.T) {
 }
 
 func TestNormalizeScaleKeepsSourceUntouched(t *testing.T) {
-	merged := &ValidationConfig{Scale: &ScalePhase{Checks: []string{}}}
+	merged := &ValidationConfig{
+		Deployment: &ValidationPhase{Checks: []string{"operator-health"}},
+		Scale:      &ScalePhase{Checks: []string{}},
+	}
 	r := &RecipeResult{Validation: merged}
 	r.normalizeScale()
-	if r.Validation.Scale != nil {
-		t.Errorf("normalizeScale left Scale = %+v", r.Validation.Scale)
+	if r.Validation == nil || r.Validation.Scale != nil || r.Validation.Deployment == nil {
+		t.Errorf("normalizeScale left Validation = %+v", r.Validation)
 	}
 	if merged.Scale == nil {
 		t.Error("normalizeScale mutated the shared merged ValidationConfig")
+	}
+}
+
+// TestNormalizeScaleDropsOtherwiseEmptyValidation pins that an opt-out that
+// was the only validation content leaves no `validation: {}` behind, so the
+// recipe serializes like one that never mentioned validation.
+func TestNormalizeScaleDropsOtherwiseEmptyValidation(t *testing.T) {
+	merged := &ValidationConfig{Scale: &ScalePhase{Checks: []string{}}}
+	r := &RecipeResult{Validation: merged}
+	r.normalizeScale()
+	if r.Validation != nil {
+		t.Errorf("normalizeScale left Validation = %+v, want nil", r.Validation)
+	}
+	if merged.Scale == nil {
+		t.Error("normalizeScale mutated the shared merged ValidationConfig")
+	}
+}
+
+// TestPrepareAndValidateNormalizesLoadedScaleOptOut pins that a loaded recipe
+// carrying an empty scale opt-out serializes the same as one without scale.
+func TestPrepareAndValidateNormalizesLoadedScaleOptOut(t *testing.T) {
+	for _, scale := range []*ScalePhase{{Checks: []string{}}, {}} {
+		r := &RecipeResult{
+			Kind:       RecipeResultKind,
+			APIVersion: RecipeResultAPIVersion,
+			Validation: &ValidationConfig{Scale: scale},
+		}
+		if err := r.PrepareAndValidate(); err != nil {
+			t.Fatalf("PrepareAndValidate: %v", err)
+		}
+		if r.Validation != nil {
+			t.Errorf("PrepareAndValidate left Validation = %+v, want nil", r.Validation)
+		}
 	}
 }
 

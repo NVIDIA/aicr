@@ -103,14 +103,19 @@ func rejectScaleExtraFields(data []byte, format serializer.Format, overlay bool,
 
 // normalizeScale drops an effectively empty scale phase so a recipe that
 // opted out with `checks: []` resolves, serializes and digests the same as one
-// that never mentioned scale. The merged spec keeps the empty list until here
-// so a child overlay still sees the clear.
+// that never mentioned scale, dropping validation altogether when nothing else
+// is left in it. The merged spec keeps the empty list until here so a child
+// overlay still sees the clear.
 func (r *RecipeResult) normalizeScale() {
 	if r.Validation == nil || r.Validation.Scale == nil || len(r.Validation.Scale.Checks) > 0 {
 		return
 	}
 	v := *r.Validation
 	v.Scale = nil
+	if v == (ValidationConfig{}) {
+		r.Validation = nil
+		return
+	}
 	r.Validation = &v
 }
 
