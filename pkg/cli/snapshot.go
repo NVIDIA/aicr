@@ -246,7 +246,7 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 	if requireGPU && runtimeClass != "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"--require-gpu and --runtime-class are mutually exclusive; "+
-				"--runtime-class runs the agent under that RuntimeClass without requesting a GPU allocation, and needs --node-selector to reach GPU nodes")
+				"--runtime-class runs the agent under that RuntimeClass and does not itself request a GPU allocation; it needs --node-selector to reach GPU nodes")
 	}
 
 	// Parse output format. The config-provided format only kicks in
@@ -573,7 +573,7 @@ func snapshotCmdFlags() []cli.Flag {
 		&cli.StringFlag{
 			Name:     "runtime-class",
 			Sources:  cli.EnvVars("AICR_RUNTIME_CLASS"),
-			Usage:    "Set runtimeClassName on the agent pod (e.g. nvidia) without requesting a GPU allocation. Disables GPU node auto-targeting, so pass --node-selector to place the agent on GPU nodes. Mutually exclusive with --require-gpu.",
+			Usage:    "Set runtimeClassName on the agent pod (e.g. nvidia); does not itself request a GPU allocation. Disables GPU node auto-targeting, so pass --node-selector to place the agent on GPU nodes. Mutually exclusive with --require-gpu.",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{

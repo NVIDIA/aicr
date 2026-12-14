@@ -128,7 +128,8 @@ type AgentConfig struct {
 
 	// RuntimeClassName sets runtimeClassName on the agent pod and injects
 	// NVIDIA_VISIBLE_DEVICES=all. It is the alternative to RequireGPU that
-	// consumes no GPU from the Device Plugin. A non-empty value suppresses
+	// does not itself request a GPU from the Device Plugin; an explicit
+	// nvidia.com/gpu entry in Limits still does. A non-empty value suppresses
 	// GPU node auto-targeting, so pair it with NodeSelector.
 	RuntimeClassName string
 
