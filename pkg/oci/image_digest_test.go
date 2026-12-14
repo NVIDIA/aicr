@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,6 +40,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	ggcrremote "github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/opencontainers/go-digest"
 	"github.com/opencontainers/image-spec/specs-go"
 	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -1261,6 +1263,90 @@ func TestImageResolverWithholdsTokenResponseWithoutToken(t *testing.T) {
 	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, noTokenInResponse)
 	if strings.Contains(err.Error(), refreshToken) {
 		t.Errorf("error %q contains the token response's refresh token", err)
+	}
+}
+
+func TestImageResolverRefusedTokenRequestKeepsCodeNotResponse(t *testing.T) {
+	const secret = "aicr-test-token-secret"
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "raw body", body: secret},
+		{name: "registry errors quoting the missing-token text",
+			body: fmt.Sprintf(`{"errors":[{"code":"DENIED","message":"%s %s"}]}`, noTokenInResponse, secret)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/v2/":
+						w.Header().Set("WWW-Authenticate",
+							fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+						w.WriteHeader(http.StatusUnauthorized)
+					case "/token":
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, tt.body)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			ref := host + "/team/app:v1"
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			if err == nil {
+				t.Fatal("Resolve() error = nil, want Unauthorized")
+			}
+			errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, "GET http://"+host+"/token: status 403")
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q contains the token response", err)
+			}
+			if _, ok := stderrors.AsType[*transport.Error](err); ok {
+				t.Errorf("error %q carries go-containerregistry's *transport.Error and its request", err)
+			}
+		})
+	}
+}
+
+func TestSafeLookupCause(t *testing.T) {
+	tag, err := name.NewTag("registry.example.com/team/app:v1")
+	if err != nil {
+		t.Fatalf("NewTag() error = %v", err)
+	}
+	request := func(method, rawURL string) *http.Request {
+		req, err := http.NewRequest(method, rawURL, nil)
+		if err != nil {
+			t.Fatalf("NewRequest() error = %v", err)
+		}
+		return req
+	}
+	diagnostics := []transport.Diagnostic{{Code: transport.ManifestUnknownErrorCode, Message: "manifest unknown"}}
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "manifest request keeps the registry's errors",
+			err: &transport.Error{StatusCode: http.StatusNotFound, Errors: diagnostics,
+				Request: request(http.MethodGet, "https://registry.example.com/v2/team/app/manifests/v1")},
+			want: "GET https://registry.example.com/v2/team/app/manifests/v1: status 404 Not Found; MANIFEST_UNKNOWN: manifest unknown"},
+		{name: "token request drops the query and the registry's errors",
+			err: &transport.Error{StatusCode: http.StatusForbidden, Errors: diagnostics,
+				Request: request(http.MethodGet, "https://auth.example.com/token?scope=repository:team/app:pull&service=x")},
+			want: "GET https://auth.example.com/token: status 403 Forbidden"},
+		{name: "wrapped in a url.Error",
+			err: &url.Error{Op: "Get", URL: "https://registry.example.com/v2/", Err: &transport.Error{
+				StatusCode: http.StatusTooManyRequests, Request: request(http.MethodGet, "https://registry.example.com/v2/")}},
+			want: "GET https://registry.example.com/v2/: status 429 Too Many Requests"},
+		{name: "other errors pass through", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := safeLookupCause(tag, tt.err).Error(); got != tt.want {
+				t.Errorf("safeLookupCause() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

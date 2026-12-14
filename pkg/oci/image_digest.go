@@ -551,15 +551,15 @@ func errResponseTooLarge() error {
 // timeout is reported as a timeout whatever error the transport surfaced,
 // keeping that error's text so the step that stalled stays named. A 404 means
 // the tag is missing only when it answered the manifest request for tag, not
-// the ping or token exchange before it.
+// the ping or token exchange before it. The code is read from err, but the
+// returned error carries safeLookupCause(tag, err) in its place.
 func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
-	err = withoutTokenResponse(err)
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		if stderrors.Is(err, ctxErr) {
 			return apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
 		}
-		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message+": "+err.Error())
+		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message+": "+safeLookupCause(tag, err).Error())
 	}
 	code := apperrors.ErrCodeUnavailable
 	if response, ok := stderrors.AsType[*transport.Error](err); ok {
@@ -574,7 +574,31 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 			code = apperrors.ErrCodeRateLimitExceeded
 		}
 	}
-	return apperrors.Wrap(code, message, err)
+	return apperrors.Wrap(code, message, safeLookupCause(tag, err))
+}
+
+// safeLookupCause returns the cause a lookup error carries for err.
+// go-containerregistry's *transport.Error keeps the failed request, whose
+// header or body can hold a credential, and quotes the response, which for a
+// token request can hold one too. It is replaced with the request's method,
+// its URL without the query, the status and, for tag's manifest request only,
+// the registry's error codes and messages. Any other error is passed through
+// withoutTokenResponse.
+func safeLookupCause(tag name.Tag, err error) error {
+	response, ok := stderrors.AsType[*transport.Error](err)
+	if !ok {
+		return withoutTokenResponse(err)
+	}
+	text := fmt.Sprintf("status %d %s", response.StatusCode, http.StatusText(response.StatusCode))
+	if req := response.Request; req != nil && req.URL != nil {
+		text = fmt.Sprintf("%s %s://%s%s: %s", req.Method, req.URL.Scheme, req.URL.Host, req.URL.Path, text)
+	}
+	if askedForManifest(response.Request, tag) {
+		for _, diagnostic := range response.Errors {
+			text += fmt.Sprintf("; %s: %s", diagnostic.Code, diagnostic.Message)
+		}
+	}
+	return stderrors.New(text)
 }
 
 // noTokenInResponse begins go-containerregistry v0.22.1's error for a token
