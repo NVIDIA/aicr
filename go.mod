@@ -7,7 +7,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.28
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.2
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.71.1
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/distribution/distribution/v3 v3.1.4
@@ -23,7 +23,7 @@ require (
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/prometheus/client_golang v1.25.0
-	github.com/sigstore/protobuf-specs v0.5.3-0.20261208155605-835da66e062c
+	github.com/sigstore/protobuf-specs v0.5.3-0.20261212234938-4977ba3e87bb
 	github.com/sigstore/rekor-monitor v0.0.0-20261204141742-4f3684f06edc
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.1

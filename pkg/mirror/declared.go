@@ -46,8 +46,8 @@ import (
 //
 // It returns an ErrCodeInvalidRequest error for a component name that is not
 // a single path segment, for a malformed file, or for a file with manifests
-// entries, which it does not read yet, and an error when ctx or the read
-// deadline ends.
+// entries or an image with enabledBy, which it does not read yet, and an error
+// when ctx or the read deadline ends.
 func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, renders [][]byte, ci *ComponentImages) ([]string, error) {
 	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || strings.ContainsAny(ref.Name, `/\`) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -77,6 +77,12 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"component %q has manifests entries in %s, which mirror list does not read yet, so it cannot "+
 				"list the images their operator launches", ref.Name, bom.DeclaredImagesFile))
+	}
+	if image, gated := d.GatedImage(); gated {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q gates image %s with enabledBy in %s, which mirror list does not read yet, so it "+
+				"cannot tell whether the deployment runs the image or which values its template resolves against",
+			ref.Name, image, bom.DeclaredImagesFile))
 	}
 	if !ref.HasExternalChart() {
 		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
