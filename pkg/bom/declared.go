@@ -250,7 +250,7 @@ func (d *DeclaredImages) validate() error {
 		}
 		for _, i := range m.Launched {
 			if i.EnabledBy != nil {
-				return d.invalid(fmt.Sprintf("%s: image %q has enabledBy, which a manifests entry does not take. "+
+				return d.invalid(fmt.Sprintf("%s: launched image %q has enabledBy, which a manifests entry does not take. "+
 					"No chart value turns on an image the operator of vendored manifests launches", key, i.Image))
 			}
 			if i.Pins != nil && ParseImageRef(i.Image).Digest == "" {

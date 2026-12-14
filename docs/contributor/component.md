@@ -28,7 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
-| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
+| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin those images and the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -1002,14 +1002,14 @@ therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
 matches the new version. `make bom-docs` checks which images a
 `rendered` list names and that each pin pins its own image, for each
-version it surveys. Re-reading the images the operator launches at the new
-pin, and confirming that no pin path also sets a workload of another
-image, are still done by hand. The entry for the old pin goes in the same
-change once nothing pins it. The test
-reads the recipes and the registry only, and renders no chart. In CI it
-runs in the `Race + coverage` job of the merge gate's `tests` job, which
-runs for every change outside `docs/`, Markdown and `LICENSE`, so a pin
-bump that touches only `recipes/` runs it.
+version it surveys. Re-reading at the new pin the images the operator
+launches and the values paths their `pins` name, and confirming that no
+pin path also sets a workload of another image, are still done by hand.
+The entry for the old pin goes in the same change once nothing pins it.
+The test reads the recipes and the registry only, and renders no chart.
+In CI it runs in the `Race + coverage` job of the merge gate's `tests`
+job, which runs for every change outside `docs/`, Markdown and
+`LICENSE`, so a pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart

@@ -231,12 +231,12 @@ charts:
 		{"enabledBy on a manifest entry image", `component: c
 manifests:
   - {operatorImage: "op:1", launched: [{image: "a:1", source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
-`, `operator image op:1: image "b:1" has enabledBy, which a manifests entry does not take. No chart value ` +
+`, `operator image op:1: launched image "b:1" has enabledBy, which a manifests entry does not take. No chart value ` +
 			`turns on an image the operator of vendored manifests launches`},
 		{"empty enabledBy on a manifest entry image", `component: c
 manifests:
   - {operatorImage: "op:1", launched: [{image: "a:1", enabledBy: "", source: s}]}
-`, `operator image op:1: image "a:1" has enabledBy, which a manifests entry does not take`},
+`, `operator image op:1: launched image "a:1" has enabledBy, which a manifests entry does not take`},
 		{"enabledBy on a manifest entry", `component: c
 manifests:
   - {operatorImage: "op:1", enabledBy: x.enabled, launched: [{image: "a:1", source: s}]}
