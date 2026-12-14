@@ -25,6 +25,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -117,8 +118,8 @@ func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
 	}
 	r.remote = []remote.Option{
 		remote.WithAuthFromKeychain(&dockerKeychain{}),
-		remote.WithTransport(boundedBodies{next: recordManifestHead{
-			next: httpsOnly{next: r.base, plainHTTP: r.plainHTTP}}}),
+		remote.WithTransport(boundedBodies{next: boundedRedirects{next: recordManifestHead{
+			next: httpsOnly{next: r.base, plainHTTP: r.plainHTTP}}}}),
 	}
 	return r
 }
@@ -404,9 +405,9 @@ func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool)
 // content type, whose digest would pin nothing pullable. The body must be one
 // JSON value with schemaVersion 2, any mediaType it declares must match the
 // content type, and it must carry the fields that kind requires: config and
-// layers for a manifest, manifests for an index. Empty layers or manifests
-// arrays are accepted. A content type that names neither kind is
-// left to lookup's own check.
+// layers for a manifest, manifests for an index, and a digest in each of an
+// index's manifests. Empty layers or manifests arrays are accepted. A content
+// type that names neither kind is left to lookup's own check.
 func checkManifestBody(got *remote.Descriptor) error {
 	mediaType, ok := imageManifestMediaType(got.MediaType)
 	if !ok {
@@ -428,6 +429,12 @@ func checkManifestBody(got *remote.Descriptor) error {
 			schemaVersion, declared = index.SchemaVersion, index.MediaType
 			if index.Manifests == nil {
 				missing = "manifests"
+			}
+			for i, manifest := range index.Manifests {
+				if manifest.Digest.Hex == "" {
+					missing = fmt.Sprintf("digest in manifests[%d]", i)
+					break
+				}
 			}
 		}
 	} else {
@@ -502,20 +509,54 @@ func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error)
 	return resp, err
 }
 
+// boundedRedirects refuses a request reached through more than
+// defaults.ImageLookupMaxRedirects redirects. go-containerregistry gives its
+// manifest client a CheckRedirect that has no hop limit, which replaces
+// net/http's default limit.
+type boundedRedirects struct {
+	next http.RoundTripper
+}
+
+func (t boundedRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	hops := 0
+	for via := req; via.Response != nil && via.Response.Request != nil; via = via.Response.Request {
+		if hops++; hops > defaults.ImageLookupMaxRedirects {
+			return nil, apperrors.New(apperrors.ErrCodeUnavailable,
+				fmt.Sprintf("stopped after %d redirects", defaults.ImageLookupMaxRedirects))
+		}
+	}
+	return t.next.RoundTrip(req)
+}
+
 // boundedBodies fails a registry response whose body grows past
 // defaults.ImageManifestMaxBytes, so a lookup never holds more than that much
 // of a manifest it only digests. It bounds every response, not only those to
 // manifest paths, because a manifest request can be redirected to any path.
+//
+// An error response's body instead ends after
+// defaults.ImageLookupErrorBodyMaxBytes. go-containerregistry reports an error
+// body longer than that as a plain error without the status, so a 429 or 503
+// with a large page would be neither retried nor classified by its status.
 type boundedBodies struct {
 	next http.RoundTripper
 }
 
 func (t boundedBodies) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(req)
-	if err == nil {
+	switch {
+	case err != nil:
+	case resp.StatusCode >= http.StatusBadRequest:
+		resp.Body = truncatedBody{
+			Reader: io.LimitReader(resp.Body, defaults.ImageLookupErrorBodyMaxBytes), Closer: resp.Body}
+	default:
 		resp.Body = &boundedBody{ReadCloser: resp.Body}
 	}
 	return resp, err
+}
+
+type truncatedBody struct {
+	io.Reader
+	io.Closer
 }
 
 type boundedBody struct {
@@ -556,10 +597,15 @@ func errResponseTooLarge() error {
 func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		cause := safeLookupCause(tag, err).Error()
 		if stderrors.Is(err, ctxErr) {
-			return apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
+			// ctxErr is the returned error's cause, which prints it.
+			cause = strings.TrimSuffix(strings.TrimSuffix(cause, ctxErr.Error()), ": ")
 		}
-		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message+": "+safeLookupCause(tag, err).Error())
+		if cause != "" {
+			message += ": " + cause
+		}
+		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message)
 	}
 	code := apperrors.ErrCodeUnavailable
 	if response, ok := stderrors.AsType[*transport.Error](err); ok {
@@ -577,17 +623,20 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 	return apperrors.Wrap(code, message, safeLookupCause(tag, err))
 }
 
-// safeLookupCause returns the cause a lookup error carries for err.
-// go-containerregistry's *transport.Error keeps the failed request, whose
-// header or body can hold a credential, and quotes the response, which for a
-// token request can hold one too. It is replaced with the request's method,
-// its URL without the query, the status and, for tag's manifest request only,
-// the registry's error codes and messages. Any other error is passed through
-// withoutTokenResponse.
+// safeLookupCause returns the cause a lookup error carries for err, as text
+// that wraps nothing. go-containerregistry's *transport.Error keeps the failed
+// request, whose header or body can hold a credential, and quotes the
+// response, which for a token request can hold one too. It is replaced with
+// the request's method, its URL without the query, the status and, for tag's
+// manifest request only, the registry's error codes that registryErrorCodes
+// lists. The registry's messages are left out. Any other error keeps its text,
+// with any token response it quotes cut off and the query and fragment of any
+// URL in it removed, because go-containerregistry quotes token request and
+// realm URLs in several of its errors.
 func safeLookupCause(tag name.Tag, err error) error {
 	response, ok := stderrors.AsType[*transport.Error](err)
 	if !ok {
-		return withoutTokenResponse(err)
+		return stderrors.New(urlQuery.ReplaceAllString(withoutTokenResponse(err.Error()), "$1"))
 	}
 	text := fmt.Sprintf("status %d %s", response.StatusCode, http.StatusText(response.StatusCode))
 	if req := response.Request; req != nil && req.URL != nil {
@@ -595,27 +644,46 @@ func safeLookupCause(tag name.Tag, err error) error {
 	}
 	if askedForManifest(response.Request, tag) {
 		for _, diagnostic := range response.Errors {
-			text += fmt.Sprintf("; %s: %s", diagnostic.Code, diagnostic.Message)
+			if slices.Contains(registryErrorCodes, diagnostic.Code) {
+				text += "; " + string(diagnostic.Code)
+			}
 		}
 	}
 	return stderrors.New(text)
 }
+
+// registryErrorCodes are the error codes the distribution specification and
+// docker/distribution define. A registry chooses each code's text, so a code
+// outside this list could carry anything.
+var registryErrorCodes = []transport.ErrorCode{
+	transport.BlobUnknownErrorCode, transport.BlobUploadInvalidErrorCode,
+	transport.BlobUploadUnknownErrorCode, transport.DigestInvalidErrorCode,
+	transport.ManifestBlobUnknownErrorCode, transport.ManifestInvalidErrorCode,
+	transport.ManifestUnknownErrorCode, transport.ManifestUnverifiedErrorCode,
+	transport.NameInvalidErrorCode, transport.NameUnknownErrorCode,
+	transport.SizeInvalidErrorCode, transport.TagInvalidErrorCode,
+	transport.UnauthorizedErrorCode, transport.DeniedErrorCode,
+	transport.UnsupportedErrorCode, transport.TooManyRequestsErrorCode,
+	transport.UnknownErrorCode, transport.UnavailableErrorCode,
+}
+
+// urlQuery matches a URL's query and fragment, keeping the part before them
+// as its first group.
+var urlQuery = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'?#]*)[?#][^\s"']*`)
 
 // noTokenInResponse begins go-containerregistry v0.22.1's error for a token
 // response that parses but carries no token. The error goes on to quote the
 // whole response, which can hold a refresh token.
 const noTokenInResponse = "no token in bearer response"
 
-// withoutTokenResponse returns err with any token response it quotes cut off,
-// keeping the text before it, such as the token request's URL. That error is
-// built with fmt.Errorf and %s, so it wraps nothing that a caller could match.
-func withoutTokenResponse(err error) error {
-	text := err.Error()
+// withoutTokenResponse returns text with any token response it quotes cut
+// off, keeping the text before it, such as the token request's URL.
+func withoutTokenResponse(text string) string {
 	i := strings.Index(text, noTokenInResponse)
 	if i < 0 {
-		return err
+		return text
 	}
-	return stderrors.New(text[:i+len(noTokenInResponse)] + " (response withheld: it can carry a credential)")
+	return text[:i+len(noTokenInResponse)] + " (response withheld: it can carry a credential)"
 }
 
 // askedForManifest reports whether req, or the request whose redirects led to

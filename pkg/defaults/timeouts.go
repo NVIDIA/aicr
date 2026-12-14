@@ -2093,6 +2093,15 @@ const (
 	// looking up a digest, the manifest included. The OCI distribution
 	// specification asks registries to accept manifests of at least 4 MiB.
 	ImageManifestMaxBytes int64 = 4 << 20
+
+	// ImageLookupErrorBodyMaxBytes is where a lookup cuts off an error
+	// response's body. It must not exceed go-containerregistry's own 64 KiB
+	// cap on error bodies, past which the response's status is lost.
+	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
+
+	// ImageLookupMaxRedirects caps the redirects one registry request
+	// follows, matching net/http's default.
+	ImageLookupMaxRedirects = 10
 )
 
 // Secondary-network attachment probe budget (the deployment-phase

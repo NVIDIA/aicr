@@ -25,12 +25,14 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -799,11 +801,31 @@ func TestCredentialReadSkippedForEndedContext(t *testing.T) {
 func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 	host, requests, _ := startTestRegistry(t, nil)
 	helperRuns, release := installCredentialHelper(t, host)
-
+	ref := host + "/team/app:v1"
+	waiting := newTestImageResolver(t, host, false)
 	resolver := newTestImageResolver(t, host, false)
 	resolver.timeout = 100 * time.Millisecond
-	ref := host + "/team/app:v1"
-	for i := range 3 {
+
+	// A lookup with no deadline of its own holds the credential read until
+	// its helper has started, so the lookups below wait behind a running
+	// helper however late their own reads are scheduled.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := waiting.Resolve(ctx, ref)
+		first <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); helperRuns() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the credential helper never started")
+		}
+	}
+	cancel()
+	errorstest.WantError(t, receive(t, first, "the first lookup to return"),
+		apperrors.ErrCodeCanceled, "read registry credentials for "+host)
+
+	for i := range 2 {
 		start := time.Now()
 		_, err := resolver.Resolve(t.Context(), ref)
 		elapsed := time.Since(start)
@@ -819,8 +841,8 @@ func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 		t.Errorf("requests = %d, want 0", n)
 	}
 
-	// Once the first helper exits, a lookup that already returned must not
-	// start another one.
+	// Once the helper exits, a lookup that already returned must not start
+	// another one.
 	release()
 	select {
 	case credentialReads <- struct{}{}:
@@ -1058,6 +1080,103 @@ func TestImageResolverRefusesRedirectToUnlistedPlainHTTP(t *testing.T) {
 	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "refusing plain HTTP")
 	if n := unlistedHits.Load(); n != 0 {
 		t.Errorf("requests to the unlisted host = %d, want 0", n)
+	}
+}
+
+// go-containerregistry fails an error body longer than its 64 KiB cap without
+// the status, which would stop a 429 from being retried or reported as one.
+// The page outlasts both the retry's read and the status check's read.
+func TestImageResolverKeepsStatusOfLargeErrorPage(t *testing.T) {
+	page := strings.Repeat("x", 4*int(defaults.ImageLookupErrorBodyMaxBytes))
+	tests := []struct {
+		name      string
+		throttled int32
+		wantCode  apperrors.ErrorCode
+	}{
+		{name: "retried until the registry answers", throttled: 1},
+		{name: "throttled on every attempt", throttled: math.MaxInt32, wantCode: apperrors.ErrCodeRateLimitExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var armed atomic.Bool
+			var throttled atomic.Int32
+			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case isManifestHead(r):
+						w.WriteHeader(http.StatusMethodNotAllowed)
+					case armed.Load() && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") &&
+						throttled.Add(1) <= tt.throttled:
+						w.WriteHeader(http.StatusTooManyRequests)
+						_, _ = io.WriteString(w, page)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			armed.Store(true)
+			got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), host+"/team/app:v1")
+			gets := requests.count(http.MethodGet, "team/app", "v1")
+			if tt.wantCode == "" {
+				if err != nil || got != image.Digest.String() {
+					t.Errorf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+				}
+				if gets != 2 {
+					t.Errorf("GET requests = %d, want 2", gets)
+				}
+				return
+			}
+			errorstest.WantError(t, err, tt.wantCode, "status 429")
+			if gets < 2 {
+				t.Errorf("GET requests = %d, want the 429 retried", gets)
+			}
+		})
+	}
+}
+
+func TestImageResolverBoundsManifestRedirects(t *testing.T) {
+	tests := []struct {
+		name      string
+		redirects int
+		wantErr   bool
+	}{
+		{name: "redirects up to the limit are followed", redirects: defaults.ImageLookupMaxRedirects},
+		{name: "a redirect loop stops at the limit", redirects: math.MaxInt, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var armed atomic.Bool
+			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hop, _ := strconv.Atoi(r.URL.Query().Get("hop"))
+					if armed.Load() && isManifestHead(r) && hop < tt.redirects {
+						http.Redirect(w, r, fmt.Sprintf("%s?hop=%d", r.URL.Path, hop+1), http.StatusTemporaryRedirect)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			armed.Store(true)
+			before := requests.count(http.MethodHead, "team/app", "v1")
+			resolver := newTestImageResolver(t, host, true)
+			// Without a limit, a loop runs until the lookup times out.
+			resolver.timeout = 5 * time.Second
+			got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+			heads := requests.count(http.MethodHead, "team/app", "v1") - before
+			if !tt.wantErr {
+				if err != nil || got != image.Digest.String() {
+					t.Errorf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+				}
+				return
+			}
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable,
+				fmt.Sprintf("stopped after %d redirects", defaults.ImageLookupMaxRedirects))
+			if want := defaults.ImageLookupMaxRedirects + 1; heads != want {
+				t.Errorf("HEAD requests = %d, want %d", heads, want)
+			}
+		})
 	}
 }
 
@@ -1321,16 +1440,20 @@ func TestSafeLookupCause(t *testing.T) {
 		}
 		return req
 	}
-	diagnostics := []transport.Diagnostic{{Code: transport.ManifestUnknownErrorCode, Message: "manifest unknown"}}
+	diagnostics := []transport.Diagnostic{
+		{Code: transport.ManifestUnknownErrorCode, Message: "manifest unknown aicr-test-secret"},
+		{Code: "AICR-TEST-SECRET", Message: "unlisted code"},
+	}
+	const tokenURL = "https://auth.example.com/token?scope=repository:team/app:pull&secret=aicr-test-secret"
 	tests := []struct {
 		name string
 		err  error
 		want string
 	}{
-		{name: "manifest request keeps the registry's errors",
+		{name: "manifest request keeps the registry's listed error codes only",
 			err: &transport.Error{StatusCode: http.StatusNotFound, Errors: diagnostics,
 				Request: request(http.MethodGet, "https://registry.example.com/v2/team/app/manifests/v1")},
-			want: "GET https://registry.example.com/v2/team/app/manifests/v1: status 404 Not Found; MANIFEST_UNKNOWN: manifest unknown"},
+			want: "GET https://registry.example.com/v2/team/app/manifests/v1: status 404 Not Found; MANIFEST_UNKNOWN"},
 		{name: "token request drops the query and the registry's errors",
 			err: &transport.Error{StatusCode: http.StatusForbidden, Errors: diagnostics,
 				Request: request(http.MethodGet, "https://auth.example.com/token?scope=repository:team/app:pull&service=x")},
@@ -1339,12 +1462,72 @@ func TestSafeLookupCause(t *testing.T) {
 			err: &url.Error{Op: "Get", URL: "https://registry.example.com/v2/", Err: &transport.Error{
 				StatusCode: http.StatusTooManyRequests, Request: request(http.MethodGet, "https://registry.example.com/v2/")}},
 			want: "GET https://registry.example.com/v2/: status 429 Too Many Requests"},
-		{name: "other errors pass through", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
+		{name: "token request that got no response drops the query",
+			err:  &url.Error{Op: "Get", URL: tokenURL, Err: io.ErrUnexpectedEOF},
+			want: `Get "https://auth.example.com/token": unexpected EOF`},
+		{name: "realm quoted in go-containerregistry's own error drops the query and fragment",
+			err:  stderrors.New(`refusing token-server redirect to "` + tokenURL + `#aicr-test-secret": denied`),
+			want: `refusing token-server redirect to "https://auth.example.com/token": denied`},
+		{name: "other errors keep their text", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := safeLookupCause(tag, tt.err).Error(); got != tt.want {
+			got := safeLookupCause(tag, tt.err)
+			if got.Error() != tt.want {
 				t.Errorf("safeLookupCause() = %q, want %q", got, tt.want)
+			}
+			if stderrors.Unwrap(got) != nil {
+				t.Errorf("safeLookupCause() wraps %v, want text only", stderrors.Unwrap(got))
+			}
+		})
+	}
+}
+
+func TestClassifyImageLookupErrorAfterContextEnds(t *testing.T) {
+	const ref = "registry.example.com/team/app:v1"
+	tag, err := name.NewTag(ref)
+	if err != nil {
+		t.Fatalf("NewTag() error = %v", err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	const tokenURL = "https://auth.example.com/token?scope=repository:team/app:pull&secret=aicr-test-secret"
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		err      error
+		wantCode apperrors.ErrorCode
+		want     string
+	}{
+		{name: "canceled token request", ctx: canceled,
+			err:      &url.Error{Op: "Get", URL: tokenURL, Err: context.Canceled},
+			wantCode: apperrors.ErrCodeCanceled,
+			want:     `resolve image ` + ref + `: Get "https://auth.example.com/token": context canceled`},
+		{name: "timed-out token request", ctx: expired,
+			err:      &url.Error{Op: "Get", URL: tokenURL, Err: context.DeadlineExceeded},
+			wantCode: apperrors.ErrCodeTimeout,
+			want:     `resolve image ` + ref + `: Get "https://auth.example.com/token": context deadline exceeded`},
+		{name: "context error alone", ctx: canceled, err: context.Canceled,
+			wantCode: apperrors.ErrCodeCanceled, want: `resolve image ` + ref + `: context canceled`},
+		{name: "other error after the deadline", ctx: expired,
+			err:      &url.Error{Op: "Get", URL: tokenURL, Err: io.ErrUnexpectedEOF},
+			wantCode: apperrors.ErrCodeTimeout,
+			want:     `resolve image ` + ref + `: Get "https://auth.example.com/token": unexpected EOF: context deadline exceeded`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := classifyImageLookupError(tt.ctx, tag, ref, tt.err)
+			errorstest.WantError(t, got, tt.wantCode, tt.want)
+			if !stderrors.Is(got, tt.ctx.Err()) {
+				t.Errorf("error %q does not match %v", got, tt.ctx.Err())
+			}
+			if _, ok := stderrors.AsType[*url.Error](got); ok {
+				t.Errorf("error %q keeps the *url.Error and its query", got)
+			}
+			if strings.Contains(got.Error(), "secret") {
+				t.Errorf("error %q contains the token request's query", got)
 			}
 		})
 	}
@@ -1599,6 +1782,11 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 	manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":%q,"digest":%q,"size":2},"layers":[]}`,
 		ociv1.MediaTypeImageManifest, ociv1.MediaTypeImageConfig, digest.FromString("{}"))
 	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[]}`, ociv1.MediaTypeImageIndex)
+	indexOf := func(manifests string) string {
+		return strings.Replace(index, `"manifests":[]`, `"manifests":[`+manifests+`]`, 1)
+	}
+	listed := fmt.Sprintf(`{"mediaType":%q,"digest":%q,"size":%d}`,
+		ociv1.MediaTypeImageManifest, digest.FromString(manifest), len(manifest))
 	tests := []struct {
 		name      string
 		mediaType string
@@ -1608,6 +1796,9 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 		{name: "image manifest", mediaType: ociv1.MediaTypeImageManifest, body: manifest},
 		{name: "image manifest with trailing whitespace", mediaType: ociv1.MediaTypeImageManifest, body: manifest + "\n"},
 		{name: "image index", mediaType: ociv1.MediaTypeImageIndex, body: index},
+		{name: "image index with a manifest", mediaType: ociv1.MediaTypeImageIndex, body: indexOf(listed)},
+		{name: "index with a manifest that has no digest", mediaType: ociv1.MediaTypeImageIndex,
+			body: indexOf(listed + ",{}"), wantErr: "it has no digest in manifests[1]"},
 		{name: "page served as an image manifest", mediaType: ociv1.MediaTypeImageManifest, body: page,
 			wantErr: "not the " + ociv1.MediaTypeImageManifest},
 		{name: "page served as an image index", mediaType: ociv1.MediaTypeImageIndex, body: page,
