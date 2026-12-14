@@ -720,6 +720,28 @@ func TestInstalledVersions(t *testing.T) {
 			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
+			// Two unproven records and no chosen install: the stamped one
+			// need not be first for the fallback to name the component.
+			// Narrowing the check to the first record would drop it.
+			name: "a stamped record behind unproven records in any order still marks it stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{
+					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
+					Unproven: true, UnprovenReason: UnprovenDualDriver,
+				},
+				{
+					Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a",
+					Unproven: true, UnprovenReason: UnprovenUnreadable, Annotations: stamp("1.20.2"),
+				},
+			},
+			want:        map[string]string{"cert-manager": ""},
+			wantStamped: map[string]bool{"cert-manager": true},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", Reason: UnprovenUnreadable},
+			}},
+		},
+		{
 			// An Application carries no chart annotations, so annotations on
 			// one are not AICR's stamp even when a fixture sets them.
 			name: "an argo application is never stamped", deployer: DeployerArgoCD, comps: comps,

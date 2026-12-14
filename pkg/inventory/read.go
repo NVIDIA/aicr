@@ -211,10 +211,10 @@ type Result struct {
 
 	// PassedOverStamped names, per component, stamped records attributed
 	// to it that selection passed over for an unstamped chosen install.
-	// Such a record claims a genuine AICR install exists in another
-	// namespace, without authenticating the chosen record or its version,
-	// so a comparison can surface it as a diagnostic while keeping the
-	// selected version unattributed. An Argo CD Application carries no
+	// Such a record names a stamped install in another namespace
+	// (recorded, unverified), without authenticating the chosen record or
+	// its version, so a comparison can surface it as a diagnostic while
+	// keeping the selected version unattributed. An Argo CD Application carries no
 	// stamp and never appears here. Nil when no stamped record was
 	// passed over.
 	PassedOverStamped map[string][]Record

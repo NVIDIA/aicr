@@ -178,11 +178,11 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 				"synthetic-beta":  "0.18.0",
 				"synthetic-gone":  "2.0.0",
 			},
-			// synthetic-gone is absent from the target, so a removed row for
-			// it survives only because its record is stamped: AICR provably
-			// wrote it. synthetic-beta is unstamped and in the target, and
-			// still compares, which is what a cluster installed before
-			// stamping shipped relies on.
+			// synthetic-gone is absent from the target and stamped, so its
+			// removed row carries no ownership warning. synthetic-beta is
+			// unstamped and in the target, and still compares; unstamped
+			// removed rows likewise still report, with the warning naming
+			// the components whose ownership cannot be established.
 			Stamped: map[string]bool{"synthetic-gone": true},
 			Source:  distinctSourceInfo(),
 		},
@@ -424,8 +424,7 @@ func replacementSource(t *testing.T) RecipeSourceOption {
 // presence only, so a selected foreign version (the mixed-tenant case,
 // where inventory selection picked an unstamped record over a stamped one
 // elsewhere) still joins, while no declaration at all leaves the ordinary
-// foreign removal reporting through v1.x (suppression is deferred to
-// v2.0.0). Diagnostics keyed by the departing
+// foreign removal reporting as before. Diagnostics keyed by the departing
 // component, passed-over stamped or unproven, are carried onto the
 // replaced row rather than orphaned under a name no row carries.
 func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
@@ -709,7 +708,7 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 		t.Errorf("row = %s/%s, want synthetic-retired removed", row.Component, row.Change)
 	}
 	if row.From != "9.9.9" {
-		t.Errorf("From = %q, want the selected version 9.9.9: through v1.x the row reports unchanged, with the diagnostic beside it", row.From)
+		t.Errorf("From = %q, want the selected version 9.9.9: the row reports as before, with the diagnostic beside it", row.From)
 	}
 	if row.Verdict != "" || row.FailsRun {
 		t.Errorf("verdict %q, failsRun %v; want no verdict and no strict failure", row.Verdict, row.FailsRun)
@@ -728,9 +727,9 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 // TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
 // unstamped ordinary removals are named once per run, rows themselves are
 // untouched, and the silent cases are a stamped-only run, an Argo CD read
-// (helmSourced false), and a row already carrying a named diagnostic. Not
-// parallel: it swaps the package-level warning hook, which parallel tests
-// would race.
+// (helmSourced false), and a row carrying a diagnostic other than a
+// passed-over stamp. Not parallel: it swaps the package-level warning
+// hook, which parallel tests would race.
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
@@ -742,14 +741,16 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	removed := []upgrade.ComponentResult{
 		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
 		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+		{Component: "synthetic-versioned", Change: upgrade.ChangeVersion, From: "1.0.0", To: "2.0.0"},
+		{Component: "synthetic-arriving", Change: upgrade.ChangeReplaced, ReplacedComponent: "synthetic-oldgate", To: "2.0.0"},
 	}
 	stamped := map[string]bool{"synthetic-retired": true}
 	warnUnattributedRemovals(removed, stamped, nil, true)
-	if len(removed) != 2 || removed[0].From != "2.0.0" {
-		t.Fatalf("results = %+v, want both rows reported unchanged", removed)
+	if len(removed) != 4 || removed[0].From != "2.0.0" {
+		t.Fatalf("results = %+v, want all rows reported unchanged", removed)
 	}
 	if len(announced) != 1 || !reflect.DeepEqual(announced[0], []string{"synthetic-foreign"}) {
-		t.Fatalf("announced = %v, want only synthetic-foreign named", announced)
+		t.Fatalf("announced = %v, want only synthetic-foreign named (version and replaced rows excluded)", announced)
 	}
 
 	warnUnattributedRemovals(removed, stamped, nil, false)
@@ -762,11 +763,19 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	}
 	warnUnattributedRemovals(removed, stamped, withDiagnostic, true)
 	if len(announced) != 1 {
-		t.Fatalf("announced = %v; want silent when the row already carries a diagnostic", announced)
+		t.Fatalf("announced = %v; want silent when the row already carries an unreadable diagnostic", announced)
+	}
+
+	passedOverOnly := map[string][]upgrade.ReportUnproven{
+		"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver}},
+	}
+	warnUnattributedRemovals(removed, stamped, passedOverOnly, true)
+	if len(announced) != 2 || !reflect.DeepEqual(announced[1], []string{"synthetic-foreign"}) {
+		t.Fatalf("announced = %v; want a passed-over-only row still named", announced)
 	}
 
 	warnUnattributedRemovals(removed[1:], stamped, nil, true)
-	if len(announced) != 1 {
+	if len(announced) != 2 {
 		t.Fatalf("announced = %v; want silent when every removal is stamped", announced)
 	}
 }
@@ -833,6 +842,26 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			},
 		},
 		{
+			// The passed-over stamp is a diagnostic on the row, but it does
+			// not settle ownership of the selected unstamped record, so
+			// the component is still named.
+			name:     "passed-over-only row still warns",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-retired": "9.9.9",
+				},
+				PassedOverStamped: map[string][]inventory.Record{
+					"synthetic-retired": {
+						{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+					},
+				},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-retired"},
+		},
+		{
 			name:     "unproven row stays silent",
 			deployer: "helm",
 			result: inventory.Result{
@@ -875,10 +904,90 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			}
 			for _, c := range report.Components {
 				if c.Component == "synthetic-foreign" && c.Change != upgrade.ChangeRemoved {
-					t.Errorf("synthetic-foreign change = %s, want removed reported through v1.x", c.Change)
+					t.Errorf("synthetic-foreign change = %s, want removed row reported", c.Change)
 				}
 			}
 		})
+	}
+}
+
+// TestUpgradeCheckArtifactComparisonDoesNotWarn pins that the ownership
+// warning is a cluster-read diagnostic only: an artifact-to-artifact
+// comparison under helm reports its removed row without naming it, because
+// an artifact AICR produced needs no stamp to establish ownership. Not
+// parallel: it swaps the package-level warning hook.
+func TestUpgradeCheckArtifactComparisonDoesNotWarn(t *testing.T) {
+	var announced [][]string
+	restore := announceUnattributedRemovals
+	announceUnattributedRemovals = func(components []string) {
+		announced = append(announced, components)
+	}
+	t.Cleanup(func() { announceUnattributedRemovals = restore })
+
+	dir := t.TempDir()
+	from := clusterRecipe(t, filepath.Join(dir, "from.yaml"), map[string]string{
+		"synthetic-beta":    "1.0.0",
+		"synthetic-oldgate": "0.9.0",
+	})
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: from, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(announced) != 0 {
+		t.Fatalf("announced = %v, want silent for an artifact comparison", announced)
+	}
+	found := false
+	for _, c := range report.Components {
+		if c.Component == "synthetic-oldgate" && c.Change == upgrade.ChangeRemoved {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("rows = %+v, want the artifact removal row for synthetic-oldgate", report.Components)
+	}
+}
+
+// TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent pins the
+// documented limit of the passed-over diagnostic: it rides the unproven
+// channel onto a row the comparison emits, so a component already at its
+// target version, which emits no row, shows no passed-over record either.
+// Both guides state the record appears only on an emitted row.
+func TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta": "1.0.0",
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-beta": {
+				{Source: "helm", Name: "synthetic-beta", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(report.Components) != 0 {
+		t.Fatalf("rows = %+v, want none: an unchanged component emits no row for the diagnostic to ride", report.Components)
 	}
 }
 
