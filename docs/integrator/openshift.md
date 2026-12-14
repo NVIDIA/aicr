@@ -208,7 +208,6 @@ Generate a recipe by specifying OpenShift as the service:
 aicr recipe \
   --service ocp \
   --accelerator h100 \
-  --os rhel \
   --intent training \
   --output recipe.yaml
 ```
@@ -216,7 +215,7 @@ aicr recipe \
 **Expected Output:**
 
 ```text
-[cli] building recipe from criteria: criteria=criteria(service=ocp, accelerator=h100, intent=training, os=rhel)
+[cli] building recipe from criteria: criteria=criteria(service=ocp, accelerator=h100, intent=training)
 [cli] recipe generation completed: output=recipe.yaml
 ```
 
@@ -454,8 +453,8 @@ Override keys for each component are listed in `recipes/registry.yaml` under `va
 The OCP overlay supports multiple intents (e.g., `training`, `inference`). Intent-specific overlays inherit from the base OCP overlay and apply additional values overrides or components relevant to the workload:
 
 ```bash
-aicr recipe --service ocp --accelerator h100 --intent training --os rhel
-aicr recipe --service ocp --accelerator h100 --intent inference --os rhel
+aicr recipe --service ocp --accelerator h100 --intent training
+aicr recipe --service ocp --accelerator h100 --intent inference
 ```
 
 `recipes/overlays/ocp-training.yaml` declares no `componentRefs` of its own today — both training and inference resolve to the base OCP CR values.
