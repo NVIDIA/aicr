@@ -99,8 +99,13 @@ spec:
         topologyUpdater:
           enable: true
 
+    # Pinned to chart 26.7.1, behind the registry default: the 26.10 driver
+    # DaemonSet change reloads DOCA-OFED on every RDMA node, which on NVLink 5
+    # can stall with the node cordoned, and this bundle does not carry the GPU
+    # Operator workaround (#4308).
     - name: network-operator
       type: Helm
+      version: "26.7.1"
       valuesFile: components/network-operator/values-generic-gb300.yaml
       manifestFiles:
         - components/network-operator/manifests/nic-cluster-policy-generic-gb300.yaml
