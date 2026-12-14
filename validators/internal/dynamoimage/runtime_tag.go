@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+// Package dynamoimage resolves the Dynamo runtime images the validators
+// deploy: their names, their tag and their references.
+package dynamoimage
 
 import (
 	"fmt"
@@ -26,20 +28,29 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-const dynamoPlatformComponent = "dynamo-platform"
+// PlatformComponent is the recipe component that installs Dynamo's operator.
+const PlatformComponent = "dynamo-platform"
 
-// Dynamo runtime image names under defaults.DynamoImageRepository.
+// Names of the Dynamo runtime images under defaults.DynamoImageRepository.
 const (
-	dynamoVLLMRuntimeImageName = "vllm-runtime"
-	dynamoFrontendImageName    = "dynamo-frontend"
+	VLLMRuntime = "vllm-runtime"
+	Frontend    = "dynamo-frontend"
 )
 
-// resolveDynamoRuntimeTag returns the tag for the Dynamo runtime images. It is
-// the recipe's dynamo-platform chart version, so the runtime matches the
-// deployed operator when an overlay or --data overrides the chart pin, and
+// RuntimeImage returns the reference for the Dynamo runtime image name at tag,
+// redirected by AICR_VALIDATOR_IMAGE_REGISTRY and never retagged by
+// AICR_VALIDATOR_IMAGE_TAG: the tag must match the deployed dynamo-platform
+// operator.
+func RuntimeImage(name, tag string) string {
+	return catalog.ApplyRegistryOverride(defaults.DynamoImageRepository + "/" + name + ":" + tag)
+}
+
+// RuntimeTag returns the tag for the Dynamo runtime images. It is the recipe's
+// dynamo-platform chart version, so the runtime matches the deployed operator
+// when an overlay or --data overrides the chart pin, and
 // defaults.DynamoRuntimeImageTag when the recipe's ref carries no version.
-func resolveDynamoRuntimeTag(ctx *validators.Context) (string, error) {
-	raw, source := recipeDynamoPlatformVersion(ctx), "recipe component "+dynamoPlatformComponent
+func RuntimeTag(ctx *validators.Context) (string, error) {
+	raw, source := platformVersion(ctx), "recipe component "+PlatformComponent
 	if raw == "" {
 		raw, source = defaults.DynamoRuntimeImageTag, "defaults.DynamoRuntimeImageTag"
 	}
@@ -53,31 +64,22 @@ func resolveDynamoRuntimeTag(ctx *validators.Context) (string, error) {
 	if err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid %s version %q from %s: not usable as a Dynamo runtime image tag",
-				dynamoPlatformComponent, raw, source), err)
+				PlatformComponent, raw, source), err)
 	}
 	slog.Info("Resolved Dynamo runtime image tag", "tag", v.String(), "source", source)
 	return v.String(), nil
 }
 
-// recipeDynamoPlatformVersion returns the recipe's dynamo-platform version, or
-// "" when the recipe has no such ref or the ref carries no version.
-func recipeDynamoPlatformVersion(ctx *validators.Context) string {
+// platformVersion returns the recipe's dynamo-platform version, or "" when the
+// recipe has no such ref or the ref carries no version.
+func platformVersion(ctx *validators.Context) string {
 	if ctx == nil || ctx.ValidationInput == nil {
 		return ""
 	}
 	for _, ref := range ctx.ValidationInput.ComponentRefs {
-		if ref.Name == dynamoPlatformComponent {
+		if ref.Name == PlatformComponent {
 			return strings.TrimSpace(ref.Version)
 		}
 	}
 	return ""
-}
-
-// dynamoRuntimeImage returns the reference for Dynamo runtime image name at
-// tag, redirected by AICR_VALIDATOR_IMAGE_REGISTRY and never retagged by
-// AICR_VALIDATOR_IMAGE_TAG.
-func dynamoRuntimeImage(name, tag string) string {
-	// The tag must match the deployed dynamo-platform operator, so only the
-	// registry override applies.
-	return catalog.ApplyRegistryOverride(defaults.DynamoImageRepository + "/" + name + ":" + tag)
 }

@@ -51,6 +51,12 @@ func TestGPUCheckWorkBudgetsFitCatalogTimeouts(t *testing.T) {
 		"robust-controller":         robustControllerWorkBudget,
 		"inference-gateway":         inferenceGatewayWorkBudget,
 		"workload-sandboxing":       workloadSandboxingWorkBudget,
+		"dynamo-snapshot-restore":   dgdWorkBudget,
+	}
+	// Reserves a check takes out of its timeout on top of the cleanup reserve:
+	// dynamo-snapshot-restore keeps the DGD teardown out of its work budget.
+	extra := map[string]time.Duration{
+		"dynamo-snapshot-restore": dgdTeardownTimeoutDefault,
 	}
 	seen := map[string]bool{}
 	for _, v := range cat.Validators {
@@ -59,10 +65,10 @@ func TestGPUCheckWorkBudgetsFitCatalogTimeouts(t *testing.T) {
 			continue
 		}
 		seen[v.Name] = true
-		required := budget + gpuCheckCleanupReserve
+		required := budget + extra[v.Name] + gpuCheckCleanupReserve
 		if required > v.Timeout {
-			t.Errorf("%s: fallback work budget %v + cleanup reserve %v = %v exceeds catalog timeout %v",
-				v.Name, budget, gpuCheckCleanupReserve, required, v.Timeout)
+			t.Errorf("%s: fallback work budget %v + check reserve %v + cleanup reserve %v = %v exceeds catalog timeout %v",
+				v.Name, budget, extra[v.Name], gpuCheckCleanupReserve, required, v.Timeout)
 		}
 	}
 	for name := range budgets {

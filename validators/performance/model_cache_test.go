@@ -35,6 +35,10 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+// testRecipeDynamoVersion is a synthetic dynamo-platform version that differs
+// from defaults.DynamoRuntimeImageTag.
+const testRecipeDynamoVersion = "0.0.0-test"
+
 // TestBuildModelCachePVC verifies the PVC sets an explicit StorageClass when
 // provided (required on clusters with no default StorageClass — the bug that
 // left the claim Pending) and leaves it nil (cluster default) when empty.
