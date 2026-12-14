@@ -545,24 +545,14 @@ func requireDevicePluginWorker(policy string, mode *allocmode.Mode) error {
 	return nil
 }
 
-// componentNamespace returns the namespace the recipe installs a component
-// into, or def.
-func componentNamespace(ctx *validators.Context, component, def string) string {
-	if ctx.ValidationInput != nil {
-		for _, ref := range ctx.ValidationInput.ComponentRefs {
-			if ref.Name == component && ref.Namespace != "" {
-				return ref.Namespace
-			}
-		}
-	}
-	return def
-}
-
 // verifyDynamoSnapshotInstalled requires Dynamo's operator, the DGD API and
 // Snapshot's operator and node agent to be up before any GPU is requested, so a
 // missing install reads as one.
 func verifyDynamoSnapshotInstalled(ctx *validators.Context, dynClient dynamic.Interface) error {
-	dynamoNS := componentNamespace(ctx, dynamoimage.PlatformComponent, namespaceDynamoSystem)
+	dynamoNS, dynamoSource := resolveComponentNamespace(ctx, dynamoPlatformComponent, namespaceDynamoSystem)
+	recordComponentNamespace(ctx, "Dynamo operator namespace", dynamoNS, dynamoSource)
+	snapshotNS, snapshotSource := resolveComponentNamespace(ctx, snapshotComponentName, snapshotDefaultNamespace)
+	recordComponentNamespace(ctx, "Snapshot namespace", snapshotNS, snapshotSource)
 	if err := verifyDeploymentAvailable(ctx, dynamoNS, dynamoOperatorName); err != nil {
 		return wrapWithCode(err, errors.ErrCodeUnavailable,
 			fmt.Sprintf("Dynamo operator %s/%s is not available", dynamoNS, dynamoOperatorName))
@@ -571,7 +561,6 @@ func verifyDynamoSnapshotInstalled(ctx *validators.Context, dynClient dynamic.In
 		return wrapWithCode(err, errors.ErrCodeUnavailable,
 			"the DynamoGraphDeployment API is not served: is dynamo-platform installed?")
 	}
-	snapshotNS := componentNamespace(ctx, snapshotComponentName, snapshotDefaultNamespace)
 	if err := verifyDeploymentAvailable(ctx, snapshotNS, snapshotOperatorName); err != nil {
 		return wrapWithCode(err, errors.ErrCodeUnavailable,
 			fmt.Sprintf("snapshot operator %s/%s is not available", snapshotNS, snapshotOperatorName))

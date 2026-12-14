@@ -690,7 +690,8 @@ overlays and mixins; the `os-talos` mixin, for one, moves `gpu-operator` to
 `privileged-gpu-operator`. It falls back to the component's default namespace
 when the ref has none, is disabled or missing, or when the run has no recipe.
 `gpu-operator-health`, `secure-accelerator-access`, `accelerator-metrics`,
-`dra-support`, `robust-controller`, the KAI target of `gang-scheduling` and the
+`dra-support`, `robust-controller`, `dynamo-snapshot-restore` (for
+`dynamo-platform` and `snapshot`), the KAI target of `gang-scheduling` and the
 Slinky Slurm health check resolve their components' namespaces this way. All but
 the Slinky check record the namespace they probed and its source as an artifact;
 `dra-support` records it as `DRA driver namespace`. The Run:ai target of

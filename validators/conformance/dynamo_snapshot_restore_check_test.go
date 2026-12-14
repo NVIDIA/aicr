@@ -1321,20 +1321,53 @@ func TestFrontendScript(t *testing.T) {
 	}
 }
 
-func TestComponentNamespace(t *testing.T) {
-	ctx := &validators.Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "snapshot", Namespace: "custom"}}}}
-	if got := componentNamespace(ctx, "snapshot", "fallback"); got != "custom" {
-		t.Errorf("componentNamespace() = %q, want the componentRef's", got)
+func TestCheckDynamoSnapshotRestore_ProbesAndRecordsTheRecipeNamespaces(t *testing.T) {
+	tests := []struct {
+		name        string
+		dynamoNS    string
+		snapshotNS  string
+		wantDynamo  string
+		wantSnap    string
+		wantInError string
+	}{
+		{
+			name:        "dynamo-platform moved",
+			dynamoNS:    "dynamo-moved",
+			wantDynamo:  "Namespace: dynamo-moved\nSource:    resolved recipe componentRef dynamo-platform",
+			wantSnap:    "Namespace: snapshot\nSource:    default (no resolved namespace on an enabled snapshot componentRef)",
+			wantInError: "dynamo-moved/" + dynamoOperatorName,
+		},
+		{
+			name:        "snapshot moved",
+			snapshotNS:  "snapshot-moved",
+			wantDynamo:  "Namespace: dynamo-system\nSource:    default (no resolved namespace on an enabled dynamo-platform componentRef)",
+			wantSnap:    "Namespace: snapshot-moved\nSource:    resolved recipe componentRef snapshot",
+			wantInError: "snapshot-moved/" + snapshotOperatorName,
+		},
 	}
-	if got := componentNamespace(ctx, "dynamo-platform", "fallback"); got != "fallback" {
-		t.Errorf("componentNamespace() = %q for an undeclared component, want the fallback", got)
-	}
-	ctx.ValidationInput.ComponentRefs[0].Namespace = ""
-	if got := componentNamespace(ctx, "snapshot", "fallback"); got != "fallback" {
-		t.Errorf("componentNamespace() = %q for a ref with no namespace, want the fallback", got)
-	}
-	if got := componentNamespace(&validators.Context{}, "snapshot", "fallback"); got != "fallback" {
-		t.Errorf("componentNamespace() = %q without a validation input, want the fallback", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDGDFake(t)
+			ctx := f.context()
+			ctx.ValidationInput = &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{
+				{Name: snapshotComponentName, Namespace: tt.snapshotNS},
+				{Name: dynamoimage.PlatformComponent, Namespace: tt.dynamoNS, Version: testDynamoVersion},
+			}}
+			var err error
+			out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+			for _, want := range []string{
+				"--- Dynamo operator namespace ---\n" + tt.wantDynamo + "\n",
+				"--- Snapshot namespace ---\n" + tt.wantSnap + "\n",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output does not record\n%s\ngot:\n%s", want, out)
+				}
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+			if !strings.Contains(err.Error(), tt.wantInError) {
+				t.Errorf("CheckDynamoSnapshotRestore() = %v, want it to name %s", err, tt.wantInError)
+			}
+		})
 	}
 }
 
