@@ -62,6 +62,11 @@ charts:
         recipes:
           - gb200-nvke-ubuntu-training-kubeflow
           - vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
+  - chart: network-operator
+    image: nvcr.io/nvidia/cloud-native/network-operator:v26.7.1
+    repository: https://helm.ngc.nvidia.com/nvidia
+    sourceVersion: 26.7.1
+    variants:
       - crds:
           - cidrpools.nv-ipam.nvidia.com
           - hostdevicenetworks.mellanox.com
