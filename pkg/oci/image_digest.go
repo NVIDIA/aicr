@@ -62,9 +62,9 @@ type ImageResolver struct {
 type ImageResolverOption func(*ImageResolver)
 
 // WithPlainHTTPHosts lets the registries at hosts be reached over plain HTTP.
-// go-containerregistry tries HTTPS first, starts a plain HTTP attempt 300ms
-// later or as soon as HTTPS fails, and uses whichever succeeds first, so
-// plain HTTP can be chosen whenever HTTPS fails or is merely slow. Plain HTTP
+// go-containerregistry races a plain HTTP attempt against HTTPS and uses
+// whichever succeeds first, so plain HTTP can be chosen whenever HTTPS fails
+// or is merely slow. Plain HTTP
 // protects neither the request, credentials included, nor the digest in
 // transit, so it suits only local and test registries. Each host must match
 // the registry as written in the image reference: the host alone, such as
@@ -98,9 +98,9 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // runs at most defaults.ImageDigestLookupConcurrency lookups at once.
 //
 // Registry requests are retried with go-containerregistry's default retry
-// policy. go-containerregistry sleeps between retries without watching the context,
-// so a lookup can end one backoff wait, a few seconds at most, after its
-// timeout or ctx ends.
+// policy. go-containerregistry sleeps between retries without watching the
+// context, so a lookup can end one backoff wait, a few seconds at most, after
+// its timeout or ctx ends.
 func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
 	r := &ImageResolver{
 		base:        remote.DefaultTransport,
@@ -136,16 +136,24 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 }
 
 // read reads target's credentials. ended reports whether the lookup has
-// stopped waiting, which skips the retry with the registry key.
+// stopped waiting, which skips the read, or the retry with the registry key,
+// that has not started yet.
 func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.Authenticator, error) {
+	if err := ended(); err != nil {
+		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
+			"read registry credentials for "+target.RegistryStr())
+	}
 	auth, err := authn.DefaultKeychain.Resolve(target)
 	if err != nil && target.String() != target.RegistryStr() && ended() == nil {
 		auth, err = authn.DefaultKeychain.Resolve(registryResource(target.RegistryStr()))
 	}
 	if err != nil {
+		// The error is left out: a failing credential helper's error carries
+		// what the helper wrote to stdout, which can be a credential.
 		if _, seen := k.warned.LoadOrStore(target.RegistryStr(), true); !seen {
 			slog.Warn("failed to read registry credentials, looking up the registry anonymously",
-				"registry", target.RegistryStr(), "error", err)
+				"registry", target.RegistryStr(),
+				"cause", "the Docker configuration does not parse or a credential helper failed")
 		}
 		return authn.Anonymous, nil
 	}
@@ -167,20 +175,16 @@ func (r registryResource) RegistryStr() string { return string(r) }
 var credentialReads = make(chan struct{}, 1)
 
 // ResolveContext resolves target as Resolve does but returns once ctx ends,
-// without starting a read if ctx ends before it holds credentialReads. A
-// credential helper cannot be interrupted, so a read already started keeps
-// running until the helper exits, and its result is dropped.
+// and starts no read once ctx has ended, even when it holds credentialReads
+// by then. A credential helper cannot be interrupted, so a read that started
+// before ctx ended keeps running until the helper exits, and its result is
+// dropped.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
 	message := "read registry credentials for " + target.RegistryStr()
 	select {
 	case credentialReads <- struct{}{}:
 	case <-ctx.Done():
 		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout, message)
-	}
-	// select picks at random when the slot is free and ctx has already ended.
-	if err := ctx.Err(); err != nil {
-		<-credentialReads
-		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
 	}
 	type resolved struct {
 		auth authn.Authenticator
@@ -320,9 +324,14 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid image reference %s", key), err)
 	}
+	// One Puller per lookup lets the GET fallback reuse the HEAD's credential
+	// and token instead of authenticating again.
+	puller, err := remote.NewPuller(r.remote...)
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "resolve image "+key, err)
+	}
 	head := &manifestHead{tag: tag}
-	desc, err := remote.Head(tag, append([]remote.Option{
-		remote.WithContext(context.WithValue(ctx, manifestHeadKey{}, head))}, r.remote...)...)
+	desc, err := puller.Head(context.WithValue(ctx, manifestHeadKey{}, head), tag)
 	status, refused := stderrors.AsType[*transport.Error](err)
 	_, unreached := stderrors.AsType[*url.Error](err)
 	headUnsupported := refused && askedForManifest(status.Request, tag) &&
@@ -334,7 +343,7 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		// HEAD was answered, such as a malformed token response, would only
 		// repeat in the GET.
 		var got *remote.Descriptor
-		if got, err = remote.Get(tag, append([]remote.Option{remote.WithContext(ctx)}, r.remote...)...); err == nil {
+		if got, err = puller.Get(ctx, tag); err == nil {
 			if err = checkManifestBody(got); err == nil {
 				desc = &got.Descriptor
 			}
@@ -362,6 +371,8 @@ func registryTag(named reference.NamedTagged, plainHTTP []string) (name.Tag, err
 	domain := reference.Domain(named)
 	registry, err := name.NewRegistry(domain)
 	if err == nil && slices.Contains(plainHTTP, registry.RegistryStr()) {
+		// With name.Insecure, go-containerregistry v0.22.1 starts plain HTTP
+		// 300ms after HTTPS, or as soon as HTTPS fails.
 		registry, err = name.NewRegistry(domain, name.Insecure)
 	}
 	if err != nil {

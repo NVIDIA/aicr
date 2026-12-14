@@ -780,6 +780,9 @@ func TestCredentialReadSkippedForEndedContext(t *testing.T) {
 		_, err := keychain.ResolveContext(ctx, target)
 		errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
 	}
+	// A read admitted before ctx ended checks it again before it starts.
+	_, readErr := keychain.read(target, ctx.Err)
+	errorstest.WantError(t, readErr, apperrors.ErrCodeCanceled, host)
 	select {
 	case credentialReads <- struct{}{}:
 		<-credentialReads
@@ -1088,15 +1091,21 @@ func TestImageResolverCanceledContext(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		requested := make(chan bool, 1)
 		go func() {
 			select {
 			case <-requests.seen:
+				requested <- true
 			case <-time.After(10 * time.Second):
+				requested <- false
 			}
 			cancel()
 		}()
 		start := time.Now()
 		results := resolver.ResolveAll(ctx, refs)
+		if !<-requested {
+			t.Fatal("no manifest request arrived before the batch was canceled")
+		}
 		if elapsed := time.Since(start); elapsed > defaults.ImageDigestLookupTimeout/2 {
 			t.Errorf("ResolveAll() took %v after cancellation", elapsed)
 		}
@@ -1329,12 +1338,25 @@ func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credential helper is a shell script")
+	}
 	host, _, server := startTestRegistry(t, nil)
 	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	// The helper writes a credential and then fails, so its error carries
+	// the credential.
+	const secret = "aicr-test-helper-secret"
+	helpers := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\nprintf '%%s' '{\"Username\":\"user\",\"Secret\":%q}'\nexit 1\n", secret)
+	helper := filepath.Join(helpers, "docker-credential-aicr-test-failing")
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+		t.Fatalf("write credential helper: %v", err)
+	}
+	t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
 	dir := t.TempDir()
 	t.Setenv("DOCKER_CONFIG", dir)
 	writeTestFile(t, filepath.Join(dir, "config.json"),
-		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-missing-helper"}}`, host)))
+		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-failing"}}`, host)))
 	resolver := newTestImageResolver(t, host, false)
 	for range 2 {
 		got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
@@ -1350,6 +1372,40 @@ func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
 	}
 	if warnings != 1 {
 		t.Errorf("warnings naming %s = %d, want 1; logs:\n%s", host, warnings, logs.String())
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Errorf("logs contain the credential helper's output:\n%s", logs.String())
+	}
+}
+
+func TestImageResolverGetFallbackReusesHeadAuthentication(t *testing.T) {
+	var tokens atomic.Int32
+	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		withoutDigest := rewriteManifestHeaders(func(h http.Header) { h.Del(dockerContentDigestHeader) })(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case "/token":
+				tokens.Add(1)
+				_, _ = io.WriteString(w, `{"token":"test"}`)
+			default:
+				withoutDigest.ServeHTTP(w, r)
+			}
+		})
+	})
+	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), host+"/team/app:v1")
+	if err != nil || got != image.Digest.String() {
+		t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+		t.Errorf("GET requests = %d, want 1", n)
+	}
+	if n := tokens.Load(); n != 1 {
+		t.Errorf("token requests = %d, want 1, shared by the HEAD and the GET", n)
 	}
 }
 
@@ -1667,6 +1723,9 @@ func TestImageResolverUsesDockerCredentials(t *testing.T) {
 		wrong := base64.StdEncoding.EncodeToString([]byte(username + ":" + wrongPassword))
 		writeConfig(t, wrong, "")
 		_, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		if err == nil {
+			t.Fatal("Resolve() error = nil, want Unauthorized")
+		}
 		errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, ref)
 		for _, secret := range []string{wrongPassword, wrong, password, encoded} {
 			if strings.Contains(err.Error(), secret) {
