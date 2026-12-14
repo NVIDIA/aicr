@@ -74,11 +74,18 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 	return []*PhaseResult{{Phase: PhaseScale, Status: ctrf.StatusSkipped, Report: builder.Build()}}, nil
 }
 
+// scaleSkipChecksUnsupported is the verdict on a skip list for the scale
+// phase, shared by PreflightSkipChecks and the scale preflight so both reject
+// the same selection the same way.
+func scaleSkipChecksUnsupported() error {
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"skipChecks is not supported with the scale phase; remove the scenario from validation.scale.checks instead")
+}
+
 // preflightScale aggregates every contract defect into one ErrCodeInvalidRequest.
 func (v *Validator) preflightScale(cat *catalog.ValidatorCatalog, validationInput *v1.ValidationInput) error {
 	if len(v.SkipChecks) > 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			"skipChecks is not supported with the scale phase; remove the scenario from validation.scale.checks instead")
+		return scaleSkipChecksUnsupported()
 	}
 	if len(declaredScaleChecks(validationInput)) == 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,

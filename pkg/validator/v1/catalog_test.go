@@ -380,3 +380,17 @@ func TestUnmatchedChecks_NilReceiverAndNoChecks(t *testing.T) {
 		t.Errorf("UnmatchedChecks(nil validationInput) = %v, want nil", got)
 	}
 }
+
+// TestUnmatchedChecksHintsScaleEntry pins the misplacement hint for a scale
+// entry declared under another phase, mirroring UnmatchedScaleChecks.
+func TestUnmatchedChecksHintsScaleEntry(t *testing.T) {
+	cat := &ValidatorCatalog{
+		Validators: []ValidatorEntry{{Name: "operator-health", Phase: "deployment"}},
+		Scale:      []ScaleEntry{{Name: "churn"}},
+	}
+	vi := &ValidationInput{Config: ValidationConfig{Deployment: &ValidationPhase{Checks: []string{"churn"}}}}
+	got := cat.UnmatchedChecks(PhaseDeployment, vi)
+	if len(got) != 1 || got[0].Name != "churn" || got[0].OtherPhase != PhaseScale {
+		t.Errorf("UnmatchedChecks = %+v, want churn found under phase scale", got)
+	}
+}
