@@ -1167,6 +1167,7 @@ func (r *RecipeResult) PrepareAndValidate() error {
 	if err := r.ValidateProfileContract(); err != nil {
 		return err
 	}
+	r.normalizeScale()
 	if err := r.validateScaleStructure(); err != nil {
 		return err
 	}

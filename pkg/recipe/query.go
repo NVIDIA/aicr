@@ -17,7 +17,6 @@ package recipe
 import (
 	"context"
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 
@@ -99,7 +98,12 @@ func hydrateValidationPhase(p *ValidationPhase) map[string]any {
 	if ns := p.NodeSelection; ns != nil {
 		nodeSelection := map[string]any{}
 		if len(ns.Selector) > 0 {
-			nodeSelection["selector"] = maps.Clone(ns.Selector)
+			// Select descends only into map[string]any.
+			selector := make(map[string]any, len(ns.Selector))
+			for k, v := range ns.Selector {
+				selector[k] = v
+			}
+			nodeSelection["selector"] = selector
 		}
 		if ns.MaxNodes > 0 {
 			nodeSelection["maxNodes"] = ns.MaxNodes

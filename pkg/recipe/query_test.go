@@ -613,8 +613,11 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 		APIVersion: RecipeResultAPIVersion,
 		Validation: &ValidationConfig{
 			Deployment: &ValidationPhase{Timeout: "5m", Checks: []string{"dep"}},
-			Readiness:  &ValidationPhase{},
-			Scale:      &ScalePhase{Checks: []string{"alpha", "beta"}},
+			Performance: &ValidationPhase{NodeSelection: &NodeSelection{
+				Selector: map[string]string{"pool": "gpu"},
+			}},
+			Readiness: &ValidationPhase{},
+			Scale:     &ScalePhase{Checks: []string{"alpha", "beta"}},
 		},
 	}
 	hydrated, err := HydrateResult(result)
@@ -631,6 +634,9 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 	}
 	if got, err := Select(hydrated, "validation.deployment.checks"); err != nil || !reflect.DeepEqual(got, []any{"dep"}) {
 		t.Errorf("validation.deployment.checks = %#v, %v", got, err)
+	}
+	if got, err := Select(hydrated, "validation.performance.nodeSelection.selector.pool"); err != nil || got != "gpu" {
+		t.Errorf("validation.performance.nodeSelection.selector.pool = %#v, %v", got, err)
 	}
 	if _, err := Select(hydrated, "validation.readiness"); err == nil {
 		t.Error("a phase with nothing to project must be omitted")
