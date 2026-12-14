@@ -297,7 +297,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 type clusterRead struct {
 	versions map[string]string
 	// stamped is the read's stamp provenance, carried through untouched:
-	// clusterIdentities spends it, reportSourceFrom does not.
+	// warnUnattributedRemovals spends it, reportSourceFrom does not.
 	stamped  map[string]bool
 	source   *upgrade.ReportSource
 	unproven map[string][]upgrade.ReportUnproven
@@ -329,8 +329,9 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 	unproven := reportUnprovenFrom(result.Unproven)
 	// A stamped candidate selection passed over rides the unproven channel,
 	// the only per-row diagnostic the report carries, with its own reason
-	// distinguishing it from records that could not be read. It proves a
-	// genuine install exists without authenticating the chosen version.
+	// distinguishing it from records that could not be read. It names a
+	// stamped install selection passed over, without authenticating the
+	// chosen version.
 	if len(result.PassedOverStamped) > 0 && unproven == nil {
 		unproven = make(map[string][]upgrade.ReportUnproven, len(result.PassedOverStamped))
 	}
@@ -349,8 +350,8 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 		versions: result.Versions,
 		stamped:  result.Stamped,
 		// Matched stays the unfiltered read count: it accounts for what
-		// the read resolved, including records a future major will stop
-		// reporting as removals.
+		// the read resolved, including records the warning names as
+		// unattributed.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
 		unproven: unproven,
@@ -459,11 +460,10 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 // ownership the cluster read cannot establish, a variable so tests can
 // observe the announcement without logger setup.
 var announceUnattributedRemovals = func(components []string) {
-	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established " +
-		"from a release stamp (AICR direct upstream installs are also unstamped, and a " +
-		"stamp is recorded chart metadata, not verified ownership); your deployed bundle " +
-		"or recipe is your record of what AICR installed: " +
-		strings.Join(components, ", "))
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp",
+		"components", components,
+		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
+		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
 }
 
 // reasonStampedPassedOver is the ReportUnproven reason for a stamped
@@ -487,10 +487,12 @@ const reasonStampedPassedOver = "stamped-passed-over"
 // from the declaration), so no removed row exists for a joined
 // predecessor. Provenance follows the selected record for the stamp
 // question: a stamped install in another namespace does not authenticate
-// a selected unstamped record merely for sharing a component name, and
-// such a passed-over candidate already rides the row as a named
-// diagnostic. Rows carrying named unproven reasons are not warned about
-// again, since their diagnostic is already on the row. A stamped row
+// a selected unstamped record merely for sharing a component name. A
+// passed-over candidate riding the row as a diagnostic does not settle
+// ownership either, so a row whose only diagnostics are passed-over
+// stamps is still warned about by name. Rows carrying any other named
+// unproven reason are not warned about again, since that diagnostic
+// already explains the row. A stamped row
 // drawing no warning is not verified ownership either: annotations are
 // chart metadata anyone publishing or installing the chart can set, so
 // silence must not be read as proof AICR installed it. An Argo CD read
@@ -504,7 +506,18 @@ func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[str
 	}
 	var names []string
 	for _, r := range results {
-		if r.Change == upgrade.ChangeRemoved && !stamped[r.Component] && len(unproven[r.Component]) == 0 {
+		if r.Change != upgrade.ChangeRemoved || stamped[r.Component] {
+			continue
+		}
+		diagnosed := false
+		for _, record := range unproven[r.Component] {
+			if record.Reason != reasonStampedPassedOver {
+				diagnosed = true
+
+				break
+			}
+		}
+		if !diagnosed {
 			names = append(names, r.Component)
 		}
 	}
