@@ -16,7 +16,9 @@ package inventory
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"log/slog"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -177,39 +179,28 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 	for _, owner := range owners {
 		wanted[owner.Name] = struct{}{}
 	}
-	// One list rather than a Get per name: a bundle names tens of CRDs and a
-	// cluster holds a few hundred, metadata only.
-	live := make(map[string]*metav1.PartialObjectMetadata, len(wanted))
-	opts := metav1.ListOptions{Limit: defaults.AtRiskListPageSize}
-	for {
-		if err := ctxErr(ctx, crdOwnersSubject); err != nil {
-			return CRDOwnersResult{}, err
-		}
-		page, served, err := listPage(ctx, client, crdOwnersSubject, crdKind, crdResource, &opts,
-			defaults.AtRiskStepTimeout)
-		if err != nil {
-			return CRDOwnersResult{}, err
-		}
-		if !served {
-			// Every apiserver serves CRDs, so this is an endpoint that is not
-			// one, and reading it as "none installed" would report a clean
-			// check that never happened.
-			return CRDOwnersResult{}, errors.NewWithContext(errors.ErrCodeUnavailable,
-				"the cluster does not serve "+kindDescription(crdKind)+", so nothing could be read about "+
-					crdOwnersSubject,
-				map[string]any{ctxKeyResource: crdResource.Resource})
-		}
-		for i := range page.Items {
-			if _, ok := wanted[page.Items[i].GetName()]; ok {
-				live[page.Items[i].GetName()] = &page.Items[i]
-			}
-		}
-		if page.GetContinue() == "" {
+	// A list's pages come from one snapshot. When the apiserver expires it
+	// part way, the 410's token leads into a later one, and the two together
+	// can miss a CRD or show one under an owner it no longer has, so the list
+	// starts over instead.
+	var live map[string]*metav1.PartialObjectMetadata
+	for restarts := 0; ; restarts++ {
+		var err error
+		live, err = listCRDs(ctx, client, wanted)
+		if err == nil {
 			break
 		}
-		if err := advance(&opts, page.GetContinue(), crdResource.Resource); err != nil {
+		if !stderrors.Is(err, errSnapshotExpired) {
 			return CRDOwnersResult{}, err
 		}
+		if restarts == defaults.CRDOwnersListRestarts {
+			return CRDOwnersResult{}, errors.WrapWithContext(errors.ErrCodeUnavailable,
+				fmt.Sprintf("the apiserver expired the snapshot of the %s list %d times in a row before its "+
+					"last page, so no consistent list could be read", kindDescription(crdKind), restarts+1),
+				err, map[string]any{ctxKeyResource: crdResource.Resource})
+		}
+		slog.Debug("CRD list snapshot expired, reading it again from the first page",
+			"restart", restarts+1, "limit", defaults.CRDOwnersListRestarts)
 	}
 
 	var out CRDOwnersResult
@@ -229,6 +220,48 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 	}
 
 	return out, nil
+}
+
+// listCRDs reads the cluster's CRDs named in wanted from one snapshot of the
+// list. One list rather than a Get per name: a bundle names tens of CRDs and
+// a cluster holds a few hundred, metadata only. An error wraps
+// errSnapshotExpired when the apiserver expires the snapshot before the last
+// page.
+func listCRDs(ctx context.Context, client metadata.Interface,
+	wanted map[string]struct{}) (map[string]*metav1.PartialObjectMetadata, error) {
+
+	live := make(map[string]*metav1.PartialObjectMetadata, len(wanted))
+	opts := metav1.ListOptions{Limit: defaults.AtRiskListPageSize}
+	for {
+		if err := ctxErr(ctx, crdOwnersSubject); err != nil {
+			return nil, err
+		}
+		page, served, err := listPage(ctx, client, crdOwnersSubject, crdKind, crdResource, &opts,
+			defaults.AtRiskStepTimeout, false)
+		if err != nil {
+			return nil, err
+		}
+		if !served {
+			// Every apiserver serves CRDs, so this is an endpoint that is not
+			// one, and reading it as "none installed" would report a clean
+			// check that never happened.
+			return nil, errors.NewWithContext(errors.ErrCodeUnavailable,
+				"the cluster does not serve "+kindDescription(crdKind)+", so nothing could be read about "+
+					crdOwnersSubject,
+				map[string]any{ctxKeyResource: crdResource.Resource})
+		}
+		for i := range page.Items {
+			if _, ok := wanted[page.Items[i].GetName()]; ok {
+				live[page.Items[i].GetName()] = &page.Items[i]
+			}
+		}
+		if page.GetContinue() == "" {
+			return live, nil
+		}
+		if err := advance(&opts, page.GetContinue(), crdResource.Resource); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // helmOwner returns the release and namespace item's metadata hands it to,

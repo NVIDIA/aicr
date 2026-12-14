@@ -15,6 +15,7 @@
 package corroborate
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,42 @@ func TestRendererCommitLinkRequiresSHA(t *testing.T) {
 	for _, want := range wants {
 		if !strings.Contains(html, want) {
 			t.Errorf("renderer does not gate the commit link on a hex SHA: missing %q", want)
+		}
+	}
+}
+
+func TestRendererServiceLabels(t *testing.T) {
+	html := string(rendererHTML)
+	for _, want := range []string{
+		`displayName: g.displayName || g.service`,
+		`o.value=v; o.textContent=criteriaLabel(axis, v);`,
+		`${esc(serviceDisplayName(g.name))}`,
+		`${esc(serviceLabel(currentGroup))}`,
+		`serviceLabel(currentGroup);`,
+		`open ${serviceLabel(g.name)} dashboard`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing service label contract %q", want)
+		}
+	}
+	// Match complete declarations, not max-width/min-width or unrelated rules.
+	for _, selector := range []string{".tg-group", ".tg-group .csp", ".land-card .lc-name", ".land-card .lc-csp", ".service-heading", ".service-id", ".og-service-name"} {
+		rule := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(selector) + `\s*\{([^}]+)\}`).FindStringSubmatch(html)
+		if len(rule) != 2 {
+			t.Errorf("missing service label CSS rule %q", selector)
+			continue
+		}
+		if regexp.MustCompile(`(?:^|;)\s*width\s*:`).MatchString(rule[1]) || regexp.MustCompile(`(?:^|;)\s*text-transform\s*:\s*uppercase\b`).MatchString(rule[1]) {
+			t.Errorf("service label %q has a fixed width or uppercase transform: %s", selector, rule[1])
+		}
+	}
+
+	if got := strings.Count(html, `${esc(serviceLabel(cp.service))}`); got != 2 {
+		t.Errorf("service breadcrumbs = %d, want grid and history", got)
+	}
+	for _, unwanted := range []string{"cloud service", "g.name.slice(0,3)", "g.name.toUpperCase()", "currentGroup.toUpperCase()"} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("renderer retains obsolete service label %q", unwanted)
 		}
 	}
 }

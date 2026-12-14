@@ -30,9 +30,10 @@ const (
 )
 
 // DynamoImageRepository and DynamoRuntimeImageTag locate the Dynamo runtime
-// images the inference-perf validator runs. The validator tags them with the
-// recipe's dynamo-platform version and falls back to DynamoRuntimeImageTag
-// when the recipe's ref carries none. DynamoRuntimeImageTag must equal the
+// images the inference-perf validator and the dynamo-snapshot-restore
+// conformance check run. Both tag them with the recipe's dynamo-platform
+// version and fall back to DynamoRuntimeImageTag when the recipe's ref carries
+// none. DynamoRuntimeImageTag must equal the
 // dynamo-platform chart version in recipes/registry.yaml, as enforced by
 // make check-dynamo-runtime-image.
 const (
