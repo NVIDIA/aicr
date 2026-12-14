@@ -510,20 +510,27 @@ func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 // boundedRedirects refuses a request reached through more than
-// defaults.ImageLookupMaxRedirects redirects. go-containerregistry gives its
-// manifest client a CheckRedirect that has no hop limit, which replaces
-// net/http's default limit.
+// defaults.ImageLookupMaxRedirects redirects, and a POST redirected to another
+// host. go-containerregistry gives its manifest client a CheckRedirect that has
+// no hop limit, which replaces net/http's default limit. Its only POST is the
+// OAuth token request, whose body holds the stored identity token. net/http
+// resends that body after a 307 or 308, and go-containerregistry's token
+// redirect check accepts any public HTTPS host.
 type boundedRedirects struct {
 	next http.RoundTripper
 }
 
 func (t boundedRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
-	hops := 0
-	for via := req; via.Response != nil && via.Response.Request != nil; via = via.Response.Request {
+	hops, first := 0, req
+	for ; first.Response != nil && first.Response.Request != nil; first = first.Response.Request {
 		if hops++; hops > defaults.ImageLookupMaxRedirects {
 			return nil, apperrors.New(apperrors.ErrCodeUnavailable,
 				fmt.Sprintf("stopped after %d redirects", defaults.ImageLookupMaxRedirects))
 		}
+	}
+	if req.Method == http.MethodPost && !strings.EqualFold(req.URL.Host, first.URL.Host) {
+		return nil, apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("refusing to resend a POST to %s, which %s redirected it to", req.URL.Host, first.URL.Host))
 	}
 	return t.next.RoundTrip(req)
 }

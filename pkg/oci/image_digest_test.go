@@ -1180,6 +1180,84 @@ func TestImageResolverBoundsManifestRedirects(t *testing.T) {
 	}
 }
 
+// A stored identity token is sent in the body of an OAuth token POST, which
+// net/http resends after a 307. go-containerregistry accepts a token redirect
+// to the non-IP host localhost.
+func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
+	const (
+		identityToken = "aicr-test-identity-token"
+		registryToken = "aicr-test-registry-token"
+	)
+	issueToken := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.PostFormValue("grant_type") != "refresh_token" ||
+			r.PostFormValue("refresh_token") != identityToken {
+
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, fmt.Sprintf(`{"token":%q}`, registryToken))
+	}
+	var otherHostRequests atomic.Int32
+	otherHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHostRequests.Add(1)
+		issueToken(w, r)
+	}))
+	t.Cleanup(otherHost.Close)
+	otherHostURL := strings.Replace(otherHost.URL, "127.0.0.1", "localhost", 1)
+
+	tests := []struct {
+		name     string
+		otherURL bool
+		wantErr  string
+	}{
+		{name: "redirect on the token host is followed"},
+		{name: "redirect to another host is refused", otherURL: true,
+			wantErr: "refusing to resend a POST to " + strings.TrimPrefix(otherHostURL, "http://")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var armed atomic.Bool
+			host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/token" && tt.otherURL:
+						http.Redirect(w, r, otherHostURL+"/token", http.StatusTemporaryRedirect)
+					case r.URL.Path == "/token":
+						http.Redirect(w, r, "/token/issue", http.StatusTemporaryRedirect)
+					case r.URL.Path == "/token/issue":
+						issueToken(w, r)
+					case armed.Load() && r.Header.Get("Authorization") != "Bearer "+registryToken:
+						w.Header().Set("WWW-Authenticate",
+							fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+						w.WriteHeader(http.StatusUnauthorized)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			armed.Store(true)
+			dir := t.TempDir()
+			t.Setenv("DOCKER_CONFIG", dir)
+			writeTestFile(t, filepath.Join(dir, "config.json"),
+				[]byte(fmt.Sprintf(`{"auths":{%q:{"identitytoken":%q}}}`, host, identityToken)))
+			isolateRegistryCredentials(t)
+			resolver := NewImageResolver(WithPlainHTTPHosts(host, strings.TrimPrefix(otherHostURL, "http://")))
+			got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+			if tt.wantErr == "" {
+				if err != nil || got != image.Digest.String() {
+					t.Errorf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+				}
+				return
+			}
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
+			if n := otherHostRequests.Load(); n != 0 {
+				t.Errorf("requests to the other host = %d, want 0", n)
+			}
+		})
+	}
+}
+
 func TestImageResolverCanceledContext(t *testing.T) {
 	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
