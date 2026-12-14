@@ -1184,38 +1184,67 @@ func TestImageResolverBoundsManifestRedirects(t *testing.T) {
 	}
 }
 
-// TestImageResolverKeepsTokenRequestOnItsHost checks that an OAuth token POST,
-// whose body holds the stored identity token, follows a 307 only on its own
-// host. The other host is named localhost, which no IP address check refuses.
-// TestImageResolverWithholdsRelativeTokenRedirectQuery checks that a token
-// request stopped by its redirect limit, whose last Location is a relative
-// signed URL, fails without the signature.
-func TestImageResolverWithholdsRelativeTokenRedirectQuery(t *testing.T) {
+// TestImageResolverWithholdsRelativeRedirectQuery checks that a request
+// stopped by its redirect limit, whose last Location is a relative signed
+// URL, fails without the signature. It covers a token request in the first
+// token exchange and in a refresh during the manifest request, and a /v2/
+// ping, whose error joins its HTTPS and plain HTTP failures.
+func TestImageResolverWithholdsRelativeRedirectQuery(t *testing.T) {
 	const signature = "aicr-test-signature"
-	host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/v2/":
-				w.Header().Set("WWW-Authenticate",
-					fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
-				w.WriteHeader(http.StatusUnauthorized)
-			case "/token":
-				w.Header().Set("Location", "/token?sig="+signature)
-				w.WriteHeader(http.StatusTemporaryRedirect)
-			default:
-				next.ServeHTTP(w, r)
+	tests := []struct {
+		name    string
+		refresh bool
+		ping    bool
+		wantErr string
+	}{
+		{name: "first token exchange", wantErr: `Get "/token": stopped after 10 redirects`},
+		{name: "refresh during the manifest request", refresh: true,
+			wantErr: `/v2/team/app/manifests/v1": Get "/token": stopped after 10 redirects`},
+		{name: "ping", ping: true, wantErr: `Get "/v2/": stopped after 10 redirects`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var armed, issued atomic.Bool
+			host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host)
+					switch {
+					case !armed.Load():
+						next.ServeHTTP(w, r)
+					case r.URL.Path == "/v2/" && tt.ping:
+						w.Header().Set("Location", "/v2/?sig="+signature)
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					case r.URL.Path == "/v2/":
+						w.Header().Set("WWW-Authenticate", challenge)
+						w.WriteHeader(http.StatusUnauthorized)
+					case r.URL.Path == "/token" && tt.refresh && issued.CompareAndSwap(false, true):
+						_, _ = io.WriteString(w, `{"token":"first"}`)
+					case r.URL.Path == "/token":
+						w.Header().Set("Location", "/token?sig="+signature)
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					default:
+						// Every manifest request is challenged, so the first
+						// token is refreshed during it.
+						w.Header().Set("WWW-Authenticate", challenge)
+						w.WriteHeader(http.StatusUnauthorized)
+					}
+				})
+			})
+			pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			armed.Store(true)
+			ref := host + "/team/app:v1"
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
+			if err != nil && strings.Contains(err.Error(), signature) {
+				t.Errorf("error %q contains the redirect's signature", err)
 			}
 		})
-	})
-	pushTestImage(t, server, host, "team/app", "v1", "amd64")
-	ref := host + "/team/app:v1"
-	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
-	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, `"/token": stopped after 10 redirects`)
-	if err != nil && strings.Contains(err.Error(), signature) {
-		t.Errorf("error %q contains the redirect's signature", err)
 	}
 }
 
+// TestImageResolverKeepsTokenRequestOnItsHost checks that an OAuth token POST,
+// whose body holds the stored identity token, follows a 307 only on its own
+// host. The other host is named localhost, which no IP address check refuses.
 func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	const (
 		identityToken = "aicr-test-identity-token"
@@ -1387,6 +1416,14 @@ func TestLoadCredentialConfig(t *testing.T) {
 				t.Setenv("XDG_RUNTIME_DIR", other)
 				writeTestFile(t, filepath.Join(other, "containers", "auth.json"), authFile("runtime"))
 			}},
+		{name: "DOCKER_CONFIG that is a file passes over to REGISTRY_AUTH_FILE", wantFound: true, wantUser: "auth-file",
+			setup: func(t *testing.T, _, other string) {
+				notDir := filepath.Join(other, "not-a-directory")
+				writeTestFile(t, notDir, nil)
+				t.Setenv("DOCKER_CONFIG", notDir)
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
+			}},
 		{name: "DOCKER_CONFIG that cannot be searched", wantErr: true,
 			setup: func(t *testing.T, _, other string) {
 				locked := lockedDirectory(t, other, "config.json")
@@ -1510,7 +1547,8 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 
 // TestReadAuthConfigKeepsRepositoryCredentialToItsRepository checks that a
 // credential keyed by one repository is never read for another on the same
-// registry, while registry keys, scheme-prefixed ones included, still are.
+// registry, while registry keys, including every scheme-prefixed key whatever
+// its path, still are.
 func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 	const registry = "registry.example.com"
 	tests := []struct {
@@ -1533,6 +1571,20 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 			repository: "team/other", wantUser: "https+" + registry + "/v1/"},
 		{name: "scheme-less registry key with a version path", keys: []string{registry + "/v1/"},
 			repository: "team/other", wantUser: registry + "/v1/"},
+		{name: "scheme-less registry key with the v2 version path", keys: []string{registry + "/v2/"},
+			repository: "team/other", wantUser: registry + "/v2/"},
+		{name: "scheme-prefixed key with a repository path", keys: []string{"https://" + registry + "/team/app"},
+			repository: "team/other", wantUser: "https+" + registry + "/team/app"},
+		{name: "scheme-prefixed key with an unsuffixed version path", keys: []string{"https://" + registry + "/v2"},
+			repository: "team/other", wantUser: "https+" + registry + "/v2"},
+		{name: "scheme-prefixed registry key with a trailing slash", keys: []string{"https://" + registry + "/"},
+			repository: "team/other", wantUser: "https+" + registry + "/"},
+		{name: "repository named v2, same repository", keys: []string{registry + "/v2"},
+			repository: "v2", wantUser: registry + "/v2"},
+		{name: "repository named v2, other repository", keys: []string{registry + "/v2"},
+			repository: "team/other"},
+		{name: "scheme separator inside a path", keys: []string{registry + "/a://" + registry + "/v1/"},
+			repository: "team/other"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2023,12 +2075,89 @@ func TestSafeLookupCause(t *testing.T) {
 		{name: "refused relative redirect drops the query and fragment",
 			err:  &url.Error{Op: "Get", URL: "/token?sig=aicr-test-secret#aicr-test-secret", Err: stderrors.New("stopped after 10 redirects")},
 			want: `Get "/token": stopped after 10 redirects`},
+		{name: "refused relative redirect nested in a manifest request drops the query",
+			err: &url.Error{Op: "Head", URL: "https://registry.example.com/v2/team/app/manifests/v1",
+				Err: &url.Error{Op: "Get", URL: "/token?sig=aicr-test-secret", Err: stderrors.New("stopped after 10 redirects")}},
+			want: `Head "https://registry.example.com/v2/team/app/manifests/v1": Get "/token": stopped after 10 redirects`},
 		{name: "refused scheme-relative redirect drops the query",
 			err:  &url.Error{Op: "Get", URL: "//storage.example.com/blob?sig=aicr-test-secret", Err: stderrors.New("denied")},
+			want: `Get "//storage.example.com/blob": denied`},
+		{name: "refused scheme-relative redirect drops the userinfo",
+			err:  &url.Error{Op: "Get", URL: "//user:aicr-test-secret@storage.example.com/blob", Err: stderrors.New("denied")},
 			want: `Get "//storage.example.com/blob": denied`},
 		{name: "refused absolute redirect drops the userinfo and query",
 			err:  &url.Error{Op: "Get", URL: "https://user:aicr-test-secret@storage.example.com/blob?sig=aicr-test-secret", Err: stderrors.New("denied")},
 			want: `Get "https://storage.example.com/blob": denied`},
+		{name: "relative URL quoted in text no url.Error carries drops the query",
+			err:  stderrors.New(`Get "https://registry.example.com/v2/": refused; Get "/v2/?sig=aicr-test-secret": stopped after 10 redirects`),
+			want: `Get "https://registry.example.com/v2/": refused; Get "/v2/": stopped after 10 redirects`},
+		{name: "relative URL after a stray quote drops the query",
+			err:  stderrors.New(`malformed " reply; Get "/token?sig=aicr-test-secret": stopped after 10 redirects`),
+			want: `malformed " reply; Get "/token": stopped after 10 redirects`},
+		{name: "url.Error after a stray quote drops the query of a relative URL without a leading slash",
+			err: stderrors.Join(stderrors.New(`malformed " reply`),
+				&url.Error{Op: "Get", URL: "token?sig=aicr-test-secret", Err: stderrors.New("denied")}),
+			want: "malformed \" reply\n" + `Get "token": denied`},
+		{name: "url.Error after a stray quote drops the userinfo of a scheme-relative URL",
+			err: stderrors.Join(stderrors.New(`malformed " reply`),
+				&url.Error{Op: "Get", URL: "//user:aicr-test-secret@storage.example.com/blob", Err: stderrors.New("denied")}),
+			want: "malformed \" reply\n" + `Get "//storage.example.com/blob": denied`},
+		{name: "nested url.Error after a stray quote drops the query of a relative URL without a leading slash",
+			err: stderrors.Join(stderrors.New(`malformed " reply`),
+				&url.Error{Op: "Head", URL: "https://registry.example.com/v2/team/app/manifests/v1",
+					Err: &url.Error{Op: "Get", URL: "token?sig=aicr-test-secret", Err: stderrors.New("denied")}}),
+			want: "malformed \" reply\n" + `Head "https://registry.example.com/v2/team/app/manifests/v1": Get "token": denied`},
+		{name: "quoted relative URL without a leading slash that no url.Error carries drops the query",
+			err:  stderrors.New(`Get "https://registry.example.com/v2/": refused; Get "token?sig=aicr-test-secret": denied`),
+			want: `Get "https://registry.example.com/v2/": refused; Get "token": denied`},
+		{name: "quoted scheme-relative URL that no url.Error carries drops the userinfo",
+			err:  stderrors.New(`Get "//user:aicr-test-secret@storage.example.com/blob": denied`),
+			want: `Get "//storage.example.com/blob": denied`},
+		{name: "quoted absolute URL whose userinfo holds a space drops the userinfo",
+			err:  stderrors.New(`invalid proxy address "http://user:ab aicr-test-secret@proxy.example.com:3128": invalid userinfo`),
+			want: `invalid proxy address "http://proxy.example.com:3128": invalid userinfo`},
+		{name: "quoted absolute URL whose userinfo holds an escaped quote drops the userinfo",
+			err:  stderrors.New(`Get "https://user:ab\"aicr-test-secret@storage.example.com/blob": denied`),
+			want: `Get "https://storage.example.com/blob": denied`},
+		{name: "quoted absolute URL whose password holds a fragment mark withholds the authority",
+			err:  stderrors.New(`invalid proxy address "http://user:aicr#test-secret@proxy.example.com:3128": denied`),
+			want: `invalid proxy address "http://(authority withheld)": denied`},
+		{name: "quoted path-less URL with an at sign in its query withholds the authority",
+			err:  stderrors.New(`Get "https://auth.example.com?account=me@example.com&token=aicr-test-secret": denied`),
+			want: `Get "https://(authority withheld)": denied`},
+		{name: "quoted scheme-relative URL with an at sign in its fragment withholds the authority",
+			err:  stderrors.New(`Get "//storage.example.com#frag@aicr-test-secret": denied`),
+			want: `Get "//(authority withheld)": denied`},
+		{name: "quoted URL with a doubled slash before a query holding an at sign withholds the last segment",
+			err:  stderrors.New(`Get "https://registry.example.com/a//b?sig=x@aicr-test-secret": denied`),
+			want: `Get "https://registry.example.com/a//(authority withheld)": denied`},
+		{name: "quoted scheme-relative URL with userinfo and a withheld last segment drops the userinfo",
+			err:  stderrors.New(`Get "//user:aicr-test-secret@registry.example.com/a//b?account=me@example.com": denied`),
+			want: `Get "//registry.example.com/a//(authority withheld)": denied`},
+		{name: "quoted URL with an at sign in a query after its path drops the query",
+			err:  stderrors.New(`Get "https://storage.example.com/blob?account=me@example.com&sig=aicr-test-secret": denied`),
+			want: `Get "https://storage.example.com/blob": denied`},
+		{name: "quoted absolute URL whose query holds a space drops the whole query",
+			err:  stderrors.New(`Get "https://storage.example.com/blob?a= &sig=aicr-test-secret": denied`),
+			want: `Get "https://storage.example.com/blob": denied`},
+		{name: "quoted absolute URL whose query holds an escaped quote drops the whole query",
+			err:  stderrors.New(`Get "https://storage.example.com/blob?a=\"&sig=aicr-test-secret": denied`),
+			want: `Get "https://storage.example.com/blob": denied`},
+		{name: "absolute URL after a space inside a quoted string drops the userinfo",
+			err:  stderrors.New(`bad "GET /v2/ https://user:aicr-test-secret@storage.example.com/blob?x=1" reply`),
+			want: `bad "GET /v2/ https://storage.example.com/blob" reply`},
+		{name: "unquoted URL whose password holds an at sign drops the userinfo",
+			err:  stderrors.New(`dial https://user:aicr@test-secret@storage.example.com/blob refused`),
+			want: `dial https://storage.example.com/blob refused`},
+		{name: "redirect URL quoted in go-containerregistry's own error drops the userinfo",
+			err:  stderrors.New(`refusing token-server redirect to "http://user:aicr-test-secret@10.0.0.9/token": private`),
+			want: `refusing token-server redirect to "http://10.0.0.9/token": private`},
+		{name: "unquoted URL drops the userinfo, query and fragment",
+			err:  stderrors.New(`dial https://user:aicr-test-secret@storage.example.com/blob?sig=aicr-test-secret#x refused`),
+			want: `dial https://storage.example.com/blob refused`},
+		{name: "quoted text without a query keeps its text",
+			err:  stderrors.New(`unexpected media type "text/html" from "https://registry.example.com/v2/"`),
+			want: `unexpected media type "text/html" from "https://registry.example.com/v2/"`},
 		{name: "other errors keep their text", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
 	}
 	for _, tt := range tests {

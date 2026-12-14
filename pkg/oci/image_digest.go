@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/distribution/reference"
@@ -193,8 +194,8 @@ func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
 			return nil, false, statErr
 		}
 		if exists {
-			// An empty directory would make Load read the directory it cached
-			// on its first call.
+			// Given an empty path, Load reads the directory it cached on its
+			// first call.
 			cf, err = dockerconfig.Load(dockerDir)
 			if err != nil {
 				return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", err)
@@ -277,14 +278,15 @@ func withDockerHubKeys[V any](entries map[string]V) map[string]V {
 const dockerHubPodmanKey = "docker.io"
 
 // isFile reports whether path is a file. A path that does not exist is not
-// one, and any other failure to check, such as a directory the process cannot
-// search, is an error.
+// one, including a path under a file, such as /dev/null/config.json, and any
+// other failure to check, such as a directory the process cannot search, is
+// an error.
 func isFile(path string) (bool, error) {
 	fi, err := os.Stat(path) //nolint:gosec // only the user's own credential locations
 	switch {
 	case err == nil:
 		return !fi.IsDir(), nil
-	case stderrors.Is(err, fs.ErrNotExist):
+	case stderrors.Is(err, fs.ErrNotExist), stderrors.Is(err, syscall.ENOTDIR):
 		return false, nil
 	default:
 		return false, apperrors.Wrap(apperrors.ErrCodeInternal, "check a registry credential file", err)
@@ -328,23 +330,26 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 	return dockertypes.AuthConfig{}, nil
 }
 
-// withoutRepositoryKeys returns a copy of cf without the credentials keyed by
-// a repository, such as registry.example.com/team/app, which a read of their
-// registry would otherwise match. A key with a scheme, such as
-// https://index.docker.io/v1/, names a registry, and so does a key whose only
-// path is an API version, such as registry.example.com/v1/.
+// withoutRepositoryKeys returns a copy of cf with only the credentials keyed
+// by a registry, which a read of a registry matches by host alone. A key with
+// a leading scheme, such as https://index.docker.io/v1/, names its registry
+// whatever its path, as Docker reads it and as Podman reads an http or https
+// key. A key without one names a registry when it has no path, or only an API
+// version with a trailing slash, such as registry.example.com/v1/. Any other
+// path, such as registry.example.com/team/app or registry.example.com/v1, can
+// scope the key to a repository, so it is kept out.
 func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 	scoped := *cf
 	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
 	for key, auth := range cf.AuthConfigs {
-		_, path, _ := strings.Cut(key, "/")
-		switch strings.Trim(path, "/") {
-		case "", "v1", "v2":
+		if scheme, _, hasScheme := strings.Cut(key, "://"); hasScheme && !strings.Contains(scheme, "/") {
 			scoped.AuthConfigs[key] = auth
-		default:
-			if strings.Contains(key, "://") {
-				scoped.AuthConfigs[key] = auth
-			}
+			continue
+		}
+		_, path, _ := strings.Cut(key, "/")
+		switch path {
+		case "", "v1/", "v2/":
+			scoped.AuthConfigs[key] = auth
 		}
 	}
 	return &scoped
@@ -906,21 +911,32 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 // *transport.Error is described by its request's method, the request URL
 // without its query, the status and, for tag's manifest request only, the
 // registry's error codes that registryErrorCodes lists, without the
-// registry's messages. Any other error keeps its text, with each URL's query
-// and fragment removed and any token response it quotes cut off.
+// registry's messages. Any other error keeps its text, with any token
+// response it quotes cut off, and with the userinfo, query and fragment
+// removed from the URL of each url.Error its chain reaches, from each
+// absolute URL, and from each quoted URL.
 func safeLookupCause(tag name.Tag, err error) error {
 	// A *transport.Error keeps the request, whose header or body can hold a
 	// credential, and quotes the response, which can hold one too.
 	response, ok := stderrors.AsType[*transport.Error](err)
 	if !ok {
 		text := withoutTokenResponse(err.Error())
-		// A refused redirect's url.Error quotes its Location as written, which
-		// can be relative and so escapes urlQuery.
-		if urlErr, isURLErr := stderrors.AsType[*url.Error](err); isURLErr {
+		for next := err; next != nil; {
+			urlErr, isURLErr := stderrors.AsType[*url.Error](next)
+			if !isURLErr {
+				break
+			}
 			text = strings.ReplaceAll(text, strconv.Quote(urlErr.URL), strconv.Quote(withoutURLQuery(urlErr.URL)))
+			next = urlErr.Err
 		}
-		// Token request and realm URLs are quoted in several errors.
-		return stderrors.New(urlQuery.ReplaceAllString(text, "$1"))
+		// The text is scrubbed as well as the chain, because
+		// go-containerregistry's ping error joins its HTTPS and plain HTTP
+		// failures in a type that has no Unwrap. Quoted strings are scrubbed
+		// before absoluteURL runs, because a quoted query can hold a space or
+		// a quote, which ends absoluteURL's match.
+		text = quotedString.ReplaceAllStringFunc(text, withoutQuotedURLQuery)
+		text = absoluteURL.ReplaceAllString(text, "$1$2")
+		return stderrors.New(relativeURLQuery.ReplaceAllString(text, "$1"))
 	}
 	text := fmt.Sprintf("status %d %s", response.StatusCode, http.StatusText(response.StatusCode))
 	if req := response.Request; req != nil && req.URL != nil {
@@ -951,9 +967,58 @@ var registryErrorCodes = []transport.ErrorCode{
 	transport.UnknownErrorCode, transport.UnavailableErrorCode,
 }
 
-// urlQuery matches a URL's query and fragment, keeping the part before them
-// as its first group.
-var urlQuery = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'?#]*)[?#][^\s"']*`)
+// absoluteURL matches an absolute URL, with its scheme as the first group and
+// its host and path as the second, which leaves out its userinfo, query and
+// fragment.
+var absoluteURL = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^\s"'/?#]*@)?([^\s"'?#]*)(?:[?#][^\s"']*)?`)
+
+// quotedString matches a Go-quoted string, the form in which the url.Error
+// that net/http returns and go-containerregistry's errors quote a URL,
+// relative ones included.
+var quotedString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// relativeURLQuery matches the query and fragment of a URL that begins with a
+// slash after a double quote, keeping the quote and the part before them as
+// its first group. It catches such a URL that quotedString paired wrongly
+// because of a stray quote earlier in the text.
+var relativeURLQuery = regexp.MustCompile(`("/[^\s"'?#]*)[?#][^\s"']*`)
+
+// quotedUserinfo matches the userinfo of an absolute or scheme-relative URL in
+// quoted text that has no query or fragment, from the // to the last @ before
+// the next slash, so a space or a quote inside it is matched too.
+var quotedUserinfo = regexp.MustCompile(`//[^/]*@`)
+
+// withheldAuthority stands in for a URL's host and userinfo when a ? or # in
+// them could belong to either.
+const withheldAuthority = "(authority withheld)"
+
+// withoutQuotedURLQuery returns quoted, a Go-quoted string, with the text it
+// quotes cut off at its first ? or #, and with the userinfo removed from each
+// URL left in it. When the cut falls inside a URL's authority and an @
+// follows it before any slash, the ? or # could be part of the userinfo, so
+// the authority is withheld. It returns quoted unchanged when there is
+// nothing to remove.
+func withoutQuotedURLQuery(quoted string) string {
+	text, err := strconv.Unquote(quoted)
+	if err != nil {
+		text = quoted[1 : len(quoted)-1]
+	}
+	scrubbed := text
+	if i := strings.IndexAny(text, "?#"); i >= 0 {
+		scrubbed = text[:i]
+		rest, _, _ := strings.Cut(text[i:], "/")
+		if j := strings.LastIndex(scrubbed, "//"); j >= 0 && !strings.Contains(scrubbed[j+2:], "/") &&
+			strings.Contains(rest, "@") {
+
+			scrubbed = scrubbed[:j+2] + withheldAuthority
+		}
+	}
+	scrubbed = quotedUserinfo.ReplaceAllString(scrubbed, "//")
+	if scrubbed == text {
+		return quoted
+	}
+	return strconv.Quote(scrubbed)
+}
 
 // withoutURLQuery returns ref, an absolute or relative URL, without its
 // userinfo, query and fragment, or a placeholder when ref does not parse.
