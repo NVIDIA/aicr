@@ -1386,6 +1386,9 @@ func TestImageResolverWithholdsMalformedRedirectLocation(t *testing.T) {
 			pushTestImage(t, server, host, "team/app", "v1", "amd64")
 			armed.Store(true)
 			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), host+"/team/app:v1")
+			if err == nil {
+				t.Fatal("Resolve() error = nil, want Unavailable")
+			}
 			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "Location header that is not a valid URL")
 			if strings.Contains(err.Error(), signature) {
 				t.Errorf("Resolve() error = %q, want no Location query", err)
