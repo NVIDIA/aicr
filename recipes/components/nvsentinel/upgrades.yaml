@@ -1023,9 +1023,14 @@ transitions:
             id: migrate-dcgm
             description: >-
               Find GPU nodes labeled nvsentinel.dgxc.nvidia.com/dcgm.version=3.x
-              and follow the linked upstream guide for global.dcgm.mode.
-              In operator-service mode, move the GPU Operator to DCGM 4.x
-              and let nvidia-labeler update the label. In external-hostengine
+              and follow the NVSentinel guide "GPU Health Monitor: DCGM 3.x
+              Support Removal" for your global.dcgm.mode. Find the guide
+              in the References section of the regenerated bundle's
+              UPGRADING.md. In operator-service mode, follow the guide's
+              GPU Driver and GPU Operator Upgrades runbook before restarting
+              DCGM pods to avoid unintended quarantine. Preserve existing
+              NVSentinel opt-outs, move the GPU Operator to DCGM 4.x, and
+              let nvidia-labeler update the label. In external-hostengine
               mode, remove the 3.x label, confirm no GPU Health Monitor pod
               remains on the node, upgrade the hostengine to DCGM 4.x, then
               label the node 4.x. In embedded-mode, relabel the node 4.x to
