@@ -35,8 +35,9 @@ maintenanceOperator:
 maintenance-operator-chart:
   operator:
     # The subchart's default limit is below the operator's working set,
-    # which scales with node count (about 5.1Gi peak at 2500 nodes, #3148).
-    # The limit covers that; the request stays sized for small clusters.
+    # which scales with node count (about 5.1Gi peak at 2500 nodes, #3148,
+    # measured before 26.10.1). The limit stays until #4309 measures it
+    # again; the request stays sized for small clusters.
     resources:
       limits:
         cpu: 500m
