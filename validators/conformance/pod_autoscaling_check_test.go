@@ -339,6 +339,44 @@ func TestCheckHPAScaledTo(t *testing.T) {
 	}
 }
 
+// TestCheckHPADecided pins the negative control's per-observation check. It
+// judges the HPA's decision and the Deployment's spec.replicas, whatever the
+// pods.
+func TestCheckHPADecided(t *testing.T) {
+	t.Parallel()
+	deploy := func(n int32) *appsv1.Deployment {
+		return &appsv1.Deployment{Spec: appsv1.DeploymentSpec{Replicas: ptr.To(n)}}
+	}
+	held := hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)
+	tests := []struct {
+		name    string
+		st      hpaState
+		wantErr string
+	}{
+		{name: "held at one replica with no pods", st: hpaState{hpa: held, deployment: deploy(hpaMinReplicas)}},
+		{name: "HPA decided on two replicas", st: hpaState{
+			hpa:        hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMaxReplicas, hpaMinReplicas),
+			deployment: deploy(hpaMinReplicas)}, wantErr: "desiredReplicas=2, want 1"},
+		{name: "Deployment scaled to two replicas", st: hpaState{hpa: held, deployment: deploy(hpaMaxReplicas)}, wantErr: "Deployment spec.replicas=2, want 1"},
+		{name: "no Deployment", st: hpaState{hpa: held}, wantErr: "Deployment does not exist"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkHPADecided(tt.st, hpaMinReplicas, hpaBaselineValue)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("want nil, got %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func metricSamples(namespace string, values map[string]int, extraKind string) []byte {
 	type item struct {
 		DescribedObject map[string]string `json:"describedObject"`
@@ -523,10 +561,11 @@ func TestPhaseErrorKeepsCode(t *testing.T) {
 }
 
 // fakeHPAControlPlane stands in for the Deployment and HPA controllers against
-// the fake clientset: it keeps the pods in step with spec.replicas, and once
+// the fake clientset. It keeps the pods in step with spec.replicas, and once
 // the HPA exists it decides replicas from the ConfigMap value exactly as a
 // correct HPA would (max above target, min below), unless a behavior knob
-// says otherwise.
+// says otherwise. flipInNegativeControl and unreadableReads change only what
+// the scenario reads, not the stored objects.
 type fakeHPAControlPlane struct {
 	c  *k8sfake.Clientset
 	ns string
@@ -535,18 +574,21 @@ type fakeHPAControlPlane struct {
 	neverScaleUp bool
 	// neverScaleDown keeps the maximum once reached.
 	neverScaleDown bool
-	// flipAtBaselineAfter makes the HPA decide on two replicas while the
-	// metric is still at baseline, once the HPA has existed this long.
-	flipAtBaselineAfter time.Duration
+	// flipInNegativeControl makes every HPA read by the scenario during its
+	// negative control show a decision on two replicas while the metric is
+	// still at baseline.
+	flipInNegativeControl bool
 	// adapterBroken makes the custom metrics API answer NotFound.
 	adapterBroken bool
-	// unreadableFrom and unreadableFor make the HPA report FailedGetPodsMetric,
-	// still deciding on one replica, for unreadableFor starting unreadableFrom
-	// after it appeared, as during a brief custom metrics API outage.
-	unreadableFrom, unreadableFor time.Duration
-	// replacePodDuringNegativeControl evicts the baseline pod once the HPA
-	// has held the baseline for a while and lets a differently named pod
-	// replace it, as a Deployment does after an eviction.
+	// unreadableReads answers this many HPA reads by the scenario, from its
+	// first in the negative control, with the status of an HPA that cannot
+	// read its metric and keeps its last decision, as during a brief custom
+	// metrics API outage.
+	unreadableReads int
+	// replacePodDuringNegativeControl evicts the baseline pod at the
+	// scenario's first HPA read in its negative control and lets a
+	// differently named pod replace it at once, as a Deployment does after
+	// an eviction.
 	replacePodDuringNegativeControl bool
 	// holdNewPodPendingFor keeps every pod the HPA adds Pending, with no
 	// Ready condition and no sample, for this long before it becomes Ready.
@@ -565,10 +607,10 @@ type fakeHPAControlPlane struct {
 	monitorPool string
 
 	mu       sync.Mutex
-	hpaSeen  time.Time
 	scaledUp bool
 	replaced bool
-	// wentUnreadable records that the unreadable window was served.
+	// wentUnreadable records that the scenario read the HPA unable to read
+	// its metric.
 	wentUnreadable bool
 	heldPending    bool
 	pendingSince   map[string]time.Time
@@ -641,9 +683,10 @@ func (f *fakeHPAControlPlane) reconcile() {
 	if err != nil {
 		return
 	}
-	if hpa, err := f.c.AutoscalingV2().HorizontalPodAutoscalers(f.ns).Get(ctx, hpaWorkloadName, metav1.GetOptions{}); err == nil {
-		f.reconcileHPA(ctx, hpa, deploy, value)
-		f.maybeReplacePod(ctx, value)
+	// Read from the tracker so that only the scenario's HPA reads reach the
+	// reactor answerNegativeControlReads installs.
+	if obj, err := f.c.Tracker().Get(hpaGVR, f.ns, hpaWorkloadName); err == nil {
+		f.reconcileHPA(ctx, obj.(*autoscalingv2.HorizontalPodAutoscaler), deploy, value)
 		deploy, err = f.c.AppsV1().Deployments(f.ns).Get(ctx, hpaWorkloadName, metav1.GetOptions{})
 		if err != nil {
 			return
@@ -664,14 +707,9 @@ func (f *fakeHPAControlPlane) didHoldPodPending() bool {
 func (f *fakeHPAControlPlane) decide(value int) int32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.hpaSeen.IsZero() {
-		f.hpaSeen = time.Now()
-	}
 	switch {
 	case f.neverScaleUp:
 		return hpaMinReplicas
-	case f.flipAtBaselineAfter > 0 && time.Since(f.hpaSeen) > f.flipAtBaselineAfter:
-		return hpaMaxReplicas
 	case value > hpaTargetValue:
 		f.scaledUp = true
 		return hpaMaxReplicas
@@ -682,19 +720,56 @@ func (f *fakeHPAControlPlane) decide(value int) int32 {
 	}
 }
 
-// unreadable reports whether the HPA is inside the unreadableFrom window.
-func (f *fakeHPAControlPlane) unreadable() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.unreadableFor == 0 || f.hpaSeen.IsZero() {
-		return false
-	}
-	since := time.Since(f.hpaSeen)
-	if since >= f.unreadableFrom && since < f.unreadableFrom+f.unreadableFor {
-		f.wentUnreadable = true
-		return true
-	}
-	return false
+// The resources the fake clientset's tracker stores HPAs and pods under, and
+// the pod kind its List builds the list type from.
+var (
+	hpaGVR = autoscalingv2.SchemeGroupVersion.WithResource("horizontalpodautoscalers")
+	podGVR = corev1.SchemeGroupVersion.WithResource("pods")
+	podGVK = corev1.SchemeGroupVersion.WithKind("Pod")
+)
+
+// answerNegativeControlReads installs a reactor that makes the HPA reads the
+// scenario s makes during its negative control show what
+// flipInNegativeControl and unreadableReads ask for, and performs the
+// eviction replacePodDuringNegativeControl asks for at the first of them.
+// Call it before start, since installing a reactor is not synchronized with
+// the fake's own calls.
+func (f *fakeHPAControlPlane) answerNegativeControlReads(s *hpaScenario) {
+	reads := 0
+	f.c.PrependReactor("get", "horizontalpodautoscalers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		// Only the scenario's goroutine reads the HPA through the clientset,
+		// so s.phase needs no lock.
+		if s.phase != hpaPhaseNegativeControl {
+			return false, nil, nil
+		}
+		reads++
+		if reads == 1 && f.replacePodDuringNegativeControl {
+			if err := f.replacePod(); err != nil {
+				return true, nil, err
+			}
+		}
+		unreadable := reads <= f.unreadableReads
+		if !unreadable && !f.flipInNegativeControl {
+			return false, nil, nil
+		}
+		obj, err := f.c.Tracker().Get(hpaGVR, f.ns, hpaWorkloadName)
+		if err != nil {
+			return true, nil, err
+		}
+		hpa := obj.(*autoscalingv2.HorizontalPodAutoscaler)
+		if f.flipInNegativeControl {
+			hpa.Status.DesiredReplicas = hpaMaxReplicas
+		}
+		if unreadable {
+			hpa.Status.CurrentMetrics = nil
+			hpa.Status.Conditions = []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive,
+				Status: corev1.ConditionFalse, Reason: "FailedGetPodsMetric", Message: "the server is currently unable to handle the request"}}
+			f.mu.Lock()
+			f.wentUnreadable = true
+			f.mu.Unlock()
+		}
+		return true, hpa, nil
+	})
 }
 
 func (f *fakeHPAControlPlane) didGoUnreadable() bool {
@@ -716,13 +791,6 @@ func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscaling
 				Current: autoscalingv2.MetricValueStatus{AverageValue: &avg}},
 		}},
 	}
-	if f.unreadable() {
-		hpa.Status.DesiredReplicas = hpaMinReplicas
-		hpa.Status.CurrentMetrics = nil
-		hpa.Status.Conditions = []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive,
-			Status: corev1.ConditionFalse, Reason: "FailedGetPodsMetric", Message: "the server is currently unable to handle the request"}}
-		desired = hpaMinReplicas
-	}
 	_, _ = f.c.AutoscalingV2().HorizontalPodAutoscalers(f.ns).Update(ctx, hpa, metav1.UpdateOptions{})
 	if ptr.Deref(deploy.Spec.Replicas, 0) != desired {
 		deploy.Spec.Replicas = ptr.To(desired)
@@ -730,30 +798,32 @@ func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscaling
 	}
 }
 
-// maybeReplacePod performs the one-off eviction replacePodDuringNegativeControl
-// asks for: 150ms after the HPA appeared, with the metric still at baseline,
-// the current pods are deleted and a pod under a new name takes their place.
-func (f *fakeHPAControlPlane) maybeReplacePod(ctx context.Context, value int) {
-	f.mu.Lock()
-	due := f.replacePodDuringNegativeControl && !f.replaced && value == hpaBaselineValue &&
-		!f.hpaSeen.IsZero() && time.Since(f.hpaSeen) > 150*time.Millisecond
-	if due {
-		f.replaced = true
-	}
-	f.mu.Unlock()
-	if !due {
-		return
-	}
-	list, err := f.c.CoreV1().Pods(f.ns).List(ctx, metav1.ListOptions{LabelSelector: hpaWorkloadSelector()})
+// replacePod deletes the workload's pods and creates a Ready pod under a new
+// name in their place. It works on the tracker because it runs inside a
+// reactor, and the fake clientset holds its own lock while a reactor runs, so
+// a clientset call from there would never return.
+func (f *fakeHPAControlPlane) replacePod() error {
+	list, err := f.c.Tracker().List(podGVR, podGVK, f.ns)
 	if err != nil {
-		return
+		return errors.Wrap(errors.ErrCodeInternal, "list pods to replace", err)
 	}
-	for _, p := range list.Items {
-		_ = f.c.CoreV1().Pods(f.ns).Delete(ctx, p.Name, metav1.DeleteOptions{})
+	for _, p := range list.(*corev1.PodList).Items {
+		if p.Labels[hpaAppLabelKey] != hpaWorkloadName {
+			continue
+		}
+		if err := f.c.Tracker().Delete(podGVR, f.ns, p.Name); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "delete pod "+p.Name, err)
+		}
 	}
 	pod := readyHPAPod(hpaWorkloadName + "-replacement")
 	pod.Namespace = f.ns
-	_, _ = f.c.CoreV1().Pods(f.ns).Create(ctx, &pod, metav1.CreateOptions{})
+	if err := f.c.Tracker().Create(podGVR, &pod, f.ns); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "create the replacement pod", err)
+	}
+	f.mu.Lock()
+	f.replaced = true
+	f.mu.Unlock()
+	return nil
 }
 
 func (f *fakeHPAControlPlane) didReplacePod() bool {
@@ -836,6 +906,8 @@ func (f *fakeHPAControlPlane) readMetrics(ctx context.Context) ([]byte, error) {
 // testPrometheusNamespace is where the recipe's Prometheus runs in these tests.
 const testPrometheusNamespace = "monitoring"
 
+// newTestHPAScenario builds a scenario against cp and c with short test
+// timings. Call it before cp.start.
 func newTestHPAScenario(t *testing.T, cp *fakeHPAControlPlane, c *k8sfake.Clientset) *hpaScenario {
 	t.Helper()
 	run, err := newGPUTestRun()
@@ -872,19 +944,20 @@ func newTestHPAScenario(t *testing.T, cp *fakeHPAControlPlane, c *k8sfake.Client
 		s.monitorNamespace, s.monitorName = cp.ns, hpaWorkloadName
 	}
 	cp.monitorPool = scrapePoolPrefix(monitorKindPod, s.monitorNamespace, s.monitorName) + "0"
+	cp.answerNegativeControlReads(s)
 	return s
 }
 
 // TestHPAScenarioPhases drives the full cycle against the fake control plane
-// and pins which phase produces each verdict: a correct HPA passes; an HPA
-// that scales during the negative control, never scales up, or never scales
-// down fails in that phase; an adapter that does not serve the metric fails
-// at baseline with a pipeline (not an HPA) error; a baseline pod replaced
-// during the negative control does not fail scale-up; nor does a pod the HPA
-// adds that stays Pending longer than the metric wait allows. A PodMonitor
-// Prometheus loads only after the metric timeout would have expired still
-// passes (#3671), one never loaded fails at baseline naming the load, and a
-// recipe without a Prometheus to ask skips that wait.
+// and pins which phase produces each verdict. A correct HPA passes. An HPA
+// that decides to scale during the negative control, never scales up, or
+// never scales down fails in that phase. An adapter that does not serve the
+// metric fails at baseline with a pipeline (not an HPA) error. Neither a
+// baseline pod replaced during the negative control nor a pod the HPA adds
+// that stays Pending longer than the metric wait allows fails scale-up. A
+// PodMonitor Prometheus loads only after the metric timeout would have
+// expired still passes, one never loaded fails at baseline naming the load,
+// and a recipe without a Prometheus to ask skips that wait.
 func TestHPAScenarioPhases(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -938,8 +1011,8 @@ func TestHPAScenarioPhases(t *testing.T) {
 			wantMsg: "phase baseline: [NOT_FOUND] custom metrics pipeline does not serve the workload metric",
 		},
 		{
-			name:      "HPA scales while the metric is below target",
-			configure: func(f *fakeHPAControlPlane) { f.flipAtBaselineAfter = 80 * time.Millisecond },
+			name:      "HPA decides to scale while the metric is below target",
+			configure: func(f *fakeHPAControlPlane) { f.flipInNegativeControl = true },
 			wantPhase: hpaPhaseNegativeControl, wantCode: errors.ErrCodeInternal,
 			wantMsg: "did not hold 1 replica",
 		},
@@ -1006,14 +1079,23 @@ func TestHPAScenarioPhases(t *testing.T) {
 }
 
 // TestHPAScenarioNegativeControlToleratesMetricGap drives the full cycle with
-// the HPA unable to read its metric for well under the grace during the
-// negative control, and requires a pass whose evidence counts the gap. It is
-// not parallel: it captures stdout, where the evidence is written.
+// the HPA unable to read its metric on the first three reads of the negative
+// control, and requires a pass whose evidence counts them as one gap. It is
+// not parallel because it captures stdout, where the evidence is written.
 func TestHPAScenarioNegativeControlToleratesMetricGap(t *testing.T) {
 	c := k8sfake.NewClientset()
 	cp := newFakeHPAControlPlane(c, defaults.PodAutoscalingTestNamespacePrefix+"gap-unit")
-	cp.unreadableFrom, cp.unreadableFor = 100*time.Millisecond, 40*time.Millisecond
+	cp.unreadableReads = 3
 	s := newTestHPAScenario(t, cp, c)
+	// The hold reads the clock at its start and at each observation, so the
+	// three-read gap measures three steps, well under the grace, however long
+	// the reads take.
+	const step = 10 * time.Millisecond
+	start, steps := time.Now(), 0
+	s.clock = func() time.Time {
+		steps++
+		return start.Add(time.Duration(steps) * step)
+	}
 	cp.start()
 	defer cp.shutdown()
 
