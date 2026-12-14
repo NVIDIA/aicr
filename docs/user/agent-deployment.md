@@ -198,8 +198,8 @@ against that in two ways:
   unset, and the cluster has a node labeled `nvidia.com/gpu.present=true`, the
   CLI injects that selector and logs `auto-targeting GPU nodes`. The node lookup is
   presence-only, bounded by a 5-second timeout, and fails open. An API error
-  logs a warning and the Job runs without a selector. If the Job then fails,
-  the error names the injected selector.
+  logs a warning and the Job runs without a selector. If the wait for the Job
+  then times out, the error names the injected selector.
 - **Placement-mismatch warning.** If the snapshot has no GPU data but its node
   topology shows `nvidia.com/gpu.*` labels, the CLI warns `snapshot has no GPU
   data but cluster topology shows GPU-capable nodes` and lists the fixes:

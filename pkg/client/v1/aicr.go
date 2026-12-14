@@ -2539,8 +2539,10 @@ func resolveHelmComponentValues(
 // Inputs that can be rejected without contacting the cluster are checked
 // before the Kubernetes client is built, so a rejection never leaves RBAC or
 // a Job behind (with cfg.Cleanup false — the zero value — they would
-// persist). That covers a malformed cfg.Output ConfigMap URI and a non-empty
-// cfg.ClusterConfigPath, both ErrCodeInvalidRequest.
+// persist). That covers a malformed cfg.Output ConfigMap URI, a non-empty
+// cfg.ClusterConfigPath, cfg.BootstrapNICDaemon without cfg.DiscoverNetwork,
+// and cfg.BootstrapNICDaemon with a cfg.Namespace or ConfigMap cfg.Output in
+// the namespace the bootstrap creates, all ErrCodeInvalidRequest.
 //
 // # Deliberately outside this method
 //
