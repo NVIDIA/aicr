@@ -447,6 +447,25 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
 }
 
+// GatedImage returns the first image of a charts entry whose EnabledBy is
+// non-nil, taking entries in file order and an entry's launched images before
+// its rendered ones. ok is false when no image has one.
+func (d *DeclaredImages) GatedImage() (image string, ok bool) {
+	for _, c := range d.Charts {
+		for _, i := range c.Launched {
+			if i.EnabledBy != nil {
+				return i.Image, true
+			}
+		}
+		for _, i := range c.Rendered {
+			if i.EnabledBy != nil {
+				return i.Image, true
+			}
+		}
+	}
+	return "", false
+}
+
 // imageRepository returns the normalized repository of ref, so references that
 // differ only in tag, digest, letter case or Docker Hub spelling compare equal.
 // A reference that does not parse, such as one with a malformed digest or an

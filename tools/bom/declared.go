@@ -384,29 +384,17 @@ func declaredManifests(name string) error {
 }
 
 // declaredEnabledBy returns the ErrCodeInvalidRequest error for d, the
-// images.yaml of the named component, when an image of a charts entry has
-// enabledBy, and nil otherwise. The parser rejects the key on a manifests
-// entry.
+// images.yaml of the named component, when bom.DeclaredImages.GatedImage
+// finds an image with enabledBy, and nil otherwise.
 func declaredEnabledBy(name string, d *bom.DeclaredImages) error {
-	gated := func(image string) error {
-		return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"component %q gates image %s with enabledBy in recipes/components/%s/%s, which neither make "+
-				"bom-docs nor TestDeclaredImagesAnchored reads yet", name, image, name, bom.DeclaredImagesFile),
-			map[string]any{componentContextKey: name})
+	image, ok := d.GatedImage()
+	if !ok {
+		return nil
 	}
-	for _, c := range d.Charts {
-		for _, i := range c.Launched {
-			if i.EnabledBy != nil {
-				return gated(i.Image)
-			}
-		}
-		for _, i := range c.Rendered {
-			if i.EnabledBy != nil {
-				return gated(i.Image)
-			}
-		}
-	}
-	return nil
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q gates image %s with enabledBy in recipes/components/%s/%s, which neither make "+
+			"bom-docs nor TestDeclaredImagesAnchored reads yet", name, image, name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
 }
 
 // declaredWithoutChart returns the ErrCodeInvalidRequest error for an

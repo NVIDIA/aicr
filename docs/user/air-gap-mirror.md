@@ -91,8 +91,8 @@ render, lists its image at the reference the file names with a warning. When
 the deployed chart version has no entry, the component's
 declared images are omitted with a warning, unless no entry in the file lists
 `launched` images, since then no declared image is omitted. A malformed `images.yaml`, or
-one with `manifests` entries, which `mirror list` does not read yet, fails
-the command. See
+one with `manifests` entries or an `enabledBy` key, which `mirror list` does
+not read yet, fails the command. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -377,7 +377,8 @@ generate the deployment-specific manifest for a specific deployment.
 > `--external-only` directory that does not provide one, declares nothing and
 > gives no warning. Invalid members in a recognized mapping-valued `image` or
 > `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
-> with `manifests` entries, and an `images.yaml` read that times out or is
+> with `manifests` entries or an `enabledBy` key, and an `images.yaml` read
+> that times out or is
 > canceled, are the exception: `mirror list` exits
 > nonzero
 > instead of emitting a known-incomplete image set. To find images a running

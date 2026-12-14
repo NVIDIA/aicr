@@ -878,8 +878,8 @@ charts:
   `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
   follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659) and
   [#3662](https://github.com/NVIDIA/aicr/issues/3662),
-  `TestDeclaredImagesAnchored` fails on a file that uses it, and so does
-  `make bom-docs` for a component in the registry.
+  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file that
+  uses it, and so does `make bom-docs` for a component in the registry.
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
