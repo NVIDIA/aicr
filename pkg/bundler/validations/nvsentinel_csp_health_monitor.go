@@ -56,9 +56,9 @@ const (
 // cspMonitorIntervals are the timing values the chart writes into the
 // monitor's TOML unquoted, with the minimum the monitor accepts at startup
 // (health-monitors/csp-health-monitor/pkg/config/config.go, NVSentinel
-// v1.34.0). zeroIsDefault marks the ones the monitor replaces with its
+// v1.36.0). zeroIsDefault marks the ones the monitor replaces with its
 // default when 0. aws, gcp and lambda scope the minimum to that provider's
-// poller; the monitor decodes all three sections whatever cspName is, so each
+// poller; the monitor decodes those sections whatever cspName is, so each
 // must still be a whole number.
 var cspMonitorIntervals = []struct {
 	path, provider string
@@ -75,7 +75,7 @@ var cspMonitorIntervals = []struct {
 }
 
 // cspMonitorAWSHealthRegions are the regions the AWS Health API has an
-// endpoint in, in the commercial partition. NVSentinel v1.34.0 uses
+// endpoint in, in the commercial partition. NVSentinel v1.36.0 uses
 // aws.region both as the client's region and as the event filter, so a
 // cluster elsewhere can neither reach the API nor read its own region's
 // events.
@@ -111,13 +111,11 @@ var (
 //
 //   - cspName is not aws or gcp, or does not match the recipe's service (aws
 //     on eks, gcp on gke): on any other service there is no API it can read;
-//   - processingStrategy is not STORE_ONLY. At NVSentinel v1.34.0 a
-//     maintenance event that fault-quarantine acts on can release a node
-//     another notice still holds: fault-quarantine keys the quarantine by
-//     agent, check, node and instance, among other fields, never by notice, so when two notices
-//     share an instance, or a notice stored under STORE_ONLY ends after a
-//     switch, the first to end removes the hold. Unset, the chart's
-//     EXECUTE_REMEDIATION would apply;
+//   - processingStrategy is not STORE_ONLY. In NVSentinel v1.36.0 the
+//     maintenance notifier identifies the instance, not the notice, in the
+//     fields fault-quarantine matches. Two notices for one instance can
+//     share a hold, and one notice's completion can release it early.
+//     Unset, the chart's EXECUTE_REMEDIATION would apply;
 //   - configToml.clusterName is not a non-empty string, which the monitor
 //     refuses at startup;
 //   - a timing value is not a whole number, or is below the monitor's
@@ -202,7 +200,7 @@ func CheckNVSentinelCSPHealthMonitorCoherent(ctx context.Context, componentName 
 
 	if strategy, _, _ := resolvedStringValue(values, cspMonitorProcessingStrategyPath); strategy != cspMonitorStoreOnly {
 		raw, _ := component.GetValueByPath(values, cspMonitorProcessingStrategyPath)
-		fail("%s is %#v, but AICR supports only %s: at NVSentinel v1.34.0 a maintenance event fault-quarantine "+
+		fail("%s is %#v, but AICR supports only %s: at NVSentinel v1.36.0 a maintenance event fault-quarantine "+
 			"acts on can release a node another notice still holds (two notices for one instance, or a notice "+
 			"stored under %s ending after a switch), uncordoning it during active maintenance -- keep the %s%s "+
 			"mixin's %s", cspMonitorProcessingStrategyPath, raw, cspMonitorStoreOnly, cspMonitorStoreOnly,
