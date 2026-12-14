@@ -16,12 +16,22 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"aicr.run/pkg/collector/gpu"
 	"aicr.run/pkg/collector/systemd"
 	"aicr.run/pkg/collector/talos"
 	"aicr.run/pkg/recipe/oskind"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestDefaultCollectorFactory_CreateSystemDCollector(t *testing.T) {
@@ -173,4 +183,80 @@ func TestNewDefaultFactory_Defaults(t *testing.T) {
 			t.Errorf("expected service %s at index %d, got %s", svc, i, factory.SystemDServices[i])
 		}
 	}
+}
+
+func TestDefaultCollectorFactory_ExplicitKubeconfig(t *testing.T) {
+	dir := t.TempDir()
+	var ambientRequests atomic.Int64
+	ambient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ambientRequests.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ambient.Close)
+	t.Setenv("KUBECONFIG", writeCollectorKubeconfig(t, dir, "ambient", ambient.URL))
+	t.Setenv("NODE_NAME", "fixture-node")
+
+	node := corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "fixture-node"},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OSImage: "Talos (v1.9.0)"}},
+	}
+	explicit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/version":
+			_ = json.NewEncoder(w).Encode(version.Info{GitVersion: "v1.35.42"})
+		case "/api/v1/nodes":
+			_ = json.NewEncoder(w).Encode(corev1.NodeList{Items: []corev1.Node{node}})
+		case "/api/v1/nodes/fixture-node":
+			_ = json.NewEncoder(w).Encode(node)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(metav1.Status{Status: "Failure", Reason: metav1.StatusReasonNotFound})
+		}
+	}))
+	t.Cleanup(explicit.Close)
+
+	path := writeCollectorKubeconfig(t, dir, "explicit", explicit.URL)
+	factory := NewDefaultFactory(WithKubeconfigPath(path), WithOS(oskind.Talos))
+	for _, tc := range []struct {
+		name, subtype, key string
+		collector          Collector
+		want               any
+	}{
+		{"kubernetes", "server", "version", factory.CreateKubernetesCollector(), "v1.35.42"},
+		{"topology", "summary", "node-count", factory.CreateNodeTopologyCollector(), 1},
+		{"talos", "release", "VERSION_ID", factory.CreateOSCollector(), "1.9.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := tc.collector.Collect(t.Context())
+			if err != nil {
+				t.Fatalf("collect: %v", err)
+			}
+			subtype := m.GetSubtype(tc.subtype)
+			if subtype == nil || subtype.Data[tc.key] == nil {
+				t.Fatalf("missing %s.%s reading", tc.subtype, tc.key)
+			}
+			if got := subtype.Data[tc.key].Any(); got != tc.want {
+				t.Errorf("%s.%s = %#v, want %#v", tc.subtype, tc.key, got, tc.want)
+			}
+		})
+	}
+	if got := ambientRequests.Load(); got != 0 {
+		t.Errorf("ambient API received %d requests", got)
+	}
+}
+
+func writeCollectorKubeconfig(t *testing.T, dir, name, server string) string {
+	t.Helper()
+	path := filepath.Join(dir, name+".yaml")
+	cfg := clientcmdapi.Config{
+		Clusters:       map[string]*clientcmdapi.Cluster{name: {Server: server}},
+		Contexts:       map[string]*clientcmdapi.Context{name: {Cluster: name, AuthInfo: name}},
+		AuthInfos:      map[string]*clientcmdapi.AuthInfo{name: {}},
+		CurrentContext: name,
+	}
+	if err := clientcmd.WriteToFile(cfg, path); err != nil {
+		t.Fatalf("write fixture kubeconfig: %v", err)
+	}
+	return path
 }

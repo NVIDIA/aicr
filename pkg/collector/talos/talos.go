@@ -60,6 +60,11 @@ func WithClientSet(cs kubernetes.Interface) Option {
 	return func(c *config) { c.clientSet = cs }
 }
 
+// WithKubeconfigPath selects the kubeconfig used to fetch the Node.
+func WithKubeconfigPath(path string) Option {
+	return func(c *config) { c.kubeconfigPath = path }
+}
+
 // WithNodeName overrides the node whose state is fetched. When unset, the
 // collector resolves the node name from the NODE_NAME env var (set by the
 // agent Job spec via the downward API).
@@ -74,8 +79,9 @@ func WithNodeName(name string) Option {
 // API round-trip per snapshot, even when they run in parallel from the
 // snapshotter's errgroup.
 type config struct {
-	clientSet kubernetes.Interface
-	nodeName  string
+	clientSet      kubernetes.Interface
+	nodeName       string
+	kubeconfigPath string
 
 	once sync.Once
 	node *corev1.Node
@@ -141,7 +147,7 @@ func (c *config) resolveClient() (kubernetes.Interface, error) {
 	if c.clientSet != nil {
 		return c.clientSet, nil
 	}
-	cs, _, err := k8sclient.GetKubeClient()
+	cs, _, err := k8sclient.GetKubeClientWithConfig(c.kubeconfigPath)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to get kubernetes client", err)
 	}

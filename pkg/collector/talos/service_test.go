@@ -16,6 +16,7 @@ package talos
 
 import (
 	"context"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -50,7 +51,11 @@ func TestNewCollectors_SharedConfigFetchesNodeOnce(t *testing.T) {
 		return false, nil, nil
 	})
 
-	svc, osCol := NewCollectors(WithClientSet(cs), WithNodeName("talos-node-0"))
+	svc, osCol := NewCollectors(
+		WithClientSet(cs),
+		WithNodeName("talos-node-0"),
+		WithKubeconfigPath(filepath.Join(t.TempDir(), "unused-kubeconfig")),
+	)
 
 	if _, err := svc.Collect(context.Background()); err != nil {
 		t.Fatalf("ServiceCollector.Collect() error = %v", err)

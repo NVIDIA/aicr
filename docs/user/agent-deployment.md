@@ -137,7 +137,7 @@ aicr snapshot \
 ```
 
 **Available flags:**
-- `--kubeconfig`: Custom kubeconfig path (default: `~/.kube/config` or `$KUBECONFIG`)
+- `--kubeconfig`: Custom kubeconfig path (default: `~/.kube/config` or `$KUBECONFIG`). In local agent mode, the explicit path selects the cluster for Kubernetes-backed collectors. Host measurements still describe the host running the command.
 - `--namespace`: Deployment namespace (default: `default`)
 - `--image`: Container image (default: `ghcr.io/nvidia/aicr` tagged with the CLI's own version; dev and snapshot builds use `:latest`)
 - `--image-pull-secret`: Secret name for pulling the agent image from a private registry (repeatable)
