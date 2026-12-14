@@ -215,7 +215,7 @@
 //
 // Collectors may require:
 //   - Kubernetes API access (in-cluster config or kubeconfig)
-//   - NVIDIA GPU and nvidia-smi binary
+//   - NVIDIA GPU, enumerated from sysfs; no nvidia-smi or NVML
 //   - systemd and systemctl binary
 //   - Read access to /proc, /sys, /etc
 //
