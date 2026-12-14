@@ -91,7 +91,7 @@ func isClientWatchConnectionLoss(err error) bool {
 		return false
 	}
 	for _, cause := range details.Causes {
-		if cause.Type == clientWatchDecodingCause && isTransientAPIError(stderrors.New(cause.Message)) {
+		if cause.Type == clientWatchDecodingCause && IsTransientAPIError(stderrors.New(cause.Message)) {
 			return true
 		}
 	}
@@ -121,7 +121,7 @@ func isClientWatchConnectionLoss(err error) bool {
 // fleets sharing one apiserver do not reconnect in lockstep.
 //
 // A List or Watch that fails with a transient apiserver error (see
-// isTransientAPIError) is retried, the backoff doubling per consecutive
+// IsTransientAPIError) is retried, the backoff doubling per consecutive
 // failure up to jobObserverMaxBackoff, so a control plane that is briefly
 // unreachable delays the wait instead of failing it. The caller's context
 // deadline is the sole give-up authority for transient failures; any other
@@ -223,7 +223,7 @@ func resumeContextEnded(ctx context.Context, lastErr error, namespace, name stri
 // HTTP/2 stream reset, which no sentinel identifies.
 const clientGoBodyReadError = "when reading response body"
 
-// isTransientAPIError reports whether err is an apiserver failure that heals
+// IsTransientAPIError reports whether err is an apiserver failure that heals
 // on its own. An error carrying an API status is judged by that status alone,
 // never by text its message wraps: the apimachinery predicates match its
 // reason, or its code when the reason is not a known one. That retries 503,
@@ -233,7 +233,7 @@ const clientGoBodyReadError = "when reading response body"
 // when it is a refused, reset or dropped connection, including an EOF, a
 // response body cut off mid-read, or a lost HTTP/2 connection, which client-go
 // stops retrying after about ten attempts.
-func isTransientAPIError(err error) bool {
+func IsTransientAPIError(err error) bool {
 	var status apierrors.APIStatus
 	if stderrors.As(err, &status) {
 		return apierrors.IsServiceUnavailable(err) ||
@@ -254,7 +254,7 @@ func isTransientAPIError(err error) bool {
 // a transient apiserver error while ctx is alive. The first failure of a
 // streak warns; repeats log at debug so an outage does not flood the log.
 func retryResume(ctx context.Context, err error, failures int, namespace, name string) bool {
-	if ctx.Err() != nil || !isTransientAPIError(err) {
+	if ctx.Err() != nil || !IsTransientAPIError(err) {
 		return false
 	}
 	level := slog.LevelWarn

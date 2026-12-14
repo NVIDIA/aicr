@@ -30,8 +30,8 @@ spec:
             enabled: true
         csp-health-monitor:
           cspName: aws
-          # The only value the gate admits: at NVSentinel v1.34.0 acting on a
-          # maintenance event can release a node another notice still holds.
+          # In v1.36.0 the notifier identifies the instance, not the notice,
+          # so one notice can still release another notice's quarantine.
           processingStrategy: STORE_ONLY
           configToml:
             # The chart default, stated so the mixin owns the lead time.
