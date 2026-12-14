@@ -391,7 +391,7 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 		slog.String("fix_1", "--node-selector nvidia.com/gpu.present=true (after GPU Operator/NFD)"),
 		slog.String("fix_2", "--node-selector kubernetes.io/hostname=<gpu-node> (before GPU Operator)"),
 		slog.String("fix_3", "--require-gpu (requests nvidia.com/gpu resource; needs Device Plugin)"),
-		slog.String("fix_4", "--runtime-class nvidia plus --node-selector (no GPU slot consumed; the runtime class disables auto-targeting)"),
+		slog.String("fix_4", "--runtime-class nvidia plus --node-selector (the runtime class disables auto-targeting)"),
 	)
 }
 
