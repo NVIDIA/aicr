@@ -443,7 +443,8 @@ Valid phase values are `PhaseDeployment`, `PhaseConformance`,
 `PhasePerformance` (canonical execution order) and `PhaseScale`. `PhaseScale`
 is explicit-only: the default run never includes it, and it must be requested
 alone. In this release it resolves and validates the recipe's scale contract and
-then returns `ErrCodeUnavailable`, because no scale runner exists yet; with
+then returns `ErrCodeInvalidRequest`, because no scale runner exists yet (the
+verdict does not depend on the cluster, so retrying it never helps); with
 `WithValidationNoCluster(true)` it reports the selected scenarios as skipped.
 `Client.PreflightScale` runs the same contract check without a cluster, for a
 caller that does cluster work of its own first. An unrecognized phase is rejected with

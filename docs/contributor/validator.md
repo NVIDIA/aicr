@@ -218,8 +218,10 @@ image or Job in this release. `Validator.PreflightScale` resolves the contract
 (opt-in, entry match, entry rules, enabled component references, and
 `v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
 `ValidationSweepMinAge`) before readiness, catalog-derived inputs or any
-cluster call. A live run then returns `ErrCodeUnavailable`; `--no-cluster`
-reports the selected scenarios as skipped.
+cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+`ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
+that retries an unavailable cluster must not retry it. `--no-cluster` reports
+the selected scenarios as skipped.
 
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA

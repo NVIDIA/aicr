@@ -2909,8 +2909,9 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 // returns one PhaseResult per phase run. Pass WithValidationPhases to
 // restrict the run to a subset. PhaseScale is never run by default; request
 // it alone with WithValidationPhases(PhaseScale). In this release it resolves
-// and validates the scale contract, then returns ErrCodeUnavailable because no
-// scale runner exists yet; with WithValidationNoCluster(true) it reports the
+// and validates the scale contract, then returns ErrCodeInvalidRequest because
+// no scale runner exists yet (not retryable: the verdict does not depend on the
+// cluster); with WithValidationNoCluster(true) it reports the
 // selected scenarios as skipped. On interruption, the returned results include
 // completed checks and the partial current phase alongside ErrCodeCanceled
 // (operator abort) or ErrCodeTimeout (deadline). If privileged RBAC revocation

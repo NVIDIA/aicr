@@ -103,12 +103,12 @@ func TestValidateScaleNoClusterReportsSkipped(t *testing.T) {
 
 func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 	// No --no-cluster and a snapshot supplied, so a run that got past the
-	// preflight would try to reach the cluster; the unavailable verdict
-	// must come first.
+	// preflight would try to reach the cluster; the no-runner verdict must
+	// come first, and must not be a retryable unavailable code.
 	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale")
-	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-	if got := errors.ExitCodeFromError(err); got != errors.ExitUnavailable {
-		t.Errorf("exit code = %d, want %d", got, errors.ExitUnavailable)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+	if got := errors.ExitCodeFromError(err); got != errors.ExitInvalidInput {
+		t.Errorf("exit code = %d, want %d", got, errors.ExitInvalidInput)
 	}
 }
 
@@ -147,7 +147,7 @@ users:
 		code       errors.ErrorCode
 		want       string
 	}{
-		{"opt-in is unavailable", scaleOptIn, errors.ErrCodeUnavailable, "scale phase runner is not available"},
+		{"opt-in without a runner", scaleOptIn, errors.ErrCodeInvalidRequest, "scale phase runner is not available"},
 		{"contract error is invalid request", "validation:\n  scale:\n    checks: [typo]\n", errors.ErrCodeInvalidRequest, "matches no scale entry"},
 	}
 	for _, tt := range tests {

@@ -221,9 +221,9 @@ func TestValidateScaleLiveFailsClosedBeforeAnyClusterCall(t *testing.T) {
 				return cs, nil
 			}
 			err := call(v)
-			errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-			if got := errors.ExitCodeFromError(err); got != errors.ExitUnavailable {
-				t.Errorf("exit code = %d, want %d", got, errors.ExitUnavailable)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+			if got := errors.ExitCodeFromError(err); got != errors.ExitInvalidInput {
+				t.Errorf("exit code = %d, want %d", got, errors.ExitInvalidInput)
 			}
 			if actions := cs.Actions(); len(actions) != 0 {
 				t.Errorf("cluster actions = %v, want none", actions)

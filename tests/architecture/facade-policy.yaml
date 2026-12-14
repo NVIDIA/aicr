@@ -461,7 +461,7 @@ constrained:
       CLI-only. ParsePhaseSelection and Phase parse the --phase flag (no
       facade equivalent for flag-string parsing), and WarnPhasesAgainstRecipe
       is an advisory pre-flight warning printed before Client.ValidateState
-      runs, not a validation decision itself. ScaleRunnerUnavailable is the
+      runs, not a validation decision itself. ScaleRunnerAbsent is the
       error a live scale run ends with; the CLI returns it after
       Client.PreflightScale and before it captures a snapshot, so the verdict
       is identical to the one ValidateState reaches.
@@ -469,7 +469,7 @@ constrained:
     symbols:
       ParsePhaseSelection: behavioral
       Phase: type
-      ScaleRunnerUnavailable: behavioral
+      ScaleRunnerAbsent: behavioral
       WarnPhasesAgainstRecipe: behavioral
   pkg/validator/ctrf:
     reason: >-
