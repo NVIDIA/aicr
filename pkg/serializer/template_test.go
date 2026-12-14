@@ -704,3 +704,39 @@ func TestNewTemplateFileWriter_KeepsExistingFileUntilSerialize(t *testing.T) {
 		t.Errorf("file after Serialize = %q, want %q", got, "new")
 	}
 }
+
+// Only the first Serialize truncates: a second truncation would drop the
+// first document and leave the file offset past the new end.
+func TestNewTemplateFileWriter_SecondSerializeAppends(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := filepath.Join(dir, "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("{{ .v }}\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	outputPath := filepath.Join(dir, "out.txt")
+	if err := os.WriteFile(outputPath, []byte("a longer document than the two written next"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewTemplateFileWriter(templatePath, outputPath)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for _, v := range []string{"one", "two"} {
+		if err = writer.Serialize(context.Background(), map[string]string{"v": v}); err != nil {
+			t.Fatalf("Serialize(%q) error = %v", v, err)
+		}
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if want := "one\ntwo\n"; string(got) != want {
+		t.Errorf("file after two Serialize calls = %q, want %q", got, want)
+	}
+}

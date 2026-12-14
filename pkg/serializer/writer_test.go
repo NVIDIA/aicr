@@ -351,6 +351,42 @@ func TestNewFileWriterOrStdout_KeepsExistingFileUntilSerialize(t *testing.T) {
 	}
 }
 
+// Only the first Serialize truncates: a second truncation would drop the
+// first document and leave the file offset past the new end.
+func TestNewFileWriterOrStdout_SecondSerializeAppends(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.json")
+	previous := `{"previous":"a longer document than the two written next"}`
+	if err := os.WriteFile(path, []byte(previous), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewFileWriterOrStdout(FormatJSON, path)
+	if err != nil {
+		t.Fatalf("NewFileWriterOrStdout() error = %v", err)
+	}
+	closer, ok := writer.(Closer)
+	if !ok {
+		t.Fatal("file writer is not a Closer")
+	}
+	t.Cleanup(func() { _ = closer.Close() })
+
+	for _, v := range []string{"b", "c"} {
+		if err = writer.Serialize(context.Background(), map[string]string{"a": v}); err != nil {
+			t.Fatalf("Serialize(%q) error = %v", v, err)
+		}
+	}
+	if err = closer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if want := "{\n  \"a\": \"b\"\n}\n{\n  \"a\": \"c\"\n}\n"; string(got) != want {
+		t.Errorf("file after two Serialize calls = %q, want %q", got, want)
+	}
+}
+
 func TestNewFileWriterOrStdout_NonRegularFile(t *testing.T) {
 	writer, err := NewFileWriterOrStdout(FormatJSON, os.DevNull)
 	if err != nil {
