@@ -39,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	ggcrremote "github.com/google/go-containerregistry/pkg/v1/remote"
@@ -379,7 +380,11 @@ func TestImageResolverResolveAllLooksUpEachImageOnce(t *testing.T) {
 		host + "/team/missing:v1",
 		host + "/team/app",
 	}
-	for i, result := range resolver.ResolveAll(t.Context(), refs) {
+	results := resolver.ResolveAll(t.Context(), refs)
+	if len(results) != len(refs) {
+		t.Fatalf("ResolveAll() returned %d results, want %d", len(results), len(refs))
+	}
+	for i, result := range results {
 		if result.Reference != refs[i] {
 			t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
 		}
@@ -1182,6 +1187,35 @@ func TestImageResolverBoundsManifestRedirects(t *testing.T) {
 // TestImageResolverKeepsTokenRequestOnItsHost checks that an OAuth token POST,
 // whose body holds the stored identity token, follows a 307 only on its own
 // host. The other host is named localhost, which no IP address check refuses.
+// TestImageResolverWithholdsRelativeTokenRedirectQuery checks that a token
+// request stopped by its redirect limit, whose last Location is a relative
+// signed URL, fails without the signature.
+func TestImageResolverWithholdsRelativeTokenRedirectQuery(t *testing.T) {
+	const signature = "aicr-test-signature"
+	host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case "/token":
+				w.Header().Set("Location", "/token?sig="+signature)
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
+	pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, `"/token": stopped after 10 redirects`)
+	if err != nil && strings.Contains(err.Error(), signature) {
+		t.Errorf("error %q contains the redirect's signature", err)
+	}
+}
+
 func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	const (
 		identityToken = "aicr-test-identity-token"
@@ -1353,6 +1387,16 @@ func TestLoadCredentialConfig(t *testing.T) {
 				t.Setenv("XDG_RUNTIME_DIR", other)
 				writeTestFile(t, filepath.Join(other, "containers", "auth.json"), authFile("runtime"))
 			}},
+		{name: "DOCKER_CONFIG that cannot be searched", wantErr: true,
+			setup: func(t *testing.T, _, other string) {
+				locked := lockedDirectory(t, other, "config.json")
+				t.Setenv("DOCKER_CONFIG", locked)
+			}},
+		{name: "XDG_RUNTIME_DIR that cannot be searched", wantErr: true,
+			setup: func(t *testing.T, _, other string) {
+				locked := lockedDirectory(t, other, filepath.Join("containers", "auth.json"))
+				t.Setenv("XDG_RUNTIME_DIR", locked)
+			}},
 		{name: "unparseable REGISTRY_AUTH_FILE", wantErr: true,
 			setup: func(t *testing.T, _, other string) {
 				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
@@ -1387,6 +1431,83 @@ func TestLoadCredentialConfig(t *testing.T) {
 	}
 }
 
+// lockedDirectory writes file under a new directory in parent, then takes
+// away the permission to search that directory until the test ends.
+func lockedDirectory(t *testing.T, parent, file string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot search")
+	}
+	dir := filepath.Join(parent, "locked")
+	writeTestFile(t, filepath.Join(dir, file), []byte("{}"))
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatalf("lock directory: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // the test's own temp directory
+			t.Errorf("unlock directory: %v", err)
+		}
+	})
+	return dir
+}
+
+// TestLoadAuthFileRenamesDockerHubKeys checks that a Podman auth file's
+// docker.io credentials are read for Docker Hub images, and that a Docker Hub
+// key the file also holds is kept.
+func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
+	tests := []struct {
+		name       string
+		keys       []string
+		repository string
+		wantUser   string
+	}{
+		{name: "docker.io registry key", keys: []string{"docker.io"},
+			repository: "library/busybox", wantUser: "docker.io"},
+		{name: "docker.io repository key, same repository", keys: []string{"docker.io/team/app"},
+			repository: "team/app", wantUser: "docker.io/team/app"},
+		{name: "docker.io repository key, other repository", keys: []string{"docker.io/team/app"},
+			repository: "team/other"},
+		{name: "Docker Hub key held beside docker.io", keys: []string{"docker.io", authn.DefaultAuthKey},
+			repository: "library/busybox", wantUser: "https+index.docker.io/v1/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			auths := map[string]map[string]string{}
+			for _, key := range tt.keys {
+				user := strings.ReplaceAll(key, "://", "+")
+				auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
+			}
+			data, err := json.Marshal(map[string]any{"auths": auths, "credHelpers": map[string]string{"docker.io": "hub"}})
+			if err != nil {
+				t.Fatalf("marshal auth file: %v", err)
+			}
+			path := filepath.Join(t.TempDir(), "auth.json")
+			writeTestFile(t, path, data)
+			cf, err := loadAuthFile(path)
+			if err != nil {
+				t.Fatalf("loadAuthFile() error = %v", err)
+			}
+			if got := cf.CredentialHelpers[authn.DefaultAuthKey]; got != "hub" {
+				t.Errorf("Docker Hub credential helper = %q, want %q", got, "hub")
+			}
+			// The helper does not exist, so the credentials are read from the file.
+			cf.CredentialHelpers = nil
+			target, err := name.NewRepository(tt.repository)
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if err != nil {
+				t.Fatalf("readAuthConfig() error = %v", err)
+			}
+			if got.Username != tt.wantUser {
+				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
 // TestReadAuthConfigKeepsRepositoryCredentialToItsRepository checks that a
 // credential keyed by one repository is never read for another on the same
 // registry, while registry keys, scheme-prefixed ones included, still are.
@@ -1410,6 +1531,8 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 			repository: "team/other", wantUser: "https+" + registry},
 		{name: "scheme-prefixed registry key with a version path", keys: []string{"https://" + registry + "/v1/"},
 			repository: "team/other", wantUser: "https+" + registry + "/v1/"},
+		{name: "scheme-less registry key with a version path", keys: []string{registry + "/v1/"},
+			repository: "team/other", wantUser: registry + "/v1/"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1897,6 +2020,15 @@ func TestSafeLookupCause(t *testing.T) {
 		{name: "realm quoted in go-containerregistry's own error drops the query and fragment",
 			err:  stderrors.New(`refusing token-server redirect to "` + tokenURL + `#aicr-test-secret": denied`),
 			want: `refusing token-server redirect to "https://auth.example.com/token": denied`},
+		{name: "refused relative redirect drops the query and fragment",
+			err:  &url.Error{Op: "Get", URL: "/token?sig=aicr-test-secret#aicr-test-secret", Err: stderrors.New("stopped after 10 redirects")},
+			want: `Get "/token": stopped after 10 redirects`},
+		{name: "refused scheme-relative redirect drops the query",
+			err:  &url.Error{Op: "Get", URL: "//storage.example.com/blob?sig=aicr-test-secret", Err: stderrors.New("denied")},
+			want: `Get "//storage.example.com/blob": denied`},
+		{name: "refused absolute redirect drops the userinfo and query",
+			err:  &url.Error{Op: "Get", URL: "https://user:aicr-test-secret@storage.example.com/blob?sig=aicr-test-secret", Err: stderrors.New("denied")},
+			want: `Get "https://storage.example.com/blob": denied`},
 		{name: "other errors keep their text", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
 	}
 	for _, tt := range tests {

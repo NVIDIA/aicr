@@ -21,6 +21,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -178,32 +179,49 @@ func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.
 // exists in $DOCKER_CONFIG, or in $HOME/.docker when DOCKER_CONFIG is empty,
 // and otherwise the first of REGISTRY_AUTH_FILE and containers/auth.json,
 // under XDG_RUNTIME_DIR or the XDG configuration directory, that exists.
-// found reports whether any does.
+// found reports whether any does. It returns an error when a location cannot
+// be checked, or the file it finds cannot be read or parsed.
 func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
 	home, homeErr := os.UserHomeDir()
 	dockerDir := os.Getenv("DOCKER_CONFIG")
 	if dockerDir == "" && homeErr == nil {
 		dockerDir = filepath.Join(home, ".docker")
 	}
-	if dockerDir != "" && isFile(filepath.Join(dockerDir, "config.json")) {
-		// An empty directory would make Load read the directory it cached on
-		// its first call.
-		cf, err = dockerconfig.Load(dockerDir)
-		if err != nil {
-			return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", err)
+	if dockerDir != "" {
+		exists, statErr := isFile(filepath.Join(dockerDir, "config.json"))
+		if statErr != nil {
+			return nil, false, statErr
 		}
-		return cf, true, nil
+		if exists {
+			// An empty directory would make Load read the directory it cached
+			// on its first call.
+			cf, err = dockerconfig.Load(dockerDir)
+			if err != nil {
+				return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", err)
+			}
+			return cf, true, nil
+		}
 	}
 	configDir := os.Getenv("XDG_CONFIG_HOME")
 	if configDir == "" && homeErr == nil {
 		configDir = filepath.Join(home, ".config")
 	}
-	podmanAuth := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "containers", "auth.json")
-	if (os.Getenv("XDG_RUNTIME_DIR") == "" || !isFile(podmanAuth)) && configDir != "" {
-		podmanAuth = filepath.Join(configDir, "containers", "auth.json")
+	var candidates []string
+	if path := os.Getenv("REGISTRY_AUTH_FILE"); path != "" {
+		candidates = append(candidates, filepath.Clean(path))
 	}
-	for _, path := range []string{filepath.Clean(os.Getenv("REGISTRY_AUTH_FILE")), filepath.Clean(podmanAuth)} {
-		if isFile(path) {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		candidates = append(candidates, filepath.Join(dir, "containers", "auth.json"))
+	}
+	if configDir != "" {
+		candidates = append(candidates, filepath.Join(configDir, "containers", "auth.json"))
+	}
+	for _, path := range candidates {
+		exists, statErr := isFile(path)
+		if statErr != nil {
+			return nil, false, statErr
+		}
+		if exists {
 			cf, err = loadAuthFile(path)
 			return cf, err == nil, err
 		}
@@ -211,7 +229,8 @@ func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
 	return nil, false, nil
 }
 
-// loadAuthFile parses the Podman auth file at path as a Docker configuration.
+// loadAuthFile parses the Podman auth file at path as a Docker configuration,
+// with its Docker Hub keys renamed by withDockerHubKeys.
 func loadAuthFile(path string) (*configfile.ConfigFile, error) {
 	f, err := os.Open(path) //nolint:gosec // the path is the user's own auth file
 	if err != nil {
@@ -222,12 +241,54 @@ func loadAuthFile(path string) (*configfile.ConfigFile, error) {
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "parse the registry auth file", err)
 	}
+	cf.AuthConfigs = withDockerHubKeys(cf.AuthConfigs)
+	cf.CredentialHelpers = withDockerHubKeys(cf.CredentialHelpers)
 	return cf, nil
 }
 
-func isFile(path string) bool {
+// withDockerHubKeys returns a copy of entries in which a docker.io key becomes
+// https://index.docker.io/v1/ and a docker.io/<path> key becomes
+// index.docker.io/<path>, the keys a Docker configuration gives Docker Hub,
+// unless entries already holds the new key.
+func withDockerHubKeys[V any](entries map[string]V) map[string]V {
+	renamed := make(map[string]V, len(entries))
+	for key, value := range entries {
+		renamed[key] = value
+	}
+	for key, value := range entries {
+		var hubKey string
+		switch {
+		case key == dockerHubPodmanKey:
+			hubKey = authn.DefaultAuthKey
+		case strings.HasPrefix(key, dockerHubPodmanKey+"/"):
+			hubKey = name.DefaultRegistry + strings.TrimPrefix(key, dockerHubPodmanKey)
+		default:
+			continue
+		}
+		if _, held := entries[hubKey]; !held {
+			delete(renamed, key)
+			renamed[hubKey] = value
+		}
+	}
+	return renamed
+}
+
+// dockerHubPodmanKey is the key a Podman auth file gives Docker Hub.
+const dockerHubPodmanKey = "docker.io"
+
+// isFile reports whether path is a file. A path that does not exist is not
+// one, and any other failure to check, such as a directory the process cannot
+// search, is an error.
+func isFile(path string) (bool, error) {
 	fi, err := os.Stat(path) //nolint:gosec // only the user's own credential locations
-	return err == nil && !fi.IsDir()
+	switch {
+	case err == nil:
+		return !fi.IsDir(), nil
+	case stderrors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, apperrors.Wrap(apperrors.ErrCodeInternal, "check a registry credential file", err)
+	}
 }
 
 // readAuthConfig returns target's credential from cf, held under its
@@ -270,14 +331,20 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 // withoutRepositoryKeys returns a copy of cf without the credentials keyed by
 // a repository, such as registry.example.com/team/app, which a read of their
 // registry would otherwise match. A key with a scheme, such as
-// https://index.docker.io/v1/, names a registry.
+// https://index.docker.io/v1/, names a registry, and so does a key whose only
+// path is an API version, such as registry.example.com/v1/.
 func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 	scoped := *cf
 	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
 	for key, auth := range cf.AuthConfigs {
 		_, path, _ := strings.Cut(key, "/")
-		if strings.Contains(key, "://") || strings.Trim(path, "/") == "" {
+		switch strings.Trim(path, "/") {
+		case "", "v1", "v2":
 			scoped.AuthConfigs[key] = auth
+		default:
+			if strings.Contains(key, "://") {
+				scoped.AuthConfigs[key] = auth
+			}
 		}
 	}
 	return &scoped
@@ -846,8 +913,14 @@ func safeLookupCause(tag name.Tag, err error) error {
 	// credential, and quotes the response, which can hold one too.
 	response, ok := stderrors.AsType[*transport.Error](err)
 	if !ok {
+		text := withoutTokenResponse(err.Error())
+		// A refused redirect's url.Error quotes its Location as written, which
+		// can be relative and so escapes urlQuery.
+		if urlErr, isURLErr := stderrors.AsType[*url.Error](err); isURLErr {
+			text = strings.ReplaceAll(text, strconv.Quote(urlErr.URL), strconv.Quote(withoutURLQuery(urlErr.URL)))
+		}
 		// Token request and realm URLs are quoted in several errors.
-		return stderrors.New(urlQuery.ReplaceAllString(withoutTokenResponse(err.Error()), "$1"))
+		return stderrors.New(urlQuery.ReplaceAllString(text, "$1"))
 	}
 	text := fmt.Sprintf("status %d %s", response.StatusCode, http.StatusText(response.StatusCode))
 	if req := response.Request; req != nil && req.URL != nil {
@@ -881,6 +954,19 @@ var registryErrorCodes = []transport.ErrorCode{
 // urlQuery matches a URL's query and fragment, keeping the part before them
 // as its first group.
 var urlQuery = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'?#]*)[?#][^\s"']*`)
+
+// withoutURLQuery returns ref, an absolute or relative URL, without its
+// userinfo, query and fragment, or a placeholder when ref does not parse.
+func withoutURLQuery(ref string) string {
+	u, err := url.Parse(ref)
+	if err != nil {
+		return "(unparsed URL withheld)"
+	}
+	u.User = nil
+	u.RawQuery, u.ForceQuery = "", false
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
+}
 
 // noTokenInResponse begins go-containerregistry v0.22.1's error for a token
 // response that parses but carries no token. The error goes on to quote the
