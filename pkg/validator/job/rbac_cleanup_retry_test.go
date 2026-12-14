@@ -15,8 +15,10 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -44,10 +46,15 @@ func shrinkRBACDeleteRetry(t *testing.T, budget time.Duration) {
 	t.Cleanup(func() { rbacDeleteRetryBudget, rbacDeleteRetryInterval = oldBudget, oldInterval })
 }
 
+// rbacTestNS is the namespace the cleanup retry tests run in.
+const rbacTestNS = "ns"
+
 // rbacClientset holds the per-run ServiceAccount and ClusterRoleBinding, and
 // counts delete calls per resource. failCRB decides the error for the Nth
-// ClusterRoleBinding delete (nil lets the delete through).
-func rbacClientset(ns, runID string, failCRB func(n int) error) (*k8sfake.Clientset, *int, *int) {
+// ClusterRoleBinding delete (nil lets the delete through); failSA does the
+// same for the ServiceAccount, and may itself be nil.
+func rbacClientset(runID string, failCRB, failSA func(n int) error) (*k8sfake.Clientset, *int, *int) {
+	const ns = rbacTestNS
 	cs := k8sfake.NewSimpleClientset( //nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: ServiceAccountName(runID), Namespace: ns}},
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: ClusterRoleBindingName(runID)}},
@@ -62,6 +69,11 @@ func rbacClientset(ns, runID string, failCRB func(n int) error) (*k8sfake.Client
 			}
 		case "serviceaccounts":
 			saDeletes++
+			if failSA != nil {
+				if err := failSA(saDeletes); err != nil {
+					return true, nil, err
+				}
+			}
 		}
 		return false, nil, nil
 	})
@@ -78,13 +90,13 @@ func refused() error {
 // binding is revoked once it is back instead of being left behind.
 func TestCleanupRBAC_RetriesTransientDelete(t *testing.T) {
 	shrinkRBACDeleteRetry(t, 5*time.Second)
-	const ns, runID = "ns", "run-retry"
-	cs, crbDeletes, saDeletes := rbacClientset(ns, runID, func(n int) error {
+	const ns, runID = rbacTestNS, "run-retry"
+	cs, crbDeletes, saDeletes := rbacClientset(runID, func(n int) error {
 		if n <= 2 {
 			return refused()
 		}
 		return nil
-	})
+	}, nil)
 
 	if err := CleanupRBAC(context.Background(), cs, ns, runID); err != nil {
 		t.Fatalf("CleanupRBAC() error = %v, want nil after the apiserver recovers", err)
@@ -105,10 +117,10 @@ func TestCleanupRBAC_RetriesTransientDelete(t *testing.T) {
 // ServiceAccount delete still runs.
 func TestCleanupRBAC_NonTransientNotRetried(t *testing.T) {
 	shrinkRBACDeleteRetry(t, 5*time.Second)
-	const ns, runID = "ns", "run-forbidden"
-	cs, crbDeletes, saDeletes := rbacClientset(ns, runID, func(int) error {
+	const ns, runID = rbacTestNS, "run-forbidden"
+	cs, crbDeletes, saDeletes := rbacClientset(runID, func(int) error {
 		return apierrors.NewForbidden(rbacv1.Resource("clusterrolebindings"), "x", stderrors.New("rbac"))
-	})
+	}, nil)
 
 	err := CleanupRBAC(context.Background(), cs, ns, runID)
 	if err == nil || !strings.Contains(err.Error(), "failed to delete ClusterRoleBinding") {
@@ -123,12 +135,15 @@ func TestCleanupRBAC_NonTransientNotRetried(t *testing.T) {
 }
 
 // TestCleanupRBAC_BudgetExhausted pins that an apiserver that stays down
-// bounds the retry: cleanup returns within the budget, reports the apiserver
-// error rather than a bare deadline, and still attempts the ServiceAccount.
+// bounds the retry: cleanup returns within the budget, paced by the retry
+// interval, reports the apiserver error rather than a bare deadline, and still
+// attempts the ServiceAccount.
 func TestCleanupRBAC_BudgetExhausted(t *testing.T) {
-	shrinkRBACDeleteRetry(t, 50*time.Millisecond)
-	const ns, runID = "ns", "run-down"
-	cs, crbDeletes, saDeletes := rbacClientset(ns, runID, func(int) error { return refused() })
+	const budget, interval = 200 * time.Millisecond, 20 * time.Millisecond
+	shrinkRBACDeleteRetry(t, budget)
+	rbacDeleteRetryInterval = interval
+	const ns, runID = rbacTestNS, "run-down"
+	cs, crbDeletes, saDeletes := rbacClientset(runID, func(int) error { return refused() }, nil)
 
 	// The outer deadline only stops a regression that ignores the budget;
 	// the elapsed check below is what catches it.
@@ -145,8 +160,83 @@ func TestCleanupRBAC_BudgetExhausted(t *testing.T) {
 	if *crbDeletes < 2 {
 		t.Errorf("ClusterRoleBinding deletes = %d, want at least 2 (retried within the budget)", *crbDeletes)
 	}
+	// Jitter only lengthens a wait, so the budget fits at most
+	// budget/interval waits; a retry that ignored the interval would make
+	// hundreds of attempts.
+	if maxDeletes := int(budget/interval) + 1; *crbDeletes > maxDeletes {
+		t.Errorf("ClusterRoleBinding deletes = %d, want at most %d (paced by the retry interval)", *crbDeletes, maxDeletes)
+	}
 	if *saDeletes != 1 {
 		t.Errorf("ServiceAccount deletes = %d, want 1 (still attempted)", *saDeletes)
+	}
+}
+
+// TestCleanupRBAC_ServiceAccountRetriesOnItsOwnBudget pins that the
+// ServiceAccount delete retries a transient failure too, under a budget of its
+// own: the binding delete uses its whole budget first, and the ServiceAccount
+// delete must still get fresh time to retry to success rather than run on an
+// expired context.
+func TestCleanupRBAC_ServiceAccountRetriesOnItsOwnBudget(t *testing.T) {
+	shrinkRBACDeleteRetry(t, 200*time.Millisecond)
+	const ns, runID = rbacTestNS, "run-sa"
+	cs, _, saDeletes := rbacClientset(runID,
+		func(int) error { return refused() },
+		func(n int) error {
+			if n <= 2 {
+				return refused()
+			}
+			return nil
+		})
+
+	err := CleanupRBAC(context.Background(), cs, ns, runID)
+	if err == nil || !strings.Contains(err.Error(), "ClusterRoleBinding") {
+		t.Fatalf("CleanupRBAC() error = %v, want the ClusterRoleBinding failure", err)
+	}
+	if strings.Contains(err.Error(), "ServiceAccount") {
+		t.Errorf("CleanupRBAC() error = %v, want no ServiceAccount failure", err)
+	}
+	if *saDeletes != 3 {
+		t.Errorf("ServiceAccount deletes = %d, want 3 (two refused, then success)", *saDeletes)
+	}
+	if _, getErr := cs.CoreV1().ServiceAccounts(ns).Get(context.Background(), ServiceAccountName(runID), metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Errorf("ServiceAccount still present after cleanup: err = %v", getErr)
+	}
+}
+
+// TestCleanupRBAC_RetryLogLevels pins the log levels of a failure streak: the
+// first failure warns, repeats log at debug. It replaces the default logger,
+// so it must not run in parallel.
+func TestCleanupRBAC_RetryLogLevels(t *testing.T) {
+	shrinkRBACDeleteRetry(t, 5*time.Second)
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(prev)
+
+	const ns, runID = rbacTestNS, "run-log"
+	cs, _, _ := rbacClientset(runID, func(n int) error {
+		if n <= 3 {
+			return refused()
+		}
+		return nil
+	}, nil)
+	if err := CleanupRBAC(context.Background(), cs, ns, runID); err != nil {
+		t.Fatalf("CleanupRBAC() error = %v", err)
+	}
+
+	var levels []string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if !strings.Contains(line, "RBAC delete failed on a transient apiserver error") {
+			continue
+		}
+		for _, lvl := range []string{"WARN", "DEBUG"} {
+			if strings.Contains(line, "level="+lvl) {
+				levels = append(levels, lvl)
+			}
+		}
+	}
+	if got, want := strings.Join(levels, ","), "WARN,DEBUG,DEBUG"; got != want {
+		t.Errorf("retry log levels = %s, want %s", got, want)
 	}
 }
 
@@ -154,6 +244,9 @@ func TestCleanupRBAC_BudgetExhausted(t *testing.T) {
 // doc comment states: both deletes can use their whole budget inside the
 // callers' cleanup context, so the ServiceAccount delete always gets a turn.
 func TestRBACDeleteRetryBudgetFitsCleanupTimeout(t *testing.T) {
+	if defaults.K8sRBACDeleteRetryInterval <= 0 {
+		t.Errorf("K8sRBACDeleteRetryInterval = %v, want > 0 so retries are paced", defaults.K8sRBACDeleteRetryInterval)
+	}
 	if 2*defaults.K8sRBACDeleteRetryBudget >= defaults.K8sCleanupTimeout {
 		t.Errorf("2 x K8sRBACDeleteRetryBudget (%v) must be less than K8sCleanupTimeout (%v)",
 			2*defaults.K8sRBACDeleteRetryBudget, defaults.K8sCleanupTimeout)

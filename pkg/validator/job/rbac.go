@@ -160,13 +160,13 @@ func CleanupRBAC(ctx context.Context, clientset kubernetes.Interface, namespace,
 	if err := deleteWithRetry(ctx, "ClusterRoleBinding", crbName, func(ctx context.Context) error {
 		return clientset.RbacV1().ClusterRoleBindings().Delete(ctx, crbName, metav1.DeleteOptions{})
 	}); err != nil {
-		errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ClusterRoleBinding", err))
+		errs = append(errs, err)
 	}
 
 	if err := deleteWithRetry(ctx, "ServiceAccount", saName, func(ctx context.Context) error {
 		return clientset.CoreV1().ServiceAccounts(namespace).Delete(ctx, saName, metav1.DeleteOptions{})
 	}); err != nil {
-		errs = append(errs, errors.Wrap(errors.ErrCodeInternal, "failed to delete ServiceAccount", err))
+		errs = append(errs, err)
 	}
 
 	if len(errs) > 0 {
@@ -186,6 +186,11 @@ func CleanupRBAC(ctx context.Context, clientset kubernetes.Interface, namespace,
 	return nil
 }
 
+// rbacDeleteRetryJitterFactor spreads each retry wait by up to +20%, matching
+// the Job watch resume in pkg/k8s/pod, so runs cleaning up against the same
+// recovering apiserver do not retry in lockstep.
+const rbacDeleteRetryJitterFactor = 0.2
+
 // rbacDeleteRetryBudget and rbacDeleteRetryInterval are package vars only so
 // tests can shrink them; production code never reassigns them.
 var (
@@ -195,9 +200,9 @@ var (
 
 // deleteWithRetry runs del until it succeeds, reports NotFound, fails with an
 // error that is not transient, or rbacDeleteRetryBudget (or ctx) runs out. It
-// returns the last delete error, so the caller's message names the apiserver
-// failure; that error is a context deadline when the budget expired during an
-// attempt that never got a reply.
+// returns the last delete error wrapped with the kind and name, so the message
+// names the apiserver failure; that error is a context deadline when the
+// budget expired during an attempt that never got a reply.
 func deleteWithRetry(ctx context.Context, kind, name string, del func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, rbacDeleteRetryBudget)
 	defer cancel()
@@ -207,7 +212,7 @@ func deleteWithRetry(ctx context.Context, kind, name string, del func(context.Co
 			return nil
 		}
 		if ctx.Err() != nil || !pod.IsTransientAPIError(err) {
-			return err
+			return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to delete %s %s", kind, name), err)
 		}
 		level := slog.LevelWarn
 		if attempt > 1 {
@@ -217,8 +222,8 @@ func deleteWithRetry(ctx context.Context, kind, name string, del func(context.Co
 			"kind", kind, "name", name, "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
-			return err
-		case <-time.After(wait.Jitter(rbacDeleteRetryInterval, 0.2)):
+			return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to delete %s %s", kind, name), err)
+		case <-time.After(wait.Jitter(rbacDeleteRetryInterval, rbacDeleteRetryJitterFactor)):
 		}
 	}
 }
