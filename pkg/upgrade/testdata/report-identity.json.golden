@@ -118,5 +118,11 @@
   "atRisk": {
     "scanned": false,
     "reason": "no cluster access requested"
+  },
+  "crdOwners": {
+    "checked": false,
+    "reason": "no cluster access requested",
+    "expected": 0,
+    "installed": 0
   }
 }

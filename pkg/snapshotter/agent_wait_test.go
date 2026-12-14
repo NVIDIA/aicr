@@ -16,6 +16,7 @@ package snapshotter
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,10 +26,13 @@ import (
 	"aicr.run/pkg/k8s/agent"
 	"aicr.run/pkg/k8s/labels"
 	"aicr.run/pkg/k8s/pod"
+	authv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // awaitReturnTimeout bounds how long a test waits for awaitAgentResult to
@@ -300,6 +304,78 @@ func TestAwaitAgentResult_RealDeployer(t *testing.T) {
 			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
 			if data != nil {
 				t.Errorf("snapshot = %q, want an earlier run's snapshot never returned", data)
+			}
+		})
+	}
+}
+
+// TestDeployAndWaitForResult_AutoInjectedSelectorTimeout checks a Job wait
+// timeout on the auto-injected GPU selector. The error names the selector and
+// suggests --require-gpu only when privileged. The pod targets GPU nodes
+// without a GPU request, and the caller's NodeSelector stays nil.
+func TestDeployAndWaitForResult_AutoInjectedSelectorTimeout(t *testing.T) {
+	const runID = "20260821-142233-9f3a1c0b7e2d4a55"
+	tests := []struct {
+		name           string
+		privileged     bool
+		requireGPU     bool
+		wantRequireGPU bool
+	}{
+		{name: "privileged", privileged: true, wantRequireGPU: true},
+		{name: "restricted with RequireGPU", requireGPU: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientset := fake.NewClientset(gpuNode())
+			clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &authv1.SelfSubjectAccessReview{
+					Status: authv1.SubjectAccessReviewStatus{Allowed: true},
+				}, nil
+			})
+			cfg := &AgentConfig{
+				Namespace:  "aicr",
+				Image:      "ghcr.io/nvidia/aicr:test",
+				Privileged: tt.privileged,
+				RequireGPU: tt.requireGPU,
+				Timeout:    100 * time.Millisecond,
+			}
+			agentOutput, ownsOutput, err := agentConfigMapTarget(cfg, runID)
+			if err != nil {
+				t.Fatalf("agentConfigMapTarget() error = %v", err)
+			}
+
+			_, err = deployAndWaitForResult(t.Context(), clientset, cfg, runID, agentOutput, ownsOutput)
+			if err == nil {
+				t.Fatal("deployAndWaitForResult() = nil error, want a Job wait timeout")
+			}
+
+			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+			msg := err.Error()
+			if !strings.Contains(msg, "auto-injected node selector nvidia.com/gpu.present=true") {
+				t.Errorf("error = %q, want it to name the auto-injected selector", msg)
+			}
+			if got := strings.Contains(msg, "--require-gpu"); got != tt.wantRequireGPU {
+				t.Errorf("error mentions --require-gpu = %v, want %v: %q", got, tt.wantRequireGPU, msg)
+			}
+
+			jobs, err := clientset.BatchV1().Jobs(cfg.Namespace).List(t.Context(), metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("list Jobs: %v", err)
+			}
+			if len(jobs.Items) != 1 {
+				t.Fatalf("Jobs = %d, want 1", len(jobs.Items))
+			}
+			podSpec := jobs.Items[0].Spec.Template.Spec
+			if got := podSpec.NodeSelector; len(got) != 1 || got["nvidia.com/gpu.present"] != "true" {
+				t.Errorf("pod NodeSelector = %v, want only nvidia.com/gpu.present=true", got)
+			}
+			for _, c := range podSpec.Containers {
+				if _, ok := c.Resources.Limits["nvidia.com/gpu"]; ok {
+					t.Errorf("container %q limits = %v, want no nvidia.com/gpu", c.Name, c.Resources.Limits)
+				}
+			}
+			if cfg.NodeSelector != nil {
+				t.Errorf("caller's NodeSelector = %v after the run, want it left nil", cfg.NodeSelector)
 			}
 		})
 	}

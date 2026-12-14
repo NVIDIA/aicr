@@ -20,13 +20,13 @@ import (
 )
 
 // Validation reads run-scoped copies in its own namespace, runs only the
-// deployment phase, pushes unsigned evidence to the run's tag and never
-// allows mutable validator tags; the pre-provisioned validator identity is
-// passed only from AICR v1.1.0.
+// deployment phase as the pre-provisioned validator identity, pushes
+// unsigned evidence to the run's tag, reports its digest and never allows
+// mutable validator tags.
 func TestValidationArgs(t *testing.T) {
 	t.Parallel()
 	r := request(StageValidation)
-	v := &Validation{AICRVersion: "v1.0.0", Evidence: "oci://registry.test/aicr/cluster/evidence/cluster:run-" + runID,
+	v := &Validation{Evidence: "oci://registry.test/aicr/cluster/evidence/cluster:run-" + runID,
 		PlainHTTP: true, ValidatorServiceAccount: "aicr-validator"}
 	want := []string{
 		"--recipe", "cm://aicr-validation/aicr-validation-" + runID + "-to",
@@ -34,20 +34,15 @@ func TestValidationArgs(t *testing.T) {
 		"--namespace", "aicr-validation", "--phase", "deployment", "--fail-on-error=true",
 		"--output", "/scratch/report.json", "--emit-attestation", "/scratch/evidence",
 		"--push", "oci://registry.test/aicr/cluster/evidence/cluster:run-" + runID, "--no-sign", "--plain-http",
+		"--validator-service-account-name", "aicr-validator", "--image-refs", "/dev/termination-log",
 	}
 	if got := ValidationArgs(r, v); !slices.Equal(got, want) {
 		t.Fatalf("ValidationArgs() = %v\nwant %v", got, want)
 	}
-	// A signing key is ignored on v1.0.x: config validation refuses it there.
-	v.SigningKey = "awskms:///alias/aicr-evidence"
-	if got := ValidationArgs(r, v); !slices.Equal(got, want) {
-		t.Fatalf("v1.0.0 ValidationArgs() with a key = %v", got)
-	}
-	v.AICRVersion, v.PlainHTTP, v.SigningKey = "v1.1.0", false, ""
-	v11 := []string{"--no-sign", "--validator-service-account-name", "aicr-validator", "--image-refs", "/dev/termination-log"}
+	v.PlainHTTP = false
 	got := ValidationArgs(r, v)
-	if !slices.Equal(got[len(got)-len(v11):], v11) || slices.Contains(got, "--plain-http") {
-		t.Fatalf("v1.1.0 ValidationArgs() = %v", got)
+	if slices.Contains(got, "--plain-http") {
+		t.Fatalf("ValidationArgs() without plain HTTP = %v", got)
 	}
 	for _, tc := range []struct {
 		tlog bool

@@ -34,6 +34,12 @@ readonly IMAGE_PAIRS=(
 # name the gate image by tag alone. The operator runs the aicr image by
 # digest. Every other version alias waits for the full release gate.
 readonly OPERATOR_GATE_KEYS=(conformance deployment gate performance)
+# Every platform digest carries a Test Result attestation signed by the
+# workflow that ran the five release checks (check-images.yaml), and
+# promotion requires it to have passed every one of them.
+readonly CHECK_RESULTS_PREDICATE='https://in-toto.io/attestation/test-result/v0.1'
+readonly CHECK_RESULTS_SIGNER='NVIDIA/aicr/.github/workflows/check-images.yaml'
+readonly REQUIRED_CHECKS_JSON='["image-malware-scan","image-secret-scan","image-vulnerability-scan","source-codeql","source-license-check"]'
 
 AICR_NETWORK_TIMEOUT_SECONDS="${AICR_NETWORK_TIMEOUT_SECONDS:-120}"
 if [[ ! "${AICR_NETWORK_TIMEOUT_SECONDS}" =~ ^[0-9]+$ ]] ||
@@ -217,6 +223,33 @@ validate_platforms_and_labels() {
     ' <<<"${config}" >/dev/null ||
       die "${reference} ${platform} has incorrect release labels"
   done
+}
+
+verify_check_results() {
+  local image="$1" index="$2" manifest platforms platform digest verified
+  manifest="$(run_network crane manifest "${image}@${index}")" || die "failed to inspect ${image}@${index}"
+  platforms="$(jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture)\t\(.digest)"' <<<"${manifest}")" ||
+    die "failed to read the platform digests of ${image}@${index}"
+  [[ "$(cut -f1 <<<"${platforms}" | sort | paste -sd, -)" == "linux/amd64,linux/arm64" ]] ||
+    die "${image}@${index} must list exactly linux/amd64 and linux/arm64"
+  while IFS=$'\t' read -r platform digest; do
+    validate_digest "${digest}"
+    verified="$(run_network gh attestation verify "oci://${image}@${digest}" \
+      --repo NVIDIA/aicr \
+      --signer-workflow "${CHECK_RESULTS_SIGNER}" \
+      --source-ref "refs/tags/${RELEASE_TAG}" \
+      --source-digest "${GITHUB_SHA}" \
+      --predicate-type "${CHECK_RESULTS_PREDICATE}" \
+      --deny-self-hosted-runners \
+      --format json </dev/null)" || die "check results verification failed for ${image}@${digest} (${platform})"
+    jq -e --argjson required "${REQUIRED_CHECKS_JSON}" '
+      any(.[]; .verificationResult.statement.predicate as $p |
+        $p.result == "PASSED" and
+        (($p.passedTests // []) | sort) == $required and
+        (($p.failedTests // []) | length) == 0)
+    ' <<<"${verified}" >/dev/null ||
+      die "${image}@${digest} (${platform}) has no check results that passed all of ${REQUIRED_CHECKS_JSON}"
+  done <<<"${platforms}"
 }
 
 resolve_candidate() {
@@ -511,6 +544,7 @@ preflight_command() {
       --signer-workflow NVIDIA/aicr/.github/workflows/attest-images.yaml \
       --source-ref "refs/tags/${RELEASE_TAG}" \
       --source-digest "${GITHUB_SHA}" >/dev/null || die "attestation verification failed for ${image}@${expected_digest}"
+    verify_check_results "${image}" "${expected_digest}"
 
     tags="$(list_tags "${image}")"
     version_state='promote'

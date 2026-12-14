@@ -105,6 +105,7 @@ func retiredAvailableOS(s *MetadataStore, criteria *Criteria) []string {
 // the subset from the query instead of hardcoding service+accelerator, so it
 // rejects cases the guard let through.
 func TestJointSufficiencySubsumesRetiredGuard(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	values := map[string][]string{

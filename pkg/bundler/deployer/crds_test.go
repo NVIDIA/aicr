@@ -195,7 +195,7 @@ func TestResolveCRDOwners_ContextCancelled(t *testing.T) {
 	}
 }
 
-// TestUsesRegistryChart_StripsRepoAliasPrefix covers registryChartName.
+// TestUsesRegistryChart_StripsRepoAliasPrefix covers the repo-alias stripping.
 // ApplyRegistryDefaults strips everything before the last "/" when defaulting
 // ref.Chart, so comparing against the unstripped defaultChart silently fails
 // for every component whose registry entry carries a repo-alias prefix, which

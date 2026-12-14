@@ -102,7 +102,7 @@ aicr bundle -r recipe.yaml -o bundle \
 
 For an arm64 control plane, use the worker labels from that section instead
 of the architecture selector. See
-[External address for the gateway](nvke-vr200-setup.md#external-address-for-the-gateway)
+[External address for the gateway](nvke-vera-rubin-nvl72-setup.md#external-address-for-the-gateway)
 for gateway access options.
 
 ## Validating

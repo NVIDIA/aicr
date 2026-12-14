@@ -33,6 +33,24 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Read the pins of the cached tools
+      id: tools-pins
+      shell: bash
+      run: |
+        set -euo pipefail
+        # One entry per binary in the cache below; keep the two lists in step.
+        pins=""
+        for key in .testing_tools.ctlptl .testing_tools.kind .testing_tools.kubectl \
+            .testing_tools.tilt .build_tools.ko .testing_tools.helm .testing_tools.yq; do
+          value=$(yq -r "${key}" .settings.yaml)
+          if [[ -z ${value} || ${value} == null ]]; then
+            echo "::error file=.settings.yaml::${key#.} is missing; the tool cache key needs it"
+            exit 1
+          fi
+          pins+="${pins:+-}${value}"
+        done
+        echo "pins=${pins}" >> "$GITHUB_OUTPUT"
+
     # Split restore/save rather than the combined `actions/cache`, and the save
     # is gated. This cache stores executables by path, so a restored entry is
     # run directly -- a strictly worse payload than the content-addressed Go
@@ -61,9 +79,10 @@ runs:
           /usr/local/bin/ko
           /usr/local/bin/helm
           /usr/local/bin/yq
-        # Cache key based on .settings.yaml - invalidates when versions change
+        # Keyed on the pins of the cached binaries only, so an unrelated
+        # .settings.yaml change keeps the cache (#4281).
         # yamllint disable-line rule:line-length
-        key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.settings.yaml') }}
+        key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools-pins.outputs.pins }}
         restore-keys: |
           e2e-tools-${{ runner.os }}-${{ runner.arch }}-
 

@@ -1782,8 +1782,9 @@ func TestMixinConstraintFailureExcludesOnlyAffectedCandidateChain(t *testing.T) 
 					Name: "kernel-gate",
 				},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{
 						{Name: "OS.kernel", Value: ">= 6.8"},
@@ -1799,8 +1800,9 @@ func TestMixinConstraintFailureExcludesOnlyAffectedCandidateChain(t *testing.T) 
 					Name: "monitoring-gate",
 				},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{
 						{Name: "Monitoring.enabled", Value: "true"},
@@ -1967,8 +1969,9 @@ func TestMixinConstraintFailurePreservesSharedAncestorsForSurvivingLeaf(t *testi
 					Name string `json:"name" yaml:"name"`
 				}{Name: "failing-mixin"},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{{Name: "GPU.ready", Value: "true"}},
 				},
@@ -1980,8 +1983,9 @@ func TestMixinConstraintFailurePreservesSharedAncestorsForSurvivingLeaf(t *testi
 					Name string `json:"name" yaml:"name"`
 				}{Name: "passing-mixin"},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{{Name: "Monitoring.enabled", Value: "true"}},
 					ComponentRefs: []ComponentRef{{
@@ -2122,8 +2126,9 @@ func TestMixinConstraintFailureDegradesForUnstatedDimension(t *testing.T) {
 					Name string `json:"name" yaml:"name"`
 				}{Name: "monitoring-gate"},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{{Name: "Monitoring.enabled", Value: "true"}},
 				},
@@ -2222,8 +2227,9 @@ func TestMixinConstraintFailClosedOnInternalEvaluatorError(t *testing.T) {
 					Name string `json:"name" yaml:"name"`
 				}{Name: "os-gate"},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{{Name: "OS.kernel.version", Value: ">= 6.8"}},
 				},
@@ -2287,8 +2293,9 @@ func TestMixinConstraintFailClosedOnUnstructuredEvaluatorError(t *testing.T) {
 					Name string `json:"name" yaml:"name"`
 				}{Name: "os-gate"},
 				Spec: struct {
-					Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
-					ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					Constraints        []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
+					ComponentRefs      []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+					RequiredComponents []string       `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 				}{
 					Constraints: []Constraint{{Name: "OS.kernel.version", Value: ">= 6.8"}},
 				},

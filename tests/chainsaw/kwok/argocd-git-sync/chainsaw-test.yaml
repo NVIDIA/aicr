@@ -218,7 +218,7 @@ spec:
               echo "--- argocd-repo-server (tail=200) ---"
               kubectl logs -n argocd deploy/argocd-repo-server --tail=200 2>&1 || true
               echo "--- argocd-application-controller (tail=200) ---"
-              # Argo CD chart 9.x ships application-controller as a StatefulSet.
+              # Argo CD chart 9.x and later ship application-controller as a StatefulSet.
               # Older charts use a Deployment. Try StatefulSet first to avoid
               # a misleading "Deployment not found" in the diagnostic dump.
               kubectl logs -n argocd statefulset/argocd-application-controller --tail=200 2>&1 \

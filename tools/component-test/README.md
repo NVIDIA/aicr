@@ -117,7 +117,7 @@ make component-cleanup DELETE_CLUSTER=true
 | `NVML_MOCK_CHART_DIGEST` | from `.settings.yaml` | Chart digest the chart is pulled by; empty pulls by `NVML_MOCK_CHART_VERSION` |
 | `GPU_PROFILE` | `a100` | GPU profile: `a100`, `h100`, `gb200`. The manifest fallback, used when Helm is missing or the chart install fails, serves `a100` only |
 | `GPU_COUNT` | `8` | GPUs per node |
-| `DRIVER_VERSION` | auto from profile | Mock driver version (e.g., `550.163.01`) |
+| `DRIVER_VERSION` | auto from profile | Mock driver version (e.g., `580.65.06`) |
 | `MOCK_READY_TIMEOUT` | `300s` | DaemonSet readiness timeout |
 
 ### Deploy (deploy-component.sh)
@@ -129,6 +129,16 @@ make component-cleanup DELETE_CLUSTER=true
 | `HELM_VALUES` | (none) | Extra `--values` file |
 | `HELM_SET` | (none) | Extra `--set` overrides (comma-separated) |
 | `AICR_BIN` | auto-detected from `dist/` | Path to aicr binary |
+
+### Per-component fixtures
+
+A component whose real inputs the bare Kind cluster cannot provide can ship
+`tools/component-test/fixtures/<component>.sh`. `deploy-component.sh` sources it
+before generating the bundle, so it can create test-only resources and append to
+`BUNDLE_EXTRA_ARGS`. `snapshot.sh` is the example: it creates a `ReadWriteOnce`
+claim in place of the chart's `ReadWriteMany` one, so the operator starts. The
+snapshot run still fails at the agent DaemonSet assert, because no Kind node
+carries `nvidia.com/gpu.present=true`, the agent's node selector.
 
 ### Health Check (run-health-check.sh)
 
@@ -172,7 +182,7 @@ make component-cleanup COMPONENT=cert-manager DELETE_CLUSTER=true
 
 For components requiring GPU resources: ensure `.settings.yaml` has `testing.component_test.nvml_mock_version`. GPU references in `values.yaml` or registry entries auto-detect; override via `TIER=gpu-aware` or set `testTier: gpu-aware` in `registry.yaml`. Customize: `GPU_PROFILE=h100 GPU_COUNT=4 make component-test ...`.
 
-This harness deploys one component at a time with its chart's values. To deploy the NFD, gpu-operator, and DRA driver folders of a Kind bundle on mocked GPUs, the cluster needs the Mokka node image, the bundle's prometheus-operator-crds folder installed first (the NFD chart renders a PodMonitor), and eight bundle-time overrides. Four point the device plugin, GFD, DCGM exporter, and DRA driver at the mock driver root. The other four turn off the validator's CUDA workload and its dev-char symlink creation, turn off the DRA driver's `ComputeDomainCliques` and `IMEXDaemonsWithDNSNames` feature gates, and set its `altProcDevices` to the mock IMEX `proc-devices` file. [`.github/workflows/gpu-operator-mokka-test.yaml`](../../.github/workflows/gpu-operator-mokka-test.yaml) runs that end to end; its header lists the setup steps and its "Generate the Kind recipe and bundle it for Mokka" step carries the overrides and why each is needed.
+This harness deploys one component at a time with its chart's values. To deploy the NFD, gpu-operator, and DRA driver folders of a Kind bundle on mocked GPUs, install the nvml-mock chart on a stock Kind cluster (its node agent registers the `nvidia` containerd runtime handler that every GPU Operator operand requests), install the bundle's prometheus-operator-crds folder first (the NFD chart renders a PodMonitor), and bundle with six overrides. Four go to gpu-operator: they turn off the validator's CUDA workload and its dev-char symlink creation, set `NVIDIA_VISIBLE_DEVICES=all` in toolkit validation so every operand can read the mocked kernel-module state, and point GFD at the node agent's machine-type file so `nvidia.com/gpu.machine` names the simulated system. Two go to the DRA driver: they point its driver root at the mock driver tree and its `altProcDevices` at the mock IMEX `proc-devices` file. [`.github/workflows/gpu-operator-mokka-test.yaml`](../../.github/workflows/gpu-operator-mokka-test.yaml) runs that end to end; its header lists the setup steps and its "Generate the Kind recipe and bundle it for Mokka" step carries the overrides and why each is needed.
 
 ## Troubleshooting
 

@@ -1,0 +1,12 @@
+attestations:
+  - attestedAt: 2026-12-11T17:51:46Z
+    bundle:
+      digest: sha256:361ae381d277282cce918f5f6c074e4f8bc3a121be9e24e440f06ae923e5cb8e
+      oci: ghcr.io/xdu31/aicr-evidence:vera-rubin-nvl72-nvke-ubuntu-training-kubeflow-1ef83163b8bf
+      predicateType: https://aicr.run/recipe-evidence/v4
+    signer:
+      identity: https://github.com/xdu31/aicr/.github/workflows/evidence-publish.yaml@refs/heads/evidence/nvke
+      issuer: https://token.actions.githubusercontent.com
+      rekorLogIndex: 245155380
+recipe: vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
+schemaVersion: 1.0.0

@@ -64,8 +64,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no kwok,kwok-argocd,kwok-flux job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+      full: ${{ steps.route.outputs.full }}
+      groups: ${{ steps.route.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: kwok,kwok-argocd,kwok-flux
+
   # The kwok-test action downloads this artifact by name.
   build-aicr:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Build aicr
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -98,7 +126,9 @@ jobs:
 
   test:
     name: "${{ matrix.recipe || 'h100-eks-ubuntu-training' }} + ${{ matrix.mixin }} (${{ matrix.deployer }})"
-    needs: [build-aicr]
+    needs: [route, build-aicr]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.build-aicr.result == 'success' }}
     runs-on: ubuntu-24.04
     # Matches kwok-test-run.yaml: the flux-oci readiness check alone takes ~7min.
     timeout-minutes: 20
@@ -145,16 +175,52 @@ jobs:
             deployer: helm
             recipe: gb300-gke-cos-training
     steps:
+      # Checked out before the cell check, which reads its deployer-to-group
+      # mapping from kwok/scripts/lib/deployer-map.sh.
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
+      # A job-level `if` cannot read `matrix`, so a cell the route did not
+      # select ends here. A pin read only by the argocd- or flux- cells runs
+      # that one cell; any `kwok` pin, and an empty `full` (route skipped
+      # or failed), runs every cell.
+      - name: Check that the route selects this cell
+        id: cell
+        env:
+          FULL: ${{ needs.route.outputs.full }}
+          GROUPS_JSON: ${{ needs.route.outputs.groups }}
+          DEPLOYER: ${{ matrix.deployer }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [[ ${FULL} == false ]]; then
+            # shellcheck source=/dev/null
+            source kwok/scripts/lib/deployer-map.sh
+            rc=0
+            kwok_cell_selected "${DEPLOYER}" "${GROUPS_JSON}" || rc=$?
+            # 2 is an error, not "not selected": skipping here would report
+            # the cell as passed without running it.
+            case ${rc} in
+              0) ;;
+              1) run=false ;;
+              *)
+                echo "::error::could not decide whether the route selects ${DEPLOYER} (groups=${GROUPS_JSON})"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "cell ${DEPLOYER}: run=${run} (full=${FULL:-unset}, groups=${GROUPS_JSON:-unset})"
+
       - name: Load versions
+        if: steps.cell.outputs.run == 'true'
         id: versions
         uses: ./.github/actions/load-versions
 
       - name: Run KWOK test
+        if: steps.cell.outputs.run == 'true'
         uses: ./.github/actions/kwok-test
         with:
           recipe: ${{ matrix.recipe || 'h100-eks-ubuntu-training' }}

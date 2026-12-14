@@ -26,7 +26,7 @@ const snapshotFixture = "snapshot-kind-no-gpu.json"
 
 func TestParseSnapshotFixture(t *testing.T) {
 	t.Parallel()
-	s, err := ParseSnapshot(fixture(t, snapshotFixture), "v1.0.0")
+	s, err := ParseSnapshot(fixture(t, snapshotFixture), MinAICRVersion)
 	if err != nil {
 		t.Fatalf("ParseSnapshot() = %v", err)
 	}
@@ -74,7 +74,7 @@ func TestParseSnapshotRejects(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := ParseSnapshot(tt.data, "v1.0.0"); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
+			if _, err := ParseSnapshot(tt.data, MinAICRVersion); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
 				t.Fatalf("ParseSnapshot() = %v, want INVALID_REQUEST", err)
 			}
 		})

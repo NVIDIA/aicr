@@ -342,7 +342,7 @@ func verifyGPUCollected(snap *Snapshot) error {
 		return nil
 	}
 	return errors.New(errors.ErrCodeNotFound,
-		"--require-gpu was set but no GPU was detected (neither NFD PCI enumeration nor nvidia-smi found GPUs)")
+		"--require-gpu was set but no GPU was detected (NFD PCI enumeration found no NVIDIA GPU or failed)")
 }
 
 // hasGPUNodesInTopology returns true when any topology label key starts with

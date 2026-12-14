@@ -233,10 +233,10 @@ func (b *BundleInfo) BundleRecipeJSON(data []byte) ([]byte, error) {
 
 // ParseBundleRecipe decodes the recipe file a bundle carries and binds it to
 // the record: its SHA-256 must equal build.recipe.digest. AICR writes this
-// file after bundle-time filtering, so it, not the recipe Job's output, lists
-// exactly the components the bundle renders. Every component must
-// have a primary release, and primary releases follow the recipe's
-// deployment order.
+// file after bundle-time filtering, so it, not the recipe Job's output,
+// decides which components the bundle renders: those ParseRecipeResult keeps.
+// Each of them must have a primary release, and primary releases follow the
+// recipe's deployment order.
 func (b *BundleInfo) ParseBundleRecipe(data []byte, declaredVersion string) (*RecipeResult, error) {
 	doc, err := b.BundleRecipeJSON(data)
 	if err != nil {

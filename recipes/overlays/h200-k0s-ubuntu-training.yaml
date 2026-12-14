@@ -41,7 +41,7 @@ spec:
     # identical on physical hosts — the node owns the full device and
     # driver either way. The three settings below move together; AICR's
     # driver-ownership coherence checks fail closed if only one side is
-    # set. Same pattern as the vr200-rke2-ubuntu leaves.
+    # set. Same pattern as the vera-rubin-nvl72-rke2-ubuntu leaves.
     - name: gpu-operator
       type: Helm
       overrides:
@@ -65,7 +65,7 @@ spec:
       type: Helm
       overrides:
         # metadata-collector keeps the chart default runtimeClassName
-        # (nvidia). Unlike the vr200-rke2-ubuntu leaves, k0s is not on the
+        # (nvidia). Unlike the vera-rubin-nvl72-rke2-ubuntu leaves, k0s is not on the
         # CDI+NRI path: the toolkit drop-in registers a real nvidia runtime
         # handler, so no host driver-library mounts are needed.
         labeler:

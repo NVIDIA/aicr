@@ -31,10 +31,25 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// catalogTrainerPinForTest is a kubeflow-trainer pin no embedded registry
+// carries, so a check that returns it read the validation input.
+const catalogTrainerPinForTest = "9.8.7"
+
+// trainerRefCtx returns a Context whose validation input a current caller
+// wrote: it carries the selected catalog's kubeflow-trainer pin.
 func trainerRefCtx(refs ...recipe.ComponentRef) *validators.Context {
-	return &validators.Context{
-		ValidationInput: validatorv1.ToValidationInput(&recipe.RecipeResult{ComponentRefs: refs}),
-	}
+	input := validatorv1.ToValidationInput(&recipe.RecipeResult{ComponentRefs: refs})
+	input.InputVersion = validatorv1.ValidationInputVersion
+	input.Catalog = &validatorv1.CatalogInputs{KubeflowTrainerVersion: catalogTrainerPinForTest}
+	return &validators.Context{ValidationInput: input}
+}
+
+// trainerInputCtx returns a Context whose validation input has the given
+// version and catalog inputs and no kubeflow-trainer ref.
+func trainerInputCtx(version int, catalog *validatorv1.CatalogInputs) *validators.Context {
+	ctx := trainerRefCtx()
+	ctx.ValidationInput.InputVersion, ctx.ValidationInput.Catalog = version, catalog
+	return ctx
 }
 
 func TestResolveTrainerVersion(t *testing.T) {
@@ -57,10 +72,18 @@ func TestResolveTrainerVersion(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{name: "nil context uses registry pin", ctx: nil, want: registryPin},
-		{name: "no recipe version or env uses registry pin", ctx: trainerRefCtx(), want: registryPin},
-		{name: "blank env falls through to registry pin", ctx: trainerRefCtx(), env: "   ", want: registryPin},
-		{name: "env beats registry pin", ctx: trainerRefCtx(), env: "2.3.0", want: "2.3.0"},
+		{name: "no recipe version or env uses the catalog pin from the input", ctx: trainerRefCtx(), want: catalogTrainerPinForTest},
+		{name: "blank env falls through to the catalog pin", ctx: trainerRefCtx(), env: "   ", want: catalogTrainerPinForTest},
+		{name: "env beats the catalog pin", ctx: trainerRefCtx(), env: "2.3.0", want: "2.3.0"},
+		{name: "no context fails closed", ctx: nil, wantErr: true},
+		{name: "input from an older caller fails closed",
+			ctx: trainerInputCtx(1, &validatorv1.CatalogInputs{KubeflowTrainerVersion: catalogTrainerPinForTest}), wantErr: true},
+		{name: "input without a version fails closed",
+			ctx: trainerInputCtx(0, &validatorv1.CatalogInputs{KubeflowTrainerVersion: catalogTrainerPinForTest}), wantErr: true},
+		{name: "input without catalog inputs fails closed", ctx: trainerInputCtx(validatorv1.ValidationInputVersion, nil), wantErr: true},
+		{name: "catalog that pins no version fails closed",
+			ctx: trainerInputCtx(validatorv1.ValidationInputVersion, &validatorv1.CatalogInputs{}), wantErr: true},
+		{name: "env is used when the input is too old", ctx: trainerInputCtx(1, nil), env: "2.3.0", want: "2.3.0"},
 		{name: "recipe version beats env", ctx: trainerRefCtx(disabledRef("2.4.1")), env: "2.3.0", want: "2.4.1"},
 		{name: "resolved recipe ref carries registry pin and beats env",
 			ctx: trainerRefCtx(hydratedDisabledRef), env: "2.3.0", want: registryPin},

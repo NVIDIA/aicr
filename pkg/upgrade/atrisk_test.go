@@ -323,7 +323,7 @@ func TestAtRiskSectionIsAlwaysSerialized(t *testing.T) {
 					{Group: "omega.io", Kind: "AlphaThing", Components: []string{"omega-operator"},
 						Present: true, Examined: 3},
 				},
-			}}),
+			}, CRDOwners: &CRDOwnersReport{Checked: true}}),
 			wantJSON:   []string{`"atRisk"`, `"scanned": true`, `"examined": 3`},
 			rejectJSON: []string{`"reason"`, `"findings"`},
 			wantYAML:   []string{"atRisk:", "scanned: true", "examined: 3"},

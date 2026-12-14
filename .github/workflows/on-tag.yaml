@@ -95,134 +95,6 @@ jobs:
       security-events: write
 
   # =============================================================================
-  # Source checks on the tagged commit: the Go dependency license allowlist and
-  # CodeQL. The merge gate runs both on pull requests and main pushes, but a
-  # commit merged with GITHUB_TOKEN triggers no push workflow and a patch tag can
-  # be cut from a commit main never checked, so the release checks its own
-  # commit. Both run beside the builds; aicr-check fails closed on them.
-  # =============================================================================
-
-  license-check:
-    name: License Check
-    runs-on: ubuntu-24.04
-    needs: [detect]
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version: ${{ steps.versions.outputs.go }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-
-      - name: Install go-licenses
-        uses: ./.github/actions/install-go-licenses
-        with:
-          version: ${{ steps.versions.outputs.go_licenses }}
-
-      - name: Check dependency licenses
-        run: make license-check
-
-  # Blocks on the same threshold as the image vulnerability scan: an open alert
-  # of High or Critical security severity on this tag. It reads alert state from
-  # the code scanning API, once this analysis is processed, rather than the
-  # SARIF the analysis writes, because a dismissed alert is still in the SARIF.
-  codeql:
-    name: CodeQL (Go)
-    runs-on: ubuntu-24.04
-    needs: [detect]
-    timeout-minutes: 30
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version: ${{ steps.versions.outputs.go }}
-          cache: true
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
-        with:
-          languages: go
-
-      - name: Build
-        run: go build ./...
-
-      - name: Analyze
-        id: analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
-
-      # analyze stops waiting for processing after a few minutes, or on a
-      # status-request error, and still succeeds. Until this upload is
-      # processed the tag ref has no CodeQL alerts at all, so an empty list
-      # proves nothing: wait for "complete" first and fail on anything else.
-      - name: Block on open High or Critical alerts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ github.ref }}
-          REPO: ${{ github.repository }}
-          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
-          PROCESSING_TIMEOUT_SECONDS: '900'
-          POLL_SECONDS: '15'
-        run: |
-          set -euo pipefail
-          if [[ -z "${SARIF_ID}" ]]; then
-            echo "::error::analyze reported no SARIF upload to wait for"
-            exit 1
-          fi
-          deadline=$((SECONDS + PROCESSING_TIMEOUT_SECONDS))
-          while :; do
-            status="$(gh api "repos/${REPO}/code-scanning/sarifs/${SARIF_ID}" --jq .processing_status)"
-            case "${status}" in
-              complete) break ;;
-              pending) ;;
-              *)
-                echo "::error::CodeQL upload ${SARIF_ID} processing status is '${status}'"
-                exit 1
-                ;;
-            esac
-            if (( SECONDS >= deadline )); then
-              echo "::error::CodeQL upload ${SARIF_ID} still pending after ${PROCESSING_TIMEOUT_SECONDS}s"
-              exit 1
-            fi
-            sleep "${POLL_SECONDS}"
-          done
-          alerts="$(gh api -X GET "repos/${REPO}/code-scanning/alerts" \
-            -f ref="${REF}" -f state=open -f tool_name=CodeQL -f per_page=100 --paginate \
-            --jq '.[] | select(.rule.security_severity_level == "high" or .rule.security_severity_level == "critical")
-              | "#\(.number) \(.rule.security_severity_level) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')"
-          if [[ -n "${alerts}" ]]; then
-            echo "::error::Open CodeQL alerts of High or Critical security severity on ${REF}:"
-            printf '%s\n' "${alerts}"
-            exit 1
-          fi
-          echo "No open High or Critical CodeQL alerts on ${REF}"
-
-  # =============================================================================
   # Build Job: GoReleaser (binaries, ko images, draft GitHub release)
   # =============================================================================
 
@@ -881,9 +753,11 @@ jobs:
           retention-days: 14
 
   # =============================================================================
-  # Release image checks (runs after all images are built): vulnerabilities,
-  # malware and secrets on each platform of each candidate, pulled by the
-  # digests resolve-candidates pinned (.github/workflows/check-images.yaml)
+  # Release checks (runs after all images are built): vulnerabilities, malware
+  # and secrets on each platform of each candidate, pulled by the digests
+  # resolve-candidates pinned, plus the license and CodeQL checks of the tagged
+  # commit, and the signed Test Result of all five on each platform digest
+  # (.github/workflows/check-images.yaml)
   # =============================================================================
 
   image-checks:
@@ -891,8 +765,10 @@ jobs:
     needs: [resolve-candidates]
     permissions:
       actions: read
+      attestations: write
       contents: read
-      packages: read
+      id-token: write
+      packages: write
       security-events: write
     uses: ./.github/workflows/check-images.yaml
     with:
@@ -929,7 +805,7 @@ jobs:
   aicr-check:
     name: AICR Integrity Check
     runs-on: ubuntu-24.04
-    needs: [resolve-candidates, image-checks, attest, license-check, codeql]
+    needs: [resolve-candidates, image-checks, attest]
     if: always()
     timeout-minutes: 5
     permissions:
@@ -940,16 +816,12 @@ jobs:
           RESOLVE_RESULT: ${{ needs.resolve-candidates.result }}
           IMAGE_CHECKS_RESULT: ${{ needs.image-checks.result }}
           ATTEST_RESULT: ${{ needs.attest.result }}
-          LICENSE_CHECK_RESULT: ${{ needs.license-check.result }}
-          CODEQL_RESULT: ${{ needs.codeql.result }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [[ "${RESOLVE_RESULT}" != "success" || \
             "${IMAGE_CHECKS_RESULT}" != "success" || \
-            "${ATTEST_RESULT}" != "success" || \
-            "${LICENSE_CHECK_RESULT}" != "success" || \
-            "${CODEQL_RESULT}" != "success" ]]; then
+            "${ATTEST_RESULT}" != "success" ]]; then
             echo "::error::AICR security gates did not all succeed for ${TAG}."
             echo "::error::Candidate aliases remain non-public; repair the failure and rerun this tag."
             exit 1
@@ -1031,7 +903,7 @@ jobs:
   release-check:
     name: Release Integrity Check
     runs-on: ubuntu-24.04
-    needs: [resolve-candidates, image-checks, attest, license-check, codeql, promote-versions, operator-candidate, operator-checks, operator-reproducible, operator-lifecycle, operator-validation]
+    needs: [resolve-candidates, image-checks, attest, promote-versions, operator-candidate, operator-checks, operator-check-results, operator-reproducible, operator-lifecycle, operator-validation]
     if: always()
     timeout-minutes: 5
     permissions:
@@ -1042,11 +914,10 @@ jobs:
           RESOLVE_RESULT: ${{ needs.resolve-candidates.result }}
           IMAGE_CHECKS_RESULT: ${{ needs.image-checks.result }}
           ATTEST_RESULT: ${{ needs.attest.result }}
-          LICENSE_CHECK_RESULT: ${{ needs.license-check.result }}
-          CODEQL_RESULT: ${{ needs.codeql.result }}
           PROMOTE_VERSIONS_RESULT: ${{ needs.promote-versions.result }}
           OPERATOR_CANDIDATE_RESULT: ${{ needs.operator-candidate.result }}
           OPERATOR_CHECKS_RESULT: ${{ needs.operator-checks.result }}
+          OPERATOR_CHECK_RESULTS_RESULT: ${{ needs.operator-check-results.result }}
           OPERATOR_REPRODUCIBLE_RESULT: ${{ needs.operator-reproducible.result }}
           OPERATOR_LIFECYCLE_RESULT: ${{ needs.operator-lifecycle.result }}
           OPERATOR_VALIDATION_RESULT: ${{ needs.operator-validation.result }}
@@ -1056,11 +927,10 @@ jobs:
           if [[ "${RESOLVE_RESULT}" != "success" || \
             "${IMAGE_CHECKS_RESULT}" != "success" || \
             "${ATTEST_RESULT}" != "success" || \
-            "${LICENSE_CHECK_RESULT}" != "success" || \
-            "${CODEQL_RESULT}" != "success" || \
             "${PROMOTE_VERSIONS_RESULT}" != "success" || \
             "${OPERATOR_CANDIDATE_RESULT}" != "success" || \
             "${OPERATOR_CHECKS_RESULT}" != "success" || \
+            "${OPERATOR_CHECK_RESULTS_RESULT}" != "success" || \
             "${OPERATOR_REPRODUCIBLE_RESULT}" != "success" || \
             "${OPERATOR_LIFECYCLE_RESULT}" != "success" || \
             "${OPERATOR_VALIDATION_RESULT}" != "success" ]]; then
@@ -1377,14 +1247,90 @@ jobs:
   # local layouts before anything is pushed (.github/workflows/check-operator.yaml).
   operator-checks:
     name: Operator Image Checks
-    needs: [operator-candidate]
+    needs: [operator-candidate, image-checks]
     permissions:
       actions: read
+      attestations: write
       contents: read
+      id-token: write
       security-events: write
     uses: ./.github/workflows/check-operator.yaml
     with:
       artifact: ${{ needs.operator-candidate.outputs.artifact }}
+      source_checks_artifact: ${{ needs.image-checks.outputs.source_checks_artifact }}
+      source_checks_digest: ${{ needs.image-checks.outputs.source_checks_digest }}
+
+  # check-operator.yaml signs each operator platform digest's check results
+  # into the attestation store only, because nothing is pushed yet, so they
+  # are verified here against the candidate's own manifest blobs. release-check
+  # needs this job, so a refusal stops the release before promote-images moves
+  # any user-facing alias, as the operator gate does (#3859).
+  operator-check-results:
+    name: Verify Operator Check Results
+    runs-on: ubuntu-24.04
+    needs: [detect, operator-candidate, operator-checks]
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+      contents: read
+    steps:
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ needs.operator-candidate.outputs.artifact }}
+          path: dist/candidate
+
+      - name: Verify the operator check results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          CANDIDATE: dist/candidate
+          PREDICATE_TYPE: https://in-toto.io/attestation/test-result/v0.1
+          SIGNER: NVIDIA/aicr/.github/workflows/check-operator.yaml
+          REQUIRED_CHECKS: '["image-malware-scan","image-secret-scan","image-vulnerability-scan","source-codeql","source-license-check"]'
+        run: |
+          set -euo pipefail
+          for pair in operator=image registry=registry-image; do
+            field="${pair%%=*}"
+            layout="${CANDIDATE}/${pair#*=}"
+            platforms="$(jq -r --arg field "${field}" '.[$field].platforms | to_entries[] | "\(.key)\t\(.value)"' "${CANDIDATE}/candidate.json")"
+            if [[ "$(cut -f1 <<<"${platforms}" | sort | paste -sd, -)" != "linux/amd64,linux/arm64/v8" ]]; then
+              echo "::error::candidate.json must list exactly linux/amd64 and linux/arm64/v8 for ${field}"
+              exit 1
+            fi
+            while IFS=$'\t' read -r platform digest; do
+              if [[ ! "${digest}" =~ ^sha256:([0-9a-f]{64})$ ]]; then
+                echo "::error::${field} ${platform} digest is not a sha256 digest"
+                exit 1
+              fi
+              blob="${layout}/blobs/sha256/${BASH_REMATCH[1]}"
+              if [[ ! -f "${blob}" || -L "${blob}" ]]; then
+                echo "::error::${field} ${platform} manifest ${digest} is not in the candidate layout"
+                exit 1
+              fi
+              if ! verified="$(timeout --foreground 120s gh attestation verify "${blob}" </dev/null \
+                --repo NVIDIA/aicr \
+                --signer-workflow "${SIGNER}" \
+                --source-ref "refs/tags/${TAG}" \
+                --source-digest "${GITHUB_SHA}" \
+                --predicate-type "${PREDICATE_TYPE}" \
+                --deny-self-hosted-runners \
+                --format json)"; then
+                echo "::error::check results verification failed for ${field} ${platform} ${digest}"
+                exit 1
+              fi
+              if ! jq -e --argjson required "${REQUIRED_CHECKS}" '
+                any(.[]; .verificationResult.statement.predicate as $p |
+                  $p.result == "PASSED" and
+                  (($p.passedTests // []) | sort) == $required and
+                  (($p.failedTests // []) | length) == 0)
+              ' <<<"${verified}" > /dev/null; then
+                echo "::error::${field} ${platform} ${digest} has no check results that passed all of ${REQUIRED_CHECKS}"
+                exit 1
+              fi
+              echo "${field} ${platform} ${digest}: check results verified"
+            done <<<"${platforms}"
+          done
 
   operator-publish:
     name: Publish Operator Artifacts
@@ -1921,8 +1867,6 @@ jobs:
       - docker-manifest
       - resolve-candidates
       - image-checks
-      - license-check
-      - codeql
       - attest
       - attach-source
       - aicr-check
@@ -1931,6 +1875,7 @@ jobs:
       - promote-images
       - operator-candidate
       - operator-checks
+      - operator-check-results
       - operator-reproducible
       - operator-lifecycle
       - operator-validation
@@ -1953,8 +1898,6 @@ jobs:
           MANIFEST: ${{ needs.docker-manifest.result }}
           RESOLVE: ${{ needs.resolve-candidates.result }}
           IMAGE_CHECKS: ${{ needs.image-checks.result }}
-          LICENSE_CHECK: ${{ needs.license-check.result }}
-          CODEQL: ${{ needs.codeql.result }}
           ATTEST: ${{ needs.attest.result }}
           AICR_CHECK: ${{ needs.aicr-check.result }}
           PROMOTE_VERSIONS: ${{ needs.promote-versions.result }}
@@ -1962,6 +1905,7 @@ jobs:
           PROMOTE: ${{ needs.promote-images.result }}
           OPERATOR_CANDIDATE: ${{ needs.operator-candidate.result }}
           OPERATOR_CHECKS: ${{ needs.operator-checks.result }}
+          OPERATOR_CHECK_RESULTS: ${{ needs.operator-check-results.result }}
           OPERATOR_REPRODUCIBLE: ${{ needs.operator-reproducible.result }}
           OPERATOR_LIFECYCLE: ${{ needs.operator-lifecycle.result }}
           OPERATOR_VALIDATION: ${{ needs.operator-validation.result }}
@@ -1994,16 +1938,15 @@ jobs:
             echo "| Build (Gate) | ${BUILD_GATE} |"
             echo "| Docker Manifest | ${MANIFEST} |"
             echo "| Resolve Candidate Digests | ${RESOLVE} |"
-            echo "| Image Checks (vulnerability, malware, secret) | ${IMAGE_CHECKS} |"
-            echo "| License Check | ${LICENSE_CHECK} |"
-            echo "| CodeQL | ${CODEQL} |"
+            echo "| Release Checks (license, CodeQL, vulnerability, malware, secret) and Signed Results | ${IMAGE_CHECKS} |"
             echo "| Attestation | ${ATTEST} |"
             echo "| AICR Check | ${AICR_CHECK} |"
             echo "| Operator Gate Version Aliases | ${PROMOTE_VERSIONS} |"
             echo "| Release Check | ${RELEASE_CHECK} |"
             echo "| Remaining Version Aliases and latest | ${PROMOTE} |"
             echo "| Operator Candidate | ${OPERATOR_CANDIDATE} |"
-            echo "| Operator Image Checks | ${OPERATOR_CHECKS} |"
+            echo "| Operator Image Checks and Signed Results | ${OPERATOR_CHECKS} |"
+            echo "| Operator Check Results Verified | ${OPERATOR_CHECK_RESULTS} |"
             echo "| Operator Reproducibility | ${OPERATOR_REPRODUCIBLE} |"
             echo "| Operator Lifecycle | ${OPERATOR_LIFECYCLE} |"
             echo "| Operator Validation | ${OPERATOR_VALIDATION} |"

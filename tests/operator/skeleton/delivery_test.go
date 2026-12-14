@@ -93,7 +93,7 @@ func resolveFullLane(ctx context.Context, t *testing.T) {
 func tamperBlocksPlan(ctx context.Context, t *testing.T, active string) {
 	t.Helper()
 	before := applicationVersion(ctx, t)
-	const repo, tag = "aicr/charts/cert-manager", "v1.20.2"
+	repo, tag := mirroredChart(ctx, t, active, release)
 	var original []byte
 	withRegistry(ctx, t, func(base string) { original = retag(ctx, t, base, repo, tag) })
 	// Put the mirrored content back, so a later run starts from a clean registry.
@@ -112,6 +112,24 @@ func tamperBlocksPlan(ctx context.Context, t *testing.T, active string) {
 		t.Errorf("tampered content reached the engine: Application at plan %s", app.GetAnnotations()[v1alpha1.AnnotationPlanDigest])
 	}
 	t.Logf("Application resourceVersion %s -> %s (Argo CD status only)", before, app.GetResourceVersion())
+}
+
+// mirroredChart returns the runtime registry repository and tag that a plan's
+// release is served from. The chart version follows the AICR under test.
+func mirroredChart(ctx context.Context, t *testing.T, digest, id string) (repo, tag string) {
+	t.Helper()
+	for _, r := range readPlan(ctx, t, digest).Releases {
+		if r.ID != id {
+			continue
+		}
+		path, ok := strings.CutPrefix(r.Chart.Repository, "oci://"+registryHost+"/")
+		if !ok || path == "" || r.Chart.Version == "" {
+			t.Fatalf("release %s is not served from the runtime registry: %+v", id, r.Chart)
+		}
+		return path, r.Chart.Version
+	}
+	t.Fatalf("plan %s has no release %s", digest, id)
+	return "", ""
 }
 
 // retag points tag at a manifest that differs from the mirrored one only by

@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/attestation"
@@ -188,7 +189,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFromErr(w, r, err, "Invalid query parameters", nil)
 		return
 	}
-	markLegacyDeployerOverrides(w, bundleConfig)
+	markDeprecatedOverrides(w, h.client, bundleConfig)
 
 	if h.vendorChartsRejected(w, r, bundleConfig) {
 		return
@@ -226,10 +227,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
-	// Validate recipe has component references.
-	if len(recipeResult.ComponentRefs) == 0 {
-		WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
-			"Recipe must contain at least one component reference", false, nil)
+	if postedRecipeRejected(w, r, &recipeResult) {
 		return
 	}
 
@@ -255,6 +253,8 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFromErr(w, r, err, "Failed to prepare recipe for bundling", nil)
 		return
 	}
+
+	markCatalogMismatch(w, adopted)
 
 	// Create the output directory only after the raw artifact gate succeeds.
 	tempDir, err := os.MkdirTemp("", "aicr-bundle-*")
@@ -345,6 +345,39 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	h.writeZipResponse(ctx, w, r, outputDir, output)
 }
 
+// markDeprecatedOverrides attaches the deprecation response headers for every
+// deprecated spelling among the request's value overrides: the legacy
+// deployer spelling, and a set parameter that gives the tuning accelerator in
+// its earlier spelling, under any key the component is registered with. The
+// bundler accepts the latter and reads it as the current value.
+func markDeprecatedOverrides(w http.ResponseWriter, client *aicr.Client, cfg *bundlercfg.Config) {
+	markLegacyDeployerOverrides(w, cfg)
+	if notice, deprecated := client.DeprecatedOverrideNotice(cfg.ValueOverrides()); deprecated {
+		setDeprecationHeadersOnce(w, notice)
+	}
+}
+
+// markDeprecatedRecipe attaches the deprecation response headers when the
+// posted recipe carries a spelling from an earlier release. The bundle is
+// written in the current spellings.
+func markDeprecatedRecipe(w http.ResponseWriter, result *recipe.RecipeResult) {
+	if notice, deprecated := result.DeprecatedNotice(); deprecated {
+		setDeprecationHeadersOnce(w, notice)
+	}
+}
+
+// setDeprecationHeadersOnce attaches the deprecation response headers for a
+// notice unless its link is already there. A request can owe the same notice
+// twice, for the recipe it posts and for a set override.
+func setDeprecationHeadersOnce(w http.ResponseWriter, notice deprecation.Notice) {
+	for _, link := range w.Header().Values("Link") {
+		if strings.Contains(link, notice.URL()) {
+			return
+		}
+	}
+	deprecation.SetHTTPHeaders(w.Header(), notice)
+}
+
 // markLegacyDeployerOverrides attaches the deprecation response headers when
 // the request uses the deprecated set=deployer:<key> spelling. Only that
 // spelling is deprecated, not the operation or the set parameter, so the
@@ -353,6 +386,16 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 // the client should learn of the replacement either way.
 func markLegacyDeployerOverrides(w http.ResponseWriter, cfg *bundlercfg.Config) {
 	if notice, ok := cfg.LegacyDeployerNotice(); ok {
+		deprecation.SetHTTPHeaders(w.Header(), notice)
+	}
+}
+
+// markCatalogMismatch attaches the deprecation response headers when the
+// posted recipe records a catalog other than the server's. Such a recipe is
+// accepted through v1.x, so the headers tell the client what the server only
+// logs.
+func markCatalogMismatch(w http.ResponseWriter, adopted *aicr.RecipeResult) {
+	if notice, ok := adopted.CatalogNotice(); ok {
 		deprecation.SetHTTPHeaders(w.Header(), notice)
 	}
 }
@@ -368,6 +411,58 @@ func (h *bundleHandler) vendorChartsRejected(w http.ResponseWriter, r *http.Requ
 	WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
 		"vendor-charts is not enabled on this server", false, map[string]any{
 			keyParam: "vendor-charts",
+		})
+	return true
+}
+
+// postedRecipeRejected announces a posted recipe that carries a spelling
+// from an earlier release, then reports whether its component references are
+// rejected. The headers are set first, so the client learns of the
+// replacement even when the request is then rejected.
+func postedRecipeRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	markDeprecatedRecipe(w, rec)
+	return componentRefsRejected(w, r, rec)
+}
+
+// componentRefsRejected fails fast on a recipe whose component refs this
+// endpoint does not bundle: none at all, or a Kustomize component.
+func componentRefsRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	if len(rec.ComponentRefs) == 0 {
+		WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
+			"Recipe must contain at least one component reference", false, nil)
+		return true
+	}
+	return kustomizeComponentsRejected(w, r, rec)
+}
+
+// kustomizeComponentsRejected fails fast on a recipe that carries a Kustomize
+// component. A Kustomize component is built where the bundle is made, from a
+// git clone of its source or from a local directory. Here that is the server:
+// the published image ships no git, and a local path names a directory on the
+// server, where the client's kustomization is not present. The aicr CLI
+// builds these components on the caller's machine instead.
+//
+// A ref is matched by its tag or path as well as by its type, because that is
+// how the deployers classify one. The check reads the recipe as posted, before
+// the bundler selects components, so it also matches a ref that is disabled or
+// that the bundlers and set parameters would leave out.
+func kustomizeComponentsRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	var names []string
+	for i := range rec.ComponentRefs {
+		ref := &rec.ComponentRefs[i]
+		if strings.EqualFold(string(ref.Type), string(recipe.ComponentTypeKustomize)) ||
+			ref.Tag != "" || ref.Path != "" {
+
+			names = append(names, ref.Name)
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
+		"Kustomize components (type Kustomize, or a component that sets tag or path) are not "+
+			"built by the API server; bundle this recipe with the aicr CLI", false, map[string]any{
+			keyComponents: names,
 		})
 	return true
 }

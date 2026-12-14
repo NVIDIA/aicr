@@ -15,14 +15,11 @@
 package chart
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	"sigs.k8s.io/yaml"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
 	"aicr.run/pkg/operator/aicrjob"
@@ -30,37 +27,6 @@ import (
 )
 
 const runID = "0123456789ab"
-
-// supportedAICRVersions are the AICR releases .settings.yaml pins for the
-// operator: its default and every release Operator E2E runs against. The
-// arguments the operator builds depend on the release.
-func supportedAICRVersions(t *testing.T) []string {
-	t.Helper()
-	settings := struct {
-		Operator struct {
-			Version string `json:"aicr_version"`
-			E2E     []struct {
-				Version string `json:"version"`
-			} `json:"aicr_e2e"`
-		} `json:"operator"`
-	}{}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".settings.yaml"))
-	if err == nil {
-		err = yaml.Unmarshal(raw, &settings)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	versions := make([]string, 0, 1+len(settings.Operator.E2E))
-	versions = append(versions, settings.Operator.Version)
-	for _, e := range settings.Operator.E2E {
-		versions = append(versions, e.Version)
-	}
-	if settings.Operator.Version == "" || len(settings.Operator.E2E) == 0 {
-		t.Fatalf("no operator AICR versions in .settings.yaml: %+v", settings.Operator)
-	}
-	return versions
-}
 
 // fullSpec sets every runtime field that adds an AICR flag.
 func fullSpec() *v1alpha1.ClusterRuntimeSpec {
@@ -88,9 +54,8 @@ func fullSpec() *v1alpha1.ClusterRuntimeSpec {
 }
 
 // operatorJobArgs returns, per stage, every argument list the operator
-// builds for an AICR version: each optional flag set, and each branch of
-// evidence signing.
-func operatorJobArgs(t *testing.T, version string) map[aicrjob.Stage][][]string {
+// builds: each optional flag set, and each branch of evidence signing.
+func operatorJobArgs(t *testing.T) map[aicrjob.Stage][][]string {
 	t.Helper()
 	spec := fullSpec()
 	request := func(stage aicrjob.Stage) *aicrjob.Request {
@@ -107,7 +72,7 @@ func operatorJobArgs(t *testing.T, version string) map[aicrjob.Stage][][]string 
 	render := func(stage aicrjob.Stage, s *v1alpha1.ClusterRuntimeSpec, plainHTTP bool) []string {
 		req := request(stage)
 		args := must(resolver.RenderArgs(s, aicrjob.InputURI(req, aicrjob.InputTo), "oci://registry/bundles:"+runID, plainHTTP))
-		return append(args, aicrjob.ImageRefsArgs(version)...)
+		return append(args, aicrjob.ImageRefsArgs()...)
 	}
 	recipeReq := request(aicrjob.StageRecipe)
 	snapshotReq := request(aicrjob.StageSnapshot)
@@ -115,7 +80,7 @@ func operatorJobArgs(t *testing.T, version string) map[aicrjob.Stage][][]string 
 	derived := map[string]string{"service": "gke", "accelerator": "h100", "os": "cos"}
 	validation := func(signingKey string, tlog, plainHTTP bool) []string {
 		return aicrjob.ValidationArgs(validationReq, &aicrjob.Validation{
-			AICRVersion: version, Evidence: "oci://registry/evidence:" + runID, PlainHTTP: plainHTTP,
+			Evidence: "oci://registry/evidence:" + runID, PlainHTTP: plainHTTP,
 			ValidatorServiceAccount: "aicr-validator", SigningKey: signingKey, TransparencyLog: tlog,
 		})
 	}

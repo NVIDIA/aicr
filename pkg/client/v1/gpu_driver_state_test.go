@@ -275,6 +275,13 @@ func TestHasGPUOperatorClusterPolicy(t *testing.T) {
 			}),
 			want: true,
 		},
+		{
+			name: "policy subtype holding only installedBy",
+			snap: policySnapshotWith(map[string]measurement.Reading{
+				k8sPolicyInstalledByKey: measurement.Str("none"),
+			}),
+			want: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -533,6 +540,52 @@ func TestApplyGPUDriverAutoOverride_ProfileOwnedDriverConflictWarning(t *testing
 			gotWarn := strings.Contains(logs.String(), "may install a second driver")
 			if gotWarn != tt.wantWarn {
 				t.Errorf("warning present = %t, want %t; logs: %s", gotWarn, tt.wantWarn, logs.String())
+			}
+		})
+	}
+}
+
+// TestApplyGPUDriverAutoOverride_UndeployedOperatorStaysQuiet fails when a
+// recipe that gates the GPU Operator off or omits it draws a driver warning
+// for a loaded driver, or loses the recorded driver state.
+func TestApplyGPUDriverAutoOverride_UndeployedOperatorStaysQuiet(t *testing.T) {
+	preinstalledSnap := gpuHardwareSnapshotWith(func(b *measurement.SubtypeBuilder) {
+		b.SetBool(measurement.KeyGPUPresent, true).
+			SetInt(measurement.KeyGPUCount, 8).
+			SetBool(measurement.KeyGPUDriverLoaded, true)
+	})
+	gatedOff := recipe.ComponentRef{
+		Name: gpuOperatorComponentName,
+		Overrides: map[string]any{
+			"install": false,
+			"driver":  map[string]any{"enabled": true},
+		},
+	}
+	tests := []struct {
+		name string
+		refs []recipe.ComponentRef
+	}{
+		{name: "install gate off", refs: []recipe.ComponentRef{gatedOff}},
+		{name: "component omitted", refs: []recipe.ComponentRef{{Name: "cert-manager"}}},
+	}
+
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+				Level: slog.LevelWarn,
+			})))
+			result := &recipe.RecipeResult{ComponentRefs: tt.refs}
+
+			applyGPUDriverAutoOverride(t.Context(), result, preinstalledSnap)
+
+			if logs.Len() != 0 {
+				t.Errorf("unexpected warning: %s", logs.String())
+			}
+			if got := result.Metadata.GPUDriverState; got != recipe.GPUDriverStatePreinstalled {
+				t.Errorf("GPUDriverState = %q, want %q", got, recipe.GPUDriverStatePreinstalled)
 			}
 		})
 	}

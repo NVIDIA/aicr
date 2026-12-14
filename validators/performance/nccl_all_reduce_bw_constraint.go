@@ -307,12 +307,12 @@ var supportedNCCLCombinations = map[ncclVariant]map[recipe.CriteriaServiceType][
 		recipe.CriteriaServiceOKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300},
 		// NVKE carries both NVL72 generations with different link layers:
 		// GB200 is IB east-west over per-rail SR-IOV VFs attached through
-		// SriovIBNetworks, VR200 is RoCE v2 over the same SR-IOV shape with
+		// SriovIBNetworks, Vera Rubin NVL72 is RoCE v2 over the same SR-IOV shape with
 		// SriovNetworks, since every mlx5 port on a VR tray reports
 		// link_layer Ethernet. GB10 (DGX Spark) is RoCE v2 over the inbox
 		// mlx5 through the RDMA shared device plugin, with no SR-IOV — see
-		// testdata/{gb200,vr200,gb10}/nvke/runtime-net.yaml.
-		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVR200, recipe.CriteriaAcceleratorGB10},
+		// testdata/{gb200,vera-rubin-nvl72,gb10}/nvke/runtime-net.yaml.
+		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaAcceleratorGB10},
 	},
 	variantNVLS: {
 		// GB300 EKS shares GB200's NVL72 MNNVL/IMEX topology — see
@@ -322,14 +322,15 @@ var supportedNCCLCombinations = map[ncclVariant]map[recipe.CriteriaServiceType][
 		// testdata/gb300/oke/runtime-nvls.yaml.
 		recipe.CriteriaServiceOKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300},
 		// NVKE carries three NVL72 generations, each with its own runtime —
-		// see testdata/{gb200,gb300,vr200}/nvke/runtime-nvls.yaml.
-		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVR200},
+		// see testdata/{gb200,gb300,vera-rubin-nvl72}/nvke/runtime-nvls.yaml.
+		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72},
 		recipe.CriteriaServiceGKE:  {recipe.CriteriaAcceleratorGB200},
-		// VR200 NVL72 on bare-metal RKE2: MNNVL across the IMEX domain, same
+		// Vera Rubin NVL72 on bare-metal RKE2: MNNVL across the IMEX domain, same
 		// shape as GB200 but with its own runtime (NGC pytorch image, distinct
-		// mpirun path) — see testdata/vr200/rke2/runtime-nvls.yaml.
-		recipe.CriteriaServiceRKE2:    {recipe.CriteriaAcceleratorVR200},
+		// mpirun path) — see testdata/vera-rubin-nvl72/rke2/runtime-nvls.yaml.
+		recipe.CriteriaServiceRKE2:    {recipe.CriteriaAcceleratorVeraRubinNVL72},
 		recipe.CriteriaServiceGeneric: {recipe.CriteriaAcceleratorGB300},
+		recipe.CriteriaServiceMistral: {recipe.CriteriaAcceleratorGB300},
 	},
 }
 
@@ -2021,7 +2022,7 @@ func platformWorkerScheduling(service recipe.CriteriaServiceType, instanceType s
 			{Operator: v1.TolerationOpExists},
 			{Key: "nvidia.com/gpu", Operator: v1.TolerationOpEqual, Value: "present", Effect: v1.TaintEffectNoSchedule},
 		}, nil
-	case recipe.CriteriaServiceOKE, recipe.CriteriaServiceAKS, recipe.CriteriaServiceGeneric, recipe.CriteriaServiceNVKE:
+	case recipe.CriteriaServiceOKE, recipe.CriteriaServiceAKS, recipe.CriteriaServiceGeneric, recipe.CriteriaServiceNVKE, recipe.CriteriaServiceMistral:
 		// These services share one shape: tainted GPU pools whose nodes carry
 		// GFD labels. Tolerate the pool taint and pin workers to the
 		// gpu.product label that resolveTargetGPUNodes → narrowByAccelerator

@@ -61,6 +61,7 @@ func TestCompute_Structure(t *testing.T) {
 		{"gke", "gb200", "-", "", "nvidia-tuning-gke"},
 		{"gke", "gb300", "gb200", "", "nvidia-tuning-gke"},
 		{"gke", "h100", "-", "", "nvidia-tuning-gke"},
+		{"mistral", "gb300", "-", "", "nvidia-tuned"},
 		// OKE leaves without a tuning manifest run only the OKE root's
 		// toolkit hardening (nvidia-setup oci-any). GB300 adds its own
 		// manifest, which carries nvidia-tuned and no nvidia-setup: the
@@ -71,12 +72,12 @@ func TestCompute_Structure(t *testing.T) {
 		{"oke", "l40s", "-", "nvidia-setup", ""},
 		// rke2-sles pins no accelerator, so it takes the generic profile.
 		{"rke2", "*", "generic", "", "nvidia-tuned"},
-		// VR200 runs its native rke2 tuning (nvidia-tuned's rke2 service,
-		// added in nodewright-packages 0.9.0), so the profile column is
-		// not-applicable: the override accelerator matches the criteria
+		// Vera Rubin NVL72 runs its native rke2 tuning (nvidia-tuned's rke2
+		// service, added in nodewright-packages 0.9.0), so the profile column
+		// is not-applicable: the override accelerator matches the criteria
 		// accelerator. No setup package — the kernel-headers aliasing the
 		// prior bcm stopgap provided is specific to the bcm path.
-		{"rke2", "vr200", "-", "", "nvidia-tuned"},
+		{"rke2", "vera-rubin-nvl72", "-", "", "nvidia-tuned"},
 	}
 	if len(report.Rows) != len(want) {
 		t.Fatalf("got %d rows, want %d: %+v", len(report.Rows), len(want), report.Rows)

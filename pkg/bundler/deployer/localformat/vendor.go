@@ -146,7 +146,7 @@ func VerifyChartDigest(c Component, tgz []byte) error {
 		return nil
 	}
 	return errors.NewWithContext(errors.ErrCodeConflict,
-		fmt.Sprintf("chart %s %s for component %q does not match the digest the component registry pins "+
+		fmt.Sprintf("chart %s %s for component %q does not match the digest pinned for it "+
 			"(pulled %s, pinned %s); refusing to vendor it", c.ChartName, c.Version, c.Name, pulled, c.ChartDigest),
 		map[string]any{"component": c.Name, "chart": c.ChartName, "version": c.Version,
 			"pulledDigest": pulled, "pinnedDigest": c.ChartDigest})

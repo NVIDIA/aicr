@@ -58,6 +58,7 @@ type CatalogEntry struct {
 //
 // Entries are returned in ascending name order for deterministic output.
 func (s *MetadataStore) ListCatalog(filter *Criteria) []CatalogEntry {
+	filter = currentCriteria(filter)
 	// Identify ancestor overlays: any overlay listed as spec.base of
 	// another overlay is not a leaf.
 	ancestors := make(map[string]bool, len(s.Overlays))

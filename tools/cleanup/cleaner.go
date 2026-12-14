@@ -337,21 +337,15 @@ func (c *cleaner) deleteObject(ctx context.Context, resource, namespace, name st
 // deleted, or nil under --dry-run.
 func (c *cleaner) deleteCRDs(ctx context.Context) []string {
 	c.log.Info("phase 3: deleting AICR component CRDs")
-	listCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
-	list, err := c.dyn.Resource(crdGVR).List(listCtx, metav1.ListOptions{})
-	cancel()
+	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Warn("could not list CRDs, skipping CRD deletion", "error", err)
 		return nil
 	}
 	var deleted []string
-	for _, crd := range list.Items {
+	for _, crd := range crds {
 		if ctx.Err() != nil {
 			return nil
-		}
-		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
-		if !aicrCRDGroups[group] {
-			continue
 		}
 		name := crd.GetName()
 		if c.excludedCRD(name) {
@@ -389,25 +383,36 @@ func (c *cleaner) deleteCRDs(ctx context.Context) []string {
 	return deleted
 }
 
+// listAICRCRDs returns the CRDs whose group is in aicrCRDGroups.
+func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+	defer cancel()
+	list, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "list CRDs", err)
+	}
+	return slices.DeleteFunc(list.Items, func(crd unstructured.Unstructured) bool {
+		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
+		return !aicrCRDGroups[group]
+	}), nil
+}
+
 // warnDeadConversionWebhooks warns, for each AICR CRD kept by --keep-crds,
 // when its conversion webhook Service is gone, as it is once phase 1 has
 // uninstalled the operator. Every list of the kind then fails, so deleting any
 // namespace hangs until the operator is reinstalled.
 func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) {
-	listCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
-	list, err := c.dyn.Resource(crdGVR).List(listCtx, metav1.ListOptions{})
-	cancel()
+	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Debug("could not list CRDs to check conversion webhooks", "error", err)
 		return
 	}
-	for _, crd := range list.Items {
+	for _, crd := range crds {
 		if ctx.Err() != nil {
 			return
 		}
-		group, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
 		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
-		if !aicrCRDGroups[group] || strategy != "Webhook" {
+		if strategy != "Webhook" {
 			continue
 		}
 		// Read the fields one by one: the API server defaults the integer port,

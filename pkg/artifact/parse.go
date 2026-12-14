@@ -29,6 +29,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
@@ -370,11 +371,7 @@ func validValuesFile(value string) bool {
 			return false
 		}
 	}
-	switch path.Ext(value) {
-	case ".yaml", ".yml", ".json":
-		return true
-	}
-	return false
+	return fileformat.IsYAMLOrJSON(value)
 }
 
 // EmptyBindings is the canonical empty disposition document.

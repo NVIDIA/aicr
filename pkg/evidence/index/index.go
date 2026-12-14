@@ -104,7 +104,9 @@ func LeafSource(applied []string, entries []CatalogSource) string {
 	if len(applied) == 0 {
 		return ""
 	}
-	leaf := applied[len(applied)-1]
+	// A recipe saved by an earlier release names its leaf the earlier way;
+	// the catalog lists it under its current name.
+	leaf, _ := recipe.CurrentRecipeName(applied[len(applied)-1])
 	for _, entry := range entries {
 		if entry.Name == leaf {
 			return entry.Source
@@ -199,6 +201,9 @@ func pointersFor(id string) ([]sourcePointer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The index is keyed by the current recipe name. A recipe saved by an
+	// earlier release derives the earlier one.
+	id, _ = recipe.CurrentRecipeName(id)
 	return doc[id], nil
 }
 
@@ -224,11 +229,12 @@ func decodePointers(raw []byte) (map[string][]sourcePointer, error) {
 			fmt.Sprintf("evidence pointer index schemaVersion %d is unsupported", doc.SchemaVersion))
 	}
 	out := make(map[string][]sourcePointer, len(doc.Recipes))
+	ids := make(map[string]bool, len(doc.Recipes))
 	for _, recipeEntry := range doc.Recipes {
 		if recipeEntry.ID == "" {
 			return nil, errors.New(errors.ErrCodeInternal, "evidence pointer index entry is missing an id")
 		}
-		if _, exists := out[recipeEntry.ID]; exists {
+		if ids[recipeEntry.ID] {
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("evidence pointer index lists recipe %q more than once", recipeEntry.ID))
 		}
@@ -236,7 +242,14 @@ func decodePointers(raw []byte) (map[string][]sourcePointer, error) {
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("evidence pointer index lists recipe %q with no sources", recipeEntry.ID))
 		}
-		out[recipeEntry.ID] = recipeEntry.Sources
+		ids[recipeEntry.ID] = true
+		// Evidence published before the accelerator rename keeps its
+		// committed id; the recipe it attests now resolves under the current
+		// name, which is what every lookup carries. Evidence published after
+		// the rename lands under the current id beside it, so the two
+		// entries describe one recipe and their sources are merged.
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		out[id] = append(out[id], recipeEntry.Sources...)
 	}
 	return out, nil
 }

@@ -117,6 +117,12 @@ deliberate_exclusions:
       defaultVersion bump. A statement would also never publish:
       tools/openvex-bind drops statements whose product is not a released
       AICR image, so one here would only hide the weekly scan's signal.
+      Since 2026-12-10 the weekly scan applies NVSentinel's own .openvex.json
+      to the ghcr.io/nvidia/nvsentinel/* legs, at the commit and sha256
+      pinned in vuln-scan-images.yaml, in place of AICR's. Those are
+      NVSentinel's statements, so this exclusion still holds; a finding they
+      should cover but do not is NVSentinel's to fix, or a reason to move
+      that pin.
     invalidated_by: >-
       AICR starting to build or release any of these images, which would make
       their reachability provable from source and a statement publishable

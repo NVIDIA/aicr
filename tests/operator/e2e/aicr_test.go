@@ -22,11 +22,15 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +43,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -449,7 +454,7 @@ func TestRecipeJobWritesConfigMap(t *testing.T) {
 // snapshot, as a permanent invalid-request error.
 func TestRecipeJobEvaluatesSnapshotConstraints(t *testing.T) {
 	ctx := testContext(t)
-	snapshot, err := os.ReadFile("../../../pkg/operator/aicrjob/testdata/v1.0.0/snapshot-kind-no-gpu.json")
+	snapshot, err := os.ReadFile(fixtures + "snapshot-kind-no-gpu.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,12 +472,15 @@ func TestRecipeJobEvaluatesSnapshotConstraints(t *testing.T) {
 	}
 }
 
-// snapshotFixture reads an edited v1.0.0 snapshot fixture as a snapshot of
-// the AICR release under test: AICR's Snapshot schema is the same in every
-// fixture version, so only the release stamp the version gate checks differs.
+// fixtures holds the snapshot fixtures, those of the lowest supported release.
+const fixtures = "../../../pkg/operator/aicrjob/testdata/" + aicrjob.MinAICRVersion + "/"
+
+// snapshotFixture reads an edited snapshot fixture as a snapshot of the AICR
+// release under test: AICR's Snapshot schema is the same in every supported
+// release, so only the release stamp the version gate checks differs.
 func snapshotFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile("../../../pkg/operator/aicrjob/testdata/v1.0.0/" + name)
+	data, err := os.ReadFile(fixtures + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,12 +545,10 @@ func TestRecipeJobFromSnapshotFixtures(t *testing.T) {
 	}
 }
 
-// The render Job pushes the bundle to a run-scoped tag. AICR v1.1.0 and
-// later also write the pushed digest to the termination message
-// (--image-refs), and it names what the tag does; v1.0.x cannot write there,
-// because it renames a temporary file onto the target, so its digest is
-// resolved from the registry. The Job's credential Secret
-// is owned by the Job and garbage-collected with it.
+// The render Job pushes the bundle to a run-scoped tag and writes the pushed
+// digest to the termination message (--image-refs), which names what the tag
+// does. The Job's credential Secret is owned by the Job and garbage-collected
+// with it.
 func TestRenderJobPushesRunScopedTag(t *testing.T) {
 	ctx := testContext(t)
 	recipe := resolveRecipe(ctx, t, "--platform", "kubeflow")
@@ -554,7 +560,7 @@ func TestRenderJobPushesRunScopedTag(t *testing.T) {
 		"--output", "oci://" + registryHost + "/bundles/cluster:" + tag,
 		"--plain-http",
 	}
-	r.Args = append(r.Args, aicrjob.ImageRefsArgs(aicrVersion)...)
+	r.Args = append(r.Args, aicrjob.ImageRefsArgs()...)
 	job, outcome := runJob(ctx, t, r, func(job *batchv1.Job) []client.Object {
 		return []client.Object{inputCopy(t, job, aicrjob.InputTo, recipe)}
 	})
@@ -565,11 +571,10 @@ func TestRenderJobPushesRunScopedTag(t *testing.T) {
 	if !strings.HasPrefix(digest, "sha256:") || len(digest) != 71 {
 		t.Fatalf("registry digest for tag %s = %q", tag, digest)
 	}
-	reported, ok := aicrjob.PushedDigest(aicrVersion, outcome)
-	if ok != aicrjob.SupportsV11(aicrVersion) || (ok && reported != digest) {
+	if reported, ok := aicrjob.PushedDigest(outcome); !ok || reported != digest {
 		t.Fatalf("AICR %s reported %q (%v) through the termination message; the tag names %s", aicrVersion, reported, ok, digest)
 	}
-	t.Logf("bundle bundles/cluster:%s pinned as %s (reported: %v)", tag, digest, ok)
+	t.Logf("bundle bundles/cluster:%s pinned as %s", tag, digest)
 
 	if err := k8s.Delete(ctx, job, client.PropagationPolicy(aicrjob.DeletePropagation)); err != nil {
 		t.Fatalf("delete Job: %v", err)
@@ -706,21 +711,22 @@ const (
 // setupDiscoveryIdentity provisions the snapshot identities the chart
 // creates: the snapshot Job's own ServiceAccount, limited to its
 // namespace, and the pre-provisioned agent ServiceAccount AICR uses in
-// exact-ServiceAccount mode, with the rules `aicr snapshot
-// --add-roles-to-service-account` renders at v1.0.0. AICR creates no RBAC.
-// The agent is privileged, so the namespace admits privileged pods.
-//
-// AICR v1.0.x creates the agent namespace before checking that it exists, and
-// RBAC answers Forbidden before AlreadyExists, so the snapshot Job needs
-// cluster-scoped namespace create even for this pre-existing namespace (it
-// then labels the namespace managed-by=aicr). Read and patch are limited to
-// this namespace; create cannot be limited by name. From v1.1.0, in
-// exact-ServiceAccount mode, AICR sends no namespace request, and the grant
-// is removed.
+// exact-ServiceAccount mode, with the rules the chart grants it: the union
+// of those `aicr snapshot --add-roles-to-service-account` renders for each
+// captured release, whatever release is under test. AICR creates no RBAC
+// and, in exact-ServiceAccount mode, sends no namespace request. The agent
+// is privileged, so the namespace admits privileged pods.
 func setupDiscoveryIdentity(ctx context.Context) error {
 	ns := discoveryNamespace
 	agentClusterRole := "aicr-agent-" + ns + "." + agentAccount
-	namespaceRole := snapshotAccount + "-namespace"
+	agentRules, err := capturedAgentRules("01-role.yaml")
+	if err != nil {
+		return err
+	}
+	agentClusterRules, err := capturedAgentRules("03-clusterrole.yaml")
+	if err != nil {
+		return err
+	}
 	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{
 			"pod-security.kubernetes.io/enforce": "privileged",
@@ -738,35 +744,14 @@ func setupDiscoveryIdentity(ctx context.Context) error {
 			},
 		},
 		roleBinding(ns, snapshotAccount, "Role", snapshotAccount),
-		&rbacv1.ClusterRole{
-			ObjectMeta: metav1.ObjectMeta{Name: namespaceRole},
-			Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"create"}},
-				{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get", "patch"}, ResourceNames: []string{ns}},
-			},
-		},
-		&rbacv1.ClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: namespaceRole},
-			RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: namespaceRole},
-			Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: snapshotAccount, Namespace: ns}},
-		},
 		&rbacv1.Role{
 			ObjectMeta: metav1.ObjectMeta{Name: agentAccount, Namespace: ns},
-			Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create", "get", "update", "patch"}},
-				{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}},
-			},
+			Rules:      agentRules,
 		},
 		roleBinding(ns, agentAccount, "Role", agentAccount),
 		&rbacv1.ClusterRole{
 			ObjectMeta: metav1.ObjectMeta{Name: agentClusterRole},
-			Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{""}, Resources: []string{"nodes", "pods"}, Verbs: []string{"get", "list"}},
-				{APIGroups: []string{"nvidia.com"}, Resources: []string{"clusterpolicies"}, Verbs: []string{"get", "list"}},
-				{APIGroups: []string{"slinky.slurm.net"}, Resources: []string{"controllers", "nodesets", "loginsets", "restapis", "accountings"}, Verbs: []string{"list"}},
-				{APIGroups: []string{"k8s.mariadb.com"}, Resources: []string{"mariadbs"}, Verbs: []string{"list"}},
-				{APIGroups: []string{"apps"}, Resources: []string{"daemonsets"}, Verbs: []string{"get", "list"}},
-			},
+			Rules:      agentClusterRules,
 		},
 		&rbacv1.ClusterRoleBinding{
 			ObjectMeta: metav1.ObjectMeta{Name: agentClusterRole},
@@ -775,18 +760,65 @@ func setupDiscoveryIdentity(ctx context.Context) error {
 		},
 	}
 	for _, o := range objs {
-		grant := o.GetName() == namespaceRole
-		if grant && aicrjob.SupportsV11(aicrVersion) {
+		// Rules follow the captured releases, so an earlier run's go first.
+		switch o.(type) {
+		case *rbacv1.Role, *rbacv1.ClusterRole:
 			if err := k8s.Delete(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}
-			continue
 		}
 		if err := k8s.Create(ctx, o); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+// capturedAgentRules reads the Role or ClusterRole rules of one file of
+// every captured release's agent RBAC.
+func capturedAgentRules(file string) ([]rbacv1.PolicyRule, error) {
+	paths, err := filepath.Glob(filepath.Join("../../../pkg/operator/aicrjob/testdata", "v*", "snapshot-rbac", file))
+	if err != nil {
+		return nil, err
+	}
+	var rules []rbacv1.PolicyRule
+	for _, path := range paths {
+		found, err := roleRules(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, rule := range found {
+			if !slices.ContainsFunc(rules, func(r rbacv1.PolicyRule) bool { return reflect.DeepEqual(r, rule) }) {
+				rules = append(rules, rule)
+			}
+		}
+	}
+	if len(rules) == 0 {
+		return nil, fmt.Errorf("no captured release holds Role or ClusterRole rules in snapshot-rbac/%s", file)
+	}
+	return rules, nil
+}
+
+func roleRules(path string) ([]rbacv1.PolicyRule, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var rules []rbacv1.PolicyRule
+	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
+	for {
+		var r rbacv1.ClusterRole
+		if err = dec.Decode(&r); errors.Is(err, io.EOF) {
+			return rules, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if r.Kind == "Role" || r.Kind == "ClusterRole" {
+			rules = append(rules, r.Rules...)
+		}
+	}
 }
 
 func roleBinding(namespace, name, kind, role string) *rbacv1.RoleBinding {
@@ -799,17 +831,18 @@ func roleBinding(namespace, name, kind, role string) *rbacv1.RoleBinding {
 
 // The snapshot Job runs AICR in exact-ServiceAccount mode: its agent runs as
 // the pre-provisioned ServiceAccount on the selected node, and the result
-// lands in the Job-owned output ConfigMap. The Snapshot parser accepts it.
-// From AICR v1.1.0 the launcher holds no namespace verbs, and the snapshot
-// leaves the existing namespace's labels as they were.
+// lands in the Job-owned output ConfigMap. The Snapshot parser accepts it,
+// and the agent's rules let it list StorageClasses. The launcher holds no
+// namespace verbs, and the snapshot leaves the existing namespace's labels as
+// they were.
 func TestSnapshotJobWritesConfigMap(t *testing.T) {
 	ctx := testContext(t)
 	if err := setupDiscoveryIdentity(ctx); err != nil {
 		t.Fatalf("set up discovery identity: %v", err)
 	}
 	launcher := discoveryNamespace + ":" + snapshotAccount
-	if want := !aicrjob.SupportsV11(aicrVersion); can(ctx, t, "", launcher, "create", "", "namespaces") != want {
-		t.Fatalf("AICR %s: snapshot launcher namespace create allowed = %v, want %v", aicrVersion, !want, want)
+	if can(ctx, t, "", launcher, "create", "", "namespaces") {
+		t.Fatalf("AICR %s: the snapshot launcher may create namespaces", aicrVersion)
 	}
 	ns := &corev1.Namespace{}
 	if err := k8s.Get(ctx, client.ObjectKey{Name: discoveryNamespace}, ns); err != nil {
@@ -850,12 +883,37 @@ func TestSnapshotJobWritesConfigMap(t *testing.T) {
 	if len(snap.Measurements) == 0 {
 		t.Fatal("snapshot holds no measurements")
 	}
+	if state := reading(t, snap, "K8s", "default-storage-class", "collection-state"); state == "unknown" {
+		t.Fatalf("AICR %s: the agent could not list StorageClasses", aicrVersion)
+	}
 	if err = k8s.Get(ctx, client.ObjectKey{Name: discoveryNamespace}, ns); err != nil {
 		t.Fatal(err)
 	}
-	if aicrjob.SupportsV11(aicrVersion) && !maps.Equal(ns.Labels, labels) {
+	if !maps.Equal(ns.Labels, labels) {
 		t.Fatalf("the snapshot relabeled %s: %v, was %v", discoveryNamespace, ns.Labels, labels)
 	}
+}
+
+// reading returns a string reading of a snapshot measurement's subtype.
+func reading(t *testing.T, snap *aicrjob.Snapshot, kind, subtype, key string) string {
+	t.Helper()
+	for _, m := range snap.Measurements {
+		if m.Type != kind {
+			continue
+		}
+		for _, s := range m.Subtypes {
+			if s.Name != subtype {
+				continue
+			}
+			var v string
+			if err := json.Unmarshal(s.Data[key], &v); err != nil {
+				t.Fatalf("%s %s %s: %v", kind, subtype, key, err)
+			}
+			return v
+		}
+	}
+	t.Fatalf("AICR %s: the snapshot has no %s %s subtype", aicrVersion, kind, subtype)
+	return ""
 }
 
 // With no operator running, the TTL backstop removes a finished Job with its
@@ -863,7 +921,7 @@ func TestSnapshotJobWritesConfigMap(t *testing.T) {
 // finished Job; Kubernetes allows that field to change.
 func TestFinishedJobTTLRemovesRunObjects(t *testing.T) {
 	ctx := testContext(t)
-	snapshot, err := os.ReadFile("../../../pkg/operator/aicrjob/testdata/v1.0.0/snapshot-kind-no-gpu.json")
+	snapshot, err := os.ReadFile(fixtures + "snapshot-kind-no-gpu.json")
 	if err != nil {
 		t.Fatal(err)
 	}

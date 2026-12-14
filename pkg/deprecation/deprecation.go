@@ -26,7 +26,9 @@
 //
 // The fourth, the Go SDK, needs no runtime support: a `// Deprecated:` godoc
 // marker is reported to consumers by staticcheck at their build time, which is
-// strictly better than a message they would have to run the code to see.
+// strictly better than a message they would have to run the code to see. The
+// exception is a deprecated behavior with no identifier to mark, such as a
+// fallback inside a constructor; it calls Warn like the CLI does.
 //
 // A Notice is data, not a call site. Declaring one as a package-level var next
 // to the thing it deprecates keeps the removal release visible in the code that

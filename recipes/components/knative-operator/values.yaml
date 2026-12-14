@@ -14,7 +14,8 @@
 
 # Knative Operator Helm values (chart v1.23.1)
 # Installs the operator that reconciles the KnativeServing resource shipped
-# by the knative-serving component. Opt-in: no stock recipe references it.
+# by the knative-serving component. Opt-in everywhere except the Run:ai
+# inference leaves, which reference it.
 #
 # Chart defaults stand. The chart's top-level key is knative_operator, with
 # one block per Deployment (knative-operator and operator-webhook); the

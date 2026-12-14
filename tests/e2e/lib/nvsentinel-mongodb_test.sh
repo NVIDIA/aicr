@@ -69,12 +69,14 @@ setup() {
     (if $issuing == "yes" then [{type: "Issuing", status: "True"}] else [] end))}}' >"${FIX}/certificate.json"
   cp "${WORK}/${5:-$2}.crt" "${FIX}/served.pem"
   : >"${FIX}/deletes"
+  : >"${FIX}/calls"
   rm -f "${FIX}/reissue" "${FIX}/ca-after-read"
   STUB_DELAY=0
 }
 
-# kubectl serves the fixtures. Each call takes STUB_DELAY seconds and fails,
-# like a timed-out request, when that exceeds its --request-timeout. exec
+# kubectl serves the fixtures and records each call in FIX/calls. Each call
+# takes STUB_DELAY seconds and fails, like a timed-out request, when that
+# exceeds its --request-timeout. exec
 # answers like openssl s_client with the served certificate. A delete of the
 # client Secret records itself and, when FIX/reissue names a certificate, puts
 # it back signed by that certificate's CA, as cert-manager would. When
@@ -98,6 +100,7 @@ kubectl() {
     shift
   done
   [[ -n ${timeout} ]] || { echo "kubectl called without --request-timeout" >&2; return 1; }
+  echo "${verb} ${kind}" >>"${FIX}/calls"
   if [[ ${STUB_DELAY} != 0 ]]; then
     if awk -v d="${STUB_DELAY}" -v t="${timeout}" 'BEGIN { exit !(d > t) }'; then
       sleep "${timeout}"
@@ -126,11 +129,40 @@ kubectl() {
   esac
 }
 
-# run_case <name> <want-rc> <want-deletes> <want-stderr-substring> [budget]
-run_case() {
-  local rc deletes
-  nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS + ${5:-2})) 2>"${WORK}/stderr"
-  rc=$?
+# sleep, which the helper calls between passes, ends a case on its second
+# pause by moving $SECONDS past the deadline when pauses_left is set. A case
+# that must fail then stops after two complete passes however slow the host
+# is; a wall-clock budget short enough to wait out would not always fit one.
+# The kubectl stub's STUB_DELAY sleeps come here too, so a case that must fail
+# and sets STUB_DELAY must pass run_helper a [budget], which leaves pauses_left
+# at 0.
+pauses_left=0
+sleep() {
+  if ((pauses_left > 0)) && ((--pauses_left == 0)); then
+    SECONDS=$((SECONDS + 3600))
+  else
+    command sleep "$@"
+  fi
+}
+
+# run_helper <want-rc> [budget] runs the helper, leaving its exit status in
+# helper_rc and what it reported in WORK/stderr.
+#
+# Without [budget] the deadline is a minute away: a case that must succeed
+# returns as soon as the chain is consistent, and one that must fail ends after
+# two passes. [budget] is a real deadline in whole seconds of $SECONDS, so the
+# time the case gets is up to a second less.
+run_helper() {
+  pauses_left=0
+  if [[ $1 -ne 0 && -z ${2:-} ]]; then pauses_left=2; fi
+  nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS + ${2:-60})) 2>"${WORK}/stderr"
+  helper_rc=$?
+}
+
+# check_case <name> <want-rc> <want-deletes> <want-stderr-substring> passes or
+# fails the case on what the last run_helper left.
+check_case() {
+  local rc=${helper_rc} deletes
   deletes=$(grep -c . "${FIX}/deletes")
   if [[ ${rc} -ne $2 ]]; then
     fail "$1: returned ${rc}, want $2 ($(cat "${WORK}/stderr"))"
@@ -141,6 +173,12 @@ run_case() {
   else
     pass "$1"
   fi
+}
+
+# run_case <name> <want-rc> <want-deletes> <want-stderr-substring>
+run_case() {
+  run_helper "$2"
+  check_case "$1" "$2" "$3" "$4"
 }
 
 setup ca2 server2 client2 no
@@ -169,9 +207,11 @@ run_case "mongod still serving the earlier certificate is waited on" 1 0 "MongoD
 
 # Every certificate chains to ca1, but the CA is re-issued as ca2 right after
 # the helper first reads it, so ca1 is no longer current when the checks pass.
+# The next pass reads ca2, which did not sign the server certificate.
 setup ca1 server1 client1 no
 echo ca2 >"${FIX}/ca-after-read"
-run_case "a CA re-issued during a pass is not reported as current" 1 0 "by the deadline"
+run_case "a CA re-issued during a pass is not reported as current" 1 0 \
+  "MongoDB's server certificate to be re-issued"
 
 setup ca2 server2 client2 no
 if out=$(set -u; nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS - 1)) 2>&1); then
@@ -182,18 +222,35 @@ else
   pass "an expired deadline reports why under set -u"
 fi
 
-# Every request takes 0.7s, so the six requests of the success path cannot
-# finish inside a 1-second budget. The helper must not report success, and
-# bounding each request by the time left must keep it close to the deadline.
-setup ca2 server2 client2 no
-STUB_DELAY=0.7
-start=${SECONDS}
-run_case "a slow API does not report success after the deadline" 1 0 "by the deadline" 1
-elapsed=$((SECONDS - start))
-if ((elapsed <= 3)); then
-  pass "a slow API stops within the deadline's budget (${elapsed}s)"
+# Every request takes 0.7s, so the nine requests of the success path cannot
+# finish inside a 1-second budget. The helper must not report success and must
+# not report a reason from the pass the deadline cut short. The case starts
+# on a tick of $SECONDS, so nearly the whole second is left and the first
+# request starts inside it. A second can start only if the first ended inside
+# the second, and a third would have started after the deadline.
+#
+# A host that stalls for that whole second sends no request, which is a
+# correct result that proves nothing about the reason, so the case is run up
+# to three times, until a request is sent.
+for _ in 1 2 3; do
+  setup ca2 server2 client2 no
+  STUB_DELAY=0.7
+  tick=${SECONDS}
+  while ((SECONDS == tick)); do command sleep 0.01; done
+  run_helper 1 1
+  calls=$(grep -c . "${FIX}/calls")
+  ((calls > 0)) && break
+done
+if ((calls == 0)); then
+  fail "a slow API does not report success after the deadline: no request was sent in three attempts"
 else
-  fail "a slow API overran a 1-second deadline by $((elapsed - 1))s"
+  check_case "a slow API does not report success after the deadline" 1 0 \
+    "still waiting for the CA Certificate to settle"
+fi
+if ((calls >= 1 && calls <= 2)); then
+  pass "a slow API gets one or two requests under a 1-second deadline (${calls} sent)"
+else
+  fail "a slow API got ${calls} requests under a 1-second deadline, want 1 or 2"
 fi
 STUB_DELAY=0
 

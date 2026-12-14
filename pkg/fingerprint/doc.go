@@ -17,8 +17,8 @@
 // criteria.
 //
 // A Fingerprint records the cluster-identity dimensions used to bind
-// a snapshot to a recipe — service (eks/gke/aks/oke/kind/lke/bcm/mk8s),
-// accelerator (h100/h200/gb10/gb200/gb300/b200/b300/a100/l40/l40s/rtx-pro-6000), OS
+// a snapshot to a recipe — service (eks/gke/aks/oke/kind/lke/bcm/mk8s/mistral),
+// accelerator (h100/h200/gb10/gb200/gb300/b200/b300/a100/l4/l40/l40s/rtx-pro-6000), OS
 // (ubuntu/rhel/cos/amazonlinux/talos/ol/sles/rocky plus raw VERSION_ID), Kubernetes
 // server version, region, total node count, and GPU node count. Each
 // dimension records the resolved value plus an optional source string
@@ -32,10 +32,12 @@
 //
 // Fingerprint.Match compares a Fingerprint against a recipe.Criteria
 // and returns a structured per-dimension diff with four states:
-// matched, mismatched, unknown, or not-inferable. "Unknown" covers
-// criteria fields the cluster cannot reveal (intent, platform);
-// "not-inferable" covers opt-in-only criteria values that no
-// measurement yields (the generic service). The overall
+// matched, mismatched, unknown, or not-inferable. "Unknown" means the
+// criteria names a value the fingerprint could not determine;
+// MatchResult.UnverifiedDimensions reports the unknowns worth acting on.
+// "Not-inferable" covers an opt-in-only criteria value that no
+// measurement yields, such as the generic service, when the cluster
+// reported a different one. The overall
 // MatchResult.Matched flag is true so long as no dimension is
 // mismatched, leaving the other two states for human review.
 //

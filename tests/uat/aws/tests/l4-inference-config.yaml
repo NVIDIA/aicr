@@ -1,0 +1,95 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# AICRConfig consumed by `aicr {snapshot,recipe,bundle,validate} --config`.
+#
+# The aws-l4 slot's only config: an `intent=inference` dispatch resolves it
+# (TEST_CONFIG is `<accelerator>-<intent>-config.yaml`). There is no L4
+# training config because no L4 training recipe exists, so an
+# `intent=training` dispatch on aws-l4 fails at the test-config check.
+#
+# Differs from `h100-inference-config.yaml` in two ways:
+#   - no platform: the L4 leaf is l4-eks-ubuntu-inference, without dynamo.
+#   - no skyhook.nvidia.com toleration: the L4 recipe ships no
+#     nodewright-customizations, so cluster-config-l4.yaml does not apply the
+#     runtime-required taint the H100 GPU pool carries.
+#
+# `spec.validate.evidence.attestation.push` carries the stable per-recipe repo
+# only; `../run` appends a `:run-${RUN_ID}` tag at runtime.
+kind: AICRConfig
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: eks-l4-inference-uat
+
+spec:
+  snapshot:
+    output:
+      path: snapshot.yaml
+    agent:
+      namespace: aicr-validation
+      nodeSelector:
+        nodeGroup: gpu-worker
+      tolerations:
+        - dedicated=worker-workload:NoSchedule
+        - dedicated=worker-workload:NoExecute
+        - nvidia.com/gpu=present:NoSchedule
+
+  recipe:
+    criteria:
+      service: eks
+      accelerator: l4
+      os: ubuntu
+      intent: inference
+    output:
+      path: recipe.yaml
+
+  bundle:
+    input:
+      recipe: recipe.yaml
+    output:
+      target: ./bundle
+    deployment:
+      deployer: helmfile
+    scheduling:
+      acceleratedNodeSelector:
+        nodeGroup: gpu-worker
+      acceleratedNodeTolerations:
+        - dedicated=worker-workload:NoSchedule
+        - dedicated=worker-workload:NoExecute
+        - nvidia.com/gpu=present:NoSchedule
+      systemNodeSelector:
+        nodeGroup: system-worker
+      systemNodeTolerations:
+        - dedicated=system-workload:NoSchedule
+        - dedicated=system-workload:NoExecute
+      # Binds PVCs to the aws-ebs-csi-driver default class
+      # ("ebs-csi-default-sc", annotated is-default-class=true).
+      storageClass: ""
+
+  validate:
+    execution:
+      failFast: true
+    input:
+      recipe: recipe.yaml
+      snapshot: snapshot.yaml
+    agent:
+      namespace: aicr-validation
+      tolerations:
+        - dedicated=worker-workload:NoSchedule
+        - dedicated=worker-workload:NoExecute
+        - nvidia.com/gpu=present:NoSchedule
+    evidence:
+      attestation:
+        out: ./evidence
+        push: ghcr.io/nvidia/aicr-evidence/l4-eks-ubuntu-inference

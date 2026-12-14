@@ -174,6 +174,10 @@ type gangTarget struct {
 	// queue is the PodGroup queue; empty means it is read from the test
 	// namespace's labels.RunAIQueue once the namespace is known to exist.
 	queue string
+	// namespaceSource says where namespace came from, for the evidence
+	// artifact: the recipe's componentRef for component, the default, or, on
+	// the Run:ai target, fixed by the runai-cluster chart.
+	namespaceSource string
 	// testNamespace, when set, is an existing namespace the test pods run in
 	// and the check does not own; empty means a per-run namespace the check
 	// creates and deletes.
@@ -215,7 +219,7 @@ func runaiGangTarget(projectNamespace string) gangTarget {
 // clean NotFound.
 func resolveGangTarget(ctx *validators.Context, projectNamespace string) (gangTarget, error) {
 	if !validators.RecipeDeclares(ctx, runaiClusterComponent) {
-		return kaiGangTarget(), nil
+		return withRecipeNamespace(ctx, kaiGangTarget()), nil
 	}
 	projectNamespace = strings.TrimSpace(projectNamespace)
 	if projectNamespace == "" {
@@ -229,7 +233,21 @@ func resolveGangTarget(ctx *validators.Context, projectNamespace string) (gangTa
 			"%s=%q is not a valid namespace name: %s",
 			defaults.EnvRunaiProjectNamespace, projectNamespace, strings.Join(errs, "; ")))
 	}
-	return runaiGangTarget(projectNamespace), nil
+	// Not withRecipeNamespace: the runai-cluster chart names runai in its
+	// templates whatever the release namespace, and its health check asserts
+	// it, so a recipe namespace on the ref does not move the scheduler.
+	target := runaiGangTarget(projectNamespace)
+	target.namespaceSource = fmt.Sprintf("fixed (the %s chart installs into %s whatever the release namespace)",
+		runaiClusterComponent, runaiNamespace)
+	return target, nil
+}
+
+// withRecipeNamespace points target at the namespace the recipe installs its
+// component into, keeping the target's default when the recipe does not say.
+// Only the KAI target uses it; see resolveGangTarget for Run:ai.
+func withRecipeNamespace(ctx *validators.Context, target gangTarget) gangTarget {
+	target.namespace, target.namespaceSource = resolveComponentNamespace(ctx, target.component, target.namespace)
+	return target
 }
 
 // resolveRunaiQueue returns the queue of the Run:ai Project that owns
@@ -472,6 +490,7 @@ func CheckGangScheduling(ctx *validators.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	recordComponentNamespace(ctx, target.label+" namespace", target.namespace, target.namespaceSource)
 
 	// 0. Applicability gate (#2122). The target component supplies gang
 	// scheduling; base recipes declare kai-scheduler. When the recipe declares

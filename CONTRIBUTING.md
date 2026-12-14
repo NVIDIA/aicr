@@ -220,16 +220,24 @@ Trust is established through evidence, not assertions. Every released artifact c
    - **Risk Assessment**: Low / Medium / High, with rollout notes
    - **Checklist**: Verify all items
 3. Track priority in the linked issue’s GitHub **Priority** field. The PR Label Guard workflow strips legacy `P<number>` labels from pull requests. See [Issue Priority](#issue-priority).
+4. A pull request with no assignee when it is opened, reopened, or marked ready for review is assigned to its author. An existing assignee is kept, and pull requests opened by bots are not assigned.
 
 ### Review Process
 
 1. **Automated Checks** run via GitHub Actions — the same gate `make qualify` runs locally. See [Full Qualification](DEVELOPMENT.md#7-full-qualification) and the [Make Targets Reference](DEVELOPMENT.md#make-targets-reference) in the development guide.
 
-   On a pull request from a fork, GitHub holds these workflows until someone
-   with write access to the repository approves them, and each new push needs another
-   approval. Maintainers get a reminder for pull requests that are waiting, so
-   you don't need to ask. Draft pull requests are left out of the reminder until
-   you mark them ready for review.
+   If you are not a member of the NVIDIA GitHub organization, GitHub holds
+   these workflows on your pull request until someone with write access to the
+   repository approves them, and each new push needs another approval.
+   Maintainers get a reminder for pull requests that are waiting, so you don't
+   need to ask. Draft pull requests are left out of the reminder until you mark
+   them ready for review.
+
+   When CodeRabbit reviews a pull request, its **CI safety** check looks for
+   changes that would make CI do more than build and test AICR, such as network
+   calls from tests or a dependency from an unfamiliar source. Maintainers see
+   its result before they approve. It is not required to merge, but a
+   maintainer reads the findings of a failed check before approving CI.
 
 2. **Maintainer Review** covers:
    - Correctness and functionality
@@ -350,8 +358,7 @@ assigning users with triage/write access or prior activity in the repository;
 the bot comments if it cannot assign a requested user.
 
 Limits apply to every author except bot accounts; a pull request an agent opens
-for you counts as yours. These limits are policy; automated enforcement is
-pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
+for you counts as yours. These limits are project policy; no bot enforces them:
 
 - **Claims:** at most 3 issues assigned to you, however assigned.
 - **Pull requests:** at most 3 open, drafts included. A fourth may be closed;
@@ -364,7 +371,7 @@ pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
   reclaim the issue.
 
 Maintainers can release or reassign any claim. Existing pull requests and claims
-count toward the caps; inactivity counts from when these limits take effect.
+count toward the caps.
 
 ### After Merging
 

@@ -153,7 +153,7 @@ func nestUnderSubchart(values map[string]any, subchart string) map[string]any {
 	// Deep-copy so the inner reference is not shared with the caller.
 	// Without this, downstream writes (e.g., a later helper mutating the
 	// returned map) would silently mutate the caller's values map and
-	// produce non-deterministic bundle content. splitDynamicPaths already
-	// deep-copies for the same reason.
+	// produce non-deterministic bundle content. component.SplitDynamicValues
+	// already deep-copies for the same reason.
 	return map[string]any{subchart: component.DeepCopyMap(values)}
 }

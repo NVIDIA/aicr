@@ -38,10 +38,11 @@
 # Value-gate awareness (#1844): this static assert cannot see the component's
 # effective Helm values, so it would fail when the whole `tuning` CR is
 # deliberately suppressed — e.g. `--set nodewrightcustomizations:tuningEnabled=false`
-# on a single-package tuning manifest (tuning-gke.yaml / tuning-generic.yaml). The
-# deployment validator therefore renders the component's manifests with the
-# effective values and skips this assert when they yield no Nodewright CR (see
-# nodewrightHealthCheckSuppressed in validators/deployment/expected_resources.go).
+# on a single-package tuning manifest (tuning-gke.yaml / tuning-generic.yaml). So
+# `aicr validate` renders the component's manifests with the effective values
+# before the validator Job runs (derive.NodewrightCRNames in
+# pkg/validator/derive), and the deployment validator skips this assert when
+# they yield no Nodewright CR.
 # The skip is fail-closed: whenever the values keep the CR, the render still lists
 # it and this assert runs — only an intentionally-absent CR is tolerated. The
 # render-aware Go readiness check (verifyNodewrightReady) enforces the same
@@ -49,8 +50,8 @@
 # nodewright readiness is never left unverified.
 #
 # Boundary: the suppression must be in the recipe (an overlay-declared or inline
-# `overrides:`, e.g. the AKS tuningEnabled: false default), because the in-cluster
-# validator Job renders from the recipe it is handed. A bundle-time-only
+# `overrides:`, e.g. the AKS tuningEnabled: false default), because `aicr validate`
+# renders from the recipe it is given. A bundle-time-only
 # `--set` is NOT persisted to the recipe and `aicr validate` has no `--set`, so
 # it does not reach this render. See docs/contributor/validator.md
 # ("Value-gate awareness").
@@ -77,12 +78,12 @@ spec:
         # non-terminating NodeWright reports complete.
         #
         # Per-CR completeness is not weakened by this: the render-aware Go
-        # readiness check (verifyNodewrightReady) derives the expected CR names
-        # from the component's rendered manifests and requires every one of
-        # them to be live (not Terminating) and complete, reporting each failure
-        # by name. That per-name gate is what binds readiness to the CRs the
-        # recipe declared — this assert alone would accept a stale or unrelated
-        # complete NodeWright.
+        # readiness check (verifyNodewrightReady) reads the expected CR names
+        # that `aicr validate` derives before the Job runs
+        # (derive.NodewrightCRNames) and requires every one of them to be live
+        # (not Terminating) and complete, reporting each failure by name. That
+        # per-name gate is what binds readiness to the CRs the recipe declared —
+        # this assert alone would accept a stale or unrelated complete NodeWright.
         - assert:
             resource:
               apiVersion: nodewright.nvidia.com/v1alpha1

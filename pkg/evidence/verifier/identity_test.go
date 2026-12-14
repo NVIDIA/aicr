@@ -316,3 +316,50 @@ criteria:
 		t.Fatalf("checkRecipeIdentity(V3 metadata.version change) = %v, want nil", err)
 	}
 }
+
+// TestCheckRecipeIdentity_V4IgnoresMetadataCatalog pins the point of V4: a
+// digest computed against one catalog identity still identifies a recipe
+// that differs only in metadata.catalog. V3 hashes metadata.catalog, so the
+// same evidence typed v3 is rejected: each type keeps one algorithm.
+func TestCheckRecipeIdentity_V4IgnoresMetadataCatalog(t *testing.T) {
+	const recipeA = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: 1.0.0
+  catalog:
+    mode: embedded
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+criteria:
+  service: gke
+  accelerator: h100
+  os: cos
+  intent: training
+`
+	const recipeB = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: 2.0.0
+  catalog:
+    mode: layered
+    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+criteria:
+  service: gke
+  accelerator: h100
+  os: cos
+  intent: training
+`
+	digest, err := attestation.SubjectDigestV4([]byte(recipeA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pred := &attestation.Predicate{}
+	pred.Recipe.Name = "h100-gke-cos-training"
+	pred.Recipe.Digest = digest
+
+	if err := checkRecipeIdentity([]byte(recipeB), nil, pred, attestation.PredicateTypeV4); err != nil {
+		t.Fatalf("checkRecipeIdentity(V4 metadata.catalog change) = %v, want nil", err)
+	}
+	if err := checkRecipeIdentity([]byte(recipeB), nil, pred, attestation.PredicateTypeV3); err == nil {
+		t.Fatal("checkRecipeIdentity accepted a V4 digest typed v3 across a metadata.catalog change")
+	}
+}

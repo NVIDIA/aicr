@@ -119,6 +119,17 @@ type ValidationInput struct {
 	// Empty means unspecified: standalone runs without recipe context keep
 	// capability-driven automatic selection (#1327).
 	GPUAllocationPolicy string `json:"gpuAllocationPolicy,omitempty" yaml:"gpuAllocationPolicy,omitempty"`
+
+	// InputVersion is the ValidationInputVersion of the caller that wrote
+	// this input for the validator Jobs. Zero means a caller that predates
+	// the field. validator.EnsureDataConfigMaps sets it, so a value in a
+	// recipe or a hand-written input is overwritten.
+	InputVersion int `json:"inputVersion,omitempty" yaml:"inputVersion,omitempty"`
+
+	// Catalog holds what the caller derived from the selected recipe catalog
+	// (see CatalogInputs). The validator sets it before the Jobs run, so a
+	// value in a recipe or a hand-written input is overwritten.
+	Catalog *CatalogInputs `json:"catalog,omitempty" yaml:"catalog,omitempty"`
 }
 
 // ValidationMetadata contains validation-level metadata.

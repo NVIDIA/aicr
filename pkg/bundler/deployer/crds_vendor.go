@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/recipe"
 	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
@@ -212,8 +213,7 @@ func chartRootEntry(name string, exclusions []string) (crd, nested bool) {
 	if len(parts) < 2 || parts[0] != "crds" {
 		return false, false
 	}
-	ext := strings.ToLower(path.Ext(name))
-	return ext == ".yaml" || ext == ".yml" || ext == ".json", false
+	return fileformat.IsYAMLOrJSON(strings.ToLower(name)), false
 }
 
 // excludedSubchart reports whether a charts/ entry, an unpacked directory or

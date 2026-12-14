@@ -1,0 +1,2 @@
+# Test fixture: an embedded file that uses the bindings document as data.
+valuesFile: artifacts/bindings.yaml

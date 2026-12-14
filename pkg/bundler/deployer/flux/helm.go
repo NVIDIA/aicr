@@ -17,9 +17,11 @@ package flux
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +30,7 @@ import (
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -120,35 +123,6 @@ type ConfigMapData struct {
 	ValuesYAML string // Indented YAML for the data.values.yaml field
 }
 
-// valueSplit carries the results of splitting component values into static
-// (inline spec.values) and dynamic (ConfigMap) maps.
-type valueSplit struct {
-	static  map[string]any
-	dynamic map[string]any
-}
-
-// splitDynamicPaths deep-copies values and moves the named dot-paths into a
-// separate dynamic map. Paths not present in values are still added to the
-// dynamic map with an empty-string value so the ConfigMap carries the full set
-// of dynamic keys for operators to fill in at install time.
-//
-// This is the same algorithm as localformat/writer.go's splitDynamicPaths,
-// duplicated here to avoid an import cycle (deployer → component → checksum → deployer).
-func splitDynamicPaths(values map[string]any, dynamicPaths []string) valueSplit {
-	static := component.DeepCopyMap(values)
-	dynamic := make(map[string]any)
-	for _, path := range dynamicPaths {
-		val, found := component.GetValueByPath(static, path)
-		if found {
-			component.RemoveValueByPath(static, path)
-		} else {
-			val = ""
-		}
-		component.SetValueByPath(dynamic, path, val)
-	}
-	return valueSplit{static: static, dynamic: dynamic}
-}
-
 // HelmRepoSourceData carries data for HelmRepository source CRs.
 type HelmRepoSourceData struct {
 	Name      string
@@ -173,10 +147,10 @@ func (g *Generator) generateHelmComponent(ref recipe.ComponentRef, compDir strin
 
 	// Split dynamic paths into a ConfigMap when configured.
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
-		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), split.dynamic, compDir, output)
+		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), dynamic, compDir, output)
 		if cmErr != nil {
 			return false, cmErr
 		}
@@ -265,6 +239,83 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 	}
 }
 
+// trialRenderManifests renders the templates of every chart the generator
+// builds from recipe manifests and discards the output, so that values a
+// template refuses with fail refuse the bundle here instead of failing the
+// release on the cluster. The templates ship unrendered either way. A partial,
+// a file named with a leading underscore, is left out: Helm does not render
+// one on its own.
+//
+// Nothing else refuses the bundle, because Helm renders these templates on
+// the cluster and may accept what this render does not. A template that
+// manifest.Render cannot parse or execute is logged. A component with dynamic
+// paths is not rendered, because their values are completed in the
+// component's valuesFrom ConfigMap at install time; the skip is logged when
+// the component has manifests.
+// The render uses Sprig's default, so that default does not steer the check
+// away from what Helm does.
+func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
+	for _, ref := range refs {
+		if dynamicPaths := g.DynamicValues[ref.Name]; len(dynamicPaths) > 0 {
+			if len(g.ComponentPreManifests[ref.Name])+len(g.ComponentManifests[ref.Name]) > 0 {
+				// The paths arrive in no fixed order and may repeat.
+				paths := slices.Clone(dynamicPaths)
+				slices.Sort(paths)
+				slog.Warn("manifest templates of a component with dynamic paths not checked at bundle time; Flux renders them when it reconciles the release",
+					"component", ref.Name, "dynamicPaths", slices.Compact(paths))
+			}
+			continue
+		}
+		values := g.ComponentValues[ref.Name]
+		// helm-controller installs a release with no spec.targetNamespace
+		// into its HelmRelease's namespace.
+		namespace := ref.Namespace
+		if namespace == "" {
+			namespace = g.resolveNamespace()
+		}
+		for _, chart := range []struct {
+			name      string
+			manifests map[string][]byte
+		}{
+			{ManifestChartName(ref, true), g.ComponentPreManifests[ref.Name]},
+			{terminalReleaseNameFor(ref, g.ComponentManifests), g.ComponentManifests[ref.Name]},
+		} {
+			data := g.chartDataFor(chart.name, ref.Version)
+			input := manifest.RenderInput{
+				ComponentName: ref.Name,
+				Namespace:     namespace,
+				ChartName:     data.Name,
+				ChartVersion:  data.AICRVersion,
+				Values:        values,
+				SprigDefault:  true,
+			}
+			names := make([]string, 0, len(chart.manifests))
+			for name := range chart.manifests {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if strings.HasPrefix(filepath.Base(name), "_") {
+					continue
+				}
+				if err := ctx.Err(); err != nil {
+					return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
+				}
+				_, err := manifest.Render(chart.manifests[name], input)
+				if manifest.IsFail(err) {
+					return errors.Wrap(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("render manifest %s for %s", name, ref.Name), err)
+				}
+				if err != nil {
+					slog.Warn("manifest template not checked at bundle time; Flux renders it when it reconciles the release",
+						"component", ref.Name, "manifest", name, "error", err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // generateManifestHelmChart packages manifest templates as a local Helm chart
 // and writes a HelmRelease CR pointing to it. When OCISourceName is empty, the
 // HelmRelease references a GitRepository source (existing behavior). When set,
@@ -335,11 +386,11 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 	// Dynamic paths are split before wrapping under the component name key,
 	// then both halves are wrapped to match the template expectation.
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
 		// Wrap dynamic values under the component name key for manifest template compatibility.
-		wrappedDynamic := map[string]any{compName: split.dynamic}
+		wrappedDynamic := map[string]any{compName: dynamic}
 		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), wrappedDynamic, compDir, output)
 		if cmErr != nil {
 			return false, nil, cmErr
@@ -493,10 +544,10 @@ func (g *Generator) generateVendoredHelmComponent(ctx context.Context, ref recip
 	var wroteConfigMap bool
 
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
-		wrappedDynamic := localformat.NestUnderSubchart(split.dynamic, chartName)
+		wrappedDynamic := localformat.NestUnderSubchart(dynamic, chartName)
 		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), wrappedDynamic, compDir, output)
 		if cmErr != nil {
 			return false, localformat.VendorRecord{}, nil, cmErr

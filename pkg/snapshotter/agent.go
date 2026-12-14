@@ -121,9 +121,9 @@ type AgentConfig struct {
 	// Required for GPU and SystemD collectors. When false, only K8s and OS collectors work.
 	Privileged bool
 
-	// RequireGPU requests nvidia.com/gpu resource for the agent pod.
-	// Required in CDI environments (e.g., kind with nvkind) where GPU devices
-	// are only injected when explicitly requested.
+	// RequireGPU requests nvidia.com/gpu resource for the agent pod when
+	// Privileged is true. Required in CDI environments (e.g., kind with
+	// nvkind) where GPU devices are only injected when explicitly requested.
 	RequireGPU bool
 
 	// RuntimeClassName sets runtimeClassName on the agent pod and injects
@@ -188,10 +188,9 @@ type AgentConfig struct {
 	Requests corev1.ResourceList
 
 	// Limits overrides the agent container's per-resource limits. When
-	// nil, the privileged/restricted defaults are used. RequireGPU
-	// defaults nvidia.com/gpu=1 only when the caller has not supplied
-	// that key in Limits — e.g. --require-gpu --limits nvidia.com/gpu=4
-	// keeps 4, not 1.
+	// nil, the privileged/restricted defaults are used. In privileged
+	// mode, RequireGPU adds nvidia.com/gpu=1 only when Limits does not set
+	// that key, so --require-gpu --limits nvidia.com/gpu=4 keeps 4.
 	Limits corev1.ResourceList
 
 	// RunID scopes every resource this deployment creates (Job, RBAC, and
@@ -304,6 +303,10 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	// Auto-inject GPU node selector when no placement constraints are set.
 	// Returns true when injection occurred, so the wait-timeout error can
 	// name the injected selector (TOCTOU: node may be cordoned after detection).
+	// Placement is decided per run, so the caller's AgentConfig keeps its
+	// NodeSelector.
+	runConfig := *config
+	config = &runConfig
 	autoInjectedGPUSelector := maybeInjectGPUNodeSelector(ctx, clientset, config)
 
 	agentConfig := buildAgentConfig(config, runID, agentOutput, ownsOutput)
@@ -386,19 +389,7 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	if waitErr != nil {
 		dumpAgentLogs(ctx, deployer)
 		isTransient := errors.IsTransient(waitErr)
-		msg := "job failed"
-		if autoInjectedGPUSelector {
-			msg = "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
-				"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
-				"explicitly cleared or replaced, pass a matching --toleration " +
-				"key=value:effect. To override placement, pass --node-selector " +
-				"kubernetes.io/hostname=<gpu-node>; --require-gpu selects a node " +
-				"advertising the nvidia.com/gpu resource)"
-		} else if isTransient {
-			msg = "job failed (verify target nodes are Ready and schedulable; if " +
-				"tolerations were explicitly cleared or replaced, pass a matching " +
-				"--toleration key=value:effect)"
-		}
+		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient)
 		// A wait that exceeded the deadline (pending pod, image pull, no schedulable
 		// node) is transient and retryable — classify it as ErrCodeTimeout rather
 		// than masking it as a deterministic ErrCodeInternal failure.
@@ -456,6 +447,30 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	}
 
 	return snapshotData, nil
+}
+
+// jobFailureMessage returns the error message for a failed agent Job. It
+// suggests --require-gpu only when privileged, the only mode in which that
+// flag requests a GPU.
+func jobFailureMessage(autoInjected, privileged, transient bool) string {
+	switch {
+	case autoInjected:
+		msg := "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
+			"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
+			"explicitly cleared or replaced, pass a matching --toleration " +
+			"key=value:effect. To override placement, pass --node-selector " +
+			"kubernetes.io/hostname=<gpu-node>"
+		if privileged {
+			msg += "; --require-gpu selects a node advertising the nvidia.com/gpu resource"
+		}
+		return msg + ")"
+	case transient:
+		return "job failed (verify target nodes are Ready and schedulable; if " +
+			"tolerations were explicitly cleared or replaced, pass a matching " +
+			"--toleration key=value:effect)"
+	default:
+		return "job failed"
+	}
 }
 
 // agentWaiter is the subset of *agent.Deployer awaitAgentResult drives.

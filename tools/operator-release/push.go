@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -53,6 +54,14 @@ const deniedAttempts = 4
 // deniedBackoff is the wait before the first retry of a denied push; each
 // later retry waits one more of it.
 var deniedBackoff = 2 * time.Second
+
+// unreadableAttempts bounds resolving a tag the registry has accepted but
+// does not serve yet.
+const unreadableAttempts = 4
+
+// unreadableBackoff is the wait before the first retry of an unreadable tag;
+// each later retry waits one more of it.
+var unreadableBackoff = 5 * time.Second
 
 // registryHTTPClient owns its connection pool so closing idle connections on
 // the process-wide default transport cannot interrupt a registry operation.
@@ -182,18 +191,55 @@ func publish(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.Desc
 	if err = copyGraph(ctx, src, repo, desc); err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, fmt.Sprintf("push %s@%s", ref, desc.Digest))
 	}
-	if err = repo.Tag(ctx, desc, tag); err != nil {
-		return errors.Wrap(errors.ErrCodeUnavailable, "tag "+ref, err)
+	if err = tagManifest(ctx, src, desc, repo, tag); err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "tag "+ref)
 	}
-	tagged, err := repo.Resolve(ctx, tag)
+	tagged, err := resolveTagged(ctx, repo, tag)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeUnavailable, "resolve "+ref, err)
+		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "resolve "+ref)
 	}
 	if tagged.Digest != desc.Digest {
 		return errors.New(errors.ErrCodeConflict,
 			fmt.Sprintf("%s is %s, not the candidate's %s", ref, tagged.Digest, desc.Digest))
 	}
 	return nil
+}
+
+// tagManifest names desc in repo by pushing its manifest from src under tag.
+// It avoids repo.Tag, which reads the manifest back from the registry first:
+// GHCR can answer 404 for a manifest it has just accepted.
+func tagManifest(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.Descriptor, repo *remote.Repository, tag string) error {
+	rc, err := src.Fetch(ctx, desc)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "read the candidate manifest "+desc.Digest.String(), err)
+	}
+	defer func() { _ = rc.Close() }()
+	manifest, err := content.ReadAll(rc, desc)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "read the candidate manifest "+desc.Digest.String(), err)
+	}
+	return repo.PushReference(ctx, desc, bytes.NewReader(manifest), tag)
+}
+
+// resolveTagged resolves a tag just pushed, resolving again while the
+// registry answers 404: GHCR does not always serve a manifest right after
+// accepting it.
+func resolveTagged(ctx context.Context, repo *remote.Repository, tag string) (ocispec.Descriptor, error) {
+	desc, err := repo.Resolve(ctx, tag)
+	for attempt := 1; attempt < unreadableAttempts && stderrors.Is(err, errdef.ErrNotFound); attempt++ {
+		select {
+		case <-ctx.Done():
+			return ocispec.Descriptor{}, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout,
+				fmt.Sprintf("resolve %s:%s, retrying after: %v", repo.Reference.Repository, tag, err))
+		case <-time.After(time.Duration(attempt) * unreadableBackoff):
+		}
+		desc, err = repo.Resolve(ctx, tag)
+	}
+	if err != nil && ctx.Err() != nil {
+		return ocispec.Descriptor{}, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout,
+			fmt.Sprintf("resolve %s:%s: %v", repo.Reference.Repository, tag, err))
+	}
+	return desc, err
 }
 
 // copyGraph copies desc and everything it references from src to repo,

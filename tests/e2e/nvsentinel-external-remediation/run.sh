@@ -25,7 +25,7 @@
 # (ERR) contract end to end, acting as the external system:
 #
 #   1. the declared fault cordons the node, fault-remediation creates one ERR,
-#      and janitor releases the node (taint + managed=false); the labeler
+#      and janitor releases the node (taint + managed=false); nvidia-labeler
 #      strips driver.installed, so syslog-health-monitor leaves the node;
 #   2. a fatal GPU XID sent while the node is released is stored STORE_ONLY
 #      and acted on by nothing;
@@ -105,7 +105,7 @@ EXTRR_NAME_PREFIX="extrr-"
 #   conditions, reason, taint janitor/pkg/controller/externalremediationrequest_controller.go:49-50,57,59
 #   janitor's False log line  janitor/pkg/controller/externalremediationrequest_controller.go:622
 #   managed label             commons/pkg/managed/managed.go:50,55
-#   driver.installed label    labeler/pkg/labeler/labeler.go:48, stamped from nvidia.com/gpu.present at :748
+#   driver.installed label    nvidia-labeler/pkg/labeler/labeler.go:46, stamped from nvidia.com/gpu.present at :590 (v1.34.0)
 #   DaemonSet name            charts/syslog-health-monitor/templates/_helpers.tpl:12,54 (suffix "regular")
 #   gate log line, container  platform-connectors/pkg/transformers/metadata/transformer.go:157; templates/daemonset.yaml:60
 #   cache TTL default         distros/kubernetes/nvsentinel/values.yaml:585
@@ -424,7 +424,7 @@ install_bundle() {
 
   deadline=$((SECONDS + NVSENTINEL_WAIT_SECONDS))
   for d in fault-quarantine node-drainer fault-remediation janitor janitor-provider labeler \
-    kubernetes-object-monitor health-events-analyzer; do
+    nvidia-labeler kubernetes-object-monitor health-events-analyzer; do
     wait_rollout deployment "${d}" nvsentinel "${deadline}"
   done
   wait_rollout daemonset "${PC_DAEMONSET}" nvsentinel "${deadline}"

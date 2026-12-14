@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
+	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/operator/defaults"
 	"aicr.run/pkg/operator/discovery"
 	"aicr.run/pkg/operator/engine/argocd"
@@ -782,6 +783,129 @@ func TestResolutionStallHoldsTheRollout(t *testing.T) {
 				t.Fatalf("the next step did not start once resolution recovered: %v", engine.order)
 			}
 		})
+	}
+}
+
+// An aicr.version outside the supported range holds the runtime as a
+// stalled resolution does, before the resolver has run under it: no
+// rollout to the target is created, no transition is assessed, and a
+// rollout in progress starts no further step until the version is
+// supported again. The
+// operator also refuses a prerelease without the opt-in at startup.
+func TestUnsupportedAICRHoldsTheRuntime(t *testing.T) {
+	for _, version := range []string{"v1.2.0", "v2.0.0", "v1.4.0-rc.1"} {
+		t.Run(version, func(t *testing.T) {
+			ctx := testContext(t)
+			unsupported := func(r *RolloutReconciler) {
+				r.Config.AICRVersion = version
+				r.Config.AICRImage = "ghcr.io/nvidia/aicr:" + version + "@sha256:" + strings.Repeat("c", 64)
+			}
+			held := func(what string) {
+				t.Helper()
+				if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != aicrjob.ReasonVersionMismatch {
+					t.Fatalf("%s: Stalled = %+v", what, c)
+				}
+				if jobs := liveJobs(t, ctx, string(aicrjob.StageAssessment)); len(jobs) != 0 {
+					t.Fatalf("%s: %d assessment Jobs", what, len(jobs))
+				}
+			}
+
+			rt := freshRuntime(t, ctx, stabilized)
+			first := putPlan(t, ctx, rt, "50m")
+			resolved(t, ctx, first)
+			engine := newEngine()
+			r, clk := newRollout(t, engine, true)
+			clk.now = time.Now().Add(2 * time.Second)
+			unsupported(r)
+			reconcileRollout(t, ctx, r)
+			held("an install")
+			if ros := rollouts(t, ctx); len(ros) != 0 || len(engine.order) != 0 {
+				t.Fatalf("an install: rollouts %+v, engine writes %v", ros, engine.order)
+			}
+
+			rt = freshRuntime(t, ctx, stabilized)
+			active := putResolved(t, ctx, rt, map[string]string{"service": "eks", "version": "1"}, testRelease("gpu-operator", plan.PhasePrimary, "", `{"a":1}`))
+			target := putResolved(t, ctx, rt, map[string]string{"service": "eks", "version": "2"}, testRelease("gpu-operator", plan.PhasePrimary, "", `{"a":2}`))
+			succeedTo(t, ctx, rt, active)
+			resolved(t, ctx, target)
+			engine = newEngine()
+			engine.inventory = []argocd.InventoryItem{{ReleaseID: "gpu-operator", UID: "u-g", PlanDigest: active}}
+			r, clk = newRollout(t, engine, true)
+			clk.now = time.Now().Add(2 * time.Second)
+			unsupported(r)
+			reconcileRollout(t, ctx, r)
+			held("an assessed upgrade")
+			for _, x := range rollouts(t, ctx) {
+				if x.Spec.ToPlanDigest == target || len(engine.order) != 0 {
+					t.Fatalf("an assessed upgrade: rollout %s, engine writes %v", x.Name, engine.order)
+				}
+			}
+
+			rt = freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+				rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+			})
+			digest := twoReleases(t, ctx, rt)
+			resolved(t, ctx, digest)
+			engine = newEngine()
+			engine.state = argocd.StateProgressing
+			r, _ = newRollout(t, engine, true)
+			supported := *r.Config
+			reconcileRollout(t, ctx, r) // create
+			reconcileRollout(t, ctx, r) // first step started
+			writes := slices.Clone(engine.order)
+			unsupported(r)
+			engine.state = argocd.StateReady
+			reconcileRollout(t, ctx, r)
+			reconcileRollout(t, ctx, r)
+			held("a rollout in progress")
+			ro := rollouts(t, ctx)[0]
+			if releaseState(&ro, "cert-manager") != v1alpha1.ReleaseReady || ro.Status.Current != nil ||
+				!slices.Equal(engine.order, writes) || !strings.Contains(ro.Status.Message, aicrjob.ReasonVersionMismatch) {
+
+				t.Fatalf("a rollout in progress: %+v, engine writes %v", ro.Status, engine.order)
+			}
+			*r.Config = supported
+			reconcileRollout(t, ctx, r)
+			if len(engine.order) != len(writes)+1 {
+				t.Fatalf("the next step did not start once the version was supported: %v", engine.order)
+			}
+		})
+	}
+}
+
+// A hold keeps its reason while the rollout in progress waits for approval,
+// naming the approval in its message; without one the runtime reports
+// AwaitingApproval.
+func TestHoldKeepsItsReasonWhileApprovalIsPending(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	resolved(t, ctx, putPlan(t, ctx, rt, "50m"))
+	engine := newEngine()
+	r, _ := newRollout(t, engine, false)
+	supported := *r.Config
+	reconcileRollout(t, ctx, r)
+	reconcileRollout(t, ctx, r)
+	ro := rollouts(t, ctx)[0]
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("before the hold: rollout %+v, Stalled %+v", ro.Status, c)
+	}
+
+	r.Config.AICRVersion = "v1.2.0"
+	reconcileRollout(t, ctx, r)
+	c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled)
+	if c.Reason != aicrjob.ReasonVersionMismatch || !strings.Contains(c.Message, ro.Name+" needs approval") {
+		t.Fatalf("held while approval is pending: Stalled = %+v", c)
+	}
+	if ro = rollouts(t, ctx)[0]; ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || len(engine.ensured) != 0 {
+		t.Fatalf("held while approval is pending: rollout %+v, ensured %v", ro.Status, engine.ensured)
+	}
+
+	*r.Config = supported
+	reconcileRollout(t, ctx, r)
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("once the version is supported: Stalled = %+v", c)
 	}
 }
 

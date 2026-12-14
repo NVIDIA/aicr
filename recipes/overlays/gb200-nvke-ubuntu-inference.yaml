@@ -21,7 +21,7 @@
 #
 # NO east-west stack. The training leaf's network-operator, sriov-ib-networks,
 # rdma-modules and kernel-module-params exist for NCCL over the InfiniBand
-# rails. Serving through the Gateway API needs none of them, and the vr200-nvke
+# rails. Serving through the Gateway API needs none of them, and the vera-rubin-nvl72-nvke
 # and gb300-nvke inference leaves leave them out for the same reason.
 #
 # No performance block: an all-reduce floor is a training claim, and nothing
@@ -98,7 +98,7 @@ spec:
         topologyUpdater:
           enable: true
 
-    # The Gateway API surface, in the shape vr200-nvke-ubuntu-inference
+    # The Gateway API surface, in the shape vera-rubin-nvl72-nvke-ubuntu-inference
     # declares it. aicr credits only a Gateway the recipe declares, so these
     # must be declared here and not merely installed on the cluster.
     #

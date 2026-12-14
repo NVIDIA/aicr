@@ -2,12 +2,22 @@
 ---
 gc:
   enable: true
+  nodeSelector:
+    pool: system
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
 master:
   enable: true
+  nodeSelector:
+    pool: system
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
 postDeleteCleanup: false
 prometheus:
   enable: true
@@ -22,7 +32,13 @@ topologyUpdater:
       cpu: 50m
       memory: 128Mi
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
+    - effect: NoSchedule
+      key: nvidia.com/gpu
+      operator: Exists
 worker:
   config:
     core:
@@ -42,4 +58,10 @@ worker:
         - usb.*
   enable: true
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
+    - effect: NoSchedule
+      key: nvidia.com/gpu
+      operator: Exists

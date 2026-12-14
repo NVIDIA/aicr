@@ -36,4 +36,5 @@ const (
 	keyProfile    = "profile"
 	keyNodes      = "nodes"
 	keyParam      = "param"
+	keyComponents = "components"
 )

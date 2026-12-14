@@ -36,58 +36,66 @@ import (
 )
 
 // TestGenericGB300DevicePluginMOFEDStaysOff pins MOFED_ENABLED to an
-// explicit "false" in the generic GB300 recipe's effective device-plugin
-// env. The network-operator's device plugin owns RDMA injection on this
-// bare-metal shape; MOFED_ENABLED on the GPU Operator's plugin would inject
-// every host ibverbs device into GPU pods alongside it. An ABSENT key also
-// fails: the GPU Operator infers an omitted MOFED_ENABLED to true when GDS
-// enablement loads nvidia_fs, so only the explicit pin is fail-closed.
+// explicit "false" in the effective device-plugin env of every bare-metal
+// GB300 recipe that installs the GPU Operator. The network-operator's device
+// plugin owns RDMA injection on this shape; MOFED_ENABLED on the GPU
+// Operator's plugin would inject every host ibverbs device into GPU pods
+// alongside it. An ABSENT key also fails: the GPU Operator infers an omitted
+// MOFED_ENABLED to true when GDS enablement loads nvidia_fs, so only the
+// explicit pin is fail-closed.
 func TestGenericGB300DevicePluginMOFEDStaysOff(t *testing.T) {
 	t.Parallel()
 
-	criteria := &recipe.Criteria{
-		Service:     recipe.CriteriaServiceGeneric,
-		Accelerator: recipe.CriteriaAcceleratorGB300,
-		OS:          recipe.CriteriaOSUbuntu,
-		Intent:      recipe.CriteriaIntentTraining,
+	tests := []struct {
+		service recipe.CriteriaServiceType
+		profile string
+	}{
+		{service: recipe.CriteriaServiceGeneric},
+		{service: recipe.CriteriaServiceMistral, profile: "gpuStack=operator-managed"},
 	}
-	result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), criteria, "")
-	if err != nil {
-		t.Fatalf("BuildFromCriteriaWithProfile: %v", err)
-	}
-
-	for i := range result.ComponentRefs {
-		ref := &result.ComponentRefs[i]
-		if ref.Name != "gpu-operator" {
-			continue
-		}
-		values, err := recipe.GetComponentValuesWithContext(t.Context(), nil, ref)
-		if err != nil {
-			t.Fatalf("resolve effective gpu-operator values: %v", err)
-		}
-		dp, _ := values["devicePlugin"].(map[string]any)
-		env, _ := dp["env"].([]any)
-		pinnedOff := false
-		for _, e := range env {
-			entry, _ := e.(map[string]any)
-			if entry["name"] != "MOFED_ENABLED" {
-				continue
+	for _, tt := range tests {
+		t.Run(string(tt.service), func(t *testing.T) {
+			t.Parallel()
+			criteria := &recipe.Criteria{
+				Service:     tt.service,
+				Accelerator: recipe.CriteriaAcceleratorGB300,
+				OS:          recipe.CriteriaOSUbuntu,
+				Intent:      recipe.CriteriaIntentTraining,
 			}
-			if entry["value"] != "false" {
-				t.Fatalf("gpu-operator devicePlugin.env sets MOFED_ENABLED=%v: the "+
-					"network-operator's device plugin owns RDMA injection on generic "+
-					"bare metal — keep it off", entry["value"])
+			result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), criteria, tt.profile)
+			if err != nil {
+				t.Fatalf("BuildFromCriteriaWithProfile: %v", err)
 			}
-			pinnedOff = true
-		}
-		if !pinnedOff {
-			t.Fatal("gpu-operator devicePlugin.env does not pin MOFED_ENABLED=\"false\": " +
-				"an omitted key is inferred true when GDS enablement loads nvidia_fs — " +
-				"the explicit pin is required")
-		}
-		return
+			ref := result.GetComponentRef("gpu-operator")
+			if ref == nil || !ref.IsEnabled() {
+				t.Fatal("gpu-operator not enabled in the resolved recipe")
+			}
+			values, err := recipe.GetComponentValuesWithContext(t.Context(), nil, ref)
+			if err != nil {
+				t.Fatalf("resolve effective gpu-operator values: %v", err)
+			}
+			dp, _ := values["devicePlugin"].(map[string]any)
+			env, _ := dp["env"].([]any)
+			pinnedOff := false
+			for _, e := range env {
+				entry, _ := e.(map[string]any)
+				if entry["name"] != "MOFED_ENABLED" {
+					continue
+				}
+				if entry["value"] != "false" {
+					t.Fatalf("gpu-operator devicePlugin.env sets MOFED_ENABLED=%v: the "+
+						"network-operator's device plugin owns RDMA injection on bare "+
+						"metal — keep it off", entry["value"])
+				}
+				pinnedOff = true
+			}
+			if !pinnedOff {
+				t.Fatal("gpu-operator devicePlugin.env does not pin MOFED_ENABLED=\"false\": " +
+					"an omitted key is inferred true when GDS enablement loads nvidia_fs — " +
+					"the explicit pin is required")
+			}
+		})
 	}
-	t.Fatal("gpu-operator component not found in the resolved generic GB300 recipe")
 }
 
 // TestGenericGB300MaintenanceOperatorSizing pins the network-operator values
@@ -170,14 +178,14 @@ func TestNicConfigurationDaemonResources(t *testing.T) {
 			manifest: "nic-cluster-policy-generic-gb300.yaml",
 		},
 		{
-			name: "nvke vr200",
+			name: "nvke vera-rubin-nvl72",
 			criteria: &recipe.Criteria{
 				Service:     recipe.CriteriaServiceNVKE,
-				Accelerator: recipe.CriteriaAcceleratorVR200,
+				Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 				OS:          recipe.CriteriaOSUbuntu,
 				Intent:      recipe.CriteriaIntentTraining,
 			},
-			manifest: "nic-cluster-policy-nvke-vr200.yaml",
+			manifest: "nic-cluster-policy-nvke-vera-rubin-nvl72.yaml",
 		},
 	}
 	cases := []struct {
@@ -303,6 +311,448 @@ func TestNicConfigurationDaemonResources(t *testing.T) {
 					})
 				})
 			}
+		})
+	}
+}
+
+// genericGB300NicClusterPolicy returns the network-operator component of the
+// generic GB300 recipe with the name and content of its NicClusterPolicy
+// manifest.
+func genericGB300NicClusterPolicy(t *testing.T) (*recipe.ComponentRef, string, []byte) {
+	t.Helper()
+
+	criteria := &recipe.Criteria{
+		Service:     recipe.CriteriaServiceGeneric,
+		Accelerator: recipe.CriteriaAcceleratorGB300,
+		OS:          recipe.CriteriaOSUbuntu,
+		Intent:      recipe.CriteriaIntentTraining,
+	}
+	result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), criteria, "")
+	if err != nil {
+		t.Fatalf("BuildFromCriteriaWithProfile: %v", err)
+	}
+	ref := result.GetComponentRef("network-operator")
+	if ref == nil {
+		t.Fatal("network-operator component not found in the resolved recipe")
+	}
+	const manifestName = "nic-cluster-policy-generic-gb300.yaml"
+	var manifestPath string
+	for _, p := range ref.ManifestFiles {
+		if strings.HasSuffix(p, manifestName) {
+			manifestPath = p
+		}
+	}
+	if manifestPath == "" {
+		t.Fatalf("network-operator manifestFiles %v do not include %s", ref.ManifestFiles, manifestName)
+	}
+	content, err := recipe.GetManifestContentWithContext(t.Context(), nil, manifestPath)
+	if err != nil {
+		t.Fatalf("load %s: %v", manifestPath, err)
+	}
+	return ref, manifestName, content
+}
+
+// TestGenericGB300NicClusterPolicyRejectsInvalidUpgradeNumbers checks that
+// the two upgrade-policy numbers, which the manifest writes unquoted, fail the
+// render under both renderers unless they are whole numbers from 0 to 999999.
+func TestGenericGB300NicClusterPolicyRejectsInvalidUpgradeNumbers(t *testing.T) {
+	t.Parallel()
+
+	ref, manifestName, content := genericGB300NicClusterPolicy(t)
+
+	const (
+		maxParallel  = "ofedDriver.upgradePolicy.maxParallelUpgrades"
+		drainTimeout = "ofedDriver.upgradePolicy.drain.timeoutSeconds"
+	)
+	tests := []struct {
+		name  string
+		path  string
+		value any
+	}{
+		{"text for the parallel limit", maxParallel, "abc"},
+		{"negative parallel limit", maxParallel, -1},
+		{"fractional parallel limit", maxParallel, 1.5},
+		{"a second key after the parallel limit", maxParallel, "1\n      safeLoad: true"},
+		{"parallel limit of seven digits", maxParallel, 1000000},
+		{"parallel limit with a leading zero", maxParallel, "010"},
+		{"parallel limit of seven digits as text", maxParallel, "1000000"},
+		{"text for the drain timeout", drainTimeout, "abc"},
+		{"negative drain timeout", drainTimeout, -1},
+		{"fractional drain timeout", drainTimeout, 1.5},
+		{"drain timeout of seven digits", drainTimeout, 1000000},
+		{"drain timeout with a leading zero", drainTimeout, "010"},
+		{"drain timeout of seven digits as text", drainTimeout, "1000000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			values, err := recipe.GetComponentValuesWithContext(t.Context(), nil, ref)
+			if err != nil {
+				t.Fatalf("resolve effective network-operator values: %v", err)
+			}
+			component.SetValueByPath(values, tt.path, tt.value)
+			want := tt.path + " must be a whole number from 0 to 999999"
+
+			rendered, err := manifest.Render(content, manifest.RenderInput{ComponentName: ref.Name, Values: values})
+			switch {
+			case err == nil:
+				t.Fatalf("render accepted %s = %#v:\n%s", tt.path, tt.value, rendered)
+			case !manifest.IsFail(err):
+				t.Errorf("render error = %v, want the template's own fail", err)
+			case !strings.Contains(err.Error(), want):
+				t.Errorf("render error = %v, want it to contain %q", err, want)
+			}
+
+			t.Run("helm", func(t *testing.T) {
+				helmtest.RequireBinary(t)
+				out, helmErr := helmTemplateManifest(t, manifestName, content, ref.Name, values)
+				if helmErr == nil {
+					t.Fatalf("helm template accepted %s = %#v:\n%s", tt.path, tt.value, out)
+				}
+				if !strings.Contains(string(out), want) {
+					t.Errorf("helm template output =\n%s\nwant it to contain %q", out, want)
+				}
+			})
+		})
+	}
+}
+
+// TestGenericGB300NicClusterPolicyValues covers the NicClusterPolicy settings
+// the generic GB300 recipe reads from network-operator values: each value
+// reaches the policy, an upgrade-policy number or toleration list that is
+// unset or holds the empty placeholder of a --dynamic path falls back to the
+// manifest's, an empty toleration list is left out, and repoConfig is left
+// out unless a name is set. Each case is rendered as the bundle-time
+// deployers do and as Helm does for flux.
+func TestGenericGB300NicClusterPolicyValues(t *testing.T) {
+	t.Parallel()
+
+	ref, manifestName, content := genericGB300NicClusterPolicy(t)
+
+	type toleration = map[string]any
+	gpu := toleration{"key": "nvidia.com/gpu", "operator": "Exists"}
+	critical := toleration{"key": "CriticalAddonsOnly", "operator": "Exists"}
+	fleet := toleration{"key": "fleet/group", "operator": "Equal", "value": "x", "effect": "NoExecute"}
+	affinity := func(key, value string) map[string]any {
+		return map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
+			"nodeSelectorTerms": []any{map[string]any{"matchExpressions": []any{
+				map[string]any{"key": key, "operator": "In", "values": []any{value}},
+			}}},
+		}}
+	}
+
+	tests := []struct {
+		name string
+		// set replaces whole values at dot paths, after the recipe's own.
+		set map[string]any
+		// remove drops dot paths, as a values file without them.
+		remove                    []string
+		wantDeploymentAffinity    map[string]any
+		wantDeploymentTolerations []any
+		wantTolerations           []any
+		wantMaxParallel           int
+		wantDrainTimeout          int
+		wantRepoConfig            string
+	}{
+		{
+			name:                      "defaults",
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name: "tolerations",
+			set: map[string]any{
+				"nicClusterPolicy.deploymentTolerations": []any{fleet},
+				"nicClusterPolicy.tolerations":           []any{gpu, fleet},
+			},
+			wantDeploymentTolerations: []any{fleet},
+			wantTolerations:           []any{gpu, fleet},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name: "no tolerations",
+			set: map[string]any{
+				"nicClusterPolicy.deploymentTolerations": []any{},
+				"nicClusterPolicy.tolerations":           []any{},
+			},
+			wantMaxParallel:  1,
+			wantDrainTimeout: 300,
+		},
+		{
+			name:                      "node affinity",
+			set:                       map[string]any{"nicClusterPolicy.deploymentNodeAffinity": affinity("pool", "infra")},
+			wantDeploymentAffinity:    affinity("pool", "infra"),
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name: "upgrade policy",
+			set: map[string]any{
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  123456,
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": 7890,
+			},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           123456,
+			wantDrainTimeout:          7890,
+		},
+		{
+			name: "upgrade policy numbers given as text",
+			set: map[string]any{
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  "18",
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": "600",
+			},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           18,
+			wantDrainTimeout:          600,
+		},
+		{
+			name: "upgrade policy at the upper limit",
+			set: map[string]any{
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  999999,
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": 999999,
+			},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           999999,
+			wantDrainTimeout:          999999,
+		},
+		{
+			name: "upgrade policy with the other digits",
+			set: map[string]any{
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  7890,
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": 123456,
+			},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           7890,
+			wantDrainTimeout:          123456,
+		},
+		{
+			name:                      "no limit on parallel upgrades",
+			set:                       map[string]any{"ofedDriver.upgradePolicy.maxParallelUpgrades": 0},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           0,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "no limit on the drain wait",
+			set:                       map[string]any{"ofedDriver.upgradePolicy.drain.timeoutSeconds": 0},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          0,
+		},
+		{
+			name:                      "upgrade policy without a drain or a repo config",
+			set:                       map[string]any{"ofedDriver": map[string]any{"upgradePolicy": map[string]any{"maxParallelUpgrades": 2}}},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           2,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "upgrade policy without a parallel limit",
+			set:                       map[string]any{"ofedDriver.upgradePolicy": map[string]any{"drain": map[string]any{"timeoutSeconds": 600}}},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          600,
+		},
+		{
+			name:                      "drain without a timeout",
+			set:                       map[string]any{"ofedDriver.upgradePolicy.drain": map[string]any{"force": true}},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "repo config named with digits stays a string",
+			set:                       map[string]any{"ofedDriver.repoConfig.name": 123},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+			wantRepoConfig:            "123",
+		},
+		{
+			name:                      "repo config named false stays a name",
+			set:                       map[string]any{"ofedDriver.repoConfig.name": false},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+			wantRepoConfig:            "false",
+		},
+		{
+			name:                      "repo config named 0 stays a name",
+			set:                       map[string]any{"ofedDriver.repoConfig.name": 0},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+			wantRepoConfig:            "0",
+		},
+		{
+			name:                      "repo config without a name",
+			set:                       map[string]any{"ofedDriver.repoConfig": map[string]any{"other": "x"}},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "repo config",
+			set:                       map[string]any{"ofedDriver.repoConfig.name": "kernel-ppa"},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+			wantRepoConfig:            "kernel-ppa",
+		},
+		{
+			name:                      "values without the policy keys",
+			remove:                    []string{"nicClusterPolicy", "ofedDriver"},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name: "lists and numbers holding the placeholder of a dynamic path",
+			set: map[string]any{
+				"nicClusterPolicy.deploymentTolerations":        "",
+				"nicClusterPolicy.tolerations":                  "",
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  "",
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": "",
+			},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "policy values without the toleration lists",
+			remove:                    []string{"nicClusterPolicy.deploymentTolerations", "nicClusterPolicy.tolerations"},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name:                      "values without the upgrade policy",
+			remove:                    []string{"ofedDriver.upgradePolicy"},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			values, err := recipe.GetComponentValuesWithContext(t.Context(), nil, ref)
+			if err != nil {
+				t.Fatalf("resolve effective network-operator values: %v", err)
+			}
+			for path, value := range tt.set {
+				component.SetValueByPath(values, path, value)
+			}
+			for _, path := range tt.remove {
+				component.RemoveValueByPath(values, path)
+			}
+			check := func(t *testing.T, rendered []byte) {
+				t.Helper()
+				var policy struct {
+					Spec struct {
+						DeploymentNodeAffinity yaml.Node `yaml:"deploymentNodeAffinity"`
+						DeploymentTolerations  yaml.Node `yaml:"deploymentTolerations"`
+						Tolerations            yaml.Node `yaml:"tolerations"`
+						OFEDDriver             struct {
+							RepoConfig    map[string]any `yaml:"repoConfig"`
+							UpgradePolicy struct {
+								MaxParallelUpgrades *int `yaml:"maxParallelUpgrades"`
+								Drain               struct {
+									TimeoutSeconds *int `yaml:"timeoutSeconds"`
+								} `yaml:"drain"`
+							} `yaml:"upgradePolicy"`
+						} `yaml:"ofedDriver"`
+					} `yaml:"spec"`
+				}
+				if parseErr := yaml.Unmarshal(rendered, &policy); parseErr != nil {
+					t.Fatalf("rendered policy does not parse: %v\n%s", parseErr, rendered)
+				}
+				spec := policy.Spec
+				for _, field := range []struct {
+					name string
+					node yaml.Node
+					want any
+					// An empty value, or an unset affinity, leaves its key out of the policy.
+					wantKey bool
+				}{
+					{"deploymentNodeAffinity", spec.DeploymentNodeAffinity, tt.wantDeploymentAffinity, tt.wantDeploymentAffinity != nil},
+					{"deploymentTolerations", spec.DeploymentTolerations, tt.wantDeploymentTolerations, tt.wantDeploymentTolerations != nil},
+					{"tolerations", spec.Tolerations, tt.wantTolerations, tt.wantTolerations != nil},
+				} {
+					if hasKey := !field.node.IsZero(); hasKey != field.wantKey {
+						t.Errorf("spec has %s = %v, want %v", field.name, hasKey, field.wantKey)
+					}
+					if !field.wantKey {
+						continue
+					}
+					got, gotErr := yaml.Marshal(&field.node)
+					want, wantErr := yaml.Marshal(field.want)
+					if gotErr != nil || wantErr != nil {
+						t.Fatalf("marshal spec.%s: got %v, want %v", field.name, gotErr, wantErr)
+					}
+					if string(got) != string(want) {
+						t.Errorf("spec.%s =\n%swant\n%s", field.name, got, want)
+					}
+				}
+				upgrade := spec.OFEDDriver.UpgradePolicy
+				if got := upgrade.MaxParallelUpgrades; got == nil {
+					t.Errorf("ofedDriver.upgradePolicy.maxParallelUpgrades is not set, want %d", tt.wantMaxParallel)
+				} else if *got != tt.wantMaxParallel {
+					t.Errorf("ofedDriver.upgradePolicy.maxParallelUpgrades = %d, want %d", *got, tt.wantMaxParallel)
+				}
+				if got := upgrade.Drain.TimeoutSeconds; got == nil {
+					t.Errorf("ofedDriver.upgradePolicy.drain.timeoutSeconds is not set, want %d", tt.wantDrainTimeout)
+				} else if *got != tt.wantDrainTimeout {
+					t.Errorf("ofedDriver.upgradePolicy.drain.timeoutSeconds = %d, want %d", *got, tt.wantDrainTimeout)
+				}
+				if tt.wantRepoConfig == "" {
+					if spec.OFEDDriver.RepoConfig != nil {
+						t.Errorf("ofedDriver.repoConfig = %v, want it left out", spec.OFEDDriver.RepoConfig)
+					}
+				} else if got := spec.OFEDDriver.RepoConfig["name"]; got != tt.wantRepoConfig {
+					t.Errorf("ofedDriver.repoConfig.name = %v, want %s", got, tt.wantRepoConfig)
+				}
+			}
+
+			rendered, err := manifest.Render(content, manifest.RenderInput{ComponentName: ref.Name, Values: values})
+			if err != nil {
+				t.Fatalf("render %s: %v", manifestName, err)
+			}
+			check(t, rendered)
+
+			t.Run("helm", func(t *testing.T) {
+				helmtest.RequireBinary(t)
+				out, helmErr := helmTemplateManifest(t, manifestName, content, ref.Name, values)
+				if helmErr != nil {
+					t.Fatalf("helm template: %v\n%s", helmErr, out)
+				}
+				check(t, out)
+			})
 		})
 	}
 }

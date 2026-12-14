@@ -44,6 +44,8 @@ on:
       - 'tests/operator/qualify/**'
       - 'Makefile'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
       - '.github/actions/prep-kind-runner/**'
@@ -60,10 +62,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no operator job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: operator
+
   # One commit for both lanes: the newest main commit whose validator images
   # on-push.yaml published. The full history carries the tags its version is
   # stamped from.
   resolve:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Resolve main's AICR
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -98,6 +126,8 @@ jobs:
   # the KWOK and operator lanes share (kwok/scripts/lib/image-cache.sh). A
   # cache hit pulls nothing.
   prime-images:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Prime image cache (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -136,6 +166,8 @@ jobs:
   e2e:
     name: E2E with main's AICR and validators on Kubernetes newest
     needs: [resolve, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -165,6 +197,8 @@ jobs:
   qualify-published:
     name: Qualify an upgrade from the published release to main's AICR on Kubernetes newest
     needs: [resolve, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     # Above the 45m test timeout make operator-qualify-published sets, plus
     # kind setup and the AICR and candidate builds.

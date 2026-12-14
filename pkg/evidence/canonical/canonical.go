@@ -23,6 +23,7 @@ package canonical
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -35,21 +36,34 @@ import (
 // CLI version that generated the recipe), changes the output. A digest
 // computed from it is therefore sensitive to which aicr binary produced
 // the recipe, not just to recipe content. New evidence should use
-// CanonicalizeRecipeYAMLV3. This form is retained only so already-signed
+// CanonicalizeRecipeYAMLV4. This form is retained only so already-signed
 // V1/V2 evidence keeps verifying under the algorithm it was signed with.
 func CanonicalizeRecipeYAML(input []byte) ([]byte, error) {
-	return canonicalizeRecipeYAML(input, false)
+	return canonicalizeRecipeYAML(input)
 }
 
 // CanonicalizeRecipeYAMLV3 applies CanonicalizeRecipeYAML, then strips the
 // top-level metadata.version field (the CLI version that generated the
 // recipe, not recipe content) so two binaries built differently for the
-// same commit and the same recipe produce identical output.
+// same commit and the same recipe produce identical output. New evidence
+// should use CanonicalizeRecipeYAMLV4. This form is retained so
+// already-signed V3 evidence keeps verifying under the algorithm it was
+// signed with.
 func CanonicalizeRecipeYAMLV3(input []byte) ([]byte, error) {
-	return canonicalizeRecipeYAML(input, true)
+	return canonicalizeRecipeYAML(input, "version")
 }
 
-func canonicalizeRecipeYAML(input []byte, stripVersion bool) ([]byte, error) {
+// CanonicalizeRecipeYAMLV4 applies CanonicalizeRecipeYAMLV3, then also strips
+// the top-level metadata.catalog field. The catalog identity is not recipe
+// content: it identifies the whole catalog, so it changes with any catalog
+// file. A recipe without metadata.catalog canonicalizes as under V3.
+func CanonicalizeRecipeYAMLV4(input []byte) ([]byte, error) {
+	return canonicalizeRecipeYAML(input, "version", "catalog")
+}
+
+// canonicalizeRecipeYAML canonicalizes input and removes the named top-level
+// metadata keys.
+func canonicalizeRecipeYAML(input []byte, strippedKeys ...string) ([]byte, error) {
 	if len(input) == 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "cannot canonicalize empty recipe")
 	}
@@ -60,9 +74,7 @@ func canonicalizeRecipeYAML(input []byte, stripVersion bool) ([]byte, error) {
 	}
 
 	canonicalize(&doc)
-	if stripVersion {
-		stripMetadataVersion(&doc)
-	}
+	stripMetadataKeys(&doc, strippedKeys)
 
 	out, err := yaml.Marshal(&doc)
 	if err != nil {
@@ -74,7 +86,7 @@ func canonicalizeRecipeYAML(input []byte, stripVersion bool) ([]byte, error) {
 
 // SubjectDigest returns the lowercase hex sha256 of the
 // CanonicalizeRecipeYAML bytes, the V1/V2 subject digest for a recipe. New
-// evidence should use SubjectDigestV3. This form exists only so
+// evidence should use SubjectDigestV4. This form exists only so
 // already-signed V1/V2 evidence keeps verifying under the algorithm it was
 // signed with.
 func SubjectDigest(recipeYAML []byte) (string, error) {
@@ -86,11 +98,24 @@ func SubjectDigest(recipeYAML []byte) (string, error) {
 }
 
 // SubjectDigestV3 returns the lowercase hex sha256 of the
-// CanonicalizeRecipeYAMLV3 bytes (metadata.version excluded). This is the
-// digest new recipe evidence (predicate type v3) is built and verified
-// against.
+// CanonicalizeRecipeYAMLV3 bytes (metadata.version excluded), the subject
+// digest of predicate type v3 evidence. New evidence should use
+// SubjectDigestV4.
 func SubjectDigestV3(recipeYAML []byte) (string, error) {
 	canon, err := CanonicalizeRecipeYAMLV3(recipeYAML)
+	if err != nil {
+		return "", err
+	}
+	return DigestOfCanonical(canon), nil
+}
+
+// SubjectDigestV4 returns the lowercase hex sha256 of the
+// CanonicalizeRecipeYAMLV4 bytes (metadata.version and metadata.catalog
+// excluded). This is the digest new recipe evidence (predicate type v4) is
+// built and verified against. For a recipe without metadata.catalog it
+// equals SubjectDigestV3.
+func SubjectDigestV4(recipeYAML []byte) (string, error) {
+	canon, err := CanonicalizeRecipeYAMLV4(recipeYAML)
 	if err != nil {
 		return "", err
 	}
@@ -147,16 +172,15 @@ type mapEntry struct {
 	value *yaml.Node
 }
 
-// stripMetadataVersion removes the top-level metadata.version entry from
-// doc, in place. doc must already be canonicalized, so its root is a
-// mapping node. If removing version empties the metadata mapping, the
-// metadata key is removed too, so a recipe whose only metadata field was
-// version canonicalizes identically to one with no metadata key at all. A
-// document with no metadata mapping, no version key within it, or a
-// metadata mapping that stays non-empty after removal, is otherwise left
-// unchanged.
-func stripMetadataVersion(doc *yaml.Node) {
-	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+// stripMetadataKeys removes the named top-level metadata entries from doc,
+// in place. doc must already be canonicalized, so its root is a mapping
+// node. If removing them empties the metadata mapping, the metadata key is
+// removed too, so a recipe whose only metadata fields were removed
+// canonicalizes identically to one with no metadata key at all. A document
+// with no metadata mapping, none of the keys within it, or a metadata
+// mapping that stays non-empty after removal, is otherwise left unchanged.
+func stripMetadataKeys(doc *yaml.Node, keys []string) {
+	if len(keys) == 0 || doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return
 	}
 	root := doc.Content[0]
@@ -169,15 +193,15 @@ func stripMetadataVersion(doc *yaml.Node) {
 			continue
 		}
 		filtered := make([]*yaml.Node, 0, len(metadata.Content))
-		removedVersion := false
+		removed := false
 		for j := 0; j+1 < len(metadata.Content); j += 2 {
-			if metadata.Content[j].Value == "version" {
-				removedVersion = true
+			if slices.Contains(keys, metadata.Content[j].Value) {
+				removed = true
 				continue
 			}
 			filtered = append(filtered, metadata.Content[j], metadata.Content[j+1])
 		}
-		if removedVersion && len(filtered) == 0 {
+		if removed && len(filtered) == 0 {
 			root.Content = append(root.Content[:i], root.Content[i+2:]...)
 		} else {
 			metadata.Content = filtered

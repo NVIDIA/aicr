@@ -115,6 +115,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/platform-crd-map.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/cuj-dispatch.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/fault-inject.sh"
 
+# The Run:ai inference CUJ (phase_runai_serve), selected by cuj_phase_for for
+# platform=runai inference cells. Source guard: constants and functions only.
+# shellcheck source=./runai-serve.sh
+source "$(dirname "${BASH_SOURCE[0]}")/runai-serve.sh"
+
 # Train-job knobs (overridable for local reproduction or future inference variant).
 TRAINJOB_NAMESPACE="${TRAINJOB_NAMESPACE:-kubeflow}"
 TRAINJOB_NAME="${TRAINJOB_NAME:-pytorch-mnist}"
@@ -1033,7 +1038,7 @@ install_argocd() {
   : "${GITHUB_TOKEN:?GITHUB_TOKEN required for ghcr.io pull creds}"
   : "${GITHUB_ACTOR:?GITHUB_ACTOR required for ghcr.io pull creds}"
   # Field shape mirrors kwok/scripts/install-infra.sh:apply_repo_secret
-  # for chart 9.5.x / Argo CD v3.x — type: oci is the direct OCI credential
+  # for chart 9.5.x and later / Argo CD v3.x — type: oci is the direct OCI credential
   # kind (chart 7.x needed type: helm + enableOCI=true; superfluous here
   # and dropped to avoid confusion). username/password are the only fields
   # KWOK omits, because its in-cluster registry is unauthenticated HTTP;
@@ -1975,7 +1980,7 @@ uat_main() {
 
   if [[ -z "${phase}" || -z "${config}" ]]; then
     echo "Usage: $0 <phase> <test-config.yaml>" >&2
-    echo "Phases: prep | install | readiness | conformance | train | serve | verify | faultinject | debug | all" >&2
+    echo "Phases: prep | install | readiness | conformance | train | serve | runai-serve | verify | faultinject | debug | all" >&2
     exit 2
   fi
 
@@ -1994,6 +1999,7 @@ uat_main() {
     conformance) phase_conformance ;;
     train)       phase_train ;;
     serve)       phase_serve ;;
+    runai-serve) phase_runai_serve ;;
     verify)      phase_verify ;;
     faultinject) phase_fault_inject ;;
     debug)
@@ -2021,10 +2027,12 @@ uat_main() {
       phase_prep; phase_install; phase_readiness; phase_conformance
       intent="$(yq -r '.criteria.intent // "training"' recipe.yaml)"
       platform="$(yq -r '.criteria.platform // ""' recipe.yaml)"
-      case "$(cuj_phase_for "${intent}" "${platform}")" in
+      components="$(yq -r '.componentRefs[].name' recipe.yaml)"
+      case "$(cuj_phase_for "${intent}" "${platform}" "${components}")" in
         train) phase_train ;;
         serve) phase_serve ;;
-        none)  echo "platform=${platform}: no K8s-native CUJ, conformance covers the deployed stack" ;;
+        runai-serve) phase_runai_serve ;;
+        none)  echo "intent=${intent} platform=${platform}: no K8s-native CUJ for this recipe, conformance covers the deployed stack" ;;
         *)
           # Fail closed. cuj_phase_for is total today, so this arm is
           # unreachable; if it ever grows a phase this case does not know (a
@@ -2039,7 +2047,7 @@ uat_main() {
       ;;
     *)
       echo "unknown phase: ${phase}" >&2
-      echo "Phases: prep | install | readiness | conformance | train | serve | verify | faultinject | debug | all" >&2
+      echo "Phases: prep | install | readiness | conformance | train | serve | runai-serve | verify | faultinject | debug | all" >&2
       exit 2
       ;;
   esac

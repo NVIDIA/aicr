@@ -359,18 +359,15 @@ type tagResolver interface {
 }
 
 // pushed is the digest a pushing run published to repo: the one its
-// termination message reports on AICR v1.1.0 and later, otherwise the one
-// its run tag names in the registry. A run that pushed nothing is
-// NotFound.
+// termination message reports, otherwise the one its run tag names in the
+// registry. A run that pushed nothing is NotFound.
 func (s *stages) pushed(ctx context.Context, reg tagResolver, stage aicrjob.Stage, job *batchv1.Job, repo registry.Repository) (string, error) {
-	if aicrjob.SupportsV11(s.config.AICRVersion) {
-		outcome, err := s.observe(ctx, stage, job)
-		if err != nil {
-			return "", err
-		}
-		if dgst, ok := aicrjob.PushedDigest(s.config.AICRVersion, outcome); ok {
-			return dgst, nil
-		}
+	outcome, err := s.observe(ctx, stage, job)
+	if err != nil {
+		return "", err
+	}
+	if dgst, ok := aicrjob.PushedDigest(outcome); ok {
+		return dgst, nil
 	}
 	return reg.Resolve(ctx, repo, runTag(job.Labels[v1alpha1.LabelRunID]))
 }

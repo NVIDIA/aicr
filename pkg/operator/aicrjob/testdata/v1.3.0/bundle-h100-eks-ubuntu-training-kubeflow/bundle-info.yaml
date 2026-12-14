@@ -10,11 +10,20 @@ build:
     checksums: true
     nodeScheduling:
       accelerated:
+        selector:
+          pool: gpu
         tolerations:
-          - operator: Exists
+          - effect: NoSchedule
+            key: nvidia.com/gpu
+            operator: Exists
       system:
+        selector:
+          pool: system
         tolerations:
-          - operator: Exists
+          - effect: NoSchedule
+            key: dedicated
+            operator: Equal
+            value: system
     readinessHooks: true
     serial: false
     vendorCharts: false

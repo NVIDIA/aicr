@@ -29,6 +29,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/k8s/client"
 	"aicr.run/pkg/k8s/pod"
 	"gopkg.in/yaml.v3"
@@ -47,9 +48,9 @@ import (
 func FormatFromPath(filePath string) Format {
 	lowerPath := strings.ToLower(filePath)
 	switch {
-	case strings.HasSuffix(lowerPath, ".json"):
+	case fileformat.IsJSON(lowerPath):
 		return FormatJSON
-	case strings.HasSuffix(lowerPath, ".yaml"), strings.HasSuffix(lowerPath, ".yml"):
+	case fileformat.IsYAML(lowerPath):
 		return FormatYAML
 	case strings.HasSuffix(lowerPath, ".table"), strings.HasSuffix(lowerPath, ".txt"):
 		return FormatTable

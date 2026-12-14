@@ -24,11 +24,11 @@ import (
 	"aicr.run/pkg/operator/plan"
 )
 
-const image = "ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433"
+const image = "ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304"
 
 func valid() Config {
 	c := Defaults()
-	c.AICRVersion, c.AICRImage, c.RegistryRepository = "v1.0.0", image, "oci://registry.example.com/aicr/cluster"
+	c.AICRVersion, c.AICRImage, c.RegistryRepository = "v1.3.0", image, "oci://registry.example.com/aicr/cluster"
 	return c
 }
 
@@ -44,7 +44,7 @@ func TestFlagsOverrideDefaults(t *testing.T) {
 	t.Parallel()
 	c := Defaults()
 	err := parse(&c,
-		"--aicr-version=v1.0.0", "--aicr-image="+image, "--registry-repository=oci://r.example.com/x",
+		"--aicr-version=v1.3.0", "--aicr-image="+image, "--registry-repository=oci://r.example.com/x",
 		"--registry-plain-http", "--development-bypass-approvals", "--jobs-namespace=jobs", "--engine=ArgoCD",
 		"--engine-namespace=gitops", "--engine-project=p", "--development-skip-discovery", "--snapshot-agent-requests=cpu=250m",
 		"--allow-prerelease-aicr",
@@ -97,7 +97,7 @@ func TestValidate(t *testing.T) {
 		"development settings in a development build": {wantErr: false, development: true,
 			mutate: func(c *Config) { c.BypassApprovals, c.SkipDiscovery = true, true }},
 		"no snapshot account":   {wantErr: true, mutate: func(c *Config) { c.SnapshotServiceAccount = "" }},
-		"unpinned image":        {wantErr: true, mutate: func(c *Config) { c.AICRImage = "ghcr.io/nvidia/aicr:v1.0.0" }},
+		"unpinned image":        {wantErr: true, mutate: func(c *Config) { c.AICRImage = "ghcr.io/nvidia/aicr:v1.3.0" }},
 		"no AICR version":       {wantErr: true, mutate: func(c *Config) { c.AICRVersion = "" }},
 		"Flux":                  {wantErr: true, mutate: func(c *Config) { c.Engine = plan.EngineFlux }},
 		"no jobs namespace":     {wantErr: true, mutate: func(c *Config) { c.JobsNamespace = "" }},
@@ -120,14 +120,14 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-const validator = "ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"
+const validator = "ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51"
 
 // With validation enabled, every validator image is pinned by tag and
 // digest, once per repository.
 func TestValidateValidation(t *testing.T) {
 	t.Parallel()
 	c := valid()
-	conformance := "ghcr.io/nvidia/aicr-validators/conformance:v1.0.0@sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b"
+	conformance := "ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b"
 	if err := parse(&c, "--validation-enabled", "--validator-images="+validator+", "+conformance); err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +142,12 @@ func TestValidateValidation(t *testing.T) {
 	}
 	for name, images := range map[string][]string{
 		"none":          nil,
-		"tag only":      {"ghcr.io/nvidia/aicr-validators/deployment:v1.0.0"},
+		"tag only":      {"ghcr.io/nvidia/aicr-validators/deployment:v1.3.0"},
 		"digest only":   {"ghcr.io/nvidia/aicr-validators/deployment@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"},
 		"latest":        {"ghcr.io/nvidia/aicr-validators/deployment:latest"},
 		"pinned twice":  {validator, "ghcr.io/nvidia/aicr-validators/deployment:v1.0.1@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"},
-		"short digest":  {"ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a"},
-		"no repository": {"deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"},
+		"short digest":  {"ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:3c0a"},
+		"no repository": {"deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51"},
 	} {
 		bad := valid()
 		bad.ValidationEnabled, bad.ValidatorImages = true, images
@@ -162,15 +162,15 @@ func TestValidateValidation(t *testing.T) {
 	}
 }
 
-// A signing key needs validation and AICR v1.1.0 or later, and must be a KMS
-// key URI, so evidence expected signed is never pushed unsigned.
+// A signing key needs validation and must be a KMS key URI, so evidence
+// expected signed is never pushed unsigned.
 func TestValidateSigning(t *testing.T) {
 	t.Parallel()
 	c := valid()
 	if !c.ValidationTransparencyLog {
 		t.Fatal("the transparency log is off by default")
 	}
-	err := parse(&c, "--aicr-version=v1.1.0", "--validation-enabled", "--validator-images="+validator,
+	err := parse(&c, "--aicr-version=v1.3.0", "--validation-enabled", "--validator-images="+validator,
 		"--validation-signing-key=awskms:///alias/aicr-evidence", "--validation-transparency-log=false")
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,6 @@ func TestValidateSigning(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*Config){
 		"validation disabled": func(c *Config) { c.ValidationEnabled = false },
-		"AICR v1.0.x":         func(c *Config) { c.AICRVersion = "v1.0.0" },
 		"file key":            func(c *Config) { c.ValidationSigningKey = "/etc/cosign.key" },
 		"no key path":         func(c *Config) { c.ValidationSigningKey = "gcpkms://" },
 	} {

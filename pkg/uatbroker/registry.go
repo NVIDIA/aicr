@@ -243,11 +243,14 @@ func (r *Reservation) CheckSkipDelete(lifecycle string, skipDelete bool) error {
 		return nil
 	}
 	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"skip_delete=true is refused for lifecycle=%s on reservation %s (cloud %s): a retained nightly "+
-			"cluster has no reliable teardown (#3670). For a debugging hold, dispatch: "+
+		"skip_delete=true is refused for lifecycle=%s on reservation %s (cloud %s): the run would release "+
+			"its lease with the cluster still up, and the UAT janitor treats a per-run aicr-uat-<run_id> "+
+			"cluster as an orphan once its run is 2 hours old (#3670). For a debugging hold, dispatch: "+
 			"gh workflow run uat-run.yaml -f reservation=%s -f intent=<intent> -f lifecycle=daytime-up, "+
 			"with this run's intent; lifecycle=daytime-down, "+
-			"or the 02:00 UTC evening teardown, removes that held cluster",
+			"or the 02:00 UTC evening teardown, removes that held cluster. Where nightly runs reuse a "+
+			"standing cluster (azure-h100), debug on that cluster instead: see Debugging holds in "+
+			"docs/contributor/uat.md",
 		lifecycle, r.Name, r.Cloud, r.Name))
 }
 

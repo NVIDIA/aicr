@@ -385,6 +385,10 @@ func clusterRoleHeader(name, serviceAccount string, discoverNetwork bool) string
 #
 #   psmdb.percona.com perconaservermongodbs: list
 #     An existing Percona Operator for MongoDB API or cluster, when present.
+#
+#   topology.node.k8s.io noderesourcetopologies: get
+#     The kubelet Topology Manager policy and scope of the agent's node,
+#     from the NodeResourceTopology the NFD topology-updater publishes.
 `, name, serviceAccount, clusterRoleBindingFileName)
 	if !discoverNetwork {
 		return header

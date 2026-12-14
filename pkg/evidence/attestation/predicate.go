@@ -53,7 +53,7 @@ type PredicateInputs struct {
 }
 
 // BuildPredicate constructs the predicate body from in. The result matches
-// the shape PredicateTypeV3 requires (see StatementPredicateType) whether
+// the shape PredicateTypeV4 requires (see StatementPredicateType) whether
 // or not the recipe is profile-bearing. ValidatorImages is sorted by image,
 // then platform, then digest, for deterministic field ordering. AICRCommit
 // is lowercased and dropped unless it is a 7-40 character hex SHA, so the
@@ -95,17 +95,17 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 }
 
 // StatementPredicateType returns the predicate type for newly produced
-// evidence, always PredicateTypeV3. PredicateTypeV1 and V2 are assigned
+// evidence, always PredicateTypeV4. PredicateTypeV1, V2 and V3 are assigned
 // only to historic evidence already on disk.
 func StatementPredicateType(_ *Predicate) string {
-	return PredicateTypeV3
+	return PredicateTypeV4
 }
 
 // ValidatePredicateTypeCoherence enforces the type contract shared by every
 // evidence consumer. v1 must not carry a profile block, and v2 must carry a
 // well-formed one. A profiled recipe attested under v1 would silently lose
 // its descriptor identity, exactly the pre-expansion evidence the v2
-// cut-over exists to invalidate. v3 allows either. Its profile block's
+// cut-over exists to invalidate. v3 and v4 allow either. Its profile block's
 // presence reflects whether the recipe carries metadata.selectedProfile,
 // not the predicate type, so a present block is validated the same way v2
 // validates one, but is never required. Any other predicateType is
@@ -124,7 +124,7 @@ func ValidatePredicateTypeCoherence(predicateType string, pred *Predicate) error
 				"predicateType "+PredicateTypeV2+" requires the predicate profile block")
 		}
 		return validateProfileBlock(pred.Profile)
-	case PredicateTypeV3:
+	case PredicateTypeV3, PredicateTypeV4:
 		if pred != nil && pred.Profile != nil {
 			return validateProfileBlock(pred.Profile)
 		}
@@ -157,7 +157,7 @@ func SubjectName(recipeName string) string {
 
 // BuildStatement constructs the in-toto Statement carrying our
 // recipe-evidence predicate, typed via StatementPredicateType (always
-// PredicateTypeV3 for a newly built predicate). The returned bytes are
+// PredicateTypeV4 for a newly built predicate). The returned bytes are
 // protobuf-canonical JSON suitable
 // for DSSE wrapping. The recipe canonicalization happens upstream;
 // callers pass in the already-computed subject digest.
@@ -216,13 +216,13 @@ func BuildStatement(recipeName, recipeSubjectDigest string, pred *Predicate) ([]
 // which BuildArtifactStatement requires to be populated.
 //
 // predicateType is taken from the caller rather than derived via
-// StatementPredicateType. A freshly built bundle types it V3, but a bundle
+// StatementPredicateType. A freshly built bundle types it V4, but a bundle
 // reconstructed from an on-disk statement (Publish, SignExisting) must
 // re-sign under the type it was ORIGINALLY built with, because
 // pred.Recipe.Digest was computed with that type's canonicalization
-// algorithm. Stamping every reconstructed bundle V3 here would sign a V3
+// algorithm. Stamping every reconstructed bundle V4 here would sign a V4
 // statement around a legacy digest, which the verifier's
-// SubjectDigestForType then recomputes under V3 canonicalization and
+// SubjectDigestForType then recomputes under V4 canonicalization and
 // rejects as a mismatch.
 func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *Predicate) ([]byte, error) {
 	if ociRef == "" {

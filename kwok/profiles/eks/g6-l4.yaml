@@ -1,0 +1,58 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# EKS Accelerated Node Profile: g6.48xlarge (L4)
+#
+# NVIDIA L4 instance the l4-eks-inference overlays and the aws-l4 UAT lane
+# target:
+# - 8x NVIDIA L4 24GB GPUs (PCIe, no NVLink)
+# - 192 vCPUs, 768 GiB memory
+# - 2x 3.8 TB local NVMe
+# - 100 Gbps network bandwidth, one network card
+#
+# Driver matches the pin in recipes/components/gpu-operator/values.yaml; the
+# L4 overlays do not override it.
+
+apiVersion: aicr.run/v1beta1
+kind: KWOKNodeProfile
+metadata:
+  name: g6-l4
+  labels:
+    provider: eks
+    nodeType: accelerated
+    accelerator: l4
+
+spec:
+  # Instance specifications
+  #
+  # osImage is Ubuntu 24.04 because the aws-l4 UAT lane pins an Ubuntu Noble
+  # AMI (tests/uat/aws/cluster-config-l4.yaml); nothing reads it back.
+  instanceType: g6.48xlarge
+  arch: amd64
+  osImage: Ubuntu 24.04
+
+  # Resource capacity
+  resources:
+    cpu: "192"
+    memory: 768Gi
+    storage: 7600Gi
+
+  # GPU specifications
+  gpu:
+    product: NVIDIA-L4
+    count: 8
+    memory: 23034  # MiB per GPU, as nvidia-smi reports the 24GB L4
+    driver: "580.173.02"
+    driverMajor: "580"
+    driverMinor: "173"

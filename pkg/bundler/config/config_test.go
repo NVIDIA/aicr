@@ -609,6 +609,23 @@ func TestNodeSelectorOptions(t *testing.T) {
 		}
 	})
 
+	t.Run("SizingNodeCount needs WithSizeMemory", func(t *testing.T) {
+		if got := NewConfig(WithEstimatedNodeCount(8)).SizingNodeCount(); got != 0 {
+			t.Errorf("SizingNodeCount() = %d, want 0 without WithSizeMemory", got)
+		}
+		cfg := NewConfig(WithEstimatedNodeCount(8), WithSizeMemory(true))
+		if got := cfg.SizingNodeCount(); got != 8 || !cfg.SizeMemory() {
+			t.Errorf("SizingNodeCount() = %d, SizeMemory() = %v, want 8 and true", got, cfg.SizeMemory())
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() = %v", err)
+		}
+	})
+
+	t.Run("WithSizeMemory without a node count is rejected", func(t *testing.T) {
+		errorstest.WantReportedCode(t, NewConfig(WithSizeMemory(true)).Validate(), errors.ErrCodeInvalidRequest)
+	})
+
 	t.Run("EstimatedNodeCount negative clamped to zero", func(t *testing.T) {
 		cfg := NewConfig(WithEstimatedNodeCount(-1))
 		if got := cfg.EstimatedNodeCount(); got != 0 {

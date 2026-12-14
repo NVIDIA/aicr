@@ -39,6 +39,8 @@ recipes/evidence/allowlist.yaml @nvidia/aicr-maintainer
 # like widening the allowlist. So the detector + allowlist require the same
 # maintainer sign-off — a change here never rides in on a broader tools/ approval.
 tools/registry-inventory/** @nvidia/aicr-maintainer
+# pkg/fileformat picks which workflow files the detector scans.
+pkg/fileformat/** @nvidia/aicr-maintainer
 
 # Recipe health (ADR-009): the area/recipes owners triage the weekly refresh
 pkg/health/** @nvidia/aicr-maintainer

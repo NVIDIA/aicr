@@ -50,6 +50,17 @@ type ValidatorResult struct {
 	// (see TestResult.Images).
 	Images []PodImage
 
+	// FromContainer reports that ExitCode is the validator container's own
+	// exit code. It is false for an outcome the orchestrator derived from
+	// Job or pod state, such as a Job stopped at its deadline whose pod is
+	// gone. It is not copied into the report.
+	FromContainer bool
+
+	// InputVersion is the ValidationInput version the validator image reads,
+	// from its result-contract stamp. Zero when the stamp carries none or is
+	// not the runner's own. It is not copied into the report.
+	InputVersion int
+
 	// Duration is the wall-clock execution time.
 	Duration time.Duration
 

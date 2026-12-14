@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
 
 	"golang.org/x/sync/errgroup"
@@ -36,6 +38,23 @@ import (
 // Each call is a network RTT; small bound keeps the apiserver QPS reasonable
 // while collapsing N×RTT to roughly N/policyListConcurrency rounds.
 const policyListConcurrency = 4
+
+// The installedBy reading reports who installed the NVIDIA GPU Operator's
+// ClusterPolicy: InstalledByNone when there is none, InstalledByAICR when it
+// carries InstalledByLabel with the value "aicr", InstalledByForeign when it
+// does not, and InstalledByUnknown when API
+// discovery failed before the ClusterPolicy API was found or that API exists
+// but could not be listed.
+const (
+	PolicyKeyInstalledBy = "installedBy"
+	InstalledByLabel     = header.Domain + "/installed-by"
+	InstalledByNone      = "none"
+	InstalledByAICR      = "aicr"
+	InstalledByForeign   = "foreign"
+	InstalledByUnknown   = "unknown"
+
+	nvidiaClusterPolicyGroup = "nvidia.com"
+)
 
 // collectClusterPolicies retrieves ClusterPolicy custom resources from all API groups and namespaces.
 // It dynamically discovers all ClusterPolicy CRDs regardless of their API group.
@@ -56,6 +75,9 @@ func (k *Collector) collectClusterPolicies(
 
 	// Discover all API resources
 	apiResourceLists, err := discoveryClient.ServerPreferredResources()
+	// A failed discovery can hide the nvidia.com group, so "no NVIDIA
+	// ClusterPolicy API" is then unknown, not none.
+	discoveryIncomplete := discoveryMayHideNVIDIA(err)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeTimeout, "policy discovery cancelled", ctxErr)
@@ -68,7 +90,9 @@ func (k *Collector) collectClusterPolicies(
 		slog.Debug("error discovering API resources (continuing with partial results)", slog.String("error", err.Error()))
 		if len(apiResourceLists) == 0 {
 			slog.Warn("no API resources discovered", slog.String("error", err.Error()))
-			return make(map[string]measurement.Reading), nil
+			return map[string]measurement.Reading{
+				PolicyKeyInstalledBy: measurement.Str(InstalledByUnknown),
+			}, nil
 		}
 	}
 
@@ -104,6 +128,7 @@ func (k *Collector) collectClusterPolicies(
 	// slot so the post-Wait merge happens in stable GVR order — overlapping
 	// keys are not last-writer-wins on goroutine completion order.
 	results := make([]map[string]measurement.Reading, len(gvrs))
+	installers := make([]string, len(gvrs))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(policyListConcurrency)
 
@@ -123,7 +148,13 @@ func (k *Collector) collectClusterPolicies(
 				slog.Debug("failed to list clusterpolicy",
 					slog.String("group", gvr.Group),
 					slog.String("error", err.Error()))
+				if gvr.Group == nvidiaClusterPolicyGroup {
+					installers[i] = InstalledByUnknown
+				}
 				return nil
+			}
+			if gvr.Group == nvidiaClusterPolicyGroup {
+				installers[i] = clusterPolicyInstaller(policies.Items)
 			}
 			local := make(map[string]measurement.Reading)
 			for _, policy := range policies.Items {
@@ -152,9 +183,61 @@ func (k *Collector) collectClusterPolicies(
 	for _, m := range results {
 		maps.Copy(policyData, m)
 	}
+	installer := mergeInstallers(installers)
+	nvidiaDiscovered := slices.ContainsFunc(gvrs, func(gvr schema.GroupVersionResource) bool {
+		return gvr.Group == nvidiaClusterPolicyGroup
+	})
+	if discoveryIncomplete && !nvidiaDiscovered {
+		installer = InstalledByUnknown
+	}
+	policyData[PolicyKeyInstalledBy] = measurement.Str(installer)
 
 	slog.Debug("collected cluster policies", slog.Int("count", len(policyData)))
 	return policyData, nil
+}
+
+// discoveryMayHideNVIDIA reports whether a discovery error leaves the
+// nvidia.com group unaccounted for. An error that names its failed groups
+// hides it only when nvidia.com is among them; any other error may.
+func discoveryMayHideNVIDIA(err error) bool {
+	if err == nil {
+		return false
+	}
+	failed, named := discovery.GroupDiscoveryFailedErrorGroups(err)
+	if !named {
+		return true
+	}
+	for gv := range failed {
+		if gv.Group == nvidiaClusterPolicyGroup {
+			return true
+		}
+	}
+	return false
+}
+
+// clusterPolicyInstaller classifies the NVIDIA ClusterPolicies of one API
+// version: foreign if any lacks the AICR label value, none if there are none.
+func clusterPolicyInstaller(items []unstructured.Unstructured) string {
+	if len(items) == 0 {
+		return InstalledByNone
+	}
+	for i := range items {
+		if items[i].GetLabels()[InstalledByLabel] != InstalledByAICR {
+			return InstalledByForeign
+		}
+	}
+	return InstalledByAICR
+}
+
+// mergeInstallers combines the per-version readings, most severe first, so
+// an unlisted or unlabeled ClusterPolicy is never masked by another version.
+func mergeInstallers(installers []string) string {
+	for _, want := range []string{InstalledByUnknown, InstalledByForeign, InstalledByAICR} {
+		if slices.Contains(installers, want) {
+			return want
+		}
+	}
+	return InstalledByNone
 }
 
 // flattenSpec recursively flattens a nested map into dot-notation keys.

@@ -15,10 +15,12 @@
 package aicr_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,9 +32,11 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/snapshotter"
 	yamlv3 "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
@@ -1813,6 +1817,31 @@ func TestClient_NoCacheGrowthAcrossManyCloseCycles(t *testing.T) {
 	}
 }
 
+// A construction that fails after loading its catalog releases what Close
+// would: the store and registry cached for its provider. Not t.Parallel, for
+// the reason on TestClient_NoCacheGrowthAcrossManyCloseCycles.
+func TestClient_NoCacheGrowthAcrossFailedConstructions(t *testing.T) {
+	tmp := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	t.Setenv(recipe.EnvAllowedServices, "not-a-service")
+
+	baselineStore := recipe.CachedStoreCountForTesting()
+	baselineRegistry := recipe.CachedRegistryCountForTesting()
+	for i := range 3 {
+		c, err := aicr.NewClientContext(t.Context(),
+			aicr.WithRecipeSource(aicr.FilesystemSource(tmp)), aicr.WithAllowListsFromEnv())
+		if err == nil {
+			_ = c.Close()
+			t.Fatalf("iteration %d: NewClientContext succeeded, want the invalid allowlist rejected", i)
+		}
+	}
+	if delta := recipe.CachedStoreCountForTesting() - baselineStore; delta != 0 {
+		t.Errorf("storeCache grew by %d after 3 failed constructions; want 0", delta)
+	}
+	if delta := recipe.CachedRegistryCountForTesting() - baselineRegistry; delta != 0 {
+		t.Errorf("registryCache grew by %d after 3 failed constructions; want 0", delta)
+	}
+}
+
 // leafOverlayYAML is a minimal leaf RecipeMetadata overlay (carries
 // spec.criteria) that LoadRecipe can auto-hydrate against the embedded
 // recipe data. It targets the h100-eks-training chain (no OS pin) so the
@@ -3497,6 +3526,160 @@ func TestResolveRecipe_InheritFromRevalidatesCoherence(t *testing.T) {
 	}
 }
 
+// TestResolveRecipe_InheritFromRechecksCRDOwnership covers manifest lists a
+// prior artifact supplies after the builder checked CRD ownership: two
+// components that each inherit the same CRD manifest are warned about, as a
+// recipe that resolves with that conflict is. Not parallel: it reads the
+// process-wide logger.
+func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	client := inheritTestClient(t)
+	baseline, err := client.ResolveRecipe(t.Context(), inheritTestRequest(""))
+	if err != nil {
+		t.Fatalf("baseline ResolveRecipe: %v", err)
+	}
+	var helm []string
+	for _, c := range baseline.Components {
+		if c.Kind == "Helm" {
+			helm = append(helm, c.Name)
+		}
+		if len(helm) == 2 {
+			break
+		}
+	}
+	if len(helm) < 2 {
+		t.Fatal("setup: baseline resolved fewer than two Helm components")
+	}
+
+	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n"
+	for _, name := range helm {
+		doc += "  - name: " + name + "\n    type: Helm\n    manifestFiles:\n      - " + crds + "\n"
+	}
+	prior := filepath.Join(t.TempDir(), "prior.yaml")
+	if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+		t.Fatalf("setup: write prior: %v", writeErr)
+	}
+
+	if strings.Contains(logs.String(), "is installed by both") {
+		t.Fatalf("setup: the baseline already warns about CRD owners: %s", &logs)
+	}
+	if _, err = client.ResolveRecipe(t.Context(), inheritTestRequest(prior)); err != nil {
+		t.Fatalf("ResolveRecipe: %v, want the inherited duplicate CRD owner accepted with a warning", err)
+	}
+	if got := strings.Count(logs.String(), "is installed by both"); got != 1 {
+		t.Errorf("warnings = %q, want one naming the duplicate CRD owners, got %d", &logs, got)
+	}
+}
+
+// The CRD ownership warning describes the recipe that is emitted, so it is
+// issued once, after the prior artifact's manifest lists are applied.
+func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
+	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	ctx := t.Context()
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	overlay, err := embedded.ReadFile(ctx, "overlays/eks-inference.yaml")
+	if err != nil {
+		t.Fatalf("setup: read eks-inference overlay: %v", err)
+	}
+	conflicting := strings.Replace(string(overlay), "  componentRefs: []",
+		"  componentRefs:\n    - name: gateway-api-crds\n      type: Helm\n      manifestFiles:\n        - "+crds+"\n", 1)
+	if conflicting == string(overlay) {
+		t.Fatal("setup: eks-inference overlay no longer has an empty componentRefs list to extend")
+	}
+	registry, err := embedded.ReadFile(ctx, recipe.RegistryFileName)
+	if err != nil {
+		t.Fatalf("setup: read registry: %v", err)
+	}
+	dir := providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:       registry,
+		"overlays/eks-inference.yaml": []byte(conflicting),
+	})
+
+	criteria := func(t *testing.T) *aicr.Criteria {
+		t.Helper()
+		crit, critErr := recipe.BuildCriteriaWithRegistry(nil,
+			recipe.WithServiceRegistry("eks"), recipe.WithIntentRegistry("inference"))
+		if critErr != nil {
+			t.Fatalf("setup: BuildCriteriaWithRegistry: %v", critErr)
+		}
+		return aicr.WrapCriteria(crit)
+	}
+	// Each entry point reaches the build and the inherit step on its own path.
+	resolvers := []struct {
+		name    string
+		resolve func(*testing.T, *aicr.Client, string) error
+	}{
+		{"from request", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipe(t.Context(),
+				aicr.RecipeRequest{Service: "eks", Intent: "inference", InheritFrom: prior})
+			return resolveErr
+		}},
+		{"from criteria", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipeFromCriteriaWithOptions(t.Context(), criteria(t), aicr.WithInheritFrom(prior))
+			return resolveErr
+		}},
+		{"from snapshot", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipeFromSnapshotWithOptions(
+				t.Context(), criteria(t), k8sVersionSnapshot(), aicr.WithInheritFrom(prior))
+			return resolveErr
+		}},
+	}
+	manifests := []struct {
+		name string
+		// priorManifest is what the prior artifact lists for gateway-api-crds.
+		priorManifest string
+		wantWarnings  int
+	}{
+		{"a duplicate that inheritance keeps", crds, 1},
+		{"a duplicate that inheritance removes", "components/agentgateway/manifests/inference-gateway.yaml", 0},
+	}
+	type testCase struct {
+		name          string
+		resolve       func(*testing.T, *aicr.Client, string) error
+		priorManifest string
+		wantWarnings  int
+	}
+	tests := make([]testCase, 0, len(resolvers)*len(manifests))
+	for _, r := range resolvers {
+		for _, m := range manifests {
+			tests = append(tests, testCase{r.name + ", " + m.name, r.resolve, m.priorManifest, m.wantWarnings})
+		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.FilesystemSource(dir)))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+
+			prior := filepath.Join(t.TempDir(), "prior.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+				"  - name: gateway-api-crds\n    type: Helm\n    manifestFiles:\n      - " + tt.priorManifest + "\n"
+			if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+				t.Fatalf("setup: write prior: %v", writeErr)
+			}
+
+			if err = tt.resolve(t, client, prior); err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			if got := strings.Count(logs.String(), "is installed by both"); got != tt.wantWarnings {
+				t.Errorf("CRD ownership warnings = %d, want %d: %s", got, tt.wantWarnings, &logs)
+			}
+		})
+	}
+}
+
 // inheritTestCriteria is the criteria the option-taking resolvers resolve,
 // which take a Criteria rather than a RecipeRequest. It states the three
 // dimensions TestResolveRecipeFromSnapshot states: naming os as well would be
@@ -3763,5 +3946,221 @@ func TestResolveRecipeInheritSelectionRejects(t *testing.T) {
 				t.Fatalf("error = %v, want INVALID_REQUEST containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// A recipe file saved by an earlier release loads exactly as it was written.
+// Its digest and the subject of an attestation emitted for it are both the
+// digest of that content, so evidence for the file is not stale against its
+// own digest, and neither moves because a value was renamed since.
+func TestLoadRecipe_EarlierReleaseFileIsUsedAsWritten(t *testing.T) {
+	const saved = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+  appliedOverlays:
+    - base
+    - vr200-rke2-ubuntu-training
+criteria:
+  service: rke2
+  accelerator: vr200
+  os: ubuntu
+  intent: training
+componentRefs: []
+`
+	recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte(saved), 0o600); err != nil {
+		t.Fatalf("setup: write recipe: %v", err)
+	}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	result, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("LoadRecipe: %v", err)
+	}
+	loaded := result.Resolved()
+	if got := string(loaded.Criteria.Accelerator); got != "vr200" {
+		t.Errorf("loaded criteria.accelerator = %q, want the value the file holds", got)
+	}
+	if got := loaded.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("loaded appliedOverlays[1] = %q, want the name the file holds", got)
+	}
+	if _, deprecated := loaded.DeprecatedNotice(); !deprecated {
+		t.Error("the loaded recipe does not report its earlier spellings")
+	}
+
+	digest, err := client.RecipeDigest(t.Context(), aicr.RecipeDigestOptions{Path: recipePath})
+	if err != nil {
+		t.Fatalf("RecipeDigest: %v", err)
+	}
+	// What an attestation for this recipe records as its subject.
+	loadedYAML, err := serializer.MarshalYAMLDeterministic(loaded)
+	if err != nil {
+		t.Fatalf("marshal loaded recipe: %v", err)
+	}
+	attested, err := attestation.SubjectDigestV4(loadedYAML)
+	if err != nil {
+		t.Fatalf("SubjectDigestV4: %v", err)
+	}
+	if digest != attested {
+		t.Errorf("RecipeDigest = %s, attestation subject = %s; they must agree for one file", digest, attested)
+	}
+
+	// Independent of the loader: the digest is that of the file as decoded,
+	// with nothing renamed. This is what an earlier release computed for it.
+	decoded, err := recipe.DecodeRecipeResult([]byte(saved), serializer.FormatYAML)
+	if err != nil {
+		t.Fatalf("DecodeRecipeResult: %v", err)
+	}
+	decodedYAML, err := serializer.MarshalYAMLDeterministic(decoded)
+	if err != nil {
+		t.Fatalf("marshal decoded recipe: %v", err)
+	}
+	fromFile, err := attestation.SubjectDigestV4(decodedYAML)
+	if err != nil {
+		t.Fatalf("SubjectDigestV4: %v", err)
+	}
+	if digest != fromFile {
+		t.Errorf("RecipeDigest = %s, but the file as written digests to %s", digest, fromFile)
+	}
+	if !strings.Contains(string(decodedYAML), "accelerator: vr200") {
+		t.Error("the decoded file does not hold the earlier value; the comparison above proves nothing")
+	}
+}
+
+// A saved recipe whose tuning component omits its type and pads the earlier
+// accelerator value keeps the digest the release before the rename computed
+// for the same bytes. Loading fills in the type, so the value is pinned
+// rather than derived from the file.
+func TestRecipeDigest_EarlierReleaseFileWithComponent(t *testing.T) {
+	const saved = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+  appliedOverlays:
+    - base
+    - vr200-rke2-ubuntu-training
+criteria:
+  service: rke2
+  accelerator: vr200
+  os: ubuntu
+  intent: training
+componentRefs:
+  - name: nodewright-customizations
+    namespace: nodewright
+    manifestFiles:
+      - components/nodewright-customizations/manifests/tuning-rke2.yaml
+    overrides:
+      accelerator: " VR200 "
+      intent: multiNodeTraining
+      service: rke2
+`
+	// `aicr evidence digest` on this file, built from the commit before the rename.
+	const want = "448016ddd82f5cfa89f20ead2ce730593740292df3a46c777c5727dd09ce65f2"
+
+	recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte(saved), 0o600); err != nil {
+		t.Fatalf("setup: write recipe: %v", err)
+	}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	digest, err := client.RecipeDigest(t.Context(), aicr.RecipeDigestOptions{Path: recipePath})
+	if err != nil {
+		t.Fatalf("RecipeDigest: %v", err)
+	}
+	if digest != want {
+		t.Errorf("RecipeDigest = %s, want %s", digest, want)
+	}
+}
+
+// A Go caller can decode a recipe an earlier release wrote and adopt it, with
+// an allowlist that still names the earlier accelerator value. The adopted
+// recipe stays as the caller wrote it, and the allowlist admits it because
+// the comparison reads both sides in the current spelling.
+func TestAdoptRecipe_EarlierReleaseRecipeWithEarlierAllowList(t *testing.T) {
+	decoded := &recipe.RecipeResult{
+		Kind:       recipe.RecipeResultKind,
+		APIVersion: "aicr.run/v1",
+		Criteria: &recipe.Criteria{
+			Service:     recipe.CriteriaServiceRKE2,
+			Accelerator: "vr200",
+			OS:          recipe.CriteriaOSUbuntu,
+			Intent:      recipe.CriteriaIntentTraining,
+		},
+	}
+	decoded.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
+
+	allow := &aicr.AllowLists{Accelerators: []string{"vr200"}}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()), aicr.WithAllowLists(allow))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	adopted, err := client.AdoptRecipe(t.Context(), decoded)
+	if err != nil {
+		t.Fatalf("AdoptRecipe: %v", err)
+	}
+	resolved := adopted.Resolved()
+	if got := string(resolved.Criteria.Accelerator); got != "vr200" {
+		t.Errorf("adopted criteria.accelerator = %q, want the value the caller gave", got)
+	}
+	if got := resolved.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("adopted appliedOverlays[1] = %q, want the name the caller gave", got)
+	}
+	if err := aicr.ToInternalAllowLists(allow).ValidateCriteria(resolved.Criteria); err != nil {
+		t.Errorf("an allowlist naming the earlier value rejects the adopted recipe: %v", err)
+	}
+	current := &aicr.AllowLists{Accelerators: []string{"vera-rubin-nvl72"}}
+	if err := aicr.ToInternalAllowLists(current).ValidateCriteria(resolved.Criteria); err != nil {
+		t.Errorf("an allowlist naming the current value rejects the adopted recipe: %v", err)
+	}
+	other := &aicr.AllowLists{Accelerators: []string{"h100"}}
+	if err := aicr.ToInternalAllowLists(other).ValidateCriteria(resolved.Criteria); err == nil {
+		t.Error("an allowlist that names another accelerator admitted the recipe")
+	}
+}
+
+// BundleComponents hands a caller the values to deploy. For the tuning
+// component they carry the profile name the tuning package publishes, as a
+// bundle does, while the recipe keeps the AICR accelerator value.
+func TestBundleComponents_NodewrightTunedAccelerator(t *testing.T) {
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	result, err := client.ResolveRecipeFromCriteria(t.Context(), &aicr.Criteria{
+		Service: "rke2", Accelerator: "vera-rubin-nvl72", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipeFromCriteria: %v", err)
+	}
+	components, err := client.BundleComponents(t.Context(), result)
+	if err != nil {
+		t.Fatalf("BundleComponents: %v", err)
+	}
+	found := false
+	for _, component := range components {
+		if component.Component.Name != "nodewright-customizations" {
+			continue
+		}
+		found = true
+		values := string(component.HelmValues)
+		if !strings.Contains(values, "accelerator: vr200") || strings.Contains(values, "vera-rubin-nvl72") {
+			t.Errorf("nodewright-customizations values do not carry the profile name nvidia-tuned publishes:\n%s", values)
+		}
+	}
+	if !found {
+		t.Fatal("the recipe has no nodewright-customizations component; the check above did not run")
 	}
 }

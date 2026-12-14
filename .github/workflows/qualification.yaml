@@ -180,19 +180,18 @@ jobs:
 
       - name: Resolve Go cache paths
         id: gocache
-        run: |
-          echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          echo "buildcache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        run: echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore Go modules and build output
+      # Listing packages and summing coverage need the modules but none of
+      # shard a's build objects, so restore the module-only entry shard a
+      # writes, about a third the size of the combined one.
+      - name: Restore Go modules
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: |
-            ${{ steps.gocache.outputs.modcache }}
-            ${{ steps.gocache.outputs.buildcache }}
-          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.go }}-${{ hashFiles('go.sum') }}
+          path: ${{ steps.gocache.outputs.modcache }}
+          key: gomod-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.go }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.go }}-
+            gomod-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.go }}-
 
       - name: Download recipe shard
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2

@@ -246,8 +246,10 @@ duplicated here.
 | `AICR_ALLOWED_SERVICES` | (unset = all) | Comma-separated allowlist of service types (e.g. `eks,gke`) |
 | `AICR_ALLOWED_INTENTS` | (unset = all) | Comma-separated allowlist of intent types (e.g. `training,inference`) |
 | `AICR_ALLOWED_OS` | (unset = all) | Comma-separated allowlist of OS types (e.g. `ubuntu,rhel`) |
+| `AICR_DATA_DIR` | (unset = embedded catalog) | Catalog directory the server serves, layered on the embedded catalog. Read once at startup; see [Custom Recipe Data](#custom-recipe-data-advanced). |
+| `AICR_EXTERNAL_ONLY` | `false` | When true, serve `AICR_DATA_DIR` alone, without the embedded catalog. Startup fails when it is not a boolean or is true without `AICR_DATA_DIR`. |
 
-**Note:** These are the only environment variables the API server reads for criteria filtering and transport; server-side bundle signing (`POST /v1/bundle?attest=true`) reads an additional set documented in [API Reference › Server-Side Signing](../user/api-reference.md#server-side-signing). The four `AICR_ALLOWED_*` allowlists are parsed once at startup to restrict which criteria values the server will accept. Rate-limit, request-timeout, and body-size settings are compiled-in constants from `pkg/defaults`, not environment-tunable. The server uses structured JSON logging to stderr. The CLI supports three logging modes (CLI/Text/JSON), but the API server always uses JSON for consistent log aggregation.
+**Note:** These are the only environment variables the API server reads for catalog selection, criteria filtering and transport; server-side bundle signing (`POST /v1/bundle?attest=true`) reads an additional set documented in [API Reference › Server-Side Signing](../user/api-reference.md#server-side-signing). The four `AICR_ALLOWED_*` allowlists are parsed once at startup to restrict which criteria values the server will accept. Rate-limit, request-timeout, and body-size settings are compiled-in constants from `pkg/defaults`, not environment-tunable. The server uses structured JSON logging to stderr. The CLI supports three logging modes (CLI/Text/JSON), but the API server always uses JSON for consistent log aggregation.
 
 ### Network Egress from the Vendor-Charts Path
 
@@ -299,20 +301,36 @@ network boundary, keep `AICR_ALLOW_VENDOR_CHARTS` off and front the server
 with authenticated ingress. The tarball fetch does not run in-process yet,
 so these residuals still need a network-layer control.
 
-### ConfigMap for Custom Recipe Data (Advanced)
+### Custom Recipe Data (Advanced)
 
-> **Note:** The `aicrd` HTTP server resolves recipes from the binary's
-> **embedded** catalog only — it is not wired to consume an external recipe-data
-> overlay at runtime, so there is no ConfigMap mount or environment variable that
-> injects custom recipe data into the server.
+> **Note:** `aicrd` serves one catalog, selected at startup with the
+> `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY` environment variables, the server's
+> equivalents of the CLI's `--data` and `--external-only` flags (see
+> [Recipe catalog](../user/api-reference.md#recipe-catalog)). Mount the catalog
+> directory into the pod and point `AICR_DATA_DIR` at it. The server serves
+> only a catalog it can capture at startup, so mount it as a directory of
+> regular files: an image layer, an `emptyDir` that an init container fills,
+> or a persistent volume. A ConfigMap or Secret volume does not work:
+> Kubernetes builds those from symbolic links, which the server rejects. Every
+> file in the directory is copied into each bundle the server returns, so
+> mount only what every bundle client may receive. That includes hidden files:
+> an init container that runs `git clone` into the volume leaves `.git/`
+> there, whose `config` can hold a clone token. Write a tree without VCS
+> metadata or secrets instead, for example with `git archive`, or by copying
+> only the catalog directory.
 >
-> Custom recipe data (`overlays/*.yaml`, `validators/catalog.yaml`, …) is layered
-> on top of the embedded catalog via the `aicr` CLI's `--data <dir>` flag (see
-> [Data Extension](data-extension.md)). To serve customized data over HTTP today,
-> bake the additional overlays/catalog entries into a custom `aicrd` image rather
-> than mounting them at runtime. (Note that the data layout is a directory tree,
-> and ConfigMap data keys must match `[-._a-zA-Z0-9]+` — they cannot contain `/`,
-> so a flat ConfigMap cannot represent the `overlays/…` layout in any case.)
+> Each bundle request holds two uncompressed copies of the generated bundle,
+> catalog copy included, in the server's temporary directory until the
+> response is written: the bundle it generates, and the verified copy it
+> stages for the ZIP stream. The server does not limit how many requests do
+> this at once. Size the pod's ephemeral storage, or an `emptyDir` with a
+> `sizeLimit` mounted at `TMPDIR`, for twice the largest generated bundle
+> times the concurrent bundle requests you expect, plus headroom. These
+> limits protect the node's disk, not other requests: when staging exceeds a
+> disk-backed `emptyDir`'s `sizeLimit` or the pod's ephemeral-storage limit,
+> the kubelet evicts the whole `aicrd` pod, interrupting every request it is
+> serving. Run more than one replica so an eviction does not stop the
+> service.
 
 ## High Availability
 

@@ -151,6 +151,25 @@ func TestValidatePointerProfileSuffixConsistency(t *testing.T) {
 			func(p *attestation.Pointer) {
 				p.Profile = "not-a-selection"
 			}, "name=value"},
+		// v3 and v4 carry no type-level profile constraint.
+		{"profiled pointer on v3 evidence valid",
+			func(p *attestation.Pointer) {
+				p.Attestations[0].Bundle.PredicateType = attestation.PredicateTypeV3
+			}, ""},
+		{"profiled pointer on v4 evidence valid",
+			func(p *attestation.Pointer) {
+				p.Attestations[0].Bundle.PredicateType = attestation.PredicateTypeV4
+			}, ""},
+		{"unprofiled pointer on v4 evidence valid",
+			func(p *attestation.Pointer) {
+				p.Attestations[0].Bundle.PredicateType = attestation.PredicateTypeV4
+				p.Profile = ""
+				p.Recipe = "h100-aks-ubuntu-training"
+			}, ""},
+		{"unknown predicate type rejected",
+			func(p *attestation.Pointer) {
+				p.Attestations[0].Bundle.PredicateType = "https://aicr.run/recipe-evidence/v9"
+			}, "unsupported predicateType"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

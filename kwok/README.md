@@ -126,11 +126,12 @@ Currently on disk:
 | eks | h100 | `eks/system-m7i.yaml` | `eks/p5-h100.yaml` |
 | eks | gb200 | `eks/system-m7i.yaml` | `eks/p6-gb200.yaml` |
 | eks | gb300 | `eks/system-m7i.yaml` | `eks/p6e-gb300.yaml` |
+| eks | l4 | `eks/system-m7i.yaml` | `eks/g6-l4.yaml` |
 | gke | gb300 | `gke/system-n2.yaml` | `gke/a4x-maxgpu-4g-metal.yaml` |
 | k0s | h200 | `k0s/system-generic.yaml` | `k0s/accelerated-h200.yaml` |
 | mk8s | b300 | `mk8s/system-generic.yaml` | `mk8s/accelerated-b300.yaml` |
 | nvke | gb200 | `nvke/system-generic.yaml` | `nvke/accelerated-gb200.yaml` |
-| rke2 | vr200 | `rke2/system-generic.yaml` | `rke2/accelerated-vr200.yaml` |
+| rke2 | vera-rubin-nvl72 | `rke2/system-generic.yaml` | `rke2/accelerated-vera-rubin-nvl72.yaml` |
 
 **Cluster defaults:** 2 system nodes, 4 GPU nodes, region `us-east-1`. The cluster's GPU total is `4 × spec.gpu.count` of the selected GPU profile, so it varies by accelerator — read the count from the profile rather than assuming a fixed total.
 

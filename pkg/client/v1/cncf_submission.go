@@ -205,6 +205,9 @@ func requireExactConformanceVersion(opts CNCFSubmissionOptions) error {
 // validator is not run and the error is nil, since the exit status is the
 // aggregate's Outcome, exactly as for RenderCNCFEvidenceWithResult.
 //
+// A dir inside the directory of the Client's FilesystemSource or
+// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client, ctx, report, snap or rec is
 //     nil, dir is empty or fails ValidateCNCFSubmissionOptions, an option
@@ -238,6 +241,9 @@ func (c *Client) WriteCNCFSubmission(ctx context.Context, report *ctrf.Report, d
 	}
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF submission directory is required")
+	}
+	if err := c.checkOutputDir(dir); err != nil {
+		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {
 		return nil, err

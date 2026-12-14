@@ -56,8 +56,8 @@ type NFDHardwareDetector struct{}
 //
 // This method requires Linux with sysfs/procfs mounted. On other platforms
 // (macOS, containers without /sys), PCI discovery will fail and an error
-// is returned. The caller (Collector.Collect) handles this gracefully by
-// falling back to nvidia-smi-only collection.
+// is returned. The caller (Collector.Collect) logs it and returns a GPU
+// measurement with no subtypes; there is no other source to fall back to.
 func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.NFDDetectionTimeout)
 	defer cancel()
@@ -95,6 +95,7 @@ func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error)
 
 	info := extractHardwareInfo(pciFeatures, kernelFeatures)
 	info.DetectionSource = detectionSourceNFD
+	info = withDriverVersion(ctx, info, sysfsDriverVersionPath, procDriverVersionPath)
 
 	return info, nil
 }
@@ -122,7 +123,7 @@ func extractHardwareInfo(pciFeatures, kernelFeatures *nfdv1alpha1.Features) *Har
 			class := dev.Attributes["class"]
 			if vendor == nvidiaVendorID && (class == pciClassVGA || class == pciClass3D) {
 				info.GPUCount++
-				if sku := skuForDeviceID(dev.Attributes["device"]); sku != "" {
+				if sku := skuForDevice(dev.Attributes["device"], dev.Attributes["subsystem_device"]); sku != "" {
 					skus[sku] = struct{}{}
 				}
 			}

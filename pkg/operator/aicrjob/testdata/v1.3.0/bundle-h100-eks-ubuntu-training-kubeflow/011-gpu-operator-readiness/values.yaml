@@ -13,7 +13,6 @@ daemonsets:
     - effect: NoSchedule
       key: nvidia.com/gpu
       operator: Exists
-    - operator: Exists
 dcgm:
   enabled: true
 dcgmExporter:
@@ -126,6 +125,8 @@ migManager:
 nfd:
   enabled: false
 operator:
+  nodeSelector:
+    pool: system
   resources:
     limits:
       cpu: 500m
@@ -134,7 +135,10 @@ operator:
       cpu: 200m
       memory: 300Mi
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
   upgradeCRD: true
 toolkit:
   enabled: true

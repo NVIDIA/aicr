@@ -296,6 +296,14 @@ func clusterRules(discoverNetwork bool) []rbacv1.PolicyRule {
 			Verbs:     []string{verbList},
 		},
 		{
+			// The kubelet Topology Manager policy and scope of the agent's
+			// node: one named Get of its NodeResourceTopology —
+			// pkg/collector/k8s/topologymanager.go.
+			APIGroups: []string{nodeResourceTopologyAPIGroup},
+			Resources: []string{nodeResourceTopologyResource},
+			Verbs:     []string{verbGet},
+		},
+		{
 			// OKE legacy device-plugin conflict evidence: the K8s collector
 			// reads kube-system/nvidia-gpu-device-plugin (a single namespaced
 			// Get; list kept for parity with the other read-only rules) —

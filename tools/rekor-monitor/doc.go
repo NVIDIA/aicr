@@ -17,23 +17,21 @@
 //
 // # Why this exists (and not the upstream reusable workflow)
 //
-// The upstream sigstore/rekor-monitor reusable workflow resolves which Rekor
-// API version to talk to from Sigstore's *default* signing config
-// (signing_config.v0.2.json), for both version detection and v2 shard
-// discovery. That default config lists only Rekor v1 and, per Sigstore's
-// rekor-evolution plan, keeps v1 as the ecosystem default "for the foreseeable
-// future". AICR opted into Rekor v2 early (NVIDIA/aicr#1650) via the separate
-// signing_config_rekor_v2.v0.2.json TUF target, which the upstream tool never
-// reads and exposes no flag to select. So pointing it at a v2 shard URL just
-// falls through to v1 and fails (its v1 client cannot speak the v2 tile API).
+// AICR opted into Rekor v2 early (NVIDIA/aicr#1650) via the separate
+// signing_config_rekor_v2.v0.2.json TUF target; Sigstore's default signing
+// config (signing_config.v0.2.json) lists only Rekor v1. Before
+// sigstore/rekor-monitor#1118 the upstream monitor read only the default
+// config, so a v2 shard URL fell through to its v1 client and failed. From
+// #1118 on it reads the v2 target first, but it still has no release
+// allowlist (--known-tags-file), no identity scan that resumes across runs and
+// reports degraded when it stops converging, and no classification that lets
+// the workflow page only on a security signal.
 //
-// This tool closes that gap with the one thing that is AICR-specific: it reads
-// the v2 signing config AICR actually signs against (pkg/trust), then reuses the
-// upstream rekor-monitor *library* packages for the security-critical work
-// (tile-based consistency proofs and identity search), so we do not reimplement
-// transparency-log verification. When Sigstore makes v2 the ecosystem default,
-// the upstream reusable workflow can monitor v2 directly and this tool can be
-// retired. See docs/contributor/maintaining.md for the operator-facing version.
+// This tool adds those, reads the v2 signing config AICR signs against
+// (pkg/trust), and reuses the upstream rekor-monitor *library* packages for the
+// security-critical work (tile-based consistency proofs and identity search),
+// so we do not reimplement transparency-log verification. See
+// docs/contributor/maintaining.md for the operator-facing version.
 //
 // # Structure
 //

@@ -48,14 +48,19 @@ func mirrorListCmd() *cli.Command {
 		Name:  "list",
 		Usage: "List all container images and Helm charts referenced by a recipe.",
 		Description: `Discovers container images by rendering Helm charts with recipe-resolved
-values and scanning manifests. The output feeds air-gap mirroring tools.
+values and scanning manifests, and adds the images each component declares in
+its images.yaml for the chart version it deploys, such as images its operator
+launches at run time. The output feeds air-gap mirroring tools.
 
 Accepts recipe input the same two ways as other commands:
   1. --recipe <path> to load a previously generated recipe
   2. Query parameters (--service, --accelerator, etc.) to resolve a recipe
 
 Use --set to override values that affect which images appear (e.g.,
-enabling/disabling sub-components).
+enabling/disabling sub-components). A declared image with a template is
+listed at the reference the template resolves to in the chart render, so it
+follows --set. One with no template, or whose template does not resolve, is
+listed at the reference its images.yaml names, the latter with a warning.
 
 Output formats:
   yaml    Machine-readable YAML (default)
@@ -165,6 +170,9 @@ func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return err
 	}
 	defer func() { _ = client.Close() }()
+	if err = checkOutputPaths(client, cmd.String("output")); err != nil {
+		return err
+	}
 
 	// Resolve recipe: --recipe takes precedence over query parameters.
 	rec, err := resolveRecipeForMirror(ctx, cmd, cfg, client)

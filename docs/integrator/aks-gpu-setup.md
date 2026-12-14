@@ -163,8 +163,8 @@ advertise zero `nvidia.com/gpu`.
 
 | Mode | Nodepool | GPU Operator values |
 |------|----------|---------------------|
-| AKS azure-managed (default) | AKS "Driver only" install profile (`--enable-managed-gpu=false`, the AKS default) | `driver.enabled=false`, `toolkit.enabled=false`, `operator.runtimeClass=nvidia-container-runtime` (recipe defaults) |
-| GPU Operator-managed | `--gpu-driver none` (AKS "None/BYO" install profile) | `driver.enabled=true`, `toolkit.enabled=true`, `operator.runtimeClass=nvidia`, plus `dradriver:nvidiaDriverRoot=/run/nvidia/driver` (all together) |
+| AKS azure-managed (default) | AKS "Driver only" install profile (`--enable-managed-gpu=false`, the AKS default) | `driver.enabled=false`, `toolkit.enabled=false`, `operator.runtimeClass=nvidia-container-runtime`, `devicePlugin.version=v0.20.1` (recipe defaults) |
+| GPU Operator-managed | `--gpu-driver none` (AKS "None/BYO" install profile) | `driver.enabled=true`, `toolkit.enabled=true`, `operator.runtimeClass=nvidia`, `devicePlugin.version=null` (chart default), plus `dradriver:nvidiaDriverRoot=/run/nvidia/driver` (all together) |
 
 AICR's default follows the CSP default: an `az aks nodepool add` without GPU
 driver flags preinstalls the NVIDIA driver and container toolkit from the AKS
@@ -291,6 +291,37 @@ leave driver and container-runtime ownership with AKS. AICR's GPU Operator
 still deploys and owns the rest of the GPU stack: device plugin, DCGM
 exporter, GPU Feature Discovery, and the validator.
 
+**Device plugin hold under `azure-managed`.** The device plugin is held at
+v0.20.1, below the gpu-operator v26.7.3 chart default, v0.20.2
+([#4096](https://github.com/NVIDIA/aicr/issues/4096)).
+
+- Device plugin v0.20.2 adds a `/var/run/nvidia-container-devices/void` mount
+  to every container's CDI spec.
+- The AKS node image's toolkit 1.19.1 reads entries under that directory as
+  device requests only when `accept-nvidia-visible-devices-as-volume-mounts =
+  true`. The stock node image ships `false`. AICR's toolkit hardening sets it
+  to `true` (see "Device-isolation hardening under the azure-managed profile"
+  below).
+- With the hardening applied, the toolkit rejects `void` as a device ID, so no
+  GPU pod can start.
+
+Lift the hold once the host toolkit ignores the `void` entry, as toolkit
+v1.20.2 does. Testing v0.20.2 on a stock node without the hardening passes,
+and is not evidence for lifting the hold.
+
+Both `gpuStack` values own `gpu-operator:devicePlugin.version`.
+`operator-managed` sets it to null, so the chart default (v0.20.2 with
+v26.7.3) applies. As with the other owned paths:
+
+- a bundle-time `--set` that diverges from the selected value is rejected;
+- a value set by an external overlay is overwritten;
+- an external `gpuStack` value that omits the path fails catalog load.
+
+**Migration from v1.4.0-rc1.** The pin is written into the recipe when it is
+generated. An AKS recipe generated with v1.4.0-rc1 still selects v0.20.2, even
+when it is re-bundled with a later `aicr`. Regenerate the recipe with
+`aicr recipe` before bundling to pick up v0.20.1.
+
 Driver lifecycle and compatibility stay with Microsoft's node-image QA —
 driver versions follow the AKS node-image release cadence rather than the
 AICR recipe's pins. `operator.runtimeClass` must match the runtime handler
@@ -351,9 +382,13 @@ calibrated all-reduce gate will regress or fail.
 `AKSUbuntu-2404gen2containerd-202606.19.0`, preinstalled driver 580.126.09)
 for both intents: the deployment phase passes all four checks
 (operator-health, expected-resources, gpu-operator-version,
-check-nvidia-smi) for training and inference, and the training performance
-phase passes the calibrated NCCL all-reduce gate at 157.29 GB/s (16 GiB
-message size across 2 nodes, gate >= 150). The Dynamo inference counterpart
+check-nvidia-smi) for training and inference, and on the recipes that run the
+TrainJob check (`h100-aks-training` and `h100-aks-ubuntu-training`) the
+training performance phase passes the calibrated NCCL all-reduce gate at
+157.29 GB/s (16 GiB message size across 2 nodes, gate >= 150).
+`h100-aks-ubuntu-training-kubeflow` skips that check and gates on the CRE
+checks instead: `nccl-cre-all-reduce-bw >= 300` (461.86 and 457.68 GB/s measured) and
+`cre-training-goodput >= 0.4` (0.6272 and 0.6106 measured). The Dynamo inference counterpart
 (`h100-aks-ubuntu-inference-dynamo`) passes `inference-perf` at
 148,004 tok/s throughput (gate `>= 50,000`) with 579.70 ms TTFT p99
 (gate `<= 2,000`) — Qwen/Qwen3-8B at 256 concurrency per GPU via
@@ -511,7 +546,10 @@ the conformance-phase `gpu-operator-health` validation is the backstop.
 inference throughput gate (`inference-throughput`) is a fixed absolute
 **full-node** floor calibrated on an 8-GPU H100 node, so this SKU is the
 supported happy path for that gate. The same applies to the AKS H100 training
-NCCL gate (`nccl-all-reduce-bw >= 150`): its floor is calibrated on full
+NCCL gate (`nccl-all-reduce-bw >= 150` on `h100-aks-training` and
+`h100-aks-ubuntu-training`; the kubeflow leaf gates on
+`nccl-cre-all-reduce-bw >= 300` and `cre-training-goodput >= 0.4`, also
+measured on full ND96isr nodes): its floor is calibrated on full
 ND96isr nodes using the Network Operator's RDMA shared device pool
 (`rdma/hca_shared_devices_a`) over the SKU's multi-HCA InfiniBand fabric.
 Smaller NCads H100 SKUs (`Standard_NC80adis_H100_v5` = 2 GPUs,
@@ -521,12 +559,24 @@ calibrations assume; gate on `inference-ttft-p99` only on those until the
 per-GPU normalization in
 [#1254](https://github.com/NVIDIA/aicr/issues/1254) lands.
 
-The NCCL gate's benchmark pods pull the `nccl-tests` image from
+The TrainJob NCCL gate's benchmark pods pull the `nccl-tests` image from
 `public.ecr.aws` (AWS's public registry) — a cross-cloud pull when running on
-Azure. Private or egress-restricted AKS clusters must allow registry egress to
-`public.ecr.aws` or mirror the image into an Azure-reachable registry (e.g.
-ACR) before running the performance phase; otherwise the benchmark workers
-fail at image pull and the check fails without measuring anything.
+Azure. Private or egress-restricted AKS clusters running that gate must allow
+registry egress to `public.ecr.aws` or mirror the image into an Azure-reachable
+registry (e.g. ACR) before running the performance phase; otherwise the
+benchmark workers fail at image pull and the check fails without measuring
+anything.
+
+`h100-aks-ubuntu-training-kubeflow` runs the CRE checks instead
+(`nccl-cre-all-reduce-bw` and `cre-training-goodput`). Their workers pull
+`nvcr.io` images by the digests recorded in
+`recipes/components/nvcre/workload-images-azure.yaml`, so that set has to be
+reachable or mirrored. The goodput workload also clones Megatron-LM from
+GitHub at pod start, and the `Certification` AICR generates cannot supply it
+another way, so that check needs egress to `github.com`. Without that egress,
+withhold it with `aicr validate --skip-check cre-training-goodput`, which
+cannot be combined with `--evidence-dir`; see
+[Air-Gapped Mirror](../user/air-gap-mirror.md).
 
 **GDRCopy in the azure-managed profile.** The AKS recipes set
 `gdrcopy.enabled: false` because the operator deploys GDRCopy as a sidecar
@@ -565,23 +615,24 @@ selected value is **rejected** rather than silently applied. The two gates
 below remain as defense in depth.
 
 The two failure signatures look similar but are distinct, and both must be
-fixed for `metadata-collector` to become ready:
+fixed for `nvidia-metadata-collector` (`metadata-collector` before NVSentinel
+v1.34.0) to become ready:
 
 | Symptom | DaemonSets | Cause |
 |---|---|---|
-| **0 DESIRED** pods — pods never scheduled, no error, no event | `metadata-collector`, `syslog-health-monitor-regular`, `syslog-health-monitor-kata` | driver label never applied ([#2175](https://github.com/NVIDIA/aicr/issues/2175)) |
-| **N desired / 0 CREATED** — `FailedCreate` at admission, no pod object exists | `metadata-collector` | RuntimeClass name mismatch ([#2176](https://github.com/NVIDIA/aicr/issues/2176)) |
+| **0 DESIRED** pods — pods never scheduled, no error, no event | `nvidia-metadata-collector`, `syslog-health-monitor-regular`, `syslog-health-monitor-kata` | driver label never applied ([#2175](https://github.com/NVIDIA/aicr/issues/2175)) |
+| **N desired / 0 CREATED** — `FailedCreate` at admission, no pod object exists | `nvidia-metadata-collector` | RuntimeClass name mismatch ([#2176](https://github.com/NVIDIA/aicr/issues/2176)) |
 
 **Driver label (`labeler.assumeDriverInstalled`).** With
-`driver.enabled=false` there is no GPU Operator driver pod, and the NVSentinel
-labeler decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
+`driver.enabled=false` there is no GPU Operator driver pod, and NVSentinel's
+`nvidia-labeler` decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
 watching for one. Left unset the label is never applied, and the three
 DaemonSets that select on it come up with **0 desired pods**. This is easy to
 miss: a DaemonSet matching no node is not unhealthy, so it reports no error
 and emits no event, and `gpu-health-monitor` keeps running because it selects
 on the DCGM label instead. The stack presents as fully rolled out.
 
-The value renders the labeler's `--assume-driver-installed` argument — the
+The value renders `nvidia-labeler`'s `--assume-driver-installed` argument — the
 chart-level automation of the Manual Labeling Procedure in NVSentinel design
 018 — and, per the upstream decision in
 [NVIDIA/NVSentinel#1583](https://github.com/NVIDIA/NVSentinel/issues/1583),
@@ -594,7 +645,7 @@ the gate does not fire at all: the operator's driver pod is the evidence there,
 and skipping detection would keep the label applied across an unloaded driver.
 
 **Runtime class (`metadata-collector.runtimeClassName`).** The
-metadata-collector DaemonSet requests a RuntimeClass by name, and the GPU
+nvidia-metadata-collector DaemonSet requests a RuntimeClass by name, and the GPU
 Operator's ClusterPolicy controller names its primary RuntimeClass after
 `operator.runtimeClass`. Under `azure-managed` that is
 `nvidia-container-runtime` (matching the handler preconfigured on the AKS node
@@ -602,8 +653,8 @@ image), so a collector left on its chart default `nvidia` finds no such
 RuntimeClass and the API server rejects every pod at admission:
 
 ```text
-Warning  FailedCreate  daemonset/metadata-collector
-Error creating: pods "metadata-collector-" is forbidden:
+Warning  FailedCreate  daemonset/nvidia-metadata-collector
+Error creating: pods "nvidia-metadata-collector-" is forbidden:
 pod rejected: RuntimeClass "nvidia" not found
 ```
 
@@ -691,12 +742,13 @@ aicr bundle -r recipe.yaml -o ./bundles \
 ```
 
 The `operator-managed` value sets `driver.enabled=true`, `toolkit.enabled=true`,
-`operator.runtimeClass=nvidia`, and retargets `nvidia-dra-driver-gpu`'s
+`operator.runtimeClass=nvidia`, and `devicePlugin.version=null` (the chart
+default), and retargets `nvidia-dra-driver-gpu`'s
 `nvidiaDriverRoot` from the AKS default (`/`, the host-installed driver
 location) to the GPU Operator driver container's install root
 (`/run/nvidia/driver`) — nothing installs a driver at the host root in this
 mode. A partial configuration is impossible by construction: the profile
-owns all four paths, so per-path `--set` overrides that diverge from the
+owns all five paths, so per-path `--set` overrides that diverge from the
 selected value are rejected at bundle time (identical values are accepted;
 legacy pre-profile recipes without `metadata.selectedProfile` still take
 the old four-flag `--set` tuple).

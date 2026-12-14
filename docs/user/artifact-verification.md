@@ -42,7 +42,10 @@ AICR releases carry their own metadata, and all of it is retrievable from the
 registry as signed OCI referrers on the image: SLSA build provenance on the
 multi-platform index, plus a CycloneDX SBOM and an OpenVEX document on each
 platform's own manifest digest, recording the CVEs AICR has triaged as not
-affected. One command per kind:
+affected. From the first release after v1.4.0, each platform manifest also
+carries the signed results of the release's checks; see
+[Release check results](../integrator/supply-chain-verification.md#release-check-results).
+One command per kind:
 
 ```shell
 # Extract under pipefail, and only write a predicate file once the whole
@@ -320,8 +323,9 @@ counts, and BOM info.
 Bundles are **minimized by default**. The published `snapshot.yaml` keeps only
 an allowlisted set of fields and the CTRF reports omit per-test stdout/message,
 keeping sensitive operational detail (node names, provider instance IDs, the
-node label/taint set, OS tuning, raw container logs) out of the published
-artifact. Each test's CTRF `extra` keeps only allowlisted counts, measurements,
+node label/taint set, OS tuning, raw container logs, and workload image
+observations with Pod identities and full image references) out of the
+published artifact. Each test's CTRF `extra` keeps only allowlisted counts, measurements,
 thresholds, versions, allocation modes, transport, fabric, and runtime-source
 codes, the `nodeLocal` and `versionSatisfied` booleans, and skip-reason codes,
 never node names or IPs, and is omitted when none remain. See [Structured
@@ -332,7 +336,8 @@ performance check's aiperf-bench pod). Other pods a check launches, such as NCCL
 or conformance probe pods, are not listed. `images` keeps up to 16 well-formed
 image records, unaliased, including any mirror registry host. A record with no
 digest does not prove the image ran, and a digest identifies an image only
-together with its platform. The predicate records the applied policy in a
+together with its platform. A report's `environment.extra.catalog` is kept only
+as a catalog mode and a sha256 digest. The predicate records the applied policy in a
 `redaction` block, which `aicr evidence verify` surfaces. Minimal bundles
 self-verify exactly like full ones, because the digests cover whatever bytes
 shipped. Pass `--full` to `aicr validate --emit-attestation` to publish the raw

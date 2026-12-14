@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -450,12 +451,14 @@ func writeTopHelmfile(outputDir string, subPaths []string) (string, int64, error
 // affect how a component's release is rendered in the generated
 // helmfile. HasSelfRefCRDs drives disableValidation: true on the
 // primary release; ManifestsUseChartCRDs drives it on the injected
-// -post wrapper release. The struct exists as a gathering point so
-// future per-release knobs can be added without changing call
-// signatures.
+// -post wrapper release; DiffAPIVersions becomes apiVersions on each
+// release that carries disableValidation. The struct exists as a
+// gathering point so future per-release knobs can be added without
+// changing call signatures.
 type componentFlags struct {
 	HasSelfRefCRDs        bool
 	ManifestsUseChartCRDs bool
+	DiffAPIVersions       []string
 }
 
 // componentFlagsByName returns a per-component map of registry flags
@@ -481,6 +484,7 @@ func componentFlagsByName(refs []recipe.ComponentRef, provider recipe.DataProvid
 		out[ref.Name] = componentFlags{
 			HasSelfRefCRDs:        cfg.HasSelfRefCRDs,
 			ManifestsUseChartCRDs: cfg.ManifestsUseChartCRDs,
+			DiffAPIVersions:       slices.Clone(cfg.DiffAPIVersions),
 		}
 	}
 	return out, nil

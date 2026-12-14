@@ -18,10 +18,18 @@ import (
 	"context"
 	stderrors "errors"
 	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -1057,5 +1065,247 @@ func TestMergeMixins_TreatsStructuredNotFoundAsNoBaseLayer(t *testing.T) {
 	}
 	if _, err := store.mergeMixins(t.Context(), &spec); err != nil {
 		t.Fatalf("mergeMixins: %v, want success -- a structured not-found base-values read must compose using the overlay alone", err)
+	}
+}
+
+// newEmbeddedRegistryStore returns a store with no mixins over the embedded
+// catalog's provider, so a test can add mixins without changing the cached
+// embedded store.
+func newEmbeddedRegistryStore(t *testing.T) *MetadataStore {
+	t.Helper()
+	embedded, err := loadMetadataStore(t.Context())
+	if err != nil {
+		t.Fatalf("loadMetadataStore: %v", err)
+	}
+	return &MetadataStore{provider: embedded.provider, Mixins: map[string]*RecipeMixin{}}
+}
+
+// TestMergeMixins_RequiredComponents covers requiredComponents: a mixin
+// applies only when the chain or an earlier mixin already has each one. A
+// later mixin and the mixin's own entries do not count.
+func TestMergeMixins_RequiredComponents(t *testing.T) {
+	tracingOn := map[string]any{"global": map[string]any{"tracing": map[string]any{"enabled": true}}}
+	const missing = `mixin "needs-nvsentinel" requires component "nvsentinel", which the recipe does not include`
+	tests := []struct {
+		name    string
+		chain   []ComponentRef
+		mixins  []string
+		wantErr string
+	}{
+		{name: "missing component fails", mixins: []string{"needs-nvsentinel"}, wantErr: missing},
+		{name: "component in the chain", chain: []ComponentRef{{Name: "nvsentinel", Type: ComponentTypeHelm}}, mixins: []string{"needs-nvsentinel"}},
+		{name: "component from an earlier mixin", mixins: []string{"adds-nvsentinel", "needs-nvsentinel"}},
+		{name: "a later mixin does not count", mixins: []string{"needs-nvsentinel", "adds-nvsentinel"}, wantErr: missing},
+		{name: "the mixin's own entry does not count", mixins: []string{"needs-nvsentinel-and-tunes-it"},
+			wantErr: `mixin "needs-nvsentinel-and-tunes-it" requires component "nvsentinel"`},
+		{name: "every required component is checked", chain: []ComponentRef{{Name: "nvsentinel", Type: ComponentTypeHelm}},
+			mixins: []string{"needs-two"}, wantErr: `mixin "needs-two" requires component "network-operator"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newNvsentinelAllowlistStore("required-components", []string{"global.tracing.enabled"}, nil)
+			addTestMixin(store, "adds-nvsentinel", []ComponentRef{{Name: "nvsentinel", Type: ComponentTypeHelm}})
+			addTestMixin(store, "needs-nvsentinel", nil)
+			store.Mixins["needs-nvsentinel"].Spec.RequiredComponents = []string{"nvsentinel"}
+			addTestMixin(store, "needs-nvsentinel-and-tunes-it", []ComponentRef{{Name: "nvsentinel", Overrides: tracingOn}})
+			store.Mixins["needs-nvsentinel-and-tunes-it"].Spec.RequiredComponents = []string{"nvsentinel"}
+			addTestMixin(store, "needs-two", nil)
+			store.Mixins["needs-two"].Spec.RequiredComponents = []string{"nvsentinel", "network-operator"}
+
+			spec := RecipeMetadataSpec{Mixins: tt.mixins, ComponentRefs: slices.Clone(tt.chain)}
+			_, err := store.mergeMixins(t.Context(), &spec)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("mergeMixins: %v, want success", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("mergeMixins succeeded, want an error containing %q", tt.wantErr)
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestMergeMixins_UntypedOverridesIntroduceAComponent covers a catalog that
+// resolves today and must keep resolving: an nvsentinel-* mixin, whose
+// entry sets overrides but no type, on a chain without nvsentinel introduces
+// nvsentinel with those overrides and no deprecation notice.
+func TestMergeMixins_UntypedOverridesIntroduceAComponent(t *testing.T) {
+	store := newEmbeddedRegistryStore(t)
+	embedded, err := loadMetadataStore(t.Context())
+	if err != nil {
+		t.Fatalf("loadMetadataStore: %v", err)
+	}
+	const mixinName = "nvsentinel-observability"
+	mixin, ok := embedded.Mixins[mixinName]
+	if !ok {
+		t.Fatalf("mixin %s not found in the embedded catalog", mixinName)
+	}
+	store.Mixins[mixinName] = mixin
+	notices := observeDeprecations(t)
+
+	spec := RecipeMetadataSpec{Mixins: []string{mixinName}, ComponentRefs: []ComponentRef{}}
+	if _, err := store.mergeMixins(t.Context(), &spec); err != nil {
+		t.Fatalf("mergeMixins: %v, want %s to introduce nvsentinel", err, mixinName)
+	}
+	ref, ok := findComponentRefByName(spec.ComponentRefs, "nvsentinel")
+	if !ok {
+		t.Fatal("nvsentinel missing from the merged spec")
+	}
+	if ref.Type != "" || len(ref.Overrides) == 0 {
+		t.Errorf("nvsentinel = type %q, overrides %v; want the mixin's untyped entry with its overrides", ref.Type, ref.Overrides)
+	}
+	if len(*notices) != 0 {
+		t.Errorf("notices = %+v, want none", *notices)
+	}
+}
+
+// TestMergeMixins_DeferredIntroductionRulesWarn covers dynamo-platform, whose
+// mixinSafeOverridePaths arrived after v1.0.0: a mixin introducing it with a
+// valuesFile or overrides outside the list resolves, keeps those values,
+// logs a warning naming the valuesFile, every path outside the list and every
+// key that is empty or contains a dot, and emits its notice once. dynamo-platform already in the chain keeps the
+// allowlist, and nvsentinel keeps failing.
+func TestMergeMixins_DeferredIntroductionRulesWarn(t *testing.T) {
+	const (
+		dynamo     = "dynamo-platform"
+		valuesFile = "components/dynamo-platform/values.yaml"
+		warning    = "a mixin introduces a component with values outside its mixinSafeOverridePaths; resolution fails from v2.0.0"
+	)
+	checkpointOn := map[string]any{"dynamo-operator": map[string]any{"checkpoint": map[string]any{"enabled": true}}}
+	replicas := map[string]any{"dynamo-operator": map[string]any{"replicaCount": 2}}
+	mixed := map[string]any{
+		"dynamo-operator": map[string]any{"replicaCount": 2, "checkpoint": map[string]any{"enabled": true}},
+		"foo":             "bar",
+	}
+	tests := []struct {
+		name            string
+		chain           []ComponentRef
+		ref             ComponentRef
+		wantErr         string
+		wantNotice      bool
+		wantValuesFile  string
+		wantPaths       []string
+		wantInvalidKeys []string
+	}{
+		{name: "values file", ref: ComponentRef{Name: dynamo, Type: ComponentTypeHelm, ValuesFile: valuesFile},
+			wantNotice: true, wantValuesFile: valuesFile},
+		{name: "override outside the list", ref: ComponentRef{Name: dynamo, Overrides: replicas},
+			wantNotice: true, wantPaths: []string{"dynamo-operator.replicaCount"}},
+		{name: "every path outside the list, none inside", ref: ComponentRef{Name: dynamo, Overrides: mixed},
+			wantNotice: true, wantPaths: []string{"dynamo-operator.replicaCount", "foo"}},
+		{name: "empty map override", ref: ComponentRef{Name: dynamo, Overrides: map[string]any{"dynamo-operator": map[string]any{}}},
+			wantNotice: true, wantPaths: []string{"dynamo-operator"}},
+		{name: "empty map on a listed path", ref: ComponentRef{Name: dynamo, Overrides: map[string]any{"dynamo-operator": map[string]any{"checkpoint": map[string]any{"enabled": map[string]any{}}}}},
+			wantNotice: true, wantPaths: []string{"dynamo-operator.checkpoint.enabled"}},
+		{name: "values file and override, one notice", ref: ComponentRef{Name: dynamo, Type: ComponentTypeHelm, ValuesFile: valuesFile, Overrides: replicas},
+			wantNotice: true, wantValuesFile: valuesFile, wantPaths: []string{"dynamo-operator.replicaCount"}},
+		{name: "dotted top-level key spelling a listed path", ref: ComponentRef{Name: dynamo, Overrides: map[string]any{"dynamo-operator.checkpoint.enabled": true}},
+			wantNotice: true, wantInvalidKeys: []string{"dynamo-operator.checkpoint.enabled"}},
+		{name: "dotted nested key and an empty key", ref: ComponentRef{Name: dynamo, Overrides: map[string]any{"dynamo-operator": map[string]any{"checkpoint.enabled": true, "": 1}}},
+			wantNotice: true, wantInvalidKeys: []string{"", "checkpoint.enabled"}},
+		{name: "listed override only", ref: ComponentRef{Name: dynamo, Overrides: checkpointOn}},
+		{name: "no values", ref: ComponentRef{Name: dynamo, Type: ComponentTypeHelm}},
+		{name: "in the chain, outside the list", chain: []ComponentRef{{Name: dynamo, Type: ComponentTypeHelm}},
+			ref: ComponentRef{Name: dynamo, Overrides: replicas}, wantErr: "not in the component's registry-declared mixinSafeOverridePaths"},
+		{name: "nvsentinel values file", ref: ComponentRef{Name: "nvsentinel", Type: ComponentTypeHelm, ValuesFile: "components/nvsentinel/values.yaml"},
+			wantErr: "while introducing an allowlisted component"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newEmbeddedRegistryStore(t)
+			addTestMixin(store, "test-mixin", []ComponentRef{tt.ref})
+			notices := observeDeprecations(t)
+			logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
+
+			spec := RecipeMetadataSpec{Mixins: []string{"test-mixin"}, ComponentRefs: slices.Clone(tt.chain)}
+			_, err := store.mergeMixins(t.Context(), &spec)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("mergeMixins error = %v, want one containing %q", err, tt.wantErr)
+				}
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				if len(*notices) != 0 {
+					t.Errorf("notices = %+v, want none", *notices)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("mergeMixins: %v, want success", err)
+			}
+			ref, ok := findComponentRefByName(spec.ComponentRefs, tt.ref.Name)
+			if !ok {
+				t.Fatalf("%s missing from the merged spec", tt.ref.Name)
+			}
+			if ref.ValuesFile != tt.ref.ValuesFile || !reflect.DeepEqual(ref.Overrides, tt.ref.Overrides) {
+				t.Errorf("merged %s = valuesFile %q, overrides %v; want the mixin's %q, %v",
+					tt.ref.Name, ref.ValuesFile, ref.Overrides, tt.ref.ValuesFile, tt.ref.Overrides)
+			}
+			want := 0
+			if tt.wantNotice {
+				want = 1
+			}
+			if len(*notices) != want {
+				t.Fatalf("notices = %+v, want %d", *notices, want)
+			}
+			if want == 0 {
+				if len(logs.Bytes()) != 0 {
+					t.Errorf("logs = %q, want none", logs)
+				}
+				return
+			}
+			if (*notices)[0] != mixinIntroductionDeprecations[dynamo] {
+				t.Errorf("notice = %+v, want %+v", (*notices)[0], mixinIntroductionDeprecations[dynamo])
+			}
+			rec := loggingtest.FindRecord(t, logs.Bytes(), warning)
+			if rec["mixin"] != "test-mixin" || rec["component"] != dynamo {
+				t.Errorf("warning mixin = %v, component = %v; want test-mixin, %s", rec["mixin"], rec["component"], dynamo)
+			}
+			if got, _ := rec["valuesFile"].(string); got != tt.wantValuesFile {
+				t.Errorf("warning valuesFile = %q, want %q", got, tt.wantValuesFile)
+			}
+			for attr, want := range map[string][]string{"paths": tt.wantPaths, "invalidKeys": tt.wantInvalidKeys} {
+				var got []string
+				if raw, ok := rec[attr].([]any); ok {
+					for _, p := range raw {
+						s, _ := p.(string)
+						got = append(got, s)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("warning %s = %q (record %v), want %q", attr, got, rec, want)
+				}
+			}
+		})
+	}
+}
+
+// TestMixinIntroductionDeprecationsAreDocumented checks each notice's
+// removal release and that its anchor names a heading on
+// docs/user/deprecations.md.
+func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	slugs := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
+		}
+	}
+	for name, notice := range mixinIntroductionDeprecations {
+		if notice.RemovedIn != "v2.0.0" {
+			t.Errorf("%s notice removal release = %q, want v2.0.0", name, notice.RemovedIn)
+		}
+		if !slugs[notice.Anchor] {
+			t.Errorf("%s notice anchor %q names no deprecations.md heading", name, notice.Anchor)
+		}
 	}
 }

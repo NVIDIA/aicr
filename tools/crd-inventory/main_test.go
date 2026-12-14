@@ -135,6 +135,7 @@ const registryHeader = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\n"
 func TestManifestCRDs(t *testing.T) {
 	dp := newMapProvider(t, map[string]string{
 		"components/c/manifests/crds.yaml":          crdDoc("a.x.io") + "---\nkind: [{{ .Values.broken }}\n---\n" + crdDoc("b.x.io"),
+		"components/c/manifests/more.yml":           crdDoc("f.x.io"),
 		"components/c/manifests/README.md":          crdDoc("c.x.io"),
 		"components/c/manifests/nested/extra.yaml":  crdDoc("d.x.io"),
 		"components/other/manifests/elsewhere.yaml": crdDoc("e.x.io"),
@@ -144,7 +145,7 @@ func TestManifestCRDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manifestCRDs() error = %v", err)
 	}
-	if want := []string{"a.x.io", "b.x.io"}; !slices.Equal(got, want) {
+	if want := []string{"a.x.io", "b.x.io", "f.x.io"}; !slices.Equal(got, want) {
 		t.Errorf("manifestCRDs() = %v, want %v", got, want)
 	}
 	if got, err := manifestCRDs(t.Context(), dp, "missing"); err != nil || len(got) != 0 {

@@ -39,9 +39,40 @@ spec:
     - name: K8s.server.version
       value: ">= 1.32.4"
 
-  componentRefs: []
+  componentRefs:
+    # Drives the performance checks below. Kubeflow Trainer stays on the
+    # registry pin rather than the 2.2.1 CRE v0.12.0 documents (#3949): 2.2.1
+    # brings back the Argo CD webhook-certificate loop (#3425), and both checks
+    # passed on the registry pin on AKS. This leaf's measurements below were
+    # taken on Trainer 2.2.0 and 2.2.1.
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
 
   validation:
+    performance:
+      # nccl-cre-all-reduce-bw replaces the inherited TrainJob
+      # nccl-all-reduce-bw check. An overlay cannot drop an inherited check (a
+      # non-empty checks list is unioned with the parent's), so that check
+      # stays listed and the validator skips it as superseded-by-cre while this
+      # check is declared and qualified for the combination. Measured 490.00
+      # GB/s on CRE v0.12.0 (2x p5.48xlarge, NodeWright-tuned). The floor equals
+      # the inherited one and passes at 90% of it like the TrainJob check, so
+      # the same figure means the same under either.
+      #
+      # cre-training-goodput measured 0.5761 and 0.5807 on the same cluster,
+      # and 0.5723 on v0.8.2. Startup time counts against the ratio, so the
+      # floor sits well below those single measurements.
+      checks:
+        - nccl-cre-all-reduce-bw
+        - cre-training-goodput
+      constraints:
+        - name: nccl-cre-all-reduce-bw
+          value: ">= 300"
+        - name: cre-training-goodput
+          value: ">= 0.4"
     conformance:
       checks:
         - robust-controller

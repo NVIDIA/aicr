@@ -382,6 +382,28 @@ func TestNodewrightTuningRKE2RDMAGate(t *testing.T) {
 		})
 	}
 
+	// The manifest passes the accelerator through unchanged. The bundler has
+	// already rewritten it to the profile name nvidia-tuned publishes, so a
+	// manifest a site supplies through --data gets the same value.
+	t.Run("accelerator is passed through", func(t *testing.T) {
+		for _, accelerator := range []string{"vr200", "gb300"} {
+			packages := renderedNodewrightPackages(t, content, map[string]any{
+				"service": "rke2", "accelerator": accelerator, "intent": "inference",
+			})
+			tuned, ok := packages["nvidia-tuned"].(map[string]any)
+			if !ok {
+				t.Fatalf("accelerator %q: nvidia-tuned is %T, want map[string]any", accelerator, packages["nvidia-tuned"])
+			}
+			configMap, ok := tuned["configMap"].(map[string]any)
+			if !ok {
+				t.Fatalf("accelerator %q: configMap is %T, want map[string]any", accelerator, tuned["configMap"])
+			}
+			if got := configMap["accelerator"]; got != accelerator {
+				t.Errorf("accelerator %q rendered as %v", accelerator, got)
+			}
+		}
+	})
+
 	// Both packages reboot. nodewright merges their reboots only when they are
 	// runnable in the same pass (neither dependsOn the other), and the first
 	// package in name order issues the merged reboot as soon as no package Job

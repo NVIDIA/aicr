@@ -124,17 +124,16 @@ func TestReleaseUsesSingleDigestMap(t *testing.T) {
 	gateEnv := mapValue(t, gateStep, "env")
 	gateRun := fmt.Sprint(gateStep["run"])
 	for gate, variable := range map[string]string{
-		"resolve-candidates":    "RESOLVE_RESULT",
-		"image-checks":          "IMAGE_CHECKS_RESULT",
-		"attest":                "ATTEST_RESULT",
-		"license-check":         "LICENSE_CHECK_RESULT",
-		"codeql":                "CODEQL_RESULT",
-		"promote-versions":      "PROMOTE_VERSIONS_RESULT",
-		"operator-candidate":    "OPERATOR_CANDIDATE_RESULT",
-		"operator-checks":       "OPERATOR_CHECKS_RESULT",
-		"operator-reproducible": "OPERATOR_REPRODUCIBLE_RESULT",
-		"operator-lifecycle":    "OPERATOR_LIFECYCLE_RESULT",
-		"operator-validation":   "OPERATOR_VALIDATION_RESULT",
+		"resolve-candidates":     "RESOLVE_RESULT",
+		"image-checks":           "IMAGE_CHECKS_RESULT",
+		"attest":                 "ATTEST_RESULT",
+		"promote-versions":       "PROMOTE_VERSIONS_RESULT",
+		"operator-candidate":     "OPERATOR_CANDIDATE_RESULT",
+		"operator-checks":        "OPERATOR_CHECKS_RESULT",
+		"operator-check-results": "OPERATOR_CHECK_RESULTS_RESULT",
+		"operator-reproducible":  "OPERATOR_REPRODUCIBLE_RESULT",
+		"operator-lifecycle":     "OPERATOR_LIFECYCLE_RESULT",
+		"operator-validation":    "OPERATOR_VALIDATION_RESULT",
 	} {
 		if !containsString(stringSlice(releaseCheck["needs"]), gate) ||
 			fmt.Sprint(gateEnv[variable]) != "${{ needs."+gate+".result }}" ||
@@ -1324,8 +1323,6 @@ func TestReleaseAICRCheckFailsClosed(t *testing.T) {
 		"resolve-candidates": "RESOLVE_RESULT",
 		"image-checks":       "IMAGE_CHECKS_RESULT",
 		"attest":             "ATTEST_RESULT",
-		"license-check":      "LICENSE_CHECK_RESULT",
-		"codeql":             "CODEQL_RESULT",
 	} {
 		if !containsString(stringSlice(check["needs"]), gate) ||
 			fmt.Sprint(gateEnv[variable]) != "${{ needs."+gate+".result }}" ||

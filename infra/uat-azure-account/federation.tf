@@ -109,7 +109,8 @@ resource "azurerm_role_assignment" "contributor" {
 #     subscription-scoped grant would be cluster-admin on EVERY Azure-RBAC
 #     cluster in this SHARED subscription; the per-RG self-assignment keeps
 #     the blast radius to the run's own cluster and dies with the RG at
-#     teardown.
+#     teardown. On the standing cluster (aicr-h100-standing-rg) the RG is
+#     never torn down, so that assignment persists between runs.
 # Grant it least-privilege, as the actuator README prescribes: Role Based
 # Access Control Administrator constrained by an ABAC condition to
 # assigning/deleting ONLY those three role definitions, so the pipeline

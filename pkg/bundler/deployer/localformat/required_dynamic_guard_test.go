@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"aicr.run/pkg/bundler/deployer/localformat"
 )
 
@@ -261,5 +263,68 @@ func TestInstallScript_RequiredDynamicGuard_SharedLeafAndStubShapes(t *testing.T
 				t.Errorf("guard exited %d, want %d for:\n%s", rc, tc.wantRC, tc.content)
 			}
 		})
+	}
+}
+
+// TestWrite_OverlappingDynamicPathsKeepValues checks that a dynamic path named
+// twice, or named with its parent in either order, reaches cluster-values.yaml
+// with the value it had and leaves values.yaml. It covers a plain folder and a
+// vendored one, whose files nest the values under the subchart.
+func TestWrite_OverlappingDynamicPathsKeepValues(t *testing.T) {
+	orders := []struct {
+		name  string
+		paths []string
+	}{
+		{"repeated path", []string{"controlPlane.url", "controlPlane.url"}},
+		{"parent before child", []string{"controlPlane", "controlPlane.url"}},
+		{"child before parent", []string{"controlPlane.url", "controlPlane"}},
+	}
+	for _, vendored := range []bool{false, true} {
+		for _, order := range orders {
+			name := "plain/" + order.name
+			if vendored {
+				name = "vendored/" + order.name
+			}
+			t.Run(name, func(t *testing.T) {
+				c := requiredDynamicComponent(false)
+				c.DynamicPaths = order.paths
+				outDir := t.TempDir()
+				opts := localformat.Options{OutputDir: outDir, Components: []localformat.Component{c}}
+				if vendored {
+					opts.VendorCharts = true
+					opts.Puller = &fakePuller{}
+				}
+				res, err := localformat.Write(context.Background(), opts)
+				if err != nil {
+					t.Fatalf("Write: %v", err)
+				}
+				if len(res.Folders) != 1 {
+					t.Fatalf("want 1 folder, got %d", len(res.Folders))
+				}
+				dir := filepath.Join(outDir, res.Folders[0].Dir)
+				cluster, err := os.ReadFile(filepath.Join(dir, "cluster-values.yaml"))
+				if err != nil {
+					t.Fatalf("read cluster-values.yaml: %v", err)
+				}
+				var values map[string]any
+				if err = yaml.Unmarshal(cluster, &values); err != nil {
+					t.Fatalf("parse cluster-values.yaml: %v\n%s", err, cluster)
+				}
+				if vendored {
+					values, _ = values[c.ChartName].(map[string]any)
+				}
+				controlPlane, _ := values["controlPlane"].(map[string]any)
+				if got := controlPlane["url"]; got != "https://cp.example" {
+					t.Errorf("cluster-values.yaml controlPlane.url = %v, want https://cp.example:\n%s", got, cluster)
+				}
+				static, err := os.ReadFile(filepath.Join(dir, "values.yaml"))
+				if err != nil {
+					t.Fatalf("read values.yaml: %v", err)
+				}
+				if strings.Contains(string(static), "https://cp.example") {
+					t.Errorf("values.yaml still carries controlPlane.url:\n%s", static)
+				}
+			})
+		}
 	}
 }

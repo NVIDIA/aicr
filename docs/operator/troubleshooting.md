@@ -176,7 +176,7 @@ get registry credentials:
 Resolution resumes once credentials work.
 
 **`RegistryCredentialsStale`** (`EngineAvailable=False`, `aws` only). Argo CD's
-`repo-creds` Secret holds a token that expires within an hour, or none. The
+`repo-creds` Secret holds a token that expires within 75 minutes, or none. The
 operator refreshes it at start and every 6 hours; after a failed refresh it
 retries with backoff from 10 seconds to 5 minutes, logging each failure. No new
 rollout or step starts while it is stale. Fix the AWS identity; the next retry,
@@ -195,25 +195,27 @@ after the refresh.
 
 **Minting a new ECR token fails while the current one is valid** (`aws`
 only). The operator keeps using its current token for its own registry calls
-and pushing Jobs until it has an hour left, and Argo CD keeps the token in
-`repo-creds`. `EngineAvailable` stays `True`, and its message says when minting
-started to fail and why. `aicr_operator_registry_token_mint_failures_total`
-counts each failure, and the refresh timestamp stays at the last success. Fix
-the AWS identity as above. Once the token is within an hour of expiry, this
-turns into `RegistryCredentialsStale`.
+and pushing Jobs until it has 75 minutes left, enough for the longest pushing
+Job (deployment validation: 70 minutes plus its termination grace), and Argo
+CD keeps the token in `repo-creds`. `EngineAvailable` stays `True`, and its
+message says when minting started to fail and why.
+`aicr_operator_registry_token_mint_failures_total` counts each failure, and
+the refresh timestamp stays at the last success. Fix the AWS identity as
+above. Once the token is within 75 minutes of expiry, this turns into
+`RegistryCredentialsStale`.
 
 An operator that restarts or takes over leadership during the outage holds no
 token of its own. Its registry calls and pushing Jobs fail with
 `RegistryCredentialsUnavailable` until a mint succeeds. Argo CD keeps using
 the token in `repo-creds` only until it expires. The `EngineAvailable` message
-says the operator holds no token it can use, and within an hour of the token's
-expiry this turns into `RegistryCredentialsStale`.
+says the operator holds no token it can use, and within 75 minutes of the
+token's expiry this turns into `RegistryCredentialsStale`.
 
 ## AICR version mismatch
 
 | Reason | Cause | Fix |
 | --- | --- | --- |
-| `AICRVersionMismatch` | `aicr.version` is outside `>=1.0.0, <2.0.0`, or the AICR image reports a different version than `aicr.version` | Set `aicr.version` and `aicr.image` to the same release in one `helm upgrade`. To run a prerelease, also set `aicr.allowPrerelease: true` |
+| `AICRVersionMismatch` | `aicr.version` is outside `>=1.3.0, <2.0.0`, or the AICR image reports a different version than `aicr.version` | Set `aicr.version` and `aicr.image` to the same release in one `helm upgrade`. To run a prerelease, also set `aicr.allowPrerelease: true` |
 | `AICRArtifactUnsupported` | AICR produced output the operator cannot parse: an unknown `apiVersion` or a missing required field | Use a supported AICR release ([support policy](support.md)); report it if it is one |
 
 Some `aicr.version` values set no condition. The chart fails to render with
@@ -237,6 +239,8 @@ Nothing is written to Argo CD while the engine is unavailable. See
 applied and its record has steps after its `apply` step: do them
 (`kubectl aicr describe` lists them under "Recorded steps"), then
 `kubectl aicr acknowledge` the rollout. Nothing further starts until then. A
+step that applies only when the apply failed, such as a recovery step, needs
+nothing here, since the apply succeeded. A
 record that names no `apply` step holds all of its steps, since the operator
 cannot tell which follow the apply, and the message says
 `its record names no apply step, so acknowledge all of its steps`; confirm the
@@ -249,7 +253,11 @@ the record the rollout was assessed with.
 `Stalled=True` with `AwaitingApproval` means a rollout needs an approver.
 Nothing has been written. Approve it with `kubectl aicr approve`
 ([operations](operations.md#approving-a-rollout)). A rollout nobody approves
-ends `Expired` at its deadline.
+ends `Expired` at its deadline. While resolution is stalled or `aicr.version`
+is unsupported, the runtime reports that reason instead and its message names
+the rollout that needs approval: an approval starts nothing until the cause is
+fixed. A removal rollout is never held: it reports `AwaitingApproval`, and
+approving it starts the deletion.
 
 If approval is refused, the message says why:
 
@@ -379,7 +387,11 @@ kubectl describe runtimerollout "$ROLLOUT"   # StepStarted, StepWaiting, StepFin
   as a release the failed rollout had not reached does in a recovery that
   pins the previous plan, did not ask, and waited for Argo CD's periodic
   reconcile (`timeout.reconciliation`, three minutes by default) instead: a
-  minute or more for each such release.
+  minute or more for each such release. A step also waits with
+  `ReconcileStale` on a resource rejection Argo CD recorded in the second the
+  step started: Argo CD's timestamps have whole seconds, so that comparison
+  may predate the step. The step treats it as stale evidence, as above, and
+  fails with `ResourceRejected` once a later comparison reports it.
 - **`HealthProgressing`, `SyncRunning`.** The release's own workloads are
   still starting; the time is theirs, not the operator's.
 - **`SyncPending`.** A sync is waiting for Argo CD's application controller to
@@ -399,6 +411,7 @@ even when an Application's last operation still shows the failed sync
 | Message | Cause | Next |
 | --- | --- | --- |
 | `release <id>: SyncFailed` or `SyncError` | Argo CD's sync failed. The message continues with Argo CD's own error, folded to one line and cut to 240 characters (`release <id>: SyncFailed: <error>`) | Read the error in the message; `kubectl -n argocd get application <id> -o yaml` (`status.operationState`, `status.conditions`) has the full text. Fix, then retry. For a failed hook, see the note below this table |
+| `release <id>: ResourceRejected` | The API server refused a change to one of the release's existing resources when Argo CD compared the plan against the cluster: the change failed validation or changed an immutable field, or an admission webhook or policy denied it. Argo CD v3.6 checks this before it syncs, so no sync ran ([why](argocd.md#readiness-at-the-current-revision)). The message continues with the resource and the API server's error (`release <id>: ResourceRejected: <kind>/<name>: <error>`) | Read the error in the message; the Application's `status.conditions` has the full text. Fix the values or overrides that produce an invalid resource, or the webhook or policy that denies it. For an immutable field, delete the resource so the next sync creates it. Then retry |
 | `[CONFLICT] Application argocd/<name> exists without this runtime's ownership` | An Application took the release's name after the rollout was created, without the operator's labels and this runtime's UID annotation (`ForeignObject`); the operator never writes or deletes it. One that exists earlier [stalls the runtime](#application-name-taken) before a rollout is created | Remove or rename it, then retry. If an earlier runtime left it, [adopt](#orphaned-objects-and-re-adoption) instead. On an active-plan release it shows as `Ready=False` with `ForeignObject` |
 | `release <id> not ready within 30m0s (<reason>)` | The release did not become ready at its current revision within `actionTimeout`; the reason is the last observation, such as `HealthProgressing`, `HealthDegraded`, or `SpecDrifted` when its Application was edited while the step ran | Inspect the component's workloads in its namespace; fix, then retry. Raise `spec.rollout.actionTimeout` if the component is slow but healthy |
 | `release <id> not removed within …` | Argo CD did not finish deleting the release's resources | See [Argo CD Application](#argo-cd-application) |
@@ -466,8 +479,8 @@ deleted when the rollout ends. Each failed run is recorded as an
 `AICRRunFailed` Event on the runtime, which the cluster keeps only for its
 Event TTL (an hour by default), and as an `AICR run failed` line in the
 operator's log. Retries lengthen `Validating`, never past
-`spec.rollout.deadline`: each run is bounded by the hour a validation Job is
-allowed and by the time the rollout has left.
+`spec.rollout.deadline`: each run is bounded by the 70 minutes a validation
+Job is allowed and by the time the rollout has left.
 
 **Validation failed.** The rollout ends `Failed`. AICR exits 8 when checks
 fail, after pushing their evidence, and 2 when it refuses the recipe or its
@@ -493,11 +506,11 @@ evidence never mix with the operator's runs.
 
 **`helm upgrade` fails with a server-side apply conflict** on
 `app.kubernetes.io/managed-by` (or another `app.kubernetes.io` label) of
-`aicr-discovery` or `aicr-validation`, with field manager `aicr`. AICR v1.0.x's
-launchers, and the AICR CLI run by hand, relabel the namespace they run in,
-and Helm 4 always applies its own `managed-by` label. Run the upgrade with
-`--force-conflicts`; it takes back only the fields the chart declares. From
-AICR v1.1.0 the operator's own runs leave namespace labels alone.
+`aicr-discovery` or `aicr-validation`, with field manager `aicr`. The AICR CLI
+run by hand, and AICR v1.0.x launchers from an earlier install, relabel the
+namespace they run in, and Helm 4 always applies its own `managed-by` label.
+Run the upgrade with `--force-conflicts`; it takes back only the fields the
+chart declares. The operator's own runs leave namespace labels alone.
 
 **`helm install` fails after an uninstall** with `Namespace "aicr-discovery"
 ... exists and cannot be imported into the current release: ... key
@@ -510,8 +523,8 @@ applies. Give the label back to Helm, then install:
 kubectl label namespace aicr-discovery aicr-validation app.kubernetes.io/managed-by=Helm --overwrite
 ```
 
-The operator's AICR v1.1.0 and later runs do not relabel, so this applies
-only after AICR v1.0.x ran.
+The operator's own runs do not relabel, so this applies only after the AICR
+CLI ran by hand in those namespaces, or an earlier install ran AICR v1.0.x.
 
 ## Unreadable or missing plans
 
@@ -580,7 +593,10 @@ Deleting the runtime runs its `operator.aicr.run/cleanup` finalizer.
   (`AwaitingApproval`). It does not start while the runtime is paused or the
   engine suspended. If it fails or expires, the runtime is `Stalled` with
   `RemovalFailed` and keeps the finalizer until a
-  [retry](operations.md#retrying).
+  [retry](operations.md#retrying). Before it starts, a rollout in progress is
+  superseded at its next step boundary. One in deployment validation finishes
+  validating first, unless `aicr.version` is unsupported: then it is
+  superseded without validating.
 
 Removing the finalizer by hand is safe for the stack: nothing has an owner
 reference, so nothing cascades, and Argo CD keeps reconciling. The Applications

@@ -668,7 +668,7 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			}}
 			v := New(WithRunID(testRunID), WithCleanup(!tt.noCleanup))
 
-			got, err := v.runPhase(t.Context(), cs, nil, cat, PhasePerformance,
+			got, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
 				validationWithChecks(map[Phase][]string{PhasePerformance: {tt.check}}))
 			if err != nil {
 				t.Fatalf("runPhase: %v", err)

@@ -90,6 +90,15 @@ func TestCheck(t *testing.T) {
 			leafSource: recipe.CatalogSourceEmbedded,
 		},
 		{
+			// A recipe saved before the accelerator rename derives the
+			// earlier recipe name; its evidence is indexed by the current.
+			name: "embedded recipe saved with the earlier accelerator value",
+			result: &recipe.RecipeResult{Criteria: &recipe.Criteria{
+				Accelerator: "vr200", Service: "rke2", OS: "ubuntu", Intent: "training",
+			}},
+			leafSource: recipe.CatalogSourceEmbedded,
+		},
+		{
 			name:       "embedded recipe without a pointer",
 			result:     unattested,
 			leafSource: recipe.CatalogSourceEmbedded,
@@ -195,6 +204,12 @@ func TestLeafSource(t *testing.T) {
 	if got := LeafSource(nil, entries); got != "" {
 		t.Fatalf("LeafSource(nil) = %q, want empty", got)
 	}
+	// A recipe saved before the accelerator rename names its leaf the
+	// earlier way; the catalog lists the overlay under its current name.
+	renamed := []CatalogSource{{Name: "vera-rubin-nvl72-rke2-ubuntu-training", Source: recipe.CatalogSourceEmbedded}}
+	if got := LeafSource([]string{"base", "vr200-rke2-ubuntu-training"}, renamed); got != recipe.CatalogSourceEmbedded {
+		t.Fatalf("LeafSource(earlier leaf name) = %q, want the renamed overlay's source", got)
+	}
 }
 
 func TestEmbeddedClassesAreAllowlisted(t *testing.T) {
@@ -272,12 +287,22 @@ func TestSignerClassesCoversEmbeddedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(classes) != len(doc.Recipes) {
-		t.Fatalf("SignerClasses has %d recipes, embedded index has %d", len(classes), len(doc.Recipes))
+	// An entry committed under an earlier recipe name and one committed
+	// under the current name describe the same recipe.
+	distinct := make(map[string]bool, len(doc.Recipes))
+	for _, recipeEntry := range doc.Recipes {
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		distinct[id] = true
+	}
+	if len(classes) != len(distinct) {
+		t.Fatalf("SignerClasses has %d recipes, embedded index has %d distinct recipes", len(classes), len(distinct))
 	}
 	for _, recipeEntry := range doc.Recipes {
-		if len(classes[recipeEntry.ID]) == 0 {
-			t.Errorf("SignerClasses is missing recipe %s", recipeEntry.ID)
+		// Lookups carry the current recipe name, whatever id the entry was
+		// committed under.
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		if len(classes[id]) == 0 {
+			t.Errorf("SignerClasses is missing recipe %s", id)
 		}
 	}
 	classes["mutated"] = nil
@@ -413,3 +438,47 @@ const indexHeader = `# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All
 # Generated from recipes/evidence. Do not edit. Regenerate with
 # AICR_UPDATE_EVIDENCE_INDEX=1 go test ./pkg/evidence/index/ -run TestPointersYAMLMatchesTree -count=1
 `
+
+// Evidence published before the accelerator rename keeps its committed id,
+// and evidence published after it lands under the current id. The two entries
+// describe one recipe: a lookup must see both sources, and the second entry
+// must not make the whole index unreadable.
+func TestDecodePointersMergesEarlierAndCurrentIDs(t *testing.T) {
+	const doc = `schemaVersion: 1
+recipes:
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: aaaa
+        class: community
+  - id: vera-rubin-nvl72-rke2-ubuntu-training
+    sources:
+      - slug: bbbb
+        class: partner
+`
+	got, err := decodePointers([]byte(doc))
+	if err != nil {
+		t.Fatalf("decodePointers: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("decoded %d recipes, want 1: %v", len(got), got)
+	}
+	sources := got["vera-rubin-nvl72-rke2-ubuntu-training"]
+	if len(sources) != 2 || sources[0].Slug != "aaaa" || sources[1].Slug != "bbbb" {
+		t.Errorf("sources = %+v, want both entries in order", sources)
+	}
+
+	const repeated = `schemaVersion: 1
+recipes:
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: aaaa
+        class: community
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: bbbb
+        class: community
+`
+	if _, err := decodePointers([]byte(repeated)); err == nil {
+		t.Error("an id listed twice was accepted")
+	}
+}

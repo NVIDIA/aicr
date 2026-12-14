@@ -112,3 +112,18 @@ func (s *Snapshot) KubernetesVersion() string {
 	}
 	return fingerprint.FromMeasurements(internal.Measurements).K8sVersion.Value
 }
+
+// GPUNodeLabelsMissing reports whether the snapshot found GPU hardware on the
+// agent's node while no node carried nvidia.com/gpu.product, the pairing a
+// snapshot captured before GPU Feature Discovery labeled the nodes produces.
+// False for a nil receiver or a snapshot without both signals.
+func (s *Snapshot) GPUNodeLabelsMissing() bool {
+	if s == nil {
+		return false
+	}
+	internal := s.Unwrap()
+	if internal == nil {
+		return false
+	}
+	return fingerprint.GPUNodeLabelsMissing(internal.Measurements)
+}

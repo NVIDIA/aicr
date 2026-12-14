@@ -24,12 +24,15 @@ import (
 
 // ComputeRecipeDigest loads a recipe or overlay from path (auto-hydrating
 // overlays through the recipe builder, the same path aicr validate -r
-// takes) and returns the V3 canonical subject digest, the value that
+// takes) and returns the V4 canonical subject digest, the value that
 // aicr validate --emit-attestation stamps into predicate.recipe.digest for
 // newly produced evidence. The digest is a pure function of recipe
-// content. metadata.version (the calling binary's own version) is
-// excluded, so the same overlay resolves to the same digest regardless of
-// which aicr binary computed it (see SubjectDigestV3).
+// content. metadata.version (the calling binary's own version) and
+// metadata.catalog (the catalog identity) are excluded, so the same overlay
+// resolves to the same digest regardless of which aicr binary or catalog
+// computed it (see SubjectDigestV4). For a recipe without metadata.catalog
+// the V4 digest equals the V3 digest, so a v3 pointer recorded before
+// catalog identity existed still matches it.
 //
 // kubeconfig is consulted only when path is a cm://namespace/name URI.
 // version is the running aicr version threaded into the recipe builder
@@ -68,5 +71,5 @@ func ComputeRecipeDigestWithProfile(
 		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to marshal recipe for digest")
 	}
 
-	return SubjectDigestV3(recipeYAML)
+	return SubjectDigestV4(recipeYAML)
 }

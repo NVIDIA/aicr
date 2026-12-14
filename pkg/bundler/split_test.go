@@ -39,8 +39,13 @@ func splitTestRecipe() *recipe.RecipeResult {
 	return &recipe.RecipeResult{
 		APIVersion: "aicr.run/v1",
 		Kind:       "RecipeResult",
-		Metadata:   recipe.RecipeResultMetadata{Version: "v0.1.0"},
-		Criteria:   &recipe.Criteria{Service: recipe.CriteriaServiceEKS, Accelerator: "h100", Intent: "training"},
+		Metadata: recipe.RecipeResultMetadata{
+			Version: "v0.1.0",
+			// A catalog identity, as CLI and SDK recipes carry, makes the
+			// V4 recipeDigest differ from V3.
+			Catalog: &recipe.CatalogIdentity{Mode: recipe.CatalogModeEmbedded, Digest: "sha256:" + strings.Repeat("a", 64)},
+		},
+		Criteria: &recipe.Criteria{Service: recipe.CriteriaServiceEKS, Accelerator: "h100", Intent: "training"},
 		ComponentRefs: []recipe.ComponentRef{
 			{
 				Name: "cert-manager", Namespace: "cert-manager", Version: "v1.19.1", Type: "helm",
@@ -164,8 +169,10 @@ func TestMake_SplitRendersVerifiedSet(t *testing.T) {
 		t.Errorf("components = %v, want exactly %d entries", split.Components, len(wantClasses))
 	}
 	recipeBytes, _ := os.ReadFile(filepath.Join(dest, RecipeFileName))
-	if wantDigest, _ := canonical.SubjectDigestV3(recipeBytes); split.RecipeDigest != "sha256:"+wantDigest {
-		t.Errorf("recipeDigest = %s, want sha256:%s (SubjectDigestV3 of the set-root recipe.yaml)", split.RecipeDigest, wantDigest)
+	wantDigest, _ := canonical.SubjectDigestV4(recipeBytes)
+	v3Digest, _ := canonical.SubjectDigestV3(recipeBytes)
+	if split.RecipeDigest != "sha256:"+wantDigest || split.RecipeDigest == "sha256:"+v3Digest {
+		t.Errorf("recipeDigest = %s, want sha256:%s (SubjectDigestV4 of the set-root recipe.yaml, not V3 sha256:%s)", split.RecipeDigest, wantDigest, v3Digest)
 	}
 
 	// bundle-info.yaml at the set root points into the class directories, so

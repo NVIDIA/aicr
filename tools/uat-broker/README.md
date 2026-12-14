@@ -97,7 +97,7 @@ tenancy is not a 12-digit account id or a location is not an AWS region:
 
 ```sh
 uat-broker reservations --janitor-aws | jq -c .
-# [{"tenancy":"036338176747","location":"us-east-1","config":"tests/uat/aws/cluster-config-ct.yaml"}, ...]
+# [{"tenancy":"615299774277","location":"us-east-1","config":"tests/uat/aws/cluster-config.yaml"}, ...]
 ```
 
 `--name`, `--list`, `--daytime`, `--daytime-down`, and `--janitor-aws` are

@@ -35,7 +35,7 @@ func evidencePublishCmd() *cli.Command {
 		Usage:     "Sign and push an already-emitted evidence bundle.",
 		ArgsUsage: "<bundle-dir>",
 		Description: `Sign, push, and write the pointer for a recipe-evidence bundle
-(v1 or v2) that was produced earlier by ` + "`aicr validate --emit-attestation`" + `
+(v4 for new evidence; v1 through v3 are accepted) that was produced earlier by ` + "`aicr validate --emit-attestation`" + `
 (without --push), leaving an unsigned bundle on disk.
 
 This decouples the cluster-bound validate step from the

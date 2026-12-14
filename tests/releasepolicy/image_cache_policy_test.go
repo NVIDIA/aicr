@@ -29,14 +29,15 @@ const aiperfBenchDockerfile = "validators/performance/aiperf-bench.Dockerfile"
 
 // buildPushAction is the action whose cache-from/cache-to inputs wire a build
 // to the shared GitHub Actions cache. Plain `docker build` steps (the UAT
-// workflows, .github/actions/e2e, and the Makefile) import no cache at all and
-// are therefore not subject to this gate.
+// workflows and the Makefile) import no cache at all and are therefore not
+// subject to this gate.
 const buildPushAction = "docker/build-push-action"
 
 // aiperfBenchCacheWorkflows are the workflows that build the image through
 // buildPushAction today. The discovery walk must find every one of them: a
 // rename or a dropped build would otherwise let this gate pass vacuously.
 var aiperfBenchCacheWorkflows = []string{
+	"merge-gate.yaml",
 	"on-push.yaml",
 	"on-tag.yaml",
 	"vuln-scan-images.yaml",

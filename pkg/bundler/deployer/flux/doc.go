@@ -43,6 +43,17 @@ the generator emits a <name>-pre HelmRelease ahead of the primary chart and
 rewires the primary's dependsOn to point at <name>-pre. The chain becomes:
 previous → <name>-pre → <name> → <name>-post → next.
 
+# Manifest Templates
+
+Charts generated from recipe manifests ship their templates unrendered, and
+helm-controller renders them when it reconciles the release. The generator
+also renders each one once, with the component's bundle-time values, and
+discards the output, so that values a template refuses with fail refuse the
+bundle. It leaves out a partial, a file named with a leading underscore,
+which Helm does not render on its own. No other render error does, and a component with dynamic paths is not
+rendered; both are logged. That render uses Sprig's default, as Helm does,
+which returns its fallback for false, zero, and an empty list or map.
+
 # Source Deduplication
 
 Multiple components sharing the same upstream repository (e.g., two charts from
@@ -74,10 +85,25 @@ HelmReleases will not reconcile at deploy time. Git-based bundles
 (--output /path/to/dir) do not use ArtifactGenerator and have no additional
 prerequisites.
 
-**Flux version for the network-operator migration (git and OCI output):** the
-one-time patch in the component catalog's network-operator upgrade note sets
-spec.upgrade.serverSideApply, which exists from helm-controller v1.5.0 (Flux
-v2.8.0); helm-controller v1.4.0 (Flux v2.7) rejects it. That requirement is
+**Flux version for the hook-to-resource migrations (git and OCI output):** the
+one-time patches in the component catalog's network-operator,
+gpu-operator-ocp-olm/cert-manager-ocp-olm, network-operator-ocp-olm and
+nfd-ocp-olm upgrade notes set spec.upgrade.serverSideApply, which exists from helm-controller
+v1.5.0 (Flux v2.8.0); helm-controller v1.4.0 (Flux v2.7) rejects it. The
+patches apply only to a release that Flux first installed client-side, when
+upgrading from a bundle generated before the change. Without the patch, the
+gpu-operator-ocp-olm and cert-manager-ocp-olm upgrade, the
+network-operator-ocp-olm upgrade from a bundle newer than v1.4.0, and the
+nfd-ocp-olm upgrade of a bundle that pins NFD (openshiftVersion or
+subscription.startingCSV) adopt the Subscription without its pin while the HelmRelease reports success. From
+v1.4.0 or earlier, the network-operator-ocp-olm upgrade adopts the old
+all-namespaces OperatorGroup unchanged, so the approved CSV fails with
+UnsupportedOperatorGroup and the Network Operator never runs (see the OpenShift
+guide's "Network Operator Subscription Rename"); see the catalog notes "gpu-operator-ocp-olm and cert-manager-ocp-olm:
+Subscriptions pinned to a CSV under Manual approval" and
+"network-operator-ocp-olm: Subscription pinned to a CSV under Manual
+approval" and "nfd-ocp-olm: Subscription pinned per OpenShift release". That
+requirement is
 separate from the OCI prerequisites above, and the generated HelmReleases
 never set the field.
 

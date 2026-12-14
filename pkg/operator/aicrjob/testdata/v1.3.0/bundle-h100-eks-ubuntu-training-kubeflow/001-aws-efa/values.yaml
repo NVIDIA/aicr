@@ -9,7 +9,8 @@ image:
   repository: 602401143452.dkr.ecr.us-west-2.amazonaws.com/eks/aws-efa-k8s-device-plugin
   tag: v0.5.20
 imagePullSecrets: []
-nodeSelector: {}
+nodeSelector:
+  pool: gpu
 resources:
   requests:
     cpu: 10m
@@ -30,4 +31,6 @@ supportedInstanceLabels:
     - gpu
     - "true"
 tolerations:
-  - operator: Exists
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists

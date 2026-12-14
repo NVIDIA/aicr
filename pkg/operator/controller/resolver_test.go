@@ -129,7 +129,7 @@ func certManagerBundle(t *testing.T) *registry.Bundle {
 
 func lanRecipe(t *testing.T) []byte {
 	t.Helper()
-	return fixture(t, "..", "aicrjob", "testdata", "v1.0.0", "recipe-h100-eks-ubuntu-training-kubeflow.json")
+	return fixture(t, "..", "aicrjob", "testdata", "v1.3.0", "recipe-h100-eks-ubuntu-training-kubeflow.json")
 }
 
 func newResolver(t *testing.T) (*ResolverReconciler, *fakeRegistry) {
@@ -207,7 +207,7 @@ func TestResolverProducesPlan(t *testing.T) {
 	if err != nil || len(doc.Releases) != 1 || doc.Releases[0].ID != "cert-manager" || doc.RuntimeUID != string(rt.UID) {
 		t.Fatalf("plan = %+v, %v", doc, err)
 	}
-	if rt.Status.AICR == nil || rt.Status.AICR.Version != "v1.0.0" {
+	if rt.Status.AICR == nil || rt.Status.AICR.Version != "v1.3.0" {
 		t.Errorf("status.aicr = %+v", rt.Status.AICR)
 	}
 	// The plan records the render's flags: the Job's arguments between the
@@ -331,9 +331,9 @@ func TestResolverVersionGate(t *testing.T) {
 		reported string
 	}{
 		"out-of-range version":             {wantReason: aicrjob.ReasonVersionMismatch, wantRender: false, version: "v2.0.0", allowPrerelease: false, reported: ""},
-		"artifact reports another version": {wantReason: aicrjob.ReasonVersionMismatch, wantRender: false, version: "v1.0.1", allowPrerelease: false, reported: "1.0.0"},
-		"prerelease without opt-in":        {wantReason: aicrjob.ReasonVersionMismatch, wantRender: false, version: "v1.0.1-rc.1", allowPrerelease: false, reported: ""},
-		"prerelease with opt-in":           {wantReason: ReasonResolving, wantRender: true, version: "v1.0.1-rc.1", allowPrerelease: true, reported: "1.0.1-rc.1"},
+		"artifact reports another version": {wantReason: aicrjob.ReasonVersionMismatch, wantRender: false, version: "v1.3.1", allowPrerelease: false, reported: "1.3.0"},
+		"prerelease without opt-in":        {wantReason: aicrjob.ReasonVersionMismatch, wantRender: false, version: "v1.3.1-rc.1", allowPrerelease: false, reported: ""},
+		"prerelease with opt-in":           {wantReason: ReasonResolving, wantRender: true, version: "v1.3.1-rc.1", allowPrerelease: true, reported: "1.3.1-rc.1"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -352,7 +352,7 @@ func TestResolverVersionGate(t *testing.T) {
 				if len(jobs) != 1 {
 					t.Fatalf("%d recipe Jobs started, want 1", len(jobs))
 				}
-				recipe := strings.Replace(string(lanRecipe(t)), `"version": "1.0.0"`, `"version": "`+tt.reported+`"`, 1)
+				recipe := strings.Replace(string(lanRecipe(t)), `"version": "1.3.0"`, `"version": "`+tt.reported+`"`, 1)
 				succeed(t, ctx, &jobs[0], []byte(recipe))
 				if err := reconcileResolver(t, ctx, r); err != nil {
 					t.Fatal(err)

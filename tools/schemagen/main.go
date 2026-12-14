@@ -94,7 +94,7 @@ func Artifacts() []Artifact {
 			Authored: true,
 			Type:     reflect.TypeOf(recipe.RecipeMixin{}),
 			Description: "A composable fragment of shared overlay content. Carries " +
-				"only constraints and component references.",
+				"only constraints, component references and the components it requires.",
 		},
 		{
 			Kind:     "RecipeCriteria",

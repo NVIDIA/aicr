@@ -180,3 +180,73 @@ func TestRecipeValidateExternalOnlyFile(t *testing.T) {
 		})
 	}
 }
+
+// referenceCatalog returns a small standalone catalog: one component, a base
+// recipe that names its values file, and one selectable leaf.
+func referenceCatalog() map[string][]byte {
+	const header = "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: "
+	return map[string][]byte{
+		"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: custom\n    displayName: Custom\n    class: ops\n    helm:\n      defaultRepository: https://example.invalid/charts\n" +
+			"      defaultChart: custom\n      defaultVersion: 1.2.3\n"),
+		"overlays/base.yaml": []byte(header + "base\nspec:\n  componentRefs:\n    - name: custom\n      type: helm\n" +
+			"      valuesFile: components/custom/values.yaml\n"),
+		"overlays/eks.yaml":             []byte(header + "small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n"),
+		"components/custom/values.yaml": []byte("marker: small\n"),
+	}
+}
+
+// A values file that a resolved recipe reads and the catalog lacks fails the
+// command and is named in both output formats.
+func TestRecipeValidateReportsMissingReference(t *testing.T) {
+	const absent = "components/custom/values.yaml"
+	files := referenceCatalog()
+	delete(files, absent)
+	dir := providertest.WriteDir(t, files)
+	for _, format := range []string{"json", "text"} {
+		t.Run(format, func(t *testing.T) {
+			var output bytes.Buffer
+			cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeValidateCmd()}, Writer: &output}
+			err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--external-only", "--format", format})
+			if err == nil {
+				t.Fatalf("validation passed; output %s", output.String())
+			}
+			const field = "spec.componentRefs[0].valuesFile"
+			if format == "text" {
+				want := "error: overlays/base.yaml: " + field + ": "
+				if !strings.Contains(output.String(), want) || !strings.Contains(output.String(), absent) {
+					t.Errorf("output %q lacks %q naming %s", output.String(), want, absent)
+				}
+				return
+			}
+			var diagnostics []aicr.RecipeDiagnostic
+			if err := json.Unmarshal(output.Bytes(), &diagnostics); err != nil {
+				t.Fatal(err)
+			}
+			if len(diagnostics) != 1 || diagnostics[0].File != "overlays/base.yaml" || diagnostics[0].Field != field ||
+				diagnostics[0].Severity != "error" || !strings.Contains(diagnostics[0].Message, absent) {
+
+				t.Errorf("diagnostics = %+v, want one error on %s naming %s", diagnostics, field, absent)
+			}
+		})
+	}
+}
+
+// A missing file that no resolved recipe reads, here the values file of a
+// component the leaf disables, is reported and does not fail the command.
+func TestRecipeValidateReportsUnreadReferenceWithoutFailing(t *testing.T) {
+	const absent = "components/custom/absent-values.yaml"
+	files := referenceCatalog()
+	files["overlays/off.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: off\nspec:\n  base: base\n" +
+		"  criteria:\n    service: gke\n  componentRefs:\n    - name: custom\n      valuesFile: " + absent + "\n      overrides:\n        enabled: false\n")
+	dir := providertest.WriteDir(t, files)
+	var output bytes.Buffer
+	cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeValidateCmd()}, Writer: &output}
+	if err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--external-only"}); err != nil {
+		t.Fatalf("validation failed: %v; output %s", err, output.String())
+	}
+	want := "info: overlays/off.yaml: spec.componentRefs[0].valuesFile: "
+	if !strings.Contains(output.String(), want) || !strings.Contains(output.String(), absent) {
+		t.Errorf("output %q lacks %q naming %s", output.String(), want, absent)
+	}
+}

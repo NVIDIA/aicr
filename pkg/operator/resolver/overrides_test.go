@@ -61,13 +61,13 @@ func TestValueOverridesAndBaseSpec(t *testing.T) {
 // pre and post releases are not a component's values.
 func TestBundleValues(t *testing.T) {
 	t.Parallel()
-	b := readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.0.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
-	values, err := BundleValues(b, "v1.0.0")
+	b := readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.3.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
+	values, err := BundleValues(b, "v1.3.0")
 	if err != nil {
 		t.Fatalf("BundleValues() = %v", err)
 	}
-	if len(values) != 15 {
-		t.Errorf("components = %d, want the 15 primary releases", len(values))
+	if len(values) != 16 {
+		t.Errorf("components = %d, want the 16 primary releases", len(values))
 	}
 	if !hasPath(values["gpu-operator"], "driver.enabled") || !hasPath(values["cert-manager"], "crds.enabled") {
 		t.Error("component values lack keys the bundle's values files set")
@@ -80,11 +80,11 @@ func TestBundleValues(t *testing.T) {
 	for k, v := range b.Files {
 		broken.Files[k] = v
 	}
-	broken.Files["003-cert-manager/values.yaml"] = []byte("a: [")
-	if _, err = BundleValues(broken, "v1.0.0"); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
+	broken.Files["006-cert-manager/values.yaml"] = []byte("a: [")
+	if _, err = BundleValues(broken, "v1.3.0"); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
 		t.Errorf("unparseable values = %v", err)
 	}
-	if _, err = BundleValues(&registry.Bundle{Files: map[string][]byte{}}, "v1.0.0"); err == nil {
+	if _, err = BundleValues(&registry.Bundle{Files: map[string][]byte{}}, "v1.3.0"); err == nil {
 		t.Error("a bundle without bundle-info was accepted")
 	}
 }

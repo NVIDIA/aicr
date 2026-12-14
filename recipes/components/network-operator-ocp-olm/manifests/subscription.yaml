@@ -13,20 +13,46 @@
 # limitations under the License.
 
 {{- $v := index .Values "network-operator-ocp-olm" }}
+{{- /* An explicit startingCSV wins; otherwise the stock pin, while package, channel and catalog match it. */}}
+{{- $csv := $v.subscription.startingCSV }}
+{{- with $v.subscription.pin }}
+{{- if and (not $csv) (eq (toString .package) (toString $v.subscription.name)) (eq (toString .channel) (toString $v.subscription.channel)) (eq (toString .source) (toString $v.subscription.source)) (eq (toString .sourceNamespace) (toString $v.subscription.sourceNamespace)) }}
+{{- $csv = .csv }}
+{{- end }}
+{{- end }}
+{{- /* An explicit installPlanApproval wins; otherwise Manual holds a pin, Automatic follows the channel. */}}
+{{- $approval := $v.subscription.installPlanApproval | default "" }}
+{{- if not $approval }}
+{{- $approval = "Automatic" }}
+{{- if $csv }}
+{{- $approval = "Manual" }}
+{{- end }}
+{{- end }}
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
   name: {{ $v.subscription.name }}
   namespace: {{ $v.namespace }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "10"
-    helm.sh/hook-delete-policy: before-hook-creation
+    # A release resource, not a Helm hook: Flux deletes and re-creates hooks
+    # on every upgrade, and OLM fails to resolve a new Subscription for an
+    # installed CSV held behind its channel head (#3660). The
+    # operators.coreos.com CRDs ship with OpenShift, so no hook is needed to
+    # order this after its CRD.
+    aicr/skip-hook-validation: "true"
+    {{- if eq (toString $approval) "Manual" }}
+    # Manual approval keeps the next version waiting for approval, which
+    # Argo CD reports as Progressing for as long as it waits.
+    argocd.argoproj.io/ignore-healthcheck: "true"
+    {{- end }}
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
   channel: {{ $v.subscription.channel }}
+  {{- with $csv }}
+  startingCSV: {{ . | quote }}
+  {{- end }}
   name: {{ $v.subscription.name }}
   source: {{ $v.subscription.source }}
   sourceNamespace: {{ $v.subscription.sourceNamespace }}
-  installPlanApproval: {{ $v.subscription.installPlanApproval }}
+  installPlanApproval: {{ $approval }}

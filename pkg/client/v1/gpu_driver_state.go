@@ -17,6 +17,7 @@ package aicr
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/bundler/validations"
@@ -153,10 +154,15 @@ const gpuHardwareSubtypeName = "hardware"
 
 // k8sPolicySubtypeName is the subtype under the K8s measurement that
 // pkg/collector/k8s writes ClusterPolicy custom resource spec data
-// into. Non-empty data indicates that at least one ClusterPolicy CRD
+// into. Spec data there indicates that at least one ClusterPolicy CRD
 // is installed — in practice that means the GPU Operator (or a
 // compatible policy CRD) is already running on the cluster.
 const k8sPolicySubtypeName = "policy"
+
+// k8sPolicyInstalledByKey mirrors PolicyKeyInstalledBy in
+// pkg/collector/k8s, which writes it into the policy subtype whenever it
+// collects policies, with or without a ClusterPolicy.
+const k8sPolicyInstalledByKey = "installedBy"
 
 // gpuDriverState reports what the snapshot tells us about the NVIDIA
 // kernel driver on the sampled GPU node.
@@ -311,8 +317,8 @@ func isZeroCount(v any) bool {
 }
 
 // hasGPUOperatorClusterPolicy reports whether the snapshot's K8s
-// measurement recorded any ClusterPolicy resources. A non-empty policy
-// subtype indicates at least one ClusterPolicy CRD is installed —
+// measurement recorded any ClusterPolicy resources. Spec data in the
+// policy subtype indicates at least one ClusterPolicy CRD is installed —
 // which in practice means the GPU Operator (or a compatible policy
 // CRD) is already running on the cluster.
 //
@@ -334,11 +340,21 @@ func hasGPUOperatorClusterPolicy(snap *snapshotter.Snapshot) bool {
 		if sub == nil {
 			continue
 		}
-		if len(sub.Data) > 0 {
-			return true
+		for key := range sub.Data {
+			if key != k8sPolicyInstalledByKey {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// deploysGPUOperator reports whether the resolved recipe installs the GPU
+// Operator, as opposed to omitting it or gating it off.
+func deploysGPUOperator(r *recipe.RecipeResult) bool {
+	return slices.ContainsFunc(r.ComponentRefs, func(ref recipe.ComponentRef) bool {
+		return ref.Name == gpuOperatorComponentName && ref.IsEnabled()
+	})
 }
 
 // hasHeterogeneousGPUPool reports whether the snapshot's topology
@@ -558,6 +574,13 @@ func applyGPUDriverAutoOverride(ctx context.Context, r *recipe.RecipeResult, sna
 	case gpuDriverUnknown, gpuDriverNotObserved:
 		// No usable driver signal — leave the field empty so the
 		// bundle-time gate stays disarmed.
+	}
+	if !deploysGPUOperator(r) {
+		slog.Debug("gpu-operator driver auto-detect: no-op",
+			"state", state.String(),
+			"component", gpuOperatorComponentName,
+			"reason", "the recipe does not deploy the component")
+		return
 	}
 	if state == gpuDriverAbsent && hasPreinstalledDriverProfile(ctx, r) {
 		// An effectively enabled gcp-driver-installer means the bundle

@@ -23,24 +23,17 @@ import (
 	operrors "aicr.run/pkg/operator/errors"
 )
 
-// Supported AICR range: >=1.0.0, <2.0.0. v1 surfaces are frozen;
-// v2 is a new contract that needs a new operator release.
+// Supported AICR range: >=1.3.0, <2.0.0. v1 surfaces are frozen;
+// v2 is a new contract that needs a new operator release. The floor moves
+// only by decision, never with the releases Operator E2E tests.
 const (
-	MinAICRVersion = "v1.0.0"
+	MinAICRVersion = "v1.3.0"
 	// ExclusiveMaxAICRVersion is the first unsupported version.
 	ExclusiveMaxAICRVersion = "v2.0.0"
 )
 
-// v1.1.0 is the first AICR release with the pre-provisioned validator
-// ServiceAccount, --image-refs written in place, and KMS-key evidence signing;
-// earlier v1.x releases keep the fallbacks.
-const v11 = "v1.1.0"
-
-// SupportsV11 reports whether an AICR version has the v1.1.0 features. A
-// prerelease counts as the release with the same major.minor.patch.
-func SupportsV11(version string) bool {
-	return semver.Compare(Core(version), v11) >= 0
-}
+// SupportedRange is the supported AICR range in Helm's constraint syntax.
+const SupportedRange = ">=1.3.0, <2.0.0"
 
 // Core is an AICR version without its prerelease and build suffixes, the
 // major.minor.patch that version-gated behavior compares. It is empty for a
@@ -65,7 +58,7 @@ func CheckSupportedVersion(version string) error {
 		return err
 	}
 	if core := Core(version); semver.Compare(core, MinAICRVersion) < 0 || semver.Compare(core, ExclusiveMaxAICRVersion) >= 0 {
-		return versionError(fmt.Sprintf("AICR version %s is outside >=1.0.0, <2.0.0", version))
+		return versionError(fmt.Sprintf("AICR version %s is outside %s", version, SupportedRange))
 	}
 	return nil
 }

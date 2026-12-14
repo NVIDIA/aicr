@@ -16,7 +16,7 @@ apiVersion: aicr.run/v1beta1
 kind: ComponentUpgrades
 component: network-operator
 transitions:
-  # Manual rather than safe: only the NVKE GB200 and VR200 training leaves pin
+  # Manual rather than safe: only the NVKE GB200 and Vera Rubin NVL72 training leaves pin
   # 26.10.0, and neither has run the in-place path live. A run that keeps a
   # pod starting more than an hour after the rollout can flip this to safe.
   - from: ">=26.7.1 <26.10.0"
@@ -26,7 +26,7 @@ transitions:
       26.10.0 updates the CRDs in place (NicClusterPolicy only gains fields)
       and rolls the operator, the SR-IOV operator and their operands. Where
       the NicClusterPolicy sets secondaryNetwork.multus.deploymentType: thick
-      (the NVKE GB200 and VR200 training leaves), the same apply switches
+      (the NVKE GB200 and Vera Rubin NVL72 training leaves), the same apply switches
       multus from thin to thick: the operator replaces the kube-multus-ds pods
       node by node, and a pod created on a node while its multus pod is being
       replaced can start without its secondary networks, or fail sandbox
@@ -599,7 +599,7 @@ transitions:
       v26.7.0...v26.7.1 source compare touches no file under api/, pkg/,
       manifests/ or the chart's crds/ and templates/; the 26.7.1 chart's
       values.yaml differs from 26.7.0 only in image tags. The
-      vr200-nvke-ubuntu-training leaf ran 26.7.1 before it became the
+      vera-rubin-nvl72-nvke-ubuntu-training leaf ran 26.7.1 before it became the
       registry default.
     summary: >-
       Patch release; CRDs and chart templates are unchanged and only the

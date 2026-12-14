@@ -421,7 +421,8 @@ jobs:
           # Version outer-loop, intent inner-loop: `main` runs every intent
           # before any release cell, so a time-box drop always sheds the OLDEST
           # release cells first — never main's inference. Each (version × intent)
-          # is a full provision→CUJ→teardown dispatched through the shared lease,
+          # is a full provision→CUJ→teardown (azure-h100: reset→CUJ on its standing
+          # cluster) dispatched through the shared lease,
           # so the intents serialize automatically (no contention).
           #
           # Intents are per-CELL: the schedule already applied the lane's

@@ -340,12 +340,10 @@ func operatorJobs(t *testing.T) {
 	ctx := ctxFor(t)
 	op := operator(t)
 	create := func(j *batchv1.Job) error { return op.Create(ctx, j, client.DryRunAll) }
-	for _, version := range supportedAICRVersions(t) {
-		for stage, argLists := range operatorJobArgs(t, version) {
-			for _, args := range argLists {
-				if err := create(jobWithArgs(t, stage, stageServiceAccounts[stage], args)); err != nil {
-					t.Errorf("the operator's %s Job for AICR %s is denied: %v\nargs: %q", stage, version, err, args)
-				}
+	for stage, argLists := range operatorJobArgs(t) {
+		for _, args := range argLists {
+			if err := create(jobWithArgs(t, stage, stageServiceAccounts[stage], args)); err != nil {
+				t.Errorf("the operator's %s Job is denied: %v\nargs: %q", stage, err, args)
 			}
 		}
 	}

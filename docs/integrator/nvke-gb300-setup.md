@@ -12,8 +12,8 @@ kernel. Four Preview coordinates:
 - `gb300-nvke-ubuntu-inference-dynamo` — adds `dynamo-platform` and `grove` to
   the inference leaf
 
-They pair the NVKE platform handling of the `vr200-nvke-ubuntu-*` leaves with
-GB300 node facts. Unlike VR200, GB300 needs no particular kernel flavour: the
+They pair the NVKE platform handling of the `vera-rubin-nvl72-nvke-ubuntu-*` leaves with
+GB300 node facts. Unlike Vera Rubin NVL72, GB300 needs no particular kernel flavour: the
 generic `nvidia-64k` kernel brings all four GPUs up.
 
 ## Cluster prerequisites
@@ -57,7 +57,7 @@ aicr bundle -r recipe.yaml -o bundle \
 
 `--set agentgateway:serviceType=ClusterIP` applies to the inference leaves on a
 tenant with no LoadBalancer. NVKE provisions none, and
-[External address for the gateway](nvke-vr200-setup.md#external-address-for-the-gateway)
+[External address for the gateway](nvke-vera-rubin-nvl72-setup.md#external-address-for-the-gateway)
 applies unchanged.
 
 ## NVLink only

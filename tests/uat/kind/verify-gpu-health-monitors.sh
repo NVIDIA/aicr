@@ -73,8 +73,9 @@ DCGM_FAILURE_PATTERN='treating the DCGM probe as unresponsive|Indicating connect
 
 # expected_dcgm_major <image-reference>
 #
-# Derives the dcgm.version the labeler will write, using ITS rule rather than a
-# hardcoded answer: labeler/pkg/labeler/labeler.go matches `.*dcgm:<major>\..*`
+# Derives the dcgm.version nvidia-labeler will write, using ITS rule rather than
+# a hardcoded answer: nvidia-labeler/pkg/labeler/labeler.go matches
+# `.*dcgm:<major>\..*`
 # against the image string and maps 3 and 4 to "3.x" and "4.x". Deriving it
 # here means a pin that the labeler cannot parse fails in this lane, at the
 # point the pin changes, instead of surfacing as an absent DaemonSet later.
@@ -293,7 +294,7 @@ main() {
             echo "error: $(grep -c . <<<"${missing}") of ${expected} worker(s) lack" \
                 "${DCGM_VERSION_LABEL}=${version} after ${MONITOR_TIMEOUT}s:" \
                 "$(paste -sd ' ' - <<<"${missing}")" >&2
-            echo "       the labeler writes it from a Ready pod labelled app=${DCGM_NAME}" >&2
+            echo "       nvidia-labeler writes it from a Ready pod labelled app=${DCGM_NAME}" >&2
             echo "       whose image matches dcgm:<major>. Check the host engine first." >&2
             return 1
         fi

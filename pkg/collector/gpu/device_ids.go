@@ -58,6 +58,7 @@ const (
 	skuV100       = "v100"
 	skuV100S      = "v100s"
 	skuRTXPro6000 = "rtx-pro-6000"
+	skuVRNVL72    = "vera-rubin-nvl72"
 )
 
 // gpuDeviceIDToSKU maps an NVIDIA PCI device ID (lower-case 4-hex, vendor
@@ -66,15 +67,16 @@ const (
 // so the fingerprint can name the accelerator on day-0 nodes before the GPU
 // Operator has labeled them.
 //
-// Scope is modern *datacenter* GPUs (Pascal→Blackwell) plus the workstation
+// Scope is modern *datacenter* GPUs (Pascal→Rubin) plus the workstation
 // RTX PRO 6000 (a recipe-supported accelerator). Consumer (GeForce), legacy
 // Quadro/Tesla, Tegra, vGPU/GRID, automotive (DRIVE), and converged variants
 // (A100X, H100 CNX, L40 CNX) are intentionally excluded and fall through to
 // "unknown-sku".
 //
 // Entries are sourced from the canonical pci.ids database (the data lspci
-// uses). Maintenance: add an entry only when NVIDIA ships a new datacenter
-// SKU or board/device ID. Unknown device IDs are safe — they map to "" and
+// uses), except where a comment names another source — a pre-release board has
+// no pci.ids entry yet. Maintenance: add an entry only when NVIDIA ships a new
+// datacenter SKU or board/device ID. Unknown device IDs are safe — they map to "" and
 // the fingerprint records unknown-sku rather than guessing.
 var gpuDeviceIDToSKU = map[string]string{
 	// Pascal (datacenter).
@@ -163,10 +165,51 @@ var gpuDeviceIDToSKU = map[string]string{
 	"2bb5": skuRTXPro6000, // RTX PRO 6000 Blackwell Server Edition
 }
 
+// subsystemQualifiedSKUs covers device IDs NVIDIA reuses across products that
+// this table does not treat alike, where the subsystem device ID is what tells
+// them apart. A device ID listed here is deliberately absent from
+// gpuDeviceIDToSKU: an unlisted subsystem resolves to "", so a board sharing
+// the device ID is recorded as unknown-sku rather than claimed as a SKU it is
+// not. That matters because the exclusions above (vGPU/GRID, consumer,
+// converged) cannot hold if a shared device ID matches unconditionally — a
+// missing entry degrades safely, a wrong one does not degrade at all.
+//
+// Vera Rubin NVL72 reports device 3041 with subsystem 10de:221a, which is the
+// entry NVIDIA's released name table carries for the physical board. That
+// table assigns the rest of 3041's subsystems, 2304 through 230a, to the
+// board's vGPU profiles ("Vera Rubin NVL72-1-35C" and siblings), which this
+// table excludes by scope along with every other vGPU/GRID identity. See
+// src/nvidia/generated/g_nv_name_released.h in NVIDIA/open-gpu-kernel-modules
+// at 620.70.10; the rows first appear in 620.70.06, and the 615 branch that
+// motivated this lookup carries none of them.
+var subsystemQualifiedSKUs = map[string]map[string]string{
+	// Rubin.
+	"3041": {"221a": skuVRNVL72}, // Vera Rubin NVL72
+}
+
 // skuForDeviceID returns the normalized accelerator SKU for an NVIDIA PCI
-// device ID, or "" when the ID is not a recognized datacenter GPU. The lookup
-// is case-insensitive and tolerates an optional "0x" prefix.
+// device ID whose identity does not depend on its subsystem, or "" when the ID
+// is not a recognized datacenter GPU. Prefer skuForDevice, which also resolves
+// the subsystem-qualified IDs. The lookup is case-insensitive and tolerates an
+// optional "0x" prefix.
 func skuForDeviceID(deviceID string) string {
-	id := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(deviceID)), "0x")
+	return gpuDeviceIDToSKU[normalizePCIID(deviceID)]
+}
+
+// skuForDevice returns the normalized accelerator SKU for an NVIDIA PCI
+// device, consulting the subsystem device ID for the IDs that need it. Both
+// arguments are the NFD pci source's "device" and "subsystem_device"
+// attributes. A device whose ID is subsystem-qualified and whose subsystem is
+// unlisted resolves to "".
+func skuForDevice(deviceID, subsystemDevice string) string {
+	id := normalizePCIID(deviceID)
+	if bySubsystem, ok := subsystemQualifiedSKUs[id]; ok {
+		return bySubsystem[normalizePCIID(subsystemDevice)]
+	}
 	return gpuDeviceIDToSKU[id]
+}
+
+// normalizePCIID lower-cases a PCI ID and strips an optional "0x" prefix.
+func normalizePCIID(id string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(id)), "0x")
 }

@@ -808,11 +808,11 @@ func TestConformanceRecipeInvariants(t *testing.T) {
 			requiredChecks:             []string{"platform-health", "robust-controller", "secure-accelerator-access", "driver-runtime-management"},
 		},
 		{
-			name: "vr200-rke2-ubuntu-training-kubeflow",
+			name: "vera-rubin-nvl72-rke2-ubuntu-training-kubeflow",
 			criteria: func() *Criteria {
 				c := NewCriteria()
 				c.Service = CriteriaServiceRKE2
-				c.Accelerator = CriteriaAcceleratorVR200
+				c.Accelerator = CriteriaAcceleratorVeraRubinNVL72
 				c.OS = CriteriaOSUbuntu
 				c.Intent = CriteriaIntentTraining
 				c.Platform = CriteriaPlatformKubeflow

@@ -31,7 +31,8 @@ import (
 
 // Components in DigestDataProvider's registry, each the chart
 // example/<name> at DigestChartVersion from DigestChartRepository.
-// DigestedComponent pins a chart digest and UndigestedComponent does not.
+// DigestedComponent pins a chart digest, unless DigestDataProvider is given
+// none, and UndigestedComponent does not.
 const (
 	DigestedComponent     = "digested"
 	UndigestedComponent   = "undigested"
@@ -40,10 +41,14 @@ const (
 )
 
 // DigestDataProvider layers a registry holding DigestedComponent, pinned
-// to digest, and UndigestedComponent over the embedded data, so tests do not
-// depend on which real components carry a digest.
+// to digest when it is not empty, and UndigestedComponent over the embedded
+// data, so tests do not depend on which real components carry a digest.
 func DigestDataProvider(t testing.TB, digest string) recipe.DataProvider {
 	t.Helper()
+	digestLine := ""
+	if digest != "" {
+		digestLine = "      defaultDigest: " + digest + "\n"
+	}
 	registryYAML := `apiVersion: aicr.run/v1beta1
 kind: ComponentRegistry
 components:
@@ -54,8 +59,7 @@ components:
       defaultRepository: ` + DigestChartRepository + `
       defaultChart: example/` + DigestedComponent + `
       defaultVersion: ` + DigestChartVersion + `
-      defaultDigest: ` + digest + `
-  - name: ` + UndigestedComponent + `
+` + digestLine + `  - name: ` + UndigestedComponent + `
     displayName: Undigested
     helm:
       defaultRepository: ` + DigestChartRepository + `
@@ -93,23 +97,30 @@ func DigestPinnedRecipe(t testing.TB, digest string) *recipe.RecipeResult {
 const UnhashedRecordSHA256 = "not-the-archive-sha256"
 
 // RunVendorDigestCases checks that generate vendors DigestedComponent when the
-// registry pins the digest of archive, and fails with ErrCodeConflict when it
-// pins another. generate bundles rr with chart vendoring on, using a puller
+// registry, or else the recipe's archiveDigest, pins the digest of archive,
+// and fails with ErrCodeConflict when it pins another. generate bundles rr
+// with chart vendoring on, using a puller
 // that returns archive and a VendorRecord whose SHA256 is UnhashedRecordSHA256,
 // so the cases fail if the deployer checks the pin against the record.
 func RunVendorDigestCases(t *testing.T, archive []byte, generate func(t *testing.T, rr *recipe.RecipeResult) error) {
 	t.Helper()
 	sum := sha256.Sum256(archive)
+	matching, mismatching := "sha256:"+hex.EncodeToString(sum[:]), "sha256:"+strings.Repeat("0", 64)
 	for _, tt := range []struct {
-		name    string
-		digest  string
-		wantErr bool
+		name           string
+		registryDigest string
+		recipeDigest   string
+		wantErr        bool
 	}{
-		{name: "matching archive is vendored", digest: "sha256:" + hex.EncodeToString(sum[:])},
-		{name: "mismatching archive fails the bundle", digest: "sha256:" + strings.Repeat("0", 64), wantErr: true},
+		{name: "matching archive is vendored", registryDigest: matching},
+		{name: "mismatching archive fails the bundle", registryDigest: mismatching, wantErr: true},
+		{name: "archive matching the recipe's digest is vendored", recipeDigest: matching},
+		{name: "archive mismatching the recipe's digest fails the bundle", recipeDigest: mismatching, wantErr: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := generate(t, DigestPinnedRecipe(t, tt.digest))
+			rr := DigestPinnedRecipe(t, tt.registryDigest)
+			rr.ComponentRefs[0].ArchiveDigest = tt.recipeDigest
+			err := generate(t, rr)
 			if !tt.wantErr {
 				if err != nil {
 					t.Fatalf("Generate() error = %v", err)

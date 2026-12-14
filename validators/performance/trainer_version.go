@@ -22,7 +22,7 @@ import (
 	"strings"
 
 	aicrErrors "aicr.run/pkg/errors"
-	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"github.com/Masterminds/semver/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -39,9 +39,14 @@ const (
 	trainerArchiveURLFormat = "https://github.com/kubeflow/trainer/archive/refs/tags/v%s.tar.gz"
 )
 
+// trainerPinInputVersion is the v1.ValidationInputVersion that carries the
+// selected catalog's kubeflow-trainer pin.
+const trainerPinInputVersion = 2
+
 // resolveTrainerVersion returns the validated Kubeflow Trainer release to
 // self-install. Precedence is the recipe's kubeflow-trainer version, then
-// trainerVersionEnv, then the kubeflow-trainer pin in the component registry. A
+// trainerVersionEnv, then the kubeflow-trainer pin of the selected recipe
+// catalog, which the caller sends in the validation input. A
 // recipe that enables kubeflow-trainer never reaches the self-install, so in
 // practice the recipe version comes from a ref the recipe disables. Recipe
 // resolution stamps the registry pin onto every ref without a version, so a
@@ -57,11 +62,11 @@ func resolveTrainerVersion(ctx *validators.Context) (string, error) {
 			"env", trainerVersionEnv, "envVersion", env, "recipeVersion", raw)
 	}
 	if raw == "" {
-		pin, err := registryTrainerPin()
+		pin, err := catalogTrainerPin(ctx)
 		if err != nil {
 			return "", err
 		}
-		raw, source = pin, "component registry"
+		raw, source = pin, "recipe catalog"
 	}
 
 	// The strict parse also keeps arbitrary input out of the archive URL.
@@ -88,18 +93,26 @@ func recipeTrainerPin(ctx *validators.Context) string {
 	return ""
 }
 
-// registryTrainerPin returns the kubeflow-trainer chart version from the
-// embedded component registry.
-func registryTrainerPin() (string, error) {
-	registry, err := recipe.GetComponentRegistry()
+// catalogTrainerPin returns the selected recipe catalog's kubeflow-trainer
+// chart pin from the validation input. It never reads the registry built
+// into this image, which a layered or standalone catalog can differ from.
+func catalogTrainerPin(ctx *validators.Context) (string, error) {
+	var input *v1.ValidationInput
+	if ctx != nil {
+		input = ctx.ValidationInput
+	}
+	inputs, err := v1.RequireCatalogInputs(input, trainerPinInputVersion)
 	if err != nil {
-		return "", aicrErrors.Wrap(aicrErrors.ErrCodeInternal, "failed to load the component registry", err)
+		return "", aicrErrors.Wrap(aicrErrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("no Kubeflow Trainer version to self-install: the recipe has no %s version, %s is unset, "+
+				"and the catalog pin is unavailable", kubeflowTrainerComponent, trainerVersionEnv), err)
 	}
-	if comp := registry.Get(kubeflowTrainerComponent); comp != nil && comp.Helm.DefaultVersion != "" {
-		return comp.Helm.DefaultVersion, nil
+	if pin := strings.TrimSpace(inputs.KubeflowTrainerVersion); pin != "" {
+		return pin, nil
 	}
-	return "", aicrErrors.New(aicrErrors.ErrCodeInternal,
-		fmt.Sprintf("component registry has no %s version pin", kubeflowTrainerComponent))
+	return "", aicrErrors.New(aicrErrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("no Kubeflow Trainer version to self-install: the recipe has no %s version, %s is unset, "+
+			"and the selected recipe catalog pins none", kubeflowTrainerComponent, trainerVersionEnv))
 }
 
 // checkTrainerOverlay fails with ErrCodeInvalidRequest when the release archive has

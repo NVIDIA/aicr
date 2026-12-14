@@ -22,7 +22,7 @@
 #
 # NO east-west stack. network-operator, sriov-ib-networks and rdma-modules are
 # left out: serving through the Gateway API needs no RDMA rails, and
-# vr200-nvke-ubuntu-inference leaves them out for the same reason.
+# vera-rubin-nvl72-nvke-ubuntu-inference leaves them out for the same reason.
 #
 # No performance block: an all-reduce floor is a training claim, and nothing
 # has measured serving throughput on this coordinate.
@@ -116,7 +116,7 @@ spec:
         topologyUpdater:
           enable: true
 
-    # The Gateway API surface, in the shape vr200-nvke-ubuntu-inference
+    # The Gateway API surface, in the shape vera-rubin-nvl72-nvke-ubuntu-inference
     # declares it. aicr credits only a Gateway the recipe declares, so these
     # must be declared here and not merely installed on the cluster.
     #

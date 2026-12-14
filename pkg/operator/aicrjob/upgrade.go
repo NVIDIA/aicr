@@ -22,10 +22,10 @@ import (
 )
 
 // UpgradeReport is the subset of `aicr upgrade-check --format json` the
-// operator reads. AICR publishes no schema for it; the golden
-// fixtures in testdata pin its v1.0.0 shape. The operator runs upgrade-check
-// with --fail-on-error=false: a component that needs attention is a normal
-// verdict, not a failed Job.
+// operator reads. AICR publishes no schema for it; the golden fixtures in
+// testdata pin its shape at each supported release. The operator runs
+// upgrade-check with --fail-on-error=false: a component that needs attention
+// is a normal verdict, not a failed Job.
 type UpgradeReport struct {
 	Deployer            string            `json:"deployer"`
 	ObjectNamesCompared bool              `json:"objectNamesCompared"`

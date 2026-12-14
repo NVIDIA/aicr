@@ -17,9 +17,9 @@
 # chart upgrade. The operator namespace is the release namespace.
 
 aicr:
-  # Declared AICR release; rendering fails outside >=1.0.0, <2.0.0. A
-  # prerelease, such as v1.3.0-rc.1, counts as the release it precedes.
-  version: v1.0.0
+  # Declared AICR release; rendering fails outside >=1.3.0, <2.0.0. A
+  # prerelease, such as v1.5.0-rc.1, counts as the release it precedes.
+  version: v1.4.0
   # Accept a prerelease aicr.version: a release candidate, or a build from a
   # commit. Without it, the chart and the operator refuse one.
   allowPrerelease: false
@@ -154,16 +154,15 @@ discovery:
   agentRequests: ""
 
 validation:
-  # Installs the validation launcher and, for AICR >= v1.1.0, the
-  # cluster-admin validator ServiceAccount; AICR v1.0.x binds the launcher
-  # itself to cluster-admin.
+  # Installs the validation launcher and the cluster-admin validator
+  # ServiceAccount.
   enabled: false
   # Annotations on the launcher's ServiceAccount, such as the workload
   # identity that signs evidence.
   serviceAccountAnnotations: {}
-  # AICR >= v1.1.0: the KMS key URI (awskms://, gcpkms://, azurekms:// or
-  # hashivault://) that signs evidence, through the launcher's workload
-  # identity; empty pushes it unsigned.
+  # The KMS key URI (awskms://, gcpkms://, azurekms:// or hashivault://)
+  # that signs evidence, through the launcher's workload identity; empty
+  # pushes it unsigned.
   signingKey: ""
   # Upload key signatures to the Rekor transparency log; false keeps them
   # out of the public log.

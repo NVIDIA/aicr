@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
+	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/operator/engine/argocd"
 	operrors "aicr.run/pkg/operator/errors"
 	"aicr.run/pkg/operator/plan"
@@ -323,6 +325,92 @@ func TestDeletionRemovalWaitsForApproval(t *testing.T) {
 	}
 	if !runtimeGone(t, ctx) || engine.removed["cert-manager"] != "u-c" {
 		t.Fatalf("after approval: runtime gone %t, removed %v", runtimeGone(t, ctx), engine.removed)
+	}
+}
+
+// Deletion starts no Job with an AICR image outside the supported range. A
+// rollout that validates and is caught by the deletion with aicr.version out
+// of range is superseded without validating, whether it was validating or
+// its last step was in flight, which finishes first. The removal follows.
+func TestDeletionUnderAnUnsupportedVersionStartsNoAICRJob(t *testing.T) {
+	tests := []struct {
+		name     string
+		inFlight bool
+	}{
+		{name: "validating"},
+		{name: "last step in flight", inFlight: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testContext(t)
+			rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+				rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+				rt.Spec.Validation.Deployment = v1alpha1.DeploymentValidationRequired
+				rt.Spec.DeletionPolicy = v1alpha1.DeletionDelete
+			})
+			target := putResolved(t, ctx, rt, map[string]string{"accelerator": "h100"}, testRelease("cert-manager", plan.PhasePrimary, "", `{"cpu":"50m"}`))
+			putSnapshot(t, ctx, rt, `{"kind":"Snapshot","n":1}`)
+			resolved(t, ctx, target)
+			engine := newEngine()
+			r, _ := newValidating(t, engine, true)
+			if tt.inFlight {
+				engine.state = argocd.StateProgressing
+				reconcileRollout(t, ctx, r) // create
+				reconcileRollout(t, ctx, r) // the only step started
+				if ro := onlyRollout(t, ctx, target); ro.Status.Current == nil {
+					t.Fatalf("no step in flight: %+v", ro.Status)
+				}
+			} else {
+				untilValidating(t, ctx, r)
+			}
+
+			rejected := "ghcr.io/nvidia/aicr:v1.2.0@sha256:" + strings.Repeat("d", 64)
+			noRejectedJob := func(what string) {
+				t.Helper()
+				for _, ns := range []string{jobsNS, discoveryNS, validateNS} {
+					jobs := &batchv1.JobList{}
+					if err := k8s.List(ctx, jobs, client.InNamespace(ns)); err != nil {
+						t.Fatal(err)
+					}
+					for _, j := range jobs.Items {
+						for _, c := range j.Spec.Template.Spec.Containers {
+							if c.Image == rejected {
+								t.Fatalf("%s: Job %s/%s runs the rejected image", what, ns, j.Name)
+							}
+						}
+					}
+				}
+			}
+			r.Config.AICRVersion, r.Config.AICRImage = "v1.2.0", rejected
+			deleteRuntime(t, ctx)
+			reconcileRollout(t, ctx, r)
+			noRejectedJob("after the deletion")
+			if tt.inFlight {
+				ro := onlyRollout(t, ctx, target)
+				if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != aicrjob.ReasonVersionMismatch || ro.Labels[v1alpha1.LabelOutcome] != "" {
+					t.Fatalf("the step in flight under the hold: Stalled %+v, rollout %v %+v", c, ro.Labels, ro.Status)
+				}
+				engine.state = argocd.StateReady
+				reconcileRollout(t, ctx, r) // the step finishes
+				noRejectedJob("once the step finished")
+				reconcileRollout(t, ctx, r) // the boundary supersedes
+			}
+			if ro := onlyRollout(t, ctx, target); ro.Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseSuperseded) {
+				t.Fatalf("the held rollout was not superseded: %v %+v", ro.Labels, ro.Status)
+			}
+			engine.gone["cert-manager"] = true
+			for range 5 {
+				if runtimeGone(t, ctx) {
+					break
+				}
+				reconcileRollout(t, ctx, r)
+			}
+			removal := onlyRollout(t, ctx, removalDigest(string(rt.UID)))
+			if removal.Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseSucceeded) || !runtimeGone(t, ctx) {
+				t.Fatalf("after the removal: %v %+v, runtime gone %t", removal.Labels, removal.Status, runtimeGone(t, ctx))
+			}
+			noRejectedJob("after the removal")
+		})
 	}
 }
 

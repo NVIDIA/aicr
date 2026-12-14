@@ -49,6 +49,26 @@ Installing NodeWright Operator alone does not install host customization
 packages. This recipe requires no private package images or image-pull
 credentials.
 
+CKS workers have a RAM-backed root filesystem, so a reboot clears the host
+changes NodeWright packages make. The recipe therefore sets NodeWright's
+`reapplyOnReboot`, and any NodeWright package you add runs again on a worker
+after every reboot:
+
+- Its scripts must be safe to rerun.
+- A package with an interrupt cordons and drains the worker again after every
+  reboot.
+
+To turn reapply off, generate the bundle with
+`--set nodewright:controllerManager.manager.env.reapplyOnReboot=false`.
+NodeWright then only records the new boot and does not rerun packages, so
+their host changes stay lost after a reboot.
+
+A package whose interrupt is `reboot` can keep rebooting a CKS worker,
+whether or not reapply is on: NodeWright records the pending reboot on the
+worker's root filesystem, which the reboot clears. For how NodeWright bounds
+such an interrupt and how to end it, see
+[A failing interrupt](https://github.com/NVIDIA/nodewright/blob/chart/v0.22.0/docs/user-guide/custom-resource.md#a-failing-interrupt).
+
 This recipe includes cert-manager by default.
 
 If cert-manager is already installed manually or managed by another cluster

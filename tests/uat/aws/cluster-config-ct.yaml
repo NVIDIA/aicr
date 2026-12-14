@@ -12,14 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# EKS UAT cluster on the CT account H100 pool (reservation aws-h100-ct,
-# infra/uat/reservations.yaml).
-#
-# A sibling of cluster-config.yaml rather than an edit to it: the two rows hold
-# independent leases (the concurrency group is uat-<reservation-name>), so the
-# established lane keeps running nightly on its own capacity while this one is
-# brought up. Structurally identical apart from the account, the admin role, and
-# the reservation — same region, AZs, instance types, and pinned AMI.
+# EKS UAT cluster config for the CT account H100 pool. No row in
+# infra/uat/reservations.yaml references it: the AWS H100 lanes moved to the
+# dev reservation (cluster-config.yaml) after the CT reservation shrank and
+# became contended. It is kept as a sibling of cluster-config.yaml, structurally
+# identical apart from the account, the admin role, and the reservation, because
+# tools/uat-janitor_test.sh copies it as a fixture.
 
 apiVersion: github.com/mchmarny/cluster/v1alpha1
 kind: Cluster

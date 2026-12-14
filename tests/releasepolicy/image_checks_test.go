@@ -471,19 +471,43 @@ func TestReleaseImageCheckInputValidation(t *testing.T) {
 	}
 
 	operator := validate(t, ".github/workflows/check-operator.yaml")
+	const (
+		candidate = "aicr-operator-candidate-candidate-123-1-attempt-2"
+		source    = "source-checks-attempt-1"
+	)
+	sourceDigest := "sha256:" + strings.Repeat("a", 64)
 	for name, tc := range map[string]struct {
-		value   string
-		wantErr bool
+		artifact, source, digest string
+		wantErr                  bool
 	}{
-		"candidate artifact": {value: "aicr-operator-candidate-candidate-123-1-attempt-2"},
-		"other artifact":     {value: "release-candidate-digests-candidate-123-1-attempt-2", wantErr: true},
-		"path":               {value: "../aicr-operator-candidate-candidate-123-1-attempt-2", wantErr: true},
-		"newline":            {value: "aicr-operator-candidate-candidate-123-1-attempt-2\nx=y", wantErr: true},
-		"empty":              {value: "", wantErr: true},
+		"candidate artifact":         {artifact: candidate},
+		"other artifact":             {artifact: "release-candidate-digests-candidate-123-1-attempt-2", wantErr: true},
+		"path":                       {artifact: "../" + candidate, wantErr: true},
+		"newline":                    {artifact: candidate + "\nx=y", wantErr: true},
+		"empty":                      {artifact: "", wantErr: true},
+		"other source artifact":      {artifact: candidate, source: "image-checks-aicr-amd64-attempt-1", wantErr: true},
+		"source artifact newline":    {artifact: candidate, source: source + "\nx=y", wantErr: true},
+		"empty source artifact":      {artifact: candidate, source: "-", wantErr: true},
+		"source digest not sha256":   {artifact: candidate, digest: "sha512:" + strings.Repeat("a", 64), wantErr: true},
+		"uppercase source digest":    {artifact: candidate, digest: "sha256:" + strings.Repeat("A", 64), wantErr: true},
+		"source digest with newline": {artifact: candidate, digest: sourceDigest + "\nx=y", wantErr: true},
 	} {
-		_, log, err := runStep(t, operator, t.TempDir(), "INPUT_ARTIFACT="+tc.value)
+		switch tc.source {
+		case "":
+			tc.source = source
+		case "-":
+			tc.source = ""
+		}
+		if tc.digest == "" {
+			tc.digest = sourceDigest
+		}
+		outputs, log, err := runStep(t, operator, t.TempDir(), "INPUT_ARTIFACT="+tc.artifact,
+			"INPUT_SOURCE_CHECKS_ARTIFACT="+tc.source, "INPUT_SOURCE_CHECKS_DIGEST="+tc.digest)
 		if (err != nil) != tc.wantErr {
 			t.Errorf("check-operator %s: err = %v, wantErr %v\n%s", name, err, tc.wantErr, log)
+		}
+		if !tc.wantErr && (outputs["source_checks_artifact"] != source || outputs["source_checks_digest"] != sourceDigest) {
+			t.Errorf("check-operator %s: outputs %v do not carry the validated source summary", name, outputs)
 		}
 	}
 }
@@ -532,7 +556,13 @@ func TestReleaseChecksOperatorLayoutsBeforePush(t *testing.T) {
 // open CodeQL alerts of High or Critical security severity only.
 func TestReleaseRunsSourceChecksOnTheTag(t *testing.T) {
 	t.Parallel()
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
+	onTag := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
+	for _, name := range []string{"license-check", "codeql"} {
+		if _, ok := onTag[name]; ok {
+			t.Errorf("on-tag.yaml runs %s itself; check-images.yaml must run it, so the workflow that signs the check results ran every check", name)
+		}
+	}
+	jobs := mapValue(t, loadYAML(t, ".github/workflows/check-images.yaml"), "jobs")
 	license := mapValue(t, jobs, "license-check")
 	if !strings.Contains(marshalYAML(t, license), "run: make license-check") {
 		t.Error("license-check must run make license-check")
@@ -545,9 +575,8 @@ func TestReleaseRunsSourceChecksOnTheTag(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"license-check", "codeql"} {
-		needs := stringSlice(mapValue(t, jobs, name)["needs"])
-		if !slices.Equal(needs, []string{"detect"}) {
-			t.Errorf("%s must run beside the builds, needing only detect: %v", name, needs)
+		if needs := stringSlice(mapValue(t, jobs, name)["needs"]); len(needs) != 0 {
+			t.Errorf("%s must start with the workflow, beside the image checks, needing nothing: %v", name, needs)
 		}
 	}
 

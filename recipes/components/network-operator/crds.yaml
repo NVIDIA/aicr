@@ -52,7 +52,7 @@ charts:
           - sriovresourcepolicies.sriovnetwork.k8snetworkplumbingwg.io
         recipes:
           - gb200-nvke-ubuntu-training-kubeflow
-          - vr200-nvke-ubuntu-training-kubeflow
+          - vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
   - chart: network-operator
     crds:
       - cidrpools.nv-ipam.nvidia.com

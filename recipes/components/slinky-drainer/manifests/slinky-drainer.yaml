@@ -15,9 +15,10 @@
 # NVSentinel's slinky-drainer plugin: reconciles the DrainRequests node-drainer
 # creates in customDrain mode against Slinky, so a quarantined Slurm node is
 # drained through Slurm instead of by pod eviction. Vendored from NVSentinel
-# v1.30.0 (plugins/slinky-drainer/config/{rbac,manager}, commit 13ba7f453e10;
-# unchanged in v1.32.0 apart from go.mod),
-# which ships the plugin only as Kustomize. Differences from upstream:
+# v1.30.0 (plugins/slinky-drainer/config/{rbac,manager}, commit 13ba7f453e10),
+# which ships the plugin only as Kustomize. The controller is unchanged through
+# v1.34.0 apart from go.mod, and already caches pods only in
+# --slinky-namespace. Differences from upstream:
 #
 #   - namespace is the release namespace, which must be NVSentinel's: the
 #     drain template ConfigMap is mounted by node-drainer from its own namespace.
@@ -25,6 +26,9 @@
 #     be the namespace slinky-slurm deploys worker pods to; with any other value
 #     the plugin finds no pods and marks every drain complete at once.
 #   - the image is a pinned release, and the pod is placed on system nodes.
+#   - pods stay in the ClusterRole. From v1.34.0 (NVSentinel#2511) upstream
+#     grants them through a Role and RoleBinding in the Slurm namespace, which
+#     only slinky-slurm creates, and nothing orders this plugin after it.
 #
 # The plugin acts on every pod in --slinky-namespace on the drained node: once
 # each Ready one reports Slurm DRAIN and idle, it deletes them all, then marks
@@ -128,7 +132,7 @@ spec:
           # Literal, not templated from values: tools/bom and aicr mirror read
           # embedded manifests without rendering them. Moves with nvsentinel's
           # defaultVersion (TestSlinkyDrainerImagePinnedEverywhere).
-          image: ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.32.0@sha256:57c2402ebb13c6aaec0aeb48b4f67c310066a15d2239d4c679599572f705eee0
+          image: ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.34.0@sha256:e0d153237d1e68d77d5f75ab56c988a11ad4189af19610567693c6368fa99dd5
           imagePullPolicy: IfNotPresent
           args:
             - --pod-check-interval=5s

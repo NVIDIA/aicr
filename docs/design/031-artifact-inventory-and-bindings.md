@@ -2,10 +2,10 @@
 
 ## Status
 
-**Proposed** — 2026-11-06. Requires the Terraform and Fleet GitRepo chart
-archive verification fix in [#3653](https://github.com/NVIDIA/aicr/issues/3653)
-before claiming verification across vendoring deployers. This ADR describes
-proposed behavior; it does not introduce an implemented command or schema.
+**Proposed** — 2026-11-06. The Terraform and Fleet GitRepo chart
+archive verification prerequisite in [#3653](https://github.com/NVIDIA/aicr/issues/3653)
+is met. This ADR describes proposed behavior; it does not introduce an
+implemented command or schema.
 
 ## Decision Summary
 
@@ -739,13 +739,12 @@ publisher authority or runtime image coverage. Existing catalog signatures and
 validation evidence must not be presented as signatures or qualification of a
 new composition.
 
-Archive verification remains a vendoring responsibility. At the inspected
-commit, Terraform and Fleet GitRepo construct `localformat.Component` without
-`ChartDigest`; an empty expected digest skips verification.
-[Terraform][terraform], [Fleet][fleet], [verification][verify]. Fix
-[#3653](https://github.com/NVIDIA/aicr/issues/3653) before claiming archive
-verification for all vendoring deployers. This prerequisite does not make
-non-vendored installation verify an archive.
+Archive verification remains a vendoring responsibility. Terraform and Fleet
+GitRepo resolve matching registry chart digest pins when vendoring and pass
+them to `localformat.Component.ChartDigest` for archive verification. An empty
+expected digest skips verification. The prerequisite in
+[#3653](https://github.com/NVIDIA/aicr/issues/3653) is met; non-vendored
+installation still does not verify an archive.
 
 Mirror discovery must apply the identity guard. Its current render input has
 no archive digest, so a version-fetched render does not prove that the pinned
@@ -757,7 +756,8 @@ evidence need separate work.
 ## Adoption plan
 
 1. Settle the minimum-version declaration and recipe schema gate, including
-   rejection by unsupported readers. Fix the Terraform/Fleet prerequisite.
+   rejection by unsupported readers. The Terraform/Fleet archive verification
+   prerequisite is met.
 2. Add neutral strict parsers, in-memory provider composition and config
    plumbing, including static artifact validation. Preserve ordinary loading
    behavior without an inventory; explicit static validation still checks
@@ -807,9 +807,6 @@ relocation evidence remain separate from metadata composition.
 [chart-digests]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/bundler/deployer/chartdigest.go#L35
 [metadata]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/recipe/metadata.go#L1249
 [recipe-loader]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/recipe/loader.go#L183
-[terraform]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/bundler/deployer/terraform/terraform.go#L476
-[fleet]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/bundler/deployer/fleet/fleet.go#L624
-[verify]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/bundler/deployer/localformat/vendor.go#L124
 [render]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/helm/render.go#L31
 [discovery]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/mirror/discover.go#L212
 [crd-audit]: https://github.com/NVIDIA/aicr/blob/0cf4a65433b55f6cb29370a7645e41496e70593c/pkg/recipe/ownscrds_audit_test.go#L26

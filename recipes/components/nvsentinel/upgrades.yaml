@@ -864,3 +864,140 @@ transitions:
     references:
       - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.32.0
       - https://github.com/NVIDIA/NVSentinel/blob/v1.32.0/docs/configuration/janitor-provider.md
+  - from: ">=1.32.0 <1.34.0"
+    to: "1.34.0"
+    verdict: manual
+    verifiedBy: >-
+      Upstream v1.33.0 and v1.34.0 release notes and source compare; helm
+      template of the v1.32.0 and v1.34.0 charts (CRDs identical apart from
+      one field description; the image set adds nvidia-labeler and
+      pod-device-mapper); every live chart-render test in
+      pkg/bundler/validations with AICR's values; and, on 2026-12-03, the
+      nvsentinel-slinky-drainer and nvsentinel-external-remediation Kind e2e
+      lanes. The other nvsentinel Kind lanes, KWOK and the simulated-GPU UAT
+      lane were not run locally. The bind failure on 2113 rests on the
+      collector's behavior verified for 2112 at v1.25.0, and the rollback
+      was read from the chart, not exercised.
+    summary: >-
+      metadata-collector's NVIDIA discovery moves to a new
+      nvidia-metadata-collector DaemonSet, and its host-network metrics port
+      from 2112 to 2113. A node process that already holds 2113 keeps the
+      port, and the collector runs on without metrics, saying so only in its
+      log. With the remediation step, a failed GPU reset is now retried up to
+      the repair cap instead of being read as remediated, because AICR's
+      action map waits on the GPUReset Succeeded condition v1.33.0 added.
+    precondition: >-
+      Nothing listens on host port 2113 on any GPU node, or the recipe moves
+      the endpoint first. A private registry the cluster pulls from carries
+      the regenerated bundle's images, which add
+      ghcr.io/nvidia/nvsentinel/nvidia-labeler and
+      ghcr.io/nvidia/nvsentinel/pod-device-mapper.
+    reversible: true
+    reversibleNotes: >-
+      helm rollback, or re-applying the bundle the previous AICR release
+      generated, restores v1.32.0 and its metadata-collector DaemonSet; the
+      CRDs differ only in one field description. Do not instead pin v1.32.0
+      in a bundle this AICR generates with nvsentinel-remediation or
+      nvsentinel-observe: its action map waits on GPUReset Succeeded, which
+      v1.32.0's janitor never sets, so every GPU reset would read as running.
+      The rollback was read from the chart, not exercised.
+    stepsByDeployer:
+      - deployers: [helmfile, fleet]
+        steps:
+          - id: check-host-port
+            description: >-
+              Unless the recipe or a --set already sets
+              nv-sentinel:metadata-collector.metrics.port, check every GPU
+              node (kubectl get nodes -l nvidia.com/gpu.present=true) for a
+              listener on port 2113, for example kubectl debug
+              node/<gpu-node> -it --image=busybox:1.38.0 -- netstat -ltn. If
+              any node has one, set
+              nv-sentinel:metadata-collector.metrics.port to a port free on
+              every GPU node, or
+              nv-sentinel:metadata-collector.metrics.enabled=false, and
+              regenerate the bundle.
+            reason: >-
+              The collector keeps running when the bind fails, so a collision
+              costs that node's metrics without failing any health check.
+          - id: apply-new-crds
+            description: >-
+              Apply the v1.34.0 CRDs with the CRD-apply command under
+              "Upgrading components that own CRDs" in
+              docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/nvidia/nvsentinel, VERSION=v1.34.0 and
+              EXCLUDE_SUBCHARTS=mongodb-store, leaving the Percona CRDs to
+              psmdb-operator.
+            reason: >-
+              helmfile and fleet never update CRDs for ownsCRDs components.
+              v1.34.0's CRDs change only a field description, so skipping
+              this loses nothing at this boundary, but it keeps the cluster's
+              CRDs at the pinned chart's for the next one.
+          - id: apply
+            description: >-
+              Run helmfile apply from a bundle generated at the new pin
+              (helmfile), or push the regenerated bundle (fleet GitRepo mode)
+              or apply the regenerated helmops.yaml (fleet HelmOp mode) and
+              let Fleet reconcile it.
+            reason: >-
+              Rolls the DaemonSets and Deployments to v1.34.0.
+      - deployers: [terraform]
+        steps:
+          - id: check-host-port
+            description: >-
+              Unless the recipe or a --set already sets
+              nv-sentinel:metadata-collector.metrics.port, check every GPU
+              node (kubectl get nodes -l nvidia.com/gpu.present=true) for a
+              listener on port 2113, for example kubectl debug
+              node/<gpu-node> -it --image=busybox:1.38.0 -- netstat -ltn. If
+              any node has one, set
+              nv-sentinel:metadata-collector.metrics.port to a port free on
+              every GPU node, or
+              nv-sentinel:metadata-collector.metrics.enabled=false, and
+              regenerate the bundle.
+            reason: >-
+              The collector keeps running when the bind fails, so a collision
+              costs that node's metrics without failing any health check.
+          - id: apply-new-crds
+            description: >-
+              Apply the v1.34.0 CRDs with the CRD-apply command under
+              "Upgrading components that own CRDs" in
+              docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/nvidia/nvsentinel, VERSION=v1.34.0,
+              MANAGER=terraform-provider-helm and
+              EXCLUDE_SUBCHARTS=mongodb-store, leaving the Percona CRDs to
+              psmdb-operator.
+            reason: >-
+              terraform never updates CRDs for ownsCRDs components. v1.34.0's
+              CRDs change only a field description, so skipping this loses
+              nothing at this boundary, but it keeps the cluster's CRDs at the
+              pinned chart's for the next one.
+          - id: apply
+            description: >-
+              Regenerate the bundle at the new pin and run terraform apply.
+            reason: >-
+              Rolls the DaemonSets and Deployments to v1.34.0.
+      - steps:
+          - id: check-host-port
+            description: >-
+              Unless the recipe or a --set already sets
+              nv-sentinel:metadata-collector.metrics.port, check every GPU
+              node (kubectl get nodes -l nvidia.com/gpu.present=true) for a
+              listener on port 2113, for example kubectl debug
+              node/<gpu-node> -it --image=busybox:1.38.0 -- netstat -ltn. If
+              any node has one, set
+              nv-sentinel:metadata-collector.metrics.port to a port free on
+              every GPU node, or
+              nv-sentinel:metadata-collector.metrics.enabled=false, and
+              regenerate the bundle.
+            reason: >-
+              The collector keeps running when the bind fails, so a collision
+              costs that node's metrics without failing any health check.
+          - id: apply
+            description: >-
+              Re-run install.sh (helm), or commit the regenerated bundle and
+              reconcile or sync it (flux, argocd, argocd-helm).
+            reason: >-
+              Rolls the DaemonSets and Deployments to v1.34.0.
+    references:
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.33.0
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.34.0

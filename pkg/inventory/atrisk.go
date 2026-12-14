@@ -264,7 +264,7 @@ func scanKind(ctx context.Context, client metadata.Interface, kind ResourceKind,
 		if err := ctxErr(ctx, atRiskSubject); err != nil {
 			return ScannedKind{}, nil, err
 		}
-		page, served, err := listPage(ctx, client, kind, gvr, &opts, pageTimeout)
+		page, served, err := listPage(ctx, client, atRiskSubject, kind, gvr, &opts, pageTimeout, true)
 		if err != nil {
 			return ScannedKind{}, nil, err
 		}
@@ -312,12 +312,20 @@ func scanKind(ctx context.Context, client metadata.Interface, kind ResourceKind,
 	return scanned, findings, nil
 }
 
-// listPage reads the page opts.Continue names, advancing opts past each
-// expired-continue 410 it follows. The page and those retries share one
-// pageTimeout. It reports false with no error when the kind's resource is
-// gone before the first page.
-func listPage(ctx context.Context, client metadata.Interface, kind ResourceKind, gvr schema.GroupVersionResource,
-	opts *metav1.ListOptions, pageTimeout time.Duration) (*metav1.PartialObjectMetadataList, bool, error) {
+// errSnapshotExpired marks the error listPage returns, when told not to
+// resume, for an expired-continue 410.
+var errSnapshotExpired = stderrors.New("the list's snapshot expired before its last page")
+
+// listPage reads the page opts.Continue names. With resume, it advances opts
+// past each expired-continue 410 it follows into the apiserver's latest
+// snapshot, which joins two snapshots in one list; without it, such a 410
+// returns an error that wraps errSnapshotExpired. The page and those retries
+// share one pageTimeout. It reports false with no error when the kind's
+// resource is gone before the first page. subject is what the caller was
+// reading, as ctxErr names it.
+func listPage(ctx context.Context, client metadata.Interface, subject string, kind ResourceKind,
+	gvr schema.GroupVersionResource, opts *metav1.ListOptions, pageTimeout time.Duration, resume bool,
+) (*metav1.PartialObjectMetadataList, bool, error) {
 
 	pageCtx, cancel := context.WithTimeout(ctx, pageTimeout)
 	defer cancel()
@@ -331,6 +339,11 @@ func listPage(ctx context.Context, client metadata.Interface, kind ResourceKind,
 		page, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(pageCtx, *opts)
 		if err == nil {
 			return page, true, nil
+		}
+		if opts.Continue != "" && !resume && apierrors.IsResourceExpired(err) {
+			return nil, false, errors.WrapWithContext(errors.ErrCodeUnavailable,
+				fmt.Sprintf("the apiserver expired the continue token while listing %s", kindDescription(kind)),
+				errSnapshotExpired, errCtx)
 		}
 		// For an advisory scan an inconsistent list beats a failed one.
 		if fresh := expiredContinue(err); opts.Continue != "" && fresh != "" {
@@ -358,12 +371,11 @@ func listPage(ctx context.Context, client metadata.Interface, kind ResourceKind,
 		// Ctrl-C as an unavailable apiserver. The per-page ctxErr catches
 		// most aborts, but one landing mid-request surfaces here instead.
 		if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
-			return nil, false, abortError(err, atRiskSubject, errCtx)
+			return nil, false, abortError(err, subject, errCtx)
 		}
 
 		return nil, false, errors.WrapWithContext(errors.ErrCodeUnavailable,
-			fmt.Sprintf("failed to list %s while scanning for resources an upgrade could disturb",
-				kindDescription(kind)),
+			fmt.Sprintf("failed to list %s while scanning for %s", kindDescription(kind), subject),
 			err, errCtx)
 	}
 }

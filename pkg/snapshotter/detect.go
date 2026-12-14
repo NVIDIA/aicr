@@ -19,6 +19,7 @@ import (
 	"log/slog"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	k8sclient "aicr.run/pkg/k8s/client"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -27,23 +28,28 @@ import (
 // gpu.product, ...) when scanning collected topology for GPU-capable nodes.
 const gpuNodeLabelPrefix = "nvidia.com/gpu."
 
+// restrictedRequireGPUAnchor is the docs/user/deprecations.md anchor of the
+// restricted --require-gpu entry.
+const restrictedRequireGPUAnchor = "--require-gpu-skipping-gpu-node-auto-targeting-in-restricted-snapshot-mode"
+
 // maybeInjectGPUNodeSelector auto-targets GPU nodes when no explicit placement
 // constraints are set. It is a no-op when any of the following is true:
 //   - config.NodeSelector is already set (user intent preserved)
-//   - config.RequireGPU is true (K8s scheduler enforces GPU placement via resource request)
+//   - config.RequireGPU and config.Privileged are both true (the
+//     nvidia.com/gpu request pins placement)
 //   - config.RuntimeClassName is non-empty (caller specified explicit runtime config)
 //
 // When constraints are absent, it lists nodes with nvidia.com/gpu.present=true
 // (limit 1, presence check only). If found, it injects that selector into
-// config.NodeSelector and returns true. API errors are non-fatal: a slog.Warn
-// is emitted and the function returns false (fail-open).
+// config.NodeSelector and returns true, warning when RequireGPU is set. On an
+// API error it logs a warning and returns false.
 //
 // Note: auto-injection introduces a TOCTOU window — a GPU node may be cordoned
 // between the List call and pod scheduling, causing the Job to pend until the
 // timeout. The caller should include the auto-injected selector in timeout error
 // messages so operators understand the cause.
 func maybeInjectGPUNodeSelector(ctx context.Context, clientset k8sclient.Interface, config *AgentConfig) bool {
-	if len(config.NodeSelector) > 0 || config.RequireGPU || config.RuntimeClassName != "" {
+	if len(config.NodeSelector) > 0 || (config.RequireGPU && config.Privileged) || config.RuntimeClassName != "" {
 		return false
 	}
 
@@ -68,5 +74,11 @@ func maybeInjectGPUNodeSelector(ctx context.Context, clientset k8sclient.Interfa
 	slog.Info("auto-targeting GPU nodes",
 		slog.String("selector", defaults.GPUPresentNodeLabelKey+"=true"),
 		slog.String("hint", "pass --node-selector to override"))
+	if config.RequireGPU {
+		slog.Warn("--require-gpu no longer disables GPU node auto-targeting in restricted mode",
+			slog.String("hint", "choose the agent's node with --node-selector, "+
+				"spec.snapshot.agent.nodeSelector, or AgentConfig.NodeSelector"),
+			slog.String("details", deprecation.DocsURL+"#"+restrictedRequireGPUAnchor))
+	}
 	return true
 }

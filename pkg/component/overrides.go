@@ -15,7 +15,9 @@
 package component
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
 
@@ -530,6 +533,54 @@ func RemoveValueByPath(target map[string]any, path string) bool {
 func SetValueByPath(target map[string]any, path string, value any) {
 	parent, key, _ := getOrCreateNestedMap(target, path, false)
 	parent[key] = value
+}
+
+// SplitDynamicValues splits values for a deployer that hands the dynamic
+// paths to the operator in a separate, install-time values source. static is a
+// copy of values without those paths, and dynamic holds each path at the value
+// it had. missing lists, once each and parents first, the paths that had no
+// value.
+//
+// A missing path is an empty string in dynamic, so that the install-time
+// source names it. There are two exceptions. One with a missing path below it
+// is a map holding that path. One under a dynamic value that is not a map is
+// left out, because setting it would replace that value.
+//
+// The result does not depend on the order of dynamicPaths. values is not
+// modified, and the results share no map[string]any or []any with it or with
+// each other.
+func SplitDynamicValues(values map[string]any, dynamicPaths []string) (static, dynamic map[string]any, missing []string) {
+	static = DeepCopyMap(values)
+	dynamic = make(map[string]any)
+
+	// Parents first: a child's empty string is then added inside its parent's
+	// value or empty string, instead of being replaced by it.
+	paths := slices.Clone(dynamicPaths)
+	slices.SortFunc(paths, func(a, b string) int {
+		return cmp.Or(cmp.Compare(strings.Count(a, "."), strings.Count(b, ".")), cmp.Compare(a, b))
+	})
+	for _, path := range slices.Compact(paths) {
+		val, found := GetValueByPath(values, path)
+		if !found {
+			missing = append(missing, path)
+			continue
+		}
+		RemoveValueByPath(static, path)
+		SetValueByPath(dynamic, path, serializer.DeepCopyAny(val))
+	}
+
+	// dynamic holds only values at this point, so a blocked path lies under
+	// one that is not a map.
+	var named []string
+	for _, path := range missing {
+		if _, state := recipe.ValueAtPath(dynamic, path); state != recipe.PathBlocked {
+			named = append(named, path)
+		}
+	}
+	for _, path := range named {
+		SetValueByPath(dynamic, path, "")
+	}
+	return static, dynamic, missing
 }
 
 // nodeSelectorToMatchExpressions converts a map of node selectors to matchExpressions format.

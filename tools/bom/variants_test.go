@@ -42,6 +42,9 @@ func writeRecipeTree(t *testing.T, sources map[string]string) string {
 		t.Fatalf("write registry: %v", err)
 	}
 	for rel, content := range sources {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, "recipes", rel)), 0o755); err != nil {
+			t.Fatalf("mkdir for %s: %v", rel, err)
+		}
 		if err := os.WriteFile(filepath.Join(root, "recipes", rel), []byte(content), 0o600); err != nil {
 			t.Fatalf("write %s: %v", rel, err)
 		}

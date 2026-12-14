@@ -25,6 +25,7 @@ import (
 	aicrErrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 	"aicr.run/validators"
+	"aicr.run/validators/helper"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -103,17 +104,23 @@ func TestCREQualifiedEntries(t *testing.T) {
 	tests := []struct {
 		name        string
 		checkName   string
+		combination creCombination
 		wantDomain  string
 		wantVariant string
 	}{
-		{"nccl on eks h100", checkNameCRENCCLAllReduceBW, creNCCLDomain, creNCCLVariant},
-		{"goodput on eks h100", checkNameCRETrainingGoodput, creTrainingDomain, creTrainingVariant},
+		{"nccl on eks h100", checkNameCRENCCLAllReduceBW, creEKSH100, creNCCLDomain, creNCCLVariant},
+		{"goodput on eks h100", checkNameCRETrainingGoodput, creEKSH100, creTrainingDomain, creTrainingVariant},
+		{"goodput on eks gb300", checkNameCRETrainingGoodput, creEKSGB300, creTrainingDomain, creTrainingVariant},
+		{"goodput on gke h100", checkNameCRETrainingGoodput, creGKEH100, creTrainingDomain, creTrainingVariant},
+		{"nccl on aks h100", checkNameCRENCCLAllReduceBW, creAKSH100, creNCCLDomain, creNCCLVariant},
+		{"goodput on aks h100", checkNameCRETrainingGoodput, creAKSH100, creTrainingDomain, creTrainingVariant},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			entry, ok := lookupCREQualification(tt.checkName, creEKSH100.Service, creEKSH100.Accelerator)
+			entry, ok := lookupCREQualification(tt.checkName, tt.combination.Service, tt.combination.Accelerator)
 			if !ok {
-				t.Fatalf("lookupCREQualification(%q, eks, h100) reported unqualified", tt.checkName)
+				t.Fatalf("lookupCREQualification(%q, %s, %s) reported unqualified",
+					tt.checkName, tt.combination.Service, tt.combination.Accelerator)
 			}
 			if entry.Domain != tt.wantDomain || entry.Variant != tt.wantVariant {
 				t.Errorf("entry = %s/%s, want %s/%s", entry.Domain, entry.Variant, tt.wantDomain, tt.wantVariant)
@@ -139,11 +146,22 @@ var creGKEH100 = creCombination{
 	Accelerator: recipe.CriteriaAcceleratorH100,
 }
 
-// creImageFromPlugin lists the combinations whose workload image CRE derives at
-// run time from the TCPXO plugin release it detects on the cluster, so no fixed
-// digest can be pinned and no closure records one. Each must carry no Image.
-var creImageFromPlugin = map[creCombination]bool{
-	creGKEH100: true,
+// creAKSH100 is the fourth combination qualified for nccl-cre-all-reduce-bw.
+var creAKSH100 = creCombination{
+	Service:     recipe.CriteriaServiceAKS,
+	Accelerator: recipe.CriteriaAcceleratorH100,
+}
+
+// creUnpinned lists the qualified entries that carry no Image, keyed by check
+// and combination, each with the reason no digest is pinned.
+var creUnpinned = map[string]map[creCombination]string{
+	checkNameCRENCCLAllReduceBW: {
+		creGKEH100: "CRE derives its workload image at run time from the TCPXO plugin release it detects " +
+			"on the cluster, so a fixed pin would override that choice",
+	},
+	checkNameCRETrainingGoodput: {
+		creGKEH100: "no committed closure covers gcp; once one does, pin the image from it and drop this exemption",
+	},
 }
 
 // nvcreClosureFor names the committed NVCRE workload closure each qualified
@@ -155,6 +173,7 @@ var nvcreClosureFor = map[creCombination]struct {
 }{
 	creEKSH100:  {"../../recipes/components/nvcre/workload-images.yaml", "aws", "h100"},
 	creEKSGB300: {"../../recipes/components/nvcre/workload-images-gb300.yaml", "aws", "gb300"},
+	creAKSH100:  {"../../recipes/components/nvcre/workload-images-azure.yaml", "azure", "h100"},
 }
 
 // A qualified entry pins its workload image to the digest the closure records
@@ -175,11 +194,10 @@ func TestCREQualifiedImagesMatchWorkloadClosure(t *testing.T) {
 	for checkName, combinations := range creQualifiedEntries {
 		for combination, entry := range combinations {
 			t.Run(checkName+"/"+string(combination.Service)+"-"+string(combination.Accelerator), func(t *testing.T) {
-				if creImageFromPlugin[combination] {
+				if reason, ok := creUnpinned[checkName][combination]; ok {
 					if entry.Image != "" {
-						t.Fatalf("Image = %q on %s x %s, whose workload image CRE derives from the "+
-							"cluster's TCPXO plugin release; a fixed pin would override that choice",
-							entry.Image, combination.Service, combination.Accelerator)
+						t.Fatalf("%s on %s x %s pins Image = %q but is listed as unpinned: %s",
+							checkName, combination.Service, combination.Accelerator, entry.Image, reason)
 					}
 					return
 				}
@@ -233,6 +251,7 @@ func TestCRENCCLQualificationSelectsFabricAndSupersededVariant(t *testing.T) {
 		{creEKSH100, "", variantDefault},
 		{creEKSGB300, "efa", variantNVLS},
 		{creGKEH100, "", variantDefault},
+		{creAKSH100, "", variantDefault},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.combination.Service)+"_"+string(tt.combination.Accelerator), func(t *testing.T) {
@@ -335,6 +354,50 @@ func TestBuildCRECertificationFabric(t *testing.T) {
 			}
 			if found != tt.wantSet || got != tt.wantFabric {
 				t.Errorf("spec.fabric = %q (found %v), want %q (found %v)", got, found, tt.wantFabric, tt.wantSet)
+			}
+		})
+	}
+}
+
+// spec.nicResourceName reaches the Certification only when the entry names one.
+// CRE does not detect the NIC resource on Azure, so an AKS entry that drops it
+// leaves the workers Pending on nvidia.com/mlnxnics, a name AKS nodes never
+// advertise.
+func TestBuildCRECertificationNicResource(t *testing.T) {
+	gpuConfig := twoNodeGPUConfig()
+	tests := []struct {
+		name    string
+		entry   creCatalogEntry
+		want    string
+		wantSet bool
+	}{
+		{"resource named", creCatalogEntry{Domain: "d", Variant: "v", MaxNodes: 2, NicResource: "rdma/hca_shared_devices_a"},
+			"rdma/hca_shared_devices_a", true},
+		{"resource unset", creCatalogEntry{Domain: "d", Variant: "v", MaxNodes: 2}, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj := mustBuildCRECertification(t, "ns", "name", gpuConfig, tt.entry)
+			got, found, err := unstructured.NestedString(obj.Object, "spec", "nicResourceName")
+			if err != nil {
+				t.Fatalf("spec.nicResourceName: %v", err)
+			}
+			if found != tt.wantSet || got != tt.want {
+				t.Errorf("spec.nicResourceName = %q (found %v), want %q (found %v)", got, found, tt.want, tt.wantSet)
+			}
+		})
+	}
+}
+
+func TestCREAKSH100EntriesNameSharedRDMAResource(t *testing.T) {
+	for _, check := range []string{checkNameCRENCCLAllReduceBW, checkNameCRETrainingGoodput} {
+		t.Run(check, func(t *testing.T) {
+			entry, ok := lookupCREQualification(check, creAKSH100.Service, creAKSH100.Accelerator)
+			if !ok {
+				t.Fatalf("%s reported unqualified on aks x h100", check)
+			}
+			if entry.NicResource != helper.AKSRdmaSharedResource {
+				t.Errorf("NicResource = %q, want %q", entry.NicResource, helper.AKSRdmaSharedResource)
 			}
 		})
 	}
@@ -450,7 +513,7 @@ func TestLookupCREQualificationUnqualified(t *testing.T) {
 		accelerator recipe.CriteriaAcceleratorType
 	}{
 		{"qualified service, other accelerator", checkNameCRENCCLAllReduceBW, recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB200},
-		{"other service, qualified accelerator", checkNameCRENCCLAllReduceBW, recipe.CriteriaServiceAKS, recipe.CriteriaAcceleratorH100},
+		{"other service, qualified accelerator", checkNameCRENCCLAllReduceBW, recipe.CriteriaServiceOKE, recipe.CriteriaAcceleratorH100},
 		{"goodput on other accelerator", checkNameCRETrainingGoodput, recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB200},
 		{"check absent from the record", checkNameNCCLAllReduceBW, recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100},
 	}

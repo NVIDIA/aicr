@@ -15,8 +15,9 @@
 # Nodewright GB300 GPU customization for bare metal: nvidia-tuned only, no
 # nvidia-setup.
 #
-# Used by gb300-generic-ubuntu-training. The EKS gb300 leaves use the shared
-# tuning.yaml instead, since nvidia-setup 0.8.0 added the eks-gb300 combination.
+# Used by gb300-generic-ubuntu-training and gb300-mistral-ubuntu-training. The
+# EKS gb300 leaves use the shared tuning.yaml instead, since nvidia-setup 0.8.0
+# added the eks-gb300 combination.
 # There is no equivalent for bare metal: nvidia-setup dispatches on
 # `<service>-<accelerator>` and ships no `generic-*` config at all, so
 # tuning.yaml would fail on this leaf. A bare-metal GB300 node therefore takes
@@ -103,8 +104,8 @@ spec:
   # match zero nodes at bringup and only start matching after the GPU driver
   # stack is already up, inverting the tune-then-driver ordering that
   # runtimeRequired and the provisioner's runtime-required pre-taint exist to
-  # enforce. tuning-rke2.yaml is safe because VR200 is a deliberate day-2 flow
-  # on an already-labeled cluster (docs/integrator/rke2-vr200-setup.md).
+  # enforce. tuning-rke2.yaml is safe because Vera Rubin NVL72 is a deliberate day-2 flow
+  # on an already-labeled cluster (docs/integrator/rke2-vera-rubin-nvl72-setup.md).
   {{- if $cust.acceleratedNodeSelector }}
   nodeSelectors:
     matchLabels:

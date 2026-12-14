@@ -37,6 +37,12 @@ type HardwareInfo struct {
 	// DriverLoaded is true if the nvidia kernel module is currently loaded.
 	DriverLoaded bool
 
+	// DriverVersion is the running NVIDIA kernel-module version (e.g.
+	// "580.173.02"), or "" when no driver is loaded or the version could not
+	// be read. Read from sysfs/procfs, so it reports the driver actually in
+	// use whether the GPU Operator or the node image installed it.
+	DriverVersion string
+
 	// DetectionSource identifies which detection method produced this result
 	// (e.g., "nfd", "sysfs").
 	DetectionSource string

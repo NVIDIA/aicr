@@ -72,6 +72,19 @@ func fullSnapshot() *snapshotter.Snapshot {
 				}},
 			}).
 			WithSubtype(measurement.Subtype{
+				Name: "workload-images",
+				Data: map[string]measurement.Reading{"coverage": measurement.Str("complete")},
+				Items: []measurement.ItemEntry{{
+					Context: map[string]string{
+						"namespace": "private-workloads", "pod": "internal-pod", "pod-uid": "synthetic-pod-uid",
+						"node": "private-node",
+					},
+					Data: map[string]measurement.Reading{
+						"requested-image": measurement.Str("registry.invalid/private/workload:stable"),
+					},
+				}},
+			}).
+			WithSubtype(measurement.Subtype{
 				Name: "mariadb-operator",
 				Data: map[string]measurement.Reading{
 					"collection-state": measurement.Str("crs-detected"),
@@ -82,6 +95,8 @@ func fullSnapshot() *snapshotter.Snapshot {
 			WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
 				SetBool("gpu-present", true).
 				SetInt("gpu-count", 8).
+				SetBool("driver-loaded", true).
+				SetString("driver-version", "620.70.10").
 				SetString("model", "h100")).
 			Build(),
 		measurement.NewMeasurement(measurement.TypeOS).
@@ -155,9 +170,19 @@ func TestSnapshotKeepsAllowlistedSubtypesAndKeys(t *testing.T) {
 		}
 	}
 
-	// GPU hardware kept entirely.
-	if st := findSubtype(out, measurement.TypeGPU, "hardware"); st == nil || !st.Has("model") {
-		t.Errorf("GPU.hardware must be kept")
+	// GPU hardware kept entirely. driver-version is asserted by value, not
+	// just presence: evidence exists to name the driver that ran, and on a
+	// host-managed-driver cluster this reading is the only record of it.
+	gpu := findSubtype(out, measurement.TypeGPU, "hardware")
+	if gpu == nil || !gpu.Has("model") {
+		t.Fatalf("GPU.hardware must be kept")
+	}
+	got, err := gpu.GetString("driver-version")
+	if err != nil || got != "620.70.10" {
+		t.Errorf("GPU.hardware.driver-version = %q (err %v), want %q", got, err, "620.70.10")
+	}
+	if !gpu.Has("driver-loaded") {
+		t.Errorf("GPU.hardware.driver-loaded must be kept")
 	}
 
 	// OS release kept; grub/sysctl/kmod dropped.
@@ -184,7 +209,7 @@ func TestSnapshotKeepsAllowlistedSubtypesAndKeys(t *testing.T) {
 	if findMeasurement(out, measurement.TypeSystemD) != nil {
 		t.Errorf("SystemD measurement must be dropped entirely")
 	}
-	for _, sub := range []string{"slinky-slurm", "mariadb-operator"} {
+	for _, sub := range []string{"slinky-slurm", "mariadb-operator", "workload-images"} {
 		if findSubtype(out, measurement.TypeK8s, sub) != nil {
 			t.Errorf("K8s.%s must be dropped from minimal evidence", sub)
 		}
@@ -411,6 +436,57 @@ func TestCTRFPreservesSignal(t *testing.T) {
 	}
 	if !reflect.DeepEqual(out.Results.Tests[0].Suite, []string{"deploy"}) {
 		t.Errorf("suite must be preserved")
+	}
+}
+
+// The report's environment names the recipe catalog by mode and content
+// digest, which identify no cluster, so minimal evidence keeps a well-formed
+// identity and drops anything else published under it.
+func TestCTRFBoundsCatalogIdentity(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	tests := []struct {
+		name    string
+		catalog *ctrf.CatalogIdentity
+		keep    bool
+	}{
+		{"embedded", &ctrf.CatalogIdentity{Mode: "embedded", Digest: digest}, true},
+		{"layered", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest}, true},
+		{"standalone", &ctrf.CatalogIdentity{Mode: "standalone", Digest: digest}, true},
+		{"unknown mode", &ctrf.CatalogIdentity{Mode: "node-7.internal", Digest: digest}, false},
+		{"digest without the algorithm", &ctrf.CatalogIdentity{Mode: "layered", Digest: strings.Repeat("ab", 32)}, false},
+		{"digest with trailing text", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest + " 10.0.0.7"}, false},
+		{"digest with leading text", &ctrf.CatalogIdentity{Mode: "layered", Digest: "node-7 " + digest}, false},
+		{"no catalog", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &ctrf.Report{Results: ctrf.Results{Environment: &ctrf.Environment{
+				AppName: "aicr", Extra: &ctrf.EnvironmentExtra{Catalog: tt.catalog},
+			}}}
+
+			out, applied := redact.CTRF(in)
+
+			if !slices.Contains(applied, "ctrf.environment.extra.bound") {
+				t.Errorf("applied rules = %v, want the environment bound named", applied)
+			}
+			env := out.Results.Environment
+			if env == nil || env.AppName != "aicr" {
+				t.Fatalf("environment = %+v, want it kept", env)
+			}
+			if !tt.keep {
+				if env.Extra != nil {
+					t.Errorf("environment extra = %+v, want it dropped", env.Extra)
+				}
+			} else if env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != *tt.catalog {
+				t.Errorf("environment extra = %+v, want catalog %+v", env.Extra, tt.catalog)
+			}
+			if env == in.Results.Environment || in.Results.Environment.Extra == nil {
+				t.Error("the input's environment was shared or mutated")
+			}
+		})
+	}
+	if out, _ := redact.CTRF(&ctrf.Report{}); out.Results.Environment != nil {
+		t.Errorf("environment = %+v, want none for a report without one", out.Results.Environment)
 	}
 }
 

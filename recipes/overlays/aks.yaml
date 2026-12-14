@@ -110,6 +110,18 @@ spec:
               driver: {enabled: false}
               toolkit: {enabled: false}
               operator: {runtimeClass: nvidia-container-runtime}
+              # Device plugin v0.20.2 (gpu-operator v26.7.3) adds a
+              # /var/run/nvidia-container-devices/void CDI mount. The AKS
+              # host toolkit 1.19.1 reads entries there as device requests
+              # only with accept-nvidia-visible-devices-as-volume-mounts =
+              # true, which AICR's toolkit hardening sets (nvidia-setup
+              # aks-any; the stock node image ships false). It then rejects
+              # "void", so no GPU pod starts. Lift the hold once the host
+              # toolkit ignores the void entry, as toolkit v1.20.2 does.
+              # A v0.20.2 test on a stock node without the hardening passes
+              # and is not evidence for lifting it. Revisit on the next
+              # gpu-operator bump (tracked in #4096).
+              devicePlugin: {version: v0.20.1}
           - name: nvidia-dra-driver-gpu
             overrides:
               nvidiaDriverRoot: /
@@ -131,6 +143,13 @@ spec:
               driver: {enabled: true}
               toolkit: {enabled: true}
               operator: {runtimeClass: nvidia}
+              # Explicit null: union totality requires every value to own
+              # the path azure-managed pins, and null leaves the chart
+              # default in place (the v26.7.3 chart default, v0.20.2), so it
+              # moves with the chart. The operator's own toolkit is expected
+              # to be unaffected, because toolkit v1.20.2 ignores the void
+              # entry; this was not run on AKS (#4096).
+              devicePlugin: {version: null}
           - name: nvidia-dra-driver-gpu
             overrides:
               nvidiaDriverRoot: /run/nvidia/driver
@@ -179,9 +198,21 @@ spec:
     # nfd-worker labels the InfiniBand VFs (pci-15b3.present) that the
     # NicClusterPolicy and the nvidia-peermem reloader select on; see the
     # values file.
+    #
+    # The worker tolerates every taint because it must run under nodewright's
+    # runtime-required taint: tuning needs ib_umad from OFED, and OFED only
+    # lands on nodes this worker has labeled (#4093). Keyless, because the
+    # taint key follows --workload-gate. Set inline rather than in the values
+    # file so the bundler appends its --*-node-toleration lists instead of
+    # replacing this one. The AKS wildcard hazard (nodewright#296) concerns
+    # drained pods; DaemonSet pods are exempt from drain.
     - name: nfd
       type: Helm
       valuesFile: components/nfd/values-nvidia-nics-aks.yaml
+      overrides:
+        worker:
+          tolerations:
+            - operator: Exists
 
     # NVIDIA Network Operator for InfiniBand RDMA on AKS ND-series.
     # Manifests deliver the full RDMA stack that the Helm chart does not template:

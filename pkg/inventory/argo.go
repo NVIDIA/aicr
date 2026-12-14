@@ -91,100 +91,108 @@ func argoApplications(ctx context.Context, client dynamic.Interface, within scop
 
 	var applications []installedRelease
 	records, unattributed, unreadable, remote := 0, 0, 0, 0
-	dests := &argoDestinations{client: client}
+	dests := &argoDestinations{client: client, access: within.access}
 	var plans *operatorPlans
 	if operatorNamespace != "" {
-		plans = &operatorPlans{client: client, namespace: operatorNamespace}
+		plans = &operatorPlans{client: client, namespace: operatorNamespace, access: within.access}
 	}
-	opts := metav1.ListOptions{Limit: defaults.ArgoApplicationListPageSize}
-	for {
-		// Cancellation is checked per page rather than per item, for the
-		// reason listOptions gives for the Helm reader: the page loop is what
-		// can run long, and a page is bounded work over data already in hand.
-		if err := ctxErr(ctx, argoSubject); err != nil {
-			return inventoryRead{}, err
-		}
-		page, err := client.Resource(argoApplicationGVR).Namespace(metav1.NamespaceAll).List(ctx, opts)
-		if err != nil {
-			// A cluster that deploys with Helm alone has no Argo CRDs, which
-			// is an empty answer and not a failure. Only the first request can
-			// say that: a CRD does not disappear between pages, so the same
-			// error later means pages already read would be silently dropped.
-			if opts.Continue == "" && (apierrors.IsNotFound(err) || meta.IsNoMatchError(err)) {
-				return inventoryRead{}, nil
+	listed := false
+	for _, namespace := range within.access.listNamespaces() {
+		opts := metav1.ListOptions{Limit: defaults.ArgoApplicationListPageSize}
+		for {
+			// Cancellation is checked per page rather than per item, for the
+			// reason listOptions gives for the Helm reader: the page loop is what
+			// can run long, and a page is bounded work over data already in hand.
+			if err := ctxErr(ctx, argoSubject); err != nil {
+				return inventoryRead{}, err
 			}
-
-			return inventoryRead{}, argoListError(err)
-		}
-
-		for i := range page.Items {
-			item := &page.Items[i]
-			records++
-			// Before applicationFrom, so a foreign Application is never
-			// validated: an item this read does not answer for cannot reach
-			// the comparison, so it must not be able to fail it either.
-			if item.GetName() == "" {
-				unattributed++
-
-				continue
+			if err := within.access.beforeList(namespace, argoApplicationResource); err != nil {
+				return inventoryRead{}, err
 			}
-			conf := within.covers(item.GetName())
-			if conf == outOfScope {
-				continue
-			}
-
-			// Before the projection, so an Application deploying to another
-			// cluster is counted and never read as this cluster's install.
-			local, err := dests.local(ctx, item)
+			page, err := client.Resource(argoApplicationGVR).Namespace(namespace).List(ctx, opts)
 			if err != nil {
-				if conf != confident {
-					unreadable++
-					applications = append(applications, unprovenApplication(item))
+				// A cluster that deploys with Helm alone has no Argo CRDs, which
+				// is an empty answer and not a failure. Only the first request can
+				// say that: a CRD does not disappear between pages, so the same
+				// error later means pages already read would be silently dropped.
+				if !listed && (apierrors.IsNotFound(err) || meta.IsNoMatchError(err)) {
+					return inventoryRead{}, nil
+				}
+
+				return inventoryRead{}, argoListError(err, namespace)
+			}
+
+			listed = true
+
+			for i := range page.Items {
+				item := &page.Items[i]
+				records++
+				// Before applicationFrom, so a foreign Application is never
+				// validated: an item this read does not answer for cannot reach
+				// the comparison, so it must not be able to fail it either.
+				if item.GetName() == "" {
+					unattributed++
 
 					continue
 				}
-
-				return inventoryRead{}, err
-			}
-			if !local {
-				remote++
-
-				continue
-			}
-
-			application, err := applicationFrom(item)
-			if err != nil {
-				// A loosely matched Application is as likely to be a foreign
-				// workload sharing a token as a component's own, so it is
-				// counted rather than allowed to fail the run. Only a name
-				// this project itself would have written is worth failing on.
-				// It is kept as unproven rather than dropped: if it does
-				// belong to a component, dropping it reads that component as
-				// newly installed.
-				if conf != confident {
-					unreadable++
-					applications = append(applications, unprovenApplication(item))
-
+				conf := within.covers(item.GetName())
+				if conf == outOfScope {
 					continue
 				}
 
-				return inventoryRead{}, err
-			}
-			// The operator pins its charts by digest and names no chart, so
-			// the version is the one its plans record for the deployed digest.
-			if releaseID, ok := operatorReleaseID(item); ok && plans != nil {
-				if application.ChartVersion, err = plans.version(ctx, item, releaseID); err != nil {
+				// Before the projection, so an Application deploying to another
+				// cluster is counted and never read as this cluster's install.
+				local, err := dests.local(ctx, item)
+				if err != nil {
+					if conf != confident && !stderrors.Is(err, errPageBudgetExceeded) {
+						unreadable++
+						applications = append(applications, unprovenApplication(item))
+
+						continue
+					}
+
 					return inventoryRead{}, err
 				}
-			}
-			applications = append(applications, application)
-		}
+				if !local {
+					remote++
 
-		if page.GetContinue() == "" {
-			break
-		}
-		if err := advance(&opts, page.GetContinue(), argoApplicationResource); err != nil {
-			return inventoryRead{}, err
+					continue
+				}
+
+				application, err := applicationFrom(item)
+				if err != nil {
+					// A loosely matched Application is as likely to be a foreign
+					// workload sharing a token as a component's own, so it is
+					// counted rather than allowed to fail the run. Only a name
+					// this project itself would have written is worth failing on.
+					// It is kept as unproven rather than dropped: if it does
+					// belong to a component, dropping it reads that component as
+					// newly installed.
+					if conf != confident {
+						unreadable++
+						applications = append(applications, unprovenApplication(item))
+
+						continue
+					}
+
+					return inventoryRead{}, err
+				}
+				// The operator pins its charts by digest and names no chart, so
+				// the version is the one its plans record for the deployed digest.
+				if releaseID, ok := operatorReleaseID(item); ok && plans != nil {
+					if application.ChartVersion, err = plans.version(ctx, item, releaseID); err != nil {
+						return inventoryRead{}, err
+					}
+				}
+				applications = append(applications, application)
+			}
+
+			if page.GetContinue() == "" {
+				break
+			}
+			if err := advance(&opts, page.GetContinue(), argoApplicationResource); err != nil {
+				return inventoryRead{}, err
+			}
 		}
 	}
 
@@ -436,7 +444,7 @@ func applicationContext(item *unstructured.Unstructured) map[string]any {
 
 // argoListError classifies a failed List, on the terms listError sets for the
 // Helm reader's own Lists.
-func argoListError(err error) error {
+func argoListError(err error, namespace string) error {
 	errCtx := map[string]any{ctxKeyResource: argoApplicationResource}
 
 	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
@@ -452,8 +460,9 @@ func argoListError(err error) error {
 
 	if apierrors.IsForbidden(err) {
 		return errors.WrapWithContext(errors.ErrCodeUnauthorized,
-			fmt.Sprintf("cannot list %s across all namespaces, so the components Argo CD deploys cannot be read; "+
-				"grant 'list %s' at cluster scope and re-run", argoApplicationResource, argoApplicationResource),
+			fmt.Sprintf("cannot list %s %s, so the components Argo CD deploys cannot be read; "+
+				"grant 'list %s' %s and re-run", argoApplicationResource, listScope(namespace),
+				argoApplicationResource, listPermissionScope(namespace)),
 			err, errCtx)
 	}
 

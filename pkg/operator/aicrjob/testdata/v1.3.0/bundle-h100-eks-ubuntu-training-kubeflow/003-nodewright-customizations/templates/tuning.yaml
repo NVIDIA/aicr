@@ -54,7 +54,9 @@ spec:
   autoTaintNewNodes: true
   # Dynamic: Supports --accelerated-node-toleration CLI flag
   additionalTolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: nvidia.com/gpu
+      operator: Exists
   # Dynamic: Supports --accelerated-node-selector CLI flag.
   # No nvidia.com/gpu.present fallback here, unlike tuning-rke2.yaml: that label
   # is emitted by GFD, which ships inside gpu-operator, and gpu-operator lists
@@ -65,6 +67,9 @@ spec:
   # runtimeRequired and the provisioner's runtime-required pre-taint exist to
   # enforce. tuning-rke2.yaml is safe because VR200 is a deliberate day-2 flow
   # on an already-labeled cluster (docs/integrator/rke2-vr200-setup.md).
+  nodeSelectors:
+    matchLabels:
+      pool: gpu
   # Dynamic: Supports --workload-selector CLI flag
   # Tuning
   packages:

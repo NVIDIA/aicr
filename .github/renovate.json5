@@ -199,7 +199,8 @@
     // Low-blast-radius managers where patch / digest bumps almost never break.
     // minimumReleaseAge raised from the 3-day global default to 7 days because
     // these bumps skip human review — the cooldown is the only line of defense
-    // against a malicious release sneaking through.
+    // against a malicious release sneaking through. Digest updates keep the
+    // 7-day cooldown but not the auto-merge: see the digest rule below.
     {
       matchUpdateTypes: ["patch", "pin", "digest"],
       matchManagers: ["gomod"],
@@ -214,7 +215,8 @@
     // (helm, kubectl, kind, kwok, chainsaw, karpenter, gpu-operator,
     // kindest/node, CUDA, Go toolchain, node, hugo, nvkind) requires a
     // human eye on the PR even for patch bumps. Same 7-day cooldown as the
-    // managers rule above; auto-merged items get the longer runway.
+    // managers rule above; auto-merged items get the longer runway. As there,
+    // digest updates do not auto-merge.
     {
       matchUpdateTypes: ["patch", "pin", "digest"],
       matchManagers: ["custom.regex"],
@@ -238,29 +240,39 @@
       platformAutomerge: true,
     },
 
-    // ---- Auto-merge: digest rotations in component manifests ----
-    // Scoped to digest/pin deliberately. A digest rotation re-pins the same
-    // tag as upstream rebuilds it (ADR-006), which is mechanical; a tag bump
-    // changes what the component actually deploys and keeps a human on it.
-    //
-    // These bumps also change two derived artifacts —
+    // ---- Digest rotations in component manifests: 7-day cooldown ----
+    // A digest rotation re-pins the same tag as upstream rebuilds it
+    // (ADR-006). It also changes two derived artifacts —
     // pkg/bundler/testdata/stock_render_golden.yaml and
     // docs/user/container-images.md — that Renovate cannot regenerate for
     // itself: postUpgradeTasks run inside the Renovate image, which ships
     // neither Go nor Helm, while `make bom-docs` needs both plus network
     // chart pulls. So these PRs fail their own gate until someone
-    // regenerates, and platformAutomerge is what makes that outcome safe:
-    // it hands the merge to GitHub, which merges only once the required
-    // `gate` check passes. #2678 broke main because it was merged ten
-    // seconds before its gate started running; a PR left open until it is
-    // green is the failure mode to prefer.
+    // regenerates; the aicr-batching-bot-prs skill does both.
     {
       matchManagers: ["kubernetes"],
       matchUpdateTypes: ["digest", "pin"],
       minimumReleaseAge: "7 days",
-      automerge: true,
-      automergeType: "pr",
-      platformAutomerge: true,
+    },
+
+    // ---- Digest updates never auto-merge ----
+    // Renovate attaches no release date to most digest updates (an image
+    // digest rotation, or a Go pseudo-version on a tagged base such as
+    // sigstore/protobuf-specs), and minimumReleaseAgeBehaviour defaults to
+    // "timestamp-required", so their renovate/stability-days check stays
+    // pending however old the digest is. That check is not required on main
+    // either, so GitHub auto-merge lands such a PR the first time its gate
+    // passes, cooldown or not (#3784). This rule overrides the auto-merge
+    // rules above, and Renovate arms auto-merge on a branch only when every
+    // update in it auto-merges, so a group that carries a digest beside patch
+    // updates is not armed either. Renovate never disarms a PR it armed
+    // earlier; the aicr-batching-bot-prs skill disarms any that carries a
+    // digest, and lands a digest once its PR has carried it for 7 days.
+    // TestRenovateDigestUpdatesNeverAutomerge holds this rule below every
+    // automerge: true.
+    {
+      matchUpdateTypes: ["digest"],
+      automerge: false,
     },
     // Digests in CRD fields (the crd-digest customManager) get digest PRs
     // only, and none auto-merge. A digest's tag is recorded only beside it

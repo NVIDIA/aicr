@@ -28,11 +28,29 @@ reviews:
     drafts: true
     base_branches:
       - ".*"
+  # The ci-safety pre-merge check (.coderabbit/pre-merge-checks/) must see every
+  # file the go command compiles or reads to resolve modules, and the npm
+  # lockfile the docs gate installs from, so nothing is excluded here, and these
+  # exact CodeRabbit default exclusions are lifted. An
+  # exact default pattern lifts only that default; any other pattern here would
+  # turn this list into an allowlist.
   path_filters:
-    - "!testdata/**"
-    - "!dist/**"
-    - "!**/*_generated.go"
-    - "!**/zz_generated_*.go"
+    - "**/*.pb.go"
+    - "**/*.pb.gw.go"
+    - "**/*.work"
+    - "**/*.sum"
+    - "**/package-lock.json"
+    - "**/generated/**"
+    - "**/@generated/**"
+    - "**/__generated__/**"
+    - "**/__generated/**"
+    - "**/_generated/**"
+    - "**/gen/**"
+    - "**/@gen/**"
+    - "**/__gen__/**"
+    - "**/__gen/**"
+    - "**/_gen/**"
+    - "**/*.generated.*"
   tools:
     golangci-lint:
       enabled: false

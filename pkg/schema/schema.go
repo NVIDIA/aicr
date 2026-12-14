@@ -160,8 +160,20 @@ type Options struct {
 	// authored one it is not. ComponentRef.Source carries no omitempty, so the
 	// encoder always writes it -- but only 17 of the 110 committed overlays set
 	// it, and marking it required published a schema that rejected the other 93.
+	//
+	// A field tagged schema:"emitted" is left out of an authored artifact's
+	// schema: AICR writes it, and its loaders reject an authored value.
+	// Publishing it would freeze it into the authored contract at the next
+	// baseline, where removing it counts as a break.
 	Authored bool
 }
+
+// schemaTag is the struct tag key Generate reads, and schemaTagEmitted its
+// only value; see Options.Authored.
+const (
+	schemaTag        = "schema"
+	schemaTagEmitted = "emitted"
+)
 
 // Generate derives a JSON Schema from a Go type.
 //
@@ -303,7 +315,7 @@ func collectFields(target reflect.Type, opts Options, seen map[reflect.Type]bool
 		field := target.Field(i)
 
 		name, omitempty, skip := jsonFieldName(field)
-		if skip {
+		if skip || (opts.Authored && field.Tag.Get(schemaTag) == schemaTagEmitted) {
 			continue
 		}
 

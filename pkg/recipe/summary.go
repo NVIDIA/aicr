@@ -121,6 +121,9 @@ func BuildSummary(r *RecipeResult) (*Summary, error) {
 	if r == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required to build a summary")
 	}
+	// A recipe saved by an earlier release is summarized as a recipe
+	// resolved now would be.
+	r = r.InCurrentSpellings()
 
 	s := &Summary{
 		APIVersion:      RecipeSummaryAPIVersion,

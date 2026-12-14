@@ -903,6 +903,40 @@ func TestParseBundleConfig_AppName(t *testing.T) {
 	}
 }
 
+func TestParseBundleConfig_SizeMemory(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		target    string
+		wantSize  bool
+		wantCount int
+		wantErr   bool
+	}{
+		{name: "nodes alone does not size", target: "/v1/bundle?nodes=200"},
+		{name: "nodes with size-memory", target: "/v1/bundle?nodes=200&size-memory=true", wantSize: true, wantCount: 200},
+		{name: "size-memory without nodes", target: "/v1/bundle?size-memory=true", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := ParseBundleConfig(httptest.NewRequest("POST", tt.target, nil))
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseBundleConfig() error = %v", err)
+			}
+			if cfg.SizeMemory() != tt.wantSize || cfg.SizingNodeCount() != tt.wantCount {
+				t.Errorf("SizeMemory() = %v, SizingNodeCount() = %d, want %v, %d",
+					cfg.SizeMemory(), cfg.SizingNodeCount(), tt.wantSize, tt.wantCount)
+			}
+		})
+	}
+}
+
 func TestSupportedBundleQueryParametersIncludesEveryParsedParameter(t *testing.T) {
 	t.Parallel()
 	// A parameter parseQueryParams reads must also pass the server's strict
@@ -910,6 +944,7 @@ func TestSupportedBundleQueryParametersIncludesEveryParsedParameter(t *testing.T
 	for _, name := range []string{
 		bundleQuerySplit, bundleQuerySerial, bundleQueryVendorCharts, bundleQueryBundlers,
 		bundleQueryRuntimeMetricsSeries, bundleQueryRuntimeMetricsNamespace,
+		bundleQueryNodes, bundleQuerySizeMemory,
 	} {
 		if _, ok := SupportedBundleQueryParameters()[name]; !ok {
 			t.Errorf("SupportedBundleQueryParameters() lacks %q", name)

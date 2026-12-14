@@ -28,9 +28,9 @@ import (
 	"aicr.run/pkg/operator/registry/registrytest"
 )
 
-// groupPaths is one placement group's paths in AICR v1.0.0's
+// groupPaths is one placement group's paths in AICR v1.3.0's
 // recipes/registry.yaml nodeScheduling
-// (testdata/v1.0.0/registry-node-scheduling.json).
+// (testdata/v1.3.0/registry-node-scheduling.json).
 type groupPaths struct {
 	NodeSelectorPaths []string `json:"nodeSelectorPaths"`
 	TolerationPaths   []string `json:"tolerationPaths"`
@@ -56,7 +56,7 @@ func valueAt(values map[string]any, path string) (any, bool) {
 // readiness release follows and depends on its parent.
 func TestPlacementAtEveryAICRSchedulingPath(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "aicrjob", "testdata", "v1.0.0", "registry-node-scheduling.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "aicrjob", "testdata", "v1.3.0", "registry-node-scheduling.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestPlacementAtEveryAICRSchedulingPath(t *testing.T) {
 		}
 	}
 	in := buildInput(t)
-	in.Bundle = readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.0.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
+	in.Bundle = readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.3.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
 	built, err := Build(context.Background(), &fakeDelivery{archive: registrytest.TarGz(t, map[string]string{"c/Chart.yaml": "name: c"})}, in)
 	if err != nil {
 		t.Fatalf("Build() = %v", err)
@@ -116,9 +116,9 @@ func TestPlacementAtEveryAICRSchedulingPath(t *testing.T) {
 				checked++
 			}
 			for _, path := range p.TolerationPaths {
-				// AICR v1.0.0 replaces tolerations group by group, accelerated
-				// last, so a path both groups declare (node-wide DaemonSets)
-				// carries only the accelerated toleration.
+				// AICR replaces tolerations group by group, accelerated last,
+				// so a path both groups declare (node-wide DaemonSets) carries
+				// only the accelerated toleration.
 				expect := want[group].toleration
 				if group == "system" && slices.Contains(groups["accelerated"].TolerationPaths, path) {
 					expect = want["accelerated"].toleration

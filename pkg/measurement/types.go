@@ -33,9 +33,12 @@ const (
 	KeyGPUModel  = "model"
 	KeyGPUCount  = "gpu-count"
 
-	// GPU hardware detection keys (NFD-based, no driver required)
+	// GPU hardware detection keys. Detection itself is NFD-based and needs no
+	// driver; driver-version is a kernel-file read, present only while the
+	// module is loaded.
 	KeyGPUPresent         = "gpu-present"
 	KeyGPUDriverLoaded    = "driver-loaded"
+	KeyGPUDriverVersion   = "driver-version"
 	KeyGPUDetectionSource = "detection-source"
 )
 
@@ -78,6 +81,9 @@ const (
 // recipe validation, diff indexing, fingerprint) working unchanged. Lifting
 // that limit is a deliberate future step.
 type Type string
+
+// SubtypeK8sWorkloadImages identifies per-container workload image observations.
+const SubtypeK8sWorkloadImages = "workload-images"
 
 // String returns the string representation of the measurement Type.
 func (mt Type) String() string {

@@ -719,6 +719,7 @@ spec:
       workloadSelector:
         app: training
       nodes: 12
+      sizeMemory: true
       storageClass: fast
       sharedStorageClass: shared
     runtimeMetrics:
@@ -764,6 +765,9 @@ func TestConfig_BundleOptions(t *testing.T) {
 	}
 	if got, want := opts.Nodes, 12; got != want {
 		t.Errorf("Nodes = %d, want %d", got, want)
+	}
+	if !opts.SizeMemory {
+		t.Error("SizeMemory = false, want true")
 	}
 	// Distinct values: a swap between these two same-typed fields is
 	// invisible to the drift guard and to any fixture that reuses one value.

@@ -47,7 +47,7 @@ const (
 	jobsNS      = "aicr-jobs"
 	discoveryNS = "aicr-discovery"
 	validateNS  = "aicr-validation"
-	aicrImage   = "ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433"
+	aicrImage   = "ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304"
 )
 
 var (
@@ -112,7 +112,7 @@ func testContext(t *testing.T) context.Context {
 
 func testConfig() *config.Config {
 	c := config.Defaults()
-	c.AICRVersion = "v1.0.0"
+	c.AICRVersion = "v1.3.0"
 	c.AICRImage = aicrImage
 	c.RegistryRepository = "oci://registry.test:5000/aicr/cluster"
 	c.RegistryPlainHTTP = true
@@ -278,7 +278,7 @@ func failReporting(t *testing.T, ctx context.Context, job *batchv1.Job, exitCode
 }
 
 // succeedReporting completes a Job whose pod leaves message as its
-// termination message, as AICR v1.1.0 does with --image-refs.
+// termination message, as AICR does with --image-refs.
 func succeedReporting(t *testing.T, ctx context.Context, job *batchv1.Job, message string) {
 	t.Helper()
 	exited(t, ctx, job, 0, message)

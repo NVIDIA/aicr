@@ -94,6 +94,7 @@ type buildConfig struct {
 	accountingMode       *AccountingMode
 	runtimeInventoryMode *RuntimeInventoryMode
 	tcpxoInterfaces      *[]NetworkInterfaceMapping
+	deferCRDOwnership    bool
 }
 
 // WithAccountingMode selects the Slurm accounting ownership mode for one

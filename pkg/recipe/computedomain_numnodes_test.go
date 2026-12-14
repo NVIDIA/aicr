@@ -263,7 +263,7 @@ func TestComputeDomainScannerCases(t *testing.T) {
 // vacuous-pass guard; if the catalog's only real manifest were removed, that
 // guard would still see a non-zero count and pass while verifying nothing.
 //
-// The live case is the VR200 NCCL runtime, whose header records the
+// The live case is the Vera Rubin NVL72 NCCL runtime, whose header records the
 // ComputeDomain an operator must pre-create before a runtime-ref validate run
 // — numNodes and all — while the file itself ships only a TrainingRuntime.
 func TestComputeDomainDetectionIgnoresProse(t *testing.T) {

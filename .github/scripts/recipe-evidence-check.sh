@@ -109,6 +109,29 @@ _strip_profile_suffix() {
 # the dir (falling back to the PR base for a dir deleted at HEAD) and strip
 # the exact lowercased suffix to recover the overlay slug.
 evidence_dir_overlay() {
+  current_recipe_slug "$(_evidence_dir_overlay "$1")"
+}
+
+# earlier_recipe_slug / current_recipe_slug — the Vera Rubin NVL72 overlays
+# were renamed with their accelerator value, and the evidence published before
+# that stays in the directory named for the recipe as it was attested. Both
+# spellings name one overlay; these map between them (and are the identity for
+# every other slug). Mirrors pkg/recipe CurrentRecipeName.
+earlier_recipe_slug() {
+  case "$1" in
+    vera-rubin-nvl72|vera-rubin-nvl72-*) printf 'vr200%s\n' "${1#vera-rubin-nvl72}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+current_recipe_slug() {
+  case "$1" in
+    vr200|vr200-*) printf 'vera-rubin-nvl72%s\n' "${1#vr200}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+_evidence_dir_overlay() {
   local dirslug="$1" pf prof
   shopt -s nullglob
   local pfs=( "recipes/evidence/${dirslug}"/*/*.yaml )
@@ -133,8 +156,10 @@ evidence_dir_overlay() {
 # profile maps back to it. A sibling overlay's dir that merely shares the
 # slug as a prefix maps to itself and is excluded.
 pointer_dirs_for_slug() {
-  local slug="$1" d dslug
+  local slug="$1" d dslug earlier
   if [[ -d "recipes/evidence/${slug}" ]]; then printf '%s\n' "$slug"; fi
+  earlier=$(earlier_recipe_slug "$slug")
+  if [[ "$earlier" != "$slug" && -d "recipes/evidence/${earlier}" ]]; then printf '%s\n' "$earlier"; fi
   shopt -s nullglob
   local dirs=( "recipes/evidence/${slug}-"*/ )
   shopt -u nullglob
@@ -386,9 +411,13 @@ echo "Affected leaf overlays: ${count}"
 # profiled recipe would silently demote it to "no evidence yet" instead of
 # surfacing the "evidence pointer removed" de-protection row.
 base_pointer_dirs_for_slug() {
-  local slug="$1" d
+  local slug="$1" d earlier
   if [[ -n "$(git ls-tree -r --name-only "${BASE_SHA}" -- "recipes/evidence/${slug}/" 2>/dev/null)" ]]; then
     printf '%s\n' "$slug"
+  fi
+  earlier=$(earlier_recipe_slug "$slug")
+  if [[ "$earlier" != "$slug" && -n "$(git ls-tree -r --name-only "${BASE_SHA}" -- "recipes/evidence/${earlier}/" 2>/dev/null)" ]]; then
+    printf '%s\n' "$earlier"
   fi
   while IFS= read -r d; do
     [[ -z "$d" || "$d" == "$slug" ]] && continue
@@ -739,7 +768,9 @@ while IFS= read -r slug; do
       fi
     fi
 
-    echo "| \`$(md_escape "$row_slug")\` | \`$(md_escape "$source")\` | \`$(md_escape "$pointer_id")\` | ${verify_cell} | ${digest_cell} |" >> "$REPORT_OUT"
+    # The row names the recipe as it resolves today; the pointer keeps the
+    # directory it was published under.
+    echo "| \`$(md_escape "$(current_recipe_slug "$row_slug")")\` | \`$(md_escape "$source")\` | \`$(md_escape "$pointer_id")\` | ${verify_cell} | ${digest_cell} |" >> "$REPORT_OUT"
     rows_written=$((rows_written + 1))
   done
 done < <(echo "$protected" | jq -r '.[]')

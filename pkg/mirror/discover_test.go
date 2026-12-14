@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm"
@@ -142,6 +143,45 @@ spec:
 				},
 			},
 			wantImages: 2,
+			wantCharts: 1,
+			wantComps:  1,
+		},
+		{
+			name: "helm component passing images as container args and env",
+			rec: &recipe.RecipeResult{
+				APIVersion: recipe.RecipeResultAPIVersion,
+				ComponentRefs: []recipe.ComponentRef{
+					{
+						Name:    "kube-prometheus-stack",
+						Type:    recipe.ComponentTypeHelm,
+						Source:  "https://prometheus-community.github.io/helm-charts",
+						Chart:   "kube-prometheus-stack",
+						Version: "88.6.5",
+					},
+				},
+			},
+			helmRenderer: &helmtest.MockRenderer{
+				Rendered: map[string][]byte{
+					"kube-prometheus-stack": []byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-operator
+spec:
+  template:
+    spec:
+      containers:
+      - name: operator
+        image: quay.io/prometheus-operator/prometheus-operator:v0.93.1
+        args:
+        - --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1
+        env:
+        - name: THANOS_IMAGE
+          value: quay.io/thanos/thanos:v0.42.4
+`),
+				},
+			},
+			wantImages: 3,
 			wantCharts: 1,
 			wantComps:  1,
 		},
@@ -1247,5 +1287,39 @@ func TestDiscover_SourceOnlyFallbackShape(t *testing.T) {
 	}
 	if got := list.Charts[0].Chart; got != "gpu-operator" {
 		t.Errorf("ChartRef.Chart = %q, want fallback %q", got, "gpu-operator")
+	}
+}
+
+// A value override that sets the tuning accelerator in the earlier spelling
+// is announced once, as the bundler announces it. The current spelling is
+// not.
+func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		notices int
+	}{
+		{"the earlier value", "vr200", 1},
+		{"the current value", "vera-rubin-nvl72", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var notices []deprecation.Notice
+			previous := warnDeprecated
+			warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+			t.Cleanup(func() { warnDeprecated = previous })
+
+			_, err := prepareMirrorCandidate(t.Context(), &recipe.RecipeResult{},
+				map[string]map[string]string{"nodewright-customizations": {"accelerator": tt.value}})
+			if err != nil {
+				t.Fatalf("prepareMirrorCandidate: %v", err)
+			}
+			if len(notices) != tt.notices {
+				t.Fatalf("warned %d times (%+v), want %d", len(notices), notices, tt.notices)
+			}
+			if tt.notices == 1 && !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
+				t.Errorf("the notice %q does not name the replacement", notices[0].Message())
+			}
+		})
 	}
 }

@@ -51,7 +51,7 @@ type PushOptions struct {
 	AICRVersion string
 
 	// PredicateType is the in-toto predicate type of the bundle's
-	// statement (PredicateTypeV1, V2, or V3). It feeds the OCI manifest's
+	// statement (PredicateTypeV1, V2, V3, or V4). It feeds the OCI manifest's
 	// org.opencontainers.image.description annotation so the bundle is not
 	// mislabeled under a different predicate version in registry UIs.
 	// Empty falls back to a version-neutral description.

@@ -43,6 +43,13 @@ helm upgrade aicr-operator oci://ghcr.io/nvidia/charts/aicr-operator \
   --version "${VERSION}" --namespace aicr-system -f values.yaml
 ```
 
+- The operator supports AICR v1.3.0 and later. Move a runtime on an earlier
+  AICR to v1.3.0 with the operator it runs now before this upgrade
+  ([operations](operations.md#upgrading-aicr-within-v1)): the new chart
+  refuses a lower `aicr.version`, and its default AICR can be one that
+  assesses the move `blocked`. If the operator was upgraded first, set the
+  three `aicr` values to v1.3.0's; a runtime on v1.0.x instead needs
+  `helm rollback`, since it must pass through v1.1.2 or v1.2.0.
 - The CRDs are chart templates, not `crds/` files, so `helm upgrade` updates
   them. Their schema reaches existing objects at once.
 - `--reuse-values` is not supported. Helm then renders the new chart with the
@@ -52,10 +59,10 @@ helm upgrade aicr-operator oci://ghcr.io/nvidia/charts/aicr-operator \
   and the operator uses its own default. To carry the previous release's
   values forward, use `--reset-then-reuse-values`, which applies them over the
   new chart's defaults.
-- With `aicr.version` v1.0.x, add `--force-conflicts`: AICR v1.0.x relabels
-  the discovery and validation namespaces, and Helm 4 then reports a
-  server-side apply conflict on their `app.kubernetes.io/managed-by` label
-  ([troubleshooting](troubleshooting.md)).
+- If AICR v1.0.x ever ran in the cluster, or the AICR CLI ran by hand in the
+  discovery or validation namespace, add `--force-conflicts`: either relabels
+  the namespace, and Helm 4 then reports a server-side apply conflict on its
+  `app.kubernetes.io/managed-by` label ([troubleshooting](troubleshooting.md)).
 - A rollout in progress resumes from its durable state under the new operator
   with the same approval, and its in-flight step is not written twice.
 - The upgrade itself creates no rollout unless the new operator renders
@@ -91,8 +98,9 @@ The supported order:
    approved removal rollout deletes every release first
    ([stuck finalizers](troubleshooting.md#clusterruntime)).
 2. **Uninstall the chart:** `helm uninstall aicr-operator --namespace aicr-system`.
-   To reinstall later after AICR v1.0.x ran, first give the kept discovery and
-   validation namespaces their `managed-by=Helm` label back
+   To reinstall later after AICR v1.0.x ran, or after the AICR CLI ran by hand
+   in those namespaces, first give the kept discovery and validation
+   namespaces their `managed-by=Helm` label back
    ([troubleshooting](troubleshooting.md)).
 3. **Optionally, remove what Helm keeps,** once nothing will adopt the stack
    again: the operator, Job, discovery and validation namespaces (the

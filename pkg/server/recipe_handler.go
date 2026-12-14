@@ -30,6 +30,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
@@ -133,6 +134,7 @@ func (h *recipeHandler) HandleRecipes(w http.ResponseWriter, r *http.Request) {
 		if profile, err = singleQueryValue(r, keyProfile); err != nil {
 			break
 		}
+		markDeprecatedAccelerator(w, acceleratorQueryValue(r))
 		criteria, err = recipe.ParseCriteriaFromRequest(r, h.client.CriteriaRegistry())
 	case http.MethodPost:
 		// Bound request body to defend against memory exhaustion.
@@ -177,6 +179,7 @@ func (h *recipeHandler) HandleRecipes(w http.ResponseWriter, r *http.Request) {
 				profile, err = resolvePOSTProfileSelection(r, envelope.Profile)
 			}
 			if err == nil {
+				markDeprecatedCriteria(w, criteria)
 				err = validateStrictCriteria(criteria, h.client.CriteriaRegistry())
 			}
 		}
@@ -323,6 +326,7 @@ func (h *recipeHandler) parseQueryPOSTBody(
 		return nil, nil, true
 	}
 	if req.Criteria != nil {
+		markDeprecatedCriteria(w, req.Criteria)
 		validateErr := validateStrictCriteria(req.Criteria, h.client.CriteriaRegistry())
 		if validateErr != nil {
 			WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
@@ -369,6 +373,7 @@ func (h *recipeHandler) handleQuery(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		markDeprecatedAccelerator(w, acceleratorQueryValue(r))
 		criteria, err = recipe.ParseCriteriaFromRequest(r, h.client.CriteriaRegistry())
 	case http.MethodPost:
 		req, bodyProfile, handled := h.parseQueryPOSTBody(w, r, logger)
@@ -620,6 +625,34 @@ func validateEnvelopeProfile(data []byte, contentType string, profile *string) e
 			"profile must be a string in name=value form; null is not allowed")
 	}
 	return nil
+}
+
+// markDeprecatedAccelerator attaches the deprecation response headers when a
+// request names a deprecated accelerator value. Only that value is
+// deprecated, not the operation or the parameter, so the headers are
+// conditional. It runs before parsing because parsing normalizes the value,
+// and before any body is written.
+func markDeprecatedAccelerator(w http.ResponseWriter, raw string) {
+	if notice, ok := recipe.DeprecatedAcceleratorNotice(raw); ok {
+		deprecation.SetHTTPHeaders(w.Header(), notice)
+	}
+}
+
+// markDeprecatedCriteria is markDeprecatedAccelerator for a decoded body.
+func markDeprecatedCriteria(w http.ResponseWriter, criteria *recipe.Criteria) {
+	if criteria != nil {
+		markDeprecatedAccelerator(w, string(criteria.Accelerator))
+	}
+}
+
+// acceleratorQueryValue returns the accelerator a GET request names, under
+// either spelling of the parameter.
+func acceleratorQueryValue(r *http.Request) string {
+	query := r.URL.Query()
+	if value := query.Get("accelerator"); value != "" {
+		return value
+	}
+	return query.Get("gpu")
 }
 
 // validateStrictCriteria applies constraints specific to the strict v2 envelope

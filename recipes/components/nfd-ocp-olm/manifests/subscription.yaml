@@ -13,20 +13,70 @@
 # limitations under the License.
 
 {{- $v := index .Values "nfd-ocp-olm" }}
+{{- /* An explicit startingCSV wins; otherwise openshiftVersion selects the reviewed build for that release. */}}
+{{- $csv := $v.subscription.startingCSV }}
+{{- $release := $v.openshiftVersion }}
+{{- $kind := printf "%T" $release }}
+{{- if and (not $csv) (ne $kind "<nil>") (or (ne $kind "string") (ne (toString $release) "")) }}
+{{- $minor := toString $release }}
+{{- /* --set 4.20 arrives as the number 4.2; every pinned release has a two-digit minor. */}}
+{{- if eq $kind "float64" }}
+{{- $minor = printf "%.2f" $release }}
+{{- if ne (trimSuffix "0" $minor) (printf "%v" $release) }}
+{{- fail (printf "nfd-ocp-olm: openshiftVersion %v is not an OpenShift minor release such as 4.20" $release) }}
+{{- end }}
+{{- end }}
+{{- if not (and (eq (toString $v.subscription.name) "nfd") (eq (toString $v.subscription.channel) "stable")) }}
+{{- fail (printf "nfd-ocp-olm: openshiftVersion selects a build of package nfd on channel stable, not package %v on channel %v; set subscription.startingCSV instead" $v.subscription.name $v.subscription.channel) }}
+{{- end }}
+{{- $pins := $v.subscription.pins }}
+{{- if and $pins (ne (printf "%.3s" (printf "%T" $pins)) "map") }}
+{{- fail (printf "nfd-ocp-olm: subscription.pins must map OpenShift releases to CSVs, not %v" $pins) }}
+{{- end }}
+{{- with $pins }}
+{{- $csv = index . $minor }}
+{{- end }}
+{{- if not $csv }}
+{{- $known := "" }}
+{{- range $k, $_ := $v.subscription.pins }}
+{{- $known = printf "%s %s" $known $k }}
+{{- end }}
+{{- fail (printf "nfd-ocp-olm: no NFD build is pinned for openshiftVersion %q; pinned releases:%s" $minor $known) }}
+{{- end }}
+{{- end }}
+{{- /* An explicit installPlanApproval wins; otherwise Manual holds a pin, Automatic follows the channel. */}}
+{{- $approval := $v.subscription.installPlanApproval | default "" }}
+{{- if not $approval }}
+{{- $approval = "Automatic" }}
+{{- if $csv }}
+{{- $approval = "Manual" }}
+{{- end }}
+{{- end }}
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
   name: {{ $v.subscription.name }}
   namespace: {{ $v.namespace }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "10"
-    helm.sh/hook-delete-policy: before-hook-creation
+    # A release resource, not a Helm hook: Flux deletes and re-creates hooks
+    # on every upgrade, and OLM fails to resolve a new Subscription for an
+    # installed CSV held behind its channel head (#3660). The
+    # operators.coreos.com CRDs ship with OpenShift, so no hook is needed to
+    # order this after its CRD.
+    aicr/skip-hook-validation: "true"
+    {{- if eq (toString $approval) "Manual" }}
+    # Manual approval keeps the next version waiting for approval, which
+    # Argo CD reports as Progressing for as long as it waits.
+    argocd.argoproj.io/ignore-healthcheck: "true"
+    {{- end }}
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
   channel: {{ $v.subscription.channel }}
+  {{- with $csv }}
+  startingCSV: {{ . | quote }}
+  {{- end }}
   name: {{ $v.subscription.name }}
   source: {{ $v.subscription.source }}
   sourceNamespace: {{ $v.subscription.sourceNamespace }}
-  installPlanApproval: {{ $v.subscription.installPlanApproval }}
+  installPlanApproval: {{ $approval }}

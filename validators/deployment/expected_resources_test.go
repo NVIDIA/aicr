@@ -782,202 +782,6 @@ func TestCheckExpectedResources_SurfacesMultipleNodewrightFailures(t *testing.T)
 	}
 }
 
-// TestExtractNodewrightNamesFromManifest exercises the narrow manifest parser
-// directly. The most important case is Codex's: tuning-gke.yaml's filename
-// suggests "tuning-gke" but the actual metadata.name is "tuning".
-func TestExtractNodewrightNamesFromManifest(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		content []byte
-		want    []string
-	}{
-		{
-			name: "simple single-document manifest",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: tuning
-spec:
-  runtimeRequired: true
-`),
-			want: []string{"tuning"},
-		},
-		{
-			name: "renamed kind (nodewright-operator v0.18.0) is captured too",
-			content: []byte(`---
-apiVersion: nodewright.nvidia.com/v1alpha1
-kind: NodeWright
-metadata:
-  name: tuning
-spec:
-  runtimeRequired: true
-`),
-			want: []string{"tuning"},
-		},
-		{
-			name: "multi-document manifest — both Skyhook names captured",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: first
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: second
-`),
-			want: []string{"first", "second"},
-		},
-		{
-			name: "mixed kinds — non-Skyhook documents ignored",
-			content: []byte(`---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: my-cm
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: tuning
-`),
-			want: []string{"tuning"},
-		},
-		{
-			name: "Helm template preamble — not-valid-YAML lines do not break extraction",
-			content: []byte(`{{- $cust := index .Values "nodewright-customizations" }}
-{{- if ne (toString (index $cust "enabled")) "false" }}
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-  labels:
-    app.kubernetes.io/part-of: nodewright-operator
-  name: tuning
-  namespace: {{ .Release.Namespace }}
-spec:
-  runtimeRequired: true
-  additionalTolerations:
-    {{- if $cust.acceleratedTolerations }}
-    {{- toYaml $cust.acceleratedTolerations | nindent 4 }}
-    {{- end }}
-{{- end }}
-`),
-			want: []string{"tuning"},
-		},
-		{
-			name:    "empty content",
-			content: []byte(""),
-			want:    nil,
-		},
-		{
-			name: "templated name — skipped (validator cannot evaluate Helm at validate time)",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: {{ .Chart.Name }}
-`),
-			want: nil,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := extractNodewrightNamesFromManifest(tc.content)
-			if !stringSlicesEqual(got, tc.want) {
-				t.Fatalf("extractNodewrightNamesFromManifest(...) = %v, want %v", got, tc.want)
-				return
-			}
-		})
-	}
-}
-
-// TestExtractNodewrightNamesFromManifest_TuningGke is the regression test for
-// Codex's explicit ask: tuning-gke.yaml's metadata.name is "tuning", not
-// "tuning-gke". A basename-derived heuristic would get this wrong.
-func TestExtractNodewrightNamesFromManifest_TuningGke(t *testing.T) {
-	t.Parallel()
-
-	content, err := recipe.GetManifestContent("components/nodewright-customizations/manifests/tuning-gke.yaml")
-	if err != nil {
-		t.Fatalf("failed to load tuning-gke manifest: %v", err)
-		return
-	}
-
-	got := extractNodewrightNamesFromManifest(content)
-	want := []string{"tuning"}
-	if !stringSlicesEqual(got, want) {
-		t.Fatalf("extractNodewrightNamesFromManifest(tuning-gke.yaml) = %v, want %v (metadata.name is 'tuning', not the filename basename)", got, want)
-		return
-	}
-}
-
-// TestExpectedNodewrightNames_RenderAware pins the value-aware behavior added
-// for #1844: expectedNodewrightNames renders each manifest with the component's
-// effective values, so a CR gated off by those values drops out of the
-// extracted set. The `enabled: false` override exercises the same value-gate
-// mechanism the tuningEnabled=false gate will use on the single-package tuning
-// manifests — the whole Skyhook CR is suppressed, and the check tolerates its
-// absence rather than asserting a CR that was deliberately not rendered.
-func TestExpectedNodewrightNames_RenderAware(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		manifests []string
-		overrides map[string]any
-		want      []string
-	}{
-		{
-			name:      "tuning.yaml, default values → CR expected",
-			manifests: []string{"components/nodewright-customizations/manifests/tuning.yaml"},
-			overrides: nil,
-			want:      []string{"tuning"},
-		},
-		{
-			name:      "single-package tuning-generic.yaml, default values → CR expected",
-			manifests: []string{"components/nodewright-customizations/manifests/tuning-generic.yaml"},
-			overrides: nil,
-			want:      []string{"tuning"},
-		},
-		{
-			name:      "value gate suppresses the whole CR → nothing expected",
-			manifests: []string{"components/nodewright-customizations/manifests/tuning-generic.yaml"},
-			overrides: map[string]any{"enabled": false},
-			want:      nil,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ref := recipe.ComponentRef{
-				Name:          nodewrightCustomizationsComponent,
-				Namespace:     "skyhook",
-				ManifestFiles: tc.manifests,
-				Overrides:     tc.overrides,
-			}
-			got, err := expectedNodewrightNames(ref)
-			if err != nil {
-				t.Fatalf("expectedNodewrightNames() error = %v, want nil", err)
-				return
-			}
-			if !stringSlicesEqual(got, tc.want) {
-				t.Fatalf("expectedNodewrightNames() = %v, want %v", got, tc.want)
-				return
-			}
-		})
-	}
-}
-
 // TestNodewrightHealthCheckSuppressed pins the gate that skips the static
 // chainsaw health-check assert when the component's effective values suppress
 // the tuning Skyhook CR (#1844). Only the nodewright-customizations component is
@@ -1029,13 +833,15 @@ func TestNodewrightHealthCheckSuppressed(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := nodewrightHealthCheckSuppressed(tc.ref)
+			ctx := mustDeriveInputs(t, &validators.Context{Ctx: t.Context(),
+				ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{tc.ref}}})
+			got, _, err := gatedHealthCheckSuppressed(ctx, tc.ref)
 			if err != nil {
-				t.Fatalf("nodewrightHealthCheckSuppressed() error = %v, want nil", err)
+				t.Fatalf("gatedHealthCheckSuppressed() error = %v, want nil", err)
 				return
 			}
 			if got != tc.want {
-				t.Fatalf("nodewrightHealthCheckSuppressed() = %v, want %v", got, tc.want)
+				t.Fatalf("gatedHealthCheckSuppressed() = %v, want %v", got, tc.want)
 				return
 			}
 		})
@@ -1966,12 +1772,12 @@ func newDeploymentTestContextWithDiscovery(
 		ComponentRefs: refs,
 	}
 
-	return &validators.Context{
+	return deriveWhereReadable(&validators.Context{
 		Ctx:             context.Background(),
 		Clientset:       clientset,
 		DynamicClient:   dynClient,
 		ValidationInput: v1.ToValidationInput(rec),
-	}
+	})
 }
 
 // configureFakeDiscovery wires the fake clientset's Discovery service so that
@@ -2642,14 +2448,20 @@ func TestGatedHealthCheckSuppressed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			suppressed, reason, err := gatedHealthCheckSuppressed(
-				&validators.Context{Ctx: t.Context(), Clientset: k8sfake.NewClientset()}, tt.ref)
+			// The caller derives from the catalog; the check reads the result.
+			ctx := &validators.Context{Ctx: t.Context(), Clientset: k8sfake.NewClientset(),
+				ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{tt.ref}}}
+			deriveErr := withDerivedInputs(ctx)
 			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("gatedHealthCheckSuppressed() error = nil, want failure")
+				if deriveErr == nil {
+					t.Fatalf("deriving check inputs succeeded, want failure")
 				}
 				return
 			}
+			if deriveErr != nil {
+				t.Fatalf("deriving check inputs: %v", deriveErr)
+			}
+			suppressed, reason, err := gatedHealthCheckSuppressed(ctx, tt.ref)
 			if err != nil {
 				t.Fatalf("gatedHealthCheckSuppressed() error = %v", err)
 			}
@@ -2662,19 +2474,40 @@ func TestGatedHealthCheckSuppressed(t *testing.T) {
 		})
 	}
 
-	t.Run("canceled context stops manifest evaluation", func(t *testing.T) {
+	t.Run("canceled context stops the derivation", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithCancel(context.Background())
+		canceled, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, _, err := gatedHealthCheckSuppressed(&validators.Context{Ctx: ctx, Clientset: k8sfake.NewClientset()}, recipe.ComponentRef{
-			Name:          "gcp-driver-installer",
-			Type:          recipe.ComponentTypeHelm,
-			ManifestFiles: []string{installerManifest},
-		})
-		if err == nil {
-			t.Fatal("gatedHealthCheckSuppressed() error = nil, want cancellation")
+		ctx := &validators.Context{Ctx: canceled, Clientset: k8sfake.NewClientset(),
+			ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{
+				Name:          "gcp-driver-installer",
+				Type:          recipe.ComponentTypeHelm,
+				ManifestFiles: []string{installerManifest},
+			}}}}
+		if err := withDerivedInputs(ctx); err == nil {
+			t.Fatal("deriving check inputs with a canceled context succeeded, want cancellation")
 		}
 	})
+
+	// The check never falls back to the catalog built into its image: an
+	// input that lacks the derived result fails it.
+	gated := recipe.ComponentRef{Name: "gcp-driver-installer", Type: recipe.ComponentTypeHelm, ManifestFiles: []string{installerManifest}}
+	for name, input := range map[string]*v1.ValidationInput{
+		"input from an older caller": {InputVersion: 1, ComponentRefs: []recipe.ComponentRef{gated},
+			Catalog: &v1.CatalogInputs{Components: map[string]v1.ComponentInputs{gated.Name: {RendersNoObjects: true}}}},
+		"input without catalog inputs": {InputVersion: v1.ValidationInputVersion, ComponentRefs: []recipe.ComponentRef{gated}},
+		"input without an entry for the component": {InputVersion: v1.ValidationInputVersion, ComponentRefs: []recipe.ComponentRef{gated},
+			Catalog: &v1.CatalogInputs{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := &validators.Context{Ctx: t.Context(), Clientset: k8sfake.NewClientset(), ValidationInput: input}
+			suppressed, _, err := gatedHealthCheckSuppressed(ctx, gated)
+			if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest || suppressed {
+				t.Fatalf("gatedHealthCheckSuppressed() = %v, %v; want ErrCodeInvalidRequest and no suppression", suppressed, err)
+			}
+		})
+	}
 }
 
 // TestCheckExpectedResourcesFailsClosedOnExhaustedBudget is the regression test
@@ -2738,7 +2571,7 @@ func TestCheckExpectedResourcesReportsUnreachedWorkOnExhaustedBudget(t *testing.
 			Name:               networkOperatorComponent,
 			Namespace:          "network-operator",
 			HealthCheckAsserts: "apiVersion: v1\nkind: Namespace\n",
-			ManifestFiles:      []string{"components/network-operator/" + nicClusterPolicyManifestMarker + ".yaml"},
+			ManifestFiles:      []string{"components/network-operator/" + v1.NICClusterPolicyManifestMarker + ".yaml"},
 		},
 		{Name: draDriverComponent, Namespace: "nvidia-dra-driver"},
 	}
@@ -2863,14 +2696,14 @@ func TestEnabledGPUReadinessProbesSelection(t *testing.T) {
 			refs: []recipe.ComponentRef{{
 				Name:          networkOperatorComponent,
 				Namespace:     "net-ns",
-				ManifestFiles: []string{nicClusterPolicyManifestMarker + ".yaml"},
+				ManifestFiles: []string{v1.NICClusterPolicyManifestMarker + ".yaml"},
 			}},
 			want: []string{networkOperatorComponent},
 		},
 		{
 			name: "order follows the fixed nodewright → dra → rdma sequence, not ref order",
 			refs: []recipe.ComponentRef{
-				{Name: networkOperatorComponent, Namespace: "net-ns", ManifestFiles: []string{nicClusterPolicyManifestMarker + ".yaml"}},
+				{Name: networkOperatorComponent, Namespace: "net-ns", ManifestFiles: []string{v1.NICClusterPolicyManifestMarker + ".yaml"}},
 				{Name: draDriverComponent, Namespace: "dra-ns"},
 			},
 			want: []string{draDriverComponent, networkOperatorComponent},
@@ -3034,8 +2867,9 @@ func TestGatedHealthCheckSuppressed_DRANodeLabelerBundleRecipe(t *testing.T) {
 		if ref == nil {
 			t.Fatalf("opted-in bundle recipe lacks %s", draNodeLabelerComponent)
 		}
-		suppressed, reason, err := gatedHealthCheckSuppressed(
-			&validators.Context{Ctx: t.Context(), Clientset: k8sfake.NewClientset()}, *ref)
+		ctx := mustDeriveInputs(t, &validators.Context{Ctx: t.Context(), Clientset: k8sfake.NewClientset(),
+			ValidationInput: &v1.ValidationInput{ComponentRefs: refs}})
+		suppressed, reason, err := gatedHealthCheckSuppressed(ctx, *ref)
 		if err != nil {
 			t.Fatalf("gatedHealthCheckSuppressed() error = %v", err)
 		}

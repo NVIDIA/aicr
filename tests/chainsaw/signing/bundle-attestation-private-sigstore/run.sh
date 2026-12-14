@@ -88,7 +88,7 @@ KCTX="kind-${CLUSTER_NAME}"
 HELM_REPO_URL="https://sigstore.github.io/helm-charts"
 # Pinned chart/node versions come from .settings.yaml (the CI source of truth),
 # with hard-coded fallbacks if yq or the key is unavailable. Never use :latest.
-SCAFFOLD_CHART_VERSION="${SCAFFOLD_CHART_VERSION:-$(yq '.testing_tools.scaffold_chart // "0.6.109"' "${ROOT}/.settings.yaml" 2>/dev/null || echo '0.6.109')}"
+SCAFFOLD_CHART_VERSION="${SCAFFOLD_CHART_VERSION:-$(yq '.testing_tools.scaffold_chart // "0.6.126"' "${ROOT}/.settings.yaml" 2>/dev/null || echo '0.6.126')}"
 KIND_NODE_IMAGE="${KIND_NODE_IMAGE:-$(yq '.testing.kind_node_image // "kindest/node:v1.36.1"' "${ROOT}/.settings.yaml" 2>/dev/null || echo 'kindest/node:v1.36.1')}"
 
 FULCIO_PF_PORT="${FULCIO_PF_PORT:-8080}"

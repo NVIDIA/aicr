@@ -16,6 +16,7 @@ package validator
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -105,15 +106,15 @@ func (v *Validator) resolveBenchmarkRuntimeRef(ctx context.Context, vi *v1.Valid
 	defer cancel()
 	content, err := v.dataProvider.ReadFile(readCtx, relPath)
 	if err != nil {
-		// A canceled/deadline context surfaces as ErrCodeTimeout from the
-		// provider — propagate it as a timeout rather than mislabeling a
-		// transient fault as a bad recipe. Any other read failure (not-found,
-		// internal) is a ref the recipe cannot resolve: a recipe-authoring
-		// error the caller must fix, normalized to ErrCodeInvalidRequest.
-		if errors.IsTransient(err) {
-			// PropagateOrWrap keeps an already-coded provider error (e.g. the
-			// ErrCodeTimeout the DataProvider returns on ctx cancellation) intact;
-			// it only wraps a bare context error as ErrCodeTimeout with context.
+		// A canceled or expired context surfaces from the provider as
+		// ErrCodeCanceled or ErrCodeTimeout. Propagate it rather than
+		// mislabeling it as a bad recipe. Any other read failure (not-found,
+		// internal) is a ref the recipe cannot resolve. That is a
+		// recipe-authoring error the caller must fix, normalized to
+		// ErrCodeInvalidRequest.
+		if errors.IsTransient(err) || stderrors.Is(err, errors.New(errors.ErrCodeCanceled, "")) {
+			// PropagateOrWrap keeps an already-coded provider error intact.
+			// It only wraps a bare context error as ErrCodeTimeout with context.
 			return errors.PropagateOrWrap(err, errors.ErrCodeTimeout,
 				fmt.Sprintf("timed out resolving %s=%q (%q)",
 					v1.PerfConstraintNCCLBenchmarkRuntimeRef, raw, relPath))

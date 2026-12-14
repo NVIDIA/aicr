@@ -47,6 +47,10 @@ type ReportOptions struct {
 	// all-clear. Copied for the reason Source is.
 	AtRisk *AtRiskReport
 
+	// CRDOwners is the CRD owner check's answer, and nil for a run that did
+	// not scan. NewReport then fills the section as it does AtRisk.
+	CRDOwners *CRDOwnersReport
+
 	// Unproven names, per component, the cluster records that left it
 	// unversioned. NewReport copies each list onto that component's row.
 	Unproven map[string][]ReportUnproven
@@ -102,6 +106,10 @@ type Report struct {
 	// Decision 3: AICR blocking an upgrade over resources it does not own is a
 	// claim it has not earned.
 	AtRisk AtRiskReport `json:"atRisk" yaml:"atRisk"`
+
+	// CRDOwners is always present and stays out of Summary and FailsRun, as
+	// AtRisk does.
+	CRDOwners CRDOwnersReport `json:"crdOwners" yaml:"crdOwners"`
 }
 
 // ReportSource accounts for a cluster read: which cluster was read, how much
@@ -386,6 +394,10 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 	rep.AtRisk = AtRiskReport{Reason: NotScannedOffline}
 	if opts.AtRisk != nil {
 		rep.AtRisk = opts.AtRisk.clone()
+	}
+	rep.CRDOwners = CRDOwnersReport{Reason: NotScannedOffline}
+	if opts.CRDOwners != nil {
+		rep.CRDOwners = opts.CRDOwners.clone()
 	}
 	for _, r := range results {
 		rep.Components = append(rep.Components, reportComponent(r, opts.Deployer, opts.Unproven[r.Component]))

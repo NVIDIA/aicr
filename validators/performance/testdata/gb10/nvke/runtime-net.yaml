@@ -27,7 +27,7 @@
 # Passed on two Sparks with NGC PyTorch 25.11 (NCCL 2.28.8): NET/IB over both
 # functions with GDR off, 24.11 GB/s busbw at 16 GiB.
 #
-# Differences from the VR200 NET runtime, all forced by the hardware:
+# Differences from the Vera Rubin NVL72 NET runtime, all forced by the hardware:
 #
 #   One GPU and one RDMA request per worker, no multus annotation. The rank
 #   precheck discovers the devices from sysfs instead of walking net1..netN,
@@ -36,7 +36,7 @@
 #   The RoCE v2 GID must be the IPv4-mapped one, and the precheck pins its
 #   index rather than leave it to NCCL's auto-selection, so each rank proves
 #   the index NCCL uses holds one. A link-local IPv6 v2 GID can sit below it,
-#   so "lowest non-zero v2" (VR200) is not enough.
+#   so "lowest non-zero v2" (Vera Rubin NVL72) is not enough.
 #
 #   NCCL_CROSS_NIC=0. The two functions sit in different subnets with no route
 #   between them, so a QP from one function to the other function on the peer
@@ -46,7 +46,7 @@
 #   (CUDA 13.0, NCCL 2.28) is the tag measured on one GB10. Override with
 #   AICR_NCCL_RUNTIME_IMAGE.
 #
-# As on VR200, a rank that fails the precheck exits with an
+# As on Vera Rubin NVL72, a rank that fails the precheck exits with an
 # AICR_PRECHECK_FAILED line, which the validator reports as the failure
 # reason, so the check never passes on a pod-network fallback.
 

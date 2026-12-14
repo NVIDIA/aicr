@@ -104,14 +104,18 @@ The monitor classifies every failure and the workflow branches on it, so infra
 flakiness never pages like a security event. A tamper (consistency break) or
 identity failure opens a security tracking issue that mentions the maintainers
 and posts a Slack page. An operational failure (Sigstore/Rekor/TUF/GitHub-API
-trouble) pages no one: a single red hourly job with no issue is a transient blip
-that self-heals, and only after three consecutive failed runs does a calm
-`area/ci` "degraded" issue open. That same degraded issue also covers a `degraded`
-classification, which is different: the identity catch-up is not converging (the
-log outpacing the bounded per-run scan). There the monitor completed every pass
-and will not self-heal, so its issue body gives a concrete remediation (more scan
-budget per run, or triage a held finding) rather than "wait for upstream". The job
-still goes red on any failure, and a later clean run closes both the security and
+trouble) pages no one: a single red hourly job with no issue is usually a
+transient blip that clears on a later run, and only after three consecutive
+failed runs does a calm `area/ci` "degraded" issue open. A persistent operational
+failure is usually an upstream outage, but it can also be an upstream API change
+the monitor needs a fix for: the 2026-11-06 move of the v2 shard under `/api/v2`
+failed every run until [#4172](https://github.com/NVIDIA/aicr/pull/4172). Read
+the run log's error before waiting one out. That same degraded issue also covers
+a `degraded` classification, which is different: the identity catch-up is not
+converging (the log outpacing the bounded per-run scan). There the monitor
+completed every pass and will not self-heal, so its issue body gives a concrete
+remediation (more scan budget per run, or triage a held finding). The job still
+goes red on any failure, and a later clean run closes both the security and
 degraded issues.
 
 This protects the trust root every AICR consumer depends on: the release
@@ -198,33 +202,30 @@ identity scan is a cheap job that always finishes.
 
 ### Why our own tool, not the upstream reusable workflow
 
-The upstream `sigstore/rekor-monitor` reusable workflow selects its Rekor API
-version and discovers shards from Sigstore's **default** signing config,
-`signing_config.v0.2.json`. That config lists only Rekor v1 and, per Sigstore's
-[rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan, keeps v1 as
-the ecosystem default "for the foreseeable future". AICR opted into v2 **early**
-via a separate TUF target, `signing_config_rekor_v2.v0.2.json` (see `pkg/trust`),
-which the upstream tool never reads and exposes no flag to select. So pointing
-it at a v2 shard URL just falls through to v1 and fails.
+AICR opted into v2 **early** via a separate TUF target,
+`signing_config_rekor_v2.v0.2.json` (see `pkg/trust`). Sigstore's **default**
+signing config, `signing_config.v0.2.json`, lists only Rekor v1 and, per
+Sigstore's [rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan,
+stays the ecosystem default "for the foreseeable future". Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), the upstream `sigstore/rekor-monitor` read only the default
+config, so a v2 shard URL fell through to v1 and failed. From #1118 on it reads
+the v2 target first. AICR has not run the upstream reusable workflow against v2.
 
-`tools/rekor-monitor` closes exactly that gap: it reads the v2 signing config
-AICR actually signs against (`trust.ResolveSigningConfig`) and then reuses the
-upstream rekor-monitor **library** packages for the security-critical work (tile
-consistency proofs and identity search), so we do not reimplement
-transparency-log verification. To inspect the current v2 shard the way the tool
-resolves it:
+Upstream still has no release allowlist, no identity scan that resumes across
+runs and reports `degraded` when it stops converging, and no classification that
+lets the workflow page only on a security signal. `tools/rekor-monitor` adds
+those, reads the v2 signing config AICR signs against
+(`trust.ResolveSigningConfig`), and reuses the upstream rekor-monitor
+**library** packages for the security-critical work (tile consistency proofs and
+identity search), so we do not reimplement transparency-log verification.
+Retiring it in favor of upstream needs upstream to cover those first. To inspect
+the current v2 shard the way the tool resolves it:
 
 ```bash
 go run ./cmd/aicr trust update --emit-signing-config signing-config.json
 jq -er '[.rekorTlogUrls[] | select(.majorApiVersion == 2)] | sort_by(.validFor.start) | last | .url' signing-config.json
 ```
-
-When Sigstore makes v2 the ecosystem default, `signing_config.v0.2.json` will
-list the v2 shards, the upstream reusable workflow can monitor v2 directly, and
-this tool can be retired. Until then upstream exposes no flag to point the
-monitor at a non-default signing config (it always reads
-`signing_config.v0.2.json`); a feature request for that would let early v2
-adopters drop this tool.
 
 ### Checkpoint and first run
 
@@ -430,10 +431,11 @@ Two things are deliberately out of scope, both tracked as follow-ups:
 - **Container-image OCI referrer attestations** (SBOM / OpenVEX / SLSA
   provenance, [#1982](https://github.com/NVIDIA/aicr/issues/1982)). Those live in
   ghcr.io's referrer store — a different system with a different retention and GC
-  model from GitHub Releases — and re-verifying seven images times seven
+  model from GitHub Releases — and re-verifying seven images times nine
   attestations each (provenance on the index and on each of the two platform
-  manifests, plus a CycloneDX SBOM and an OpenVEX document on each of those two
-  manifests) would add roughly forty-nine registry round-trips per run,
+  manifests, plus a CycloneDX SBOM, an OpenVEX document and a signed check
+  results Test Result on each of those two manifests) would add roughly
+  sixty-three registry round-trips per run,
   multiplying operational noise
   against the one signal this job exists to keep crisp. The images are already pulled and scanned weekly by
   `vuln-scan-images.yaml`. A registry-side sibling check must use
@@ -503,27 +505,234 @@ registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
 
 ## PR Approval Reminder
 
-The repository requires a maintainer to approve CI for every external
-contributor's pull request. Until someone clicks **Approve and run workflows**,
-the PR's `pull_request` workflows, the Merge Gate included, do not run, and
-each new push needs another approval. A bot PR can wait the same way; pushing
-a signed maintainer commit to its branch also starts its CI.
+The repository requires a maintainer to approve CI for every pull request from
+an author outside the NVIDIA GitHub organization. Until someone clicks
+**Approve and run workflows**, the PR's `pull_request` workflows, the Merge
+Gate included, do not run, and each new push needs another approval. A bot PR
+can wait the same way; pushing a signed maintainer commit to its branch also
+starts its CI.
 
 `PR Approval Reminder` (`.github/workflows/pr-approval-notify.yaml`) runs at
 06:07, 11:07 and 15:07 Pacific time. It posts one Slack message listing the
 open, non-draft PRs whose latest commit is waiting for that approval, bot PRs
 included, oldest wait first. When nothing is waiting, it posts nothing. If the
-lookup fails or hangs, it posts a link to the run instead. A Slack delivery
-failure or a scheduled run that GitHub drops still leaves the channel quiet, so
-check the workflow's run history if reminders stop. A manual `workflow_dispatch`
-run only logs the message unless `notify_slack` is set. The reminder does not
-cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which leave no pending
-state to query.
+lookup of waiting PRs fails or hangs, it posts a link to the run instead. A
+Slack delivery failure or a scheduled run that GitHub drops still leaves the
+channel quiet, so check the workflow's run history if reminders stop. A manual
+`workflow_dispatch` run only logs the message unless `notify_slack` is set. The
+reminder does not cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which
+leave no pending state to query.
 
-Approving runs the contributor's code in AICR CI. Read the full diff first,
-looking hardest at `.github/`, the `Makefile`, `.goreleaser.yaml`, `tools/`,
-scripts, `go.mod` and `go.sum`, and tests, including fixtures. The reminder
-never approves anything itself.
+### CI Safety Verdict
+
+Each PR's line names the commit waiting for approval and carries the verdict
+of CodeRabbit's `ci-safety` check on it. The check is defined in
+`.coderabbit/pre-merge-checks/ci-safety.md` and reports as its own check run,
+red when it fails. CodeRabbit reads a fork PR's check from the base branch, so
+a contributor cannot change it, and `.coderabbit.yaml` lifts CodeRabbit's
+default exclusions for Go and module files and for `package-lock.json`, so the
+check sees every file Go compiles and the npm lockfile the docs gate installs
+from.
+
+| Verdict | Meaning |
+|---------|---------|
+| `pass` | CodeRabbit found no CI-abuse signals. This is not a safety guarantee. |
+| `FAILED` | CodeRabbit found a change that would make CI do more than build and test AICR. Read its findings in the check run before approving. Any failure also puts an alert line at the top of the message. |
+| `FAILED on an earlier commit, not re-run` | The waiting commit has no result, as after a merge from `main`, and the newest result on a commit before it is a failure. Treat it as `FAILED`. |
+| `not re-run on the newest commit, an earlier commit passed` | The waiting commit has no result and the newest result on a commit before it is a pass. Read what changed since the commit that passed. |
+| `pending` | The check is still running. |
+| `inconclusive` | CodeRabbit could not finish the check. |
+| `missing` | Neither the waiting commit nor any of the 20 commits before it has a result, for example because CodeRabbit paused its reviews of the PR. A result on an older commit is not read. |
+| `lookup failed` | The reminder could not read the check, or the PR changed while it looked. A warning line at the top links the run log, which names the error. Treat it as `missing`. |
+
+For any verdict other than `pass`, comment `@coderabbitai run pre-merge checks`
+on the PR to run the check on its latest commit. A line also flags a PR that
+edits `.github/workflows/`, which decides what an approved run executes and on
+which runners, or one with too many changed files, or a failed lookup, for
+that to be checked. Read those PRs' workflow files in full.
+
+### Screening Flags
+
+Fixed rules then read the waiting commit's changed files from the GitHub API,
+never by checking out the PR. Each line ends in one of these:
+
+- `flags:` and what fired: up to eight flags, each with up to three files,
+  then a count of the rest.
+- `no flags`, only when no rule fired and `ci-safety` passed on that commit.
+- `screening incomplete, needs a human`, when no rule fired but the
+  `ci-safety` result is pending, missing, inconclusive or from an earlier
+  commit, or the changed files could not be read.
+
+A `FAILED` verdict with no rule flags ends with the verdict itself.
+
+| Flag | Fires on |
+|------|----------|
+| `first-time contributor` | An author who has not committed to the repository before. |
+| `N changed lines` | More than 2,000 added and deleted lines. |
+| `only the first 300 files checked` | A file list the compare API capped. |
+| A path label, such as `CI definition`, `Makefile`, `tools/`, `script`, `Go module files`, `container build`, `Python dependencies`, `kind cluster config`, `agent instructions` or `CodeRabbit config` | A changed or renamed file under a path that decides what CI runs, how it builds, or what agents are told. `script` includes script templates such as `deploy.sh.tmpl`, `container build` includes names such as `aiperf-bench.Dockerfile`, and `kind cluster config` covers `.ctlptl.yaml`, which `make cluster-create` applies to the PR E2E cluster, `kwok/kind-config.yaml`, from which the KWOK recipe lanes create theirs, and `.ctlptl-kwok.yaml`, which the local `make kwok-cluster` applies. |
+| A code label, such as `runs processes`, `network access`, `reads the environment`, `TestMain`, `credential name`, `network tool` or `home or runner path` | An added line that does more than build and test AICR. The Go labels apply only to `.go` files, and `home or runner path` skips Markdown files and `docs/`. |
+| `long base64-like string`, `hex-escaped bytes`, `hidden Unicode` | An added line that could hide a payload or disguise code. Hidden Unicode is any character Unicode marks as default-ignorable, such as zero-width, direction-control and tag characters, plus the Arabic letter mark. The variation selector U+FE0F is flagged too, except where it selects an emoji: right after an emoji, or in a keycap emoji such as the digit-one keycap. |
+| `very long added line` | An added line over 4,000 characters. The other line rules skip it. |
+| `no text diff (binary or too large)` | An added or changed file with no patch to read. |
+| `renamed, content not compared` | A renamed file GitHub reports with no changes and no patch. A renamed file with edits too large for a patch reads `no text diff (binary or too large)` instead. GitHub reports a renamed binary as unchanged even when its bytes changed, so a pure rename and a renamed, modified binary read the same. |
+| `text aimed at automated reviewers` | An added line, or the PR title or description, addressed to a reviewing bot or model. |
+| `YAML step that runs a command` | A `script`, `command`, `shell`, `run` or `args` step added under `tests/` or `kwok/`. |
+| `image or chart source not used on main` | An added image or chart reference in a YAML, JSON or `.tpl` file under `recipes/`, `tests/`, `kwok/`, `validators/`, `infra/`, `deploy/` or `charts/` whose registry, or registry and org on a shared registry such as `ghcr.io`, matches no image entry in `docs/user/container-images.md` and no source field in `recipes/registry.yaml` on `main`. A single-field reference without a registry host, such as `image: org/name:tag`, counts as Docker Hub, and a trailing YAML comment is ignored. A Helm `repository:` value follows the next row instead. Other file types there, such as `.txt` or shell scripts, are not screened, and neither is a `testdata/` directory under the other six trees. Validator `testdata/` counts, because validator images ship it. Only added lines are read, one at a time, so a file renamed into these trees without edits is not checked, and neither is a source written as a YAML block scalar, inside a flow mapping, through an anchor and alias, as a string literal inside a template expression, or under a Kustomize `newName:` key. A registry given as an IP address, such as `192.0.2.1:5000`, or as a host name without a dot is not recognized. A manual run started on another branch compares against that branch's two files instead. |
+| `image source changed, publisher not checked` | A Helm `registry:` or `repository:` change the screen cannot resolve: an added shared-registry `registry:` line such as `docker.io` or `ghcr.io` with no `repository:` in the same mapping, an added host-less `repository:`, a single name such as `busybox` included, with no `registry:` in its mapping, which inherits the chart's default registry, or a removed `registry:` or `repository:` override, which hands the choice to the chart's default. A removed line too long to read counts as a removed override. An in-place edit is checked through the line that replaces it, unless the mapping keys the hunk shows around it differ before and after, as when a parent is renamed or a new key is inserted above it. A `repository:` beside a `registry:` in the same mapping is checked as that registry plus its org, and a single name on Docker Hub as `library/`. JSON values files are read the same way, one-line objects included, with escaped strings decoded. |
+| `image or chart source not checked, allowlist unavailable` | Every added image or chart source, when `docs/user/container-images.md` or `recipes/registry.yaml` could not be read. The run log carries a warning naming the error. |
+| `unusual file name` | A file name with characters outside letters, digits and `._/@+-`, or longer than 200 characters. Such names are never shown. |
+
+The rules live in `.github/scripts/pr-approval-notify.cjs`. Its tests include
+planted attacks that must each be flagged with `ci-safety` passing. No CI job
+runs them, so a PR that changes a rule must run
+`node --test .github/scripts/pr-approval-notify.test.cjs` and report the
+result. A rule match is a reason to read a file first, not a
+finding. A clean result is not an approval either.
+
+Approving runs the contributor's code in AICR CI, and the verdict and flags
+only tell you where to look first. Read the full diff, starting with the
+flagged files, and looking hardest at `.github/`, the `Makefile`,
+`.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and tests,
+including fixtures. The reminder never approves anything itself.
+
+## Scheduled Run Failure Notifications
+
+`Notify on Scheduled Run Failure`
+(`.github/workflows/scheduled-run-failure-notify.yaml`) posts to Slack through
+the `SLACK_SERVICE` webhook when a scheduled run on `main` of a watched
+workflow fails. Most scheduled workflows report their result as their last
+step, so a run that fails earlier, times out or never starts would otherwise
+post nothing, and a failed week would look like a quiet one. The message names
+the workflow, gives the run's conclusion and links the run. A run that would
+post still posts when a lookup it needs fails. If the decide step fails or
+times out, the message says the notifier could not tell why the run ended. It
+posts through the same webhook as the workflows it watches, so it cannot
+report a webhook that Slack rejects. A watched run that fails for that reason,
+such as the UAT Status Dashboard's 11:00 UTC run, and the notifier's message
+about it both fail, and the failure shows only as failed runs in Actions.
+
+It posts on `failure`, `timed_out` and `startup_failure`. GitHub concludes a
+run whose job exceeded its `timeout-minutes` as `cancelled`, so for a
+cancelled run the notifier reads the cancelled jobs' annotations. A cancelled
+run stays quiet in two cases. In the first, an annotation shows that a newer
+run in the same concurrency group replaced it, no job timed out, a newer
+scheduled run was waiting to report in its place, and the newest completed run
+among the ten newest listed scheduled runs created before it exists and was
+not cancelled, since a chain of replaced runs would otherwise never report. In
+the second, it was cancelled before any job was created, which happens when it
+is replaced while it waits behind another run of the same workflow, and a
+newer scheduled run was waiting to run in its place. A newer scheduled run was
+waiting when it was created before the cancelled run completed. One created
+later does not count, since a manual dispatch in the same concurrency group
+may be what replaced the run, and a dispatched run never posts. Every other
+cancel posts,
+including a timeout and a person's cancel of a run that has a job, with a
+short detail saying what the notifier found. The notifier reads the
+annotations of at most 50 cancelled jobs of a run, so a run with more posts
+even when a newer run replaced it. Runs started by a push, a pull request or a
+manual dispatch never post, and neither does a re-run attempt.
+
+For a few workflows a plain `failure` does not post, and every other conclusion
+is handled as above. Rekor Monitor and Release Re-Verification classify their
+own failures. A security finding opens an issue and posts to Slack at once, and
+an operational one opens an issue after three failed runs in a row. That count
+reads the workflow's own run history, and a failed read counts nothing, so a
+GitHub API outage that fails both the run and that read reports nowhere, and the
+notifier does not post it either. The operator nightly's failure posts through
+`main-red-notify.yaml`, which ignores a timeout and a run that never started.
+
+A run that would post stays quiet when the previous run would also have posted
+by the rules above, completed on the same UTC date, and the notifier's run for
+its first attempt left a receipt, so a workflow that keeps failing posts about
+once per UTC day. A receipt is that notifier run's `Post to Slack` step
+succeeding, which it does only once Slack accepted the message with HTTP 200 and
+the body `ok`, or its `Held by an earlier message` step succeeding, which it
+does only when this rule held it on an earlier receipt. A message Slack never
+accepted does not hold the next one, and neither does a notifier run that
+succeeded without posting for any other reason, such as a re-run's. Only the
+previous run and its receipt are read, so a message passed on this way stands
+for the rest of the day even after the run it names succeeds on a re-run. That
+success says nothing of the later runs, which each failed on their own. The
+chain ends at a run that would not post, a run re-run before the next one
+decides, a missing receipt, or the end of the UTC day. The notifier finds its
+run by its `run-name`, which starts with the id and attempt of the run it
+notified for, and reads that run's steps in every one of its attempts, so a
+re-run of the notifier run that failed or is still running does not hide an
+earlier attempt's receipt. The previous run is the newest completed scheduled
+run created before this one, skipping a run whose only attempt was cancelled
+before any job was created, which never stands for the day's message. Only one
+run stands as the previous run, only if it was created less than two days before
+this run, and only among the ten newest listed scheduled runs created before
+this one. The next failure posts again when the previous run would not have
+posted, such as a success or a replaced cancel, or when its latest attempt is a
+re-run. That attempt is read again after the receipt is found, so a re-run
+started after the runs were listed counts. A re-run started after that read came
+after the next failure was decided. A run still in progress is skipped as the
+previous run, unless it is a re-run, whose first attempt may have ended the
+failures, so the next failure posts. A previous run that was cancelled is judged
+by the cancel rules above from its own creation and completion times, as its
+notifier judged it, so one a dispatched run replaced, which posted, holds the
+next failure. When a newer run replaced the previous run while a newer scheduled
+run was waiting, and no job of it timed out, the scheduled run before it decides
+whether the previous run posted. The next failure then posts if that run was
+re-run, is still running, completed after the previous one, or may exist past
+the page of runs the notifier lists, and that run's attempt is read again after
+the receipt is found, so a change since the runs were listed posts. A previous
+run that timed out, or that a dispatched run replaced, posted whatever the run
+before it was, so that run is not read. If a lookup of why the previous run was
+cancelled fails, or the notifier runs cannot be listed, the next failure posts.
+A message ends with "If the next scheduled run also fails by the end of
+2026-06-30 (UTC), this message may stand for it, and it may not post. This
+message stands for no later run if this run is re-run first or the notifier
+cannot confirm it." only when the next failure would stay quiet once the
+notifier confirms this message. It says "may" because the next run reads this
+one only once it completed and while it was created less than two days earlier,
+which a long or overlapping run may miss. A re-run or a missing receipt keeps
+this message from standing for the next run, which may still stay quiet by
+another rule, such as a plain failure of Rekor Monitor. The date is the UTC date
+this run completed, which the rule compares, not the date the message arrives.
+Without that line, the next failure the same day may post again.
+
+When you add or rename a scheduled workflow,
+`TestScheduledRunNotifyCoversEveryScheduledWorkflow` in `tests/releasepolicy`
+fails until you do one of two things. Add its exact `name:` to the notifier's
+`workflows:` list, in a single-quoted entry with `\` before any `\`, `+`, `*`,
+`?`, `[` or leading `!`, since each entry is a filter pattern. The test fails on
+any other entry, a glob included, even one that matches only this workflow
+today. That escaping is the filter's. YAML's single quoting also applies, so an
+apostrophe in the name is written twice, as in `'Bob''s Nightly Scan'`. Or add
+it to `scheduledRunNotifyExempt` in
+`tests/releasepolicy/scheduled_run_notify_test.go` with the reason it is not
+watched, saying which of its failures reach someone and how. A workflow that
+posts only when it succeeds is not exempt. The test also fails on an exemption
+that names no scheduled workflow, so when you rename an exempt workflow, rename
+its `scheduledRunNotifyExempt` entry too, or remove the entry if you add the new
+name to the `workflows:` list instead. A watched workflow that
+`main-red-notify.yaml` also watches must be listed in `POSTED_BY_MAIN_RED` in
+the notifier's decide step, so its failure posts once.
+
+UAT Nightly Batch is exempt. One failing cell fails the whole batch, so it often
+fails, and a message for each failure would repeat the UAT Status Dashboard's
+nightly digest. A batch that fails before it dispatches a cell, or never starts,
+leaves `no-run` in that digest for every enrolled `main` lane with no nightly
+cell created since 04:00 UTC. A cell from a batch someone dispatched on `main`
+since then still counts, since the dashboard reads cells, not which batch
+dispatched them. The dashboard run the batch's completion starts is not
+scheduled, so the notifier ignores it. The dashboard's own 11:00 UTC scheduled
+run tries to send the digest when no earlier run delivered it, and the notifier
+watches that run, but only for its own failure. With `SLACK_SERVICE` unset, that
+run skips the post and succeeds, so neither the digest nor a failure message
+reaches Slack. The digest is the dashboard's delivery of cell results, not a
+report that the batch failed, and nothing posts a batch failure itself. The
+dashboard reports only `main` cells. A failed release cell shows in the
+on-demand `aicr-uat-report` skill only when it is run with `--all-versions`. A
+rejected compatibility floor in `tests/uat/compat.yaml` shows only as an error
+annotation on the failed UAT Nightly Batch run, so nothing reports it.
+
+The notifier cannot see a run that never happened, such as a schedule GitHub
+disabled after 60 days without repository activity, or a scheduled run GitHub
+dropped. If a weekly digest stops arriving, check that workflow's run history.
 
 ## Reviewing Recipe Contributions
 
@@ -534,7 +743,7 @@ A recipe PR touches `recipes/overlays/`, `recipes/mixins/`,
    the recipe unit tests; trust CI here.
 2. **The BOM stays in sync.** `make bom-docs` must have been run; the
    `docs/user/container-images.md` change must be present in the PR
-   when a chart pin or values file changed. See
+   when a chart pin, values file or `images.yaml` changed. See
    [recipe.md](recipe.md#bom-regeneration).
 3. **The configuration is correct on the target hardware.** This is
    the hard one — maintainers cannot run a contributor's GB200 recipe

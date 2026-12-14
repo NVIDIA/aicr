@@ -33,7 +33,7 @@
 #     CSPMaintenance quarantine.
 #
 # EXECUTION SCENARIOS, run only with CSP_EXECUTION_SCENARIOS=true. The gate
-# rejects EXECUTE_REMEDIATION because at NVSentinel v1.32.0 one maintenance
+# rejects EXECUTE_REMEDIATION because at NVSentinel v1.34.0 one maintenance
 # notice can release a hold another notice still needs. These scenarios
 # enable it anyway, by editing the bundle's values past the gate, on
 # nvsentinel-quarantine, and assert the behavior execution needs: one notice
@@ -41,8 +41,10 @@
 # node, the first to complete leaves it cordoned; and a notice stored under
 # STORE_ONLY that completes after the switch does not release a quarantine a
 # newer notice set. The last two fail at v1.28.0; the hold logic they exercise
-# is unchanged through v1.32.0 (v1.32.0 changed only fault-quarantine's taint
-# handling), but they have not been re-run on every bump. All must pass before the
+# is unchanged through v1.34.0 (v1.32.0 changed only fault-quarantine's taint
+# handling; v1.33.0 and v1.34.0 changed its circuit breaker, cold-start
+# recovery and manual-uncordon cancellation, not how a hold is keyed or
+# released), but they have not been re-run on every bump. All must pass before the
 # gate may allow EXECUTE_REMEDIATION.
 #
 # WHY THE EVENTS ARE INSERTED. Kind has no AWS Health API to poll, and the

@@ -1,0 +1,56 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Assigns a pull request to its author when it has no assignee, so every PR
+# has an owner. Existing assignees are kept. Bot-authored PRs are skipped:
+# GitHub cannot assign a bot. Best effort: .github/scripts/pr-auto-assign.cjs
+# logs a refused or dropped assignment as a warning and never fails the job.
+#
+# pull_request_target gives fork PRs a token that can write assignees. The
+# checkout is the base branch, so no PR code runs with that token.
+#
+# Not folded into labeler.yaml: that workflow cancels in-progress runs on every
+# push, which would drop the assignment when a push follows `opened` quickly.
+
+name: Auto-Assign PR Author
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+
+  assign:
+    name: Assign author
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    timeout-minutes: 5
+    steps:
+      - name: Checkout base repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assign author when unassigned
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const assignAuthor = require('./.github/scripts/pr-auto-assign.cjs');
+            await assignAuthor({ github, context, core });

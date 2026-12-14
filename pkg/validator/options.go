@@ -144,6 +144,17 @@ func WithDataProvider(dp recipe.DataProvider) Option {
 	}
 }
 
+// WithBundle names the directory of the bundle that deployed the recipe, as
+// aicr bundle wrote it. The secondary-network-attachment check's networks are
+// then derived as that bundle's deployer rendered them (for Flux, with the
+// chart version and namespace the bundle records) rather than compared across
+// guessed values. Empty, the default, derives them without a bundle.
+func WithBundle(dir string) Option {
+	return func(v *Validator) {
+		v.bundleDir = dir
+	}
+}
+
 // WithFailFast controls whether ValidatePhases stops after the first phase
 // whose status is blocking per ctrf.IsFailingStatus (StatusFailed or
 // StatusOther — an inconclusive outcome fails closed). Default: false (all

@@ -57,16 +57,15 @@ type monitor struct {
 	cleanup         func() // removes the temp CA files; safe to call once
 }
 
-// newMonitor resolves everything a pass needs: AICR's v2 signing config (the
-// piece the upstream tool cannot see), the trusted root, the v2 shard set
-// discovered from that config, and the monitored identity.
+// newMonitor resolves everything a pass needs: AICR's v2 signing config, the
+// trusted root, the v2 shard set discovered from that config, and the
+// monitored identity.
 func newMonitor(ctx context.Context, opts options) (*monitor, error) {
 	identities, err := buildMonitoredValues(opts.certSubject, opts.certIssuer)
 	if err != nil {
 		return nil, err
 	}
 
-	// The v2 signing config AICR signs against: the piece upstream cannot see.
 	signingConfig, err := trust.ResolveSigningConfig(ctx)
 	if err != nil {
 		return nil, err // already a coded pkg/errors error

@@ -48,10 +48,10 @@ import (
 )
 
 const (
-	deploymentValidator  = "ghcr.io/nvidia/aicr-validators/deployment:v1.0.0"
-	deploymentDigest     = "sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"
-	conformanceValidator = "ghcr.io/nvidia/aicr-validators/conformance:v1.0.0"
-	conformanceDigest    = "sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b"
+	deploymentValidator  = "ghcr.io/nvidia/aicr-validators/deployment:v1.3.0"
+	deploymentDigest     = "sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51"
+	conformanceValidator = "ghcr.io/nvidia/aicr-validators/conformance:v1.3.0"
+	conformanceDigest    = "sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a"
 	evidenceRepo         = "registry.test:5000/aicr/cluster/evidence/cluster"
 	operatorDigest       = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
 )
@@ -66,7 +66,7 @@ type fakeEvidence struct {
 	resolveErr error
 	// pullErr fails every evidence bundle read.
 	pullErr error
-	// aicrVersion is the AICR version evidence reports; empty is 1.0.0.
+	// aicrVersion is the AICR version evidence reports; empty is 1.3.0.
 	aicrVersion string
 	// attestation, when set, is AICR's signed statement, which AICR
 	// attaches to the evidence as a Sigstore bundle referrer, never inside
@@ -150,7 +150,7 @@ func (f *fakeEvidence) pushEvidence(t *testing.T, runID, recipe string, failed i
 	t.Helper()
 	version := f.aicrVersion
 	if version == "" {
-		version = "1.0.0"
+		version = "1.3.0"
 	}
 	images := make([]map[string]string, 0, len(validators))
 	for _, v := range validators {
@@ -453,7 +453,7 @@ func TestValidationPromotesWithBoundEvidence(t *testing.T) {
 	p := b.Predicate
 	if b.Subject[0].Digest["sha256"] != strings.TrimPrefix(evidenceDigest, "sha256:") || p.PlanDigest != digest ||
 		p.RuntimeUID != string(rt.UID) || p.Rollout != ro.Name || p.RunID != runID || p.SnapshotDigest != snapshot.Digest ||
-		p.Operator.Digest != operatorDigest || p.AICR.Digest != imageDigest(aicrImage) || p.AICR.Version != "v1.0.0" ||
+		p.Operator.Digest != operatorDigest || p.AICR.Digest != imageDigest(aicrImage) || p.AICR.Version != "v1.3.0" ||
 		p.Approval.State != approvalApproved || p.Approval.ApprovedBy != "alice" || !p.Qualifying || p.Result != "Passed" ||
 		len(p.Charts) != 1 || p.Criteria["accelerator"] != "h100" ||
 		!slices.Equal(p.ValidatorImages, []evidence.ValidatorImage{{Image: conformanceValidator, Digest: conformanceDigest}, {Image: deploymentValidator, Digest: deploymentDigest}}) {
@@ -600,7 +600,7 @@ func TestValidationFailureFailsRollout(t *testing.T) {
 		"checks failed":                          {exit: aicrjob.ExitInternal, pushed: true, validators: []string{deploymentValidator}, evidence: true},
 		"checks failed before any validator ran": {exit: aicrjob.ExitInternal, pushed: true, evidence: true},
 		"checks failed naming an unpinned validator": {exit: aicrjob.ExitInternal, pushed: true,
-			validators: []string{deploymentValidator, "ghcr.io/nvidia/aicr-validators/performance:v1.0.0"}, rejected: "is not pinned"},
+			validators: []string{deploymentValidator, "ghcr.io/nvidia/aicr-validators/performance:v1.3.0"}, rejected: "is not pinned"},
 		"pre-flight failed": {exit: aicrjob.ExitInvalidInput},
 		"unauthorized":      {exit: aicrjob.ExitUnauthorized},
 		"no exit":           {exit: -1},
@@ -993,7 +993,6 @@ func TestValidationSigningTimeoutAfterFailedChecks(t *testing.T) {
 	ctx := testContext(t)
 	validatedRuntime(t, ctx)
 	r, f := newValidating(t, newEngine(), true)
-	r.Config.AICRVersion, f.aicrVersion = "v1.1.2", "1.1.2"
 	r.Config.ValidationSigningKey, r.Config.ValidationTransparencyLog = "awskms:///alias/aicr-evidence", false
 	now := time.Now()
 	r.Now = func() time.Time { return now }
@@ -1227,7 +1226,7 @@ func TestValidationRejectsEvidence(t *testing.T) {
 	}{
 		"mutable tag":   {recipe: "h100", validators: []string{"ghcr.io/nvidia/aicr-validators/deployment:latest"}, want: "validator images differ"},
 		"other digest":  {recipe: "h100", validators: []string{deploymentValidator + "@" + conformanceDigest}, want: "validator images differ"},
-		"unpinned":      {recipe: "h100", validators: []string{deploymentValidator, "ghcr.io/nvidia/aicr-validators/performance:v1.0.0"}, want: "is not pinned"},
+		"unpinned":      {recipe: "h100", validators: []string{deploymentValidator, "ghcr.io/nvidia/aicr-validators/performance:v1.3.0"}, want: "is not pinned"},
 		"moved tag":     {recipe: "h100", validators: []string{deploymentValidator}, moved: true, want: "not the pinned"},
 		"other recipe":  {recipe: "other", validators: []string{deploymentValidator}, want: "not the plan's h100"},
 		"failed checks": {recipe: "h100", failed: 1, validators: []string{deploymentValidator}, want: "records failed checks"},
@@ -1277,13 +1276,13 @@ func TestValidationAcceptsPlatformManifests(t *testing.T) {
 	}
 }
 
-// On AICR v1.1.0 and later the validation run signs its evidence with the
-// configured KMS key and reports the evidence digest through its termination
-// message, so binding needs no registry lookup of the run tag. AICR attaches
+// The validation run signs its evidence with the configured KMS key and
+// reports the evidence digest through its termination message, so binding
+// needs no registry lookup of the run tag. AICR attaches
 // the signature to the evidence as a Sigstore bundle referrer (the operator once read it from inside the bundle and rejected every signed
 // run). The binding records the key's fingerprint; evidence without a
 // signature, or signed by more than one key, is rejected.
-func TestValidationOnV11(t *testing.T) {
+func TestValidationSignsEvidence(t *testing.T) {
 	const key = "awskms:///alias/aicr-evidence"
 	hinted := func(publicKey string) []byte {
 		sum := sha256.Sum256([]byte(publicKey))
@@ -1309,7 +1308,6 @@ func TestValidationOnV11(t *testing.T) {
 			ctx := testContext(t)
 			validatedRuntime(t, ctx)
 			r, f := newValidating(t, newEngine(), true)
-			r.Config.AICRVersion, f.aicrVersion = "v1.1.2", "1.1.2"
 			r.Config.ValidationSigningKey, r.Config.ValidationTransparencyLog = key, false
 			f.attestation = tc.attestation
 			job := untilValidating(t, ctx, r)
@@ -1343,7 +1341,7 @@ func TestValidationOnV11(t *testing.T) {
 			}
 			b := f.binding(t, ro.Status.Validation.Evidence)
 			if b.Predicate.Result != tc.result || b.Subject[0].Digest["sha256"] != strings.TrimPrefix(evidenceDigest, "sha256:") ||
-				b.Predicate.AICREvidence.KeyFingerprint != "sha256:"+hex.EncodeToString(sum[:]) || b.Predicate.AICR.Version != "v1.1.2" {
+				b.Predicate.AICREvidence.KeyFingerprint != "sha256:"+hex.EncodeToString(sum[:]) || b.Predicate.AICR.Version != "v1.3.0" {
 
 				t.Fatalf("binding = %+v", b.Predicate)
 			}

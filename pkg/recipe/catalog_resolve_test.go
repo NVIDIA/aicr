@@ -86,10 +86,10 @@ func TestResolveLeaves_CanceledContextZeroMatchFilter(t *testing.T) {
 // test: the same overlay must be absent without the predicate, otherwise the
 // assertion would pass for the wrong reason.
 func TestResolveLeaves_RetainNonLeaf(t *testing.T) {
-	// vr200-rke2-ubuntu-training became a non-leaf when
-	// vr200-rke2-ubuntu-training-kubeflow was added, and it carries published
-	// evidence (pkg/testgrid/presence.yaml lists rke2/vr200-ubuntu/training).
-	const nonLeaf = "vr200-rke2-ubuntu-training"
+	// vera-rubin-nvl72-rke2-ubuntu-training became a non-leaf when
+	// vera-rubin-nvl72-rke2-ubuntu-training-kubeflow was added, and it carries published
+	// evidence (pkg/testgrid/presence.yaml lists rke2/vera-rubin-nvl72-ubuntu/training).
+	const nonLeaf = "vera-rubin-nvl72-rke2-ubuntu-training"
 
 	baseline, err := recipe.ResolveLeaves(context.Background(), recipe.ResolveLeavesOptions{})
 	if err != nil {

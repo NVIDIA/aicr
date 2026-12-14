@@ -157,7 +157,7 @@ func checkValidatorTagProvenance(images []ValidatorImage, allow bool) error {
 }
 
 // Emit builds, optionally signs, and optionally pushes a recipe-evidence
-// bundle (predicateType v3, unconditionally), then writes the pointer file. The
+// bundle (predicateType v4, unconditionally), then writes the pointer file. The
 // pointer is written last, only when every earlier stage succeeds — a
 // push-ref validation, build, sign, or push error returns before any
 // pointer is written. When Push is absent the pointer is still written

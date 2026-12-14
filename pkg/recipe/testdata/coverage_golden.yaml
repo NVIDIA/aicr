@@ -19,9 +19,9 @@ criteria(service=, accelerator=, intent=, os=, platform=dynamo):
             - service=nvke, accelerator=gb10, intent=inference, os=ubuntu
             - service=nvke, accelerator=gb200, intent=inference, os=ubuntu
             - service=nvke, accelerator=gb300, intent=inference, os=ubuntu
-            - service=nvke, accelerator=vr200, intent=inference, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu
             - service=oke, accelerator=gb200, intent=inference, os=ubuntu
-            - service=rke2, accelerator=vr200, intent=inference, os=ubuntu
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu
 criteria(service=, accelerator=, intent=, os=, platform=kubeflow):
     outcome: error
     uncovered:
@@ -47,11 +47,11 @@ criteria(service=, accelerator=, intent=, os=, platform=kubeflow):
             - service=nvke, accelerator=gb10, intent=training, os=ubuntu
             - service=nvke, accelerator=gb200, intent=training, os=ubuntu
             - service=nvke, accelerator=gb300, intent=training, os=ubuntu
-            - service=nvke, accelerator=vr200, intent=training, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu
             - service=oke, accelerator=a100, intent=training, os=ubuntu
             - service=oke, accelerator=gb200, intent=training, os=ubuntu
             - service=oke, accelerator=l40s, intent=training, os=ol
-            - service=rke2, accelerator=vr200, intent=training, os=ubuntu
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu
 criteria(service=, accelerator=, intent=, os=, platform=kueue):
     outcome: error
     uncovered:
@@ -76,7 +76,9 @@ criteria(service=, accelerator=, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - service=eks, accelerator=h100, intent=inference, os=ubuntu
             - service=eks, accelerator=h100, intent=training, os=ubuntu
+            - service=gke, accelerator=h100, intent=inference, os=cos
             - service=gke, accelerator=h100, intent=training, os=cos
 criteria(service=, accelerator=, intent=, os=, platform=slurm):
     outcome: error
@@ -172,6 +174,7 @@ criteria(service=, accelerator=, intent=, os=cos, platform=runai):
         os:
             - service=gke
         platform:
+            - service=gke, accelerator=h100, intent=inference
             - service=gke, accelerator=h100, intent=training
 criteria(service=, accelerator=, intent=, os=cos, platform=slurm):
     outcome: error
@@ -226,20 +229,21 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
             - service=mk8s, accelerator=b300, intent=inference, platform=dynamo
 criteria(service=, accelerator=, intent=, os=ubuntu, platform=dynamo):
     outcome: error
@@ -257,6 +261,7 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=mk8s, accelerator=b300, intent=inference
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
@@ -264,14 +269,14 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
             - service=aks, accelerator=h100, intent=inference
             - service=eks, accelerator=gb200, intent=inference
@@ -283,9 +288,9 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb300, intent=inference
-            - service=nvke, accelerator=vr200, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=oke, accelerator=gb200, intent=inference
-            - service=rke2, accelerator=vr200, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
 criteria(service=, accelerator=, intent=, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -302,20 +307,21 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=kubeflow):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
             - service=aks, accelerator=a100, intent=training
             - service=aks, accelerator=h100, intent=training
@@ -331,10 +337,10 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=kubeflow):
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=training
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
 criteria(service=, accelerator=, intent=, os=ubuntu, platform=kueue):
     outcome: error
     uncovered:
@@ -351,20 +357,21 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=kueue):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
             - service=eks, accelerator=h100, intent=training
             - service=kind, accelerator=h100, intent=training
@@ -384,20 +391,21 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=nim):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
             - service=ocp, intent=inference
             - service=eks, accelerator=h100, intent=inference
@@ -418,21 +426,23 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=runai):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
+            - service=eks, accelerator=h100, intent=inference
             - service=eks, accelerator=h100, intent=training
 criteria(service=, accelerator=, intent=, os=ubuntu, platform=slurm):
     outcome: error
@@ -450,20 +460,21 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=slurm):
             - service=k0s, accelerator=h200, intent=training
             - service=lke, accelerator=rtx-pro-6000, intent=inference
             - service=lke, accelerator=rtx-pro-6000, intent=training
+            - service=mistral, accelerator=gb300, intent=training
             - service=nvke, accelerator=gb10, intent=inference
             - service=nvke, accelerator=gb10, intent=training
             - service=nvke, accelerator=gb200, intent=inference
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
-            - service=nvke, accelerator=vr200, intent=inference
-            - service=nvke, accelerator=vr200, intent=training
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
+            - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
             - service=oke, accelerator=gb200, intent=inference
             - service=oke, accelerator=gb200, intent=training
             - service=oke, accelerator=gb300, intent=training
-            - service=rke2, accelerator=vr200, intent=inference
-            - service=rke2, accelerator=vr200, intent=training
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=inference
+            - service=rke2, accelerator=vera-rubin-nvl72, intent=training
         platform:
             - service=aks, accelerator=h100, intent=training
             - service=eks, accelerator=gb200, intent=training
@@ -489,7 +500,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
 criteria(service=, accelerator=, intent=inference, os=, platform=dynamo):
     outcome: error
@@ -511,7 +522,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=dynamo):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
             - service=kind, accelerator=h100
@@ -529,9 +540,9 @@ criteria(service=, accelerator=, intent=inference, os=, platform=dynamo):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
-            - service=rke2, accelerator=vr200, os=ubuntu
+            - service=rke2, accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=, accelerator=, intent=inference, os=, platform=nim):
     outcome: error
     uncovered:
@@ -552,12 +563,37 @@ criteria(service=, accelerator=, intent=inference, os=, platform=nim):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
             - service=ocp
             - service=eks, accelerator=h100, os=ubuntu
             - service=eks, accelerator=rtx-pro-6000, os=ubuntu
+criteria(service=, accelerator=, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+            - service=gke, os=cos
+            - service=oke, os=ol
+            - service=nvke, accelerator=gb10, os=ubuntu
+            - service=nvke, accelerator=gb200, os=ubuntu
+            - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
+            - service=oke, accelerator=gb200, os=ubuntu
+        platform:
+            - service=eks, accelerator=h100, os=ubuntu
+            - service=gke, accelerator=h100, os=cos
 criteria(service=, accelerator=, intent=inference, os=amazonlinux, platform=):
     outcome: error
     uncovered:
@@ -645,6 +681,27 @@ criteria(service=, accelerator=, intent=inference, os=cos, platform=dynamo):
             - service=gke, accelerator=gb300
             - service=gke, accelerator=h100
             - service=kind, accelerator=h100
+criteria(service=, accelerator=, intent=inference, os=cos, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=gke
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+        os:
+            - service=gke
+        platform:
+            - service=gke, accelerator=h100
 criteria(service=, accelerator=, intent=inference, os=ol, platform=):
     outcome: error
     uncovered:
@@ -681,7 +738,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
             - service=aks
@@ -690,9 +747,9 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
             - service=mk8s, accelerator=b300, platform=dynamo
 criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
     outcome: error
@@ -713,7 +770,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
             - service=aks
@@ -723,9 +780,9 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=aks, accelerator=h100
             - service=eks, accelerator=gb200
@@ -737,9 +794,9 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
 criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=nim):
     outcome: error
     uncovered:
@@ -759,7 +816,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=nim):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
             - service=aks
@@ -768,13 +825,46 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=nim):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=ocp
             - service=eks, accelerator=h100
             - service=eks, accelerator=rtx-pro-6000
+criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+            - service=nvke, accelerator=gb10
+            - service=nvke, accelerator=gb200
+            - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=vera-rubin-nvl72
+            - service=oke, accelerator=gb200
+        os:
+            - service=aks
+            - service=eks
+            - service=lke, accelerator=rtx-pro-6000
+            - service=nvke, accelerator=gb10
+            - service=nvke, accelerator=gb200
+            - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=vera-rubin-nvl72
+            - service=oke, accelerator=gb200
+            - service=rke2, accelerator=vera-rubin-nvl72
+        platform:
+            - service=eks, accelerator=h100
 criteria(service=, accelerator=, intent=training, os=, platform=):
     outcome: error
     uncovered:
@@ -794,10 +884,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=):
             - service=cks, accelerator=h100, os=ubuntu
             - service=cks, accelerator=rtx-pro-6000, os=ubuntu
             - service=generic, accelerator=gb300, os=ubuntu
+            - service=mistral, accelerator=gb300, os=ubuntu
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=gb300, os=ubuntu
@@ -821,10 +912,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=kubeflow):
             - service=cks, accelerator=h100, os=ubuntu
             - service=cks, accelerator=rtx-pro-6000, os=ubuntu
             - service=generic, accelerator=gb300, os=ubuntu
+            - service=mistral, accelerator=gb300, os=ubuntu
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=gb300, os=ubuntu
@@ -848,11 +940,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=kubeflow):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=l40s, os=ol
-            - service=rke2, accelerator=vr200, os=ubuntu
+            - service=rke2, accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=, accelerator=, intent=training, os=, platform=kueue):
     outcome: error
     uncovered:
@@ -873,10 +965,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=kueue):
             - service=cks, accelerator=h100, os=ubuntu
             - service=cks, accelerator=rtx-pro-6000, os=ubuntu
             - service=generic, accelerator=gb300, os=ubuntu
+            - service=mistral, accelerator=gb300, os=ubuntu
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=gb300, os=ubuntu
@@ -904,10 +997,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=runai):
             - service=cks, accelerator=h100, os=ubuntu
             - service=cks, accelerator=rtx-pro-6000, os=ubuntu
             - service=generic, accelerator=gb300, os=ubuntu
+            - service=mistral, accelerator=gb300, os=ubuntu
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=gb300, os=ubuntu
@@ -934,10 +1028,11 @@ criteria(service=, accelerator=, intent=training, os=, platform=slurm):
             - service=cks, accelerator=h100, os=ubuntu
             - service=cks, accelerator=rtx-pro-6000, os=ubuntu
             - service=generic, accelerator=gb300, os=ubuntu
+            - service=mistral, accelerator=gb300, os=ubuntu
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
             - service=oke, accelerator=gb300, os=ubuntu
@@ -1119,10 +1214,11 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=):
             - service=cks, accelerator=rtx-pro-6000
             - service=generic, accelerator=gb300
             - service=kind, accelerator=h100
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
@@ -1135,14 +1231,15 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=):
             - service=generic, accelerator=gb300
             - service=k0s, accelerator=h200
             - service=lke, accelerator=rtx-pro-6000
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
 criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -1162,10 +1259,11 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
             - service=cks, accelerator=rtx-pro-6000
             - service=generic, accelerator=gb300
             - service=kind, accelerator=h100
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
@@ -1178,14 +1276,15 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
             - service=generic, accelerator=gb300
             - service=k0s, accelerator=h200
             - service=lke, accelerator=rtx-pro-6000
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=aks, accelerator=a100
             - service=aks, accelerator=h100
@@ -1201,10 +1300,10 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
 criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kueue):
     outcome: error
     uncovered:
@@ -1224,10 +1323,11 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kueue):
             - service=cks, accelerator=rtx-pro-6000
             - service=generic, accelerator=gb300
             - service=kind, accelerator=h100
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
@@ -1240,14 +1340,15 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kueue):
             - service=generic, accelerator=gb300
             - service=k0s, accelerator=h200
             - service=lke, accelerator=rtx-pro-6000
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=eks, accelerator=h100
             - service=kind, accelerator=h100
@@ -1270,10 +1371,11 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=runai):
             - service=cks, accelerator=rtx-pro-6000
             - service=generic, accelerator=gb300
             - service=kind, accelerator=h100
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
@@ -1286,14 +1388,15 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=runai):
             - service=generic, accelerator=gb300
             - service=k0s, accelerator=h200
             - service=lke, accelerator=rtx-pro-6000
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=eks, accelerator=h100
 criteria(service=, accelerator=, intent=training, os=ubuntu, platform=slurm):
@@ -1315,10 +1418,11 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=slurm):
             - service=cks, accelerator=rtx-pro-6000
             - service=generic, accelerator=gb300
             - service=kind, accelerator=h100
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
@@ -1331,14 +1435,15 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=slurm):
             - service=generic, accelerator=gb300
             - service=k0s, accelerator=h200
             - service=lke, accelerator=rtx-pro-6000
+            - service=mistral, accelerator=gb300
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
             - service=oke, accelerator=gb300
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=aks, accelerator=h100
             - service=eks, accelerator=gb200
@@ -2673,6 +2778,7 @@ criteria(service=, accelerator=gb300, intent=, os=ubuntu, platform=):
             - service=aks
             - service=eks
             - service=generic, intent=training
+            - service=mistral, intent=training
             - service=nvke, intent=inference
             - service=nvke, intent=training
             - service=oke, intent=training
@@ -2686,6 +2792,7 @@ criteria(service=, accelerator=gb300, intent=, os=ubuntu, platform=dynamo):
             - service=aks
             - service=eks
             - service=generic, intent=training
+            - service=mistral, intent=training
             - service=nvke, intent=inference
             - service=nvke, intent=training
             - service=oke, intent=training
@@ -2702,6 +2809,7 @@ criteria(service=, accelerator=gb300, intent=, os=ubuntu, platform=kubeflow):
             - service=aks
             - service=eks
             - service=generic, intent=training
+            - service=mistral, intent=training
             - service=nvke, intent=inference
             - service=nvke, intent=training
             - service=oke, intent=training
@@ -2718,6 +2826,7 @@ criteria(service=, accelerator=gb300, intent=, os=ubuntu, platform=slurm):
             - service=aks
             - service=eks
             - service=generic, intent=training
+            - service=mistral, intent=training
             - service=nvke, intent=inference
             - service=nvke, intent=training
             - service=oke, intent=training
@@ -2877,6 +2986,7 @@ criteria(service=, accelerator=gb300, intent=training, os=, platform=):
             - service=rke2
             - service=generic, os=ubuntu
             - service=gke, os=cos
+            - service=mistral, os=ubuntu
             - service=nvke, os=ubuntu
             - service=oke, os=ol
             - service=oke, os=ubuntu
@@ -2896,6 +3006,7 @@ criteria(service=, accelerator=gb300, intent=training, os=, platform=kubeflow):
             - service=rke2
             - service=generic, os=ubuntu
             - service=gke, os=cos
+            - service=mistral, os=ubuntu
             - service=nvke, os=ubuntu
             - service=oke, os=ol
             - service=oke, os=ubuntu
@@ -2919,6 +3030,7 @@ criteria(service=, accelerator=gb300, intent=training, os=, platform=slurm):
             - service=rke2
             - service=generic, os=ubuntu
             - service=gke, os=cos
+            - service=mistral, os=ubuntu
             - service=nvke, os=ubuntu
             - service=oke, os=ol
             - service=oke, os=ubuntu
@@ -2974,6 +3086,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=):
             - service=generic
             - service=k0s
             - service=lke
+            - service=mistral
             - service=nvke
             - service=ocp
             - service=oke
@@ -2982,6 +3095,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=):
             - service=aks
             - service=eks
             - service=generic
+            - service=mistral
             - service=nvke
             - service=oke
 criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=kubeflow):
@@ -2998,6 +3112,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=kubef
             - service=generic
             - service=k0s
             - service=lke
+            - service=mistral
             - service=nvke
             - service=ocp
             - service=oke
@@ -3006,6 +3121,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=kubef
             - service=aks
             - service=eks
             - service=generic
+            - service=mistral
             - service=nvke
             - service=oke
         platform:
@@ -3025,6 +3141,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=slurm
             - service=generic
             - service=k0s
             - service=lke
+            - service=mistral
             - service=nvke
             - service=ocp
             - service=oke
@@ -3033,6 +3150,7 @@ criteria(service=, accelerator=gb300, intent=training, os=ubuntu, platform=slurm
             - service=aks
             - service=eks
             - service=generic
+            - service=mistral
             - service=nvke
             - service=oke
         platform:
@@ -3084,7 +3202,9 @@ criteria(service=, accelerator=h100, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - service=eks, intent=inference, os=ubuntu
             - service=eks, intent=training, os=ubuntu
+            - service=gke, intent=inference, os=cos
             - service=gke, intent=training, os=cos
 criteria(service=, accelerator=h100, intent=, os=, platform=slurm):
     outcome: error
@@ -3163,6 +3283,7 @@ criteria(service=, accelerator=h100, intent=, os=cos, platform=runai):
         os:
             - service=gke
         platform:
+            - service=gke, intent=inference
             - service=gke, intent=training
 criteria(service=, accelerator=h100, intent=, os=cos, platform=slurm):
     outcome: error
@@ -3256,6 +3377,7 @@ criteria(service=, accelerator=h100, intent=, os=ubuntu, platform=runai):
             - service=bcm, intent=training
             - service=cks, intent=training
         platform:
+            - service=eks, intent=inference
             - service=eks, intent=training
 criteria(service=, accelerator=h100, intent=, os=ubuntu, platform=slurm):
     outcome: error
@@ -3331,6 +3453,26 @@ criteria(service=, accelerator=h100, intent=inference, os=, platform=nim):
         platform:
             - service=ocp
             - service=eks, os=ubuntu
+criteria(service=, accelerator=h100, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+            - service=gke, os=cos
+            - service=oke, os=ol
+        platform:
+            - service=eks, os=ubuntu
+            - service=gke, os=cos
 criteria(service=, accelerator=h100, intent=inference, os=amazonlinux, platform=):
     outcome: error
     uncovered:
@@ -3409,6 +3551,27 @@ criteria(service=, accelerator=h100, intent=inference, os=cos, platform=dynamo):
         platform:
             - service=gke
             - service=kind
+criteria(service=, accelerator=h100, intent=inference, os=cos, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=gke
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+        os:
+            - service=gke
+        platform:
+            - service=gke
 criteria(service=, accelerator=h100, intent=inference, os=ubuntu, platform=):
     outcome: error
     uncovered:
@@ -3472,6 +3635,27 @@ criteria(service=, accelerator=h100, intent=inference, os=ubuntu, platform=nim):
         platform:
             - service=eks
             - service=ocp
+criteria(service=, accelerator=h100, intent=inference, os=ubuntu, platform=runai):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+        - platform
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+        os:
+            - service=aks
+            - service=eks
+        platform:
+            - service=eks
 criteria(service=, accelerator=h100, intent=training, os=, platform=):
     outcome: error
     uncovered:
@@ -3892,6 +4076,50 @@ criteria(service=, accelerator=h200, intent=training, os=ubuntu, platform=):
             - service=aks
             - service=eks
             - service=k0s
+criteria(service=, accelerator=l4, intent=, os=, platform=):
+    outcome: success
+criteria(service=, accelerator=l4, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - os
+    validCompletions:
+        os:
+            - service=aks
+            - service=eks
+criteria(service=, accelerator=l4, intent=inference, os=, platform=):
+    outcome: error
+    uncovered:
+        - intent
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+            - service=gke, os=cos
+            - service=oke, os=ol
+criteria(service=, accelerator=l4, intent=inference, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+        os:
+            - service=aks
+            - service=eks
 criteria(service=, accelerator=l40s, intent=, os=, platform=):
     outcome: success
 criteria(service=, accelerator=l40s, intent=, os=, platform=kubeflow):
@@ -4327,7 +4555,7 @@ criteria(service=, accelerator=rtx-pro-6000, intent=training, os=ubuntu, platfor
         platform:
             - service=eks
             - service=lke
-criteria(service=, accelerator=vr200, intent=, os=, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4337,21 +4565,7 @@ criteria(service=, accelerator=vr200, intent=, os=, platform=):
             - service=nvke, intent=training, os=ubuntu
             - service=rke2, intent=inference, os=ubuntu
             - service=rke2, intent=training, os=ubuntu
-criteria(service=, accelerator=vr200, intent=, os=, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - platform
-    validCompletions:
-        accelerator:
-            - service=nvke, intent=inference, os=ubuntu
-            - service=nvke, intent=training, os=ubuntu
-            - service=rke2, intent=inference, os=ubuntu
-            - service=rke2, intent=training, os=ubuntu
-        platform:
-            - service=nvke, intent=inference, os=ubuntu
-            - service=rke2, intent=inference, os=ubuntu
-criteria(service=, accelerator=vr200, intent=, os=, platform=kubeflow):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -4363,9 +4577,23 @@ criteria(service=, accelerator=vr200, intent=, os=, platform=kubeflow):
             - service=rke2, intent=inference, os=ubuntu
             - service=rke2, intent=training, os=ubuntu
         platform:
+            - service=nvke, intent=inference, os=ubuntu
+            - service=rke2, intent=inference, os=ubuntu
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - platform
+    validCompletions:
+        accelerator:
+            - service=nvke, intent=inference, os=ubuntu
+            - service=nvke, intent=training, os=ubuntu
+            - service=rke2, intent=inference, os=ubuntu
+            - service=rke2, intent=training, os=ubuntu
+        platform:
             - service=nvke, intent=training, os=ubuntu
             - service=rke2, intent=training, os=ubuntu
-criteria(service=, accelerator=vr200, intent=, os=ubuntu, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4383,29 +4611,7 @@ criteria(service=, accelerator=vr200, intent=, os=ubuntu, platform=):
             - service=nvke, intent=training
             - service=rke2, intent=inference
             - service=rke2, intent=training
-criteria(service=, accelerator=vr200, intent=, os=ubuntu, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - os
-        - platform
-    validCompletions:
-        accelerator:
-            - service=nvke, intent=inference
-            - service=nvke, intent=training
-            - service=rke2, intent=inference
-            - service=rke2, intent=training
-        os:
-            - service=aks
-            - service=eks
-            - service=nvke, intent=inference
-            - service=nvke, intent=training
-            - service=rke2, intent=inference
-            - service=rke2, intent=training
-        platform:
-            - service=nvke, intent=inference
-            - service=rke2, intent=inference
-criteria(service=, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -4425,9 +4631,31 @@ criteria(service=, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow):
             - service=rke2, intent=inference
             - service=rke2, intent=training
         platform:
+            - service=nvke, intent=inference
+            - service=rke2, intent=inference
+criteria(service=, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - os
+        - platform
+    validCompletions:
+        accelerator:
+            - service=nvke, intent=inference
+            - service=nvke, intent=training
+            - service=rke2, intent=inference
+            - service=rke2, intent=training
+        os:
+            - service=aks
+            - service=eks
+            - service=nvke, intent=inference
+            - service=nvke, intent=training
+            - service=rke2, intent=inference
+            - service=rke2, intent=training
+        platform:
             - service=nvke, intent=training
             - service=rke2, intent=training
-criteria(service=, accelerator=vr200, intent=inference, os=, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4448,7 +4676,7 @@ criteria(service=, accelerator=vr200, intent=inference, os=, platform=):
             - service=gke, os=cos
             - service=nvke, os=ubuntu
             - service=oke, os=ol
-criteria(service=, accelerator=vr200, intent=inference, os=, platform=dynamo):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -4473,7 +4701,7 @@ criteria(service=, accelerator=vr200, intent=inference, os=, platform=dynamo):
         platform:
             - service=nvke, os=ubuntu
             - service=rke2, os=ubuntu
-criteria(service=, accelerator=vr200, intent=inference, os=ubuntu, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4498,7 +4726,7 @@ criteria(service=, accelerator=vr200, intent=inference, os=ubuntu, platform=):
             - service=eks
             - service=nvke
             - service=rke2
-criteria(service=, accelerator=vr200, intent=inference, os=ubuntu, platform=dynamo):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -4527,7 +4755,7 @@ criteria(service=, accelerator=vr200, intent=inference, os=ubuntu, platform=dyna
         platform:
             - service=nvke
             - service=rke2
-criteria(service=, accelerator=vr200, intent=training, os=, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=training, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4547,7 +4775,7 @@ criteria(service=, accelerator=vr200, intent=training, os=, platform=):
             - service=gke, os=cos
             - service=nvke, os=ubuntu
             - service=oke, os=ol
-criteria(service=, accelerator=vr200, intent=training, os=, platform=kubeflow):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=training, os=, platform=kubeflow):
     outcome: error
     uncovered:
         - accelerator
@@ -4571,7 +4799,7 @@ criteria(service=, accelerator=vr200, intent=training, os=, platform=kubeflow):
         platform:
             - service=nvke, os=ubuntu
             - service=rke2, os=ubuntu
-criteria(service=, accelerator=vr200, intent=training, os=ubuntu, platform=):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -4595,7 +4823,7 @@ criteria(service=, accelerator=vr200, intent=training, os=ubuntu, platform=):
             - service=eks
             - service=nvke
             - service=rke2
-criteria(service=, accelerator=vr200, intent=training, os=ubuntu, platform=kubeflow):
+criteria(service=, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
         - accelerator
@@ -5040,6 +5268,7 @@ criteria(service=eks, accelerator=, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - accelerator=h100, intent=inference, os=ubuntu
             - accelerator=h100, intent=training, os=ubuntu
 criteria(service=eks, accelerator=, intent=, os=, platform=slurm):
     outcome: error
@@ -5118,6 +5347,7 @@ criteria(service=eks, accelerator=, intent=, os=ubuntu, platform=runai):
         - platform
     validCompletions:
         platform:
+            - accelerator=h100, intent=inference
             - accelerator=h100, intent=training
 criteria(service=eks, accelerator=, intent=, os=ubuntu, platform=slurm):
     outcome: error
@@ -5149,6 +5379,13 @@ criteria(service=eks, accelerator=, intent=inference, os=, platform=nim):
         platform:
             - accelerator=h100, os=ubuntu
             - accelerator=rtx-pro-6000, os=ubuntu
+criteria(service=eks, accelerator=, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - platform
+    validCompletions:
+        platform:
+            - accelerator=h100, os=ubuntu
 criteria(service=eks, accelerator=, intent=inference, os=amazonlinux, platform=):
     outcome: error
     uncovered:
@@ -5192,6 +5429,13 @@ criteria(service=eks, accelerator=, intent=inference, os=ubuntu, platform=nim):
         platform:
             - accelerator=h100
             - accelerator=rtx-pro-6000
+criteria(service=eks, accelerator=, intent=inference, os=ubuntu, platform=runai):
+    outcome: error
+    uncovered:
+        - platform
+    validCompletions:
+        platform:
+            - accelerator=h100
 criteria(service=eks, accelerator=, intent=training, os=, platform=):
     outcome: success
 criteria(service=eks, accelerator=, intent=training, os=, platform=kubeflow):
@@ -5514,6 +5758,7 @@ criteria(service=eks, accelerator=h100, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
 criteria(service=eks, accelerator=h100, intent=, os=, platform=slurm):
     outcome: error
@@ -5575,6 +5820,7 @@ criteria(service=eks, accelerator=h100, intent=, os=ubuntu, platform=runai):
         - platform
     validCompletions:
         platform:
+            - intent=inference
             - intent=training
 criteria(service=eks, accelerator=h100, intent=, os=ubuntu, platform=slurm):
     outcome: error
@@ -5600,6 +5846,13 @@ criteria(service=eks, accelerator=h100, intent=inference, os=, platform=nim):
     validCompletions:
         platform:
             - os=ubuntu
+criteria(service=eks, accelerator=h100, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - platform
+    validCompletions:
+        platform:
+            - os=ubuntu
 criteria(service=eks, accelerator=h100, intent=inference, os=amazonlinux, platform=):
     outcome: success
 criteria(service=eks, accelerator=h100, intent=inference, os=amazonlinux, platform=dynamo):
@@ -5609,6 +5862,8 @@ criteria(service=eks, accelerator=h100, intent=inference, os=ubuntu, platform=):
 criteria(service=eks, accelerator=h100, intent=inference, os=ubuntu, platform=dynamo):
     outcome: success
 criteria(service=eks, accelerator=h100, intent=inference, os=ubuntu, platform=nim):
+    outcome: success
+criteria(service=eks, accelerator=h100, intent=inference, os=ubuntu, platform=runai):
     outcome: success
 criteria(service=eks, accelerator=h100, intent=training, os=, platform=):
     outcome: success
@@ -5664,6 +5919,14 @@ criteria(service=eks, accelerator=h200, intent=inference, os=, platform=):
 criteria(service=eks, accelerator=h200, intent=training, os=, platform=):
     outcome: success
 criteria(service=eks, accelerator=h200, intent=training, os=, platform=kubeflow):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=, os=, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=, os=ubuntu, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=inference, os=, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=inference, os=ubuntu, platform=):
     outcome: success
 criteria(service=eks, accelerator=rtx-pro-6000, intent=, os=, platform=):
     outcome: success
@@ -5875,6 +6138,7 @@ criteria(service=gke, accelerator=, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - accelerator=h100, intent=inference, os=cos
             - accelerator=h100, intent=training, os=cos
         service:
             - os=cos
@@ -5925,6 +6189,7 @@ criteria(service=gke, accelerator=, intent=, os=cos, platform=runai):
         - platform
     validCompletions:
         platform:
+            - accelerator=h100, intent=inference
             - accelerator=h100, intent=training
 criteria(service=gke, accelerator=, intent=, os=cos, platform=slurm):
     outcome: error
@@ -5960,6 +6225,19 @@ criteria(service=gke, accelerator=, intent=inference, os=, platform=dynamo):
             - accelerator=h100, os=cos
         service:
             - os=cos
+criteria(service=gke, accelerator=, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - service
+        - intent
+        - platform
+    validCompletions:
+        intent:
+            - os=cos
+        platform:
+            - accelerator=h100, os=cos
+        service:
+            - os=cos
 criteria(service=gke, accelerator=, intent=inference, os=cos, platform=):
     outcome: success
 criteria(service=gke, accelerator=, intent=inference, os=cos, platform=dynamo):
@@ -5971,6 +6249,13 @@ criteria(service=gke, accelerator=, intent=inference, os=cos, platform=dynamo):
             - accelerator=b200
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=h100
+criteria(service=gke, accelerator=, intent=inference, os=cos, platform=runai):
+    outcome: error
+    uncovered:
+        - platform
+    validCompletions:
+        platform:
             - accelerator=h100
 criteria(service=gke, accelerator=, intent=training, os=, platform=):
     outcome: error
@@ -6494,6 +6779,7 @@ criteria(service=gke, accelerator=h100, intent=, os=, platform=runai):
         - platform
     validCompletions:
         platform:
+            - intent=inference, os=cos
             - intent=training, os=cos
         service:
             - os=cos
@@ -6536,6 +6822,7 @@ criteria(service=gke, accelerator=h100, intent=, os=cos, platform=runai):
         - platform
     validCompletions:
         platform:
+            - intent=inference
             - intent=training
 criteria(service=gke, accelerator=h100, intent=, os=cos, platform=slurm):
     outcome: error
@@ -6567,9 +6854,24 @@ criteria(service=gke, accelerator=h100, intent=inference, os=, platform=dynamo):
             - os=cos
         service:
             - os=cos
+criteria(service=gke, accelerator=h100, intent=inference, os=, platform=runai):
+    outcome: error
+    uncovered:
+        - service
+        - intent
+        - platform
+    validCompletions:
+        intent:
+            - os=cos
+        platform:
+            - os=cos
+        service:
+            - os=cos
 criteria(service=gke, accelerator=h100, intent=inference, os=cos, platform=):
     outcome: success
 criteria(service=gke, accelerator=h100, intent=inference, os=cos, platform=dynamo):
+    outcome: success
+criteria(service=gke, accelerator=h100, intent=inference, os=cos, platform=runai):
     outcome: success
 criteria(service=gke, accelerator=h100, intent=training, os=, platform=):
     outcome: error
@@ -6902,6 +7204,75 @@ criteria(service=lke, accelerator=rtx-pro-6000, intent=training, os=ubuntu, plat
     outcome: success
 criteria(service=lke, accelerator=rtx-pro-6000, intent=training, os=ubuntu, platform=kubeflow):
     outcome: success
+criteria(service=mistral, accelerator=, intent=, os=, platform=):
+    outcome: error
+    uncovered:
+        - service
+    validCompletions:
+        service:
+            - accelerator=gb300, intent=training, os=ubuntu
+criteria(service=mistral, accelerator=, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - service
+        - os
+    validCompletions:
+        os:
+            - accelerator=gb300, intent=training
+        service:
+            - accelerator=gb300, intent=training
+criteria(service=mistral, accelerator=, intent=training, os=, platform=):
+    outcome: error
+    uncovered:
+        - service
+        - intent
+    validCompletions:
+        intent:
+            - accelerator=gb300, os=ubuntu
+        service:
+            - accelerator=gb300, os=ubuntu
+criteria(service=mistral, accelerator=, intent=training, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - service
+        - intent
+        - os
+    validCompletions:
+        intent:
+            - accelerator=gb300
+        os:
+            - accelerator=gb300
+        service:
+            - accelerator=gb300
+criteria(service=mistral, accelerator=gb300, intent=, os=, platform=):
+    outcome: error
+    uncovered:
+        - service
+    validCompletions:
+        service:
+            - intent=training, os=ubuntu
+criteria(service=mistral, accelerator=gb300, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - service
+        - os
+    validCompletions:
+        os:
+            - intent=training
+        service:
+            - intent=training
+criteria(service=mistral, accelerator=gb300, intent=training, os=, platform=):
+    outcome: error
+    uncovered:
+        - service
+        - intent
+    validCompletions:
+        intent:
+            - os=ubuntu
+        service:
+            - os=ubuntu
+criteria(service=mistral, accelerator=gb300, intent=training, os=ubuntu, platform=):
+    outcome: success
 criteria(service=mk8s, accelerator=, intent=, os=, platform=):
     outcome: success
 criteria(service=mk8s, accelerator=, intent=, os=, platform=dynamo):
@@ -7009,7 +7380,7 @@ criteria(service=nvke, accelerator=, intent=, os=, platform=dynamo):
             - accelerator=gb10, intent=inference, os=ubuntu
             - accelerator=gb200, intent=inference, os=ubuntu
             - accelerator=gb300, intent=inference, os=ubuntu
-            - accelerator=vr200, intent=inference, os=ubuntu
+            - accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu
 criteria(service=nvke, accelerator=, intent=, os=, platform=kubeflow):
     outcome: error
     uncovered:
@@ -7019,7 +7390,7 @@ criteria(service=nvke, accelerator=, intent=, os=, platform=kubeflow):
             - accelerator=gb10, intent=training, os=ubuntu
             - accelerator=gb200, intent=training, os=ubuntu
             - accelerator=gb300, intent=training, os=ubuntu
-            - accelerator=vr200, intent=training, os=ubuntu
+            - accelerator=vera-rubin-nvl72, intent=training, os=ubuntu
 criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=):
     outcome: error
     uncovered:
@@ -7032,8 +7403,8 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
 criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
@@ -7047,13 +7418,13 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
         platform:
             - accelerator=gb10, intent=inference
             - accelerator=gb200, intent=inference
             - accelerator=gb300, intent=inference
-            - accelerator=vr200, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=inference
 criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -7067,13 +7438,13 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=kubeflow):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
         platform:
             - accelerator=gb10, intent=training
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=training
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=training
 criteria(service=nvke, accelerator=, intent=inference, os=, platform=):
     outcome: error
     uncovered:
@@ -7083,7 +7454,7 @@ criteria(service=nvke, accelerator=, intent=inference, os=, platform=):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=inference, os=, platform=dynamo):
     outcome: error
     uncovered:
@@ -7094,12 +7465,12 @@ criteria(service=nvke, accelerator=, intent=inference, os=, platform=dynamo):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
         platform:
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=):
     outcome: error
     uncovered:
@@ -7110,12 +7481,12 @@ criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=):
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
@@ -7127,17 +7498,17 @@ criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=dynam
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         platform:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=, intent=training, os=, platform=):
     outcome: error
     uncovered:
@@ -7147,7 +7518,7 @@ criteria(service=nvke, accelerator=, intent=training, os=, platform=):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=training, os=, platform=kubeflow):
     outcome: error
     uncovered:
@@ -7158,12 +7529,12 @@ criteria(service=nvke, accelerator=, intent=training, os=, platform=kubeflow):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
         platform:
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=):
     outcome: error
     uncovered:
@@ -7174,12 +7545,12 @@ criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=):
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -7191,17 +7562,17 @@ criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=kubefl
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         platform:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=gb10, intent=, os=, platform=):
     outcome: error
     uncovered:
@@ -7504,7 +7875,7 @@ criteria(service=nvke, accelerator=gb300, intent=training, os=ubuntu, platform=)
     outcome: success
 criteria(service=nvke, accelerator=gb300, intent=training, os=ubuntu, platform=kubeflow):
     outcome: success
-criteria(service=nvke, accelerator=vr200, intent=, os=, platform=):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -7512,18 +7883,7 @@ criteria(service=nvke, accelerator=vr200, intent=, os=, platform=):
         accelerator:
             - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=, os=, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - platform
-    validCompletions:
-        accelerator:
-            - intent=inference, os=ubuntu
-            - intent=training, os=ubuntu
-        platform:
-            - intent=inference, os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=, os=, platform=kubeflow):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -7533,8 +7893,19 @@ criteria(service=nvke, accelerator=vr200, intent=, os=, platform=kubeflow):
             - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
         platform:
+            - intent=inference, os=ubuntu
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - platform
+    validCompletions:
+        accelerator:
+            - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=, os=ubuntu, platform=):
+        platform:
+            - intent=training, os=ubuntu
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -7546,22 +7917,7 @@ criteria(service=nvke, accelerator=vr200, intent=, os=ubuntu, platform=):
         os:
             - intent=inference
             - intent=training
-criteria(service=nvke, accelerator=vr200, intent=, os=ubuntu, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - os
-        - platform
-    validCompletions:
-        accelerator:
-            - intent=inference
-            - intent=training
-        os:
-            - intent=inference
-            - intent=training
-        platform:
-            - intent=inference
-criteria(service=nvke, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -7575,8 +7931,23 @@ criteria(service=nvke, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow)
             - intent=inference
             - intent=training
         platform:
+            - intent=inference
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - os
+        - platform
+    validCompletions:
+        accelerator:
+            - intent=inference
             - intent=training
-criteria(service=nvke, accelerator=vr200, intent=inference, os=, platform=):
+        os:
+            - intent=inference
+            - intent=training
+        platform:
+            - intent=training
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -7586,7 +7957,7 @@ criteria(service=nvke, accelerator=vr200, intent=inference, os=, platform=):
             - os=ubuntu
         intent:
             - os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=inference, os=, platform=dynamo):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -7599,11 +7970,11 @@ criteria(service=nvke, accelerator=vr200, intent=inference, os=, platform=dynamo
             - os=ubuntu
         platform:
             - os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=inference, os=ubuntu, platform=):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=):
     outcome: success
-criteria(service=nvke, accelerator=vr200, intent=inference, os=ubuntu, platform=dynamo):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=dynamo):
     outcome: success
-criteria(service=nvke, accelerator=vr200, intent=training, os=, platform=):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=training, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -7613,7 +7984,7 @@ criteria(service=nvke, accelerator=vr200, intent=training, os=, platform=):
             - os=ubuntu
         intent:
             - os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=training, os=, platform=kubeflow):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=training, os=, platform=kubeflow):
     outcome: error
     uncovered:
         - accelerator
@@ -7626,9 +7997,9 @@ criteria(service=nvke, accelerator=vr200, intent=training, os=, platform=kubeflo
             - os=ubuntu
         platform:
             - os=ubuntu
-criteria(service=nvke, accelerator=vr200, intent=training, os=ubuntu, platform=):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=):
     outcome: success
-criteria(service=nvke, accelerator=vr200, intent=training, os=ubuntu, platform=kubeflow):
+criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=kubeflow):
     outcome: success
 criteria(service=ocp, accelerator=, intent=, os=, platform=):
     outcome: success
@@ -8221,14 +8592,14 @@ criteria(service=rke2, accelerator=, intent=, os=, platform=dynamo):
         - platform
     validCompletions:
         platform:
-            - accelerator=vr200, intent=inference, os=ubuntu
+            - accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu
 criteria(service=rke2, accelerator=, intent=, os=, platform=kubeflow):
     outcome: error
     uncovered:
         - platform
     validCompletions:
         platform:
-            - accelerator=vr200, intent=training, os=ubuntu
+            - accelerator=vera-rubin-nvl72, intent=training, os=ubuntu
 criteria(service=rke2, accelerator=, intent=, os=sles, platform=):
     outcome: success
 criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=):
@@ -8237,8 +8608,8 @@ criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=):
         - os
     validCompletions:
         os:
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
 criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
@@ -8246,10 +8617,10 @@ criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=dynamo):
         - platform
     validCompletions:
         os:
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
         platform:
-            - accelerator=vr200, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=inference
 criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -8257,10 +8628,10 @@ criteria(service=rke2, accelerator=, intent=, os=ubuntu, platform=kubeflow):
         - platform
     validCompletions:
         os:
-            - accelerator=vr200, intent=inference
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=inference
+            - accelerator=vera-rubin-nvl72, intent=training
         platform:
-            - accelerator=vr200, intent=training
+            - accelerator=vera-rubin-nvl72, intent=training
 criteria(service=rke2, accelerator=, intent=inference, os=, platform=):
     outcome: success
 criteria(service=rke2, accelerator=, intent=inference, os=, platform=dynamo):
@@ -8269,14 +8640,14 @@ criteria(service=rke2, accelerator=, intent=inference, os=, platform=dynamo):
         - platform
     validCompletions:
         platform:
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=rke2, accelerator=, intent=inference, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - os
     validCompletions:
         os:
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=rke2, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
@@ -8284,9 +8655,9 @@ criteria(service=rke2, accelerator=, intent=inference, os=ubuntu, platform=dynam
         - platform
     validCompletions:
         os:
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         platform:
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=rke2, accelerator=, intent=training, os=, platform=):
     outcome: success
 criteria(service=rke2, accelerator=, intent=training, os=, platform=kubeflow):
@@ -8295,14 +8666,14 @@ criteria(service=rke2, accelerator=, intent=training, os=, platform=kubeflow):
         - platform
     validCompletions:
         platform:
-            - accelerator=vr200, os=ubuntu
+            - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=rke2, accelerator=, intent=training, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - os
     validCompletions:
         os:
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
 criteria(service=rke2, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
     outcome: error
     uncovered:
@@ -8310,10 +8681,10 @@ criteria(service=rke2, accelerator=, intent=training, os=ubuntu, platform=kubefl
         - platform
     validCompletions:
         os:
-            - accelerator=vr200
+            - accelerator=vera-rubin-nvl72
         platform:
-            - accelerator=vr200
-criteria(service=rke2, accelerator=vr200, intent=, os=, platform=):
+            - accelerator=vera-rubin-nvl72
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -8321,18 +8692,7 @@ criteria(service=rke2, accelerator=vr200, intent=, os=, platform=):
         accelerator:
             - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=, os=, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - platform
-    validCompletions:
-        accelerator:
-            - intent=inference, os=ubuntu
-            - intent=training, os=ubuntu
-        platform:
-            - intent=inference, os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=, os=, platform=kubeflow):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -8342,8 +8702,19 @@ criteria(service=rke2, accelerator=vr200, intent=, os=, platform=kubeflow):
             - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
         platform:
+            - intent=inference, os=ubuntu
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - platform
+    validCompletions:
+        accelerator:
+            - intent=inference, os=ubuntu
             - intent=training, os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=, os=ubuntu, platform=):
+        platform:
+            - intent=training, os=ubuntu
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=):
     outcome: error
     uncovered:
         - accelerator
@@ -8355,22 +8726,7 @@ criteria(service=rke2, accelerator=vr200, intent=, os=ubuntu, platform=):
         os:
             - intent=inference
             - intent=training
-criteria(service=rke2, accelerator=vr200, intent=, os=ubuntu, platform=dynamo):
-    outcome: error
-    uncovered:
-        - accelerator
-        - os
-        - platform
-    validCompletions:
-        accelerator:
-            - intent=inference
-            - intent=training
-        os:
-            - intent=inference
-            - intent=training
-        platform:
-            - intent=inference
-criteria(service=rke2, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -8384,15 +8740,30 @@ criteria(service=rke2, accelerator=vr200, intent=, os=ubuntu, platform=kubeflow)
             - intent=inference
             - intent=training
         platform:
+            - intent=inference
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=, os=ubuntu, platform=kubeflow):
+    outcome: error
+    uncovered:
+        - accelerator
+        - os
+        - platform
+    validCompletions:
+        accelerator:
+            - intent=inference
             - intent=training
-criteria(service=rke2, accelerator=vr200, intent=inference, os=, platform=):
+        os:
+            - intent=inference
+            - intent=training
+        platform:
+            - intent=training
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
     validCompletions:
         accelerator:
             - os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=inference, os=, platform=dynamo):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=inference, os=, platform=dynamo):
     outcome: error
     uncovered:
         - accelerator
@@ -8402,18 +8773,18 @@ criteria(service=rke2, accelerator=vr200, intent=inference, os=, platform=dynamo
             - os=ubuntu
         platform:
             - os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=inference, os=ubuntu, platform=):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=):
     outcome: success
-criteria(service=rke2, accelerator=vr200, intent=inference, os=ubuntu, platform=dynamo):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=inference, os=ubuntu, platform=dynamo):
     outcome: success
-criteria(service=rke2, accelerator=vr200, intent=training, os=, platform=):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=training, os=, platform=):
     outcome: error
     uncovered:
         - accelerator
     validCompletions:
         accelerator:
             - os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=training, os=, platform=kubeflow):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=training, os=, platform=kubeflow):
     outcome: error
     uncovered:
         - accelerator
@@ -8423,7 +8794,7 @@ criteria(service=rke2, accelerator=vr200, intent=training, os=, platform=kubeflo
             - os=ubuntu
         platform:
             - os=ubuntu
-criteria(service=rke2, accelerator=vr200, intent=training, os=ubuntu, platform=):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=):
     outcome: success
-criteria(service=rke2, accelerator=vr200, intent=training, os=ubuntu, platform=kubeflow):
+criteria(service=rke2, accelerator=vera-rubin-nvl72, intent=training, os=ubuntu, platform=kubeflow):
     outcome: success

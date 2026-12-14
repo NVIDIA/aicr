@@ -52,8 +52,10 @@
 #       requests is not an action the remediation step validates; if new-node
 #       validation runs the stub on the node fault-quarantine cordons,
 #       not-under-quarantine keeps the node cordoned.
-#   nvsentinel-mongodb at one member with smaller requests, so everything fits
-#       one runner node.
+#   nvsentinel-mongodb at one member with smaller requests, and
+#       fault-quarantine and health-events-analyzer at 100m CPU instead of the
+#       chart's 1 CPU each, so everything fits one runner node. Without them
+#       the install requests about 4.3 CPU against the node's 4 (#4220).
 #
 # The GPU reset itself cannot run on Kind (no nvidia RuntimeClass); the test
 # reads only that it is requested after collection.
@@ -76,6 +78,8 @@ ROOT="$(cd "${DIR}/../../.." && pwd)"
 . "${ROOT}/tools/common"
 # shellcheck source=/dev/null
 . "${ROOT}/tests/e2e/lib/nvsentinel-mongodb.sh"
+# shellcheck source=/dev/null
+. "${ROOT}/tests/e2e/lib/unscheduled-pods.sh"
 
 CLUSTER_NAME="${CLUSTER_NAME:-aicr-nvsentinel-lc-e2e}"
 KEEP_CLUSTER="${KEEP_CLUSTER:-false}"
@@ -177,6 +181,8 @@ REGISTRY_EOF
     --set "nvsentinel:janitor-provider.csp.provider=kind" \
     --set "nvsentinel:node-drainer.systemNamespaces=${DRAIN_SYSTEM_NAMESPACES}" \
     --set "nvsentinel:fault-quarantine.circuitBreaker.enabled=false" \
+    --set "nvsentinel:fault-quarantine.resources.requests.cpu=100m" \
+    --set "nvsentinel:health-events-analyzer.resources.requests.cpu=100m" \
     --set-json "nvsentinel:lifecycle-manager.config.tests.dcgm-diag-test=${diag_stub}" \
     --set-json "nvsentinel:lifecycle-manager.config.readinessCriteria=${readiness}" \
     --set "nvsentinelmongodb:unsafeFlags.replsetSize=true" \
@@ -242,9 +248,12 @@ wait_rollout() {
   # kubectl reads --timeout=0s as "wait forever".
   remaining=$((deadline - SECONDS))
   ((remaining > 0)) || err "${kind}/${name} never became Ready in ${ns}"
-  kc -n "${ns}" rollout status "${kind}/${name}" --timeout="${remaining}s" ||
+  if ! kc -n "${ns}" rollout status "${kind}/${name}" --timeout="${remaining}s"; then
+    unscheduled_pods_report "${KUBE_CONTEXT}" || true
     err "${kind}/${name} never became Ready in ${ns}"
+  fi
 }
+
 
 install_component() {
   (cd "$1" && chmod +x install.sh && KUBE_CONTEXT="${KUBE_CONTEXT}" ./install.sh) ||
@@ -367,6 +376,14 @@ install_bundle() {
     wait_rollout deployment "${d}" nvsentinel "${deadline}"
   done
   wait_rollout daemonset platform-connectors nvsentinel "${deadline}"
+  # A pod the scheduler could not place, which nothing above waits for, would
+  # otherwise go unseen. Only unschedulable pods: one still pulling its image
+  # is not a scheduling problem, and failing on it would make an unused pod such
+  # as pod-device-mapper a new source of flakes. This sees only pods that exist
+  # by now: syslog-health-monitor-regular appears later, once nvidia-labeler
+  # labels the node, and is not waited for, since the test does not use it.
+  unscheduled_pods_report "${KUBE_CONTEXT}" ||
+    err "pods could not be scheduled on ${NODE}, or could not be listed; the message above names the cause"
 }
 
 # The pinned version's own proto, less the CRD-generator import and the one

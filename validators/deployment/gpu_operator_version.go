@@ -16,12 +16,14 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
 	"aicr.run/pkg/constraints"
 	"aicr.run/pkg/errors"
 	"aicr.run/validators"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -115,14 +117,38 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 			if err == nil && (version != "" || pinnedImage != "") {
 				return version, pinnedImage, nil
 			}
-			if err != nil {
+			// Keep the highest-ranked error, the first among equals, so a
+			// denied read anywhere in the search is reported.
+			if err != nil && (lastErr == nil || gpuOperatorReadRank(err) > gpuOperatorReadRank(lastErr)) {
 				lastErr = err
 			}
 		}
 	}
 
+	// A failed read is not a missing Deployment: keep the read's code.
+	if se, ok := stderrors.AsType[*errors.StructuredError](lastErr); ok && se.Code != errors.ErrCodeNotFound {
+		return "", "", errors.Wrap(se.Code, "could not read the GPU operator deployment", lastErr)
+	}
 	return "", "", errors.Wrap(errors.ErrCodeNotFound,
 		"could not find GPU operator deployment in common namespaces", lastErr)
+}
+
+// gpuOperatorReadRank ranks a candidate Deployment's error by its code with
+// snapshotCodeRank. NOT_FOUND ranks below every failed read, and a missing
+// Deployment below one with no version source.
+func gpuOperatorReadRank(err error) int {
+	code := errors.ErrCodeInternal
+	if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+		code = se.Code
+	}
+	switch {
+	case code != errors.ErrCodeNotFound:
+		return snapshotCodeRank[code]
+	case apierrors.IsNotFound(err):
+		return -2
+	default:
+		return -1
+	}
 }
 
 // getVersionFromDeployment reads the operator version from one deployment: the
@@ -133,8 +159,13 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 func getVersionFromDeployment(ctx context.Context, clientset kubernetes.Interface, namespace, name string) (string, string, error) {
 	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", "", errors.Wrap(errors.ErrCodeNotFound,
-			fmt.Sprintf("failed to get deployment %s/%s", namespace, name), err)
+		// Only a missing Deployment is NOT_FOUND; a denied or failed read keeps
+		// the code of its cause.
+		code := errors.ErrCodeNotFound
+		if !apierrors.IsNotFound(err) {
+			code = readErrorCode(err)
+		}
+		return "", "", errors.Wrap(code, fmt.Sprintf("failed to get deployment %s/%s", namespace, name), err)
 	}
 
 	// Strategy 1: Check standard version label. A blank value counts as absent.

@@ -21,6 +21,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,34 @@ func TestMakeSplit_VendoredCRDOwnershipSpansClasses(t *testing.T) {
 			}
 			if _, statErr := os.Lstat(dest); statErr == nil {
 				t.Fatal("conflicting set was published")
+			}
+		})
+	}
+}
+
+// TestSplitContextForOmitsNFDGroupTheEarlierClassDoesNotInstall fails when a
+// later class is told the core class installs the NFD CRD group although its
+// gpu-operator release disables the subchart: the README would then have the
+// operator remove a provider's NFD CRDs at teardown.
+func TestSplitContextForOmitsNFDGroupTheEarlierClassDoesNotInstall(t *testing.T) {
+	const nfdGroup = "nfd.k8s-sigs.io"
+	p := &splitPartition{classes: []classPlan{
+		{class: recipe.ComponentClassCore, refs: []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}},
+		{class: recipe.ComponentClassOps, refs: []recipe.ComponentRef{{Name: "kube-prometheus-stack", Namespace: "monitoring"}}},
+	}}
+	tests := []struct {
+		name   string
+		values map[string]any
+		want   bool
+	}{
+		{name: "subchart on by chart default", want: true},
+		{name: "subchart disabled", values: map[string]any{"nfd": map[string]any{"enabled": false}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctxt := splitContextFor(p, p.classes[1], map[string]map[string]any{"gpu-operator": tt.values})
+			if got := slices.Contains(ctxt.SharedCRDGroups, nfdGroup); got != tt.want {
+				t.Errorf("SharedCRDGroups = %v, has %s = %v, want %v", ctxt.SharedCRDGroups, nfdGroup, got, tt.want)
 			}
 		})
 	}

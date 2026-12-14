@@ -20,7 +20,7 @@
 # (app.kubernetes.io labels, digest-pinned image, seccomp RuntimeDefault,
 # priorityClassName, GPU-node scoping).
 #
-# Purpose on VR200 (Vera Rubin NVL72, RKE2): expose the ConnectX-9 RDMA
+# Purpose on Vera Rubin NVL72 (RKE2): expose the ConnectX-9 RDMA
 # compute-fabric NICs to pods via DRA, as an alternative to the NVIDIA Network
 # Operator. DraNet discovers interfaces generically (driver `dra.net`), publishes
 # them as ResourceSlices, and uses NRI to move the netdev + RDMA device into the
@@ -32,7 +32,7 @@
 # works under whichever mode `ib_core`'s netns_mode leaves in place, and never
 # mutates it. Which mode a given deployment runs is therefore decided by the
 # recipe, not here: on a host left at the default the subsystem stays shared,
-# while the VR200 leaves pair this component with nodewright-customizations'
+# while the Vera Rubin NVL72 leaves pair this component with nodewright-customizations'
 # rdmaNetnsExclusive package, which sets netns_mode=0 and reboots so each pod
 # netns gets its own RDMA view.
 ---
@@ -141,7 +141,7 @@ spec:
       serviceAccountName: dranet
       priorityClassName: system-node-critical
       hostNetwork: true
-      # Scope to GPU workers (both vr200 workers carry nvidia.com/gpu.present;
+      # Scope to GPU workers (both Vera Rubin NVL72 workers carry nvidia.com/gpu.present;
       # control-plane nodes do not), so DraNet only runs where the Mellanox
       # fabric lives.
       nodeSelector:

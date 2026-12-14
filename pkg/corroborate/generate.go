@@ -387,6 +387,11 @@ func aggregate(runs []*signerRun) map[string]*recipeAgg {
 			Dashboard: run.meta.Coordinate.Dashboard,
 			Tab:       run.meta.Coordinate.Tab,
 		}
+		// Runs published before an accelerator rename carry the earlier
+		// value in their dashboard segment and recipe name. They belong to
+		// the same recipe as runs published after it, so both are placed at
+		// the current coordinate.
+		co.Dashboard, _ = recipe.CurrentRecipeName(co.Dashboard)
 		// The profile segment is display/dedup identity (kept in the
 		// aggregate key and stored coordinate) but not a criteria
 		// dimension: strip it before inversion, failing closed when the
@@ -433,7 +438,7 @@ func aggregate(runs []*signerRun) map[string]*recipeAgg {
 			continue
 		}
 
-		name := run.meta.Recipe
+		name, _ := recipe.CurrentRecipeName(run.meta.Recipe)
 		if !safeRecipeSlug(name) {
 			slog.Warn("skipping run: unsafe recipe slug (not a flat, local filename)",
 				"recipe", name, "coordinate", key, "signer", run.meta.Signer.Identity)

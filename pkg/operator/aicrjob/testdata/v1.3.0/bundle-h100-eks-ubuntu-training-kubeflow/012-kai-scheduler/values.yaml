@@ -5,7 +5,12 @@ defaultQueue:
   createDefaultQueue: true
   parentName: default-parent-queue
 global:
+  nodeSelector:
+    pool: system
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
 postCleanup:
   enabled: false

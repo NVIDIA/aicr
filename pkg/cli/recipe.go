@@ -106,7 +106,7 @@ func recipeCmdFlags() []cli.Flag {
 			Name: flagRequireEvidence,
 			Usage: `Fail when the resolved recipe has no committed evidence pointer.
 	The check is offline presence for the resolved recipe id, including the selected profile value. It does not verify a signature or fetch a bundle.
-	A pointer on a base id does not cover a profiled resolve. Resolving with external data (--data or spec.recipe.data) fails, even when the leaf overlay is still the embedded one.
+	A pointer on a base id does not cover a profiled resolve. Resolving with external data (--data, --with, spec.recipe.data or spec.recipe.catalogs) fails, even when the leaf overlay is still the embedded one.
 	Also honored via AICR_REQUIRE_EVIDENCE=1 or spec.recipe.requireEvidence: true in --config.`,
 			Category: catQueryParameters,
 		},
@@ -135,6 +135,7 @@ func recipeCmdFlags() []cli.Flag {
 		configFlag(),
 		dataFlag(),
 		externalOnlyFlag(),
+		withFlag(),
 		outputFlag(),
 		formatFlag(),
 		kubeconfigFlag(),
@@ -267,6 +268,9 @@ Override snapshot-detected criteria:
 			}
 
 			output := recipeOutputPath(cmd, cfg)
+			if err = checkOutputPaths(client, serializerOutputPath(output)); err != nil {
+				return err
+			}
 			ser, err := serializer.NewFileWriterOrStdoutWithKubeconfig(outFormat, output, kubeconfig)
 			if err != nil {
 				return errors.Wrap(errors.ErrCodeInternal, "failed to create output writer", err)

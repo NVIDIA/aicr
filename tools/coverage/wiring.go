@@ -275,7 +275,8 @@ type nightlyBatchWorkflow struct {
 
 // scanVersionAxis derives the AICR-version axis the nightly batch exercises.
 // Every enrolled reservation runs tip-of-main plus the `previous_n` stable
-// releases below it, one full provision/CUJ/teardown cell per version.
+// releases below it, one full provision/CUJ/teardown cell per version (on
+// azure-h100, a reset and CUJ on its standing cluster).
 //
 // On a schedule event the inputs context is empty and workflow_dispatch
 // defaults are NOT applied — the cron uses the literal `|| 'N'` fallback on

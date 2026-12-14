@@ -9,8 +9,13 @@ controllerManager:
       requests:
         cpu: 1000m
         memory: 2000Mi
+  selectors:
+    pool: system
   tolerations:
-    - operator: Exists
+    - effect: NoSchedule
+      key: dedicated
+      operator: Equal
+      value: system
 fullnameOverride: skyhook-operator
 limitRange:
   default:

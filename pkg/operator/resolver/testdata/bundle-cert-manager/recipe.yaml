@@ -188,7 +188,7 @@ metadata:
     - h100-eks-training
     - h100-eks-ubuntu-training
     - h100-eks-ubuntu-training-kubeflow
-  version: 1.0.0
+  version: 1.3.0
 validation:
   conformance:
     checks:

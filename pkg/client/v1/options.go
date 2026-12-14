@@ -17,6 +17,7 @@ package aicr
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -100,6 +101,9 @@ type validateConfig struct {
 	// means "unset"; unlike phases, an EXPLICIT empty slice is also unset,
 	// because "skip nothing" and "say nothing" ask for the same run.
 	skipChecks []string
+	// bundleDir is the bundle that deployed the recipe
+	// (WithValidationBundle). Empty validates without one.
+	bundleDir string
 
 	// serviceAccountName names the existing ServiceAccount validator Jobs run
 	// as. Empty is unset: the run creates its own per-run RBAC.
@@ -175,6 +179,9 @@ func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
 	}
 	if cfg.serviceAccountName != "" {
 		out = append(out, validator.WithServiceAccountName(cfg.serviceAccountName))
+	}
+	if cfg.bundleDir != "" {
+		out = append(out, validator.WithBundle(cfg.bundleDir))
 	}
 	return out
 }
@@ -330,6 +337,20 @@ func WithValidationFailFast(failFast bool) ValidateOption {
 	return func(c *validateConfig) { c.failFast = &failFast }
 }
 
+// WithValidationBundle names the directory of the bundle, as aicr bundle
+// wrote it, that deployed the recipe being validated. The
+// secondary-network-attachment check then probes the networks that bundle's
+// deployer rendered: for Flux, with the chart version and namespace the
+// bundle records, rather than networks compared across guessed values. A
+// Flux bundle that builds no chart from a component's network manifests
+// fails the run with ErrCodeInvalidRequest. With a bundle, that check's
+// verdict also needs a validator image that reads the validation input
+// version carrying the networks, whatever the catalog; an older image's
+// verdict is reported other. Empty, the default, validates without a bundle.
+func WithValidationBundle(dir string) ValidateOption {
+	return func(c *validateConfig) { c.bundleDir = dir }
+}
+
 // WithValidationSkipChecks names checks to withhold from every phase that
 // runs. Each named check is reported as skipped rather than dropped, so the
 // phase report still accounts for it. ValidateState rejects a name that
@@ -406,7 +427,8 @@ type RecipeSourceOption struct {
 }
 
 // WithRecipeSource sets the recipe source on the Client. Construct the
-// argument with EmbeddedSource, FilesystemSource, ExternalFilesystemSource, or OCISource.
+// argument with EmbeddedSource, FilesystemSource, ExternalFilesystemSource,
+// ComposedSource, or OCISource.
 func WithRecipeSource(s RecipeSourceOption) Option {
 	return func(c *Client) {
 		c.source = s.internal
@@ -437,6 +459,28 @@ func WithVersion(version string) Option {
 // values. Construct an AllowLists directly or via ParseAllowListsFromEnv.
 func WithAllowLists(al *AllowLists) Option {
 	return func(c *Client) { c.allowLists = al }
+}
+
+// WithAllowListsFromEnv fences the Client's resolve path with the
+// AICR_ALLOWED_* environment variables, parsed against the Client's own
+// catalog, so an allowlist can name a value only that catalog defines.
+// Construction loads the catalog to learn its values. By default, a value
+// that is neither built in nor defined by the catalog fails construction;
+// with AICR_CRITERIA_STRICT=1, so does a value only the catalog defines.
+// Construction does not check that the catalog has a recipe for a value. It
+// replaces any WithAllowLists; AllowLists returns the result.
+func WithAllowListsFromEnv() Option {
+	return func(c *Client) { c.allowListsFromEnv = true }
+}
+
+// WithRequiredCatalogCapture makes construction fail when a WithRecipeSource
+// directory cannot be captured, rather than loading it uncaptured without an
+// identity. The error is INVALID_REQUEST and carries the capture's reason (a
+// directory over the catalog limits, a file that is not regular, a permission
+// error, a timeout, or a case-insensitive filesystem) and what the directory
+// must be instead.
+func WithRequiredCatalogCapture() Option {
+	return func(c *Client) { c.requireCapture = true }
 }
 
 // ParseAllowListsFromEnv builds an AllowLists from the AICR_ALLOWED_*
@@ -476,7 +520,12 @@ func EmbeddedSource() RecipeSourceOption {
 }
 
 // FilesystemSource describes a local filesystem path containing AICR
-// recipes.
+// recipes. The Client reads the directory once, at construction, within the
+// artifact catalog limits, and serves later reads from those bytes. Without an
+// artifact inventory, a directory the capture refuses is served uncaptured,
+// with no catalog identity, and a deprecation warning is logged. A refusal
+// for a case-insensitive filesystem (recipe.IsCatalogCaseInsensitive) is
+// served the same way with a plain warning; it is not deprecated.
 func FilesystemSource(path string) RecipeSourceOption {
 	return RecipeSourceOption{
 		internal: recipeSource{
@@ -487,11 +536,85 @@ func FilesystemSource(path string) RecipeSourceOption {
 }
 
 // ExternalFilesystemSource uses only the catalog at path, without embedded
-// catalog merging or fallback. The directory must contain registry.yaml.
+// catalog merging or fallback. The directory must contain registry.yaml. It is
+// read once at construction, as FilesystemSource describes, except on a
+// case-insensitive filesystem without an active artifact inventory, where it
+// is served uncaptured, with no catalog identity. That case is not
+// deprecated.
 func ExternalFilesystemSource(path string) RecipeSourceOption {
 	source := FilesystemSource(path)
 	source.internal.externalOnly = true
 	return source
+}
+
+// ComposedSource composes several catalogs by graph union. Each argument is
+// one catalog: EmbeddedSource is the built-in catalog, named "nvidia", and a
+// FilesystemSource or ExternalFilesystemSource is a directory catalog. A
+// directory catalog is always read on its own, never layered over the
+// built-in one, and must declare metadata.name in its registry.yaml. In this
+// release only those two kinds can be composed.
+//
+// The result does not depend on argument order. Two catalogs that declare the
+// same name, or that define the same component, validator, overlay, mixin or
+// file, fail Client construction with an error naming both. Leaving
+// EmbeddedSource out composes only the directories given, and no embedded
+// byte is read.
+//
+// Use WithOverride to layer one more directory over the composition with
+// last-wins precedence, which is what --data does.
+func ComposedSource(catalogs ...RecipeSourceOption) RecipeSourceOption {
+	children := make([]recipeSource, 0, len(catalogs))
+	for _, c := range catalogs {
+		children = append(children, c.internal)
+	}
+	return RecipeSourceOption{internal: recipeSource{
+		kind:     sourceKindComposed,
+		composed: &composedSpec{children: children},
+	}}
+}
+
+// CatalogSource turns one catalog reference, as given to --with or listed in
+// spec.recipe.catalogs, into a source for ComposedSource: "nvidia" is the
+// built-in catalog and anything else is the path of a catalog directory.
+// Surrounding whitespace is ignored, so a configured " nvidia " selects the
+// built-in catalog here exactly as it does on the command line.
+func CatalogSource(ref string) RecipeSourceOption {
+	ref = strings.TrimSpace(ref)
+	if ref == recipe.NvidiaCatalogName {
+		return EmbeddedSource()
+	}
+	return ExternalFilesystemSource(ref)
+}
+
+// IncludesDirectoryCatalog reports whether the source is a ComposedSource that
+// includes a catalog directory, that is a catalog other than the built-in one.
+// A bundle built from such a source cannot be attested: its catalog files are
+// not carried into the bundle.
+func (s RecipeSourceOption) IncludesDirectoryCatalog() bool {
+	spec := s.internal.composed
+	if spec == nil {
+		return false
+	}
+	for _, child := range spec.children {
+		if child.kind != sourceKindEmbedded {
+			return true
+		}
+	}
+	return false
+}
+
+// WithOverride returns a copy of a ComposedSource that also layers the
+// directory at path over the composition. The directory wins over the
+// composed catalogs file by file, as --data wins over the embedded catalog.
+// It has no effect on other source kinds.
+func (s RecipeSourceOption) WithOverride(path string) RecipeSourceOption {
+	if s.internal.composed == nil {
+		return s
+	}
+	spec := *s.internal.composed
+	spec.override = path
+	s.internal.composed = &spec
+	return s
 }
 
 // sourceKind is an unexported enum for recipe source variants.
@@ -502,6 +625,7 @@ const (
 	sourceKindOCI
 	sourceKindFilesystem
 	sourceKindEmbedded
+	sourceKindComposed
 )
 
 // recipeSource is the internal representation passed to the Client.
@@ -511,6 +635,18 @@ type recipeSource struct {
 	registry     string
 	selector     string
 	path         string
+
+	// composed is set only for sourceKindComposed. It is a pointer because
+	// Client must stay comparable (see TestStability_Client): a slice field
+	// here would take that away.
+	composed *composedSpec
+}
+
+// composedSpec is the catalogs of a ComposedSource and its optional override
+// directory.
+type composedSpec struct {
+	children []recipeSource
+	override string
 }
 
 type ociSourceConfig struct {

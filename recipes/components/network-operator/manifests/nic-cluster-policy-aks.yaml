@@ -58,6 +58,13 @@ spec:
           operator: In
           values:
           - "true"
+  # Tolerate every taint: OFED must land under nodewright's runtime-required
+  # taint, because tuning needs ib_umad from OFED before it lifts the taint
+  # (#4093). Keyless, because the taint key follows --workload-gate. These are
+  # DaemonSets, which drain does not evict, so the AKS wildcard hazard
+  # (nodewright#296) does not apply.
+  tolerations:
+  - operator: Exists
 
   ofedDriver:
     repository: nvcr.io/nvidia/mellanox

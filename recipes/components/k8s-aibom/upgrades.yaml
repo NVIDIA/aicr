@@ -13,8 +13,8 @@
 # limitations under the License.
 
 # k8s-aibom entered the registry pinned at v1.3.0 (see "k8s-aibom Runtime
-# Inventory" in docs/user/component-catalog.md), then moved to v1.5.1, v1.6.1
-# and v1.6.2. The lowest from starts at v1.3.0 rather than reaching for a wider
+# Inventory" in docs/user/component-catalog.md), then moved to v1.5.1, v1.6.1,
+# v1.6.2 and v1.7.0. The lowest from starts at v1.3.0 rather than reaching for a wider
 # floor: charts v1.0.0 through v1.2.0 all declared v1alpha1 as the storage
 # version, so a jump from one of them crosses the v1alpha1-to-v1beta1 storage
 # boundary the v1.2.0-to-v1.3.0 move already made, a different mechanism this
@@ -27,21 +27,26 @@
 # composes: crossing one beside a single manual record lends that record's
 # verdict and steps.
 #
-# The first two verdicts are manual rather than safe, and stay there even
-# though a live cluster has exercised each transition. safe must not carry
-# steps, and both transitions have real ones on the deployers that never update
-# CRDs: across 1.5.1, enabling config.verification aborts the release; across
-# 1.6.1, CRDs still left over from 1.3.0 leave the controller Degraded, and
-# config.discovery.workloadKinds needs the new schema. Evidence does not
-# retire either, because both failures are properties of the cluster's CRDs
-# and configuration, not of how well the upgrade has been tested.
+# The verdicts at 1.5.1, 1.6.1 and 1.7.0 are manual rather than safe, and stay
+# there even though a cluster has exercised each transition. safe must not
+# carry steps, and each transition has real ones on the deployers that never
+# update CRDs: across 1.5.1, enabling config.verification aborts the release;
+# across 1.6.1, CRDs still left over from 1.3.0 leave the controller Degraded,
+# and config.discovery.workloadKinds needs the new schema; across 1.7.0, the
+# API server drops the fields the new CRDs add while the controller reports
+# nothing. Evidence does not retire any of them, because each failure is a
+# property of the cluster's CRDs and configuration, not of how well the
+# upgrade has been tested.
 #
 # v1.6.2 ships v1.6.1's CRDs byte for byte, so it is not a new boundary for
-# them. The 1.6.1 record's ceiling reaches 1.6.2 for that reason: every AICR
-# v1.x release so far pins 1.5.1, so moving off one is a 1.5.1 to 1.6.2 jump,
-# and it has to land on that record's steps rather than stop at a version no
-# release pinned. The safe record after it covers only a cluster
-# already on 1.6.1.
+# them. The 1.6.1 record's ceiling reaches 1.6.2 for that reason: the v1.0.x
+# and v1.1.x releases pin 1.5.1 and no release pinned 1.6.1, so moving off one
+# of them is a 1.5.1 to 1.6.2 jump, and it has to land on that record's steps
+# rather than stop at a version no release pinned. The safe record after it
+# covers only a cluster already on 1.6.1. Releases v1.2.0 through v1.4.0 pin
+# 1.6.2. A cluster still on 1.5.1 lands in the 1.6.1 record's 1.6.1-1.6.2 range
+# before the 1.7.0 record (upgrade-check names 1.6.1); the 1.7.0 record starts
+# at 1.6.1 because 1.6.1 ships 1.6.2's CRDs and RBAC.
 apiVersion: aicr.run/v1beta1
 kind: ComponentUpgrades
 component: k8s-aibom
@@ -377,3 +382,145 @@ transitions:
     references:
       - https://github.com/GoogleCloudPlatform/k8s-aibom/releases/tag/v1.6.2
       - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.6.2/CHANGELOG.md
+  - from: ">=1.6.1 <1.7.0"
+    to: "=1.7.0"
+    # 1.6.1 ships 1.6.2's CRDs and RBAC, so these steps hold from it too.
+    verdict: manual
+    verifiedBy: >-
+      CRD schema diff (helm show crds
+      oci://ghcr.io/googlecloudplatform/charts/k8s-aibom --version 1.6.2 vs
+      --version 1.7.0): AIBOMControllerConfig gains optional fields only,
+      spec.discovery.workloadKinds in v1alpha1 (v1beta1 already had it), and
+      spec.sinks[].webhook.auth.bearerToken.caSecretRef and
+      status.effectiveInferenceRuntimeImagePatterns in both versions; the
+      AIBOM CRD changes field descriptions only. No conversion stanza on
+      either chart, and the served/storage configuration is identical.
+      Rendered chart diff with AICR's values: two read-only ClusterRole rules
+      (get/list/watch on apiextensions.k8s.io customresourcedefinitions and
+      on inference.networking.k8s.io inferencepools), the image digest, and a
+      --zap-encoder=json argument from config.logging.format; no new object.
+      AICR ran the transition on Kind (Kubernetes v1.37.0) on 2026-12-01 with
+      AICR's values and the k8s-aibom-test fixture workload. With the 1.6.2
+      CRDs left in place, helm upgrade took 17s, the controller came back
+      Ready and not Degraded, the health check passed, and the API server
+      dropped status.effectiveInferenceRuntimeImagePatterns, which the
+      controller logged only as an info-level unknown-field line on each
+      config reconcile; applying
+      the 1.7.0 CRDs and restarting the controller filled it in. With the
+      1.7.0 CRDs applied first, the upgrade took 24s, Ready and not Degraded,
+      with the field filled in and the health check passing. In both runs the
+      fixture AIBOM was rewritten once, in the 1.7.0 document shape and with a
+      new inputHash.
+    summary: >-
+      The 1.7.0 controller rewrites every AIBOM document with its properties
+      renamed into the k8s-aibom: namespace (aibom.workload.kind becomes
+      k8s-aibom:workload:kind), so anything that reads AIBOM documents by
+      property name must switch to the new names; the AIBOM status summary
+      fields do not change. On helmfile, terraform and fleet
+      the 1.6.2 CRDs stay in place until applied by hand, and the controller
+      stays Ready and not Degraded on them while the API server drops the
+      fields 1.7.0 adds.
+    reversible: true
+    reversibleNotes: >-
+      helm rollback to 1.6.2 with the 1.7.0 CRDs left in place was measured on
+      Kind from both runs: Ready in 11s, not Degraded, the health check
+      passing, and the fixture AIBOM rewritten in the 1.6.2 shape with its
+      original inputHash. Leave the newer CRDs in place; 1.6.2 runs on them.
+      The NamespacesOptedIn condition 1.7.0 adds stays on
+      AIBOMControllerConfig/default after the rollback, no longer updated,
+      because 1.6.2 does not manage it.
+    affectedResources:
+      - group: aibom.k8saibom.dev
+        kinds:
+          - AIBOMControllerConfig
+    stepsByDeployer:
+      - deployers: [helmfile, terraform, fleet]
+        steps:
+          - id: apply-new-crds
+            description: >-
+              Before upgrading the release, apply the 1.7.0 CRDs directly
+              using the CRD-apply command under "Upgrading components that
+              own CRDs" in docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/googlecloudplatform/charts/k8s-aibom,
+              VERSION=1.7.0, and MANAGER=helm under helmfile,
+              MANAGER=terraform-provider-helm under terraform, and under fleet
+              the manager that section's managed-fields check reports for the
+              installed CRDs.
+            reason: >-
+              helmfile, terraform and fleet never update ownsCRDs CRDs for
+              you. The 1.6.2 schema lacks the fields 1.7.0 adds: the API
+              server drops status.effectiveInferenceRuntimeImagePatterns, a
+              webhook sink caSecretRef cannot be stored, and an apply through
+              v1alpha1 still drops spec.discovery.workloadKinds, while the
+              controller reports nothing.
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: >-
+              Moves k8s-aibom to the new version.
+          - id: verify-crd-update
+            description: >-
+              After apply-new-crds, confirm the new schema landed by looking
+              for a field the 1.7.0 CRDs add: kubectl get crd
+              aibomcontrollerconfigs.aibom.k8saibom.dev -o
+              jsonpath='{.spec.versions[?(@.name=="v1beta1")].schema.openAPIV3Schema.properties.status.properties.effectiveInferenceRuntimeImagePatterns.type}'
+              and expect "array". An empty result means an older schema is
+              still in place.
+            reason: >-
+              Neither the storage version nor the controller's conditions
+              distinguish the schemas: v1beta1 has been the storage version
+              since 1.3.0, and the 1.7.0 controller stays Ready and not
+              Degraded on the 1.6.2 schema. Only the schema itself does.
+          - id: verify-reconcile
+            description: >-
+              kubectl get aibomcontrollerconfig default -o yaml and confirm
+              status.conditions reports Ready=True at the object's current
+              observedGeneration, and status.effectiveInferenceRuntimeImagePatterns
+              lists the patterns in use. If that list is missing, the
+              controller wrote its status against the old schema: apply the
+              CRDs as in apply-new-crds, then kubectl -n k8s-aibom-system
+              rollout restart deployment/k8s-aibom.
+            reason: >-
+              The pattern list is the field the 1.6.2 schema drops, so it
+              shows the controller is writing against the new schema. A
+              restart makes the controller write its status again, which
+              filled the list in on Kind after a late CRD update.
+      - steps:
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: >-
+              Moves k8s-aibom to the new version.
+          - id: verify-crd-update
+            description: >-
+              After the automated CRD update (flux's spec.upgrade.crds
+              CreateReplace, helm's generated apply-crds.sh, or Argo CD
+              applying the chart's crds/ as ordinary manifests each sync),
+              confirm the new schema landed: kubectl get crd
+              aibomcontrollerconfigs.aibom.k8saibom.dev -o
+              jsonpath='{.spec.versions[?(@.name=="v1beta1")].schema.openAPIV3Schema.properties.status.properties.effectiveInferenceRuntimeImagePatterns.type}'
+              and expect "array".
+            reason: >-
+              Neither the storage version nor the controller's conditions
+              distinguish the schemas: v1beta1 has been the storage version
+              since 1.3.0, and the 1.7.0 controller stays Ready and not
+              Degraded on the 1.6.2 schema. Only the schema itself does.
+          - id: verify-reconcile
+            description: >-
+              kubectl get aibomcontrollerconfig default -o yaml and confirm
+              status.conditions reports Ready=True at the object's current
+              observedGeneration, and status.effectiveInferenceRuntimeImagePatterns
+              lists the patterns in use. If that list is missing, the
+              controller started before the CRD update: apply the CRDs with
+              the CRD-apply command under "Upgrading components that own
+              CRDs" in docs/user/component-catalog.md, then kubectl -n
+              k8s-aibom-system rollout restart deployment/k8s-aibom.
+            reason: >-
+              The pattern list is the field the 1.6.2 schema drops, so it
+              shows the controller is writing against the new schema.
+    references:
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#k8s-aibom-runtime-inventory
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/releases/tag/v1.7.0
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.7.0/CHANGELOG.md
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.7.0/docs/cyclonedx-property-taxonomy.md
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/13d7f759821ab818f4d347f6abb621a8ee646e81/docs/evidence/v1.7.0-rc1-gke-interop-shape.md

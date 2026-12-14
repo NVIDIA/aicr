@@ -15,8 +15,10 @@
 package validations
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -850,6 +852,56 @@ func TestCheckGB300HostKernelGranule(t *testing.T) {
 				if !found {
 					t.Errorf("CheckGB300HostKernelGranule() warnings = %v, want to contain %q", warnings, tt.wantWarningMsg)
 				}
+			}
+		})
+	}
+}
+
+// TestGB300HostKernelGranuleAdvisoryOnMistral fails when bundling the Mistral
+// GB300 recipe no longer runs the host kernel granule advisory.
+func TestGB300HostKernelGranuleAdvisoryOnMistral(t *testing.T) {
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+	}, "")
+	if err != nil {
+		t.Fatalf("resolve Mistral recipe: %v", err)
+	}
+	cfg := config.NewConfig(config.WithAcceleratedNodeSelector(map[string]string{"pool": "gb300"}))
+	if _, err := RunComponentValidations(t.Context(), result, cfg); err != nil {
+		t.Fatalf("RunComponentValidations: %v", err)
+	}
+	if !strings.Contains(logs.String(), "64k-page ARM64") {
+		t.Errorf("no host kernel granule advisory in: %s", logs.String())
+	}
+}
+
+// TestMistralGB300RequiresAcceleratedSelector fails when a Mistral GB300
+// bundle builds without --accelerated-node-selector under either gpuStack
+// value.
+func TestMistralGB300RequiresAcceleratedSelector(t *testing.T) {
+	for _, profile := range []string{"gpuStack=mistral-managed", "gpuStack=operator-managed"} {
+		t.Run(profile, func(t *testing.T) {
+			result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+				Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+				OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+			}, profile)
+			if err != nil {
+				t.Fatalf("resolve Mistral recipe: %v", err)
+			}
+			_, err = RunComponentValidations(t.Context(), result, config.NewConfig())
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+			if err != nil && !strings.Contains(err.Error(), "tolerates every taint") {
+				t.Errorf("error = %v, want the Mistral GB300 message", err)
+			}
+			cfg := config.NewConfig(config.WithAcceleratedNodeSelector(map[string]string{"pool": "gb300"}))
+			if _, err := RunComponentValidations(t.Context(), result, cfg); err != nil {
+				t.Errorf("with a selector: %v", err)
 			}
 		})
 	}
@@ -2395,6 +2447,62 @@ func TestCheckNetworkOperatorEnabled(t *testing.T) {
 			}
 			if len(warnings) != tt.wantWarnings {
 				t.Fatalf("warnings = %v, want %d", warnings, tt.wantWarnings)
+			}
+		})
+	}
+}
+
+// A site registry written against an earlier release names the Vera Rubin
+// NVL72 accelerator by its earlier value. The condition must still select the
+// recipe, or the rule it gates silently stops running.
+func TestCheckConditionsEarlierAcceleratorValue(t *testing.T) {
+	current := &recipe.RecipeResult{Criteria: &recipe.Criteria{
+		Service:     recipe.CriteriaServiceRKE2,
+		Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
+	}}
+	tests := []struct {
+		name       string
+		conditions map[string][]string
+		want       bool
+	}{
+		{"earlier value", map[string][]string{"accelerator": {"vr200"}}, true},
+		{"earlier value among others", map[string][]string{"accelerator": {"h100", "VR200"}}, true},
+		{"current value", map[string][]string{"accelerator": {"vera-rubin-nvl72"}}, true},
+		{"another accelerator", map[string][]string{"accelerator": {"h100"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := checkConditions(current, tt.conditions); got != tt.want {
+				t.Errorf("checkConditions() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A recipe saved by an earlier release carries the earlier accelerator value.
+// A rule conditioned on the current value applies to it, and one conditioned
+// on another accelerator does not.
+func TestCheckConditionsEarlierReleaseRecipe(t *testing.T) {
+	saved := &recipe.RecipeResult{Criteria: &recipe.Criteria{
+		Service:     recipe.CriteriaServiceRKE2,
+		Accelerator: "vr200",
+	}}
+	tests := []struct {
+		name       string
+		conditions map[string][]string
+		want       bool
+	}{
+		{"current value", map[string][]string{"accelerator": {"vera-rubin-nvl72"}}, true},
+		{"earlier value", map[string][]string{"accelerator": {"vr200"}}, true},
+		{"another accelerator", map[string][]string{"accelerator": {"h100"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := checkConditions(saved, tt.conditions); got != tt.want {
+				t.Errorf("checkConditions() = %v, want %v", got, tt.want)
+			}
+			if saved.Criteria.Accelerator != "vr200" {
+				t.Errorf("checkConditions changed the recipe's accelerator to %q", saved.Criteria.Accelerator)
 			}
 		})
 	}

@@ -15,7 +15,7 @@ limitations under the License.
 */}}
 
 {{/* The AICR releases this chart and its operator support. */}}
-{{- define "aicr-operator.aicrRange" -}}>=1.0.0, <2.0.0{{- end -}}
+{{- define "aicr-operator.aicrRange" -}}>=1.3.0, <2.0.0{{- end -}}
 
 {{/*
 The release aicr.version is or precedes, as major.minor.patch: the version
@@ -61,9 +61,6 @@ every AICR version gate compares, so a prerelease is treated as its release.
 {{- end -}}
 {{- if not (regexMatch "^(awskms|gcpkms|azurekms|hashivault)://.+" .) -}}
 {{- fail "validation.signingKey is not an awskms://, gcpkms://, azurekms:// or hashivault:// key URI" -}}
-{{- end -}}
-{{- if semverCompare "<1.1.0" (include "aicr-operator.aicrCore" $) -}}
-{{- fail (printf "validation.signingKey needs AICR v1.1.0 or later; aicr.version is %s" $.Values.aicr.version) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq .Values.registry.mode "inCluster" -}}

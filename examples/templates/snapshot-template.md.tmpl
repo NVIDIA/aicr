@@ -61,6 +61,7 @@
 | **GPU Present** | {{ if index $gpuHardware "gpu-present" }}{{ (index $gpuHardware "gpu-present").String }}{{ else }}_unknown_{{ end }} |
 | **GPU Count** | {{ if index $gpuHardware "gpu-count" }}{{ (index $gpuHardware "gpu-count").String }}{{ else }}0{{ end }} |
 | **Driver Loaded** | {{ if index $gpuHardware "driver-loaded" }}{{ (index $gpuHardware "driver-loaded").String }}{{ else }}_unknown_{{ end }} |
+| **Driver Version** | {{ if index $gpuHardware "driver-version" }}{{ (index $gpuHardware "driver-version").String }}{{ else }}_unknown_{{ end }} |
 | **Detection Source** | {{ if index $gpuHardware "detection-source" }}{{ (index $gpuHardware "detection-source").String }}{{ else }}_unknown_{{ end }} |
 
 ## Boot Configuration

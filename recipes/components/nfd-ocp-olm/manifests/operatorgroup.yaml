@@ -19,9 +19,8 @@ metadata:
   name: {{ $v.operatorGroup.name }}
   namespace: {{ $v.namespace }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "5"
-    helm.sh/hook-delete-policy: before-hook-creation
+    # A release resource, not a Helm hook, like the Subscription; see there.
+    aicr/skip-hook-validation: "true"
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if $v.operatorGroup.targetNamespaces }}

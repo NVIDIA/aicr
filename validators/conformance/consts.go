@@ -94,6 +94,13 @@ const (
 	// recipe's componentRefs: when the recipe excludes or disables this
 	// component (e.g. recipes/overlays/ocp.yaml), DRA is out of scope.
 	draDriverComponentName = "nvidia-dra-driver-gpu"
+	// gpuOperatorComponent, kubeflowTrainerComponent and dynamoPlatformComponent
+	// are the recipe components whose namespaces the GPU operator, secure access,
+	// accelerator metrics and robust-controller checks resolve with
+	// resolveComponentNamespace.
+	gpuOperatorComponent     = "gpu-operator"
+	kubeflowTrainerComponent = "kubeflow-trainer"
+	dynamoPlatformComponent  = "dynamo-platform"
 	// draDriverNamespace is the namespace the NVIDIA DRA driver deploys into.
 	draDriverNamespace = "nvidia-dra-driver"
 	// draControllerDeployment is the NVIDIA DRA driver controller Deployment name.

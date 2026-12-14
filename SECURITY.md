@@ -94,6 +94,7 @@ AICR (AI Cluster Runtime) provides supply chain security artifacts for its relea
 - **SBOM Attestation**: Complete inventory of packages, libraries, and components in CycloneDX format, one per platform manifest
 - **VEX Attestation**: OpenVEX triage recording which CVEs do not affect the image and why, published alongside each platform SBOM
 - **SLSA Build Provenance**: Verifiable build information (how and where images were created)
+- **Signed Check Results**: An in-toto Test Result per platform manifest recording the release's license, CodeQL, vulnerability, malware and secret checks, signed by the workflow that ran them (from the first release after v1.4.0)
 
 ### Deployed Image Inventory and Pinning Policy
 
@@ -155,6 +156,7 @@ and how it is signed:
 | Build provenance | CLI binaries | SLSA Build Provenance v1 (Sigstore bundle) | Cosign keyless, logged to public Rekor |
 | Signed SBOM | Container images | CycloneDX 1.6 JSON attestation, per platform manifest | Cosign keyless (Fulcio + Rekor) |
 | Signed VEX | Container images | OpenVEX 0.2.0 attestation, per platform manifest | Cosign keyless (Fulcio + Rekor) |
+| Signed check results | Container images, from the first release after v1.4.0 | in-toto Test Result v0.1, per platform manifest | Sigstore keyless via GitHub Actions OIDC, signed by the reusable workflow that ran the checks |
 | Binary SBOM | CLI binaries | SPDX v2.3 JSON (via GoReleaser) | Separate release asset (`*.sbom.json`), not embedded |
 | Bundle attestation | `aicr bundle` output | SLSA Build Provenance v1 | Sigstore keyless OIDC (opt-in `--attest`) |
 | Recipe / bundle validity | `aicr verify` trust levels | `verified` / `attested` / `unverified` / `unknown` | Checksums + Sigstore trusted root |
@@ -166,7 +168,9 @@ Level 3 provenance, and a CycloneDX SBOM and OpenVEX per platform. Its chart
 (`oci://ghcr.io/nvidia/charts/aicr-operator`) and `kubectl-aicr` binaries carry
 Level 3 provenance. Verify them with
 `--signer-workflow NVIDIA/aicr/.github/workflows/attest-operator.yaml` and the
-release tag. v1.2.0 and its release candidates carry Level 2 provenance from
+release tag. From the first release after v1.4.0 its two images also carry
+signed check results, from `check-operator.yaml`, in GitHub's attestations API
+only. v1.2.0 and its release candidates carry Level 2 provenance from
 `on-tag.yaml`, SPDX SBOMs and no OpenVEX; verify those with
 `--signer-workflow NVIDIA/aicr/.github/workflows/on-tag.yaml`
 ([RELEASE.md](RELEASE.md#aicr-operator-preview)).

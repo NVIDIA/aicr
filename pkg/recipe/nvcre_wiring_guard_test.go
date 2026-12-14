@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -325,11 +326,18 @@ type nvcreFragmentRef struct {
 func readEnablingNVCREFragment(t *testing.T) nvcreFragmentSpec {
 	t.Helper()
 
+	// Strict, because buildNVCREProbeOrErr re-encodes only the fields
+	// nvcreFragmentRef models: a key the fragment gains, such as one
+	// TestNVCRETrainerRefMatchesMixin makes it copy from the mixin, must fail
+	// here rather than be dropped before the resolver sees it.
 	var doc struct {
 		Spec nvcreFragmentSpec `yaml:"spec"`
 	}
-	if err := yaml.Unmarshal(readEnablingNVCREFragmentYAML(t), &doc); err != nil {
-		t.Fatalf("%s: the documented fragment is not valid YAML: %v", catalogPath, err)
+	dec := yaml.NewDecoder(bytes.NewReader(readEnablingNVCREFragmentYAML(t)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("%s: the documented fragment does not decode into the shape the probe resolves "+
+			"(add any new field to nvcreFragmentRef and buildNVCREProbeOrErr): %v", catalogPath, err)
 	}
 	if len(doc.Spec.ComponentRefs) == 0 || doc.Spec.ComponentRefs[0].Name != "nvcre" {
 		t.Fatalf("%s: the fragment under %q no longer declares an nvcre componentRef first",
@@ -481,15 +489,16 @@ func (p *fileOverrideProvider) Source(path string) string {
 	return p.base.Source(path)
 }
 
-// TestNVCRETrainerRefMatchesMixin keeps the two copies of platform-kubeflow's
-// kubeflow-trainer ref, in the NVCRE leaf and in the catalog fragment, in step
-// with the mixin. They exist only to hold the Trainer version NVCRE supports
-// (#3949), so the version is the one field allowed to differ from the mixin,
-// and the two copies must hold the same one.
+// TestNVCRETrainerRefMatchesMixin keeps every copy of platform-kubeflow's
+// kubeflow-trainer ref, in an NVCRE-adopting overlay and in the catalog
+// fragment, in step with the mixin. A copy exists only to hold the Trainer
+// version NVCRE supports (#3949), so the version is the one field allowed to
+// differ from the mixin, and every copy must hold the same one. An adopting
+// overlay that composes the mixin instead carries no copy.
 func TestNVCRETrainerRefMatchesMixin(t *testing.T) {
 	const (
-		mixinPath = "mixins/platform-kubeflow.yaml"
-		leafPath  = "overlays/gb300-eks-ubuntu-training-kubeflow.yaml"
+		mixinName = "platform-kubeflow"
+		mixinPath = "mixins/" + mixinName + ".yaml"
 	)
 
 	embedded := func(t *testing.T, path string) []byte {
@@ -503,8 +512,29 @@ func TestNVCRETrainerRefMatchesMixin(t *testing.T) {
 
 	mixin := rawTrainerRef(t, mixinPath, embedded(t, mixinPath))
 	copies := map[string]map[string]any{
-		leafPath:    rawTrainerRef(t, leafPath, embedded(t, leafPath)),
 		catalogPath: rawTrainerRef(t, catalogPath, readEnablingNVCREFragmentYAML(t)),
+	}
+	for _, path := range nvcreAdoptingOverlays {
+		raw := embedded(t, path)
+		var doc struct {
+			Spec struct {
+				Mixins        []string         `yaml:"mixins"`
+				ComponentRefs []map[string]any `yaml:"componentRefs"`
+			} `yaml:"spec"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		declares := slices.ContainsFunc(doc.Spec.ComponentRefs, func(r map[string]any) bool {
+			return r["name"] == nvcreTrainerComponent
+		})
+		switch {
+		case declares:
+			copies[path] = rawTrainerRef(t, path, raw)
+		case !slices.Contains(doc.Spec.Mixins, mixinName):
+			t.Errorf("%s adopts nvcre but neither composes %s nor declares %s",
+				path, mixinName, nvcreTrainerComponent)
+		}
 	}
 	for _, p := range nvcreTrainerRefDrift(mixin, copies) {
 		t.Error(p)

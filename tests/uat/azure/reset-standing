@@ -1,0 +1,364 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Return a standing AKS UAT cluster to its freshly-provisioned state so each run
+# installs onto a clean cluster, the same as a newly provisioned one. Removes
+# every Helm release (in any state), CRD, admission webhook, namespace and node
+# taint that a fresh AKS cluster does not have, AICR's cluster-scoped RBAC, and
+# every workload and Service left in the preserved `default` namespace. The
+# keep-lists below are the complete
+# inventory of a fresh AKS 1.35 cluster built from ../cluster-config.yaml;
+# anything outside them is assumed to belong to a previous run.
+#
+# A GPU node left carrying SysLogsXIDError=True by the faultinject phase is
+# rebooted through its scale set, because a syslog XID clears only on a reboot,
+# and the stale condition is then removed from the Node.
+#
+# Node labels and annotations under the prefixes the stack writes (NFD, GPU
+# feature discovery and the GPU, Network and NVSentinel operators, nodewright)
+# are removed. Host state is not: nodewright's runtime configuration stays on
+# the node until it is reimaged, so a run here does not prove fresh-node host
+# configuration.
+#
+# Never touches the cluster resource itself or its node pools. The cluster is
+# dedicated to UAT: anything else installed on it is removed.
+#
+# Every listing is captured in a plain assignment so a failed API call stops
+# the script under `set -e`, rather than reading as an empty list and skipping
+# the cleanup it was meant to drive.
+#
+# Usage: STANDING_CLUSTER=<name> reset-standing
+#   Refuses to run unless the current kubectl context is named STANDING_CLUSTER,
+#   and passes that context to every kubectl and helm call, so a context switch
+#   or HELM_KUBECONTEXT during the run cannot redirect it. Needs an az session
+#   with rights on the cluster's node resource group, used only to reboot a node
+#   left carrying an XID. STANDING_RESOURCE_GROUP names the cluster's resource
+#   group (default <STANDING_CLUSTER>-rg).
+
+set -euo pipefail
+
+KEEP_NAMESPACES='^(default|kube-system|kube-public|kube-node-lease|aks-command)$'
+KEEP_RELEASES='.namespace == "kube-system" and (.name | startswith("aks-managed-"))'
+KEEP_CRDS='\.snapshot\.storage\.k8s\.io$|\.azure\.com$'
+KEEP_WEBHOOKS='^(aks-node-validating-webhook|aks-node-mutating-webhook|aks-webhook-admission-controller|azure-wi-webhook-mutating-webhook-configuration)$'
+KEEP_TAINTS='^(nvidia\.com/gpu|CriticalAddonsOnly|node\.kubernetes\.io/.+|node\.cloudprovider\.kubernetes\.io/.+|kubernetes\.azure\.com/.+)$'
+STACK_NODE_KEYS='^(feature\.node\.kubernetes\.io|nfd\.node\.kubernetes\.io|([a-z0-9-]+\.)*nvidia\.com)/'
+
+XID_CONDITION=SysLogsXIDError
+DEFAULT_WORKLOADS=deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs,pods,persistentvolumeclaims
+
+HELM_TIMEOUT=10m
+DELETE_TIMEOUT=5m
+REQUEST_TIMEOUT=60s
+REBOOT_TIMEOUT_SECONDS=${REBOOT_TIMEOUT_SECONDS:-1200}
+REBOOT_POLL_SECONDS=${REBOOT_POLL_SECONDS:-20}
+NAMES='{range .items[*]}{.metadata.name}{"\n"}{end}'
+
+log() { echo "reset-standing: $*"; }
+
+# kubectl and helm pinned to the standing cluster's context. k adds a
+# per-request deadline; `kubectl wait` keeps its own --timeout and uses kc.
+kc() { kubectl --context "${STANDING_CLUSTER}" "$@"; }
+k() { kc --request-timeout="${REQUEST_TIMEOUT}" "$@"; }
+h() { helm --kube-context "${STANDING_CLUSTER}" "$@"; }
+
+# Names of nodes whose XID condition is True, one per line. Fails when the node
+# list cannot be read, so a failed read never passes for "no flagged nodes".
+xid_nodes() {
+  local rows
+  rows=$(k get nodes -o jsonpath="{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"${XID_CONDITION}\")].status}{\"\\n\"}{end}") || return 1
+  awk '$2 == "True" {print $1}' <<<"${rows}"
+}
+
+# Label and annotation keys under STACK_NODE_KEYS, as "<node> label|annotation
+# <key>" lines; with a node name, that node's only.
+stack_node_keys() {
+  local json
+  if [[ $# -gt 0 ]]; then
+    json=$(k get node "$1" -o json) || return 1
+    json=$(jq '{items: [.]}' <<<"${json}") || return 1
+  else
+    json=$(k get nodes -o json) || return 1
+  fi
+  jq -r --arg re "${STACK_NODE_KEYS}" '.items[] | .metadata as $m
+    | (($m.labels // {} | keys[] | select(test($re)) | "\($m.name) label \(.)"),
+       ($m.annotations // {} | keys[] | select(test($re)) | "\($m.name) annotation \(.)"))' <<<"${json}"
+}
+
+# Reboot a node through its scale-set instance, wait for a new boot ID and
+# Ready, then remove the stale XID condition: the NVSentinel monitor that set it
+# was uninstalled above, so nothing else will. NODE_RG must be set.
+reboot_xid_node() {
+  local node="$1" provider boot rg vmss instance deadline now_boot ready idx
+  provider=$(k get node "${node}" -o jsonpath='{.spec.providerID}')
+  boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}')
+  if [[ ! "${provider}" =~ /resourceGroups/([^/]+)/providers/Microsoft\.Compute/virtualMachineScaleSets/([^/]+)/virtualMachines/([0-9]+)$ ]]; then
+    echo "::error::node ${node} has providerID '${provider}', not a scale-set instance; cannot reboot it" >&2
+    return 1
+  fi
+  rg="${BASH_REMATCH[1]}" vmss="${BASH_REMATCH[2]}" instance="${BASH_REMATCH[3]}"
+  if [[ "${rg,,}" != "${NODE_RG,,}" ]]; then
+    echo "::error::node ${node} names resource group '${rg}', not ${STANDING_CLUSTER}'s node resource group '${NODE_RG}'; refusing to reboot it" >&2
+    return 1
+  fi
+  log "node ${node} carries ${XID_CONDITION}=True; rebooting ${vmss} instance ${instance}"
+  az vmss restart --resource-group "${rg}" --name "${vmss}" --instance-ids "${instance}" --output none
+  deadline=$((SECONDS + REBOOT_TIMEOUT_SECONDS))
+  while :; do
+    now_boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}' 2>/dev/null || true)
+    ready=$(k get node "${node}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    if [[ -n "${now_boot}" && "${now_boot}" != "${boot}" && "${ready}" == "True" ]]; then
+      break
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "::error::node ${node} did not come back Ready with a new boot ID within ${REBOOT_TIMEOUT_SECONDS}s" >&2
+      return 1
+    fi
+    sleep "${REBOOT_POLL_SECONDS}"
+  done
+  idx=$(k get node "${node}" -o json | jq --arg t "${XID_CONDITION}" '[.status.conditions[].type] | index($t)')
+  if [[ "${idx}" != "null" ]]; then
+    k patch node "${node}" --subresource=status --type=json -p \
+      "[{\"op\":\"test\",\"path\":\"/status/conditions/${idx}/type\",\"value\":\"${XID_CONDITION}\"},{\"op\":\"remove\",\"path\":\"/status/conditions/${idx}\"}]" >/dev/null
+  fi
+  log "node ${node} rebooted (boot ID ${boot} -> ${now_boot}) and ${XID_CONDITION} cleared"
+}
+
+# Lines of $1 not matching the extended regex $2. Never fails on "no lines".
+without() { grep -Ev "$2" <<<"$1" || true; }
+
+# Admission webhooks outside KEEP_WEBHOOKS, as "<kind> <name>" lines.
+extra_webhooks() {
+  local kind all
+  for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
+    all=$(k get "${kind}" -o jsonpath="${NAMES}") || return 1
+    without "${all}" "${KEEP_WEBHOOKS}" | sed "/^$/d; s/^/${kind} /"
+  done
+}
+
+delete_webhooks() {
+  local hooks kind name
+  hooks=$(extra_webhooks)
+  while read -r kind name; do
+    [[ -z "${name}" ]] && continue
+    log "delete ${kind}/${name}"
+    k delete "${kind}" "${name}" --ignore-not-found
+  done <<<"${hooks}"
+}
+
+# ClusterRoles and ClusterRoleBindings AICR creates, as kind/name lines: the
+# per-run aicr-validator-<runID> cluster-admin bindings and the snapshot
+# agent's RBAC. A killed validate run leaves its binding behind, and deleting
+# its namespace does not remove a cluster-scoped object. Mirrors
+# isAICRClusterRBAC in tools/cleanup; objects labeled component=agent-rbac are
+# an operator's and stay.
+aicr_cluster_rbac() {
+  local json
+  json=$(k get clusterroles,clusterrolebindings -o json) || return 1
+  jq -r '.items[] | .metadata as $m | ($m.labels // {}) as $l
+    | select($l["app.kubernetes.io/component"] != "agent-rbac")
+    | select($l["app.kubernetes.io/managed-by"] == "aicr"
+        or $l["app.kubernetes.io/name"] == "aicr-validator"
+        or ($m.name | startswith("aicr-validator-"))
+        or $m.name == "aicr" or $m.name == "aicr-node-reader")
+    | "\(.kind | ascii_downcase)/\($m.name)"' <<<"${json}"
+}
+
+# Strip finalizers from every remaining instance of a CRD. Used only after a
+# bounded delete wait expired: the controller that would clear them was
+# uninstalled with its release, so they can never be satisfied.
+strip_cr_finalizers() {
+  local crd="$1" scope items ns name
+  scope=$(k get crd "${crd}" -o jsonpath='{.spec.scope}' 2>/dev/null) || return 0
+  if [[ "${scope}" == "Namespaced" ]]; then
+    items=$(k get "${crd}" -A \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')
+    while read -r ns name; do
+      [[ -z "${name}" ]] && continue
+      k patch "${crd}" "${name}" -n "${ns}" \
+        --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
+    done <<<"${items}"
+  else
+    items=$(k get "${crd}" -o jsonpath="${NAMES}")
+    while read -r name; do
+      [[ -z "${name}" ]] && continue
+      k patch "${crd}" "${name}" \
+        --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
+    done <<<"${items}"
+  fi
+}
+
+: "${STANDING_CLUSTER:?set STANDING_CLUSTER to the standing cluster this script may reset}"
+STANDING_RESOURCE_GROUP="${STANDING_RESOURCE_GROUP:-${STANDING_CLUSTER}-rg}"
+context=$(kubectl config current-context)
+if [[ "${context}" != "${STANDING_CLUSTER}" ]]; then
+  echo "::error::current kubectl context is '${context}', not the standing cluster '${STANDING_CLUSTER}'; refusing to reset it" >&2
+  exit 1
+fi
+k get --raw /readyz >/dev/null
+log "connected to ${context}"
+
+# 1. Webhooks, first, so a runtime-created webhook with failurePolicy: Fail
+# whose backend is gone cannot block the uninstalls below.
+delete_webhooks
+
+# 2. Helm releases. Post-install and customization releases depend on their
+# operators, so they go first; everything but AKS's own add-on releases goes.
+# With no state flag Helm v4 lists releases in every state, including the
+# pending-install, pending-upgrade and uninstalling ones a cancelled run leaves.
+helm_json=$(h list -A -o json)
+releases=$(jq -r ".[] | select(${KEEP_RELEASES} | not)"'
+  | [(if (.name | test("(-post|customizations)$")) then 0 else 1 end), .namespace, .name] | @tsv' <<<"${helm_json}" |
+  sort -k1,1n | cut -f2-)
+while IFS=$'\t' read -r ns name; do
+  [[ -z "${name}" ]] && continue
+  log "helm uninstall ${name} -n ${ns}"
+  if ! h uninstall "${name}" -n "${ns}" --wait --timeout "${HELM_TIMEOUT}"; then
+    log "helm uninstall ${name} did not finish cleanly; retrying without hooks"
+    h uninstall "${name}" -n "${ns}" --no-hooks --ignore-not-found --wait --timeout "${HELM_TIMEOUT}"
+  fi
+done <<<"${releases}"
+
+# 3. Webhooks again: an operator still running during the uninstalls can
+# recreate one, and it must not reject the CRD and namespace deletes below.
+delete_webhooks
+
+# 4. CRDs. Deleting a CRD deletes its instances; instances whose finalizers
+# can no longer be cleared are unblocked after a bounded wait.
+all=$(k get crd -o jsonpath="${NAMES}")
+mapfile -t crds < <(without "${all}" "${KEEP_CRDS}" | sed '/^$/d')
+if [[ "${#crds[@]}" -gt 0 ]]; then
+  log "deleting ${#crds[@]} CRDs"
+  k delete crd "${crds[@]}" --ignore-not-found --wait=false
+  if ! kc wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"; then
+    for c in "${crds[@]}"; do
+      if k get crd "${c}" >/dev/null 2>&1; then
+        log "CRD ${c} still terminating; clearing instance finalizers"
+        strip_cr_finalizers "${c}"
+      fi
+    done
+    kc wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"
+  fi
+fi
+
+# 5. Namespaces.
+all=$(k get ns -o jsonpath="${NAMES}")
+mapfile -t namespaces < <(without "${all}" "${KEEP_NAMESPACES}" | sed '/^$/d')
+if [[ "${#namespaces[@]}" -gt 0 ]]; then
+  log "deleting namespaces: ${namespaces[*]}"
+  k delete ns "${namespaces[@]}" --ignore-not-found --wait=false
+  kc wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
+fi
+
+# AICR's cluster-scoped RBAC, which outlives the namespaces deleted above.
+rbac_list=$(aicr_cluster_rbac)
+mapfile -t rbac < <(sed '/^$/d' <<<"${rbac_list}")
+if [[ "${#rbac[@]}" -gt 0 ]]; then
+  log "deleting AICR cluster RBAC: ${rbac[*]}"
+  k delete "${rbac[@]}" --ignore-not-found
+fi
+
+# Workloads in the preserved `default` namespace. A fresh cluster has none
+# there; the `kubernetes` Service, the root CA ConfigMap and the default
+# ServiceAccount are left alone.
+left=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+if [[ -n "${left}" ]]; then
+  log "deleting workloads in default: ${left//$'\n'/ }"
+  k delete "${DEFAULT_WORKLOADS}" -n default --all --ignore-not-found --wait=false
+  workload_list=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+  mapfile -t workloads < <(sed '/^$/d' <<<"${workload_list}")
+  if [[ "${#workloads[@]}" -gt 0 ]]; then
+    kc wait --for=delete "${workloads[@]}" -n default --timeout="${DELETE_TIMEOUT}"
+  fi
+fi
+services=$(k get services -n default -o jsonpath="${NAMES}")
+while read -r svc; do
+  [[ -z "${svc}" || "${svc}" == "kubernetes" ]] && continue
+  log "delete service default/${svc}"
+  k delete service "${svc}" -n default --ignore-not-found
+done <<<"${services}"
+
+# 6. Nodes left carrying an XID by the faultinject phase are rebooted first,
+# while still quarantined: a failed reboot stops the script before the uncordon
+# below, so the faulted node stays unschedulable.
+flagged=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
+if [[ -n "${flagged}" ]]; then
+  NODE_RG=$(az aks show --resource-group "${STANDING_RESOURCE_GROUP}" --name "${STANDING_CLUSTER}" \
+    --query nodeResourceGroup --output tsv)
+  [[ -n "${NODE_RG}" ]] || { echo "::error::could not read ${STANDING_CLUSTER}'s node resource group" >&2; exit 1; }
+fi
+while read -r n; do
+  [[ -z "${n}" ]] && continue
+  reboot_xid_node "${n}"
+done <<<"${flagged}"
+
+# Then uncordon, and drop taints left by quarantine or node customization; the
+# GPU pool taint and AKS-managed taints stay.
+nodes=$(k get nodes -o jsonpath="${NAMES}")
+while read -r n; do
+  [[ -z "${n}" ]] && continue
+  k uncordon "${n}" >/dev/null
+  taints=$(k get node "${n}" -o jsonpath='{range .spec.taints[*]}{.key}{" "}{.effect}{"\n"}{end}')
+  while read -r key effect; do
+    [[ -z "${key}" || "${key}" =~ ${KEEP_TAINTS} ]] && continue
+    log "node ${n}: remove taint ${key}:${effect}"
+    k taint node "${n}" "${key}:${effect}-"
+  done <<<"${taints}"
+  stack_keys=$(stack_node_keys "${n}")
+  labels=() annotations=()
+  while read -r _ kind key; do
+    case "${kind}" in
+      label) labels+=("${key}-") ;;
+      annotation) annotations+=("${key}-") ;;
+    esac
+  done <<<"${stack_keys}"
+  if [[ "${#labels[@]}" -gt 0 ]]; then
+    log "node ${n}: remove ${#labels[@]} stack labels"
+    k label node "${n}" "${labels[@]}" >/dev/null
+  fi
+  if [[ "${#annotations[@]}" -gt 0 ]]; then
+    log "node ${n}: remove ${#annotations[@]} stack annotations"
+    k annotate node "${n}" "${annotations[@]}" >/dev/null
+  fi
+done <<<"${nodes}"
+
+# 7. Fail closed if anything outside the keep-lists survived.
+helm_json=$(h list -A -o json)
+left_releases=$(jq -r ".[] | select(${KEEP_RELEASES} | not) | .name" <<<"${helm_json}")
+left_webhooks=$(extra_webhooks) || { echo "::error::could not read admission webhooks" >&2; exit 1; }
+all=$(k get crd -o jsonpath="${NAMES}")
+left_crds=$(without "${all}" "${KEEP_CRDS}")
+all=$(k get ns -o jsonpath="${NAMES}")
+left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
+left_rbac=$(aicr_cluster_rbac) || { echo "::error::could not read cluster RBAC" >&2; exit 1; }
+left_workloads=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+all=$(k get services -n default -o jsonpath="${NAMES}")
+left_services=$(without "${all}" '^kubernetes$')
+left_xid=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
+left_keys=$(stack_node_keys) || { echo "::error::could not read node labels" >&2; exit 1; }
+if [[ -n "${left_releases}${left_webhooks}${left_crds}${left_ns}${left_rbac}${left_workloads}${left_services}${left_xid}${left_keys}" ]]; then
+  echo "::error::standing cluster reset incomplete"
+  [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"
+  [[ -n "${left_webhooks}" ]] && echo "::error::webhooks left: ${left_webhooks//$'\n'/; }"
+  [[ -n "${left_crds}" ]] && echo "::error::CRDs left: ${left_crds//$'\n'/ }"
+  [[ -n "${left_ns}" ]] && echo "::error::namespaces left: ${left_ns//$'\n'/ }"
+  [[ -n "${left_rbac}" ]] && echo "::error::AICR cluster RBAC left: ${left_rbac//$'\n'/ }"
+  [[ -n "${left_workloads}" ]] && echo "::error::workloads left in default: ${left_workloads//$'\n'/ }"
+  [[ -n "${left_services}" ]] && echo "::error::services left in default: ${left_services//$'\n'/ }"
+  [[ -n "${left_xid}" ]] && echo "::error::nodes still carrying ${XID_CONDITION}=True: ${left_xid//$'\n'/ }"
+  [[ -n "${left_keys}" ]] && echo "::error::stack node labels or annotations left: ${left_keys//$'\n'/; }"
+  exit 1
+fi
+log "releases, webhooks, CRDs, namespaces, AICR cluster RBAC, default workloads and services, XID conditions and stack node labels match the fresh-AKS baseline (node host state is not reset)"

@@ -140,7 +140,9 @@ func (s *MetadataStore) resolveAppliedProfileDeclaration(
 		if name == baseRecipeName {
 			continue
 		}
-		if overlay, exists := s.Overlays[name]; exists {
+		// By name through the store, so an overlay a saved recipe names
+		// by its earlier name is still found.
+		if overlay, exists := s.GetRecipeByName(name); exists {
 			survivingOverlays = append(survivingOverlays, overlay)
 		}
 	}

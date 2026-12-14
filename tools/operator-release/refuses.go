@@ -110,7 +110,7 @@ func refuses(args []string, out io.Writer) error {
 func refusesSetting(bin, kubeconfig, aicrImage, name, flag string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), refusalTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, flag, "--aicr-version=v1.0.0", "--aicr-image="+aicrImage,
+	cmd := exec.CommandContext(ctx, bin, flag, "--aicr-version=v1.3.0", "--aicr-image="+aicrImage,
 		"--registry-repository=oci://registry.example.com/aicr/cluster")
 	// No cluster is reachable, so a binary that failed to refuse cannot act
 	// on one, and the timeout ends it.

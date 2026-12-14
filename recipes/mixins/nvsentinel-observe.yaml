@@ -99,7 +99,7 @@ spec:
                 version: "v1alpha1"
                 kind: "GPUReset"
                 scope: "Cluster"
-                completeConditionType: "Complete"
+                completeConditionType: "Succeeded"
                 templateFileName: "gpureset"
                 equivalenceGroup: "reset"
                 impactedEntityScope: "GPU_UUID"
