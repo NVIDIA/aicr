@@ -304,9 +304,9 @@ func TestNodeSnapshotter_RequireGPU(t *testing.T) {
 		}
 	})
 
-	t.Run("succeeds when NFD hardware detects GPUs but nvidia-smi reports zero", func(t *testing.T) {
+	t.Run("succeeds when NFD hardware detects GPUs but no driver is loaded", func(t *testing.T) {
 		// Day-0 scenario: NFD detects GPU hardware via PCI, but drivers
-		// aren't installed yet so nvidia-smi reports 0 GPUs.
+		// aren't installed yet so no driver is loaded.
 		factory := &mockFactory{
 			gpuMeasurement: &measurement.Measurement{
 				Type: measurement.TypeGPU,

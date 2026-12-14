@@ -9,14 +9,14 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 > Version numbers in the sample requests and responses below (server version, chart versions, driver versions) are illustrative. The authoritative, current versions are in the [Component Catalog](component-catalog.md) and the [Container Images BOM](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md).
 
 ```
-┌──────────────┐      ┌──────────────┐
-│ GET /recipe  │─────▶│   Recipe     │
-└──────────────┘      └──────────────┘
-        │
-        ▼
-┌──────────────┐      ┌──────────────┐
-│ POST /bundle │─────▶│  bundles.zip │
-└──────────────┘      └──────────────┘
+┌─────────────────┐      ┌──────────────┐
+│ GET /v1/recipe  │─────▶│   Recipe     │
+└─────────────────┘      └──────────────┘
+         │
+         ▼
+┌─────────────────┐      ┌──────────────┐
+│ POST /v1/bundle │─────▶│  bundles.zip │
+└─────────────────┘      └──────────────┘
 ```
 
 ### API vs CLI
@@ -144,7 +144,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=mistral` is Preview**, covering `mistral / gb300 / ubuntu / training`. See [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md) for the `gpuStack` profile and provider ownership.
 
-> **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
+> **`service=nvke` is Preview**, covering the `ubuntu` `training`, `training / kubeflow`, `inference` and `inference / dynamo` coordinates on `gb200`, `gb300`, `gb10` and `vera-rubin-nvl72`. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md), [NVKE GB300 Setup](../integrator/nvke-gb300-setup.md), [NVKE GB10 Setup](../integrator/nvke-gb10-setup.md) and [NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md) for their prerequisites and known gaps.
 
 > **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 

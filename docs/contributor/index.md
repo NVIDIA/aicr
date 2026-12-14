@@ -204,7 +204,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/constraints` | Declarative constraint operators (`>=`, `<=`, tolerance) and evaluation |
 | `pkg/measurement` | Schema for collector output and validator input |
 | `pkg/serializer` | Deterministic YAML/JSON for evidence and bundles |
-| `pkg/config` | CLI/server config file (`--config`) loader |
+| `pkg/config` | Schema and loader for the CLI `--config` file (snapshot, recipe, bundle, validate, verify) |
 | `pkg/upgrade` | ADR-021 component upgrade transition records: schema, fail-closed loader, well-formedness rules. [upgrade-records.md](upgrade-records.md) |
 | `pkg/allocpolicy` | GPU allocation-policy descriptor (#1327) with its shared advertiser vocabulary and tuple-coherence rules (ADR-015) |
 | `pkg/health` | Per-recipe structural health across the criteria matrix (ADR-009) |
@@ -235,10 +235,10 @@ This boundary is enforced mechanically by a CI gate — see
 | **Cross-cutting** | |
 | `pkg/k8s/client` | Singleton Kubernetes clientset (in-cluster + kubeconfig) |
 | `pkg/k8s/pod` | Shared K8s Job/Pod helpers (wait, logs, ConfigMap URI parsing) |
-| `pkg/errors` | Structured errors with codes; HTTP and exit-code mapping |
+| `pkg/errors` | Structured errors with codes; exit-code mapping (HTTP status mapping lives in `pkg/server`) |
 | `pkg/defaults` | Centralized timeouts, limits, configuration constants |
 | `pkg/logging` | Structured slog setup with TTY / `NO_COLOR` detection |
-| `pkg/header`, `pkg/version`, `pkg/diff` | API negotiation headers, build version, snapshot/recipe diff |
+| `pkg/header`, `pkg/version`, `pkg/diff` | Document header (`kind`, `apiVersion`, `metadata`) and apiVersion support gates for AICR artifacts, build version, snapshot/recipe diff |
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
