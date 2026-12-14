@@ -696,7 +696,8 @@ CI also posts per-package deltas post-push via `go-coverage-report` (`on-push-co
 | Issue | Check |
 |-------|-------|
 | K8s connection fails | `~/.kube/config` or `KUBECONFIG` env |
-| GPU not detected | `nvidia-smi` in PATH |
+| GPU not detected | Agent placement first. After GPU Operator/NFD label nodes, `aicr snapshot` injects `nvidia.com/gpu.present=true` itself; before they do, no node carries it, nothing is injected, and the Job can schedule and complete on a CPU node with no GPU data. Injection is also skipped with `--runtime-class`, or with `--require-gpu` in privileged mode. In those cases pass `--node-selector kubernetes.io/hostname=<gpu-node>` or a node-pool label. Then `/sys/bus/pci/devices` readable: detection is driver-free PCI enumeration, not `nvidia-smi`, matching vendor `10de` with class `0300`/`0302` |
+| Fingerprint accelerator is `unknown-sku` | A SKU was seen but is not in `CriteriaAcceleratorType` (`pkg/recipe/criteria.go`), or the only signal was an unrecognized `nvidia.com/gpu.product` label. Read `gpuModel.value` to tell which: set means PCI named the board (e.g. `a10`) and the enum lacks it; empty means PCI reported no SKU, leaving the label as the only signal. A PCI SKU that *is* in the enum never reaches this state — it replaces the label's note and becomes the accelerator. `gpu-count` is unaffected either way |
 | Linter errors | Use `errors.Is()` not `==`; add `return` after `t.Fatal()` |
 | Race conditions | Run with `-race` flag |
 | Build failures | Run `make tidy` |
