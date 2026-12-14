@@ -200,8 +200,9 @@
 // of the image index for a multi-platform image. A tag can move, so the digest
 // is what the tag pointed at when the lookup ran, and a later lookup of the
 // same tag can return another digest. References are read as a container
-// runtime reads them, so busybox means docker.io/library/busybox:latest, and
-// a reference that already carries a digest returns it without a request.
+// runtime reads them, so busybox means docker.io/library/busybox:latest. A
+// reference that already carries a sha256 digest returns it without a
+// request, and one that carries any other digest is rejected.
 //
 // Resolve one image or a list:
 //

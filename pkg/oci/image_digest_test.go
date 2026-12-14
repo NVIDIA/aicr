@@ -1339,6 +1339,13 @@ func TestLoadCredentialConfig(t *testing.T) {
 				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
 				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
 			}},
+		{name: "DOCKER_CONFIG without config.json passes over HOME's", wantFound: true, wantUser: "auth-file",
+			setup: func(t *testing.T, home, other string) {
+				writeTestFile(t, filepath.Join(home, ".docker", "config.json"), authFile("home"))
+				t.Setenv("DOCKER_CONFIG", other)
+				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
+				writeTestFile(t, filepath.Join(other, "auth.json"), authFile("auth-file"))
+			}},
 		{name: "REGISTRY_AUTH_FILE over containers/auth.json", wantFound: true, wantUser: "auth-file",
 			setup: func(t *testing.T, _, other string) {
 				t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(other, "auth.json"))
@@ -1375,6 +1382,104 @@ func TestLoadCredentialConfig(t *testing.T) {
 			}
 			if cfg.Username != tt.wantUser {
 				t.Errorf("credential user = %q, want %q", cfg.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
+// TestReadAuthConfigKeepsRepositoryCredentialToItsRepository checks that a
+// credential keyed by one repository is never read for another on the same
+// registry, while registry keys, scheme-prefixed ones included, still are.
+func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
+	const registry = "registry.example.com"
+	tests := []struct {
+		name       string
+		keys       []string
+		repository string
+		wantUser   string
+	}{
+		{name: "repository key, same repository", keys: []string{registry + "/team/app"},
+			repository: "team/app", wantUser: registry + "/team/app"},
+		{name: "repository key, other repository", keys: []string{registry + "/team/app"},
+			repository: "team/other"},
+		{name: "registry key", keys: []string{registry},
+			repository: "team/other", wantUser: registry},
+		{name: "registry key beside another repository's key", keys: []string{registry + "/team/app", registry},
+			repository: "team/other", wantUser: registry},
+		{name: "scheme-prefixed registry key", keys: []string{"https://" + registry},
+			repository: "team/other", wantUser: "https+" + registry},
+		{name: "scheme-prefixed registry key with a version path", keys: []string{"https://" + registry + "/v1/"},
+			repository: "team/other", wantUser: "https+" + registry + "/v1/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			auths := map[string]map[string]string{}
+			for _, key := range tt.keys {
+				// The user is the key, made colon-free so the auth field decodes it whole.
+				user := strings.ReplaceAll(key, "://", "+")
+				auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
+			}
+			data, err := json.Marshal(map[string]any{"auths": auths})
+			if err != nil {
+				t.Fatalf("marshal auth file: %v", err)
+			}
+			path := filepath.Join(t.TempDir(), "auth.json")
+			writeTestFile(t, path, data)
+			cf, err := loadAuthFile(path)
+			if err != nil {
+				t.Fatalf("loadAuthFile() error = %v", err)
+			}
+			target, err := name.NewRepository(registry + "/" + tt.repository)
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if err != nil {
+				t.Fatalf("readAuthConfig() error = %v", err)
+			}
+			if got.Username != tt.wantUser {
+				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
+// TestCredentialReadStopsBeforeRegistryKey checks that a lookup that stops
+// waiting after its repository key was read starts no read of its registry
+// key, whether the repository key's read found nothing or failed.
+func TestCredentialReadStopsBeforeRegistryKey(t *testing.T) {
+	const host = "registry.example.com"
+	tests := []struct {
+		name   string
+		config string
+	}{
+		{name: "repository key finds nothing",
+			config: fmt.Sprintf(`{"credHelpers":{%q:"aicr-test"}}`, host)},
+		{name: "repository key read fails",
+			config: fmt.Sprintf(`{"credsStore":"aicr-test-missing-helper","credHelpers":{%q:"aicr-test"}}`, host)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			helperRuns, release := installCredentialHelper(t, host)
+			release()
+			writeTestFile(t, filepath.Join(os.Getenv("DOCKER_CONFIG"), "config.json"), []byte(tt.config))
+			target, err := name.NewRepository(host + "/team/app")
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			checks := 0
+			ended := func() error {
+				checks++
+				if checks > 1 {
+					return context.Canceled
+				}
+				return nil
+			}
+			_, err = (&dockerKeychain{}).read(target, ended)
+			errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
+			if n := helperRuns(); n != 0 {
+				t.Errorf("registry credential helper ran %d times after the lookup ended, want 0", n)
 			}
 		})
 	}
@@ -2010,6 +2115,7 @@ func TestImageResolverWarnsOncePerUnreadableRegistry(t *testing.T) {
 
 func TestImageResolverGetFallbackReusesHeadAuthentication(t *testing.T) {
 	var tokens atomic.Int32
+	var requireToken atomic.Bool
 	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
 		withoutDigest := rewriteManifestHeaders(func(h http.Header) { h.Del(dockerContentDigestHeader) })(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2022,11 +2128,18 @@ func TestImageResolverGetFallbackReusesHeadAuthentication(t *testing.T) {
 				tokens.Add(1)
 				_, _ = io.WriteString(w, `{"token":"test"}`)
 			default:
+				if requireToken.Load() && r.Header.Get("Authorization") != "Bearer test" {
+					w.Header().Set("WWW-Authenticate",
+						fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
 				withoutDigest.ServeHTTP(w, r)
 			}
 		})
 	})
 	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	requireToken.Store(true)
 	got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), host+"/team/app:v1")
 	if err != nil || got != image.Digest.String() {
 		t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
@@ -2218,6 +2331,54 @@ func TestBoundedBodyReturnsNoBytesPastTheCap(t *testing.T) {
 			}
 			if !tt.wantErr && len(data) != limit {
 				t.Errorf("read %d bytes, want %d", len(data), limit)
+			}
+		})
+	}
+}
+
+type countingCloser struct {
+	io.Reader
+	closes int
+}
+
+func (c *countingCloser) Close() error {
+	c.closes++
+	return nil
+}
+
+// TestTruncatedBodyClosesAtTheCut checks that an error body longer than the
+// cut-off is closed once it is read to the cut-off, and closed only once.
+func TestTruncatedBodyClosesAtTheCut(t *testing.T) {
+	limit := int(defaults.ImageLookupErrorBodyMaxBytes)
+	tests := []struct {
+		name            string
+		size            int
+		wantClosedAtCut bool
+	}{
+		{name: "shorter than the cut-off", size: limit - 1},
+		{name: "longer than the cut-off", size: limit + 100, wantClosedAtCut: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inner := &countingCloser{Reader: bytes.NewReader(make([]byte, tt.size))}
+			body := &truncatedBody{limited: io.LimitedReader{R: inner, N: int64(limit)}, body: inner}
+			data, err := io.ReadAll(body)
+			if err != nil {
+				t.Fatalf("ReadAll() error = %v", err)
+			}
+			if want := min(tt.size, limit); len(data) != want {
+				t.Errorf("read %d bytes, want %d", len(data), want)
+			}
+			if closedAtCut := inner.closes == 1; closedAtCut != tt.wantClosedAtCut {
+				t.Errorf("closes after reading = %d, want closed at the cut-off %v", inner.closes, tt.wantClosedAtCut)
+			}
+			for range 2 {
+				if err := body.Close(); err != nil {
+					t.Errorf("Close() error = %v", err)
+				}
+			}
+			if inner.closes != 1 {
+				t.Errorf("closes = %d, want 1", inner.closes)
 			}
 		})
 	}

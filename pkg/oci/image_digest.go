@@ -91,9 +91,10 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // takes precedence over its credentials for the same key. A credential held
 // for the image's repository, such as registry.example.com/team/app, takes
 // precedence over one held for its registry, including one in
-// DOCKER_AUTH_CONFIG. When a registry's credentials cannot be read, because
-// the credential configuration cannot be read or parsed or a credential
-// helper fails, it logs a warning and looks up that registry anonymously.
+// DOCKER_AUTH_CONFIG, and is never used for another repository. When a
+// registry's credentials cannot be read, because the credential
+// configuration cannot be read or parsed or a credential helper fails, it
+// logs a warning and looks up that registry anonymously.
 //
 // Credentials are read for one lookup at a time across the process. A lookup
 // stops waiting for a credential helper when its timeout or ctx ends, and the
@@ -133,9 +134,10 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 	return k.read(target, func() error { return nil })
 }
 
-// read returns target's credentials. It returns an error, and reads nothing,
-// when ended reports that the lookup has stopped waiting. A read that has
-// started can still launch a credential helper after the lookup ends.
+// read returns target's credentials. Once ended reports that the lookup has
+// stopped waiting, it starts no read and returns an error in place of a
+// failed read's anonymous fallback. A read that has started can still launch
+// a credential helper after the lookup ends.
 func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.Authenticator, error) {
 	if err := ended(); err != nil {
 		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
@@ -147,6 +149,10 @@ func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.
 		cfg, err = readAuthConfig(cf, target, ended)
 	}
 	if err != nil {
+		if endErr := ended(); endErr != nil {
+			return nil, apperrors.WrapCtxErr(endErr, apperrors.ErrCodeTimeout,
+				"read registry credentials for "+target.RegistryStr())
+		}
 		// The error is left out. A failing credential helper's error carries
 		// what the helper wrote to stdout, which can be a credential.
 		if _, seen := k.warned.LoadOrStore(target.RegistryStr(), true); !seen {
@@ -168,22 +174,21 @@ func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.
 	}), nil
 }
 
-// loadCredentialConfig returns the Docker configuration when
-// $HOME/.docker/config.json or $DOCKER_CONFIG/config.json exists, and
-// otherwise the first of REGISTRY_AUTH_FILE and containers/auth.json, under
-// XDG_RUNTIME_DIR or the XDG configuration directory, that exists. found
-// reports whether any does.
+// loadCredentialConfig returns the Docker configuration when config.json
+// exists in $DOCKER_CONFIG, or in $HOME/.docker when DOCKER_CONFIG is empty,
+// and otherwise the first of REGISTRY_AUTH_FILE and containers/auth.json,
+// under XDG_RUNTIME_DIR or the XDG configuration directory, that exists.
+// found reports whether any does.
 func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
-	foundDockerConfig := false
 	home, homeErr := os.UserHomeDir()
-	if homeErr == nil {
-		foundDockerConfig = isFile(filepath.Join(home, ".docker", "config.json"))
+	dockerDir := os.Getenv("DOCKER_CONFIG")
+	if dockerDir == "" && homeErr == nil {
+		dockerDir = filepath.Join(home, ".docker")
 	}
-	if dir := os.Getenv("DOCKER_CONFIG"); !foundDockerConfig && dir != "" {
-		foundDockerConfig = isFile(filepath.Join(dir, "config.json"))
-	}
-	if foundDockerConfig {
-		cf, err = dockerconfig.Load(os.Getenv("DOCKER_CONFIG"))
+	if dockerDir != "" && isFile(filepath.Join(dockerDir, "config.json")) {
+		// An empty directory would make Load read the directory it cached on
+		// its first call.
+		cf, err = dockerconfig.Load(dockerDir)
 		if err != nil {
 			return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", err)
 		}
@@ -226,14 +231,19 @@ func isFile(path string) bool {
 }
 
 // readAuthConfig returns target's credential from cf, held under its
-// repository key or, failing that, its registry key. Each key is read once. A
-// failed read of the repository key goes on to the registry key unless ended
-// reports that the lookup has stopped waiting.
+// repository key or, failing that, its registry key. Each key is read once,
+// and the registry key reads only credentials keyed by a registry, so one
+// repository's credential is never used for another. A failed read of the
+// repository key goes on to the registry key. The registry key is not read
+// once ended reports that the lookup has stopped waiting.
 func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
-	var repositoryErr error
 	for i, key := range []string{target.String(), target.RegistryStr()} {
-		if i > 0 && repositoryErr != nil && ended() != nil {
-			return dockertypes.AuthConfig{}, repositoryErr
+		if i > 0 {
+			if err := ended(); err != nil {
+				return dockertypes.AuthConfig{}, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
+					"read the registry credential")
+			}
+			cf = withoutRepositoryKeys(cf)
 		}
 		if key == name.DefaultRegistry {
 			key = authn.DefaultAuthKey
@@ -244,7 +254,6 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 			// to the default credsStore, whose failure must not hide the
 			// registry's own helper.
 			if i == 0 {
-				repositoryErr = err
 				continue
 			}
 			return dockertypes.AuthConfig{}, apperrors.Wrap(apperrors.ErrCodeUnavailable, "read the registry credential", err)
@@ -256,6 +265,22 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 		}
 	}
 	return dockertypes.AuthConfig{}, nil
+}
+
+// withoutRepositoryKeys returns a copy of cf without the credentials keyed by
+// a repository, such as registry.example.com/team/app, which a read of their
+// registry would otherwise match. A key with a scheme, such as
+// https://index.docker.io/v1/, names a registry.
+func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
+	scoped := *cf
+	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
+	for key, auth := range cf.AuthConfigs {
+		_, path, _ := strings.Cut(key, "/")
+		if strings.Contains(key, "://") || strings.Trim(path, "/") == "" {
+			scoped.AuthConfigs[key] = auth
+		}
+	}
+	return &scoped
 }
 
 // credentialReads admits one credential read at a time across the process.
@@ -712,17 +737,38 @@ func (t boundedBodies) RoundTrip(req *http.Request) (*http.Response, error) {
 	case resp.StatusCode >= http.StatusBadRequest:
 		// A longer error body is reported without its status, so a 429 or 503
 		// would be neither retried nor classified.
-		resp.Body = truncatedBody{
-			Reader: io.LimitReader(resp.Body, defaults.ImageLookupErrorBodyMaxBytes), Closer: resp.Body}
+		resp.Body = &truncatedBody{
+			limited: io.LimitedReader{R: resp.Body, N: defaults.ImageLookupErrorBodyMaxBytes}, body: resp.Body}
 	default:
 		resp.Body = &boundedBody{ReadCloser: resp.Body}
 	}
 	return resp, err
 }
 
+// truncatedBody ends a response body after
+// defaults.ImageLookupErrorBodyMaxBytes and closes it there, so its
+// connection is released even when the body is replaced without being
+// closed. Closing it again does nothing.
 type truncatedBody struct {
-	io.Reader
-	io.Closer
+	limited io.LimitedReader
+	body    io.ReadCloser
+	closed  bool
+}
+
+func (b *truncatedBody) Read(p []byte) (int, error) {
+	n, err := b.limited.Read(p)
+	if b.limited.N <= 0 {
+		_ = b.Close()
+	}
+	return n, err
+}
+
+func (b *truncatedBody) Close() error {
+	if b.closed {
+		return nil
+	}
+	b.closed = true
+	return b.body.Close()
 }
 
 type boundedBody struct {
