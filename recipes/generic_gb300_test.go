@@ -139,7 +139,7 @@ func TestGenericGB300MaintenanceOperatorSizing(t *testing.T) {
 		limits, _ := res["limits"].(map[string]any)
 		if limits["memory"] != "12Gi" {
 			t.Fatalf("maintenance-operator-chart.operator.resources.limits.memory = %v, want 12Gi "+
-				"(the subchart default is below the operator's working set, about 5.1Gi at 2500 nodes)", limits["memory"])
+				"(the subchart default is below the working set measured before 26.10.1, about 5.1Gi at 2500 nodes; #4309 measures it again)", limits["memory"])
 		}
 
 		op, _ := values["operator"].(map[string]any)
