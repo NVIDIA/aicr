@@ -48,6 +48,7 @@ func TestScaleEntryValidate(t *testing.T) {
 			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon", Target: "node"}}
 		}, ""},
 		{"missing name", func(e *ScaleEntry) { e.Name = " " }, "name is required"},
+		{"padded name", func(e *ScaleEntry) { e.Name = " " + e.Name + " " }, "surrounding whitespace"},
 		{"missing timeout", func(e *ScaleEntry) { e.Timeout = 0 }, "timeout is required"},
 		{"missing runner type", func(e *ScaleEntry) { e.Runner.Type = "" }, "runner.type is required"},
 		{"missing disruption declaration", func(e *ScaleEntry) { e.DisruptiveActions = nil }, "disruptiveActions is required"},

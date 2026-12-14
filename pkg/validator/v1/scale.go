@@ -102,8 +102,13 @@ type ScaleMeasurement struct {
 // repeated component name. It needs no recipe and no catalog.
 func (e ScaleEntry) Validate() error {
 	var problems []string
-	if strings.TrimSpace(e.Name) == "" {
+	switch {
+	case strings.TrimSpace(e.Name) == "":
 		problems = append(problems, "name is required")
+	case strings.TrimSpace(e.Name) != e.Name:
+		// A recipe's validation.scale.checks must be trimmed, so a padded
+		// name could never be selected.
+		problems = append(problems, "name must not have surrounding whitespace")
 	}
 	if e.Timeout <= 0 {
 		problems = append(problems, "timeout is required and must be positive")
