@@ -90,8 +90,8 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvsentinel | helm | nvsentinel | v1.34.0 | 8 |
 | nvsentinel-mongodb | helm | psmdb-db | 1.23.4 | 5 |
-| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.2 | 1 |
-| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.2 | 1 |
+| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
+| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
 | prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 31.0.1 | 0 |
 | psmdb-operator | helm | psmdb-operator | 1.23.2 | 1 |
 | rdma-modules | manifest | — | — | 1 |
