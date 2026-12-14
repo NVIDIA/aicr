@@ -426,8 +426,8 @@ func TestIsTransientAPIError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isTransientAPIError(tt.err); got != tt.want {
-				t.Errorf("isTransientAPIError(%v) = %v, want %v", tt.err, got, tt.want)
+			if got := IsTransientAPIError(tt.err); got != tt.want {
+				t.Errorf("IsTransientAPIError(%v) = %v, want %v", tt.err, got, tt.want)
 			}
 		})
 	}

@@ -331,6 +331,16 @@ const (
 	// K8sCleanupTimeout is the timeout for cleanup operations.
 	K8sCleanupTimeout = 30 * time.Second
 
+	// K8sRBACDeleteRetryBudget bounds how long one per-run RBAC delete (the
+	// ClusterRoleBinding, then the ServiceAccount) keeps retrying a transient
+	// apiserver failure during validation cleanup. Two of them fit inside
+	// K8sCleanupTimeout, so the ServiceAccount delete still gets its turn
+	// after a binding delete that used its whole budget.
+	K8sRBACDeleteRetryBudget = 12 * time.Second
+
+	// K8sRBACDeleteRetryInterval paces retries of a per-run RBAC delete.
+	K8sRBACDeleteRetryInterval = time.Second
+
 	// ClusterCleanupHelmUninstallTimeout bounds one helm uninstall --wait
 	// issued by tools/cleanup.
 	ClusterCleanupHelmUninstallTimeout = 2 * time.Minute
