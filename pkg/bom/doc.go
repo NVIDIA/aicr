@@ -39,7 +39,8 @@
 //     version or the vendored operator image they were read for, and, when
 //     recorded for a chart version, the images its chart renders by tag, each
 //     with the values paths that pin it or the upstream issue that blocks
-//     pinning it.
+//     pinning it. An image of a chart version may name the chart value that
+//     turns on what deploys it.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them
 //     with its template.

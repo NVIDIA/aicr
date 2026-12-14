@@ -3947,8 +3947,8 @@ follows `--set`. A template that does not resolve lists its image at the referen
 names with a warning. A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
-A malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
-does not read yet, fails the command (see
+A malformed `images.yaml`, or one with `manifests` entries or an `enabledBy` that
+has a value, which `mirror list` does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
