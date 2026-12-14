@@ -271,6 +271,7 @@ func TestScaleFieldClosure(t *testing.T) {
 
 	// Valid JSON that yaml.v3 cannot parse must not be refused by the guard.
 	for _, tt := range []struct{ name, source, version, scale string }{
+		{"spec extension field", `https://helm.ngc.nvidia.com/nvidia`, "v1", `,"spec":"extension"`},
 		{"escaped slash", `https:\/\/helm.ngc.nvidia.com\/nvidia`, "v1", ``},
 		{"surrogate pair escape", `https://helm.ngc.nvidia.com/nvidia`, `\ud83d\ude00`, ``},
 		{"escaped checks", `https://helm.ngc.nvidia.com/nvidia`, "v1", `,"validation":{"scale":{"\u0063hecks":["al\/pha"]}}`},
