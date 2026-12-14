@@ -32,5 +32,5 @@ charts:
       - opentelemetrycollectors.opentelemetry.io
       - targetallocators.opentelemetry.io
     repository: https://helm.ngc.nvidia.com/nvidia
-    sourceVersion: 0.2.0
+    sourceVersion: 0.4.0
 component: nktp

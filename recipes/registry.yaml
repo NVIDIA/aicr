@@ -1248,7 +1248,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nktp
       # renovate: datasource=helm depName=nktp registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: "0.2.0"
+      defaultVersion: "0.4.0"
       # The node collector is privileged: a platform that enforces Pod
       # Security needs this namespace labeled privileged (os-talos pattern).
       defaultNamespace: nktp
@@ -1266,6 +1266,8 @@ components:
           - watchdog.kubernetes.targetAllocator.nodeSelector
           - large_target_metrics.kubernetes.nodeSelector
           - large_target_metrics.kubernetes.targetAllocator.nodeSelector
+          - nodeless_metrics.kubernetes.nodeSelector
+          - nodeless_metrics.kubernetes.targetAllocator.nodeSelector
           - cluster_events.kubernetes.nodeSelector
           - daemonset.kubernetes.targetAllocator.nodeSelector
           - kube-state-metrics.deployments.unscheduled-pods.kubernetes.nodeSelector
@@ -1285,6 +1287,8 @@ components:
           - watchdog.kubernetes.targetAllocator.tolerations
           - large_target_metrics.kubernetes.tolerations
           - large_target_metrics.kubernetes.targetAllocator.tolerations
+          - nodeless_metrics.kubernetes.tolerations
+          - nodeless_metrics.kubernetes.targetAllocator.tolerations
           - cluster_events.kubernetes.tolerations
           - daemonset.kubernetes.targetAllocator.tolerations
           - kube-state-metrics.deployments.unscheduled-pods.kubernetes.tolerations

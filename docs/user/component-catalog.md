@@ -3094,20 +3094,26 @@ each of `gateway_metrics`, `gateway_logs`, `gateway_traces`, and `watchdog` in
 an overlay, with a `storageClassName` in each `volumeClaimTemplates` entry; the
 chart's README lists them.
 
-Each NKTP workload runs as its own service account. None reads Secrets outside
-the `nktp` namespace.
+Each NKTP workload runs as its own service account. By default the target
+allocators that discover monitors try to watch Secret metadata in the release
+namespace, even for monitors without credentials. AICR leaves Secret access
+off, so these watches log `secrets is forbidden`. For monitors that reference
+credentials, review [NKTP's Secret access guide](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/216ee7c852dbce2308bd487255688e5db723509a/docs/guides/configure_secret_access.md)
+and grant access only in the required namespaces.
 
 | Service account | Scope | Permissions |
 |-----------------|-------|-------------|
 | `opentelemetry-operator` | Cluster | Creates, changes, and deletes Pods, ServiceAccounts, Services, ConfigMaps, volumes, Deployments, DaemonSets, StatefulSets, HPAs, PodDisruptionBudgets, Ingresses, NetworkPolicies, ServiceMonitors, PodMonitors, and cert-manager Issuers and Certificates in any namespace. Reads Secrets in `nktp`. It can create Pods anywhere, so treat it as highly privileged. |
 | `nktp-daemonset-targetallocator`, `nktp-large-target-metrics-targetallocator` | Cluster | Read Pods, Services, Endpoints, EndpointSlices, Namespaces, Nodes, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, to find scrape targets. |
+| `nktp-nodeless-metrics-targetallocator` | Cluster | Reads the same resources as the node and large-target allocators, plus Ingresses. |
 | `nktp-watchdog-targetallocator` | `nktp` | Reads Pods, Services, and EndpointSlices. |
-| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`). |
+| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. |
 | `nktp-large-target-metrics-collector`, `nktp-watchdog-collector` | Cluster | Read the `/metrics` endpoint. |
 | `nktp-cluster-events-collector` | Cluster | Reads Events. Updates its Lease in `nktp`. |
 | `nktp-ksm-*` (seven) | Cluster | List and watch what kube-state-metrics reports on: workloads, Pods, Services, EndpointSlices, Ingresses, NetworkPolicies, ConfigMaps, volumes, StorageClasses, Nodes, Namespaces, quotas, Leases, CertificateSigningRequests, and webhook and admission policy configurations. |
 | `nktp-metrics-server`, where enabled | Cluster | Reads kubelet metrics, Pods, Nodes, Namespaces, and ConfigMaps. Delegates authentication and authorization checks to the API server. |
 | `delete-resources-sa` | `nktp` | Deletes NKTP's OpenTelemetry resources during uninstall. |
+| `nktp-cert-cleanup` | `nktp` | Checks Certificates and deletes named certificate Secrets after uninstall. |
 
 NKTP owns the `opentelemetry.io` CRDs and replaces them on upgrade (see
 [Upgrading components that own CRDs](#upgrading-components-that-own-crds)).
@@ -3117,17 +3123,35 @@ section's manual CRD command is needed, run it with `CHART="nktp"`,
 `REPO="https://helm.ngc.nvidia.com/nvidia"`, `VERSION` set to the chart
 version, and `EXCLUDE_SUBCHARTS="prometheus-crds opentelemetry-operator"`.
 
-Uninstall keeps the CRDs and deletes the collectors through a `pre-delete`
-hook whose Job takes no tolerations. For `helm` and `helmfile` bundles where
-it cannot schedule, delete the collectors while the operator still runs, then
-uninstall without hooks:
+The node collector writes log offsets and journal cursors to the writable
+hostPath `/var/lib/nktp/log-checkpoints` on each node. Uninstall leaves the
+directory in place. Keep it to resume collection on reinstall, or remove
+it from each node after the collector stops if you are retiring NKTP.
+
+Uninstall keeps the CRDs. The pre-delete Job deletes collectors and the
+post-delete Job removes certificate Secrets. Neither Job tolerates taints.
+For `helm` and `helmfile` bundles where the Jobs cannot schedule, first
+list the Secret names from the release's `nktp-cert-cleanup` Role with
+`yq` v4. Save the list before uninstalling. It includes `nktp-internal-ca`,
+the client and server TLS Secrets, and the allocator and operator certificates.
+Delete the collectors while the operator still runs, then uninstall without
+hooks.
 
 ```shell
 NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
 
+helm get hooks nktp -n "${NAMESPACE}" |
+  yq 'select(.kind == "Role" and .metadata.name == "nktp-cert-cleanup") |
+      .rules[] | select(.resources[] == "secrets") | .resourceNames[]' > nktp-cert-secrets.txt
+
 kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" --all --wait --timeout=5m
 helm uninstall nktp -n "${NAMESPACE}" --no-hooks
 ```
+
+After uninstall, wait for the corresponding cert-manager `Certificate`
+resources to disappear so cert-manager cannot recreate the Secrets. Before
+reinstalling, delete the listed Secrets that still belong to this release
+with `kubectl delete secret -n "${NAMESPACE}" --ignore-not-found <name>`.
 
 Other deployers remove `nktp` through their own resource. Follow step 2 of the
 [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) with
