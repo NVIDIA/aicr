@@ -123,8 +123,8 @@ func TestCleanupRBAC_NonTransientNotRetried(t *testing.T) {
 	}, nil)
 
 	err := CleanupRBAC(context.Background(), cs, ns, runID)
-	if err == nil || !strings.Contains(err.Error(), "failed to delete ClusterRoleBinding") {
-		t.Fatalf("CleanupRBAC() error = %v, want a ClusterRoleBinding delete failure", err)
+	if want := "failed to delete ClusterRoleBinding " + ClusterRoleBindingName(runID); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("CleanupRBAC() error = %v, want it to name the binding (%q)", err, want)
 	}
 	if *crbDeletes != 1 {
 		t.Errorf("ClusterRoleBinding deletes = %d, want 1 (no retry on Forbidden)", *crbDeletes)
@@ -156,6 +156,9 @@ func TestCleanupRBAC_BudgetExhausted(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("CleanupRBAC() error = %v, want the refused-connection cause", err)
+	}
+	if want := "failed to delete ClusterRoleBinding " + ClusterRoleBindingName(runID); !strings.Contains(err.Error(), want) {
+		t.Errorf("CleanupRBAC() error = %v, want it to name the binding (%q)", err, want)
 	}
 	if *crbDeletes < 2 {
 		t.Errorf("ClusterRoleBinding deletes = %d, want at least 2 (retried within the budget)", *crbDeletes)
