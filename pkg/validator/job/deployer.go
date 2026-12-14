@@ -386,7 +386,8 @@ func (d *Deployer) CleanupJob(ctx context.Context) error {
 //
 // The origin is usually the Job's creationTimestamp, because the Job controller
 // stamps status.startTime after the apply response was read. When the wait
-// expires, rebasedJobStart re-reads the Job and, if the controller started it
+// expires, or an apiserver outage lasting to its deadline ends it,
+// rebasedJobStart re-reads the Job and, if the controller started it
 // later than that fallback, the wait resumes to the Job's real envelope instead
 // of classifying a check that is still inside its deadline as timed out.
 func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration) error {
@@ -417,13 +418,18 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 }
 
 // rebasedJobStart reports whether a wait that failed with waitErr should
-// resume, and from which origin. It does only when the wait timed out, the Job
-// now carries a status.startTime later than the origin the wait used, and the
-// Job's envelope measured from that start has not yet passed. A later start is
-// required, so each distinct start time rebases the wait at most once; a failed
-// read, an absent start time, or an elapsed envelope leaves the timeout as is.
+// resume, and from which origin. It does only when the wait timed out or the
+// apiserver failed it, the Job now carries a status.startTime later than the
+// origin the wait used, and the Job's envelope measured from that start has
+// not yet passed. An outage that lasts to the provisional deadline ends the
+// wait as unavailable, not timed out, and still needs the correction. A later
+// start is required, so each distinct start time rebases the wait at most
+// once; a failed read, an absent start time, or an elapsed envelope leaves the
+// error as is.
 func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart time.Time, timeout time.Duration) (time.Time, bool) {
-	if ctx.Err() != nil || !stderrors.Is(waitErr, errors.New(errors.ErrCodeTimeout, "")) {
+	timedOut := stderrors.Is(waitErr, errors.New(errors.ErrCodeTimeout, ""))
+	unavailable := stderrors.Is(waitErr, errors.New(errors.ErrCodeUnavailable, ""))
+	if ctx.Err() != nil || (!timedOut && !unavailable) {
 		return time.Time{}, false
 	}
 
