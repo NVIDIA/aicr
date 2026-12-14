@@ -298,15 +298,21 @@ func isFile(path string) (bool, error) {
 // repository key or, failing that, its registry key. Each key is read once,
 // and the registry key reads only credentials keyed by a registry, so one
 // repository's credential is never used for another. A failed read of the
-// repository key goes on to the registry key. Neither key is read once ended
-// reports that the lookup has stopped waiting.
+// repository key goes on to the registry key. A target that is a registry has
+// only its registry key. Neither key is read once ended reports that the
+// lookup has stopped waiting.
 func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
-	for i, key := range []string{target.String(), target.RegistryStr()} {
+	keys := []string{target.String(), target.RegistryStr()}
+	if keys[0] == keys[1] {
+		keys = keys[1:]
+	}
+	for i, key := range keys {
+		registryKey := i == len(keys)-1
 		if err := ended(); err != nil {
 			return dockertypes.AuthConfig{}, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
 				"read the credential for "+key)
 		}
-		if i > 0 {
+		if registryKey {
 			cf = withoutRepositoryKeys(cf)
 		}
 		if key == name.DefaultRegistry {
@@ -317,7 +323,7 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 			// A repository key matches no credHelpers entry, so its read goes
 			// to the default credsStore, whose failure must not hide the
 			// registry's own helper.
-			if i == 0 {
+			if !registryKey {
 				continue
 			}
 			return dockertypes.AuthConfig{}, apperrors.Wrap(apperrors.ErrCodeUnavailable, "read the registry credential", err)
@@ -339,10 +345,9 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 // version with a trailing slash, such as registry.example.com/v1/. Any other
 // path, such as registry.example.com/team/app or registry.example.com/v1, can
 // scope the key to a repository, so it is kept out. Docker matches a host's
-// keys in map order, so only one key per host is kept: the host itself when
-// present, otherwise the key that sorts first. Docker Hub's
-// https://index.docker.io/v1/ is always kept, because Docker Hub's credential
-// is read by that exact key.
+// keys in map order, so only the key for each host that comes first by
+// keyPrecedes is kept. Docker Hub's https://index.docker.io/v1/ is always
+// kept, because Docker Hub's credential is read by that exact key.
 func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 	scoped := *cf
 	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
@@ -356,7 +361,7 @@ func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 			continue
 		}
 		host := credentials.ConvertToHostname(key)
-		if held, ok := chosen[host]; ok && (held == host || (key != host && held < key)) {
+		if held, ok := chosen[host]; ok && !keyPrecedes(key, held, host, cf.AuthConfigs) {
 			continue
 		}
 		chosen[host] = key
@@ -365,6 +370,26 @@ func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 		scoped.AuthConfigs[key] = cf.AuthConfigs[key]
 	}
 	return &scoped
+}
+
+// keyPrecedes reports whether key comes before held, two keys in auths for
+// host. The host itself comes first, then a key whose entry holds a
+// credential, then the key that sorts first.
+func keyPrecedes(key, held, host string, auths map[string]dockertypes.AuthConfig) bool {
+	if (key == host) != (held == host) {
+		return key == host
+	}
+	if keyHolds, heldHolds := holdsCredential(auths[key]), holdsCredential(auths[held]); keyHolds != heldHolds {
+		return keyHolds
+	}
+	return key < held
+}
+
+// holdsCredential reports whether auth holds anything that authenticates,
+// which its server address does not.
+func holdsCredential(auth dockertypes.AuthConfig) bool {
+	auth.ServerAddress = ""
+	return auth != (dockertypes.AuthConfig{})
 }
 
 // namesRegistry reports whether key is a registry key as withoutRepositoryKeys

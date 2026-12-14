@@ -1608,13 +1608,16 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 
 // authFileWithKeys loads an auth file that holds a credential under each of
 // keys, whose user is the key with "://" written as "+", so the auth field
-// decodes it whole.
-func authFileWithKeys(t *testing.T, keys []string) *configfile.ConfigFile {
+// decodes it whole, and an empty entry under each of emptyKeys.
+func authFileWithKeys(t *testing.T, keys []string, emptyKeys ...string) *configfile.ConfigFile {
 	t.Helper()
 	auths := map[string]map[string]string{}
 	for _, key := range keys {
 		user := strings.ReplaceAll(key, "://", "+")
 		auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
+	}
+	for _, key := range emptyKeys {
+		auths[key] = map[string]string{}
 	}
 	data, err := json.Marshal(map[string]any{"auths": auths})
 	if err != nil {
@@ -1636,13 +1639,17 @@ func authFileWithKeys(t *testing.T, keys []string) *configfile.ConfigFile {
 func TestReadAuthConfigPicksOneRegistryAlias(t *testing.T) {
 	const registry = "registry.example.com"
 	tests := []struct {
-		name     string
-		keys     []string
-		target   string
-		wantUser string
+		name      string
+		keys      []string
+		emptyKeys []string
+		target    string
+		wantUser  string
 	}{
 		{name: "two version aliases", keys: []string{registry + "/v2/", registry + "/v1/"},
 			target: registry + "/team/app", wantUser: registry + "/v1/"},
+		{name: "alias holding a credential beside an empty one that sorts first",
+			keys: []string{"https://" + registry}, emptyKeys: []string{"http://" + registry},
+			target: registry + "/team/app", wantUser: "https+" + registry},
 		{name: "scheme-prefixed key and a version alias", keys: []string{registry + "/v1/", "https://" + registry},
 			target: registry + "/team/app", wantUser: "https+" + registry},
 		{name: "host key beside aliases", keys: []string{"https://" + registry, registry + "/v1/", registry},
@@ -1653,22 +1660,54 @@ func TestReadAuthConfigPicksOneRegistryAlias(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			isolateRegistryCredentials(t)
-			cf := authFileWithKeys(t, tt.keys)
+			cf := authFileWithKeys(t, tt.keys, tt.emptyKeys...)
 			target, err := name.NewRepository(tt.target)
 			if err != nil {
 				t.Fatalf("parse repository: %v", err)
 			}
-			// Docker reads a host's keys in map order, which changes from
-			// read to read, so one read could pick the wanted key by chance.
-			for range 64 {
-				got, err := readAuthConfig(cf, target, func() error { return nil })
-				if err != nil {
-					t.Fatalf("readAuthConfig() error = %v", err)
-				}
-				if got.Username != tt.wantUser {
-					t.Fatalf("credential user = %q, want %q", got.Username, tt.wantUser)
-				}
+			wantSameUserEveryRead(t, cf, target, tt.wantUser)
+		})
+	}
+}
+
+// wantSameUserEveryRead checks that every read of target's credential from cf
+// returns wantUser. Docker reads a host's keys in map order, which changes
+// from read to read, so one read could pick the wanted key by chance.
+func wantSameUserEveryRead(t *testing.T, cf *configfile.ConfigFile, target authn.Resource, wantUser string) {
+	t.Helper()
+	for range 64 {
+		got, err := readAuthConfig(cf, target, func() error { return nil })
+		if err != nil {
+			t.Fatalf("readAuthConfig() error = %v", err)
+		}
+		if got.Username != wantUser {
+			t.Fatalf("credential user = %q, want %q", got.Username, wantUser)
+		}
+	}
+}
+
+// TestReadAuthConfigForRegistryTarget checks that a target that is a registry
+// reads only registry keys, so no repository's credential reaches it.
+func TestReadAuthConfigForRegistryTarget(t *testing.T) {
+	const registry = "registry.example.com"
+	tests := []struct {
+		name     string
+		keys     []string
+		wantUser string
+	}{
+		{name: "repository keys only", keys: []string{registry + "/team/a", registry + "/team/b"}},
+		{name: "registry key beside repository keys", keys: []string{registry + "/team/a", registry},
+			wantUser: registry},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			cf := authFileWithKeys(t, tt.keys)
+			target, err := name.NewRegistry(registry)
+			if err != nil {
+				t.Fatalf("parse registry: %v", err)
 			}
+			wantSameUserEveryRead(t, cf, target, tt.wantUser)
 		})
 	}
 }
