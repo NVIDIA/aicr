@@ -675,6 +675,7 @@ test('flags paths that decide what CI runs', async t => {
     ['site/package-lock.json', 'npm dependencies'],
     ['.ctlptl.yaml', 'kind cluster config'],
     ['.ctlptl-kwok.yaml', 'kind cluster config'],
+    ['kwok/kind-config.yaml', 'kind cluster config'],
     ['validators/Makefile', 'Makefile'],
     ['hack/kind.yaml', 'hack/ or infra/'],
     ['tests/script/run.yaml', 'scripts directory'],
@@ -1166,6 +1167,26 @@ test('flags image and chart sources main does not use', async t => {
       'a shallower comment does not hide a renamed mapping',
       '@@ -1,4 +1,4 @@\n-primary:\n+secondary:\n # note\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a key inserted between the mapping and the override',
+      '@@ -1,4 +1,5 @@\n primary:\n+secondary:\n   tag: "1"\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a blank line does not hide a renamed mapping',
+      '@@ -1,4 +1,4 @@\n-primary:\n+secondary:\n \n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an earlier rename that does not enclose the override',
+      '@@ -1,6 +1,6 @@\n-a:\n+b:\n   x: 1\n c:\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'no flags',
+    ],
+    [
+      'a sibling edited before the override at the same depth',
+      '@@ -1,6 +1,6 @@\n image:\n-  tag: "1"\n+  tag: "2"\n   pullPolicy: Always\n-  registry: ghcr.io\n+  registry: docker.io\n   repository: percona/x',
+      'no flags',
     ],
     [
       'an override edited under an unchanged nested mapping',

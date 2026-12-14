@@ -77,8 +77,10 @@ const sensitivePaths = [
   [/^\.settings\.yaml$|^\.go-version$/, 'tool versions and checksums'],
   [/^\.(ko|golangci|yamllint|pre-commit)/, 'build or lint config'],
   [/^Tiltfile$/, 'Tiltfile'],
-  // make cluster-create applies these to the PR E2E job's kind cluster.
-  [/^\.ctlptl[^/]*\.yaml$/, 'kind cluster config'],
+  // make cluster-create applies .ctlptl.yaml to the PR E2E job's kind
+  // cluster, and the KWOK recipe lanes create theirs from kwok/kind-config.yaml;
+  // make kwok-cluster applies .ctlptl-kwok.yaml locally.
+  [/^\.ctlptl[^/]*\.yaml$|^kwok\/kind-config\.yaml$/, 'kind cluster config'],
   [/^(\.agents|\.claude)\/|^(AGENTS|CLAUDE)(\.local)?\.md$/, 'agent instructions'],
   // A PR could otherwise weaken the ci-safety check that judges it.
   [/(^|\/)\.coderabbit/, 'CodeRabbit config'],
@@ -532,11 +534,13 @@ function patchHunks(file) {
         hunks.at(-1).removed.push(removed);
         hunks.at(-1).old.push(removed);
       } else if (line.startsWith('+')) {
+        const added = { added: true, text };
         if (addedInRun < removedRun.length) {
           removedRun[addedInRun].replacement = text;
+          removedRun[addedInRun].replacementLine = added;
         }
         addedInRun++;
-        hunks.at(-1).lines.push({ added: true, text });
+        hunks.at(-1).lines.push(added);
       } else {
         removedRun = [];
         addedInRun = 0;
@@ -587,21 +591,29 @@ function jsonOverrideFields(text) {
   return fields;
 }
 
-// A replacement stays in the removed line's mapping only if every enclosing
-// key the hunk shows is unchanged; a renamed parent moves it to another one.
-function mappingKept(hunk, removed, indent) {
+// Returns the keys enclosing the line at index in one side of a hunk,
+// nearest first. Blank and comment lines enclose nothing.
+function enclosingKeys(view, index, indent) {
+  const keys = [];
   let depth = indent;
-  for (let i = hunk.old.indexOf(removed) - 1; i >= 0 && depth > 0; i--) {
-    const { text, replacement } = hunk.old[i];
+  for (let i = index - 1; i >= 0 && depth > 0; i--) {
+    const { text } = view[i];
     const own = /^\s*/.exec(text)[0].length;
     if (text.trim() !== '' && !text.trim().startsWith('#') && own < depth) {
-      if (replacement !== text) {
-        return false;
-      }
+      keys.push(text);
       depth = own;
     }
   }
-  return true;
+  return keys;
+}
+
+// A replacement stays in the removed line's mapping only if the keys the hunk
+// shows around it are the same on both sides; a renamed or inserted parent
+// moves it to another mapping.
+function mappingKept(hunk, removed, indent) {
+  const before = enclosingKeys(hunk.old, hunk.old.indexOf(removed), indent);
+  const after = enclosingKeys(hunk.lines, hunk.lines.indexOf(removed.replacementLine), indent);
+  return before.length === after.length && before.every((key, i) => key === after[i]);
 }
 
 // Removing a registry or repository override hands the choice back to the
