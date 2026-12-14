@@ -293,9 +293,9 @@ func scalePreflight(
 // validateScaleFlags rejects, before any cluster contact, the options a
 // scale-only run cannot honor: recipe evidence (scale results are not recipe
 // evidence), a skip list (a scenario is removed from validation.scale.checks
-// instead), and the generic scheduling inputs, which scale neither forwards
-// to load nor uses for capture. A selection that is not scale-only is left
-// alone.
+// instead), the generic scheduling inputs, which scale neither forwards to
+// load nor uses for capture, and --bundle, which only feeds a check scale
+// never runs. A selection that is not scale-only is left alone.
 func validateScaleFlags(
 	phases []validator.Phase,
 	explicitAttest bool,
@@ -303,6 +303,7 @@ func validateScaleFlags(
 	skipChecks []string,
 	nodeSelector map[string]string,
 	tolerations []corev1.Toleration,
+	bundleDir string,
 ) error {
 
 	if !isScaleOnly(phases) {
@@ -318,6 +319,10 @@ func validateScaleFlags(
 	if len(nodeSelector) > 0 || len(tolerations) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"--node-selector/--toleration do not apply to --phase scale (nor do spec.validate.agent.nodeSelector/tolerations) and are not forwarded to scale load or capture")
+	}
+	if bundleDir != "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--bundle does not apply to --phase scale: it only feeds the secondary-network-attachment check, which the scale phase never runs")
 	}
 	return nil
 }
@@ -1543,7 +1548,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			if err != nil {
 				return err
 			}
-			if err = validateScaleFlags(phases, explicitAttest, evidenceCfg, skipChecks, shared.nodeSelector, shared.tolerations); err != nil {
+			if err = validateScaleFlags(phases, explicitAttest, evidenceCfg, skipChecks, shared.nodeSelector, shared.tolerations, cmd.String(flagBundle)); err != nil {
 				return err
 			}
 

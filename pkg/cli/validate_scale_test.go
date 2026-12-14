@@ -172,6 +172,7 @@ func TestValidateScaleContractRejections(t *testing.T) {
 		{"scale with attestation flags", scaleOptIn, []string{"--phase", "scale", "--emit-attestation", t.TempDir(), "--push", "ghcr.io/x/y"}, "not recipe evidence"},
 		{"scale with node selector", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--node-selector", "a=b"}, "do not apply to --phase scale"},
 		{"scale with toleration", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--toleration", "k=v:NoSchedule"}, "do not apply to --phase scale"},
+		{"scale with bundle", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--bundle", t.TempDir()}, "--bundle does not apply to --phase scale"},
 		{"scale with skip-check", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--skip-check", "x"}, "--skip-check cannot be combined"},
 		{"scale with cncf submission", scaleOptIn, []string{"--phase", "scale", "--cncf-submission", "--evidence-dir", t.TempDir()}, "requires the conformance phase"},
 	}
@@ -225,7 +226,7 @@ func TestValidatePhaseFlagUsageMentionsScale(t *testing.T) {
 func TestValidateScaleFlagsIgnoresOtherSelections(t *testing.T) {
 	// A selection that is not scale-only is judged by the existing guards.
 	for _, phases := range [][]validator.Phase{nil, {validator.PhaseDeployment}} {
-		if err := validateScaleFlags(phases, true, &recipeEvidenceConfig{}, []string{"x"}, map[string]string{"a": "b"}, nil); err != nil {
+		if err := validateScaleFlags(phases, true, &recipeEvidenceConfig{}, []string{"x"}, map[string]string{"a": "b"}, nil, "bundle"); err != nil {
 			t.Errorf("validateScaleFlags(%v) = %v, want nil", phases, err)
 		}
 	}
