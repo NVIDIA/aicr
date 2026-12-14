@@ -516,11 +516,19 @@ func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error)
 // OAuth token request, whose body holds the stored identity token. net/http
 // resends that body after a 307 or 308, and go-containerregistry's token
 // redirect check accepts any public HTTPS host.
+//
+// A redirected request is also sent without the Referer header net/http gives
+// it, which quotes the previous URL with its query, such as a signed storage
+// URL's signature.
 type boundedRedirects struct {
 	next http.RoundTripper
 }
 
 func (t boundedRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Response != nil && req.Header.Get("Referer") != "" {
+		req = req.Clone(req.Context())
+		req.Header.Del("Referer")
+	}
 	hops, first := 0, req
 	for ; first.Response != nil && first.Response.Request != nil; first = first.Response.Request {
 		if hops++; hops > defaults.ImageLookupMaxRedirects {

@@ -1258,6 +1258,49 @@ func TestImageResolverKeepsTokenRequestOnItsHost(t *testing.T) {
 	}
 }
 
+// net/http sets a redirected request's Referer to the previous URL, query
+// included, so a signed storage URL would reach the host it redirects to.
+func TestImageResolverSendsNoRefererAfterRedirect(t *testing.T) {
+	const signature = "aicr-test-signature"
+	referers := make(chan string, 1)
+	otherHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case referers <- r.Header.Get("Referer"):
+		default:
+		}
+		http.Redirect(w, r, r.URL.Query().Get("back"), http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(otherHost.Close)
+	otherHostURL := strings.Replace(otherHost.URL, "127.0.0.1", "localhost", 1)
+
+	var armed, redirected atomic.Bool
+	host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case armed.Load() && isManifestHead(r) && redirected.CompareAndSwap(false, true):
+				http.Redirect(w, r, "/storage/manifest?X-Amz-Signature="+signature, http.StatusTemporaryRedirect)
+			case r.URL.Path == "/storage/manifest":
+				back := fmt.Sprintf("http://%s/v2/team/app/manifests/v1", r.Host)
+				http.Redirect(w, r, otherHostURL+"/blob?back="+url.QueryEscape(back), http.StatusTemporaryRedirect)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
+	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	armed.Store(true)
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	isolateRegistryCredentials(t)
+	resolver := NewImageResolver(WithPlainHTTPHosts(host, strings.TrimPrefix(otherHostURL, "http://")))
+	got, err := resolver.Resolve(t.Context(), host+"/team/app:v1")
+	if err != nil || got != image.Digest.String() {
+		t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+	}
+	if referer := receive(t, referers, "the other host's request"); referer != "" {
+		t.Errorf("Referer sent to the other host = %q, want none", referer)
+	}
+}
+
 func TestImageResolverCanceledContext(t *testing.T) {
 	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
