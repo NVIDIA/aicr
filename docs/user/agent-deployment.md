@@ -150,7 +150,7 @@ aicr snapshot \
 - `--no-cleanup`: Skip removal of Job and RBAC resources on completion. **Warning:** leaves the run-scoped `aicr-node-reader-<run-id>` ClusterRole and ClusterRoleBinding active. By default these grant only read access to nodes, pods, DaemonSets, ClusterPolicy CRDs, Slinky Controller/NodeSet/LoginSet/RestApi/Accounting CRs, official MariaDB CRs, StorageClasses, PerconaServerMongoDB CRs, and NodeResourceTopologies (not cluster-admin); with `--discover-network` the retained ClusterRole additionally reads `configuration.net.nvidia.com` NicDevices (see [Security Considerations](#security-considerations)) and stays read-only.
 - `--privileged`: Run agent in privileged mode (default: enabled; required for GPU/SystemD collectors). Set to `false` for PSS-restricted namespaces.
 - `--require-gpu`: In privileged mode (the default), requests an `nvidia.com/gpu` resource for the agent pod (required in CDI environments). With `--privileged=false` it adds no GPU request, and the agent still [auto-targets GPU nodes](#gpu-node-auto-targeting).
-- `--runtime-class`: Set `runtimeClassName` on the agent pod for `nvidia-smi` access without consuming a GPU. Use with `--node-selector` to target GPU nodes.
+- `--runtime-class`: Set `runtimeClassName` on the agent pod (for example `nvidia`) without requesting a GPU allocation. Setting it disables [GPU node auto-targeting](#gpu-node-auto-targeting), so pass `--node-selector` to place the agent on GPU nodes. Mutually exclusive with `--require-gpu`.
 - `--os`: Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and service collector backend.
 - `--requests` / `--limits`: Override agent container resource requests/limits (comma-separated `name=quantity` pairs).
 - `--cluster-config`: Path to a pre-existing k8s-launch-kit cluster-config.yaml to ingest network topology (local agent mode only).
@@ -203,7 +203,7 @@ against that in two ways:
   topology shows `nvidia.com/gpu.*` labels, the CLI warns `snapshot has no GPU
   data but cluster topology shows GPU-capable nodes` and lists the fixes:
   `--node-selector`, `--require-gpu` (needs the device plugin), or
-  `--runtime-class nvidia`.
+  `--runtime-class nvidia` together with `--node-selector`.
 
 Both rely on Node Feature Discovery / GPU Feature Discovery labels, which the
 GPU Operator installs. Before it is deployed, GPU nodes usually carry no such

@@ -246,7 +246,7 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 	if requireGPU && runtimeClass != "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"--require-gpu and --runtime-class are mutually exclusive; "+
-				"prefer --runtime-class, which provides nvidia-smi access via the container runtime without consuming a GPU allocation")
+				"--runtime-class runs the agent under that RuntimeClass without requesting a GPU allocation, and needs --node-selector to reach GPU nodes")
 	}
 
 	// Parse output format. The config-provided format only kicks in
@@ -573,7 +573,7 @@ func snapshotCmdFlags() []cli.Flag {
 		&cli.StringFlag{
 			Name:     "runtime-class",
 			Sources:  cli.EnvVars("AICR_RUNTIME_CLASS"),
-			Usage:    "Set runtimeClassName on the agent pod for nvidia-smi access without consuming a GPU. Use with --node-selector to target GPU nodes.",
+			Usage:    "Set runtimeClassName on the agent pod (e.g. nvidia) without requesting a GPU allocation. Disables GPU node auto-targeting, so pass --node-selector to place the agent on GPU nodes. Mutually exclusive with --require-gpu.",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
@@ -695,7 +695,7 @@ Combined node selector and custom tolerations:
     --toleration dedicated=user-workload:NoSchedule \
     --output cm://default/aicr-snapshot
 
-CDI environment where all GPUs are allocated (use runtime class instead of requesting a GPU):
+GPU nodes whose GPUs are all allocated (runtime class instead of a GPU request; needs --node-selector):
   aicr snapshot \
     --runtime-class nvidia \
     --node-selector nvidia.com/gpu.present=true \

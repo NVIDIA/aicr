@@ -73,7 +73,8 @@ the [documentation hub glossary](../README.md#glossary).
 `rke2 / vera-rubin-nvl72 / ubuntu / inference`, and
 `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo`. See
 [Vera Rubin NVL72 Preview coverage](component-catalog.md#vera-rubin-nvl72-preview-coverage) before
-choosing any of them. `nvke / vera-rubin-nvl72 / ubuntu / training` is Preview too, with
+choosing any of them. The four matching `nvke / vera-rubin-nvl72 / ubuntu` coordinates
+(`training`, `training / kubeflow`, `inference`, `inference / dynamo`) are Preview too, with
 different node prerequisites including an `nvidia-bos-64k` kernel — see
 [NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md).
 `k0s / h200 / ubuntu / training` is also Preview — see
