@@ -39,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/cli/cli/config/configfile"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -1589,22 +1590,7 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			isolateRegistryCredentials(t)
-			auths := map[string]map[string]string{}
-			for _, key := range tt.keys {
-				// The user is the key, made colon-free so the auth field decodes it whole.
-				user := strings.ReplaceAll(key, "://", "+")
-				auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
-			}
-			data, err := json.Marshal(map[string]any{"auths": auths})
-			if err != nil {
-				t.Fatalf("marshal auth file: %v", err)
-			}
-			path := filepath.Join(t.TempDir(), "auth.json")
-			writeTestFile(t, path, data)
-			cf, err := loadAuthFile(path)
-			if err != nil {
-				t.Fatalf("loadAuthFile() error = %v", err)
-			}
+			cf := authFileWithKeys(t, tt.keys)
 			target, err := name.NewRepository(registry + "/" + tt.repository)
 			if err != nil {
 				t.Fatalf("parse repository: %v", err)
@@ -1620,18 +1606,91 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 	}
 }
 
-// TestCredentialReadStopsBeforeRegistryKey checks that a lookup that stops
-// waiting after its repository key was read starts no read of its registry
-// key, whether the repository key's read found nothing or failed.
-func TestCredentialReadStopsBeforeRegistryKey(t *testing.T) {
+// authFileWithKeys loads an auth file that holds a credential under each of
+// keys, whose user is the key with "://" written as "+", so the auth field
+// decodes it whole.
+func authFileWithKeys(t *testing.T, keys []string) *configfile.ConfigFile {
+	t.Helper()
+	auths := map[string]map[string]string{}
+	for _, key := range keys {
+		user := strings.ReplaceAll(key, "://", "+")
+		auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
+	}
+	data, err := json.Marshal(map[string]any{"auths": auths})
+	if err != nil {
+		t.Fatalf("marshal auth file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeTestFile(t, path, data)
+	cf, err := loadAuthFile(path)
+	if err != nil {
+		t.Fatalf("loadAuthFile() error = %v", err)
+	}
+	return cf
+}
+
+// TestReadAuthConfigPicksOneRegistryAlias checks that the registry read
+// returns the same credential on every read when several keys name the
+// registry, and still reads Docker Hub's own key beside another key for its
+// host.
+func TestReadAuthConfigPicksOneRegistryAlias(t *testing.T) {
+	const registry = "registry.example.com"
+	tests := []struct {
+		name     string
+		keys     []string
+		target   string
+		wantUser string
+	}{
+		{name: "two version aliases", keys: []string{registry + "/v2/", registry + "/v1/"},
+			target: registry + "/team/app", wantUser: registry + "/v1/"},
+		{name: "scheme-prefixed key and a version alias", keys: []string{registry + "/v1/", "https://" + registry},
+			target: registry + "/team/app", wantUser: "https+" + registry},
+		{name: "host key beside aliases", keys: []string{"https://" + registry, registry + "/v1/", registry},
+			target: registry + "/team/app", wantUser: registry},
+		{name: "Docker Hub key beside the Hub host key", keys: []string{authn.DefaultAuthKey, name.DefaultRegistry},
+			target: name.DefaultRegistry + "/library/busybox", wantUser: "https+index.docker.io/v1/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			cf := authFileWithKeys(t, tt.keys)
+			target, err := name.NewRepository(tt.target)
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			// Docker reads a host's keys in map order, which changes from
+			// read to read, so one read could pick the wanted key by chance.
+			for range 64 {
+				got, err := readAuthConfig(cf, target, func() error { return nil })
+				if err != nil {
+					t.Fatalf("readAuthConfig() error = %v", err)
+				}
+				if got.Username != tt.wantUser {
+					t.Fatalf("credential user = %q, want %q", got.Username, tt.wantUser)
+				}
+			}
+		})
+	}
+}
+
+// TestCredentialReadStopsBeforeEachKey checks that a lookup that stops
+// waiting starts no further key read. It covers a lookup that stops while the
+// configuration loads, before its repository key, whose read would run the
+// default credsStore, and one that stops after its repository key's read
+// found nothing or failed, before its registry key.
+func TestCredentialReadStopsBeforeEachKey(t *testing.T) {
 	const host = "registry.example.com"
 	tests := []struct {
-		name   string
-		config string
+		name string
+		// liveChecks is how many of the lookup's checks find it still waiting.
+		liveChecks int
+		config     string
 	}{
-		{name: "repository key finds nothing",
+		{name: "lookup ends while the configuration loads", liveChecks: 1,
+			config: `{"credsStore":"aicr-test"}`},
+		{name: "repository key finds nothing", liveChecks: 2,
 			config: fmt.Sprintf(`{"credHelpers":{%q:"aicr-test"}}`, host)},
-		{name: "repository key read fails",
+		{name: "repository key read fails", liveChecks: 2,
 			config: fmt.Sprintf(`{"credsStore":"aicr-test-missing-helper","credHelpers":{%q:"aicr-test"}}`, host)},
 	}
 	for _, tt := range tests {
@@ -1646,7 +1705,7 @@ func TestCredentialReadStopsBeforeRegistryKey(t *testing.T) {
 			checks := 0
 			ended := func() error {
 				checks++
-				if checks > 1 {
+				if checks > tt.liveChecks {
 					return context.Canceled
 				}
 				return nil
@@ -1654,7 +1713,7 @@ func TestCredentialReadStopsBeforeRegistryKey(t *testing.T) {
 			_, err = (&dockerKeychain{}).read(target, ended)
 			errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
 			if n := helperRuns(); n != 0 {
-				t.Errorf("registry credential helper ran %d times after the lookup ended, want 0", n)
+				t.Errorf("credential helper ran %d times after the lookup ended, want 0", n)
 			}
 		})
 	}

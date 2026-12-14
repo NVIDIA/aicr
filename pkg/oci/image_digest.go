@@ -41,6 +41,7 @@ import (
 	"github.com/distribution/reference"
 	dockerconfig "github.com/docker/cli/cli/config"
 	"github.com/docker/cli/cli/config/configfile"
+	"github.com/docker/cli/cli/config/credentials"
 	dockertypes "github.com/docker/cli/cli/config/types"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -297,15 +298,15 @@ func isFile(path string) (bool, error) {
 // repository key or, failing that, its registry key. Each key is read once,
 // and the registry key reads only credentials keyed by a registry, so one
 // repository's credential is never used for another. A failed read of the
-// repository key goes on to the registry key. The registry key is not read
-// once ended reports that the lookup has stopped waiting.
+// repository key goes on to the registry key. Neither key is read once ended
+// reports that the lookup has stopped waiting.
 func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
 	for i, key := range []string{target.String(), target.RegistryStr()} {
+		if err := ended(); err != nil {
+			return dockertypes.AuthConfig{}, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
+				"read the credential for "+key)
+		}
 		if i > 0 {
-			if err := ended(); err != nil {
-				return dockertypes.AuthConfig{}, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout,
-					"read the registry credential")
-			}
 			cf = withoutRepositoryKeys(cf)
 		}
 		if key == name.DefaultRegistry {
@@ -337,22 +338,47 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 // key. A key without one names a registry when it has no path, or only an API
 // version with a trailing slash, such as registry.example.com/v1/. Any other
 // path, such as registry.example.com/team/app or registry.example.com/v1, can
-// scope the key to a repository, so it is kept out.
+// scope the key to a repository, so it is kept out. Docker matches a host's
+// keys in map order, so only one key per host is kept: the host itself when
+// present, otherwise the key that sorts first. Docker Hub's
+// https://index.docker.io/v1/ is always kept, because Docker Hub's credential
+// is read by that exact key.
 func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 	scoped := *cf
 	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
+	chosen := make(map[string]string, len(cf.AuthConfigs))
 	for key, auth := range cf.AuthConfigs {
-		if scheme, _, hasScheme := strings.Cut(key, "://"); hasScheme && !strings.Contains(scheme, "/") {
+		if !namesRegistry(key) {
+			continue
+		}
+		if key == authn.DefaultAuthKey {
 			scoped.AuthConfigs[key] = auth
 			continue
 		}
-		_, path, _ := strings.Cut(key, "/")
-		switch path {
-		case "", "v1/", "v2/":
-			scoped.AuthConfigs[key] = auth
+		host := credentials.ConvertToHostname(key)
+		if held, ok := chosen[host]; ok && (held == host || (key != host && held < key)) {
+			continue
 		}
+		chosen[host] = key
+	}
+	for _, key := range chosen {
+		scoped.AuthConfigs[key] = cf.AuthConfigs[key]
 	}
 	return &scoped
+}
+
+// namesRegistry reports whether key is a registry key as withoutRepositoryKeys
+// defines one.
+func namesRegistry(key string) bool {
+	if scheme, _, hasScheme := strings.Cut(key, "://"); hasScheme && !strings.Contains(scheme, "/") {
+		return true
+	}
+	_, path, _ := strings.Cut(key, "/")
+	switch path {
+	case "", "v1/", "v2/":
+		return true
+	}
+	return false
 }
 
 // credentialReads admits one credential read at a time across the process.
