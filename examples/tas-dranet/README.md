@@ -219,11 +219,12 @@ What this does and does not show:
 - It is not evidence for real fabric accuracy or NIC injection; that needs
   hardware.
 - Do not apply the fake slices on a cluster that runs the real DRANET.
-- Kubelet deletes every `ResourceSlice` for its node at startup until a driver
-  registers, and no `dra.net` driver registers on Kind. Restarting a Kind node,
-  Docker or the host removes the fake slices while the Helm release still shows
-  installed, and the demo gang stays `Pending`. Restore them, then rerun the
-  slice precondition:
+- Kubelet deletes every `ResourceSlice` for its node once, when it starts, and
+  no `dra.net` driver registers on Kind to publish them again. Restarting a Kind
+  node, Docker or the host removes the fake slices while the Helm release still
+  shows installed, and the demo gang stays `Pending`. Re-applying the manifest
+  restores them (the wipe does not recur until the next kubelet start); then
+  rerun the slice precondition:
 
   ```shell
   kubectl apply -f examples/tas-dranet/components/tas-dranet-sim/manifests/fake-resourceslices.yaml
@@ -245,12 +246,15 @@ leaf demonstrates domain-scoped placement, not tier-0 placement. For
 `fabric.topograph.run/tier-N` use another provider and key the `PodGroup` on
 `fabric.topograph.run/tier-0`: `netq` writes both the switch tiers and the NVLink
 domain and needs a credentials Secret; `aws`/`gcp` need IAM (IRSA, Pod Identity
-or Workload Identity); `infiniband-bm` and `infiniband-k8s` need no credentials,
-but `infiniband-k8s` needs a privileged node-data-broker and makes the chart
-grant the Topograph API server's ServiceAccount cluster-wide `pods/exec`
-`create`, so a compromised Topograph pod could exec into any pod (Topograph
-1.2.0 has no UFM provider); and on EKS/GKE `k8s-node-labels` needs none. Supply credentials from a Secret
-or workload identity; never commit them. On rail-optimized fabrics confirm
+or Workload Identity); for InfiniBand on Kubernetes, `infiniband-k8s` needs no
+credentials but needs a privileged node-data-broker and makes the chart grant
+the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create`, so
+a compromised Topograph pod could exec into any pod. `infiniband-bm` is not an
+option for this leaf: it is bare-metal only and runs `pdsh -R ssh ... sudo
+ibnetdiscover` from the Topograph pod, so it needs SSH keys with passwordless
+sudo on every node, and the stock image has no `pdsh`. Topograph 1.2.0 has no
+UFM provider. On EKS/GKE `k8s-node-labels` needs no credentials. Supply
+credentials from a Secret or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.
 
 ## Limits
