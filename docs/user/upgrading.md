@@ -124,7 +124,7 @@ A listed CRD is exposed to two separate failures.
 | It is upgraded to a version without the CRD | the live CRD carries `helm.sh/resource-policy: keep`. Who owns the CRD by then makes no difference. |
 | It is uninstalled | the manifest the release was installed from marks the CRD `helm.sh/resource-policy: keep`. Adding the annotation to the live CRD afterwards does not count. Helm 4.3 and later also leave a CRD alone once it names another release, and so do Flux and Fleet versions that embed it: helm-controller 1.7 and later, and Fleet 0.17 and later. Earlier helm-controller and Fleet versions, Helm 3, Helm 4.0 through 4.2 and Terraform's Helm provider delete it anyway. |
 
-Most CRDs AICR ships carry the keep policy in their manifests, but not all of them do, and one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
+Most CRDs AICR ships carry the keep policy in their manifests, but one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
 
 ### Hand the CRDs over
 

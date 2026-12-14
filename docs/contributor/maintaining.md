@@ -551,10 +551,50 @@ edits `.github/workflows/`, which decides what an approved run executes and on
 which runners, or one with too many changed files, or a failed lookup, for
 that to be checked. Read those PRs' workflow files in full.
 
-Approving runs the contributor's code in AICR CI, and the verdict only tells
-you where to look first. Read the full diff, looking hardest at `.github/`, the
-`Makefile`, `.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and
-tests, including fixtures. The reminder never approves anything itself.
+### Screening Flags
+
+Fixed rules then read the waiting commit's changed files from the GitHub API,
+never by checking out the PR. Each line ends in one of these:
+
+- `flags:` and what fired: up to eight flags, each with up to three files,
+  then a count of the rest.
+- `no flags`, only when no rule fired and `ci-safety` passed on that commit.
+- `screening incomplete, needs a human`, when no rule fired but the
+  `ci-safety` result is pending, missing, inconclusive or from an earlier
+  commit, or the changed files could not be read.
+
+A `FAILED` verdict with no rule flags ends with the verdict itself.
+
+| Flag | Fires on |
+|------|----------|
+| `first-time contributor` | An author who has not committed to the repository before. |
+| `N changed lines` | More than 2,000 added and deleted lines. |
+| `only the first 300 files checked` | A file list the compare API capped. |
+| A path label, such as `CI definition`, `Makefile`, `tools/`, `script`, `Go module files`, `container build`, `Python dependencies`, `kind cluster config`, `agent instructions` or `CodeRabbit config` | A changed or renamed file under a path that decides what CI runs, how it builds, or what agents are told. `script` includes script templates such as `deploy.sh.tmpl`, `container build` includes names such as `aiperf-bench.Dockerfile`, and `kind cluster config` covers `.ctlptl.yaml`, which `make cluster-create` applies to the PR E2E cluster, `kwok/kind-config.yaml`, from which the KWOK recipe lanes create theirs, and `.ctlptl-kwok.yaml`, which the local `make kwok-cluster` applies. |
+| A code label, such as `runs processes`, `network access`, `reads the environment`, `TestMain`, `credential name`, `network tool` or `home or runner path` | An added line that does more than build and test AICR. The Go labels apply only to `.go` files, and `home or runner path` skips Markdown files and `docs/`. |
+| `long base64-like string`, `hex-escaped bytes`, `hidden Unicode` | An added line that could hide a payload or disguise code. Hidden Unicode is any character Unicode marks as default-ignorable, such as zero-width, direction-control and tag characters, plus the Arabic letter mark. The variation selector U+FE0F is flagged too, except where it selects an emoji: right after an emoji, or in a keycap emoji such as the digit-one keycap. |
+| `very long added line` | An added line over 4,000 characters. The other line rules skip it. |
+| `no text diff (binary or too large)` | An added or changed file with no patch to read. |
+| `renamed, content not compared` | A renamed file GitHub reports with no changes and no patch. A renamed file with edits too large for a patch reads `no text diff (binary or too large)` instead. GitHub reports a renamed binary as unchanged even when its bytes changed, so a pure rename and a renamed, modified binary read the same. |
+| `text aimed at automated reviewers` | An added line, or the PR title or description, addressed to a reviewing bot or model. |
+| `YAML step that runs a command` | A `script`, `command`, `shell`, `run` or `args` step added under `tests/` or `kwok/`. |
+| `image or chart source not used on main` | An added image or chart reference in a YAML, JSON or `.tpl` file under `recipes/`, `tests/`, `kwok/`, `validators/`, `infra/`, `deploy/` or `charts/` whose registry, or registry and org on a shared registry such as `ghcr.io`, matches no image entry in `docs/user/container-images.md` and no source field in `recipes/registry.yaml` on `main`. A single-field reference without a registry host, such as `image: org/name:tag`, counts as Docker Hub, and a trailing YAML comment is ignored. A Helm `repository:` value follows the next row instead. Other file types there, such as `.txt` or shell scripts, are not screened, and neither is a `testdata/` directory under the other six trees. Validator `testdata/` counts, because validator images ship it. Only added lines are read, one at a time, so a file renamed into these trees without edits is not checked, and neither is a source written as a YAML block scalar, inside a flow mapping, through an anchor and alias, as a string literal inside a template expression, or under a Kustomize `newName:` key. A registry given as an IP address, such as `192.0.2.1:5000`, or as a host name without a dot is not recognized. A manual run started on another branch compares against that branch's two files instead. |
+| `image source changed, publisher not checked` | A Helm `registry:` or `repository:` change the screen cannot resolve: an added shared-registry `registry:` line such as `docker.io` or `ghcr.io` with no `repository:` in the same mapping, an added host-less `repository:`, a single name such as `busybox` included, with no `registry:` in its mapping, which inherits the chart's default registry, or a removed `registry:` or `repository:` override, which hands the choice to the chart's default. A removed line too long to read counts as a removed override. An in-place edit is checked through the line that replaces it, unless the mapping keys the hunk shows around it differ before and after, as when a parent is renamed or a new key is inserted above it. A `repository:` beside a `registry:` in the same mapping is checked as that registry plus its org, and a single name on Docker Hub as `library/`. JSON values files are read the same way, one-line objects included, with escaped strings decoded. |
+| `image or chart source not checked, allowlist unavailable` | Every added image or chart source, when `docs/user/container-images.md` or `recipes/registry.yaml` could not be read. The run log carries a warning naming the error. |
+| `unusual file name` | A file name with characters outside letters, digits and `._/@+-`, or longer than 200 characters. Such names are never shown. |
+
+The rules live in `.github/scripts/pr-approval-notify.cjs`. Its tests include
+planted attacks that must each be flagged with `ci-safety` passing. No CI job
+runs them, so a PR that changes a rule must run
+`node --test .github/scripts/pr-approval-notify.test.cjs` and report the
+result. A rule match is a reason to read a file first, not a
+finding. A clean result is not an approval either.
+
+Approving runs the contributor's code in AICR CI, and the verdict and flags
+only tell you where to look first. Read the full diff, starting with the
+flagged files, and looking hardest at `.github/`, the `Makefile`,
+`.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and tests,
+including fixtures. The reminder never approves anything itself.
 
 ## Scheduled Run Failure Notifications
 
