@@ -239,6 +239,8 @@ Nothing is written to Argo CD while the engine is unavailable. See
 applied and its record has steps after its `apply` step: do them
 (`kubectl aicr describe` lists them under "Recorded steps"), then
 `kubectl aicr acknowledge` the rollout. Nothing further starts until then. A
+step that applies only when the apply failed, such as a recovery step, needs
+nothing here, since the apply succeeded. A
 record that names no `apply` step holds all of its steps, since the operator
 cannot tell which follow the apply, and the message says
 `its record names no apply step, so acknowledge all of its steps`; confirm the

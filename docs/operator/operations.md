@@ -202,7 +202,8 @@ timeout and is not checked.
    dependents first as the Applications' `depends-on` and `readiness-for`
    annotations record them. A `manual` release with recorded steps after its
    `apply` step stops the rollout in `AwaitingAcknowledgement` until those
-   steps are done and an approver runs `kubectl aicr acknowledge`. A record
+   steps are done and an approver runs `kubectl aicr acknowledge`; a step that
+   applies only when the apply failed needs nothing then. A record
    that names no `apply` step, as most do in AICR v1.3.0 and earlier, stops it
    there for all of its steps, since the operator cannot tell which follow the
    apply.
