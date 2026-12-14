@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -419,15 +420,15 @@ func replacementSource(t *testing.T) RecipeSourceOption {
 	return FilesystemSource(dir)
 }
 
-// TestUpgradeCheckFromClusterPreservesDeclaredReplacement pins the
-// CodeRabbit major findings against the first head: suppression must not
-// drop an unstamped predecessor before a validated replaces declaration
-// joins it, or the arriving component reads as plain added, exits zero,
-// and its migration steps never render. The join checks predecessor
-// presence only, so a selected foreign version (the mixed-tenant case,
-// where inventory selection picked an unstamped record over a stamped one
-// elsewhere) still joins, while no declaration at all leaves the ordinary
-// foreign removal reporting as before. Diagnostics keyed by the departing
+// TestUpgradeCheckFromClusterPreservesDeclaredReplacement pins replacement
+// joining from a cluster read: a validated replaces declaration joins its
+// attributed predecessor (stamped or not) into the arriving component's
+// manual replaced row with steps, or the arrival reads as plain added and
+// exits zero. The join checks predecessor presence only, so a selected
+// foreign version (the mixed-tenant case, where inventory selection picked
+// an unstamped record over a stamped one elsewhere) still joins, while no
+// declaration at all leaves the ordinary foreign removal reporting as
+// before. Diagnostics keyed by the departing
 // component, passed-over stamped or unproven, are carried onto the
 // replaced row rather than orphaned under a name no row carries.
 func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
@@ -557,13 +558,12 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 	}
 }
 
-// TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics pins the other
-// architecture finding from the first review: an attributed release the
-// reader could not decode (unreadable, or held by both storage drivers)
-// carries no annotations, so stamp-based suppression must not discard its
-// named unproven records. The row survives at an empty version with the
-// records named and no verdict, which preserves the diagnostic without
-// presenting a confirmed version or changing strict-mode behavior.
+// TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics pins unproven
+// diagnostics on removed rows: an attributed release the reader could not
+// decode (unreadable, or held by both storage drivers) carries no
+// annotations, so its row survives at an empty version with the records
+// named and no verdict, preserving the diagnostic without presenting a
+// confirmed version or changing strict-mode behavior.
 func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
 	t.Parallel()
 
@@ -668,8 +668,8 @@ func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
 	}
 }
 
-// TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins the
-// follow-up architecture finding: when selection picks an unstamped record
+// TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins
+// passed-over naming on removed rows: when selection picks an unstamped record
 // in the expected namespace over a genuine stamped install elsewhere, and
 // no replacement declaration joins the component, the stamped candidate
 // must not vanish without a trace. Its row reports at the selected version
@@ -764,6 +764,16 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 			want:        []string{"synthetic-foreign"},
 		},
 		{
+			name: "names both unattributed removals in one announcement",
+			results: []upgrade.ComponentResult{
+				{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+				{Component: "synthetic-other", Change: upgrade.ChangeRemoved, From: "3.0.0"},
+				{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+			},
+			helmSourced: true,
+			want:        []string{"synthetic-foreign", "synthetic-other"},
+		},
+		{
 			name:        "silent for an Argo CD read",
 			results:     removed,
 			helmSourced: false,
@@ -817,10 +827,10 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			announced = nil
-			before := len(tt.results)
+			before := slices.Clone(tt.results)
 			warnUnattributedRemovals(tt.results, stamped, tt.unproven, tt.helmSourced)
-			if len(tt.results) != before {
-				t.Fatalf("results = %+v, want rows reported unchanged", tt.results)
+			if !reflect.DeepEqual(tt.results, before) {
+				t.Fatalf("results = %+v, want rows reported unchanged (%+v)", tt.results, before)
 			}
 			if tt.want == nil {
 				if len(announced) != 0 {
