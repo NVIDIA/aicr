@@ -358,8 +358,10 @@ send_event() {
 wait_for_log() {
   local deploy="$1" since="$2" needle="$3" also="$4" elapsed=0
   while [[ "${elapsed}" -lt "${PIPELINE_WAIT_SECONDS}" ]]; do
+    # Read through the stream so pipefail doesn't turn an early match into
+    # a failure when an upstream writer gets SIGPIPE.
     if kc -n nvsentinel logs "deployment/${deploy}" --since-time="${since}" 2>/dev/null |
-      grep -F -- "${needle}" | grep -qF -- "${also}"; then
+      grep -F -- "${needle}" | grep -F -- "${also}" >/dev/null; then
       return 0
     fi
     sleep 3
