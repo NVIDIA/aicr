@@ -457,11 +457,12 @@ test_component_reset_requires_gpu_uuid() {
   # Only AICR's GPUReset mapping scopes COMPONENT_RESET to a GPU_UUID; the
   # chart's RebootNode default would take this event as readily as the first.
   if wait_for_log fault-remediation "${since}" \
-    "missing impacted entity for GPU_UUID required by action COMPONENT_RESET" "error"; then
+    "selecting impacted entity required by action COMPONENT_RESET:" \
+    "has no non-empty impacted entity of type GPU_UUID:"; then
     pass "COMPONENT_RESET resolves to the GPU_UUID-scoped mapping"
   else
     fail "COMPONENT_RESET resolves to the GPU_UUID-scoped mapping" \
-      "an event without a GPU_UUID was not rejected -- COMPONENT_RESET may have fallen back to the node-scoped chart default"
+      "no COMPONENT_RESET error for a missing GPU_UUID -- the action may have fallen back to the node-scoped chart default"
   fi
 
   if node_untouched; then
