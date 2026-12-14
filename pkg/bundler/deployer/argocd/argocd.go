@@ -126,6 +126,11 @@ type ApplicationData struct {
 	// SyncRetry renders spec.syncPolicy.retry; nil omits it. See #3264.
 	SyncRetry *bundlercfg.SyncRetry
 
+	// PreserveSlinkyAuthKeys keeps chart-generated immutable Secret data on
+	// Slinky resyncs. Argo CD cannot resolve Helm lookup when rendering the
+	// chart, so the Slurm and JWT keys otherwise change on every render.
+	PreserveSlinkyAuthKeys bool
+
 	// ApplyOutOfSyncOnly adds ApplyOutOfSyncOnly=true to spec.syncPolicy.syncOptions.
 	// Set only for the -readiness folder's Application: paired with the Job-level
 	// Replace=true,Force=true annotation (see gatemanifest.jobMetadataAnnotations),
@@ -967,6 +972,8 @@ func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWa
 		BundleDir:          f.Dir,
 		ApplyOutOfSyncOnly: f.IsReadiness(),
 	}
+	data.PreserveSlinkyAuthKeys = f.Name == comp.Name && comp.Name == "slinky-slurm" &&
+		comp.Type == recipe.ComponentTypeHelm && chart == "slurm"
 	switch f.Kind {
 	case localformat.KindLocalHelm:
 		data.IsLocalChart = true

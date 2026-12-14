@@ -1535,6 +1535,75 @@ func TestBuildApplicationData_OCIHandling(t *testing.T) {
 	}
 }
 
+func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
+	for _, tt := range []struct {
+		name, repo   string
+		inlineValues bool
+	}{
+		{name: "git", repo: "https://github.com/example/bundle.git"},
+		{name: "oci", repo: "oci://registry.example.com/bundle", inlineValues: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := &recipe.RecipeResult{
+				ComponentRefs: []recipe.ComponentRef{
+					{Name: "slinky-slurm", Type: recipe.ComponentTypeHelm, Chart: "slurm",
+						Namespace: "slurm", Source: "oci://ghcr.io/slinkyproject/charts", Version: "1.2.5"},
+					{Name: "slinky-slurm-operator", Type: recipe.ComponentTypeHelm, Chart: "slurm-operator",
+						Namespace: "slinky", Source: "oci://ghcr.io/slinkyproject/charts", Version: "1.2.5"},
+				},
+				DeploymentOrder: []string{"slinky-slurm-operator", "slinky-slurm"},
+			}
+			rr.Metadata.Version = testVersion
+			g := &Generator{
+				RecipeResult: rr, Version: testVersion, RepoURL: tt.repo, TargetRevision: testVersion,
+				NamePrefix: "tenant-", InlineUpstreamValues: tt.inlineValues,
+				ComponentReadiness: map[string]map[string][]byte{
+					"slinky-slurm": {"readiness.yaml": []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: check\n")},
+				},
+			}
+			dir := t.TempDir()
+			output, err := g.Generate(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("generate bundle: %v", err)
+			}
+			for _, name := range []string{"slinky-slurm", "slinky-slurm-operator", "slinky-slurm-readiness"} {
+				raw, err := os.ReadFile(manifestFor(t, dir, output.Releases, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var app map[string]any
+				if parseErr := sigsyaml.Unmarshal(raw, &app); parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				wantPreserve := name == "slinky-slurm"
+				compare, _, err := unstructured.NestedString(app, "metadata", "annotations", "argocd.argoproj.io/compare-options")
+				if err != nil || (compare == "ServerSideDiff=false") != wantPreserve {
+					t.Errorf("%s compare options = %q, error = %v", name, compare, err)
+				}
+				options, _, err := unstructured.NestedStringSlice(app, "spec", "syncPolicy", "syncOptions")
+				respectsIgnores := slices.Contains(options, "RespectIgnoreDifferences=true")
+				if err != nil || !slices.Contains(options, "ServerSideApply=true") || respectsIgnores != wantPreserve {
+					t.Errorf("%s sync options = %v, error = %v", name, options, err)
+				}
+				ignores, found, err := unstructured.NestedSlice(app, "spec", "ignoreDifferences")
+				if err != nil || found != wantPreserve {
+					t.Fatalf("%s ignoreDifferences = %v, error = %v", name, ignores, err)
+				}
+				if wantPreserve {
+					if len(ignores) != 1 {
+						t.Fatalf("ignoreDifferences = %v, want one rule", ignores)
+					}
+					rule := ignores[0].(map[string]any)
+					expr, _, err := unstructured.NestedStringSlice(rule, "jqPathExpressions")
+					if err != nil || rule["kind"] != "Secret" || !slices.Equal(expr, []string{"select(.immutable == true) | .data"}) {
+						t.Errorf("ignoreDifferences rule = %v, error = %v", rule, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestGenerate_InlineUpstreamValues verifies that an OCI-bound bundle
 // inlines per-component values under helm.valuesObject and drops the
 // multi-source $values ref. Closes #960: Argo CD's $values multi-source

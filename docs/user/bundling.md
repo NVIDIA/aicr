@@ -166,6 +166,14 @@ terraform/
 `argocd-helm` renders a Helm chart at the root — `Chart.yaml`, `values.yaml`,
 `values.schema.json` — with one template per component.
 
+For Slurm recipes, both Argo CD deployers keep server-side apply but use
+client-side comparison for the `slinky-slurm` Application. Argo CD renders
+the chart without Helm `lookup`, so it generates new Slurm and JWT keys on
+each render. The Application preserves existing immutable Secret data during
+comparison and sync. To recover an existing Application stuck in
+`ComparisonError` on Argo CD 3.6, regenerate and publish the bundle; leave
+the live Secrets in place.
+
 `fleet` keeps Helm's per-component folders and adds its own files. In the
 default `gitrepo` mode each folder gets a `fleet.yaml` (one Fleet bundle) and a
 `.fleetignore`, and the root gets `gitrepo.yaml`; in `helmop` mode the root gets
