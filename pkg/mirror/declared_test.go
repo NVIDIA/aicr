@@ -385,6 +385,12 @@ func TestDeclaredImages(t *testing.T) {
 				`which mirror list does not read yet`,
 		},
 		{
+			name: "bare enabledBy lists the image as ungated",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: strings.Replace(gatedFixture, "enabledBy: agent.enabled", "enabledBy:", 1),
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
 			name: "enabledBy on a kustomize ref",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
 				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
