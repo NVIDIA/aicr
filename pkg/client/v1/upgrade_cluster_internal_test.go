@@ -15,9 +15,12 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -774,9 +777,86 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 		t.Fatalf("announced = %v; want a passed-over-only row still named", announced)
 	}
 
+	// A passed-over stamp beside a real diagnostic explains the row by
+	// itself, in either record order: no second warning names it.
+	mixedOrders := []map[string][]upgrade.ReportUnproven{
+		{
+			"synthetic-foreign": {
+				{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
+				{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"},
+			},
+		},
+		{
+			"synthetic-foreign": {
+				{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "dual-driver"},
+				{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
+			},
+		},
+	}
+	for _, mixed := range mixedOrders {
+		warnUnattributedRemovals(removed, stamped, mixed, true)
+		if len(announced) != 2 {
+			t.Fatalf("announced = %v; want silent when a real diagnostic rides beside the passed-over stamp", announced)
+		}
+	}
+
 	warnUnattributedRemovals(removed[1:], stamped, nil, true)
 	if len(announced) != 2 {
 		t.Fatalf("announced = %v; want silent when every removal is stamped", announced)
+	}
+}
+
+// TestWarnUnattributedRemovalsEmitsStructuredWarning calls the real
+// warning path with a buffer-backed slog default at LevelWarn and asserts
+// the emitted record itself: exactly one WARN record carrying components,
+// reason, and remedy as structured attributes. The hook-swapping tests
+// above cannot see a regression that drops the level or an attribute.
+// Not parallel: it swaps the process-wide slog default.
+func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	results := []upgrade.ComponentResult{
+		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+	}
+	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, true)
+
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		records = append(records, record)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %v, want exactly one WARN record", records)
+	}
+	record := records[0]
+	if record["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", record["level"])
+	}
+	if msg, _ := record["msg"].(string); !strings.Contains(msg, "ownership cannot be established") {
+		t.Errorf("msg = %q, want it to state ownership cannot be established", msg)
+	}
+	components, _ := record["components"].([]any)
+	if len(components) != 1 || components[0] != "synthetic-foreign" {
+		t.Errorf("components = %v, want [synthetic-foreign]", record["components"])
+	}
+	reason, _ := record["reason"].(string)
+	if !strings.Contains(reason, "direct upstream installs are also unstamped") {
+		t.Errorf("reason = %q, want direct-install wording", reason)
+	} else if !strings.Contains(reason, "not verified ownership") {
+		t.Errorf("reason = %q, want not-verified-ownership wording", reason)
+	}
+	if remedy, _ := record["remedy"].(string); !strings.Contains(remedy, "bundle or recipe you deployed") {
+		t.Errorf("remedy = %q, want the deployed bundle or recipe remedy", remedy)
 	}
 }
 
