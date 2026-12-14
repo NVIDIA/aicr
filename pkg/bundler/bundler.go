@@ -1391,7 +1391,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, componentPostManifests)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1439,7 +1439,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, componentPostManifests)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1481,7 +1481,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, componentPostManifests)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1856,7 +1856,7 @@ func (b *DefaultBundler) terraformDeployer(
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to collect component post-manifests")
 	}
-	componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+	componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, componentPostManifests)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to collect component readiness manifests")

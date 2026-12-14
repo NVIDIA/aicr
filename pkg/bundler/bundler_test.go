@@ -5778,7 +5778,7 @@ func TestMake_OCP(t *testing.T) {
 	}
 
 	// Assert OLM components exist.
-	olmComponents := []string{"nfd-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm"}
+	olmComponents := []string{"nfd-ocp-olm", "cert-manager-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm"}
 	for _, c := range olmComponents {
 		if _, ok := dirByName[c]; !ok {
 			t.Errorf("missing OLM component directory: %s", c)
@@ -5855,6 +5855,25 @@ func TestMake_OCP(t *testing.T) {
 		templates := readTemplateFiles(t, dir)
 		assertKindInTemplates(t, olm, templates, "Subscription")
 		assertKindInTemplates(t, olm, templates, "OperatorGroup")
+		var sub olmReadinessSubscription
+		if err := yaml.Unmarshal([]byte(templates["subscription.yaml"]), &sub); err != nil {
+			t.Fatalf("%s: decode Subscription: %v", olm, err)
+		}
+		gateDir := findNumberedDir(t, outDir, olm+"-readiness")
+		if gateDir != "" {
+			gate := readTemplateFiles(t, gateDir)[readinessManifestKey]
+			const wantRule = `resources: ["subscriptions"]
+    verbs: ["get"]`
+			if !strings.Contains(gate, wantRule) {
+				t.Errorf("%s: gate is missing Subscription read permission", olm)
+			}
+			if sub.Spec.InstallPlanApproval == "Manual" && sub.Spec.StartingCSV != "" {
+				wantInstalled := fmt.Sprintf("installedCSV: %q", sub.Spec.StartingCSV)
+				if !strings.Contains(gate, wantInstalled) {
+					t.Errorf("%s: gate is missing %q", olm, wantInstalled)
+				}
+			}
+		}
 	}
 
 	// Assert CR manifest content.

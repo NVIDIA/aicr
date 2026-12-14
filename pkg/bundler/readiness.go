@@ -162,6 +162,8 @@ func wrapCtxErr(ctx context.Context, activity string) error {
 func (b *DefaultBundler) collectComponentReadiness(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
+	values map[string]map[string]any,
+	manifests map[string]map[string][]byte,
 ) (map[string]map[string][]byte, error) {
 
 	result := make(map[string]map[string][]byte)
@@ -214,16 +216,20 @@ func (b *DefaultBundler) collectComponentReadiness(
 			}
 		}
 
-		path := fmt.Sprintf("components/%s/%s", ref.Name, readinessFileName)
-		testYAML, err := recipe.GetManifestContentWithContext(ctx, provider, path)
+		gatePath := fmt.Sprintf("components/%s/%s", ref.Name, readinessFileName)
+		testYAML, err := recipe.GetManifestContentWithContext(ctx, provider, gatePath)
 		if err != nil {
 			if stderrors.Is(err, fs.ErrNotExist) {
 				continue // component ships no readiness gate; skip
 			}
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load readiness gate %s for component %s", path, ref.Name))
+				fmt.Sprintf("failed to load readiness gate %s for component %s", gatePath, ref.Name))
 		}
 
+		testYAML, err = pinOLMReadiness(ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
+		if err != nil {
+			return nil, err
+		}
 		if err = validateReadinessTestYAML(ref.Name, testYAML); err != nil {
 			return nil, err
 		}

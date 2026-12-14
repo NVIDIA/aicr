@@ -103,7 +103,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -121,7 +121,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -162,7 +162,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -191,7 +191,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), olm)
+		got, err := b.collectComponentReadiness(context.Background(), olm, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -229,7 +229,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		b.Config = cfg
-		_, err = b.collectComponentReadiness(context.Background(), rr)
+		_, err = b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
 			t.Fatalf("collectComponentReadiness error = %v, want ErrCodeInvalidRequest", err)
 		}
@@ -265,7 +265,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -328,7 +328,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -360,7 +360,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -384,7 +384,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if _, err := b.collectComponentReadiness(context.Background(), badRR); err == nil {
+		if _, err := b.collectComponentReadiness(context.Background(), badRR, nil, nil); err == nil {
 			t.Fatal("expected error for malformed readiness.yaml")
 		}
 	})
@@ -1009,7 +1009,7 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(t.Context(), rr)
+		got, err := b.collectComponentReadiness(t.Context(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}

@@ -254,7 +254,7 @@ func (b *DefaultBundler) validateSplitHelmIdentities(ctx context.Context, enable
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to collect component post-manifests")
 	}
-	readiness, err := b.collectComponentReadiness(ctx, enabled)
+	readiness, err := b.collectComponentReadiness(ctx, enabled, componentValues, post)
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to collect component readiness gates")
 	}
