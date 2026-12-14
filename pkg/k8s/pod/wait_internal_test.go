@@ -156,34 +156,119 @@ func TestResumeJobWatch_ListTransientRetries(t *testing.T) {
 	}
 }
 
+// dialTimeout returns the error a dial that hits its deadline produces, as
+// seen in a black-holed outage. Its net error matches context.DeadlineExceeded.
+func dialTimeout(t *testing.T) error {
+	t.Helper()
+	_, err := (&net.Dialer{Deadline: time.Now().Add(-time.Second)}).Dial("tcp", "10.0.0.1:443")
+	if err == nil || !stderrors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("dial error = %v, want one matching context.DeadlineExceeded", err)
+	}
+	return &url.Error{Op: "Get", URL: "https://apiserver/apis/batch/v1/namespaces/default/jobs", Err: err}
+}
+
 // TestResumeJobWatch_ListTransientUntilDeadline pins that the caller's
 // deadline, not the retry, ends a resume against an apiserver that stays
 // unreachable, after more than one attempt. The result is ErrCodeUnavailable
-// wrapping the last apiserver error, without the deadline in its chain, so the
-// outage is not reported as the caller's own timeout.
+// naming the last apiserver error, with nothing in its chain matching
+// context.DeadlineExceeded, so the outage is not reported as the caller's own
+// timeout. That includes a dial timeout, whose net error does match it.
 func TestResumeJobWatch_ListTransientUntilDeadline(t *testing.T) {
-	var lists atomic.Int32
-	client := fake.NewSimpleClientset() //nolint:staticcheck
-	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		lists.Add(1)
-		return true, nil, connRefused()
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
-	if w != nil || terminal != nil {
-		t.Fatalf("expected no watcher/terminal, got w=%v terminal=%v", w, terminal)
+	tests := []struct {
+		name     string
+		err      func(*testing.T) error
+		wantText string
+	}{
+		{"connection refused", func(*testing.T) error { return connRefused() }, "connection refused"},
+		{"dial timeout", dialTimeout, "i/o timeout"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listErr := tt.err(t)
+			var lists atomic.Int32
+			client := fake.NewSimpleClientset() //nolint:staticcheck
+			client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+				lists.Add(1)
+				return true, nil, listErr
+			})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
+			if w != nil || terminal != nil {
+				t.Fatalf("expected no watcher/terminal, got w=%v terminal=%v", w, terminal)
+			}
+			assertUntilDeadlineOutage(t, err, tt.wantText)
+			if got := lists.Load(); got < 2 {
+				t.Errorf("List calls = %d, want at least 2 (retried until the deadline)", got)
+			}
+		})
+	}
+}
+
+// assertUntilDeadlineOutage fails unless err reports an outage that lasted to
+// the deadline: ErrCodeUnavailable, naming wantText, and not classifiable as a
+// timeout.
+func assertUntilDeadlineOutage(t *testing.T, err error, wantText string) {
+	t.Helper()
 	assertStructuredCode(t, err, errors.ErrCodeUnavailable)
-	if !errors.IsNetworkError(err) {
-		t.Errorf("error %v does not carry the refused connection", err)
+	if err != nil && !strings.Contains(err.Error(), wantText) {
+		t.Errorf("error %q does not name the apiserver failure %q", err, wantText)
 	}
 	if stderrors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error %v carries the deadline, so callers would report a timeout", err)
+		t.Errorf("error %v matches context.DeadlineExceeded, so callers would report a timeout", err)
 	}
-	if got := lists.Load(); got < 2 {
-		t.Errorf("List calls = %d, want at least 2 (retried until the deadline)", got)
+}
+
+// TestResumeJobWatch_InFlightAtDeadline covers an outage whose last request
+// is still in flight when the deadline passes, after an earlier transient
+// failure: on the resync List, and on the replacement Watch after a successful
+// List. Each must still report the outage, not a timeout.
+func TestResumeJobWatch_InFlightAtDeadline(t *testing.T) {
+	const deadline = time.Minute
+	// hang blocks the request past the deadline, then fails as client-go does
+	// when the request context ends.
+	hang := func() error {
+		time.Sleep(2 * deadline)
+		return &url.Error{Op: "Get", URL: "https://apiserver/apis", Err: context.DeadlineExceeded}
+	}
+	tests := []struct {
+		name  string
+		setup func(*fake.Clientset)
+	}{
+		{"List", func(c *fake.Clientset) {
+			var lists atomic.Int32
+			c.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if lists.Add(1) == 1 {
+					return true, nil, connRefused()
+				}
+				return true, nil, hang()
+			})
+		}},
+		{"Watch", func(c *fake.Clientset) {
+			c.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, runningJobList(), nil
+			})
+			var watches atomic.Int32
+			c.PrependWatchReactor("jobs", func(k8stesting.Action) (bool, watch.Interface, error) {
+				if watches.Add(1) == 1 {
+					return true, nil, connRefused()
+				}
+				return true, nil, hang()
+			})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := fake.NewSimpleClientset() //nolint:staticcheck
+				tt.setup(client)
+				ctx, cancel := context.WithTimeout(t.Context(), deadline)
+				defer cancel()
+				_, _, err := resumeJobWatch(ctx, client, "default", "j")
+				assertUntilDeadlineOutage(t, err, "connection refused")
+			})
+		})
 	}
 }
 

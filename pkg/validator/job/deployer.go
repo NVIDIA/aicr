@@ -386,10 +386,10 @@ func (d *Deployer) CleanupJob(ctx context.Context) error {
 //
 // The origin is usually the Job's creationTimestamp, because the Job controller
 // stamps status.startTime after the apply response was read. When the wait
-// expires, or an apiserver outage lasting to its deadline ends it,
-// rebasedJobStart re-reads the Job and, if the controller started it
-// later than that fallback, the wait resumes to the Job's real envelope instead
-// of classifying a check that is still inside its deadline as timed out.
+// times out or the apiserver fails it, rebasedJobStart re-reads the Job and,
+// if the controller started it later than that fallback, the wait resumes to
+// the Job's real envelope instead of classifying a check that is still inside
+// its deadline as timed out.
 func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration) error {
 	observer := pod.ObserveJobPods(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName)
 	defer func() {
@@ -402,8 +402,8 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 		// pod.WaitForJobTerminal already returns structured errors with proper
 		// codes: ErrCodeTimeout for its own deadline, ErrCodeUnavailable when
 		// the apiserver failed the wait (an outage lasting to the deadline, or
-		// a resync failure retrying cannot fix), ErrCodeInternal otherwise.
-		// Propagate as-is so callers can tell an outage from a slow check.
+		// a resync failure retrying cannot fix), ErrCodeCanceled on operator
+		// abort, ErrCodeInternal otherwise. Propagate as-is so callers can tell an outage from a slow check.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
 		_, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
 		if err == nil {

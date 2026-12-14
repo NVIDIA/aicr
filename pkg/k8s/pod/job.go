@@ -201,14 +201,16 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 
 // resumeContextEnded classifies a resume whose context ended. A deadline that
 // passes after a transient List or Watch failure reports ErrCodeUnavailable
-// wrapping that failure, so the outage stays visible instead of reading as the
-// caller's own timeout. The chain deliberately omits the deadline error, which
-// would make callers classify it as a timeout. An abort, or a deadline with no
-// prior failure, reports ErrCodeCanceled or ErrCodeTimeout.
+// naming that failure, so the outage stays visible instead of reading as the
+// caller's own timeout. The failure is kept as text, not wrapped: a dial
+// timeout's net error matches context.DeadlineExceeded, and anything in the
+// chain that does makes callers classify the error as a timeout. An abort, or
+// a deadline with no prior failure, reports ErrCodeCanceled or ErrCodeTimeout.
 func resumeContextEnded(ctx context.Context, lastErr error, namespace, name string) error {
 	if lastErr != nil && stderrors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.WrapWithContext(errors.ErrCodeUnavailable,
-			"apiserver stayed unreachable until the Job wait deadline", lastErr, resumeContext(namespace, name))
+		return errors.NewWithContext(errors.ErrCodeUnavailable,
+			"apiserver requests kept failing until the Job wait deadline: "+lastErr.Error(),
+			resumeContext(namespace, name))
 	}
 	return errors.WrapCtxErrWithContext(ctx.Err(), errors.ErrCodeTimeout,
 		"context ended before Job watch resume", resumeContext(namespace, name))

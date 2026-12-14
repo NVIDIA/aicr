@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -590,12 +591,53 @@ func TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline(t *testing.T)
 	if sErr.Code != aicrerrors.ErrCodeUnavailable {
 		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeUnavailable)
 	}
-	if !apierrors.IsServiceUnavailable(err) {
-		t.Errorf("error %v does not carry the apiserver's 503", err)
+	assertOutageNamed(t, err, "apiserver down")
+}
+
+// assertOutageNamed fails unless err names the apiserver failure wantText and
+// nothing in its chain matches context.DeadlineExceeded, which would make
+// callers report a timeout.
+func assertOutageNamed(t *testing.T, err error, wantText string) {
+	t.Helper()
+	if !strings.Contains(err.Error(), wantText) {
+		t.Errorf("error %q does not name the apiserver failure %q", err, wantText)
 	}
 	if stderrors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error %v carries the deadline, so callers would report a timeout", err)
+		t.Errorf("error %v matches context.DeadlineExceeded, so callers would report a timeout", err)
 	}
+}
+
+// TestWaitForJobTerminal_ResumeReListUnavailableUntilDeadline is the
+// WaitForJobTerminal twin of the WaitForJobCompletion test above; the
+// validator waits through this entry point.
+func TestWaitForJobTerminal_ResumeReListUnavailableUntilDeadline(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewSimpleClientset(&batchv1.Job{ //nolint:staticcheck
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"},
+	})
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+	})
+	w := watch.NewFake()
+	client.PrependWatchReactor("jobs", k8stesting.DefaultWatchReactor(w, nil))
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		w.Stop()
+	}()
+
+	_, err := pod.WaitForJobTerminal(context.Background(), client, "default", "j", 500*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected an error once the deadline passes")
+	}
+	var sErr *aicrerrors.StructuredError
+	if !stderrors.As(err, &sErr) {
+		t.Fatalf("expected *errors.StructuredError, got %T", err)
+	}
+	if sErr.Code != aicrerrors.ErrCodeUnavailable {
+		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeUnavailable)
+	}
+	assertOutageNamed(t, err, "apiserver down")
 }
 
 func TestWaitForJobCompletion_WatchClosedAfterTimeout(t *testing.T) {
