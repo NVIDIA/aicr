@@ -173,7 +173,7 @@ func TestValidateScaleContractRejections(t *testing.T) {
 		{"scale with node selector", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--node-selector", "a=b"}, "do not apply to --phase scale"},
 		{"scale with toleration", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--toleration", "k=v:NoSchedule"}, "do not apply to --phase scale"},
 		{"scale with skip-check", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--skip-check", "x"}, "--skip-check cannot be combined"},
-		{"scale with cncf submission", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--cncf-submission", "--evidence-dir", t.TempDir()}, "--cncf-submission"},
+		{"scale with cncf submission", scaleOptIn, []string{"--phase", "scale", "--cncf-submission", "--evidence-dir", t.TempDir()}, "requires the conformance phase"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -229,4 +229,20 @@ func TestValidateScaleFlagsIgnoresOtherSelections(t *testing.T) {
 			t.Errorf("validateScaleFlags(%v) = %v, want nil", phases, err)
 		}
 	}
+}
+
+// TestValidateScaleRejectsImageRefsBeforeProbingTarget pins that a scale-only
+// run rejects --image-refs before evidence preparation probes the target's
+// directory with a write: with an unwritable directory, the probe would
+// otherwise fail first and hide the scale verdict.
+func TestValidateScaleRejectsImageRefsBeforeProbingTarget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale",
+		"--emit-attestation", t.TempDir(), "--push", "ghcr.io/x/y",
+		"--image-refs", filepath.Join(dir, "refs.json"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "not recipe evidence")
 }

@@ -290,11 +290,12 @@ func scalePreflight(
 	return nil
 }
 
-// validateScaleFlags rejects, before any I/O, the options a scale-only run
-// cannot honor: recipe evidence (scale results are not recipe evidence), a
-// skip list (a scenario is removed from validation.scale.checks instead), and
-// the generic scheduling inputs, which scale neither forwards to load nor
-// uses for capture. A selection that is not scale-only is left alone.
+// validateScaleFlags rejects, before any cluster contact, the options a
+// scale-only run cannot honor: recipe evidence (scale results are not recipe
+// evidence), a skip list (a scenario is removed from validation.scale.checks
+// instead), and the generic scheduling inputs, which scale neither forwards
+// to load nor uses for capture. A selection that is not scale-only is left
+// alone.
 func validateScaleFlags(
 	phases []validator.Phase,
 	explicitAttest bool,
@@ -308,8 +309,7 @@ func validateScaleFlags(
 		return nil
 	}
 	if explicitAttest || evidence != nil {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			"--emit-attestation/--push cannot be combined with --phase scale (nor can spec.validate.evidence.attestation): scale results are not recipe evidence")
+		return scaleEvidenceRejected()
 	}
 	if len(skipChecks) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
@@ -320,6 +320,22 @@ func validateScaleFlags(
 			"--node-selector/--toleration do not apply to --phase scale (nor do spec.validate.agent.nodeSelector/tolerations) and are not forwarded to scale load or capture")
 	}
 	return nil
+}
+
+// validateScaleEvidenceFlags is the part of validateScaleFlags that
+// prepareRecipeEvidence must not precede: an --image-refs target is probed
+// with a write when evidence is prepared, and a scale-only run can never emit
+// recipe evidence, so the flags that ask for it are rejected first.
+func validateScaleEvidenceFlags(phases []validator.Phase, explicitAttest, imageRefs bool) error {
+	if isScaleOnly(phases) && (explicitAttest || imageRefs) {
+		return scaleEvidenceRejected()
+	}
+	return nil
+}
+
+func scaleEvidenceRejected() error {
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"--emit-attestation/--push/--image-refs cannot be combined with --phase scale (nor can spec.validate.evidence.attestation): scale results are not recipe evidence")
 }
 
 func isScaleOnly(phases []validator.Phase) bool {
@@ -1470,14 +1486,6 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
-			evidenceCfg, imageRefs, err := prepareRecipeEvidence(ctx, cmd, cfg, noCluster)
-			if err != nil {
-				return err
-			}
-			defer closeEvidenceImageRefs(imageRefs)
-
-			recipeFilePath := stringFlagOrConfig(cmd, "recipe", input.RecipePath)
-
 			phases, err := validator.ParsePhaseSelection(stringSliceFlagOrConfig(cmd, "phase", phaseStringsFallback(opts)))
 			if err != nil {
 				return err
@@ -1485,6 +1493,17 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			if err = validateSubmissionPhases(cncfSubmission, phases); err != nil {
 				return err
 			}
+			if err = validateScaleEvidenceFlags(phases, explicitAttest, cmd.IsSet(flagImageRefs)); err != nil {
+				return err
+			}
+
+			evidenceCfg, imageRefs, err := prepareRecipeEvidence(ctx, cmd, cfg, noCluster)
+			if err != nil {
+				return err
+			}
+			defer closeEvidenceImageRefs(imageRefs)
+
+			recipeFilePath := stringFlagOrConfig(cmd, "recipe", input.RecipePath)
 
 			snapshotFilePath := stringFlagOrConfig(cmd, "snapshot", input.SnapshotPath)
 			warnIgnoredProjections(cmd, snapshotFilePath)

@@ -1903,6 +1903,9 @@ func TestParseScale(t *testing.T) {
 		{"duplicate scale names", "scale:\n" + validEntry + validEntry, "duplicate name"},
 		{"collides with a validator", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: dep-check", 1), "duplicate name"},
 		{"empty name", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: ''", 1), "name is required"},
+		{"integer timeout", "scale:\n" + strings.Replace(validEntry, "timeout: 30m", "timeout: 30", 1), "failed to parse catalog scale entries"},
+		{"unparsable timeout", "scale:\n" + strings.Replace(validEntry, "timeout: 30m", "timeout: soon", 1), "failed to parse catalog scale entries"},
+		{"scale as a map", "scale:\n  alpha: {}\n", "failed to parse catalog scale entries"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1919,6 +1922,13 @@ func TestParseScale(t *testing.T) {
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
 		})
 	}
+}
+
+// TestParseSyntaxErrorStaysInternal pins that only a scale type error is
+// reclassified as an authoring error: malformed YAML keeps its code.
+func TestParseSyntaxErrorStaysInternal(t *testing.T) {
+	_, err := Parse([]byte(scaleCatalogHeader + "scale: [\n"))
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "failed to parse catalog YAML")
 }
 
 func TestParseScaleDisruptiveDeclarationNilVsEmpty(t *testing.T) {

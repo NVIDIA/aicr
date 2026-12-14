@@ -356,12 +356,34 @@ func replaceLatestWithSHA(image, commit string) string {
 func Parse(data []byte) (*ValidatorCatalog, error) {
 	var catalog ValidatorCatalog
 	if err := yaml.Unmarshal(data, &catalog); err != nil {
+		// A scale entry of the wrong type also fails the lenient decode;
+		// report it as the authoring error it is. Only a type error can come
+		// from the scale entries: every other key decodes into a yaml.Node,
+		// and a syntax error is not a *yaml.TypeError.
+		var typeErr *yaml.TypeError
+		if _, scaleErr := parseScaleEntries(data); stderrors.As(scaleErr, &typeErr) {
+			return nil, scaleErr
+		}
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse catalog YAML", err)
 	}
 
-	// Scale entries are decoded strictly so a misspelled field fails closed;
-	// the other top-level keys keep their historical lenient decode and are
-	// collected by the inline map.
+	scale, err := parseScaleEntries(data)
+	if err != nil {
+		return nil, err
+	}
+	catalog.Scale = scale
+
+	if err := validate(&catalog); err != nil {
+		return nil, err
+	}
+
+	return &catalog, nil
+}
+
+// parseScaleEntries decodes the scale entries strictly so a misspelled field
+// fails closed; the other top-level keys keep their historical lenient decode
+// and are collected by the inline map.
+func parseScaleEntries(data []byte) ([]v1.ScaleEntry, error) {
 	var scaleDoc struct {
 		Scale []v1.ScaleEntry      `yaml:"scale"`
 		Rest  map[string]yaml.Node `yaml:",inline"`
@@ -372,13 +394,7 @@ func Parse(data []byte) (*ValidatorCatalog, error) {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			"failed to parse catalog scale entries (unknown fields are not allowed)", err)
 	}
-	catalog.Scale = scaleDoc.Scale
-
-	if err := validate(&catalog); err != nil {
-		return nil, err
-	}
-
-	return &catalog, nil
+	return scaleDoc.Scale, nil
 }
 
 // validate checks the catalog for structural correctness.
