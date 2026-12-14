@@ -2154,8 +2154,8 @@ The check is not supported on GKE with the managed device plugin, which the
 unwrapped, so the `LD_LIBRARY_PATH` wrapper `inference-perf` uses cannot be
 applied, and vLLM fails with `Failed to infer device type`.
 
-It evidences no CNCF requirement, so in a run used for `aicr evidence` a failure
-stays a failure in the exported `junit.xml`, as for `platform-health`.
+It evidences no CNCF requirement, so in an `aicr validate --cncf-submission` run
+a failure stays a failure in the exported `junit.xml`, as for `platform-health`.
 
 The artifacts (`DynamoGraphDeployment after capture`, `Checkpoint`, `Restored
 worker`, `Frontend answer`) name the failing step:

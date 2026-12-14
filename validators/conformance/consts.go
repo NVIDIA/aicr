@@ -96,8 +96,8 @@ const (
 	draDriverComponentName = "nvidia-dra-driver-gpu"
 	// gpuOperatorComponent, kubeflowTrainerComponent and dynamoPlatformComponent
 	// are the recipe components whose namespaces the GPU operator, secure access,
-	// accelerator metrics and robust-controller checks resolve with
-	// resolveComponentNamespace.
+	// accelerator metrics, robust-controller and dynamo-snapshot-restore checks
+	// resolve with resolveComponentNamespace.
 	gpuOperatorComponent     = "gpu-operator"
 	kubeflowTrainerComponent = "kubeflow-trainer"
 	dynamoPlatformComponent  = "dynamo-platform"

@@ -198,7 +198,7 @@ func CheckDynamoSnapshotRestore(ctx *validators.Context) error {
 	if ctx.Clientset == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "kubernetes client is not available")
 	}
-	for _, component := range []string{snapshotComponentName, dynamoimage.PlatformComponent} {
+	for _, component := range []string{snapshotComponentName, dynamoPlatformComponent} {
 		if !validators.RecipeDeclares(ctx, component) {
 			return validators.SkipWithReason(validators.SkipReasonComponentNotInRecipe, fmt.Sprintf(
 				"%s is not declared in the recipe: this check tests Snapshot through Dynamo, so it needs both snapshot and dynamo-platform", component))
