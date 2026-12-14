@@ -1237,6 +1237,33 @@ func TestImageResolverMalformedTokenResponseMakesNoGet(t *testing.T) {
 	}
 }
 
+func TestImageResolverWithholdsTokenResponseWithoutToken(t *testing.T) {
+	const refreshToken = "aicr-test-refresh-secret"
+	host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case "/token":
+				_, _ = fmt.Fprintf(w, `{"refresh_token":%q}`, refreshToken)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	if err == nil {
+		t.Fatal("Resolve() error = nil, want Unavailable")
+	}
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, noTokenInResponse)
+	if strings.Contains(err.Error(), refreshToken) {
+		t.Errorf("error %q contains the token response's refresh token", err)
+	}
+}
+
 func TestImageResolverRefreshFailedDuringHeadMakesNoGet(t *testing.T) {
 	tests := []struct {
 		name    string

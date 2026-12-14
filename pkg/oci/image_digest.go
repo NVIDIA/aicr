@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -552,6 +553,7 @@ func errResponseTooLarge() error {
 // the tag is missing only when it answered the manifest request for tag, not
 // the ping or token exchange before it.
 func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
+	err = withoutTokenResponse(err)
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		if stderrors.Is(err, ctxErr) {
@@ -573,6 +575,23 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 		}
 	}
 	return apperrors.Wrap(code, message, err)
+}
+
+// noTokenInResponse begins go-containerregistry v0.22.1's error for a token
+// response that parses but carries no token. The error goes on to quote the
+// whole response, which can hold a refresh token.
+const noTokenInResponse = "no token in bearer response"
+
+// withoutTokenResponse returns err with any token response it quotes cut off,
+// keeping the text before it, such as the token request's URL. That error is
+// built with fmt.Errorf and %s, so it wraps nothing that a caller could match.
+func withoutTokenResponse(err error) error {
+	text := err.Error()
+	i := strings.Index(text, noTokenInResponse)
+	if i < 0 {
+		return err
+	}
+	return stderrors.New(text[:i+len(noTokenInResponse)] + " (response withheld: it can carry a credential)")
 }
 
 // askedForManifest reports whether req, or the request whose redirects led to
