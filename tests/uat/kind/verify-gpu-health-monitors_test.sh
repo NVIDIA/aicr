@@ -215,7 +215,7 @@ main_with() {
                     ;;
                 *" get daemonset ${MONITOR} "*desiredNumberScheduled*) printf '%s' "${stub_desired}" ;;
                 *" get daemonset ${MONITOR} "*numberReady*) printf '%s' "${stub_ready}" ;;
-                *" get daemonset ${SIBLING} "*--ignore-not-found*desiredNumberScheduled*)
+                *" get daemonset ${SIBLING} -n ${NVSENTINEL_NAMESPACE} --ignore-not-found -o "'jsonpath={.metadata.name}{" "}{.status.desiredNumberScheduled}')
                     if [[ "${stub_sibling}" != "absent" ]]; then
                         printf '%s %s' "${SIBLING}" "${stub_sibling}"
                     fi

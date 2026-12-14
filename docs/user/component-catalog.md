@@ -1073,7 +1073,7 @@ aicr bundle -r recipe.yaml -o ./bundles \
 | `drainGPUPods` | `false` | A drain empties the whole node, not only its GPU pods. |
 | `partialDrainEnabled` | `false` | Same: no drain is scoped to the faulted GPU. |
 
-NVSentinel v1.36.0 also accepts `drainOnlyConfiguredDevicePods` (default `false`). Either setting being `true` limits a drain to pods using configured device resources. Set both to `false` for a full drain.
+NVSentinel v1.36.0 also accepts `drainOnlyConfiguredDevicePods` (default `false`). When `drainGPUPods` or `drainOnlyConfiguredDevicePods` is `true`, the drain evicts only pods using devices listed in `global.partialRemediationEntityTypes`. Set both to `false` for a full drain.
 
 **Bundle-time gate.** `CheckNVSentinelDrainScopeCoherent` checks the values the bundle emits: that the generated scope protects every namespace the recipe declares, that the drain entries cover the node and are ones `node-drainer` can load, and that the timing is in range: `deleteAfterTimeoutMinutes` a whole number from 10 to 1440, and `evictionTimeoutInSeconds` whole seconds from 30 to 3600. It also rejects `--dynamic` on the drain paths. The full rule list is in the [validator reference](../contributor/validator.md). Every component the recipe declares must have a namespace, either in the recipe or as its registry `defaultNamespace`; the bundle fails otherwise, since that component could not be protected.
 
@@ -1265,7 +1265,7 @@ spec:
 
 **Required with the remediation step.** `fault-remediation.maxRemediationAttempts` caps repairs within one quarantine, and the count resets when the node returns to service. With post-remediation validation the count survives the hand-off from quarantine and resets only when validation releases the node, so a fault found while it holds the node continues the count. A node that is repaired, returns healthy, and fails again next week is never stopped by that cap. The analyzer's `MultipleRemediations` rule is what reports it, so `CheckNVSentinelRemediationPipelineCoherent` fails a bundle that runs `fault-remediation` live (`global.dryRun: false`) without the analyzer, or with `health-events-analyzer.enableMultipleRemediationsRule` off, or with any `health-events-analyzer.config` override. That override is a Helm template whose rules exist only after rendering, so the gate cannot verify that it still evaluates the rule; choose rules with the chart's `enable<Rule>Rule` toggles instead. The observe step's dry run makes no repairs, so it does not need the analyzer, and the quarantine step does not run `fault-remediation`. With the analyzer composed on the observe step, `MultipleRemediations` still counts its dry-run remediations: in dry run, `fault-remediation` marks each event whose repair it would have created as remediated.
 
-**Rules.** The mixin restates every rule the pinned chart (v1.34.0) ships, all on, so the rule set is chosen in the mixin rather than inherited; none is disabled. `TestNVSentinelHealthEventsAnalyzerChartRender`, in the weekly render check, fails when a chart bump adds a rule the mixin does not name.
+**Rules.** The mixin restates every rule the pinned chart (v1.36.0) ships, all on, so the rule set is chosen in the mixin rather than inherited; none is disabled. `TestNVSentinelHealthEventsAnalyzerChartRender`, in the weekly render check, fails when a chart bump adds a rule the mixin does not name.
 
 | Group | Rules | Recommended action |
 |---|---|---|

@@ -17,7 +17,7 @@
 # drained through Slurm instead of by pod eviction. Vendored from NVSentinel
 # v1.30.0 (plugins/slinky-drainer/config/{rbac,manager}, commit 13ba7f453e10),
 # which ships the plugin only as Kustomize. The controller is unchanged through
-# v1.34.0 apart from go.mod, and already caches pods only in
+# v1.36.0 apart from go.mod, and already caches pods only in
 # --slinky-namespace. Differences from upstream:
 #
 #   - namespace is the release namespace, which must be NVSentinel's: the

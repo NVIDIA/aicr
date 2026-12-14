@@ -14,7 +14,7 @@
 
 # DrainRequest CRD, vendored from NVSentinel v1.30.0
 # (plugins/slinky-drainer/config/crd/nvsentinel.nvidia.com_drainrequests.yaml,
-# commit 13ba7f453e10, unchanged through v1.34.0). Two annotations are added
+# commit 13ba7f453e10, unchanged through v1.36.0). Two annotations are added
 # that upstream does not ship, helm.sh/resource-policy: keep and
 # argocd.argoproj.io/sync-options: Delete=false,Prune=false. Without them, a
 # Helm uninstall of the release that owns the CRD, a Helm upgrade of that

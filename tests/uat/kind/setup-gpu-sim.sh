@@ -131,11 +131,10 @@ DEVICE_PLUGIN_NAMESPACE="kube-system"
 
 # The DCGM host engine. NVSentinel's GPU health monitors are gated on the node
 # label nvsentinel.dgxc.nvidia.com/dcgm.version, which its nvidia-labeler
-# Deployment writes only when it finds a Ready pod labelled app=nvidia-dcgm
+# Deployment derives on bootstrap from a Ready pod labelled app=nvidia-dcgm
 # (or app=nvidia-dcgm-dra) whose image string matches `dcgm:<major>.`
-# (nvidia-labeler/pkg/labeler/labeler.go at the v1.34.0 this repo pins; v1.34.0
-# moved it out of the labeler module). Nothing on
-# that path inspects a GPU, so a real host engine reading the
+# (nvidia-labeler/pkg/labeler/labeler.go at v1.36.0). Nothing on that path
+# inspects a GPU, so a real host engine reading the
 # mocked NVML driver is enough to bring the monitors up with no hardware.
 #
 # THE REFERENCE CARRIES BOTH A TAG AND A DIGEST, deliberately. Everything else
@@ -179,7 +178,7 @@ DCGM_ROLLOUT_TIMEOUT="${DCGM_ROLLOUT_TIMEOUT:-1200s}"
 # pull is budgeted here rather than inside nvsentinel's helm --wait. With the
 # host engine Ready from this script, nvidia-labeler stamps dcgm.version=4.x as
 # soon as it starts (reconcileAllNodes in nvidia-labeler/pkg/labeler/labeler.go
-# at v1.34.0), the 4.x monitor DaemonSet schedules on every worker, and helm 4's
+# at v1.36.0), the 4.x monitor DaemonSet schedules on every worker, and helm 4's
 # watcher waits on it with the release's 600s (helmDefaults in
 # pkg/bundler/deployer/helmfile/releases.go). A cold pull does not fit that.
 #

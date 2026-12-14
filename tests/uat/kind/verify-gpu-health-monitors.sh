@@ -18,12 +18,12 @@
 # driver.
 #
 # WHY THIS IS NOT IN THE RECIPE'S HEALTH CHECK. recipes/checks/nvsentinel
-# omits these DaemonSets: it excludes the 3.x one by name and never lists the
-# 4.x one, because both legitimately sit at desiredNumberScheduled 0 on any
-# lane that supplies no DCGM host engine. The upstream
+# does not assert GPU Health Monitor readiness: the 4.x DaemonSet can
+# legitimately schedule no pods on lanes without a DCGM host engine, and
+# NVSentinel v1.35+ does not render the 3.x DaemonSet. The upstream
 # gpu-operator chart ships its standalone host engine off (dcgm.enabled: false);
 # AICR's values turn it on (recipes/components/gpu-operator/values.yaml:46-47)
-# and recipes/overlays/kind.yaml turns it off again. Asserting them in the
+# and recipes/overlays/kind.yaml turns it off again. Asserting readiness in the
 # shared check would fail those lanes for being correctly configured. This lane
 # SUPPLIES the host engine, so it can demand that the monitor is Ready and
 # connected to it. Same split, and the same reason, as verify-topology.sh.
@@ -93,8 +93,8 @@ expected_dcgm_major() {
 
 # monitor_daemonset <dcgm-version>
 #
-# The DaemonSet that version activates. Its sibling stays at 0 by design: the
-# labeler writes exactly one version, so asserting both would fail forever.
+# The DaemonSet that version activates. The other version must be inactive;
+# on NVSentinel v1.35+ the 3.x DaemonSet is absent.
 monitor_daemonset() {
     local version="$1"
     case "${version}" in
