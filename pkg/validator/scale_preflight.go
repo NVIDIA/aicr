@@ -28,13 +28,16 @@ import (
 	v1 "aicr.run/pkg/validator/v1"
 )
 
-// ScaleRunnerUnavailable is the verdict of a live scale run in this release:
-// the contract is resolved and validated, but no runner executes scenarios.
+// ScaleRunnerAbsent is the verdict of a live scale run in this release: the
+// contract is resolved and validated, but no runner executes scenarios.
 // Failing closed keeps a requested scale phase from reporting a result it did
 // not produce. The CLI returns the same error before it captures a snapshot.
-// Remove it together with the runner's introduction.
-func ScaleRunnerUnavailable() error {
-	return errors.New(errors.ErrCodeUnavailable,
+// It is ErrCodeInvalidRequest, not ErrCodeUnavailable: the verdict does not
+// depend on the cluster, so a caller that retries ErrCodeUnavailable while a
+// cluster comes up must not retry it. Remove it together with the runner's
+// introduction.
+func ScaleRunnerAbsent() error {
+	return errors.New(errors.ErrCodeInvalidRequest,
 		"the scale phase runner is not available in this build: scale checks were resolved and validated but not executed")
 }
 
@@ -65,7 +68,7 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 		return nil, err
 	}
 	if !v.NoCluster {
-		return nil, ScaleRunnerUnavailable()
+		return nil, ScaleRunnerAbsent()
 	}
 	builder := ctrf.NewBuilder("aicr", v.Version, string(PhaseScale))
 	for _, entry := range cat.ScaleChecks(validationInput) {

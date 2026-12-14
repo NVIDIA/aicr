@@ -1236,8 +1236,11 @@ from `--data`), that each entry declares its disruptive actions, that every
 component it references is present and enabled in the recipe, and that its
 timeout envelope stays strictly below the 75-minute operation budget. A failure
 is reported as `INVALID_REQUEST`. A recipe that passes then stops: a live run
-exits with `SERVICE_UNAVAILABLE`, and `--no-cluster` reports each selected
-scenario as skipped. The phase never reports a scenario as passed.
+also exits with `INVALID_REQUEST` (exit code 2), with a message saying the scale
+runner is not available in this build. Retrying does not help, because the
+result does not depend on the cluster. `--no-cluster` reports each selected
+scenario as skipped and exits 0, which is how to check a scale contract in this
+release. The phase never reports a scenario as passed.
 
 ```shell
 aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster

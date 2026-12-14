@@ -285,7 +285,7 @@ func scalePreflight(
 		return err
 	}
 	if !noCluster {
-		return validator.ScaleRunnerUnavailable()
+		return validator.ScaleRunnerAbsent()
 	}
 	return nil
 }
