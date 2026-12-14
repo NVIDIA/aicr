@@ -272,11 +272,11 @@ func (c *ValidatorCatalog) UnmatchedChecks(phase Phase, validationInput *Validat
 			namePhases[v.Name] = Phase(v.Phase)
 		}
 	}
-	if phase != PhaseScale {
-		for _, e := range c.Scale {
-			if _, ok := namePhases[e.Name]; !ok {
-				namePhases[e.Name] = PhaseScale
-			}
+	for _, e := range c.Scale {
+		if phase == PhaseScale {
+			inPhase[e.Name] = true
+		} else if _, ok := namePhases[e.Name]; !ok {
+			namePhases[e.Name] = PhaseScale
 		}
 	}
 
