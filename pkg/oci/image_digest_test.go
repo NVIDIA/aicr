@@ -1361,6 +1361,39 @@ func TestImageResolverSendsNoRefererAfterRedirect(t *testing.T) {
 	}
 }
 
+func TestImageResolverWithholdsMalformedRedirectLocation(t *testing.T) {
+	const signature = "aicr-test-signature"
+	tests := []struct {
+		name     string
+		location string
+	}{
+		{"relative", "/storage/%zz?X-Amz-Signature=" + signature},
+		{"scheme-relative", "//storage.example/%zz?X-Amz-Signature=" + signature},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var armed atomic.Bool
+			host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if armed.Load() && isManifestHead(r) {
+						w.Header().Set("Location", tt.location)
+						w.WriteHeader(http.StatusFound)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			armed.Store(true)
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), host+"/team/app:v1")
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "Location header that is not a valid URL")
+			if strings.Contains(err.Error(), signature) {
+				t.Errorf("Resolve() error = %q, want no Location query", err)
+			}
+		})
+	}
+}
+
 func TestImageResolverCanceledContext(t *testing.T) {
 	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

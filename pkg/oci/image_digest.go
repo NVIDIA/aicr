@@ -526,6 +526,10 @@ func (t recordManifestHead) RoundTrip(req *http.Request) (*http.Response, error)
 // A redirected request is also sent without the Referer header net/http gives
 // it, which quotes the previous URL with its query, such as a signed storage
 // URL's signature.
+//
+// A redirect whose Location does not parse as a URL is answered with an error
+// that leaves the Location out. net/http's own error quotes it twice, query
+// included, and only an absolute URL's query is removed from lookup errors.
 type boundedRedirects struct {
 	next http.RoundTripper
 }
@@ -552,7 +556,29 @@ func (t boundedRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, apperrors.New(apperrors.ErrCodeUnavailable,
 			fmt.Sprintf("refusing a redirect from %s to the private address %s", first.URL.Hostname(), host))
 	}
-	return t.next.RoundTrip(req)
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || !isFollowedRedirect(resp.StatusCode) {
+		return resp, err
+	}
+	if loc := resp.Header.Get("Location"); loc != "" {
+		if _, parseErr := req.URL.Parse(loc); parseErr != nil {
+			_ = resp.Body.Close()
+			return nil, apperrors.New(apperrors.ErrCodeUnavailable,
+				fmt.Sprintf("%s answered %d with a Location header that is not a valid URL", req.URL.Host, resp.StatusCode))
+		}
+	}
+	return resp, nil
+}
+
+// isFollowedRedirect reports whether net/http's client follows a response
+// with status code to its Location.
+func isFollowedRedirect(code int) bool {
+	switch code {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
 }
 
 // isPrivateAddress reports whether host is an IP address, in any form the Go
