@@ -208,7 +208,7 @@ func TestResumeJobWatch_CanceledDuringOutage(t *testing.T) {
 
 // TestResumeJobWatch_ListFailsNonTransient covers the resync-List failure
 // branch for an error that will not heal: it ends the resume on the first
-// attempt, classified ErrCodeUnavailable like the sibling pod-wait helpers.
+// attempt with ErrCodeUnavailable, without waiting for the deadline.
 func TestResumeJobWatch_ListFailsNonTransient(t *testing.T) {
 	var lists atomic.Int32
 	client := fake.NewSimpleClientset() //nolint:staticcheck
