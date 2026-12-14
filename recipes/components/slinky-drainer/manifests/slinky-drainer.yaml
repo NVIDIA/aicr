@@ -17,7 +17,7 @@
 # drained through Slurm instead of by pod eviction. Vendored from NVSentinel
 # v1.30.0 (plugins/slinky-drainer/config/{rbac,manager}, commit 13ba7f453e10),
 # which ships the plugin only as Kustomize. The controller is unchanged through
-# v1.34.0 apart from go.mod, and already caches pods only in
+# v1.36.0 apart from go.mod, and already caches pods only in
 # --slinky-namespace. Differences from upstream:
 #
 #   - namespace is the release namespace, which must be NVSentinel's: the
@@ -132,7 +132,7 @@ spec:
           # Literal, not templated from values: tools/bom and aicr mirror read
           # embedded manifests without rendering them. Moves with nvsentinel's
           # defaultVersion (TestSlinkyDrainerImagePinnedEverywhere).
-          image: ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.34.0@sha256:e0d153237d1e68d77d5f75ab56c988a11ad4189af19610567693c6368fa99dd5
+          image: ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.36.0@sha256:031693746b62a558a6bf9ef9695ca333ffde74ed7d1e08bb02dfb2b1421e10b9
           imagePullPolicy: IfNotPresent
           args:
             - --pod-check-interval=5s

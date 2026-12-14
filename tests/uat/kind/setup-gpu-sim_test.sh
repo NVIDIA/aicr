@@ -266,10 +266,10 @@ check "labelling touches only the mapped workers" "4" \
 # --- the DCGM host engine -------------------------------------------------
 #
 # NVSentinel's GPU health monitors are DaemonSets gated on the node label
-# nvsentinel.dgxc.nvidia.com/dcgm.version. Its nvidia-labeler writes that label
-# only when it finds a READY pod carrying app=nvidia-dcgm (or
+# nvsentinel.dgxc.nvidia.com/dcgm.version. On bootstrap, nvidia-labeler derives
+# that label from a Ready pod carrying app=nvidia-dcgm (or
 # app=nvidia-dcgm-dra) whose IMAGE STRING matches `dcgm:<major>.`
-# (nvidia-labeler/pkg/labeler/labeler.go, verified at the v1.34.0 this repo pins).
+# (nvidia-labeler/pkg/labeler/labeler.go at v1.36.0).
 # Nothing in that path inspects a GPU, which is why a mocked NVML
 # driver under a real DCGM host engine is enough.
 #
@@ -300,7 +300,7 @@ check "the host engine release is the one gpu-operator ships" \
     "${DCGM_VERSION}"
 
 # 2. The pod label is nvidia-labeler's selector (--dcgm-app-label, default
-#    nvidia-dcgm,nvidia-dcgm-dra at v1.34.0). Rename it and nvidia-labeler
+#    nvidia-dcgm,nvidia-dcgm-dra at v1.36.0). Rename it and nvidia-labeler
 #    sees no DCGM pod at all.
 check "the DaemonSet carries the app label the labeler selects on" "1" \
     "$(dcgm_manifest | grep -cE '^        app: nvidia-dcgm$' | tr -d ' ')"

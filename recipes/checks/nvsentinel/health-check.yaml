@@ -90,9 +90,8 @@ spec:
         # DaemonSet too. desiredNumberScheduled and numberReady are always
         # serialized, so the pair below fails closed on 0 desired.
         #
-        # syslog-health-monitor-kata and gpu-health-monitor-dcgm-3.x are
-        # deliberately NOT asserted: both legitimately have 0 desired pods
-        # on clusters without Kata nodes / DCGM 3.x GPUs.
+        # syslog-health-monitor-kata legitimately has 0 desired pods on
+        # clusters without Kata nodes.
         # nvidia-metadata-collector uses the NEGATIVE (error-op) form, not a
         # positive assert: the bundle-time RuntimeClass gate explicitly
         # permits disabling the subchart (global.metadataCollector.enabled

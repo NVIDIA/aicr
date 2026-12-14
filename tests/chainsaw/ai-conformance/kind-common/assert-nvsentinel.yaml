@@ -13,14 +13,13 @@
 # limitations under the License.
 
 # Assert NVSentinel workloads on a kind lane. Reduced compared to the cluster
-# profile, which asserts all eight.
+# profile, which asserts all seven.
 #
-# Six DaemonSets are not asserted here, for two different reasons.
+# Five DaemonSets are not asserted here, for two different reasons.
 #
-# Three never schedule on a kind lane, because the node label each one selects
+# Two never schedule on a kind lane, because the node label each one selects
 # on is never written:
 #
-#   gpu-health-monitor-dcgm-3.x      nvsentinel.dgxc.nvidia.com/dcgm.version=3.x
 #   gpu-health-monitor-dcgm-4.x      nvsentinel.dgxc.nvidia.com/dcgm.version=4.x
 #   syslog-health-monitor-kata       nvsentinel.dgxc.nvidia.com/kata.enabled=true
 #
@@ -30,7 +29,7 @@
 # pod runs and the label is never written. The dcgm-exporter that replaces it
 # does not substitute: the labeler matches the tag `dcgm:<major>.`, and the
 # exporter image is `dcgm-exporter:<version>`. Supplying a DCGM host engine is
-# therefore sufficient to schedule the GPU health monitors here. kata.enabled
+# therefore sufficient to schedule the GPU health monitor here. kata.enabled
 # is true only on a Kata node, and a kind cluster has none.
 #
 # The other three do schedule on the nvkind H100 lanes, and run Ready there:
@@ -48,10 +47,8 @@
 # first two, so this file does not repeat it; pod-device-mapper feeds only
 # partial drains, which no AICR recipe enables.
 #
-# Both gpu-health-monitor variants and both syslog-health-monitor variants are
-# mutually exclusive pairs: the labeler stamps exactly one dcgm.version, and a
-# node is either kata-enabled or not. At most one member of each pair can
-# schedule, so asserting both would fail by construction.
+# The syslog-health-monitor variants are mutually exclusive on a node:
+# only the regular variant schedules when Kata is absent.
 
 # NVSentinel controller — manages network policies and platform configuration
 apiVersion: apps/v1
