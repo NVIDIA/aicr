@@ -72,16 +72,12 @@ transitions:
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
               the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, instead label every RDMA node
-              nvidia.com/ofed-driver-upgrade.skip=true, so the operator leaves
-              the node's driver pod as it is and does not drain the node. AICR
-              bundles do not carry the GPU Operator workaround for its known
-              issue with containerized DOCA-OFED updates (an NVIDIADriver
+              DOCA-OFED, do not start this upgrade in place: the driver reload
+              can stall with the node cordoned, AICR bundles do not carry the
+              GPU Operator workaround for that known issue (an NVIDIADriver
               selected by the network.nvidia.com/operator.mofed.wait node
               label, and no default NVIDIADriver), and the apply or a GitOps
-              self-heal reverts one made on the live cluster. Remove the label
-              from a node only once the deployed bundle carries that
-              workaround.
+              self-heal reverts one made on the live cluster.
             reason: >-
               The apply starts a driver upgrade that drains each RDMA node in
               turn. With drain.force a pod that no controller owns is deleted
@@ -136,16 +132,13 @@ transitions:
               Where the driver was upgraded, every RDMA node is uncordoned and
               its nvidia.com/ofed-driver-upgrade-state label is upgrade-done; a
               node at upgrade-failed stays cordoned until its driver pod is
-              Ready, and the operator then uncordons it. A node labeled
-              nvidia.com/ofed-driver-upgrade.skip stays schedulable at
-              upgrade-required, with its driver pod unchanged. Where the policy
-              sets secondaryNetwork.multus.deploymentType: thick, the
-              kube-multus-ds pods also run multus-daemon, and a new pod created
-              on a GPU node more than an hour after the rollout starts. That
-              check covers new pods only; recreate-unattached-pods covers the
-              ones admitted during the rollout, and each pod it recreated lists
-              every network it requests in its
-              k8s.v1.cni.cncf.io/network-status annotation.
+              Ready, and the operator then uncordons it. Where the policy sets
+              secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
+              pods also run multus-daemon, and a new pod created on a GPU node
+              more than an hour after the rollout starts. That check covers new
+              pods only; recreate-unattached-pods covers the ones admitted
+              during the rollout, and each pod it recreated lists every network
+              it requests in its k8s.v1.cni.cncf.io/network-status annotation.
             reason: >-
               Ready means the 26.10 operator reconciled the policy. NVSentinel
               selects the driver and device plugin pods by the ds-owner label.
@@ -169,16 +162,12 @@ transitions:
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
               the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, instead label every RDMA node
-              nvidia.com/ofed-driver-upgrade.skip=true, so the operator leaves
-              the node's driver pod as it is and does not drain the node. AICR
-              bundles do not carry the GPU Operator workaround for its known
-              issue with containerized DOCA-OFED updates (an NVIDIADriver
+              DOCA-OFED, do not start this upgrade in place: the driver reload
+              can stall with the node cordoned, AICR bundles do not carry the
+              GPU Operator workaround for that known issue (an NVIDIADriver
               selected by the network.nvidia.com/operator.mofed.wait node
               label, and no default NVIDIADriver), and the apply or a GitOps
-              self-heal reverts one made on the live cluster. Remove the label
-              from a node only once the deployed bundle carries that
-              workaround.
+              self-heal reverts one made on the live cluster.
             reason: >-
               The apply starts a driver upgrade that drains each RDMA node in
               turn. With drain.force a pod that no controller owns is deleted
@@ -235,16 +224,13 @@ transitions:
               Where the driver was upgraded, every RDMA node is uncordoned and
               its nvidia.com/ofed-driver-upgrade-state label is upgrade-done; a
               node at upgrade-failed stays cordoned until its driver pod is
-              Ready, and the operator then uncordons it. A node labeled
-              nvidia.com/ofed-driver-upgrade.skip stays schedulable at
-              upgrade-required, with its driver pod unchanged. Where the policy
-              sets secondaryNetwork.multus.deploymentType: thick, the
-              kube-multus-ds pods also run multus-daemon, and a new pod created
-              on a GPU node more than an hour after the rollout starts. That
-              check covers new pods only; recreate-unattached-pods covers the
-              ones admitted during the rollout, and each pod it recreated lists
-              every network it requests in its
-              k8s.v1.cni.cncf.io/network-status annotation.
+              Ready, and the operator then uncordons it. Where the policy sets
+              secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
+              pods also run multus-daemon, and a new pod created on a GPU node
+              more than an hour after the rollout starts. That check covers new
+              pods only; recreate-unattached-pods covers the ones admitted
+              during the rollout, and each pod it recreated lists every network
+              it requests in its k8s.v1.cni.cncf.io/network-status annotation.
             reason: >-
               Ready means the 26.10 operator reconciled the policy. NVSentinel
               selects the driver and device plugin pods by the ds-owner label.
@@ -268,16 +254,12 @@ transitions:
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
               the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, instead label every RDMA node
-              nvidia.com/ofed-driver-upgrade.skip=true, so the operator leaves
-              the node's driver pod as it is and does not drain the node. AICR
-              bundles do not carry the GPU Operator workaround for its known
-              issue with containerized DOCA-OFED updates (an NVIDIADriver
+              DOCA-OFED, do not start this upgrade in place: the driver reload
+              can stall with the node cordoned, AICR bundles do not carry the
+              GPU Operator workaround for that known issue (an NVIDIADriver
               selected by the network.nvidia.com/operator.mofed.wait node
               label, and no default NVIDIADriver), and the apply or a GitOps
-              self-heal reverts one made on the live cluster. Remove the label
-              from a node only once the deployed bundle carries that
-              workaround.
+              self-heal reverts one made on the live cluster.
             reason: >-
               The apply starts a driver upgrade that drains each RDMA node in
               turn. With drain.force a pod that no controller owns is deleted
@@ -335,16 +317,13 @@ transitions:
               Where the driver was upgraded, every RDMA node is uncordoned and
               its nvidia.com/ofed-driver-upgrade-state label is upgrade-done; a
               node at upgrade-failed stays cordoned until its driver pod is
-              Ready, and the operator then uncordons it. A node labeled
-              nvidia.com/ofed-driver-upgrade.skip stays schedulable at
-              upgrade-required, with its driver pod unchanged. Where the policy
-              sets secondaryNetwork.multus.deploymentType: thick, the
-              kube-multus-ds pods also run multus-daemon, and a new pod created
-              on a GPU node more than an hour after the rollout starts. That
-              check covers new pods only; recreate-unattached-pods covers the
-              ones admitted during the rollout, and each pod it recreated lists
-              every network it requests in its
-              k8s.v1.cni.cncf.io/network-status annotation.
+              Ready, and the operator then uncordons it. Where the policy sets
+              secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
+              pods also run multus-daemon, and a new pod created on a GPU node
+              more than an hour after the rollout starts. That check covers new
+              pods only; recreate-unattached-pods covers the ones admitted
+              during the rollout, and each pod it recreated lists every network
+              it requests in its k8s.v1.cni.cncf.io/network-status annotation.
             reason: >-
               Ready means the 26.10 operator reconciled the policy. NVSentinel
               selects the driver and device plugin pods by the ds-owner label.
@@ -367,16 +346,12 @@ transitions:
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
               the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, instead label every RDMA node
-              nvidia.com/ofed-driver-upgrade.skip=true, so the operator leaves
-              the node's driver pod as it is and does not drain the node. AICR
-              bundles do not carry the GPU Operator workaround for its known
-              issue with containerized DOCA-OFED updates (an NVIDIADriver
+              DOCA-OFED, do not start this upgrade in place: the driver reload
+              can stall with the node cordoned, AICR bundles do not carry the
+              GPU Operator workaround for that known issue (an NVIDIADriver
               selected by the network.nvidia.com/operator.mofed.wait node
               label, and no default NVIDIADriver), and the apply or a GitOps
-              self-heal reverts one made on the live cluster. Remove the label
-              from a node only once the deployed bundle carries that
-              workaround.
+              self-heal reverts one made on the live cluster.
             reason: >-
               The apply starts a driver upgrade that drains each RDMA node in
               turn. With drain.force a pod that no controller owns is deleted
@@ -432,16 +407,13 @@ transitions:
               Where the driver was upgraded, every RDMA node is uncordoned and
               its nvidia.com/ofed-driver-upgrade-state label is upgrade-done; a
               node at upgrade-failed stays cordoned until its driver pod is
-              Ready, and the operator then uncordons it. A node labeled
-              nvidia.com/ofed-driver-upgrade.skip stays schedulable at
-              upgrade-required, with its driver pod unchanged. Where the policy
-              sets secondaryNetwork.multus.deploymentType: thick, the
-              kube-multus-ds pods also run multus-daemon, and a new pod created
-              on a GPU node more than an hour after the rollout starts. That
-              check covers new pods only; recreate-unattached-pods covers the
-              ones admitted during the rollout, and each pod it recreated lists
-              every network it requests in its
-              k8s.v1.cni.cncf.io/network-status annotation.
+              Ready, and the operator then uncordons it. Where the policy sets
+              secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
+              pods also run multus-daemon, and a new pod created on a GPU node
+              more than an hour after the rollout starts. That check covers new
+              pods only; recreate-unattached-pods covers the ones admitted
+              during the rollout, and each pod it recreated lists every network
+              it requests in its k8s.v1.cni.cncf.io/network-status annotation.
             reason: >-
               Ready means the 26.10 operator reconciled the policy. NVSentinel
               selects the driver and device plugin pods by the ds-owner label.
