@@ -1677,6 +1677,31 @@ func TestImageResolverUsesDockerCredentials(t *testing.T) {
 		}
 	})
 
+	other := base64.StdEncoding.EncodeToString([]byte("other-user:other-secret"))
+	for _, tc := range []struct {
+		name                string
+		configKey           string
+		configAuth, envAuth string
+	}{
+		{name: "DOCKER_AUTH_CONFIG overrides the config for the registry",
+			configKey: host, configAuth: other, envAuth: encoded},
+		{name: "a repository credential in the config is read before DOCKER_AUTH_CONFIG",
+			configKey: host + "/team/private", configAuth: encoded, envAuth: other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("DOCKER_CONFIG", dir)
+			writeTestFile(t, filepath.Join(dir, "config.json"),
+				[]byte(fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, tc.configKey, tc.configAuth)))
+			resolver := newTestImageResolver(t, host, false)
+			t.Setenv("DOCKER_AUTH_CONFIG", fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, host, tc.envAuth))
+			got, err := resolver.Resolve(t.Context(), ref)
+			if err != nil || got != image.Digest.String() {
+				t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+			}
+		})
+	}
+
 	t.Run("failing helper for another registry keeps this credential", func(t *testing.T) {
 		writeConfig(t, encoded, "index.docker.io")
 		got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)

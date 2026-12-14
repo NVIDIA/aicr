@@ -85,7 +85,11 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // credentials the Docker configuration holds for each registry, or, when
 // there is no Docker configuration, the Podman auth file (REGISTRY_AUTH_FILE
 // or containers/auth.json). When a configuration is found, credentials in
-// DOCKER_AUTH_CONFIG take precedence over it. When the credentials of a
+// DOCKER_AUTH_CONFIG take precedence over the configuration's credentials for
+// the same key. The image's repository, such as registry.example.com/team/app,
+// is read before its registry, so a credential that the configuration or its
+// credential store holds for the repository is used even when
+// DOCKER_AUTH_CONFIG holds one for the registry. When the credentials of a
 // registry cannot be read, because the configuration does not parse or its
 // credential helper fails, it logs a warning and looks up that registry
 // anonymously. A lookup stops waiting for a credential helper when its
