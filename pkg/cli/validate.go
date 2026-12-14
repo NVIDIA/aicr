@@ -309,15 +309,15 @@ func validateScaleFlags(
 	}
 	if explicitAttest || evidence != nil {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--emit-attestation/--push cannot be combined with --phase scale: scale results are not recipe evidence")
+			"--emit-attestation/--push cannot be combined with --phase scale (nor can spec.validate.evidence.attestation): scale results are not recipe evidence")
 	}
 	if len(skipChecks) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--skip-check cannot be combined with --phase scale: remove the scenario from validation.scale.checks instead")
+			"--skip-check cannot be combined with --phase scale (nor can spec.validate.execution.skipChecks): remove the scenario from validation.scale.checks instead")
 	}
 	if len(nodeSelector) > 0 || len(tolerations) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--node-selector/--toleration do not apply to --phase scale and are not forwarded to scale load or capture")
+			"--node-selector/--toleration do not apply to --phase scale (nor do spec.validate.agent.nodeSelector/tolerations) and are not forwarded to scale load or capture")
 	}
 	return nil
 }

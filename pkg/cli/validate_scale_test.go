@@ -183,6 +183,19 @@ func TestValidateScaleContractRejections(t *testing.T) {
 	}
 }
 
+// TestValidateScaleRejectionNamesConfigSource pins that a scheduling input
+// set only in --config is rejected with a message that names the config key,
+// so the operator is not told to drop a flag they never passed.
+func TestValidateScaleRejectionNamesConfigSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	doc := "apiVersion: aicr.run/v1beta1\nkind: AICRConfig\nmetadata:\n  name: test\nspec:\n  validate:\n    agent:\n      nodeSelector:\n        a: b\n"
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runScaleValidate(t, scaleOptIn, "--config", path, "--phase", "scale", "--no-cluster")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "spec.validate.agent.nodeSelector")
+}
+
 func TestValidateDefaultRunNeverReportsScale(t *testing.T) {
 	report, err := runScaleValidate(t, scaleOptIn, "--no-cluster")
 	if err != nil {
