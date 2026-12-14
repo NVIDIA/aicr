@@ -91,8 +91,8 @@ render, lists its image at the reference the file names with a warning. When
 the deployed chart version has no entry, the component's
 declared images are omitted with a warning, unless no entry in the file lists
 `launched` images, since then no declared image is omitted. A malformed `images.yaml`, or
-one with `manifests` entries, which `mirror list` does not read yet, fails
-the command. See
+one with `manifests` entries or an `enabledBy` that has a value, which
+`mirror list` does not read yet, fails the command. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -377,8 +377,9 @@ generate the deployment-specific manifest for a specific deployment.
 > `--external-only` directory that does not provide one, declares nothing and
 > gives no warning. Invalid members in a recognized mapping-valued `image` or
 > `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
-> with `manifests` entries, and an `images.yaml` read that times out or is
-> canceled, are the exception: `mirror list` exits
+> with `manifests` entries or an `enabledBy` that has a value, and an
+> `images.yaml` read that times out or is canceled, are the exception:
+> `mirror list` exits
 > nonzero
 > instead of emitting a known-incomplete image set. To find images a running
 > cluster uses that the list misses, such as ones an operator launches that no
@@ -526,3 +527,14 @@ follows the `dynamo-platform` chart the recipe deploys, so a retag would run a
 runtime that differs from the operator. Registry redirection does not make the
 check fully offline, since its model-cache Job still downloads weights from
 Hugging Face.
+
+The opt-in `dynamo-snapshot-restore` conformance check runs the
+`vllm-runtime` image, redirected by the same rule and tagged with the
+`dynamo-platform` version, and its worker downloads `Qwen/Qwen3-0.6B` from
+Hugging Face with no endpoint or cache override, so it needs egress to
+huggingface.co and cannot run on a disconnected cluster. Unlike
+`inference-perf`, it has no model-cache Job. Its capture pod also runs the
+Snapshot agent image (`ghcr.io/ai-dynamo/snapshot/agent`), which Snapshot
+injects as an init container. That image follows the `snapshot` chart, not
+`AICR_VALIDATOR_IMAGE_REGISTRY`. Mirror it through the chart's image values and
+pass a Secret that can pull it with `--image-pull-secret`.

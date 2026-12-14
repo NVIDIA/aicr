@@ -84,6 +84,18 @@ manifests:
       - image: example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
 `
+	gatedFixture = `component: op
+charts:
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+      - image: example.com/op/agent:1.0.0
+        enabledBy: agent.enabled
+        source: AGENT_IMAGE env of the operator
+`
 	defaultPod = `apiVersion: v1
 kind: Pod
 metadata:
@@ -365,6 +377,27 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 		{
+			name:     "enabledBy on a Helm ref",
+			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" gates image example.com/op/agent:1.0.0 with enabledBy in images.yaml, ` +
+				`which mirror list does not read yet`,
+		},
+		{
+			name: "bare enabledBy lists the image as ungated",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: strings.Replace(gatedFixture, "enabledBy: agent.enabled", "enabledBy:", 1),
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
+			name: "enabledBy on a kustomize ref",
+			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
+				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
+		},
+		{
 			name: "manifests entries on a manifest-only ref",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
 				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
@@ -622,6 +655,12 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			version:  "1.0.0",
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+		},
+		{
+			name:     "enabledBy on a Helm component fails discovery",
+			version:  "1.0.0",
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
 		},
 	}
 	for _, tt := range tests {

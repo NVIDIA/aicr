@@ -30,10 +30,16 @@ import (
 // RenderedImage is an image a chart renders at the component's values, with
 // either a pin for every values path that renders it or the upstream issue
 // that blocks pinning it.
+//
+// EnabledBy, when non-nil, is the dot-separated path of the chart value that
+// turns on what renders the image, such as a subchart's enabled flag. Image
+// and Pins then describe the chart rendered at the component's values with
+// that value on.
 type RenderedImage struct {
 	Image     string      `yaml:"image"`
 	Pins      []*ImagePin `yaml:"pins"`
 	BlockedBy *string     `yaml:"blockedBy"`
+	EnabledBy *string     `yaml:"enabledBy"`
 }
 
 // ImagePin names one chart value that pins an image by digest, in exactly one
@@ -104,8 +110,9 @@ func splitTag(image string) (repository, tag string) {
 	return strings.TrimSuffix(image, ":"+tagged.Tag()), tagged.Tag()
 }
 
-// checkRendered validates the rendered list of the entry named key.
-func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error {
+// checkRendered validates the rendered list of the entry named key and returns
+// the paths its pins write.
+func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]writtenPath, error) {
 	overlap := func(image, p, prev string) error {
 		return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q overlaps path %q, "+
 			"which this or another item already writes", key, image, p, prev))
@@ -116,33 +123,32 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error 
 	for _, i := range items {
 		normalized, err := validRenderedRef(i.Image)
 		if err != nil {
-			return d.invalid(fmt.Sprintf("%s: rendered image %q: %v", key, i.Image, err))
+			return nil, d.invalid(fmt.Sprintf("%s: rendered image %q: %v", key, i.Image, err))
 		}
 		if _, dup := images[normalized]; dup {
-			return d.invalid(fmt.Sprintf("%s lists rendered image %q twice", key, i.Image))
+			return nil, d.invalid(fmt.Sprintf("%s lists rendered image %q twice", key, i.Image))
 		}
 		images[normalized] = struct{}{}
 		itemPaths, err := i.checkPinsOrBlocker()
 		if err != nil {
-			return d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
+			return nil, d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
 		}
 		for _, p := range itemPaths {
 			if !wellFormedValuePath(p) {
-				return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. "+
-					"A path names map keys separated by dots, with no empty segment and no whitespace, bracket "+
-					"or backslash, so it cannot index a list or escape a dot", key, i.Image, p))
+				return nil, d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. %s",
+					key, i.Image, p, valuePathRule))
 			}
 			if _, dup := seen[p]; dup {
-				return overlap(i.Image, p, p)
+				return nil, overlap(i.Image, p, p)
 			}
 			seen[p] = struct{}{}
 			written = append(written, writtenPath{path: p, image: i.Image, order: len(written)})
 		}
 	}
 	if later, earlier, found := overlappingPaths(written); found {
-		return overlap(later.image, later.path, earlier.path)
+		return nil, overlap(later.image, later.path, earlier.path)
 	}
-	return nil
+	return written, nil
 }
 
 // writtenPath is a path a rendered item writes, with the item's image and the
@@ -164,9 +170,7 @@ func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
 	// any overlap shows between neighbors.
 	for k := 1; k < len(sorted); k++ {
 		a, b := sorted[k-1], sorted[k]
-		if b.path == a.path || len(b.path) > len(a.path) && b.path[len(a.path)] == '.' &&
-			strings.HasPrefix(b.path, a.path) {
-
+		if atOrBelow(b.path, a.path) {
 			if a.order > b.order {
 				return a, b, true
 			}
@@ -174,6 +178,11 @@ func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
 		}
 	}
 	return writtenPath{}, writtenPath{}, false
+}
+
+// atOrBelow reports whether dotted path p equals q or lies below it.
+func atOrBelow(p, q string) bool {
+	return strings.HasPrefix(p, q) && (len(p) == len(q) || p[len(q)] == '.')
 }
 
 // compareSegments orders dotted paths segment by segment by ranking the dot
@@ -274,6 +283,10 @@ func validRenderedRef(ref string) (string, error) {
 	}
 	return named.String(), nil
 }
+
+// valuePathRule states the paths wellFormedValuePath accepts.
+const valuePathRule = "A path names map keys separated by dots, with no empty segment and no whitespace, " +
+	"bracket or backslash, so it cannot index a list or escape a dot"
 
 // wellFormedValuePath reports whether p is a non-empty dotted path of map keys
 // with no empty segment and no whitespace. A path that indexes a list, such as

@@ -249,6 +249,20 @@ func TestProbePodsCarryImagePullSecrets(t *testing.T) {
 		})
 	}
 
+	// Both DGD components pull the Dynamo runtime image, so both carry the
+	// Secrets.
+	t.Run("Dynamo snapshot DGD", func(t *testing.T) {
+		dgd, err := buildDGD(&dgdRun{run: run, image: "img"}, nil, []string{"node1"}, nil)
+		if err != nil {
+			t.Fatalf("buildDGD() = %v", err)
+		}
+		for _, component := range []string{dgdFrontend, dgdWorker} {
+			if got := podSpecOfComponent(t, componentOf(t, dgd, component)).ImagePullSecrets; !slices.Equal(got, refs) {
+				t.Errorf("%s ImagePullSecrets = %v, want %v", component, got, refs)
+			}
+		}
+	})
+
 	// The TrainJob has no pod spec of its own: the Secrets reach its node pod
 	// through a spec.runtimePatches entry that Trainer merges into the
 	// runtime's pod template.

@@ -94,7 +94,7 @@ aicr snapshot [flags]
 | `--privileged` | | bool | true | Run agent in privileged mode (required for GPU/SystemD collectors). Set to false for PSS-restricted namespaces. |
 | `--image-pull-secret` | | string[] | | Image pull secrets for private registries (repeatable) |
 | `--require-gpu` | | bool | false | In privileged mode (the default), requests an `nvidia.com/gpu` resource for the agent pod, so it schedules only onto GPU nodes. With `--privileged=false` it adds no GPU request, and the agent still auto-targets GPU nodes as described under `--node-selector`. Mutually exclusive with `--runtime-class`. Reads `AICR_REQUIRE_GPU` env when unset. |
-| `--runtime-class` | | string | | Runtime class for GPU access without consuming a GPU allocation (e.g., `nvidia`). Mutually exclusive with `--require-gpu`. Reads `AICR_RUNTIME_CLASS` env when unset. |
+| `--runtime-class` | | string | | Sets `runtimeClassName` on the agent pod (e.g., `nvidia`) and `NVIDIA_VISIBLE_DEVICES=all` on the agent container. It does not itself request a GPU allocation (an explicit `--limits nvidia.com/gpu=N` still does). Disables GPU node auto-targeting, so pair it with `--node-selector`. Mutually exclusive with `--require-gpu`. Reads `AICR_RUNTIME_CLASS` env when unset. |
 | `--template` | | string | | Path to Go template file for custom output formatting (requires YAML format) |
 | `--max-nodes-per-entry` | | int | 0 | Maximum node names per taint/label entry in topology collection (0 = unlimited). Reads `AICR_MAX_NODES_PER_ENTRY` env when unset. |
 | `--os` | | string | | Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and in-pod service collector backend. `talos` skips the `/run/systemd` and `/etc/os-release` hostPath mounts and uses the Kubernetes-API service backend. Reads `AICR_OS` env when unset. |
@@ -3947,8 +3947,8 @@ follows `--set`. A template that does not resolve lists its image at the referen
 names with a warning. A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
-A malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
-does not read yet, fails the command (see
+A malformed `images.yaml`, or one with `manifests` entries or an `enabledBy` that
+has a value, which `mirror list` does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
@@ -4756,7 +4756,7 @@ For an agent Job that stays pending, fails, or produces no output, see [Agent De
 # actionable error instead of silently returning a partial recipe:
 aicr recipe --os ubuntu --gpu h100
 # error: os 'ubuntu' requires additional criteria; supported combinations:
-#   (service=aks), (service=eks), (service=bcm, intent=training)
+#   (service=aks), (service=eks), (service=bcm, intent=training), (service=cks, intent=training)
 
 # Fix by adding one of the combinations the error lists:
 aicr recipe --os ubuntu --gpu h100 --service eks --intent training

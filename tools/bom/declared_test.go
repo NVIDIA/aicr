@@ -64,6 +64,19 @@ manifests:
         source: INIT_IMAGE env of the operator
 `
 
+const declaredEnabledByFixture = `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+      - image: example.com/op/agent:1.0.0
+        enabledBy: agent.enabled
+        source: AGENT_IMAGE env of the operator
+`
+
 // declaredTree returns a recipes tree whose component op has content as its
 // images.yaml, or no images.yaml when content is empty.
 func declaredTree(t *testing.T, content string) string {
@@ -130,6 +143,15 @@ func TestReadDeclaredImages(t *testing.T) {
 			comp:     component{Name: "op"},
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantMsg:  `component "op" has manifests entries in recipes/components/op/images.yaml`,
+		},
+		{
+			name:     "helm component with an enabledBy image",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredEnabledByFixture) },
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" gates image example.com/op/agent:1.0.0 with enabledBy in ` +
+				`recipes/components/op/images.yaml, which neither make bom-docs nor TestDeclaredImagesAnchored reads yet`,
 		},
 		{
 			name:     "helm component with manifests entries",

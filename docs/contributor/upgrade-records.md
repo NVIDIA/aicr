@@ -280,12 +280,16 @@ since a consumer addresses a step as (deployer, id).
 **Name a `manual` group's apply step `apply`.** In every group of a `manual`
 record, the step where the deployer applies the regenerated bundle has the id
 `apply`, exactly once: the steps before it are done first, the steps after it
-once the new version is running. The AICR Operator performs that step itself
-and holds the steps after it until an approver acknowledges them; a record that
-names no `apply` step makes it hold every step. Split a step that applies and
-then checks, and add the step where the apply is only implied.
-`TestManualRecordsNameTheirApplyStep` in `pkg/recipe` enforces this. A
-component that only one deployer can carry, such as runai-cluster, whose other
+once the new version is running. A step that recovers from a specific apply
+failure is the exception: it goes after `apply` because it is done only when
+that failure happened, so word it as conditional on that failure. The AICR
+Operator performs the `apply` step itself and, once the apply succeeds, holds
+the steps after it until an approver acknowledges them; a failed apply ends the
+rollout before that hold. A record that names no `apply` step makes it hold
+every step. Split a step that applies and then checks, and add the step where
+the apply is only implied. `TestManualRecordsNameTheirApplyStep` in
+`pkg/recipe` enforces the single `apply` step. A component that only one
+deployer can carry, such as runai-cluster, whose other
 groups only redirect to it and apply nothing, is listed with that deployer in
 `applyStepExempt` in `pkg/recipe/upgrade_records_test.go`; only the group for
 that deployer is checked.

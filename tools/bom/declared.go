@@ -46,9 +46,9 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 // repository, chart and version, or nil when c has no images.yaml. It returns
 // an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
 // images.yaml, an ErrCodeInvalidRequest error when the file is invalid, has
-// manifests entries, has no entry or several entries that apply, or belongs
-// to a component that deploys no Helm chart, and an ErrCodeInternal error when
-// the recipes directory cannot be opened.
+// manifests entries or an image with enabledBy, has no entry or several
+// entries that apply, or belongs to a component that deploys no Helm chart,
+// and an ErrCodeInternal error when the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
 	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
@@ -62,6 +62,9 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 	}
 	if len(d.Manifests) > 0 {
 		return nil, declaredManifests(c.Name)
+	}
+	if gatedErr := declaredEnabledBy(c.Name, d); gatedErr != nil {
+		return nil, gatedErr
 	}
 	if c.kind() != kindHelm {
 		return nil, declaredWithoutChart(c.Name)
@@ -377,6 +380,20 @@ func declaredManifests(name string) error {
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"component %q has manifests entries in recipes/components/%s/%s, which neither make bom-docs nor "+
 			"TestDeclaredImagesAnchored reads yet", name, name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
+}
+
+// declaredEnabledBy returns the ErrCodeInvalidRequest error for d, the
+// images.yaml of the named component, when bom.DeclaredImages.GatedImage
+// finds an image with enabledBy, and nil otherwise.
+func declaredEnabledBy(name string, d *bom.DeclaredImages) error {
+	image, ok := d.GatedImage()
+	if !ok {
+		return nil
+	}
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q gates image %s with enabledBy in recipes/components/%s/%s, which neither make "+
+			"bom-docs nor TestDeclaredImagesAnchored reads yet", name, image, name, bom.DeclaredImagesFile),
 		map[string]any{componentContextKey: name})
 }
 

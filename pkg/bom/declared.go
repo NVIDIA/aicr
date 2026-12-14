@@ -96,10 +96,17 @@ type DeclaredManifest struct {
 // Template, when set, is a text/template that rebuilds the reference from the
 // rendered operator containers, with the functions RenderedContainers
 // documents. Image is then the reference at the component's default values.
+//
+// EnabledBy, when non-nil, is the dot-separated path of the chart value that
+// turns on what deploys the image, such as a subchart's enabled flag. Image
+// is then the reference at the component's default values with that value
+// on, and Template resolves against the chart rendered with them. Only an
+// item of a charts entry takes it.
 type DeclaredImage struct {
-	Image    string `yaml:"image"`
-	Template string `yaml:"template,omitempty"`
-	Source   string `yaml:"source"`
+	Image     string  `yaml:"image"`
+	Template  string  `yaml:"template,omitempty"`
+	Source    string  `yaml:"source"`
+	EnabledBy *string `yaml:"enabledBy,omitempty"`
 }
 
 // ParseDeclaredImages decodes and validates the images.yaml document of the
@@ -116,7 +123,11 @@ type DeclaredImage struct {
 // or neither of pins and a blockedBy, has an empty pins, has a pin with no form
 // or several or that sets clearTag without digest, names an empty, malformed
 // or overlapping path, or has a blockedBy that is not an https URL with a
-// hostname and no credentials.
+// hostname and no credentials. A launched or rendered image is also rejected
+// when its enabledBy is an empty string, is not a well-formed dotted path, or
+// equals, contains or lies under a path a rendered image of its entry pins,
+// and a launched image of a manifests entry when its enabledBy has a value.
+// An enabledBy with no value decodes as absent.
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -170,8 +181,19 @@ func (d *DeclaredImages) validate() error {
 		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
 			return d.invalid(key + " lists no launched or rendered images")
 		}
-		if err := d.checkRendered(key, c.Rendered); err != nil {
+		written, err := d.checkRendered(key, c.Rendered)
+		if err != nil {
 			return err
+		}
+		for _, i := range c.Launched {
+			if err := d.checkEnabledBy(key, "image", i.Image, i.EnabledBy, written); err != nil {
+				return err
+			}
+		}
+		for _, i := range c.Rendered {
+			if err := d.checkEnabledBy(key, "rendered image", i.Image, i.EnabledBy, written); err != nil {
+				return err
+			}
 		}
 	}
 	for _, m := range d.Manifests {
@@ -184,6 +206,12 @@ func (d *DeclaredImages) validate() error {
 		key := "operator image " + m.OperatorImage
 		if err := d.checkEntry(seen, key, m.Launched); err != nil {
 			return err
+		}
+		for _, i := range m.Launched {
+			if i.EnabledBy != nil {
+				return d.invalid(fmt.Sprintf("%s: image %q has enabledBy, which a manifests entry does not take. "+
+					"No chart value turns on an image the operator of vendored manifests launches", key, i.Image))
+			}
 		}
 		if len(m.Launched) == 0 {
 			return d.invalid(key + " lists no launched images, which every manifests entry needs. Restore them, " +
@@ -215,6 +243,31 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 			return d.invalid(fmt.Sprintf("%s lists image %q twice", key, i.Image))
 		}
 		refs[i.Image] = struct{}{}
+	}
+	return nil
+}
+
+// checkEnabledBy validates the enabledBy of one item of the entry named key.
+// Its errors call the item label, such as "image" or "rendered image",
+// followed by image. written holds the paths the entry's rendered images pin.
+func (d *DeclaredImages) checkEnabledBy(key, label, image string, enabledBy *string, written []writtenPath) error {
+	if enabledBy == nil {
+		return nil
+	}
+	p := *enabledBy
+	if p == "" {
+		return d.invalid(fmt.Sprintf("%s: %s %q has an empty enabledBy. Name the chart value that turns it on, "+
+			"or remove the key", key, label, image))
+	}
+	if !wellFormedValuePath(p) {
+		return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q is not a well-formed dotted path. %s",
+			key, label, image, p, valuePathRule))
+	}
+	for _, w := range written {
+		if atOrBelow(p, w.path) || atOrBelow(w.path, p) {
+			return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps path %q, which rendered image %q pins, "+
+				"so the pin would overwrite the value that turns the image on", key, label, image, p, w.path, w.image))
+		}
 	}
 	return nil
 }
@@ -392,6 +445,25 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 	return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"component %q has unknown deployment type %q, want %q, %q or %q",
 		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
+}
+
+// GatedImage returns the first image of a charts entry whose EnabledBy is
+// non-nil, taking entries in file order and an entry's launched images before
+// its rendered ones. ok is false when no image has one.
+func (d *DeclaredImages) GatedImage() (image string, ok bool) {
+	for _, c := range d.Charts {
+		for _, i := range c.Launched {
+			if i.EnabledBy != nil {
+				return i.Image, true
+			}
+		}
+		for _, i := range c.Rendered {
+			if i.EnabledBy != nil {
+				return i.Image, true
+			}
+		}
+	}
+	return "", false
 }
 
 // imageRepository returns the normalized repository of ref, so references that

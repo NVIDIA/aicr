@@ -17,7 +17,9 @@ package pod
 import (
 	"context"
 	stderrors "errors"
+	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"aicr.run/pkg/defaults"
@@ -26,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -49,25 +52,55 @@ func resumeContext(namespace, name string) map[string]any {
 	return map[string]any{keyNamespace: namespace, keyName: name}
 }
 
+// clientWatchDecodingCause is the StatusCause type client-go's REST client
+// (rest/request.go, newStreamWatcher) gives the watch.Error event it emits when
+// reading the watch stream fails on the client side. The status is a
+// synthesized 500 that the apiserver never sent.
+const clientWatchDecodingCause = "ClientWatchDecoding"
+
 // isRetryableWatchError reports whether a watch.Error event is a routine,
-// resumable signal (HTTP 410 Gone / ResourceExpired — the apiserver compacted
-// past the watch's ResourceVersion) rather than a fatal stream error. Callers
-// treat a retryable error like a channel close and re-establish the watch;
-// anything else aborts the wait.
-//
-// Against a real apiserver this is the *common* shape of a stale-ResourceVersion
-// rejection: the Watch call itself succeeds and the 410 arrives as the stream's
-// first ERROR event, not as a synchronous call error.
+// resumable signal rather than a fatal stream error. Callers treat a retryable
+// error like a channel close and re-establish the watch; anything else aborts
+// the wait. Two shapes are retryable:
+//   - HTTP 410 Gone / ResourceExpired: the apiserver compacted past the
+//     watch's ResourceVersion. Against a real apiserver this is the common
+//     shape of a stale-ResourceVersion rejection: the Watch call succeeds and
+//     the 410 arrives as the stream's first ERROR event.
+//   - A client-side stream read failure (clientWatchDecodingCause) caused by a
+//     lost connection. client-go ends the watch silently on an EOF, a reset or
+//     a GOAWAY, but reports others, such as "http2: client connection lost"
+//     when an outage black-holes the connection, as this event. A decode
+//     failure of a received event is not a connection loss and stays fatal.
 func isRetryableWatchError(event watch.Event) bool {
 	if event.Type != watch.Error {
 		return false
 	}
 	err := apierrors.FromObject(event.Object)
-	return apierrors.IsResourceExpired(err) || apierrors.IsGone(err)
+	return apierrors.IsResourceExpired(err) || apierrors.IsGone(err) || isClientWatchConnectionLoss(err)
+}
+
+// isClientWatchConnectionLoss reports whether err is client-go's synthesized
+// watch-stream read error and its cause is a transient connection failure.
+func isClientWatchConnectionLoss(err error) bool {
+	var status apierrors.APIStatus
+	if !stderrors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	if details == nil {
+		return false
+	}
+	for _, cause := range details.Causes {
+		if cause.Type == clientWatchDecodingCause && isTransientAPIError(stderrors.New(cause.Message)) {
+			return true
+		}
+	}
+	return false
 }
 
 // resumeJobWatch reconnects a Job watch that ended — the channel closed or the
-// apiserver emitted a retryable 410 — before the Job reached a terminal state.
+// stream reported a retryable error (see isRetryableWatchError) — before the
+// Job reached a terminal state.
 //
 // It resyncs via a field-selected List rather than a Get, which is load-bearing:
 //   - The List's collection ResourceVersion (metadata.resourceVersion) is the
@@ -83,64 +116,154 @@ func isRetryableWatchError(event watch.Event) bool {
 //     replayed by the watch — there is no List-to-Watch gap (an empty
 //     ResourceVersion would reopen that gap and is deliberately not used).
 //
-// A jittered bounded backoff precedes every attempt so a stream that keeps
-// ending immediately (flapping LB, apiserver rollout) cannot make the loop spin,
-// and fleets sharing one apiserver do not reconnect in lockstep. The backoff
-// honors ctx cancellation, so the caller's context deadline remains the sole
-// give-up authority.
+// A jittered backoff precedes every attempt so a stream that keeps ending
+// immediately (flapping LB, apiserver rollout) cannot make the loop spin, and
+// fleets sharing one apiserver do not reconnect in lockstep.
+//
+// A List or Watch that fails with a transient apiserver error (see
+// isTransientAPIError) is retried, the backoff doubling per consecutive
+// failure up to jobObserverMaxBackoff, so a control plane that is briefly
+// unreachable delays the wait instead of failing it. The caller's context
+// deadline is the sole give-up authority for transient failures; any other
+// error ends the resume at once.
 //
 // It returns exactly one of:
 //   - terminal != nil: the Job was terminal in the resync List; the caller
 //     returns it (w is nil, nothing to continue).
 //   - w != nil: a fresh watch to continue consuming (terminal is nil).
-//   - err != nil: give up. Transient List/Watch failures are classified as
-//     ErrCodeUnavailable (vs ErrCodeTimeout when the context is done) via
-//     classifyReGetError, matching the sibling pod-wait helpers.
+//   - err != nil: give up. A non-transient List/Watch failure reports
+//     ErrCodeUnavailable via classifyReGetError, matching the sibling
+//     pod-wait helpers. A deadline that passes during a streak of transient
+//     failures also reports ErrCodeUnavailable, wrapping the last apiserver
+//     error (see resumeContextEnded). Any other ended context reports
+//     ErrCodeTimeout or ErrCodeCanceled.
 func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace, name string) (terminal *batchv1.Job, w watch.Interface, err error) {
-	select {
-	case <-time.After(wait.Jitter(jobWatchResumeBackoff, jobWatchResumeJitterFactor)):
-	case <-ctx.Done():
-		return nil, nil, errors.WrapCtxErrWithContext(ctx.Err(), errors.ErrCodeTimeout,
-			"context ended before Job watch resume", resumeContext(namespace, name))
-	}
+	var lastErr error
+	for failures := 0; ; failures++ {
+		select {
+		case <-time.After(wait.Jitter(observerRetryDelay(jobWatchResumeBackoff, failures), jobWatchResumeJitterFactor)):
+		case <-ctx.Done():
+			return nil, nil, resumeContextEnded(ctx, lastErr, namespace, name)
+		}
 
-	// The timer and ctx.Done() branches race when the backoff elapses at or near
-	// cancellation: select picks a ready case at random, so a canceled context can
-	// lose to an already-fired timer. Re-check so a caller that has given up
-	// deterministically wins before we List/Watch against its apiserver.
-	if err := ctx.Err(); err != nil {
-		return nil, nil, errors.WrapCtxErrWithContext(err, errors.ErrCodeTimeout,
-			"context ended before Job watch resume", resumeContext(namespace, name))
-	}
+		// The timer and ctx.Done() branches race when the backoff elapses at or near
+		// cancellation: select picks a ready case at random, so a canceled context can
+		// lose to an already-fired timer. Re-check so a caller that has given up
+		// deterministically wins before we List/Watch against its apiserver.
+		if ctx.Err() != nil {
+			return nil, nil, resumeContextEnded(ctx, lastErr, namespace, name)
+		}
 
-	// Resync via List: its collection ResourceVersion is current, and its result
-	// lets us catch a terminal transition that landed while the watch was down.
-	list, listErr := client.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "metadata.name=" + name,
-	})
-	if listErr != nil {
-		return nil, nil, classifyReGetError(ctx, "job watch closed and Job re-list failed", listErr)
-	}
-	if len(list.Items) == 0 {
-		// The Job no longer exists — deleted while the watch was down.
-		return nil, nil, errors.NewWithContext(errors.ErrCodeInternal,
-			"Job not found during watch resume", resumeContext(namespace, name))
-	}
-	job := &list.Items[0]
-	if isJobTerminal(job) {
-		return job, nil, nil
-	}
+		// Resync via List: its collection ResourceVersion is current, and its result
+		// lets us catch a terminal transition that landed while the watch was down.
+		list, listErr := client.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{
+			FieldSelector: "metadata.name=" + name,
+		})
+		if listErr != nil {
+			if retryResume(ctx, listErr, failures, namespace, name) {
+				lastErr = listErr
+				continue
+			}
+			if ctx.Err() != nil && lastErr != nil {
+				return nil, nil, resumeContextEnded(ctx, lastErr, namespace, name)
+			}
+			return nil, nil, classifyReGetError(ctx, "job watch closed and Job re-list failed", listErr)
+		}
+		if len(list.Items) == 0 {
+			// The Job no longer exists — deleted while the watch was down.
+			return nil, nil, errors.NewWithContext(errors.ErrCodeInternal,
+				"Job not found during watch resume", resumeContext(namespace, name))
+		}
+		job := &list.Items[0]
+		if isJobTerminal(job) {
+			return job, nil, nil
+		}
 
-	// Re-establish the watch from the current collection ResourceVersion so it
-	// starts from a live revision and replays any change after the List.
-	w, watchErr := client.BatchV1().Jobs(namespace).Watch(ctx, metav1.ListOptions{
-		FieldSelector:   "metadata.name=" + name,
-		ResourceVersion: list.ResourceVersion,
-	})
-	if watchErr != nil {
-		return nil, nil, classifyReGetError(ctx, "failed to re-establish Job watch after resync", watchErr)
+		// Re-establish the watch from the current collection ResourceVersion so it
+		// starts from a live revision and replays any change after the List.
+		w, watchErr := client.BatchV1().Jobs(namespace).Watch(ctx, metav1.ListOptions{
+			FieldSelector:   "metadata.name=" + name,
+			ResourceVersion: list.ResourceVersion,
+		})
+		if watchErr != nil {
+			if retryResume(ctx, watchErr, failures, namespace, name) {
+				lastErr = watchErr
+				continue
+			}
+			if ctx.Err() != nil && lastErr != nil {
+				return nil, nil, resumeContextEnded(ctx, lastErr, namespace, name)
+			}
+			return nil, nil, classifyReGetError(ctx, "failed to re-establish Job watch after resync", watchErr)
+		}
+		return nil, w, nil
 	}
-	return nil, w, nil
+}
+
+// resumeContextEnded classifies a resume whose context ended. A deadline that
+// passes after a transient List or Watch failure reports ErrCodeUnavailable
+// naming that failure, so the outage stays visible instead of reading as the
+// caller's own timeout. The failure is kept as text, not wrapped: a dial
+// timeout's net error matches context.DeadlineExceeded, and anything in the
+// chain that does makes callers classify the error as a timeout. An abort, or
+// a deadline with no prior failure, reports ErrCodeCanceled or ErrCodeTimeout.
+func resumeContextEnded(ctx context.Context, lastErr error, namespace, name string) error {
+	if lastErr != nil && stderrors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.NewWithContext(errors.ErrCodeUnavailable,
+			"apiserver requests kept failing until the Job wait deadline: "+lastErr.Error(),
+			resumeContext(namespace, name))
+	}
+	return errors.WrapCtxErrWithContext(ctx.Err(), errors.ErrCodeTimeout,
+		"context ended before Job watch resume", resumeContext(namespace, name))
+}
+
+// clientGoBodyReadError is the text client-go's REST client (rest/request.go,
+// transformResponse) puts in front of a failure to read a response body,
+// such as a connection cut off mid-response; both of its body-read error
+// branches use it and tell the caller to retry. The underlying error can be an
+// HTTP/2 stream reset, which no sentinel identifies.
+const clientGoBodyReadError = "when reading response body"
+
+// isTransientAPIError reports whether err is an apiserver failure that heals
+// on its own. An error carrying an API status is judged by that status alone,
+// never by text its message wraps: the apimachinery predicates match its
+// reason, or its code when the reason is not a known one. That retries 503,
+// 504, 429 and a 500 such as an etcd leader change, and not a 401, 403, 404,
+// 400, or a 500 StoreReadError (an object that cannot be read or decrypted
+// from storage, which a retry does not fix). Any other error is transient
+// when it is a refused, reset or dropped connection, including an EOF, a
+// response body cut off mid-read, or a lost HTTP/2 connection, which client-go
+// stops retrying after about ten attempts.
+func isTransientAPIError(err error) bool {
+	var status apierrors.APIStatus
+	if stderrors.As(err, &status) {
+		return apierrors.IsServiceUnavailable(err) ||
+			apierrors.IsServerTimeout(err) ||
+			apierrors.IsTimeout(err) ||
+			apierrors.IsTooManyRequests(err) ||
+			apierrors.IsInternalError(err)
+	}
+	return errors.IsNetworkError(err) ||
+		utilnet.IsProbableEOF(err) ||
+		stderrors.Is(err, io.EOF) ||
+		stderrors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), clientGoBodyReadError) ||
+		utilnet.IsHTTP2ConnectionLost(err)
+}
+
+// retryResume reports whether resumeJobWatch should retry after err: only for
+// a transient apiserver error while ctx is alive. The first failure of a
+// streak warns; repeats log at debug so an outage does not flood the log.
+func retryResume(ctx context.Context, err error, failures int, namespace, name string) bool {
+	if ctx.Err() != nil || !isTransientAPIError(err) {
+		return false
+	}
+	level := slog.LevelWarn
+	if failures > 0 {
+		level = slog.LevelDebug
+	}
+	slog.Log(ctx, level, "Job watch resume failed on a transient apiserver error, retrying",
+		keyNamespace, namespace, keyName, name, "failures", failures+1, "error", err)
+	return true
 }
 
 // WaitForJobCompletion waits for a Kubernetes Job to complete successfully or fail.
@@ -183,8 +306,9 @@ func WaitForJobCompletion(ctx context.Context, client kubernetes.Interface, name
 		case <-timeoutCtx.Done():
 			return errors.WrapCtxErr(timeoutCtx.Err(), errors.ErrCodeTimeout, "waiting for job completion")
 		case event, ok := <-watcher.ResultChan():
-			// The watch stream ended when the channel closes or the apiserver
-			// emits a retryable 410 (it compacted past our ResourceVersion).
+			// The watch stream ended when the channel closes or it reports a
+			// retryable error: a 410 (the apiserver compacted past our
+			// ResourceVersion) or a lost connection (isRetryableWatchError).
 			// kube-apiserver closes every watch after a server-selected timeout
 			// at or above --min-request-timeout; rolling restarts and LB drops
 			// close them early. Resync the Job via a field-selected List to catch
@@ -197,9 +321,6 @@ func WaitForJobCompletion(ctx context.Context, client kubernetes.Interface, name
 				}
 				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name)
 				if resumeErr != nil {
-					if ctxErr := timeoutCtx.Err(); ctxErr != nil {
-						return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "waiting for job completion")
-					}
 					return resumeErr
 				}
 				if terminal != nil {
@@ -240,10 +361,11 @@ func WaitForJobCompletion(ctx context.Context, client kubernetes.Interface, name
 // legitimate completions).
 //
 // Returns ErrCodeInternal if the initial Get or Watch call fails, or if the
-// Job is deleted while being watched. Returns ErrCodeUnavailable when the
-// resync List or its replacement Watch fails transiently while resuming a
-// closed watch, ErrCodeTimeout on context deadline exceeded, and
-// ErrCodeCanceled on operator abort. A watch closure alone never ends the
+// Job is deleted while being watched. Returns ErrCodeUnavailable when
+// resuming a closed watch fails: the resync List or its replacement Watch
+// fails with a non-transient error, or transient apiserver errors persist
+// until the deadline. Returns ErrCodeTimeout on any other context deadline,
+// and ErrCodeCanceled on operator abort. A watch closure alone never ends the
 // wait; only the context ending or a classified resync failure does.
 //
 // When the watch ends without the Job being terminal (routine on kube-apiserver
@@ -285,9 +407,9 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 		case <-timeoutCtx.Done():
 			return nil, errors.WrapCtxErr(timeoutCtx.Err(), errors.ErrCodeTimeout, "waiting for job to reach a terminal state")
 		case event, ok := <-watcher.ResultChan():
-			// The watch stream ended when the channel closes or the apiserver
-			// emits a retryable 410 (it compacted past our ResourceVersion) —
-			// routine on --min-request-timeout expiry, rolling restarts, and LB
+			// The watch stream ended when the channel closes or it reports a
+			// retryable error (isRetryableWatchError): a 410 or a lost
+			// connection — routine on --min-request-timeout expiry, rolling restarts, and LB
 			// drops. Resync the Job via a field-selected List, then re-establish
 			// the watch and keep waiting rather than declaring failure; a watch
 			// closure alone never ends the wait, only the context deadline or a
@@ -300,9 +422,6 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 				}
 				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name)
 				if resumeErr != nil {
-					if ctxErr := timeoutCtx.Err(); ctxErr != nil {
-						return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "waiting for job to reach a terminal state")
-					}
 					return nil, resumeErr
 				}
 				if terminal != nil {
