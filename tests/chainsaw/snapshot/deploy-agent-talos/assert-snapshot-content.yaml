@@ -53,4 +53,15 @@ measurements:
   (@[?type == 'OS'] | [0].subtypes | sort([*].subtype)): [release]
   (@[?type == 'NodeTopology'] | [0].subtypes | sort([*].subtype)): [label, summary, taint]
   (@[?type == 'SystemD'] | [0].subtypes | sort([*].subtype)): [containerd.service, kubelet.service]
-  (@[?type == 'K8s'] | [0].subtypes | sort([*].subtype)): [image, node, policy, server]
+  (@[?type == 'K8s'] | [0].subtypes | sort([*].subtype)):
+    - default-storage-class
+    - image
+    - mariadb-operator
+    - node
+    - oke-gpu-plugin
+    - oke-legacy-plugin
+    - percona-server-mongodb
+    - policy
+    - server
+    - slinky-slurm
+    - workload-images
