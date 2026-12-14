@@ -26,19 +26,26 @@
 # CodeRabbit's `ci-safety` check (.coderabbit/pre-merge-checks/ci-safety.md) on
 # it, or, when that commit has none, the newest result on a commit before it,
 # and flags edits to .github/workflows/, which decide what an approved run
-# executes and where. A failed check also gets an alert line at the top. The
-# verdict helps the maintainer decide where to look; it does not replace
-# reading the diff (#4311). docs/contributor/maintaining.md explains each
-# verdict.
+# executes and where. A failed check also gets an alert line at the top. Fixed
+# screening rules then read the PR's changed files through the API and list
+# what fired with the files to read first; a line reads "no flags" only when no
+# rule fired and ci-safety passed on that commit (#4331), and reads "screening
+# incomplete, needs a human" when no rule fired but the verdict is not final or
+# the files could not be read. The image-source rule
+# reads its allowlist from this checkout: main on scheduled runs, the selected
+# branch on a manual run. The verdict and the flags help
+# the maintainer decide where to look; they do not replace reading the diff
+# (#4311). docs/contributor/maintaining.md explains each verdict and rule.
 #
 # Read-only on purpose: the job never checks out PR code and never approves a
 # run. Approving is the supply-chain gate this reminder exists to support, so
 # the message asks the maintainer to read the diff first. It carries only PR
-# numbers and fixed verdict words: titles, branch names, logins and check
-# output are contributor-controlled.
+# numbers, fixed verdict and rule words, image source prefixes, and file names
+# limited to letters, digits and ._/@+- : titles, branch names, logins and
+# check output are contributor-controlled.
 #
-# Nothing is posted when no PR is waiting. A failed verdict or workflow lookup
-# marks only that PR's line and adds a warning that links the run. A failed or
+# Nothing is posted when no PR is waiting. A failed verdict or changed-file
+# lookup marks only that PR's line and adds a warning that links the run. A failed or
 # hung lookup of waiting PRs posts a pointer to the run instead; the lookup's
 # step timeout sits below the job's so a hang fails the step rather than
 # cancelling the job, which would skip the post. A Slack delivery failure or a
