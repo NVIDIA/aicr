@@ -1242,8 +1242,14 @@ result does not depend on the cluster. `--no-cluster` reports each selected
 scenario as skipped and exits 0, which is how to check a scale contract in this
 release. The phase never reports a scenario as passed.
 
+The shipped catalog defines no scale entry yet, so the scenario a recipe names
+must come from a `--data` directory whose `validators/catalog.yaml` defines it
+(entry format in
+[the validator catalog README](https://github.com/NVIDIA/aicr/blob/main/recipes/validators/README.md#scale-scenarios)):
+
 ```shell
-aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster
+aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster \
+  --data ./my-data
 aicr query --recipe recipe.yaml --selector validation.scale
 ```
 

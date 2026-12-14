@@ -393,4 +393,10 @@ func TestUnmatchedChecksHintsScaleEntry(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "churn" || got[0].OtherPhase != PhaseScale {
 		t.Errorf("UnmatchedChecks = %+v, want churn found under phase scale", got)
 	}
+
+	scaleInput := &ValidationInput{Config: ValidationConfig{Scale: &recipe.ScalePhase{Checks: []string{"churn", "operator-health"}}}}
+	got = cat.UnmatchedChecks(PhaseScale, scaleInput)
+	if len(got) != 1 || got[0].Name != "operator-health" || got[0].OtherPhase != PhaseDeployment {
+		t.Errorf("UnmatchedChecks(scale) = %+v, want only operator-health, found under phase deployment", got)
+	}
 }

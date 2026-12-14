@@ -2797,7 +2797,8 @@ func (c *Client) PreflightSkipChecks(
 // the recipe opts in with validation.scale.checks, that every check names a
 // scale catalog entry, and that each selected entry is well formed, references
 // enabled recipe components and fits the operation budget. No Kubernetes call
-// is made.
+// is made, and the recipe and catalog reads are bounded by
+// defaults.RecipeOperationTimeout.
 //
 // The CLI is that caller: `aicr validate --phase scale` without --snapshot
 // would otherwise deploy a snapshot-capture agent before the contract is
@@ -2844,6 +2845,11 @@ func (c *Client) PreflightScale(
 	c.inflight.Add(1)
 	c.mu.RUnlock()
 	defer c.inflight.Done()
+
+	// Only recipe and catalog reads follow; bound them so a stalled provider
+	// cannot hold Close, which waits on inflight.
+	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
+	defer cancel()
 
 	valOpts := append(validateOptionsFromConfig(buildValidateConfig(opts)),
 		validator.WithDataProvider(dp),
