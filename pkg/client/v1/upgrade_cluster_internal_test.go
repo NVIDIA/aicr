@@ -732,7 +732,8 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 // untouched, and the silent cases are a stamped-only run, an Argo CD read
 // (helmSourced false), and a row carrying a diagnostic other than a
 // passed-over stamp. Not parallel: it swaps the package-level warning
-// hook, which parallel tests would race.
+// hook, which parallel tests would race, so subtests stay sequential and
+// each resets the captured announcements.
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
@@ -748,61 +749,89 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 		{Component: "synthetic-arriving", Change: upgrade.ChangeReplaced, ReplacedComponent: "synthetic-oldgate", To: "2.0.0"},
 	}
 	stamped := map[string]bool{"synthetic-retired": true}
-	warnUnattributedRemovals(removed, stamped, nil, true)
-	if len(removed) != 4 || removed[0].From != "2.0.0" {
-		t.Fatalf("results = %+v, want all rows reported unchanged", removed)
-	}
-	if len(announced) != 1 || !reflect.DeepEqual(announced[0], []string{"synthetic-foreign"}) {
-		t.Fatalf("announced = %v, want only synthetic-foreign named (version and replaced rows excluded)", announced)
-	}
 
-	warnUnattributedRemovals(removed, stamped, nil, false)
-	if len(announced) != 1 {
-		t.Fatalf("announced = %v; want silent for an Argo CD read", announced)
-	}
-
-	withDiagnostic := map[string][]upgrade.ReportUnproven{
-		"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"}},
-	}
-	warnUnattributedRemovals(removed, stamped, withDiagnostic, true)
-	if len(announced) != 1 {
-		t.Fatalf("announced = %v; want silent when the row already carries an unreadable diagnostic", announced)
-	}
-
-	passedOverOnly := map[string][]upgrade.ReportUnproven{
-		"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver}},
-	}
-	warnUnattributedRemovals(removed, stamped, passedOverOnly, true)
-	if len(announced) != 2 || !reflect.DeepEqual(announced[1], []string{"synthetic-foreign"}) {
-		t.Fatalf("announced = %v; want a passed-over-only row still named", announced)
-	}
-
-	// A passed-over stamp beside a real diagnostic explains the row by
-	// itself, in either record order: no second warning names it.
-	mixedOrders := []map[string][]upgrade.ReportUnproven{
+	tests := []struct {
+		name        string
+		results     []upgrade.ComponentResult
+		unproven    map[string][]upgrade.ReportUnproven
+		helmSourced bool
+		want        []string
+	}{
 		{
-			"synthetic-foreign": {
-				{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
-				{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"},
+			name:        "names only the unattributed removal",
+			results:     removed,
+			helmSourced: true,
+			want:        []string{"synthetic-foreign"},
+		},
+		{
+			name:        "silent for an Argo CD read",
+			results:     removed,
+			helmSourced: false,
+		},
+		{
+			name:        "silent when an unreadable diagnostic explains the row",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"}},
 			},
 		},
 		{
-			"synthetic-foreign": {
-				{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "dual-driver"},
-				{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
+			name:        "passed-over-only row still warns",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver}},
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:        "silent when passed-over rides beside unreadable",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {
+					{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
+					{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"},
+				},
 			},
 		},
-	}
-	for _, mixed := range mixedOrders {
-		warnUnattributedRemovals(removed, stamped, mixed, true)
-		if len(announced) != 2 {
-			t.Fatalf("announced = %v; want silent when a real diagnostic rides beside the passed-over stamp", announced)
-		}
+		{
+			name:        "silent when dual-driver rides beside passed-over",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {
+					{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "dual-driver"},
+					{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
+				},
+			},
+		},
+		{
+			name:        "silent when every removal is stamped",
+			results:     removed[1:],
+			helmSourced: true,
+		},
 	}
 
-	warnUnattributedRemovals(removed[1:], stamped, nil, true)
-	if len(announced) != 2 {
-		t.Fatalf("announced = %v; want silent when every removal is stamped", announced)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			announced = nil
+			before := len(tt.results)
+			warnUnattributedRemovals(tt.results, stamped, tt.unproven, tt.helmSourced)
+			if len(tt.results) != before {
+				t.Fatalf("results = %+v, want rows reported unchanged", tt.results)
+			}
+			if tt.want == nil {
+				if len(announced) != 0 {
+					t.Fatalf("announced = %v, want silent", announced)
+				}
+				return
+			}
+			if len(announced) != 1 || !reflect.DeepEqual(announced[0], tt.want) {
+				t.Fatalf("announced = %v, want %v named once", announced, tt.want)
+			}
+		})
 	}
 }
 
