@@ -89,6 +89,7 @@ var serviceDisplayNames = map[CriteriaServiceType]string{
 	CriteriaServiceMK8s:    "Nebius Managed Service for Kubernetes",
 	CriteriaServiceNVKE:    "NVIDIA Kubernetes Engine",
 	CriteriaServiceCKS:     "CoreWeave Kubernetes Service",
+	CriteriaServiceMistral: "Mistral Compute",
 }
 
 // DisplayName returns the service's canonical presentation name. Unknown values,
