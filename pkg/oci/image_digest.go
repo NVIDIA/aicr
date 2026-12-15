@@ -191,7 +191,8 @@ func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.
 // and otherwise the first of REGISTRY_AUTH_FILE and containers/auth.json,
 // under XDG_RUNTIME_DIR or the XDG configuration directory, that exists.
 // found reports whether any does. It returns an error when a location cannot
-// be checked, or the file it finds cannot be read or parsed.
+// be checked or holds a file that is not a regular file, such as a named
+// pipe, or when the file it finds cannot be read or parsed.
 func loadCredentialConfig() (cf *credentialConfig, found bool, err error) {
 	home, homeErr := os.UserHomeDir()
 	dockerDir := os.Getenv("DOCKER_CONFIG")
@@ -353,15 +354,24 @@ func isDockerHubAlias(key string) bool {
 // dockerHubPodmanKey is the key a Podman auth file gives Docker Hub.
 const dockerHubPodmanKey = "docker.io"
 
-// isFile reports whether path is a file. A path that does not exist is not
-// one, including a path under a file, such as /dev/null/config.json, and any
-// other failure to check, such as a directory the process cannot search, is
-// an error.
+// isFile reports whether path is a regular file or a symbolic link to one. A
+// directory is not one, and neither is a path that does not exist, including
+// a path under a file, such as /dev/null/config.json. Any other file, such as
+// a named pipe or a device, is an error, as is any other failure to check,
+// such as a directory the process cannot search.
 func isFile(path string) (bool, error) {
 	fi, err := os.Stat(path) //nolint:gosec // only the user's own credential locations
 	switch {
+	case err == nil && fi.IsDir():
+		return false, nil
+	case err == nil && !fi.Mode().IsRegular():
+		// Opening a named pipe blocks until a writer opens it. Passing over
+		// the file would use a later location's credentials, which neither
+		// Docker nor Podman reads in its place.
+		return false, apperrors.New(apperrors.ErrCodeInvalidRequest,
+			"a registry credential file is not a regular file: "+path)
 	case err == nil:
-		return !fi.IsDir(), nil
+		return true, nil
 	case stderrors.Is(err, fs.ErrNotExist), stderrors.Is(err, syscall.ENOTDIR):
 		return false, nil
 	default:
@@ -802,11 +812,14 @@ func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool)
 }
 
 // parseMediaType returns the media type a Content-Type header names, without
-// its parameters, and whether it parses. The parameters are not parsed.
+// its parameters, and whether it parses as a type and subtype. The
+// parameters are not parsed.
 func parseMediaType(contentType types.MediaType) (types.MediaType, bool) {
 	base, _, _ := strings.Cut(string(contentType), ";")
 	mediaType, _, err := mime.ParseMediaType(base)
-	return types.MediaType(mediaType), err == nil
+	// mime.ParseMediaType also accepts a Content-Disposition value, which
+	// has no subtype.
+	return types.MediaType(mediaType), err == nil && strings.Contains(mediaType, "/")
 }
 
 // checkManifestBody returns an error when a fetched manifest is not the image

@@ -2610,19 +2610,31 @@ func TestImageResolverHeadWithoutDigest(t *testing.T) {
 }
 
 // TestImageResolverFallsBackToGetForUnparseableHeadContentType checks that a
-// HEAD answered with a content type whose media type does not parse is
-// followed by a GET, and that a GET answered the same way is rejected without
-// repeating it.
+// HEAD answered with a content type whose media type does not parse as a type
+// and subtype is followed by a GET, and that a GET answered the same way is
+// rejected without repeating it.
 func TestImageResolverFallsBackToGetForUnparseableHeadContentType(t *testing.T) {
-	const contentType = "aicr-test-secret/"
-	for _, tc := range []struct {
-		name    string
-		methods []string
-		wantErr bool
-	}{
-		{name: "HEAD only", methods: []string{http.MethodHead}},
-		{name: "HEAD and GET", methods: []string{http.MethodHead, http.MethodGet}, wantErr: true},
-	} {
+	type testCase struct {
+		name        string
+		contentType string
+		methods     []string
+		wantErr     bool
+	}
+	contentTypes := []struct{ label, value string }{
+		{label: "empty subtype", value: "aicr-test-secret/"},
+		{label: "no subtype", value: "aicr-test-secret"},
+		{label: "no subtype with a parameter", value: "aicr-test-secret; a=1"},
+	}
+	tests := make([]testCase, 0, 2*len(contentTypes))
+	for _, ct := range contentTypes {
+		tests = append(tests,
+			testCase{name: ct.label + " on HEAD only", contentType: ct.value,
+				methods: []string{http.MethodHead}},
+			testCase{name: ct.label + " on HEAD and GET", contentType: ct.value,
+				methods: []string{http.MethodHead, http.MethodGet}, wantErr: true})
+	}
+	for _, tc := range tests {
+		contentType := tc.contentType
 		t.Run(tc.name, func(t *testing.T) {
 			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2640,7 +2652,7 @@ func TestImageResolverFallsBackToGetForUnparseableHeadContentType(t *testing.T) 
 			got, err := resolver.Resolve(t.Context(), ref)
 			if tc.wantErr {
 				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
-				if err != nil && strings.Contains(err.Error(), contentType) {
+				if err != nil && strings.Contains(err.Error(), "aicr-test-secret") {
 					t.Errorf("error %q repeats the content type", err)
 				}
 			} else if err != nil || got != image.Digest.String() {
