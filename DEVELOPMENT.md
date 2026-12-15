@@ -858,9 +858,16 @@ Some namespaces are kept without any flag:
   release in them that is not in `uninstalled` status. On OpenShift the
   platform team often installs these operators through OperatorHub. The list
   is `sharedNamespaces` in `tools/cleanup/namespaces.go`.
-- Every phase 4 namespace, when helm is not installed or `helm list` fails. Without the
-  release list, cleanup cannot tell which namespaces hold releases it would
-  orphan.
+- Every phase 4 namespace, when helm is not installed, or when `helm list`
+  fails under `--keep-crds` or `--dry-run`. Without the release list, cleanup
+  cannot tell which namespaces hold releases it would orphan.
+
+Cleanup retries a failed `helm list` a few times. If it still fails, and
+neither `--keep-crds` nor `--dry-run` is set, cleanup stops before changing
+the cluster and exits non-zero. Deleting the CRDs of releases it cannot
+uninstall would leave those releases unremovable, since helm can no longer map
+their custom resources. Retry, or pass `--keep-crds` to clean up without
+deleting CRDs.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
@@ -929,10 +936,18 @@ reinstalled. Reinstall the operator before deleting namespaces, or run with
 
 Cleanup ends by checking once more for CRDs and namespaces it deleted that are
 still `Terminating`. It names each one, with the namespace's deletion-failure
-condition, and finishes with "AICR cleanup finished with resources still
-terminating" instead of "AICR cleanup complete". A namespace whose delete was
-refused, for example by RBAC or admission, is reported as not deleted rather
-than as `Terminating`. Its exit status stays 0.
+condition. A namespace whose delete was refused, for example by RBAC or
+admission, is reported as not deleted rather than as `Terminating`.
+
+A failed `helm uninstall` does not stop cleanup, which goes on through the
+remaining phases. Its warning carries the end of helm's stderr before the
+`Error:` line, where helm prints the cause.
+
+When any uninstall failed or any CRD or namespace is still `Terminating`,
+cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup
+complete". It then exits non-zero, with an error naming the failed releases
+and the remaining objects. `--dry-run` changes nothing, so it never fails
+this way.
 
 ### Debugging Tests
 

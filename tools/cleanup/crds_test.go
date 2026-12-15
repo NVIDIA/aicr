@@ -266,7 +266,7 @@ func TestReportStillTerminating(t *testing.T) {
 		name       string
 		opts       options
 		crds, nss  []string
-		wantStuck  bool
+		wantStuck  []string
 		wantOutput []string
 	}{
 		{
@@ -274,7 +274,7 @@ func TestReportStillTerminating(t *testing.T) {
 			opts:      options{assumeYes: true},
 			crds:      []string{"podcliques.grove.io", "gone.nvidia.com"},
 			nss:       []string{"monitoring", "gone"},
-			wantStuck: true,
+			wantStuck: []string{"customresourcedefinitions/podcliques.grove.io", "namespace/monitoring"},
 			wantOutput: []string{
 				`msg="CRD still terminating, so reinstalling its operator fails until it is gone. Check its instances for finalizers" name=podcliques.grove.io`,
 				`msg="namespace still terminating" namespace=monitoring check="kubectl get ns monitoring -o yaml" condition=NamespaceDeletionContentFailure message="failed to list nvidia.com/v1beta1"`,
@@ -284,7 +284,7 @@ func TestReportStillTerminating(t *testing.T) {
 			name:      "namespace whose delete was refused",
 			opts:      options{assumeYes: true},
 			nss:       []string{"refused"},
-			wantStuck: true,
+			wantStuck: []string{"namespace/refused"},
 			wantOutput: []string{
 				`msg="namespace was not deleted, see the delete failure above" namespace=refused`,
 			},
@@ -305,42 +305,14 @@ func TestReportStillTerminating(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f.out.Reset()
-			if got := f.cleaner(tt.opts).reportStillTerminating(context.Background(), tt.crds, tt.nss); got != tt.wantStuck {
-				t.Errorf("reportStillTerminating() = %v, want %v", got, tt.wantStuck)
+			if got := f.cleaner(tt.opts).reportStillTerminating(context.Background(), tt.crds, tt.nss); !slices.Equal(got, tt.wantStuck) {
+				t.Errorf("reportStillTerminating() = %q, want %q", got, tt.wantStuck)
 			}
 			f.wantOutput(t, tt.wantOutput...)
-			if !tt.wantStuck && strings.Contains(f.out.String(), "still terminating") {
+			if len(tt.wantStuck) == 0 && strings.Contains(f.out.String(), "still terminating") {
 				t.Errorf("reported a stuck resource\noutput:\n%s", f.out.String())
 			}
 		})
-	}
-}
-
-func TestRunReportsStuckNamespaceInsteadOfComplete(t *testing.T) {
-	f := newFixture([]runtime.Object{namespace("gpu-operator")})
-	// The namespace controller cannot finish, so the namespace stays marked
-	// for deletion.
-	f.kube.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		name := action.(k8stesting.DeleteAction).GetName()
-		obj, err := f.kube.Tracker().Get(corev1.SchemeGroupVersion.WithResource("namespaces"), "", name)
-		if err != nil {
-			return true, nil, err
-		}
-		ns := obj.(*corev1.Namespace)
-		ns.DeletionTimestamp = &metav1.Time{Time: time.Now()}
-		return true, nil, f.kube.Tracker().Update(corev1.SchemeGroupVersion.WithResource("namespaces"), ns, "")
-	})
-
-	if err := f.cleaner(options{assumeYes: true, keepCRDs: true}).run(context.Background(), confirmed); err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-
-	f.wantOutput(t,
-		`msg="namespace still terminating" namespace=gpu-operator`,
-		`msg="AICR cleanup finished with resources still terminating, see the warnings above"`,
-	)
-	if strings.Contains(f.out.String(), `msg="AICR cleanup complete"`) {
-		t.Errorf("run reported complete with a namespace left\noutput:\n%s", f.out.String())
 	}
 }
 
@@ -366,8 +338,8 @@ func TestReportStillTerminatingGetErrorIsNotGone(t *testing.T) {
 		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 	})
 
-	if !f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), nil, []string{"monitoring"}) {
-		t.Error("reportStillTerminating() = false, want a Get error counted as not confirmed gone")
+	if got := f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), nil, []string{"monitoring"}); !slices.Equal(got, []string{"namespace/monitoring"}) {
+		t.Errorf("reportStillTerminating() = %q, want a Get error counted as not confirmed gone", got)
 	}
 	f.wantOutput(t, `msg="could not confirm the namespace is gone" namespace=monitoring`)
 }

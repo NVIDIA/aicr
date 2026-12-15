@@ -203,17 +203,18 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 	}
 	kubeconfig, mergedKubeconfig, kubeContext := kubeTarget()
 	c := &cleaner{
-		opts:          opts,
-		log:           log,
-		kubeContext:   cmp.Or(kubeContext, "unknown"),
-		server:        restConfig.Host,
-		kube:          kube,
-		disc:          bounded.Discovery(),
-		dyn:           dyn,
-		owners:        ownership{names: ownedReleaseNames(registry)},
-		readReleases:  inventory.ReadReleases,
-		components:    inventoryComponents(registry),
-		namespaceWait: defaults.ClusterCleanupNamespaceDeleteWait,
+		opts:              opts,
+		log:               log,
+		kubeContext:       cmp.Or(kubeContext, "unknown"),
+		server:            restConfig.Host,
+		kube:              kube,
+		disc:              bounded.Discovery(),
+		dyn:               dyn,
+		owners:            ownership{names: ownedReleaseNames(registry)},
+		readReleases:      inventory.ReadReleases,
+		components:        inventoryComponents(registry),
+		namespaceWait:     defaults.ClusterCleanupNamespaceDeleteWait,
+		helmListRetryWait: defaults.ClusterCleanupHelmListRetryWait,
 	}
 	if opts.bundleDir != "" {
 		b, bundleErr := loadBundle(ctx, opts.bundleDir)
