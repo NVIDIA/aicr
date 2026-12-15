@@ -1451,13 +1451,22 @@ func TestHPAScenarioDeployCreatesScrapeConfig(t *testing.T) {
 		t.Fatalf("Deployment not created: %v", err)
 	}
 	var tokenRef *corev1.SecretKeySelector
+	tokenHeader := ""
 	for _, e := range deploy.Spec.Template.Spec.Containers[0].Env {
 		if e.Name == "HPA_METRIC_TOKEN" && e.ValueFrom != nil {
 			tokenRef = e.ValueFrom.SecretKeyRef
 		}
+		if e.Name == "HPA_METRIC_TOKEN_HEADER" {
+			tokenHeader = e.Value
+		}
 		if strings.Contains(e.Value, s.pushToken) {
 			t.Errorf("env %s carries the push token in plain text", e.Name)
 		}
+	}
+	// The probe exits at startup without the header name (see
+	// TestHPAMetricServerScriptRequiresEnv), and the pusher sends this one.
+	if tokenHeader != hpaPushTokenHeader {
+		t.Errorf("HPA_METRIC_TOKEN_HEADER = %q, want %q", tokenHeader, hpaPushTokenHeader)
 	}
 	if tokenRef == nil || tokenRef.Name != hpaPushTokenSecret || tokenRef.Key != hpaPushTokenKey {
 		t.Errorf("HPA_METRIC_TOKEN secretKeyRef = %+v, want %s/%s", tokenRef, hpaPushTokenSecret, hpaPushTokenKey)
@@ -2035,20 +2044,26 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 		name string
 		pods []corev1.Pod
 		// refuse answers a push to pod on its attempt (from 1); nil accepts.
-		refuse       func(pod string, attempt int) error
-		deleteOnTry  bool // delete the refused pod at its first attempt
-		cancel       bool // cancel the context at the first push
-		wantPushed   []string
-		wantFallback []string
-		wantAttempts map[string]attemptBound
-		wantCode     errors.ErrorCode
-		listErr      bool   // fail the pod List the push targets come from
-		wantDelivery string // the delivery's rendering, when set
+		refuse         func(pod string, attempt int) error
+		deleteOnTry    bool // delete the refused pod at its first attempt
+		terminateOnTry bool // mark the refused pod terminating at its first attempt
+		cancel         bool // cancel the context at the first push
+		cancelOnList   bool // cancel the context during the pod List
+		wantPushed     []string
+		wantFallback   []string
+		wantAttempts   map[string]attemptBound
+		wantCode       errors.ErrorCode
+		listErr        bool // fail the pod List the push targets come from
+		wantSkipped    []string
+		// wantDelivery is the delivery's rendering: exact, or a prefix when
+		// it ends in ": " (the rest is an error message).
+		wantDelivery string
 	}{
 		{
-			name:       "every Ready pod, and only Ready pods, gets the value",
-			pods:       append(ready(pod0, pod1), pending),
-			wantPushed: []string{pod0 + "=100", pod1 + "=100"},
+			name:         "every Ready pod, and only Ready pods, gets the value",
+			pods:         append(ready(pod0, pod1), pending),
+			wantPushed:   []string{pod0 + "=100", pod1 + "=100"},
+			wantDelivery: "pushed to " + pod0 + "," + pod1 + " through the pod proxy",
 		},
 		{
 			name:         "an unreachable pod falls back after bounded retries and stops the change's pushes",
@@ -2057,6 +2072,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantPushed:   []string{pod0 + "=100"},
 			wantFallback: []string{pod1, pod2},
 			wantAttempts: map[string]attemptBound{pod1: {2, 200}, pod2: {0, 0}},
+			wantDelivery: "pushed to " + pod0 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod1 + "," + pod2 + " (" + pod1 + ": ",
 		},
 		{
 			name: "a transient failure is retried",
@@ -2069,6 +2085,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			},
 			wantPushed:   []string{pod0 + "=100"},
 			wantAttempts: map[string]attemptBound{pod0: {3, 3}},
+			wantDelivery: "pushed to " + pod0 + " through the pod proxy",
 		},
 		{
 			name:         "Forbidden is not retried and stops the change's pushes",
@@ -2076,6 +2093,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			refuse:       refuseOnly(pod0, forbidden),
 			wantFallback: []string{pod0, pod1},
 			wantAttempts: map[string]attemptBound{pod0: {1, 1}, pod1: {0, 0}},
+			wantDelivery: "fell back to kubelet ConfigMap resync for " + pod0 + "," + pod1 + " (" + pod0 + ": ",
 		},
 		{
 			name:         "the probe's 400 is not retried and the next pod is still pushed",
@@ -2084,6 +2102,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantPushed:   []string{pod1 + "=100"},
 			wantFallback: []string{pod0},
 			wantAttempts: map[string]attemptBound{pod0: {1, 1}},
+			wantDelivery: "pushed to " + pod1 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod0 + " (" + pod0 + ": ",
 		},
 		{
 			name:         "the probe's 411 is not retried and the next pod is still pushed",
@@ -2092,6 +2111,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantPushed:   []string{pod1 + "=100"},
 			wantFallback: []string{pod0},
 			wantAttempts: map[string]attemptBound{pod0: {1, 1}},
+			wantDelivery: "pushed to " + pod1 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod0 + " (" + pod0 + ": ",
 		},
 		{
 			name:         "the probe's 413 is not retried and the next pod is still pushed",
@@ -2100,6 +2120,7 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantPushed:   []string{pod1 + "=100"},
 			wantFallback: []string{pod0},
 			wantAttempts: map[string]attemptBound{pod0: {1, 1}},
+			wantDelivery: "pushed to " + pod1 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod0 + " (" + pod0 + ": ",
 		},
 		{
 			name:         "a pod echoing a different value is not retried and the next pod is still pushed",
@@ -2108,12 +2129,23 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantPushed:   []string{pod1 + "=100"},
 			wantFallback: []string{pod0},
 			wantAttempts: map[string]attemptBound{pod0: {1, 1}},
+			wantDelivery: "pushed to " + pod1 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod0 + " (" + pod0 + ": ",
 		},
 		{
-			name:        "a pod deleted before it accepted is skipped",
-			pods:        ready(pod0),
-			refuse:      func(string, int) error { return unreachable },
-			deleteOnTry: true,
+			name:         "a pod deleted before it accepted is skipped",
+			pods:         ready(pod0),
+			refuse:       func(string, int) error { return unreachable },
+			deleteOnTry:  true,
+			wantSkipped:  []string{pod0},
+			wantDelivery: "skipped " + pod0 + " (gone or terminating before accepting)",
+		},
+		{
+			name:           "a pod terminating before it accepted is skipped",
+			pods:           ready(pod0),
+			refuse:         func(string, int) error { return unreachable },
+			terminateOnTry: true,
+			wantSkipped:    []string{pod0},
+			wantDelivery:   "skipped " + pod0 + " (gone or terminating before accepting)",
 		},
 		{
 			name:         "no Ready pod leaves the change to the resync",
@@ -2125,6 +2157,12 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			pods:         ready(pod0),
 			listErr:      true,
 			wantDelivery: "ConfigMap resync only (listing the pods failed: ",
+		},
+		{
+			name:         "a context canceled during the pod List ends the change",
+			pods:         ready(pod0),
+			cancelOnList: true,
+			wantCode:     errors.ErrCodeTimeout,
 		},
 		{
 			name:     "a canceled context ends the change",
@@ -2167,6 +2205,18 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 								t.Errorf("delete pod %s: %v", pod, delErr)
 							}
 						}
+						if tt.terminateOnTry && attempt == 1 {
+							bg := context.WithoutCancel(pushCtx)
+							p, getErr := c.CoreV1().Pods(ns).Get(bg, pod, metav1.GetOptions{})
+							if getErr != nil {
+								t.Errorf("get pod %s: %v", pod, getErr)
+							} else {
+								p.DeletionTimestamp = ptr.To(metav1.Now())
+								if _, updErr := c.CoreV1().Pods(ns).Update(bg, p, metav1.UpdateOptions{}); updErr != nil {
+									t.Errorf("mark pod %s terminating: %v", pod, updErr)
+								}
+							}
+						}
 						return err
 					}
 				}
@@ -2179,6 +2229,12 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			if tt.listErr {
 				c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 					return true, nil, k8serrors.NewServiceUnavailable("etcd leader changed")
+				})
+			}
+			if tt.cancelOnList {
+				c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					cancel()
+					return true, nil, context.Canceled
 				})
 			}
 
@@ -2201,8 +2257,14 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			if !slices.Equal(pushed, tt.wantPushed) {
 				t.Errorf("accepted pushes = %v, want %v", pushed, tt.wantPushed)
 			}
-			if tt.wantDelivery != "" && !strings.HasPrefix(d.String(), tt.wantDelivery) {
-				t.Errorf("delivery = %q, want it to start with %q", d, tt.wantDelivery)
+			prefix := strings.HasSuffix(tt.wantDelivery, ": ")
+			mismatch := (prefix && !strings.HasPrefix(d.String(), tt.wantDelivery)) ||
+				(!prefix && tt.wantDelivery != "" && d.String() != tt.wantDelivery)
+			if mismatch {
+				t.Errorf("delivery = %q, want %q (prefix: %t)", d, tt.wantDelivery, prefix)
+			}
+			if !slices.Equal(d.skipped, tt.wantSkipped) {
+				t.Errorf("skipped = %v, want %v", d.skipped, tt.wantSkipped)
 			}
 			if !slices.Equal(d.fallback, tt.wantFallback) {
 				t.Errorf("fallback = %v, want %v (delivery: %s)", d.fallback, tt.wantFallback, d)
@@ -2349,6 +2411,9 @@ for i, step in enumerate(json.loads(os.environ["HPA_TEST_STEPS"])):
         with open(os.environ["HPA_METRIC_FILE"], "w") as f:
             f.write(step["body"])
         continue
+    if step["op"] == "rm":
+        os.remove(os.environ["HPA_METRIC_FILE"])
+        continue
     body = step.get("body")
     length = step.get("length", len(body) if body is not None else None)
     status, payload = call(step["op"], step["path"], body, length, step.get("token"))
@@ -2414,6 +2479,16 @@ func TestHPAMetricServerScript(t *testing.T) {
 			{Op: "race", Path: "/metrics", Body: str("2 2\n"), Status: 200, Want: gauge("2.0")},
 			get("/metrics", 200, gauge("2.0")),
 		}},
+		{name: "a push at the held generation is accepted", steps: []step{
+			file("2 2"), post("2 2", 200, "2.0 2"), get("/metrics", 200, gauge("2.0")),
+			post("5 3", 200, "5.0 3"), post("6 3", 200, "6.0 3"), get("/metrics", 200, gauge("6.0")),
+		}},
+		{name: "an unreadable value file answers 503 to reads and pushes", steps: []step{
+			file("1 0"), {Op: "rm"},
+			get("/metrics", 503, "No such file"), get("/healthz", 503, "No such file"),
+			post("5 1", 503, "No such file"),
+			file("1 0"), get("/metrics", 200, gauge("1.0")),
+		}},
 		{name: "a stale push is refused and ignored", steps: []step{
 			file("1 0"), post("2 2", 200, "2.0 2"), post("100 1", 409, "stale generation 1"), get("/metrics", 200, gauge("2.0")),
 			file("2 2"), post("100 1", 409, "stale generation 1"), get("/metrics", 200, gauge("2.0")),
@@ -2435,6 +2510,7 @@ func TestHPAMetricServerScript(t *testing.T) {
 			post("nan 1", 400, "not finite"), post("abc 1", 400, "could not convert"),
 			post("5", 400, "want '<value> <generation>'"), post("5 -1", 400, "negative"),
 			post(strings.Repeat("1", 65), 413, "too large"),
+			{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str("5 1"), Length: ptr.To(-1), Token: str(token), Status: 413, Want: "too large"},
 			{Op: "POST", Path: "/" + hpaMetricPushPath, Token: str(token), Status: 411, Want: "Content-Length"},
 			{Op: "POST", Path: "/other", Body: str("5 1"), Token: str(token), Status: 404, Want: "not found"},
 			get("/metrics", 200, gauge("1.0")),
@@ -2468,5 +2544,105 @@ func TestHPAMetricServerScript(t *testing.T) {
 				t.Fatalf("probe script harness failed (%v):\n%s", err, out)
 			}
 		})
+	}
+}
+
+// TestHPAMetricServerScriptRequiresEnv pins that the probe fails at startup,
+// naming the variable, when the Deployment does not set one it needs, rather
+// than serving with a default: a missing token header name would otherwise
+// leave every push unauthenticated or unmatched.
+func TestHPAMetricServerScriptRequiresEnv(t *testing.T) {
+	t.Parallel()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	full := map[string]string{
+		"HPA_METRIC_FILE":         "/nonexistent/value",
+		"HPA_METRIC_SERIES":       hpaMetricSeries,
+		"HPA_METRIC_PORT":         strconv.Itoa(hpaMetricsPort),
+		"HPA_METRIC_TOKEN":        "token",
+		"HPA_METRIC_TOKEN_HEADER": hpaPushTokenHeader,
+	}
+	for _, missing := range []string{"HPA_METRIC_TOKEN_HEADER", "HPA_METRIC_TOKEN"} {
+		t.Run(missing, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"PATH=" + os.Getenv("PATH")}
+			for k, v := range full {
+				if k != missing {
+					env = append(env, k+"="+v)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, python, "-I", "-c", hpaMetricServerScript)
+			cmd.Env = env
+			out, runErr := cmd.CombinedOutput()
+			if runErr == nil || ctx.Err() != nil || !strings.Contains(string(out), "KeyError: '"+missing+"'") {
+				t.Fatalf("script without %s: err=%v ctxErr=%v, want a startup KeyError naming it; output:\n%s", missing, runErr, ctx.Err(), out)
+			}
+		})
+	}
+}
+
+// TestHPAMetricDeliveryString pins the delivery artifact's text for each way
+// a change reaches the pods, alone and combined, so the evidence names every
+// pod's path: pushed, left to the resync with the reason, or skipped.
+func TestHPAMetricDeliveryString(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		d    hpaMetricDelivery
+		want string
+	}{
+		{name: "pushed", d: hpaMetricDelivery{pushed: []string{"a", "b"}},
+			want: "pushed to a,b through the pod proxy"},
+		{name: "fell back", d: hpaMetricDelivery{fallback: []string{"a"}, reason: "a: unreachable"},
+			want: "fell back to kubelet ConfigMap resync for a (a: unreachable)"},
+		{name: "skipped", d: hpaMetricDelivery{skipped: []string{"a"}},
+			want: "skipped a (gone or terminating before accepting)"},
+		{name: "all three", d: hpaMetricDelivery{pushed: []string{"a"}, fallback: []string{"b"}, skipped: []string{"c"}, reason: "b: 401"},
+			want: "pushed to a through the pod proxy; fell back to kubelet ConfigMap resync for b (b: 401); skipped c (gone or terminating before accepting)"},
+		{name: "pod List failed", d: hpaMetricDelivery{reason: "listing the pods failed: timeout"},
+			want: "ConfigMap resync only (listing the pods failed: timeout)"},
+		{name: "no Ready pod", d: hpaMetricDelivery{},
+			want: "no Ready pod to push to; ConfigMap resync only"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.d.String(); got != tt.want {
+				t.Errorf("String() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestHPAScenarioDeliverMetricArtifact pins the recorded "HPA metric
+// delivery" artifact: the phase, the value with its generation, the
+// ConfigMap written first, and the delivery. Not parallel: it captures
+// stdout, where the evidence is written.
+func TestHPAScenarioDeliverMetricArtifact(t *testing.T) {
+	push := func(context.Context, string, string, string, int, int) error { return nil }
+	s, c := pushTestScenario(t, push, readyHPAPod(hpaWorkloadName+"-0"))
+	s.phase = hpaPhaseScaleUp
+	var err error
+	out := captureStdout(t, func() {
+		err = s.deliverMetric(&validators.Context{Ctx: context.Background(), Clientset: c}, hpaScaleUpValue)
+	})
+	if err != nil {
+		t.Fatalf("deliverMetric: %v", err)
+	}
+	for _, want := range []string{
+		"HPA metric delivery: scale-up",
+		fmt.Sprintf("Value:     100, generation 1 (ConfigMap %s/%s updated first)", s.testRun.namespace, hpaWorkloadName),
+		"Delivery:  pushed to " + hpaWorkloadName + "-0 through the pod proxy",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("artifact lacks %q:\n%s", want, out)
+		}
+	}
+	if got := s.deliveries[hpaPhaseScaleUp].String(); got != "pushed to "+hpaWorkloadName+"-0 through the pod proxy" {
+		t.Errorf("recorded delivery = %q", got)
 	}
 }

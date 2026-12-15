@@ -634,7 +634,8 @@ func phaseError(phase hpaPhase, err error) error {
 }
 
 // deploy creates the metric ConfigMap at the baseline value, the PodMonitor,
-// in DRA mode the ResourceClaimTemplate, and the one-replica Deployment.
+// in DRA mode the ResourceClaimTemplate, the metric push token Secret, and
+// the one-replica Deployment.
 func (s *hpaScenario) deploy(ctx *validators.Context) error {
 	start := time.Now()
 	ns := s.testRun.namespace
@@ -1526,12 +1527,14 @@ func (s *hpaScenario) deliverMetric(ctx *validators.Context, value int) error {
 }
 
 // hpaMetricDelivery records how one metric change reached the workload pods:
-// pushed directly, or left to the kubelet's ConfigMap resync.
+// pushed directly, left to the kubelet's ConfigMap resync, or skipped because
+// the pod was gone or terminating before it accepted.
 type hpaMetricDelivery struct {
 	value      int
 	generation int
 	pushed     []string
 	fallback   []string
+	skipped    []string
 	reason     string
 }
 
@@ -1542,6 +1545,9 @@ func (d hpaMetricDelivery) String() string {
 	}
 	if len(d.fallback) > 0 {
 		parts = append(parts, fmt.Sprintf("fell back to kubelet ConfigMap resync for %s (%s)", strings.Join(d.fallback, ","), d.reason))
+	}
+	if len(d.skipped) > 0 {
+		parts = append(parts, fmt.Sprintf("skipped %s (gone or terminating before accepting)", strings.Join(d.skipped, ",")))
 	}
 	if len(parts) == 0 {
 		if d.reason != "" {
@@ -1571,6 +1577,9 @@ func (s *hpaScenario) setMetric(ctx context.Context, value int) (hpaMetricDelive
 	pods, err := s.readyLivePods(listCtx)
 	cancel()
 	if err != nil {
+		if ctx.Err() != nil {
+			return d, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())
+		}
 		slog.Warn("failed to list the workload pods to push the metric to; relying on ConfigMap resync", "value", value, "error", err)
 		d.reason = "listing the pods failed: " + hpaOneLine(err.Error())
 		return d, nil
@@ -1585,6 +1594,7 @@ func (s *hpaScenario) setMetric(ctx context.Context, value int) (hpaMetricDelive
 			d.pushed = append(d.pushed, pod)
 			continue
 		case pushErr == nil:
+			d.skipped = append(d.skipped, pod)
 			continue
 		case ctx.Err() != nil:
 			return d, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())

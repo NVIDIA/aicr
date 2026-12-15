@@ -808,7 +808,7 @@ const (
 	// HPAMetricTimeout bounds each wait for a metric change to be reported by
 	// the custom metrics API for every expected pod (a scrape and the
 	// adapter's query after the change is pushed to the pods, or kubelet
-	// ConfigMap propagation for a pod not Ready at the push), and the HPA's
+	// ConfigMap propagation for a pod the push did not reach), and the HPA's
 	// first reconcile on the metric.
 	HPAMetricTimeout = 3 * time.Minute
 
