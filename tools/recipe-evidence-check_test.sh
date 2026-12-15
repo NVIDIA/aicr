@@ -55,7 +55,7 @@ case "$1 $2" in
         esac ;;
     "bundle -r")
         if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
-        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then echo "stub bundle failure" >&2; exit 2; fi
+        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO early line $n" >&2; done; echo "stub bundle failure" >&2; exit 2; fi
         out=""
         while [[ $# -gt 0 ]]; do
             if [[ "$1" == "-o" ]]; then out="$2"; fi
@@ -205,34 +205,45 @@ new_repo_edit() {
 # Overlay digest: sha256:overlay. Bundle digest: sha256:0000 (STUB_BUNDLE_DIGEST).
 # Signed digest: sha256:0000 unless STUB_SIGNED says otherwise.
 
+# run_ok <dir>: run the gate and count a non-zero exit as a failure; the gate is
+# warning-only, so stale evidence and a failed bundle must still exit 0.
+run_ok() {
+    if ! run_check "$1"; then
+        echo "FAIL the check exited non-zero for $1" >&2
+        sed 's/^/    /' "$1/log.txt" >&2
+        failures=$((failures + 1))
+    fi
+}
+
 OVERLAY_SIGNED="${TMP}/overlay-signed"
 new_repo_edit "${OVERLAY_SIGNED}" site-x
-STUB_SIGNED=sha256:overlay run_check "${OVERLAY_SIGNED}" || true
+STUB_SIGNED=sha256:overlay run_ok "${OVERLAY_SIGNED}"
 expect "a pointer signed over the overlay is current" "${OVERLAY_SIGNED}/report.md" ':white_check_mark: matches \(overlay digest\)'
 expect_not "a pointer signed over the overlay is not stale" "${OVERLAY_SIGNED}/report.md" ':warning: stale'
 
 BUNDLE_SIGNED="${TMP}/bundle-signed"
 new_repo_edit "${BUNDLE_SIGNED}" site-x
-run_check "${BUNDLE_SIGNED}" || true
+run_ok "${BUNDLE_SIGNED}"
 expect "a pointer signed over the bundle recipe is current" "${BUNDLE_SIGNED}/report.md" ':white_check_mark: matches \(bundle digest\)'
 expect_not "a pointer signed over the bundle recipe is not stale" "${BUNDLE_SIGNED}/report.md" ':warning: stale'
 
 DRIFT="${TMP}/drift"
 new_repo_edit "${DRIFT}" site-x
-STUB_SIGNED=sha256:9999 run_check "${DRIFT}" || true
+STUB_SIGNED=sha256:9999 run_ok "${DRIFT}"
 expect "a signed digest matching neither is stale" "${DRIFT}/report.md" ':warning: stale'
 expect "the stale cell names what was compared" "${DRIFT}/report.md" 'compared: overlay and bundle'
 
 FALLBACK="${TMP}/bundle-fails"
 new_repo_edit "${FALLBACK}" site-x
-STUB_BUNDLE_FAIL=1 run_check "${FALLBACK}" || true
+STUB_BUNDLE_FAIL=1 run_ok "${FALLBACK}"
 expect "a failing bundle is reported" "${FALLBACK}/log.txt" 'bundle failed'
 expect "the warning quotes the tail of the error output" "${FALLBACK}/log.txt" 'stub bundle failure'
+expect_not "the warning leaves out the start of the error output" "${FALLBACK}/log.txt" 'INFO early line 1( |$)'
 expect "a failed bundle falls back to the overlay digest" "${FALLBACK}/report.md" 'compared: overlay only \(bundle failed\)'
 
 PROFILED="${TMP}/profiled"
 new_repo_edit "${PROFILED}" site-x gpuStack=a
-STUB_LOG="${PROFILED}/calls.log" STUB_SIGNED=sha256:overlay run_check "${PROFILED}" || true
+STUB_LOG="${PROFILED}/calls.log" STUB_SIGNED=sha256:overlay run_ok "${PROFILED}"
 expect "a profiled pointer digests the overlay with its profile" "${PROFILED}/calls.log" \
     '^evidence digest -r .*recipes/overlays/site-x\.yaml --profile gpuStack=a$'
 expect_not "a profiled pointer runs no bundle" "${PROFILED}/calls.log" '^bundle '
