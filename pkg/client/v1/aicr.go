@@ -2956,7 +2956,8 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 //     the ServiceAccount check fails before anything is deployed, with the
 //     codes PreflightValidatorServiceAccount documents.
 //
-// All phases run by default and produce results regardless of earlier
+// Every phase in validator.PhaseOrder runs by default (PhaseScale is
+// explicit-only and never among them) and produces results regardless of earlier
 // failures. Pass WithValidationFailFast(true) to stop after the first
 // failed phase (useful for skipping expensive checks like inference-perf
 // when deployment already failed). Callers wanting per-phase control can
