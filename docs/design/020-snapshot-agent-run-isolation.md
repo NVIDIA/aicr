@@ -420,6 +420,8 @@ flag.
 - **Decision 6, UID-pinned cleanup.** Only the CRDs are pinned: the bootstrap
   records the UID of each CRD it created and deletes with that precondition,
   and leaves a CRD that predates it, was replaced, or still has objects. The
+  UIDs are read when the install returns, so the rollback of an install that
+  failed has none and deletes, by name, the CRDs that were absent before it. The
   namespace, ClusterRole and ClusterRoleBinding are removed by
   k8s-launch-kit's `Cleanup`, by name, so a same-named object that replaced
   one of them during the run is deleted with the rest.

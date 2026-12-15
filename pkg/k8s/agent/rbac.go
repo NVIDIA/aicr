@@ -129,7 +129,7 @@ func namespaceForbidden(name string, cause error, msg string) error {
 	return errors.WrapWithContext(errors.ErrCodeUnauthorized, msg, cause, map[string]any{attrNamespace: name})
 }
 
-// resolveServiceAccount decides, once per Deploy, whether this run creates
+// resolveServiceAccount decides, in each pre-flight, whether this run creates
 // and owns its own run-scoped ServiceAccount or runs as an
 // already-existing one the operator named exactly.
 //

@@ -20,6 +20,8 @@ import (
 	stderrors "errors"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,10 +83,12 @@ const (
 	// openShiftConfigGroup is served only by OpenShift.
 	openShiftConfigGroup = "config.openshift.io"
 
-	// nicDaemonWaitLabel is the node label the daemon sets to "true" when it
-	// starts (NodeNicConfigurationWaitLabel in nic-configuration-operator's
-	// pkg/consts). Nothing clears it when the daemon is removed.
-	nicDaemonWaitLabel = "network.nvidia.com/operator.nic-configuration.wait"
+	// nicDaemonWaitLabel is the node label the daemon sets to
+	// nicDaemonWaitLabelSet when it starts (NodeNicConfigurationWaitLabel in
+	// nic-configuration-operator's pkg/consts). Nothing clears it when the
+	// daemon is removed.
+	nicDaemonWaitLabel    = "network.nvidia.com/operator.nic-configuration.wait"
+	nicDaemonWaitLabelSet = "true"
 
 	// nicDaemonQuotaName is the ResourceQuota the bootstrap creates in the
 	// daemon's namespace.
@@ -160,7 +164,7 @@ func wrapNICDaemonErr(ctx context.Context, err error, message string) error {
 // ones it does not observe, so the bootstrap refuses a cluster that already
 // has NicDevice objects. With none, and no operator to write a spec, the
 // daemon inventories and publishes, and sets nicDaemonWaitLabel on its node;
-// teardown removes that label from the nodes that did not carry it.
+// teardown puts back what each node carried.
 //
 // A failure after the first write removes what was written whatever
 // config.Cleanup says: Cleanup keeps a working daemon, not a partial install
@@ -178,7 +182,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 		logExistingNICDaemon(existing)
 		return func() {}, nil
 	}
-	nodes, unlabeled, err := nicDaemonNodes(ctx, clientset, config.NodeSelector)
+	nodes, waitLabels, err := nicDaemonNodes(ctx, clientset, config.NodeSelector)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +223,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 
 	//nolint:contextcheck // intentional: removal must run when the parent context is canceled
 	remove := func() {
-		if tearErr := tearDownNICDaemon(crClient, clientset, nicDevices, createdCRDs, unlabeled); tearErr != nil {
+		if tearErr := tearDownNICDaemon(crClient, clientset, nicDevices, createdCRDs, waitLabels); tearErr != nil {
 			slog.Warn("nic-configuration-daemon teardown failed - resources may remain in cluster",
 				slog.String("error", tearErr.Error()),
 				slog.String(attrNamespace, nicconfigdaemon.Namespace))
@@ -662,19 +666,19 @@ func withoutInjectedSelector(config *AgentConfig, injected bool) *AgentConfig {
 // no NicDevice and fails read-only discovery, and the selector is where the
 // operator names the accelerated nodes. With no selector it is the nodes the
 // GPU Operator labeled, whether or not the agent Job was auto-targeted to
-// them. unlabeled are the ones without nicDaemonWaitLabel.
-func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector map[string]string) (names, unlabeled []string, err error) {
+// them. waitLabels is what teardown restores, see readySchedulableNodeNames.
+func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector map[string]string) (names []string, waitLabels map[string]*string, err error) {
 	explicit := len(selector) > 0
 	if !explicit {
 		selector = map[string]string{defaults.GPUPresentNodeLabelKey: "true"}
 	}
 	labelSelector := labels.SelectorFromSet(selector).String()
-	names, unlabeled, err = readySchedulableNodeNames(ctx, clientset, labelSelector)
+	names, waitLabels, err = readySchedulableNodeNames(ctx, clientset, labelSelector)
 	switch {
 	case err != nil:
 		return nil, nil, err
 	case len(names) > 0:
-		return names, unlabeled, nil
+		return names, waitLabels, nil
 	case explicit:
 		return nil, nil, errors.NewWithContext(errors.ErrCodeUnavailable,
 			"no Ready, schedulable node matches the node selector "+labelSelector+
@@ -690,24 +694,31 @@ func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector
 // readySchedulableNodeNames leaves out NotReady and cordoned nodes: a
 // DaemonSet pod pinned to one never becomes Ready and would hold the
 // readiness wait to its timeout.
-func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface, labelSelector string) (names, unlabeled []string, err error) {
+//
+// waitLabels holds, for each returned node the daemon's start changes, the
+// nicDaemonWaitLabel value it carried: nil for a node without the label. A
+// node already at nicDaemonWaitLabelSet has no entry.
+func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface, labelSelector string) (names []string, waitLabels map[string]*string, err error) {
 	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
 	if err != nil {
 		return nil, nil, wrapNICDaemonErr(ctx, err, "failed to list nodes for nic-configuration-daemon bootstrap")
 	}
+	waitLabels = make(map[string]*string)
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		if node.Spec.Unschedulable || !nodeReady(node) {
 			continue
 		}
 		names = append(names, node.Name)
-		if _, labeled := node.Labels[nicDaemonWaitLabel]; !labeled {
-			unlabeled = append(unlabeled, node.Name)
+		switch value, labeled := node.Labels[nicDaemonWaitLabel]; {
+		case !labeled:
+			waitLabels[node.Name] = nil
+		case value != nicDaemonWaitLabelSet:
+			waitLabels[node.Name] = &value
 		}
 	}
 	sort.Strings(names)
-	sort.Strings(unlabeled)
-	return names, unlabeled, nil
+	return names, waitLabels, nil
 }
 
 func nodeReady(node *corev1.Node) bool {
@@ -742,9 +753,10 @@ func nicDaemonOptions(nodes []string) (nicconfigdaemon.Options, error) {
 }
 
 // awaitCluster lists, then watches from the listed resourceVersion, until
-// either reports the condition met. A watch the apiserver closes early, or
-// refuses because the listed resourceVersion has expired, is re-established
-// from a fresh list.
+// either reports the condition met or ctx ends. A list or watch the apiserver
+// fails, and a watch it closes early, are retried from a fresh list: one 5xx
+// must not end a wait that has minutes left. A denied or unauthenticated
+// request is returned, because retrying cannot fix it.
 func awaitCluster(
 	ctx context.Context,
 	list func(context.Context) (resourceVersion string, met bool, err error),
@@ -753,23 +765,16 @@ func awaitCluster(
 ) error {
 
 	for {
-		resourceVersion, met, err := list(ctx)
-		if err != nil {
-			return err
-		}
-		if met {
-			return nil
-		}
-		watcher, err := startWatch(ctx, resourceVersion)
+		met, err := listThenWatch(ctx, list, startWatch, onEvent)
 		switch {
-		case err == nil:
-			met, err = drainWatch(ctx, watcher, onEvent)
-			watcher.Stop()
-			if err != nil || met {
-				return err
-			}
-		case !apierrors.IsResourceExpired(err) && !apierrors.IsGone(err):
+		case err == nil && met:
+			return nil
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 			return err
+		case err != nil && !apierrors.IsResourceExpired(err) && !apierrors.IsGone(err):
+			slog.Warn("retrying after a failed request to the apiserver", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():
@@ -777,6 +782,25 @@ func awaitCluster(
 		case <-time.After(defaults.NICDaemonWatchRetryDelay):
 		}
 	}
+}
+
+func listThenWatch(
+	ctx context.Context,
+	list func(context.Context) (resourceVersion string, met bool, err error),
+	startWatch func(ctx context.Context, resourceVersion string) (watch.Interface, error),
+	onEvent func(watch.Event) bool,
+) (bool, error) {
+
+	resourceVersion, met, err := list(ctx)
+	if err != nil || met {
+		return met, err
+	}
+	watcher, err := startWatch(ctx, resourceVersion)
+	if err != nil {
+		return false, err
+	}
+	defer watcher.Stop()
+	return drainWatch(ctx, watcher, onEvent)
 }
 
 // drainWatch returns false with no error when the watch ends, whether the
@@ -991,8 +1015,8 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		slog.Any("nodesWithoutNicDevice", unpublished))
 }
 
-// tearDownNICDaemon removes the bootstrapped daemon, nicDaemonWaitLabel from
-// the unlabeled nodes, and the CRDs the bootstrap created. Each step has its
+// tearDownNICDaemon removes the bootstrapped daemon, restores waitLabels, and
+// deletes the CRDs the bootstrap created. Each step has its
 // own deadline, because nicconfigdaemon.WaitForNamespaceDeleted polls to its
 // context's deadline and would otherwise leave none for the later steps. The
 // label goes after the namespace, once no daemon pod is left to set it again.
@@ -1001,7 +1025,7 @@ func tearDownNICDaemon(
 	clientset k8sclient.Interface,
 	nicDevices dynamic.Interface,
 	createdCRDs map[string]types.UID,
-	unlabeled []string,
+	waitLabels map[string]*string,
 ) error {
 
 	var errs []error
@@ -1018,8 +1042,8 @@ func tearDownNICDaemon(
 	}
 	cancelWait()
 
-	labelCtx, cancelLabels := context.WithTimeout(context.Background(), nicDaemonLabelRemovalTimeout(len(unlabeled)))
-	if err := removeNICDaemonWaitLabel(labelCtx, clientset, unlabeled); err != nil {
+	labelCtx, cancelLabels := context.WithTimeout(context.Background(), nicDaemonLabelRemovalTimeout(len(waitLabels)))
+	if err := restoreNICDaemonWaitLabel(labelCtx, clientset, waitLabels); err != nil {
 		errs = append(errs, err)
 	}
 	cancelLabels()
@@ -1044,25 +1068,28 @@ func nicDaemonLabelRemovalTimeout(nodes int) time.Duration {
 	return defaults.K8sCleanupTimeout + time.Duration(nodes)*defaults.NICDaemonNodePatchInterval
 }
 
-// removeNICDaemonWaitLabel removes nicDaemonWaitLabel from nodes. A node that
-// no longer exists is skipped. Every node is patched whatever happens to the
-// others, and the error names each node that may still carry the label.
-func removeNICDaemonWaitLabel(ctx context.Context, clientset k8sclient.Interface, nodes []string) error {
-	patch, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"labels": map[string]any{nicDaemonWaitLabel: nil}},
-	})
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to encode the node label patch", err)
-	}
+// restoreNICDaemonWaitLabel sets nicDaemonWaitLabel on each node back to the
+// value in waitLabels, removing it where that is nil. A node that no longer
+// exists is skipped. Every node is patched whatever happens to the others,
+// and the error names each node that may still carry the daemon's value.
+func restoreNICDaemonWaitLabel(ctx context.Context, clientset k8sclient.Interface, waitLabels map[string]*string) error {
+	nodes := slices.Sorted(maps.Keys(waitLabels))
 	errs := make([]error, len(nodes))
 	var g errgroup.Group
 	g.SetLimit(defaults.NICDaemonNodePatchConcurrency)
 	for i, node := range nodes {
 		g.Go(func() error {
+			patch, err := json.Marshal(map[string]any{
+				"metadata": map[string]any{"labels": map[string]any{nicDaemonWaitLabel: waitLabels[node]}},
+			})
+			if err != nil {
+				errs[i] = errors.Wrap(errors.ErrCodeInternal, "failed to encode the label patch for node "+node, err)
+				return nil
+			}
 			_, patchErr := clientset.CoreV1().Nodes().Patch(ctx, node, types.MergePatchType, patch, metav1.PatchOptions{})
 			if patchErr != nil && !apierrors.IsNotFound(patchErr) {
 				errs[i] = errors.Wrap(errors.ErrCodeInternal,
-					"failed to remove the label "+nicDaemonWaitLabel+" from node "+node, patchErr)
+					"failed to restore the label "+nicDaemonWaitLabel+" on node "+node, patchErr)
 			}
 			return nil
 		})

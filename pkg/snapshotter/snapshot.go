@@ -83,7 +83,8 @@ type NodeSnapshotter struct {
 // on a GPU node. Otherwise, it runs collectors locally in parallel.
 // Individual collector failures are logged and skipped — the snapshot
 // contains all measurements that could be successfully collected. The network
-// collector fails the snapshot only when AICR_REQUIRE_NETWORK_TOPOLOGY is set.
+// collector, by failing or by reporting no topology, fails the snapshot only
+// when AICR_REQUIRE_NETWORK_TOPOLOGY is set.
 func (n *NodeSnapshotter) Measure(ctx context.Context) error {
 	if n.AgentConfig != nil {
 		return n.measureWithAgent(ctx)
@@ -346,12 +347,13 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 	}
 
 	// collectNetwork runs the network collector, which is inactive unless
-	// --cluster-config or --discover-network asked for it. Its failure
-	// fails the snapshot only when requireNetworkTopologyEnv is set.
+	// --cluster-config or --discover-network asked for it. Its failure, or
+	// its reporting no topology, fails the snapshot only when
+	// requireNetworkTopologyEnv is set.
 	collectNetwork := func(ctx context.Context, c collector.Collector) func() error {
 		const name = "network"
 		if parseRequireNetworkTopologyEnv() {
-			return func() error { return collect(ctx, name, c) }
+			return func() error { return collect(ctx, name, requiredTopology{c}) }
 		}
 		return func() error {
 			if err := collect(ctx, name, c); err != nil {
@@ -373,6 +375,20 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 	g.Go(collectNetwork(gctx, n.Factory.CreateNetworkCollector()))
 
 	return g.Wait()
+}
+
+// requiredTopology turns the network collector's "nothing to emit" into an
+// error, for a run that set requireNetworkTopologyEnv.
+type requiredTopology struct{ collector.Collector }
+
+func (r requiredTopology) Collect(ctx context.Context) (*measurement.Measurement, error) {
+	m, err := r.Collector.Collect(ctx)
+	if err == nil && m == nil {
+		return nil, errors.New(errors.ErrCodeNotFound,
+			"network topology is required ("+requireNetworkTopologyEnv+") but the network collector reported none: "+
+				"discovery found no east-west NIC group on the selected nodes")
+	}
+	return m, err
 }
 
 // hasGPUData returns true when snap contains a GPU measurement with gpu-count > 0.
@@ -457,8 +473,8 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 // snapshot without the NetworkTopology measurement the run asked for. It
 // repeats networkTopologySkipNotice, which is otherwise only in the agent's
 // streamed logs. A run that asked for the nic-configuration-daemon bootstrap
-// fails instead: an agent image that predates requireNetworkTopologyEnv
-// skips a failed discovery where a current one fails the snapshot.
+// fails instead: a current agent fails the snapshot itself, so only an agent
+// image that predates requireNetworkTopologyEnv returns one without it.
 func checkNetworkTopology(config *AgentConfig, snap *Snapshot) error {
 	if !config.DiscoverNetwork {
 		return nil
@@ -471,8 +487,8 @@ func checkNetworkTopology(config *AgentConfig, snap *Snapshot) error {
 	if config.BootstrapNICDaemon {
 		return errors.New(errors.ErrCodeInternal,
 			"the agent returned a snapshot with no NetworkTopology measurement on a --bootstrap-nic-daemon run: "+
-				"network discovery failed in the agent, and the agent image did not fail the snapshot "+
-				"(an image older than this CLI ignores "+requireNetworkTopologyEnv+")")
+				"network discovery failed or found no east-west NIC group, and the agent did not fail the snapshot, "+
+				"which an agent image older than this CLI does because it ignores "+requireNetworkTopologyEnv)
 	}
 	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent")
 	warnDeprecated(networkTopologySkipNotice)

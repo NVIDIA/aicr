@@ -77,11 +77,12 @@ const (
 // NICDaemonReadyTimeout bounds the wait for the daemon's pods to become
 // Ready; it matches the 5 minutes k8s-launch-kit allows its own bootstrap,
 // which the image pull on every node dominates. NICDeviceWaitTimeout bounds
-// the wait for each daemon node to publish a NicDevice once its pod is Ready.
+// the one wait, started once the pods are Ready, for every daemon node to
+// have published a NicDevice.
 // NICDaemonTeardownTimeout bounds the wait for the daemon's namespace to
 // finish deleting, and matches k8s-launch-kit's own namespace wait.
-// NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes a
-// bootstrap watch early. NICDaemonDiagnosisTimeout bounds the reads that
+// NICDaemonWatchRetryDelay spaces re-lists after the apiserver fails a
+// bootstrap list or watch, or closes the watch early. NICDaemonDiagnosisTimeout bounds the reads that
 // explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
 // warning events quoted there. NICDaemonNodePatchConcurrency caps the
 // parallel node patches that remove the daemon's node label, and
