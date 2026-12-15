@@ -209,55 +209,29 @@ func TestApplyRuntimeInventoryGrantsOnGKE(t *testing.T) {
 	}
 }
 
-// A granted ref deploys after every enabled component that installs CRDs it
-// watches, because the controller discovers those kinds only when it starts.
-// It names no component the recipe does not enable: an absent dependency fails
-// resolution, and ordering after a disabled one orders after nothing.
-func TestGrantedRuntimeInventoryOrdersAfterCRDProviders(t *testing.T) {
+// k8s-aibom v1.7.0 discovers Dynamo and NIMService CRDs installed later.
+func TestGrantedRuntimeInventoryHasNoWorkloadOperatorDependencies(t *testing.T) {
 	t.Parallel()
 
-	gpuOperator := ComponentRef{Name: "gpu-operator", Type: ComponentTypeHelm}
-	tests := []struct {
-		name     string
-		refs     []ComponentRef
-		wantDeps []string
-	}{
-		{name: "no provider", refs: []ComponentRef{gpuOperator}},
-		{
-			name: "enabled dynamo-platform",
-			refs: []ComponentRef{gpuOperator,
-				{Name: "dynamo-platform", Type: ComponentTypeHelm}},
-			wantDeps: []string{"dynamo-platform"},
-		},
-		{
-			name: "both providers enabled",
-			refs: []ComponentRef{gpuOperator,
-				{Name: "k8s-nim-operator", Type: ComponentTypeHelm},
-				{Name: "dynamo-platform", Type: ComponentTypeHelm}},
-			wantDeps: []string{"dynamo-platform", "k8s-nim-operator"},
-		},
-		{
-			name: "declined dynamo-platform",
-			refs: []ComponentRef{gpuOperator,
-				{Name: "dynamo-platform", Type: ComponentTypeHelm,
-					Overrides: map[string]any{"install": false}}},
+	result := &RecipeResult{
+		Criteria: &Criteria{Service: CriteriaServiceGKE},
+		ComponentRefs: []ComponentRef{
+			{Name: "gpu-operator", Type: ComponentTypeHelm},
+			{Name: "dynamo-platform", Type: ComponentTypeHelm},
+			{Name: "k8s-nim-operator", Type: ComponentTypeHelm},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result := &RecipeResult{
-				Criteria:      &Criteria{Service: CriteriaServiceGKE},
-				ComponentRefs: tt.refs,
-			}
-			if err := applyRuntimeInventoryMode(result, RuntimeInventoryEnabled); err != nil {
-				t.Fatalf("applyRuntimeInventoryMode: %v", err)
-			}
-			got := result.GetComponentRef(runtimeInventoryComponentName).DependencyRefs
-			if !slices.Equal(got, tt.wantDeps) {
-				t.Errorf("granted dependencyRefs = %v, want %v", got, tt.wantDeps)
-			}
-		})
+	if err := applyRuntimeInventoryMode(result, RuntimeInventoryEnabled); err != nil {
+		t.Fatalf("applyRuntimeInventoryMode: %v", err)
+	}
+	ref := result.GetComponentRef(runtimeInventoryComponentName)
+	if ref == nil {
+		t.Fatal("k8s-aibom was not granted")
+	}
+	for _, operator := range []string{"dynamo-platform", "k8s-nim-operator"} {
+		if slices.Contains(ref.DependencyRefs, operator) {
+			t.Errorf("granted k8s-aibom depends on %s: %v", operator, ref.DependencyRefs)
+		}
 	}
 }
 

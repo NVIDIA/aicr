@@ -57,9 +57,6 @@ func TestK8sAIBOMStockAdoption(t *testing.T) {
 		opts         []recipe.BuildOption
 		wantDeclared bool
 		wantEnabled  bool
-		// wantAfter names a component k8s-aibom must follow in
-		// DeploymentOrder because it installs CRDs the controller watches.
-		wantAfter string
 		// wantRecorded and wantMode are asserted separately, against
 		// RuntimeInventoryMode()'s two return values. Comparing the mode
 		// alone would collapse two distinct states into "": no configuration
@@ -89,7 +86,6 @@ func TestK8sAIBOMStockAdoption(t *testing.T) {
 			}(),
 			wantDeclared: true,
 			wantEnabled:  true,
-			wantAfter:    "dynamo-platform",
 		},
 		{
 			name:         "generation-time opt-out declines it on the target",
@@ -113,7 +109,6 @@ func TestK8sAIBOMStockAdoption(t *testing.T) {
 			opts:         []recipe.BuildOption{recipe.WithRuntimeInventoryMode(recipe.RuntimeInventoryEnabled)},
 			wantDeclared: true,
 			wantEnabled:  true,
-			wantAfter:    "dynamo-platform",
 			wantRecorded: true,
 			wantMode:     recipe.RuntimeInventoryEnabled,
 		},
@@ -188,9 +183,7 @@ func TestK8sAIBOMStockAdoption(t *testing.T) {
 			if got := ref.IsEnabled(); got != tt.wantEnabled {
 				t.Errorf("IsEnabled() = %v, want %v", got, tt.wantEnabled)
 			}
-			// The dynamo overlay's ref is ordering-only, so the values file
-			// must still come from the declaring recipe; losing it would ship
-			// chart defaults instead of AICR's secure values.
+			// The values file must come from the declaring recipe.
 			if ref.ValuesFile != "components/k8s-aibom/values.yaml" {
 				t.Errorf("valuesFile = %q, want components/k8s-aibom/values.yaml", ref.ValuesFile)
 			}
@@ -198,26 +191,16 @@ func TestK8sAIBOMStockAdoption(t *testing.T) {
 				t.Errorf("in DeploymentOrder = %v, want %v: enabled state and emission disagree",
 					got, tt.wantEnabled)
 			}
-			if tt.wantAfter != "" {
-				assertDeploysAfter(t, result.DeploymentOrder, stockAdoptionComponent, tt.wantAfter)
-			}
+			assertNoDynamoDependency(t, ref)
 		})
 	}
 }
 
-// assertDeploysAfter fails unless component follows provider in order. The
-// k8s-aibom controller discovers the kinds it watches when it starts, so
-// deploying it before the component that installs their CRDs leaves those
-// kinds unwatched until the controller restarts.
-func assertDeploysAfter(t *testing.T, order []string, component, provider string) {
+// k8s-aibom v1.7.0 starts watching Dynamo CRDs when they appear.
+func assertNoDynamoDependency(t *testing.T, ref *recipe.ComponentRef) {
 	t.Helper()
-	ci, pi := slices.Index(order, component), slices.Index(order, provider)
-	if ci < 0 || pi < 0 {
-		t.Fatalf("deploymentOrder %v is missing %q or %q", order, component, provider)
-	}
-	if ci < pi {
-		t.Errorf("%s deploys at %d, before %s at %d; it must follow the component that installs the CRDs it watches",
-			component, ci, provider, pi)
+	if slices.Contains(ref.DependencyRefs, "dynamo-platform") {
+		t.Errorf("%s depends on dynamo-platform: %v", ref.Name, ref.DependencyRefs)
 	}
 }
 
@@ -424,7 +407,7 @@ func TestEveryGKEDynamoRecipeAcceptsTheOptIn(t *testing.T) {
 					t.Fatal("k8s-aibom is declared but declined on a GKE dynamo recipe; " +
 						"the pairing is qualified, so the overlay's decline is stale")
 				}
-				assertDeploysAfter(t, base.DeploymentOrder, "k8s-aibom", "dynamo-platform")
+				assertNoDynamoDependency(t, ref)
 			}
 
 			result, err := recipe.NewBuilder(recipe.WithVersion(stockAdoptionVersion)).
@@ -433,12 +416,15 @@ func TestEveryGKEDynamoRecipeAcceptsTheOptIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildFromCriteria() error = %v, want the opt-in accepted", err)
 			}
-			for _, n := range []string{"k8s-aibom", "grove", "dynamo-platform"} {
+			for _, n := range []string{stockAdoptionComponent, "grove", "dynamo-platform"} {
 				if ref := result.GetComponentRef(n); ref == nil || !ref.IsEnabled() {
-					t.Errorf("%s is not enabled after the opt-in", n)
+					t.Fatalf("%s is not enabled after the opt-in", n)
+				}
+				if !slices.Contains(result.DeploymentOrder, n) {
+					t.Errorf("%s is missing from DeploymentOrder after the opt-in", n)
 				}
 			}
-			assertDeploysAfter(t, result.DeploymentOrder, "k8s-aibom", "dynamo-platform")
+			assertNoDynamoDependency(t, result.GetComponentRef(stockAdoptionComponent))
 		})
 	}
 

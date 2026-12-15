@@ -63,16 +63,6 @@ spec:
         - gpu-operator
         - kai-scheduler
 
-    # Ordering only -- the k8s-aibom ref and its values come from
-    # h100-gke-cos-inference. The controller discovers the workload kinds it
-    # watches when it starts, so it must deploy after dynamo-platform installs
-    # the DynamoGraphDeployment CRDs; started first, it would not watch graphs
-    # until it restarts.
-    - name: k8s-aibom
-      type: Helm
-      dependencyRefs:
-        - dynamo-platform
-
   validation:
     deployment:
       checks:
