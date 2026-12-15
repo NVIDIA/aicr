@@ -43,7 +43,6 @@ import (
 	"path/filepath"
 
 	"aicr.run/pkg/bundler/deployer"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
 )
@@ -221,10 +220,10 @@ func writeVendoredHelmFolder(
 // them at install time. Mirrors writeValueFiles for the non-vendored
 // path; extracted so the nesting transformation lives in one place.
 func writeNestedValueFiles(folderDir string, c Component, subchart string) error {
-	static, dynamic, _ := component.SplitDynamicValues(c.Values, c.DynamicPaths)
+	split := splitDynamicPaths(c.Values, c.DynamicPaths)
 
-	staticNested := nestUnderSubchart(static, subchart)
-	dynamicNested := nestUnderSubchart(dynamic, subchart)
+	staticNested := nestUnderSubchart(split.static, subchart)
+	dynamicNested := nestUnderSubchart(split.dynamic, subchart)
 	// nestUnderSubchart returns nil for empty maps so we don't emit
 	// `<subchart>: {}`. WriteValuesFile is happy with nil — it writes
 	// an empty document, matching the existing behavior.

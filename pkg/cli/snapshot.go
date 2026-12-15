@@ -246,7 +246,7 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 	if requireGPU && runtimeClass != "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"--require-gpu and --runtime-class are mutually exclusive; "+
-				"--runtime-class runs the agent under that RuntimeClass and does not itself request a GPU allocation; it needs --node-selector to reach GPU nodes")
+				"prefer --runtime-class, which provides nvidia-smi access via the container runtime without consuming a GPU allocation")
 	}
 
 	// Parse output format. The config-provided format only kicks in
@@ -567,13 +567,13 @@ func snapshotCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:     "require-gpu",
 			Sources:  cli.EnvVars("AICR_REQUIRE_GPU"),
-			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In privileged agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
+			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
 			Name:     "runtime-class",
 			Sources:  cli.EnvVars("AICR_RUNTIME_CLASS"),
-			Usage:    "Set runtimeClassName on the agent pod (e.g. nvidia); does not itself request a GPU allocation. Disables GPU node auto-targeting, so pass --node-selector to place the agent on GPU nodes. Mutually exclusive with --require-gpu.",
+			Usage:    "Set runtimeClassName on the agent pod for nvidia-smi access without consuming a GPU. Use with --node-selector to target GPU nodes.",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
@@ -602,7 +602,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:     "limits",
-			Usage:    "Override agent container resource limits as a comma-separated list of name=quantity pairs (e.g. 'cpu=1,memory=2Gi,ephemeral-storage=2Gi'). Unspecified resources keep their built-in defaults. With --require-gpu in privileged mode, the default nvidia.com/gpu=1 is applied only when --limits does not already contain that key. An explicit --limits nvidia.com/gpu=N wins.",
+			Usage:    "Override agent container resource limits as a comma-separated list of name=quantity pairs (e.g. 'cpu=1,memory=2Gi,ephemeral-storage=2Gi'). Unspecified resources keep their built-in defaults. With --require-gpu, the default nvidia.com/gpu=1 is applied only when --limits does not already contain that key; an explicit --limits nvidia.com/gpu=N wins.",
 			Sources:  cli.EnvVars("AICR_LIMITS"),
 			Category: catAgentDeployment,
 		},
@@ -668,8 +668,7 @@ The snapshot process:
   6. Clean up the Job (optionally keep RBAC for reuse)
 
 The snapshot Job must run on a GPU node to collect GPU hardware information
-(PCI device enumeration from sysfs, and the driver version from the loaded
-kernel module). In heterogeneous clusters
+(nvidia-smi, device properties, driver version). In heterogeneous clusters
 with both CPU and GPU nodes, use --node-selector to ensure the Job lands
 on a GPU node. Before GPU Operator is installed, use the node name or a
 user-defined label; after installation, nvidia.com/gpu.present=true is
@@ -695,7 +694,7 @@ Combined node selector and custom tolerations:
     --toleration dedicated=user-workload:NoSchedule \
     --output cm://default/aicr-snapshot
 
-Run under a runtime class without requesting a GPU (needs --node-selector to reach GPU nodes):
+CDI environment where all GPUs are allocated (use runtime class instead of requesting a GPU):
   aicr snapshot \
     --runtime-class nvidia \
     --node-selector nvidia.com/gpu.present=true \

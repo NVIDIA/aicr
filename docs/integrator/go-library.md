@@ -511,18 +511,6 @@ if err != nil {
 }
 ```
 
-`LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
-(`metadata.catalog`) with the Client's catalog. A recipe from the embedded
-catalog of another `aicr` release loads against the embedded catalog. Any
-other difference is deprecated: through v1.x the recipe loads, once any
-artifact provenance checks have passed, a warning is
-logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
-Read its fields and methods, such as `RemovedIn` and `URL()`, from the
-returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
-return `ErrCodeInvalidRequest`, except for one case the entry lists as still
-loading and two it lists as not settled. See
-[Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
-
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -586,13 +574,6 @@ are created. The other facade options cover the production-controller knobs:
   to `ValidateSettings().ServiceAccountName`, which names the snapshot agent's
   ServiceAccount. Not in v1.0.0 or earlier. See
   [Running under a pre-provisioned ServiceAccount](../user/validation.md#running-under-a-pre-provisioned-serviceaccount).
-- `WithValidationBundle(dir)` names the directory of the bundle, as
-  `aicr bundle` wrote it, that deployed the recipe. The
-  `secondary-network-attachment` check then probes the networks that bundle's
-  deployer rendered, and its verdict needs a validator image that reads
-  validation input version 3. A directory that is not a bundle fails with
-  `ErrCodeNotFound`, `--no-cluster` included. The `aicr validate --bundle`
-  flag. Not in v1.4.0 or earlier.
 
 `PreflightSkipChecks(ctx, recipe, opts...)` runs only the skip-list guard
 from `ValidateState`, with no Kubernetes call, so a caller that does its own
@@ -815,7 +796,7 @@ or earlier either; `RenderCNCFEvidenceWithResult`,
 
 ## Recipe sources
 
-AICR exposes four production recipe sources; pick one via
+AICR exposes three production recipe sources; pick one via
 `aicr.WithRecipeSource`:
 
 | Source | Constructor | Status |
@@ -823,55 +804,12 @@ AICR exposes four production recipe sources; pick one via
 | Embedded | `aicr.EmbeddedSource()` | Production. Uses only AICR's built-in recipe data with no external overlay. |
 | Local filesystem | `aicr.FilesystemSource(path)` | Production. Use a directory containing a `registry.yaml` (layered over the embedded recipe data). |
 | OCI registry | `aicr.OCISource(repository, digest)` | Production. Pulls one immutable, digest-pinned recipe catalog into a private per-Client workspace. |
-| Composed catalogs | `aicr.ComposedSource(catalogs...)` | Production. Unions several named catalogs by graph; see below. |
 
 `EmbeddedSource` resolves against the recipe data compiled into the
 AICR binary — no filesystem path required. Use it when you want AICR's
 bundled recipe data and no local overrides. `FilesystemSource`
 layers an external directory over that same embedded data, so files in
-the directory override their embedded equivalents. The Client reads the
-directory once, at construction, and serves every later read from those
-bytes, so edits after construction are not seen. The capture takes at most
-20,000 files and 128 MiB, VCS metadata included, and only regular files it
-is permitted to read. Without an artifact inventory, a directory it refuses still loads
-until v2.0.0: the Client reads its files as they are needed, so later edits
-can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
-`ExternalFilesystemSource` behaves the same way, except on a
-case-insensitive filesystem such as the macOS default, where, without an
-active artifact inventory, it is read as files are needed and records no
-`metadata.catalog`. This case-insensitive fallback
-(`recipe.IsCatalogCaseInsensitive`) is not deprecated and stays after
-v2.0.0. See
-[Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
-
-### Composed catalogs
-
-`ComposedSource` unions several named catalogs, the SDK form of the repeatable
-`--with` flag. Each argument is one catalog: `aicr.EmbeddedSource()` is the
-built-in catalog, named `nvidia`, and `aicr.ExternalFilesystemSource(dir)` is a
-directory catalog whose `registry.yaml` declares `metadata.name`.
-`aicr.CatalogSource(ref)` maps a `--with` value (`"nvidia"` or a directory) to
-the right source.
-
-```go
-client, err := aicr.NewClientContext(ctx,
-	aicr.WithRecipeSource(aicr.ComposedSource(
-		aicr.EmbeddedSource(),
-		aicr.ExternalFilesystemSource("/etc/aicr/partner-catalog"),
-	)),
-)
-```
-
-The result does not depend on argument order. Two catalogs that declare the
-same name, or define the same component, validator, overlay, mixin or file,
-fail `NewClientContext` with an error naming both; so does an overlay whose
-`spec.base` or `spec.mixins` entry no composed catalog defines. Leave
-`EmbeddedSource` out to compose only directory catalogs, in which case no
-embedded file is read. `ComposedSource(...).WithOverride(dir)` layers one more
-directory over the composition with last-wins precedence, as `--data` does.
-Only the embedded and filesystem sources can be composed in this release.
-`Config.RecipeSource` returns a `ComposedSource` when `spec.recipe.catalogs` is
-set. See [Composing catalogs](data-extension.md#composing-catalogs).
+the directory override their embedded equivalents.
 
 ### Digest-pinned OCI recipe sources
 
@@ -968,54 +906,12 @@ client, err := aicr.NewClient(
   `AICR_ALLOWED_INTENTS`, and `AICR_ALLOWED_OS` environment variables.
   It returns `nil` when none are set — `WithAllowLists` treats a `nil`
   `AllowLists` as allow-all, so the result is always safe to pass straight
-  to `WithAllowLists`. It accepts only the built-in criteria values, so it
-  rejects a value that only a `FilesystemSource` catalog defines.
-- **`WithAllowListsFromEnv()`** reads the same variables, but parses them
-  against the Client's own catalog. When the policy comes from those
-  variables and the source is not embedded, use it instead of the two options
-  above. Construction loads the catalog to learn its values. By default, a
-  value that is neither built in nor defined by the catalog fails
-  construction; with `AICR_CRITERIA_STRICT=1`, a value only the catalog
-  defines fails it too ([strict mode](data-extension.md#strict-mode--gating-the-oss-catalog)).
-  Construction does not check that the catalog has a recipe for a value; a
-  request for one it has none for fails at resolution. It replaces any
-  `WithAllowLists`, so with the variables unset the Client accepts every
-  value: a caller whose policy comes from its own configuration keeps
-  `WithAllowLists` and does not add this option.
-- **`WithRequiredCatalogCapture()`** makes construction fail with
-  `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
-  loading it uncaptured with no catalog identity. When the capture refuses the
-  directory, the error names the reason and the fix. With an artifact
-  inventory (`artifacts/inventory.yaml`), composing the inventory captures the
-  catalog instead, so a refusal there fails construction with its own error
-  and no remedy. A catalog directory the process cannot read or search fails
-  earlier, when the directory is first opened, also without a remedy.
+  to `WithAllowLists`.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
-
-A constructed Client reports what it serves:
-
-- **`Client.AllowLists()`** returns a copy of the allowlists that fence its
-  resolve path, or `nil` when none were set. With `WithAllowListsFromEnv` this
-  is the parsed result. An empty `AllowLists`, as from
-  `WithAllowLists(&aicr.AllowLists{})`, restricts nothing but is returned as a
-  non-nil empty copy, so check its lists, not only `nil`, to tell whether a
-  value is restricted.
-- **`Client.CatalogIdentity()`** returns the catalog's mode and content
-  digest, as each recipe it resolves records them in `metadata.catalog`. The
-  identity is `nil` for a directory that was not captured, and the error is
-  set for a nil or closed Client.
-- **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
-  every values file and manifest its recipes read: each overlay's own recipe
-  and the base recipe. It returns `INVALID_REQUEST` naming every missing file
-  such a recipe reads, or when an overlay's own recipe does not resolve. A
-  registry entry's health check (`healthCheck.assertFile`) is required too,
-  whether or not any recipe uses the component. It logs other missing
-  references as warnings. It is
-  stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
@@ -1160,17 +1056,10 @@ if report.FailsRun() {
 - Object names are compared only when `From` is a bundle directory, because
   only a bundle records the merged values. `report.ObjectNamesCompared` says
   whether they were, and `ObjectNamesSkipped` says why not.
-- `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
-  for objects the crossed records name that carry no deployer ownership
-  marker, and the CRD owner check, which lists the CRDs the target installs
-  from manifest files that another Helm release, or no release, owns, and
-  reads every CRD on the cluster to do so; `upgrade.CRDOwnersReport` says
-  which CRDs it covers. Nil runs them only on a cluster
-  read, a pointer to `true` runs them for any source, and a pointer to
-  `false` suppresses both even on a cluster read. A failure of either is
-  reported in its section rather than returned as an error, unless the
-  caller's own context ended, which returns `ErrCodeCanceled` or
-  `ErrCodeTimeout`.
+- `ScanAtRisk` (`*bool`) controls the advisory scan for objects the crossed
+  records name that carry no deployer ownership marker. Nil scans only on a
+  cluster read, a pointer to `true` scans for any source, and a pointer to
+  `false` suppresses it even on a cluster read.
 - `OperatorNamespace` is where a cluster read finds the AICR Operator's plans,
   which version the Argo CD `Application`s the operator wrote. Empty selects
   `aicr-system`, where the operator's chart installs.
@@ -1549,8 +1438,7 @@ derive step rather than the load step.
 | `CNCFEvidenceOptions()` | `spec.validate.evidence.cncf` |
 | `SnapshotAgentConfig()` | `spec.snapshot.agent` + `.execution` (**not** `.output`) |
 | `SnapshotOutputOptions()` | `spec.snapshot.output` |
-| `RecipeSource()` | `spec.recipe.catalogs` (a `ComposedSource` of `CatalogSource` values), else `spec.recipe.data` |
-| `CatalogList()` | `spec.recipe.catalogs`, each entry whole (`nil` when unset) |
+| `RecipeSource()` | `spec.recipe.data` |
 | `RecipeCriteria(reg)` | `spec.recipe.criteria` |
 | `RecipeResolveOptions()` | `spec.recipe.profile`, `spec.recipe.configuration.slurm.accounting.mode`, `spec.recipe.configuration.runtimeInventory.mode`, `spec.recipe.configuration.gke.tcpxoInterfaces` |
 | `RecipeProfile()` / `RecipeAccountingMode()` / `RecipeRuntimeInventoryMode()` / `RecipeGKETCPXOInterfaces()` | the same four, raw, for callers applying their own precedence first |
@@ -1582,7 +1470,7 @@ guarantee.
 
 ### What `BundleOptions()` does and does not carry
 
-`BundleOptions()` returns 21 bundler settings (those `spec.bundle.deployment`,
+`BundleOptions()` returns 20 bundler settings (those `spec.bundle.deployment`,
 `spec.bundle.scheduling` and `spec.bundle.runtimeMetrics` configure, plus the
 two attestation flags the bundler itself reads) as plain fields — not a built `Config` — so you read and
 override individual settings directly, the same as `ValidateSettings()`. It
@@ -1600,7 +1488,7 @@ opts.Nodes = 32 // caller wins, visibly
 `Config` is still on the struct, as an escape hatch: when you already have a
 fully built `*BundleConfig` from something the flat fields cannot express (a
 CLI-flag-only setting such as `Version` or `Serial`, or a config object you
-mutate in place), set it and it wins outright over the 21 bundler-config flat
+mutate in place), set it and it wins outright over the 20 bundler-config flat
 fields (`Deployer` through `ArgoCD`) and over `Split`, which follows them
 and is caller-set only: no config file setting derives it. `BundleOptions()`
 leaves `Config` and `Split` unset. `Config` does NOT override `Attester`, `OIDCResolve`,
@@ -2489,15 +2377,9 @@ Versioning][semver]:
 Nothing in `pkg/client/v1` is removed without first being marked deprecated for
 the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-— two minor releases before v1.0, and after v1.0 the next major. The one
-exception is an identifier that belongs to a preview component and acts only on
-state that component wrote: it may go in the release that removes the
-component, announced in
-[`docs/user/deprecations.md`](https://github.com/NVIDIA/aicr/blob/main/docs/user/deprecations.md)
-and the release notes rather than by a `// Deprecated:` marker (see
-[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
+— two minor releases before v1.0, and after v1.0 the next major.
 
-A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
+The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
 
 ```go
 // OldName is a hypothetical method, shown only to illustrate the marker.
@@ -2506,36 +2388,12 @@ A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 func (c *Client) OldName(...) { ... }
 ```
 
-For an identifier this is deliberately not a runtime warning. `staticcheck`
-reports `SA1019` for every use of a deprecated identifier, so the notice arrives
-in your build — at the point you can act on it — rather than in a log line from
-a production run.
+This is deliberately not a runtime warning. `staticcheck` reports `SA1019` for
+every use of a deprecated identifier, so the notice arrives in your build — at
+the point you can act on it — rather than in a log line from a production run.
 `go doc`, `gopls`, and every major Go IDE surface the same paragraph. If you run
 `staticcheck` (or `golangci-lint` with the `staticcheck` linter enabled) in CI,
 you get the deprecation channel for free with no AICR-specific tooling.
-
-A deprecated behavior has no identifier to mark, so it warns through `slog` at
-run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Three are active. The first two fail from v2.0.0, and
-the third does with the exceptions its bullet names:
-
-- `NewClient` and `NewClientContext` still load a `--data` directory the
-  startup capture refuses. See
-  [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
-- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
-  output path inside the directory of a `FilesystemSource` or
-  `ExternalFilesystemSource`.
-  Call `Client.CheckOutputPath` with the path of any other output you write,
-  such as a serialized recipe. See
-  [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
-- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
-  other than the Client's. A recipe from the embedded catalog of another
-  `aicr` release, loaded against the embedded catalog, is not deprecated and
-  logs at info level only. From v2.0.0 the two methods return
-  `ErrCodeInvalidRequest`, except for one case the entry lists as still
-  loading and two it lists as not settled. `RecipeResult.CatalogNotice`
-  reports the deprecated case as well. See
-  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

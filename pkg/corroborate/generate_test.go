@@ -25,8 +25,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aicr.run/pkg/recipe"
 )
 
 const fixtureGCS = "testdata/gcs"
@@ -66,38 +64,6 @@ func readIndex(t *testing.T, path string) Index {
 		t.Fatalf("parse index.json: %v", err)
 	}
 	return idx
-}
-
-func TestGenerateServiceDisplayNames(t *testing.T) {
-	out, idx := generateInto(t, "")
-	data, err := os.ReadFile(filepath.Join(out, "data", "index.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		Groups []struct {
-			Service     string `json:"service"`
-			DisplayName string `json:"displayName"`
-		} `json:"groups"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"eks": "Amazon Elastic Kubernetes Service", "gke": "Google Kubernetes Engine"}
-	if len(payload.Groups) != len(want) {
-		t.Fatalf("groups = %d, want %d", len(payload.Groups), len(want))
-	}
-	for _, group := range payload.Groups {
-		if group.DisplayName != want[group.Service] {
-			t.Errorf("service %q displayName = %q, want %q", group.Service, group.DisplayName, want[group.Service])
-		}
-	}
-	if !reflect.DeepEqual(idx.Criteria[AxisService], []string{"eks", "gke"}) {
-		t.Errorf("service filter IDs changed: %v", idx.Criteria[AxisService])
-	}
-	if idx.Schema != "aicr-corroboration/v1" {
-		t.Errorf("schema changed: %q", idx.Schema)
-	}
 }
 
 // findRow returns the row from the NEWEST-version grid (Versions[0]) — the
@@ -849,50 +815,6 @@ func TestAggregateResilience(t *testing.T) {
 	}
 }
 
-// Runs published before an accelerator rename and runs published after it
-// belong to one recipe. They aggregate at the current coordinate under the
-// current recipe name, with both signers' history, instead of the later runs
-// being skipped as a second coordinate claiming the name.
-func TestAggregateMergesEarlierAcceleratorSpelling(t *testing.T) {
-	mk := func(dash, recipeName, signerID string) *signerRun {
-		return &signerRun{
-			meta: RunMeta{
-				Coordinate: RunMetaCoordinate{Group: "rke2", Dashboard: dash, Tab: "training"},
-				Recipe:     recipeName,
-				// A source is identified by its issuer and identity together.
-				Signer: RunMetaSigner{IDHash: signerID, Issuer: "https://issuer.example", Identity: "id-" + signerID},
-			},
-			statuses: map[string]map[string]string{},
-		}
-	}
-	got := aggregate([]*signerRun{
-		mk("vr200-ubuntu", "vr200-rke2-ubuntu-training", "s1"),
-		mk("vera-rubin-nvl72-ubuntu", "vera-rubin-nvl72-rke2-ubuntu-training", "s2"),
-		mk("h100-ubuntu", "h100-rke2-ubuntu-training", "s3"),
-	})
-
-	const current = "rke2/vera-rubin-nvl72-ubuntu/training"
-	agg, ok := got[current]
-	if !ok {
-		t.Fatalf("no aggregate at %s; got %v", current, keysOf(got))
-	}
-	if _, earlier := got["rke2/vr200-ubuntu/training"]; earlier {
-		t.Error("the earlier coordinate is still a separate aggregate")
-	}
-	if agg.name != "vera-rubin-nvl72-rke2-ubuntu-training" {
-		t.Errorf("aggregate name = %q, want the current recipe name", agg.name)
-	}
-	if len(agg.bySigner) != 2 {
-		t.Errorf("aggregate has %d signers, want the runs published under both spellings", len(agg.bySigner))
-	}
-	if string(agg.criteria.Accelerator) != "vera-rubin-nvl72" {
-		t.Errorf("criteria.accelerator = %q, want the current value", agg.criteria.Accelerator)
-	}
-	if _, ok := got["rke2/h100-ubuntu/training"]; !ok || len(got) != 2 {
-		t.Errorf("an unrelated coordinate was affected: %v", keysOf(got))
-	}
-}
-
 // TestGenerateProfiledRun pins the profile plumbing end-to-end: a run whose
 // meta.json carries "profile" and a profile-suffixed coordinate tab must
 // aggregate with the suffix stripped BEFORE criteria inversion (platform stays
@@ -1162,29 +1084,5 @@ func TestOrderVersionsNewestFirst(t *testing.T) {
 				t.Errorf("orderVersionsNewestFirst(%v) = %v, want %v", tt.versions, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestAssembleGroupsServiceDisplayNames(t *testing.T) {
-	services := append(recipe.GetCriteriaServiceTypes(), "", "any", "Custom-Service", "<custom>&\"'")
-	for _, id := range services {
-		t.Run(id, func(t *testing.T) {
-			coord := map[string]string{AxisService: id, AxisAccelerator: "h100", AxisOS: "ubuntu", AxisIntent: "training"}
-			tab := Tab{Recipe: "unchanged-recipe", Coord: coord}
-			groups := assembleGroups([]recipeTab{{coord: recipe.Coordinate{Group: id, Dashboard: "h100-ubuntu"}, tab: tab}})
-			if len(groups) != 1 {
-				t.Fatalf("groups = %v, want one", groups)
-			}
-			group := groups[0]
-			if group.Service != id || group.DisplayName != recipe.CriteriaServiceType(id).DisplayName() {
-				t.Errorf("group = %+v, want unchanged ID and canonical name", group)
-			}
-			if !reflect.DeepEqual(group.Dashboards[0].Tabs[0], tab) {
-				t.Errorf("display name changed tab identity: %+v", group.Dashboards[0].Tabs[0])
-			}
-		})
-	}
-	if got := assembleGroups(nil); len(got) != 0 {
-		t.Errorf("empty input produced groups: %v", got)
 	}
 }

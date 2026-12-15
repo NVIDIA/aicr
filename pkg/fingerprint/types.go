@@ -14,8 +14,6 @@
 
 package fingerprint
 
-import "aicr.run/pkg/recipe"
-
 // Dimension is a single fingerprint dimension. Forward-compatible with
 // ADR-007 V2 extensions: signals[] and confidence are reserved for the
 // follow-on per-signal provenance work and would be added as additional
@@ -68,15 +66,14 @@ type OSDimension struct {
 // criteria matched the cluster on which validate ran.
 type Fingerprint struct {
 	// Service is the Kubernetes service / cloud platform
-	// (eks, gke, aks, oke, kind, lke, bcm, mk8s, mistral). Sourced from
+	// (eks, gke, aks, oke, kind, lke, bcm, mk8s). Sourced from
 	// k8s.node.provider (parsed from spec.providerID); mk8s additionally
-	// requires a Nebius managed node-group label, and mistral a Metal3
-	// provider with a non-empty mistralcompute.ai/node-pool label.
+	// requires a Nebius managed node-group label.
 	Service Dimension `json:"service" yaml:"service"`
 
 	// Accelerator is the recipe-supported GPU SKU used for criteria
-	// matching (h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40,
-	// l40s, rtx-pro-6000). It is intentionally limited to the pkg/recipe
+	// matching (h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s,
+	// rtx-pro-6000). It is intentionally limited to the pkg/recipe
 	// accelerator enum: a GPU that AICR does not have recipe coverage for
 	// is left empty here (see GPUModel for the descriptive identity).
 	// Sourced from the GFD nvidia.com/gpu.product label or the PCI device ID.
@@ -121,8 +118,8 @@ type Fingerprint struct {
 // DimensionMatch is the per-dimension outcome of Match.
 //
 // "unknown" means the criteria specifies a value but the fingerprint
-// could not determine it; MatchResult.UnverifiedDimensions reports the
-// unknowns worth acting on.
+// could not determine it (e.g., recipe intent or platform are
+// recipe-author choices not detectable from cluster state).
 // "not-inferable" means the criteria specifies an opt-in-only value
 // (recipe.CriteriaRegistry.IsOptInOnly) that no measurement can ever
 // yield, so the fingerprint's captured value is recorded but cannot
@@ -174,66 +171,17 @@ type DimensionDiff struct {
 // MatchResult is the structured outcome of Fingerprint.Match.
 //
 // Matched is true when no dimension is Mismatched. Unknown and
-// not-inferable dimensions do not flip Matched to false: they surface in
-// PerDimension for the maintainer to evaluate, but the fingerprint cannot
-// disprove a match it did not capture. UnverifiedDimensions reports the
-// unknowns worth acting on.
+// not-inferable dimensions (criteria.intent / criteria.platform when
+// the fingerprint does not capture them; an opt-in-only service such as
+// generic) do not flip Matched to false: they surface in PerDimension
+// for the maintainer to evaluate, but the fingerprint cannot disprove a
+// match it does not capture or that no measurement can produce.
 //
 // PerDimension is an ordered slice so iteration is deterministic and
 // serialization is stable. Use Find for lookup by name.
 type MatchResult struct {
 	Matched      bool            `json:"matched" yaml:"matched"`
 	PerDimension []DimensionDiff `json:"perDimension" yaml:"perDimension"`
-}
-
-// unmeasurableDimensions are the criteria dimensions no measurement can ever
-// yield: they are recipe-author choices, not cluster state. MatchWith records
-// them as unknown whenever the recipe names a value, so "some dimension is
-// unknown" is true of nearly every result and distinguishes nothing on its own.
-//
-// This set restates what MatchWith encodes in its fingerprintCaptured=false
-// arguments. TestUnmeasurableDimensionsMatchMatchWith catches the drift it can
-// see from the criteria side; teaching MatchWith to capture one of these from
-// a new Fingerprint field would need the fixture extended to be caught.
-var unmeasurableDimensions = map[DimensionName]struct{}{
-	DimensionIntent:   {},
-	DimensionPlatform: {},
-}
-
-// UnverifiedDimensions names the dimensions that went unverified in a way
-// worth acting on: recorded unknown, and neither a dimension nothing could
-// have measured nor an opt-in-only criteria value. It is empty for a result
-// whose only unknowns are those.
-//
-// The opt-in-only case needs its own exclusion because MatchWith reaches
-// not-inferable only on a mismatch: a `service: generic` recipe on a cluster
-// reporting no providerID stays unknown, and would otherwise be reported as
-// unverified on every such run.
-func (r MatchResult) UnverifiedDimensions() []DimensionName {
-	var names []DimensionName
-	reg := recipe.NewCriteriaRegistry()
-	for _, d := range r.PerDimension {
-		if d.Match != DimensionUnknown {
-			continue
-		}
-		if _, structural := unmeasurableDimensions[d.Dimension]; structural {
-			continue
-		}
-		if field, ok := dimensionCriteriaFields[d.Dimension]; ok && reg.IsOptInOnly(field, d.RecipeRequires) {
-			continue
-		}
-		names = append(names, d.Dimension)
-	}
-	return names
-}
-
-// dimensionCriteriaFields maps the dimensions whose recipe value the registry
-// can classify onto its field keys. A dimension absent here has no opt-in-only
-// values to exclude.
-var dimensionCriteriaFields = map[DimensionName]recipe.CriteriaField{
-	DimensionService:     recipe.FieldService,
-	DimensionAccelerator: recipe.FieldAccelerator,
-	DimensionOS:          recipe.FieldOS,
 }
 
 // Find returns the diff for the named dimension. The second return is

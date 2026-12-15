@@ -16,7 +16,7 @@
 // long it waits: the namespaces a drain never evicts from, and the default
 // drain mode.
 //
-// Values verified against NVSentinel chart v1.36.0
+// Values verified against NVSentinel chart v1.32.0
 // (charts/node-drainer/values.yaml, templates/configmap.yaml, and
 // node-drainer/pkg/config/config.go, pkg/informers/informers.go):
 // node-drainer compiles systemNamespaces with Go's regexp at startup, so an
@@ -53,7 +53,6 @@ const (
 	DeleteAfterTimeoutPath        = "node-drainer.deleteAfterTimeoutMinutes"
 	EvictionTimeoutPath           = "node-drainer.evictionTimeoutInSeconds"
 	DrainGPUPodsPath              = "node-drainer.drainGPUPods"
-	DrainConfiguredDevicePodsPath = "node-drainer.drainOnlyConfiguredDevicePods"
 	PartialDrainEnabledPath       = "node-drainer.partialDrainEnabled"
 	GlobalPartialDrainEnabledPath = "global.partialDrainEnabled"
 )

@@ -2,46 +2,31 @@
 ---
 cluster_events:
   kubernetes:
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 100m
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
 daemonset:
   kubernetes:
     resources:
       requests:
         cpu: 100m
     targetAllocator:
-      nodeSelector:
-        pool: system
       resources:
         requests:
           cpu: 100m
       tolerations:
-        - effect: NoSchedule
-          key: dedicated
-          operator: Equal
-          value: system
+        - operator: Exists
 gateway_logs:
   kubernetes:
     autoscaler:
       targetCPUUtilization: 231
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 50m
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
     volumeClaimTemplates: []
     volumeMounts:
       - mountPath: /etc/nktp/internal-tls/server
@@ -62,16 +47,11 @@ gateway_metrics:
   kubernetes:
     autoscaler:
       targetCPUUtilization: 231
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 50m
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
     volumeClaimTemplates: []
     volumeMounts:
       - mountPath: /etc/nktp/internal-tls/server
@@ -92,16 +72,11 @@ gateway_traces:
   kubernetes:
     autoscaler:
       targetCPUUtilization: 231
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 50m
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
     volumeClaimTemplates: []
     volumeMounts:
       - mountPath: /etc/nktp/internal-tls/server
@@ -122,76 +97,46 @@ kube-state-metrics:
   deployments:
     cluster:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
     configuration:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
     networking:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
     storage:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
     unscheduled-pods:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
     workloads:
       kubernetes:
-        nodeSelector:
-          pool: system
         resources:
           requests:
             cpu: 100m
         tolerations:
-          - effect: NoSchedule
-            key: dedicated
-            operator: Equal
-            value: system
+          - operator: Exists
   kubernetes:
     resources:
       requests:
@@ -200,39 +145,24 @@ large_target_metrics:
   kubernetes:
     autoscaler:
       targetCPUUtilization: 283
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 125m
     targetAllocator:
-      nodeSelector:
-        pool: system
       resources:
         requests:
           cpu: 100m
       tolerations:
-        - effect: NoSchedule
-          key: dedicated
-          operator: Equal
-          value: system
+        - operator: Exists
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
 metrics-server:
   containerPort: 4443
   enabled: true
   hostNetwork:
     enabled: true
-  nodeSelector:
-    pool: system
   tolerations:
-    - effect: NoSchedule
-      key: dedicated
-      operator: Equal
-      value: system
+    - operator: Exists
 node-exporter:
   tolerations:
     - operator: Exists
@@ -243,49 +173,29 @@ opentelemetry-kube-stack:
     manager:
       featureGatesMap:
         operator.networkpolicy: false
-    nodeSelector:
-      pool: system
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
 otel-lgtm:
   enabled: true
-  nodeSelector:
-    pool: system
   tolerations:
-    - effect: NoSchedule
-      key: dedicated
-      operator: Equal
-      value: system
+    - operator: Exists
 priorityClass:
   preemptionPolicy: Never
 watchdog:
   kubernetes:
     autoscaler:
       targetCPUUtilization: 200
-    nodeSelector:
-      pool: system
     resources:
       requests:
         cpu: 25m
     targetAllocator:
-      nodeSelector:
-        pool: system
       resources:
         requests:
           cpu: 100m
       tolerations:
-        - effect: NoSchedule
-          key: dedicated
-          operator: Equal
-          value: system
+        - operator: Exists
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
     volumeClaimTemplates: []
     volumeMounts:
       - mountPath: /etc/nktp/internal-tls/server

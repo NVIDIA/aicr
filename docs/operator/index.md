@@ -11,7 +11,7 @@ CLI, API server and bundles work as they always have without it
 hardware profile is qualified yet. The configuration it deploys is not a preview. The
 operator renders nothing itself: every bundle it rolls out is the one the
 pinned AICR release renders, with zero diff, from the same validated and
-optimized recipes as the AICR CLI. The operator supports AICR `>=1.3.0, <2.0.0`,
+optimized recipes as the AICR CLI. The operator supports AICR `>=1.0.0, <2.0.0`,
 Kubernetes 1.34 or later, Argo CD as the deployment engine, and one homogeneous
 accelerator and OS profile per cluster. A GB200 profile, a Flux adapter and
 greenfield bootstrap follow later ([support policy](support.md)).
@@ -236,8 +236,7 @@ kubectl aicr approve "${ROLLOUT}" --expires 2h --reason "Maintenance window"
 
 A `manual` transition whose record has steps after its `apply` step pauses once
 that release is applied; do those steps, then run `kubectl aicr acknowledge` on
-the rollout. A step that applies only when the apply failed, such as a recovery
-step, needs nothing here: reaching the pause means the apply succeeded. A record that names no `apply` step, as most do in AICR v1.3.0 and
+the rollout. A record that names no `apply` step, as most do in AICR v1.3.0 and
 earlier, pauses there for all of its steps.
 
 [Day-2 operations](operations.md) covers reading status, approvals, pausing,

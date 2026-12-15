@@ -103,10 +103,6 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 	if a == nil || c == nil {
 		return nil
 	}
-	// Compare the current spelling. Criteria from a recipe saved by an
-	// earlier release carry a deprecated value, and the allowlist is
-	// expressed in current ones.
-	c = currentCriteria(c)
 
 	slog.Debug("evaluating criteria against allowlists",
 		"criteria_accelerator", string(c.Accelerator),
@@ -121,12 +117,7 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 
 	// Check accelerator
 	if len(a.Accelerators) > 0 && c.Accelerator != CriteriaAcceleratorAny {
-		// An allowlist built by a Go caller can itself name the
-		// deprecated value.
-		allowed := slices.ContainsFunc(a.Accelerators, func(entry CriteriaAcceleratorType) bool {
-			return currentAccelerator(entry) == c.Accelerator
-		})
-		if !allowed {
+		if !slices.Contains(a.Accelerators, c.Accelerator) {
 			return aicrerrors.WrapWithContext(
 				aicrerrors.ErrCodeInvalidRequest,
 				"accelerator type not allowed",
@@ -195,22 +186,10 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 //   - AICR_ALLOWED_INTENTS: comma-separated list of intent types (e.g., "training,inference")
 //   - AICR_ALLOWED_OS: comma-separated list of OS types (e.g., "ubuntu,rhel")
 //
-// A value outside the built-in criteria returns ErrCodeInvalidRequest naming
-// the variable.
-//
-// Values are parsed against the built-in criteria. Use
-// ParseAllowListsFromEnvFor to accept the values a catalog defines.
+// Invalid values in the environment variables are skipped with a warning logged.
 func ParseAllowListsFromEnv() (*AllowLists, error) {
-	return ParseAllowListsFromEnvFor(NewCriteriaRegistry())
-}
-
-// ParseAllowListsFromEnvFor is ParseAllowListsFromEnv with values parsed
-// against reg, so an allowlist can name a value a catalog defines.
-func ParseAllowListsFromEnvFor(reg *CriteriaRegistry) (*AllowLists, error) {
-	if reg == nil {
-		reg = NewCriteriaRegistry()
-	}
 	al := &AllowLists{}
+	reg := NewCriteriaRegistry()
 
 	// Parse accelerators
 	if v := os.Getenv(EnvAllowedAccelerators); v != "" {

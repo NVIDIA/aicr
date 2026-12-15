@@ -134,7 +134,6 @@ ALIASES
         fi
         echo 'BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult'
         echo 'CNCFRequirementAggregate|aicr.run/pkg/evidence/cncf|Aggregate'
-        echo 'CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity'
         echo 'CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry'
         echo 'EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult'
         if [[ "${ALIAS_MAPPING_SCENARIO:-correct}" == "extra-generic" ]]; then
@@ -812,7 +811,6 @@ type BundleAttester = attestation.Attester
 type OIDCResolveOptions = attestation.ResolveOptions
 type BundleArtifact = result.Output
 type CriteriaRegistry = recipe.CriteriaRegistry
-type CatalogIdentity = recipe.CatalogIdentity
 type BundleVerifyReport = bundlerverifier.VerifyResult
 type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report
@@ -871,7 +869,6 @@ EOF
 package recipe
 
 type CriteriaRegistry struct{}
-type CatalogIdentity struct{}
 type Summary struct{}
 EOF
         cat >"${internal_fixture}/internal/sdkcontract/contract.go" <<'EOF'
@@ -977,7 +974,6 @@ type BundleAttester = attestation.Attester
 type OIDCResolveOptions = attestation.ResolveOptions
 type BundleArtifact = result.Output
 type CriteriaRegistry = recipe.CriteriaRegistry
-type CatalogIdentity = recipe.CatalogIdentity
 type BundleVerifyReport = bundlerverifier.VerifyResult
 type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report
@@ -1040,7 +1036,6 @@ EOF
 package recipe
 
 type CriteriaRegistry struct{}
-type CatalogIdentity struct{}
 type Summary struct{}
 EOF
 
@@ -1072,7 +1067,6 @@ type BundleAttester = attestation.Attester
 type OIDCResolveOptions = attestation.ResolveOptions
 type BundleArtifact = result.Output
 type CriteriaRegistry = recipe.CriteriaRegistry
-type CatalogIdentity = recipe.CatalogIdentity
 type BundleVerifyReport = bundlerverifier.VerifyResult
 type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report

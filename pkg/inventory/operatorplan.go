@@ -88,7 +88,6 @@ type operatorRelease struct {
 // ConfigMaps. A plan the operator rebuilt from its Applications records no
 // chart versions; the releases it records are kept only to say so.
 type operatorPlans struct {
-	access     *readAccess
 	client     dynamic.Interface
 	namespace  string
 	versions   map[operatorRelease]string
@@ -243,9 +242,6 @@ func (p *operatorPlans) load(ctx context.Context) error {
 	opts := metav1.ListOptions{LabelSelector: operatorPlanSelector, Limit: defaults.OperatorPlanListPageSize}
 	for {
 		if err := ctxErr(ctx, operatorPlanSubject); err != nil {
-			return err
-		}
-		if err := p.access.beforeListIn(p.namespace, resourceConfigMaps, []string{p.namespace}); err != nil {
 			return err
 		}
 		page, err := p.client.Resource(configMapGVR).Namespace(p.namespace).List(ctx, opts)

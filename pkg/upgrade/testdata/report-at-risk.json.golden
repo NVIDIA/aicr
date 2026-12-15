@@ -80,10 +80,5 @@
         "name": "beta-store-pv"
       }
     ]
-  },
-  "crdOwners": {
-    "checked": true,
-    "expected": 2,
-    "installed": 2
   }
 }

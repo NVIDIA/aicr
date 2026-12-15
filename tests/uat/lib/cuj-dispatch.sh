@@ -17,9 +17,7 @@
 # Selects the CUJ phase for a cell. The CUJ is a function of BOTH intent and
 # platform: platform decides whether a workload CUJ exists at all, intent
 # decides which one. Slurm leaves have no K8s-native CUJ (a TrainJob would
-# bypass slurmd), so they run conformance and health checks only. Run:ai
-# inference leaves have their own (phase_runai_serve): they install no Dynamo,
-# so the served DynamoGraphDeployment of phase_serve has nothing to run on.
+# bypass slurmd), so they run conformance and health checks only.
 # Source guard: constants and functions only, no side effects at source time
 # (same contract as kwok/scripts/lib/sync-budget.sh).
 
@@ -44,20 +42,15 @@ cuj_normalize_criteria() {
         | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
 }
 
-# cuj_phase_for <intent> <platform> [<components>]
+# cuj_phase_for <intent> <platform>
 #
-# Prints `train`, `serve`, `runai-serve`, or `none` and returns 0.
+# Prints `train`, `serve`, or `none` and returns 0.
 #
 # An unset platform keeps the pre-existing intent-only behaviour, which is the
 # backward-compatibility guarantee for every cell whose config predates the
 # platform coordinate.
-#
-# <components>, when given, is the resolved recipe's component names separated
-# by whitespace. The serve CUJ applies a DynamoGraphDeployment, so a recipe that
-# ships no dynamo-platform (an inference recipe with no platform, such as
-# l4-eks-inference) gets `none` instead of a CUJ that cannot succeed.
 cuj_phase_for() {
-    local intent="${1:-training}" platform="${2:-}" components="${3-__unset__}"
+    local intent="${1:-training}" platform="${2:-}"
 
     # Normalize both coordinates the way pkg/recipe/criteria.go does before it
     # matches. Callers read a resolved recipe, where ParseIntent and
@@ -71,24 +64,9 @@ cuj_phase_for() {
 
     case "${platform}" in
         slurm) printf '%s' "none"; return 0 ;;
-        runai)
-            # Training on Run:ai falls through to the intent switch, as it did
-            # before this arm existed.
-            if [[ "${intent}" == "inference" ]]; then
-                printf '%s' "runai-serve"
-                return 0
-            fi
-            ;;
     esac
     case "${intent}" in
-        inference)
-            if [[ "${components}" != "__unset__" ]] \
-                && ! grep -qxF dynamo-platform <<<"$(tr -s '[:space:]' '\n' <<<"${components}")"; then
-                printf '%s' "none"
-            else
-                printf '%s' "serve"
-            fi
-            ;;
+        inference) printf '%s' "serve" ;;
         *)         printf '%s' "train" ;;
     esac
     return 0

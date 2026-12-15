@@ -358,10 +358,8 @@ send_event() {
 wait_for_log() {
   local deploy="$1" since="$2" needle="$3" also="$4" elapsed=0
   while [[ "${elapsed}" -lt "${PIPELINE_WAIT_SECONDS}" ]]; do
-    # Read through the stream so pipefail doesn't turn an early match into
-    # a failure when an upstream writer gets SIGPIPE.
     if kc -n nvsentinel logs "deployment/${deploy}" --since-time="${since}" 2>/dev/null |
-      grep -F -- "${needle}" | grep -F -- "${also}" >/dev/null; then
+      grep -F -- "${needle}" | grep -qF -- "${also}"; then
       return 0
     fi
     sleep 3
@@ -459,12 +457,11 @@ test_component_reset_requires_gpu_uuid() {
   # Only AICR's GPUReset mapping scopes COMPONENT_RESET to a GPU_UUID; the
   # chart's RebootNode default would take this event as readily as the first.
   if wait_for_log fault-remediation "${since}" \
-    "selecting impacted entity required by action COMPONENT_RESET:" \
-    "has no non-empty impacted entity of type GPU_UUID:"; then
+    "missing impacted entity for GPU_UUID required by action COMPONENT_RESET" "error"; then
     pass "COMPONENT_RESET resolves to the GPU_UUID-scoped mapping"
   else
     fail "COMPONENT_RESET resolves to the GPU_UUID-scoped mapping" \
-      "no COMPONENT_RESET error for a missing GPU_UUID -- the action may have fallen back to the node-scoped chart default"
+      "an event without a GPU_UUID was not rejected -- COMPONENT_RESET may have fallen back to the node-scoped chart default"
   fi
 
   if node_untouched; then

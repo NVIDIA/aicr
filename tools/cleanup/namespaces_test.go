@@ -64,11 +64,7 @@ func catalogNamespaces(t *testing.T) map[string]string {
 }
 
 func TestOwnedNamespaces(t *testing.T) {
-	registry, err := recipe.GetComponentRegistry()
-	if err != nil {
-		t.Fatalf("GetComponentRegistry() error = %v", err)
-	}
-	got, err := ownedNamespaces(context.Background(), registry)
+	got, err := ownedNamespaces(context.Background())
 	if err != nil {
 		t.Fatalf("ownedNamespaces() error = %v", err)
 	}

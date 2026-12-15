@@ -34,7 +34,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -1271,65 +1270,6 @@ func TestWaitForCompletionRemembersTerminatedPod(t *testing.T) {
 	if d.lastTerminated == nil || d.lastTerminated.Name != terminated.Name {
 		t.Fatalf("lastTerminated = %v, want pod %s", d.lastTerminated, terminated.Name)
 	}
-}
-
-// TestWaitForCompletionRebasesAfterOutage covers an apiserver outage that lasts
-// past the provisional deadline, so the first wait ends unavailable rather
-// than timed out. Once the apiserver is back, the re-read still finds the
-// later start time and the wait resumes to the Job's real envelope.
-func TestWaitForCompletionRebasesAfterOutage(t *testing.T) {
-	const (
-		jobName   = "aicr-gpu-operator-health-abcdef"
-		namespace = "aicr-validation"
-		timeout   = time.Minute
-	)
-	envelope := v1.WaitEnvelopeFor(timeout)
-
-	synctest.Test(t, func(t *testing.T) {
-		begin := time.Now()
-		outageEnd := begin.Add(envelope + 30*time.Second)
-		cs := fake.NewSimpleClientset(&batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: namespace},
-			Status:     batchv1.JobStatus{StartTime: &metav1.Time{Time: begin.Add(2 * time.Minute)}},
-		})
-		refused := stderrors.New("dial tcp 10.0.0.1:443: connect: connection refused")
-		cs.PrependReactor("list", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
-			return time.Now().Before(outageEnd), nil, refused
-		})
-		cs.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
-			if !time.Now().Before(outageEnd) {
-				return false, nil, nil
-			}
-			// The open watch drops with the connection.
-			w := watch.NewFake()
-			w.Stop()
-			return true, w, nil
-		})
-		d := NewDeployer(Config{Clientset: cs, Namespace: namespace, Entry: testEntry()})
-		d.jobName = jobName
-		d.jobStart = begin
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			time.Sleep(envelope + time.Minute)
-			job, err := cs.BatchV1().Jobs(namespace).Get(t.Context(), jobName, metav1.GetOptions{})
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
-			if _, err := cs.BatchV1().Jobs(namespace).Update(t.Context(), job, metav1.UpdateOptions{}); err != nil {
-				t.Error(err)
-			}
-		}()
-
-		err := d.WaitForCompletion(t.Context(), timeout)
-		<-done
-		if err != nil {
-			t.Fatalf("WaitForCompletion() = %v, want nil after the outage and rebase", err)
-		}
-	})
 }
 
 // TestWaitForCompletionRebasesOntoJobStartTime covers a Job whose controller

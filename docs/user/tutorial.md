@@ -68,14 +68,14 @@ valid values for each criterion (services, accelerators, operating systems,
 intents, platforms) are enumerated in the [CLI Reference](cli-reference.md) and
 the [documentation hub glossary](../README.md#glossary).
 
-**Preview coordinates.** Vera Rubin NVL72 support in v1 covers four RKE2 coordinates and four NVKE coordinates. The RKE2 ones are
-`rke2 / vera-rubin-nvl72 / ubuntu / training`, `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow`,
-`rke2 / vera-rubin-nvl72 / ubuntu / inference`, and
-`rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo`. See
-[Vera Rubin NVL72 Preview coverage](component-catalog.md#vera-rubin-nvl72-preview-coverage) before
-choosing any of them. The NVKE ones (`nvke / vera-rubin-nvl72 / ubuntu` with `training`,
-`training / kubeflow`, `inference`, or `inference / dynamo`) have different node prerequisites including an `nvidia-bos-64k` kernel — see
-[NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md).
+**Preview coordinates.** VR200 support in v1 covers four RKE2 coordinates:
+`rke2 / vr200 / ubuntu / training`, `rke2 / vr200 / ubuntu / training / kubeflow`,
+`rke2 / vr200 / ubuntu / inference`, and
+`rke2 / vr200 / ubuntu / inference / dynamo`. See
+[VR200 Preview coverage](component-catalog.md#vr200-preview-coverage) before
+choosing any of them. `nvke / vr200 / ubuntu / training` is Preview too, with
+different node prerequisites including an `nvidia-bos-64k` kernel — see
+[NVKE VR200 Setup](../integrator/nvke-vr200-setup.md).
 `k0s / h200 / ubuntu / training` is also Preview — see
 [k0s Preview coverage](component-catalog.md#k0s-preview-coverage).
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aicr.run/schemas/v1/RecipeMixin.schema.json",
   "title": "RecipeMixin",
-  "description": "A composable fragment of shared overlay content. Carries only constraints, component references and the components it requires.",
+  "description": "A composable fragment of shared overlay content. Carries only constraints and component references.",
   "type": "object",
   "properties": {
     "apiVersion": {
@@ -134,12 +134,6 @@
                 "type": "string"
               }
             }
-          }
-        },
-        "requiredComponents": {
-          "type": "array",
-          "items": {
-            "type": "string"
           }
         }
       }

@@ -22,16 +22,11 @@ import (
 	"strconv"
 	"strings"
 
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/validators"
 )
 
-// dcgmExporterURL is the in-cluster URL of the DCGM exporter Service the GPU
-// operator runs in namespace.
-func dcgmExporterURL(namespace string) string {
-	return fmt.Sprintf("http://nvidia-dcgm-exporter.%s.svc:9400/metrics", namespace)
-}
+const dcgmExporterURL = "http://nvidia-dcgm-exporter.gpu-operator.svc:9400/metrics"
 
 // acceleratorDeviceLabelKeys are the label keys that identify one accelerator
 // in a per-device sample, as kubernetes-sigs/ai-conformance
@@ -70,18 +65,9 @@ var acceleratorMetricFamilies = []acceleratorMetricFamily{
 // CheckAcceleratorMetrics validates CNCF requirement accelerator_metrics: the
 // accelerator metrics exporter's /metrics endpoint serves per-device
 // utilization and memory samples in Prometheus exposition format. It scrapes
-// the DCGM exporter Service directly over in-cluster DNS, in the namespace the
-// recipe installs gpu-operator into.
+// the DCGM exporter Service directly over in-cluster DNS.
 func CheckAcceleratorMetrics(ctx *validators.Context) error {
-	return checkAcceleratorMetricsWithURL(ctx, acceleratorMetricsURL(ctx))
-}
-
-// acceleratorMetricsURL resolves the gpu-operator namespace from the recipe,
-// records it, and returns the DCGM exporter URL in it.
-func acceleratorMetricsURL(ctx *validators.Context) string {
-	namespace, source := resolveComponentNamespace(ctx, gpuOperatorComponent, defaults.GPUOperatorNamespace)
-	recordComponentNamespace(ctx, "GPU operator namespace", namespace, source)
-	return dcgmExporterURL(namespace)
+	return checkAcceleratorMetricsWithURL(ctx, dcgmExporterURL)
 }
 
 // checkAcceleratorMetricsWithURL is the testable implementation that accepts a

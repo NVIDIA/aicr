@@ -353,12 +353,12 @@ func newDeploymentTestContextWithDynamic(
 
 	rec := &recipe.RecipeResult{ComponentRefs: refs}
 
-	return mustDeriveInputs(t, &validators.Context{
+	return &validators.Context{
 		Ctx:             context.Background(),
 		Clientset:       clientset,
 		DynamicClient:   dynClient,
 		ValidationInput: v1.ToValidationInput(rec),
-	})
+	}
 }
 
 // flippingDynamicClient returns a Nodewright CR whose status.status advances

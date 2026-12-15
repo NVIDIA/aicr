@@ -81,7 +81,7 @@ func GetManifestContentWithContext(ctx context.Context, dp DataProvider, path st
 		if stderrors.Is(err, fs.ErrNotExist) {
 			return nil, errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("manifest file not found: %q", path), err)
 		}
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read manifest file %q", path))
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read manifest file %q", path), err)
 	}
 	return content, nil
 }
@@ -361,7 +361,7 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 			// Load overlay values
 			overlayData, err := provider.ReadFile(ctx, ref.ValuesFile)
 			if err != nil {
-				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read overlay values file %q", ref.ValuesFile))
+				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read overlay values file %q", ref.ValuesFile), err)
 			}
 
 			var overlayValues map[string]any
@@ -375,7 +375,7 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 			// Just load the base values file
 			data, err := provider.ReadFile(ctx, ref.ValuesFile)
 			if err != nil {
-				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read values file %q", ref.ValuesFile))
+				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read values file %q", ref.ValuesFile), err)
 			}
 
 			if err := yaml.Unmarshal(data, &result); err != nil {

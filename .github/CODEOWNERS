@@ -79,17 +79,3 @@ tools/uat-broker/** @nvidia/aicr-maintainer
 
 # GitHub workflows and actions
 /.github/** @nvidia/aicr-maintainer
-
-# Preview Operator: held until its removal ships; only removal changes land here
-/pkg/operator/ @nvidia/aicr-maintainer
-/api/operator/ @nvidia/aicr-maintainer
-/cmd/aicr-operator/ @nvidia/aicr-maintainer
-/cmd/aicr-registry/ @nvidia/aicr-maintainer
-/cmd/kubectl-aicr/ @nvidia/aicr-maintainer
-/charts/aicr-operator/ @nvidia/aicr-maintainer
-/tests/operator/ @nvidia/aicr-maintainer
-/tools/operator-* @nvidia/aicr-maintainer
-/tools/operator-release/ @nvidia/aicr-maintainer
-/tests/releasepolicy/operator_* @nvidia/aicr-maintainer
-/pkg/inventory/operatorplan* @nvidia/aicr-maintainer
-/docs/operator/ @nvidia/aicr-maintainer

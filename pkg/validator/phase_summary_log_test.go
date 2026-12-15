@@ -91,7 +91,6 @@ func TestRunPhaseLogsSkippedCount(t *testing.T) {
 		refusingJobApplyClient(),
 		informers.NewSharedInformerFactory(k8sfake.NewSimpleClientset(), 0),
 		cat,
-		catalogSelection{},
 		PhaseConformance,
 		validationWithChecks(declared),
 	)

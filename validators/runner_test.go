@@ -24,7 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,10 +161,7 @@ func TestPublishStamps(t *testing.T) {
 		if err := json.Unmarshal([]byte(payload), &got); err != nil {
 			t.Fatalf("payload %q: %v", payload, err)
 		}
-		want := map[string]string{
-			ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion,
-			ctrf.ExtraKeyInputVersion: strconv.Itoa(v1.ValidationInputVersion),
-		}
+		want := map[string]string{ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion}
 		if !maps.Equal(got, want) {
 			t.Errorf("stamp = %v, want %v", got, want)
 		}
@@ -194,11 +190,7 @@ func TestPublishStamps(t *testing.T) {
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(first, ctrf.ExtraLinePrefix)), &got); err != nil {
 			t.Fatalf("stamp %q: %v", first, err)
 		}
-		want := map[string]string{
-			ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion,
-			ctrf.ExtraKeyInputVersion: strconv.Itoa(v1.ValidationInputVersion),
-			ctrf.ExtraKeyResultNonce:  "NONCE",
-		}
+		want := map[string]string{ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion, ctrf.ExtraKeyResultNonce: "NONCE"}
 		if !maps.Equal(got, want) {
 			t.Errorf("stamp = %v, want %v", got, want)
 		}

@@ -78,7 +78,6 @@ flag    aicr bundle  --set-json  type=string default= required=false hidden=fals
 flag    aicr bundle  --shared-storage-class  type=string default= required=false hidden=false env=
 flag    aicr bundle  --signing-config  type=string default= required=false hidden=false env=AICR_SIGNING_CONFIG
 flag    aicr bundle  --signing-key  type=string default= required=false hidden=false env=
-flag    aicr bundle  --size-memory  type=bool default=false required=false hidden=false env=
 flag    aicr bundle  --split  type=bool default=false required=false hidden=false env=
 flag    aicr bundle  --storage-class  type=string default= required=false hidden=false env=
 flag    aicr bundle  --system-node-selector  type=string default= required=false hidden=false env=
@@ -87,7 +86,6 @@ flag    aicr bundle  --terraform-child-module  type=bool default=false required=
 flag    aicr bundle  --terraform-cluster-rollover  type=bool default=false required=false hidden=false env=
 flag    aicr bundle  --tlog-upload  type=bool default=true required=false hidden=false env=
 flag    aicr bundle  --vendor-charts  type=bool default=false required=false hidden=false env=
-flag    aicr bundle  --with  type= default= required=false hidden=false env=
 flag    aicr bundle  --workload-gate  type=string default= required=false hidden=false env=
 flag    aicr bundle  --workload-selector  type=string default= required=false hidden=false env=
 flag    aicr bundle  --yes,--assume-yes  type=bool default=false required=false hidden=false env=AICR_ASSUME_YES
@@ -156,7 +154,6 @@ flag    aicr mirror list  --service  type=string default= required=false hidden=
 flag    aicr mirror list  --set  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --slurm-accounting-mode  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --snapshot,-s  type=string default= required=false hidden=false env=
-flag    aicr mirror list  --with  type= default= required=false hidden=false env=
 flag    aicr query  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr query  --config  type=string default= required=false hidden=false env=
 flag    aicr query  --criteria-strict  type=bool default=false required=false hidden=false env=
@@ -180,7 +177,6 @@ flag    aicr query  --service  type=string default= required=false hidden=false 
 flag    aicr query  --slurm-accounting-mode  type=string default= required=false hidden=false env=
 flag    aicr query  --snapshot,-s  type=string default= required=false hidden=false env=
 flag    aicr query  --summary  type=bool default=false required=false hidden=false env=
-flag    aicr query  --with  type= default= required=false hidden=false env=
 flag    aicr recipe  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr recipe  --config  type=string default= required=false hidden=false env=
 flag    aicr recipe  --criteria-strict  type=bool default=false required=false hidden=false env=
@@ -202,7 +198,6 @@ flag    aicr recipe  --runtime-inventory  type=string default= required=false hi
 flag    aicr recipe  --service  type=string default= required=false hidden=false env=
 flag    aicr recipe  --slurm-accounting-mode  type=string default= required=false hidden=false env=
 flag    aicr recipe  --snapshot,-s  type=string default= required=false hidden=false env=
-flag    aicr recipe  --with  type= default= required=false hidden=false env=
 flag    aicr recipe list  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr recipe list  --config  type=string default= required=false hidden=false env=
 flag    aicr recipe list  --data  type=string default= required=false hidden=false env=
@@ -213,7 +208,6 @@ flag    aicr recipe list  --no-health,--skip-health  type=bool default=false req
 flag    aicr recipe list  --os  type=string default= required=false hidden=false env=
 flag    aicr recipe list  --platform  type=string default= required=false hidden=false env=
 flag    aicr recipe list  --service  type=string default= required=false hidden=false env=
-flag    aicr recipe list  --with  type= default= required=false hidden=false env=
 flag    aicr recipe sign-catalog  --identity-token  type=string default= required=false hidden=false env=COSIGN_IDENTITY_TOKEN
 flag    aicr recipe sign-catalog  --oidc-device-flow  type=bool default=false required=false hidden=false env=AICR_OIDC_DEVICE_FLOW
 flag    aicr recipe sign-catalog  --output,-o  type=string default= required=true hidden=false env=
@@ -273,7 +267,6 @@ flag    aicr upgrade-check  --to  type=string default= required=false hidden=fal
 flag    aicr validate  --aks-gpu-pools  type=string default= required=false hidden=false env=AICR_AKS_GPU_POOLS_PATH
 flag    aicr validate  --allow-mutable-validator-tags  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --bom  type=string default= required=false hidden=false env=
-flag    aicr validate  --bundle  type=string default= required=false hidden=false env=
 flag    aicr validate  --cncf-submission  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --config  type=string default= required=false hidden=false env=
 flag    aicr validate  --data  type=string default= required=false hidden=false env=
@@ -315,7 +308,6 @@ flag    aicr validate  --timeout  type=duration default=5m0s required=false hidd
 flag    aicr validate  --tlog-upload  type=bool default=true required=false hidden=false env=
 flag    aicr validate  --toleration  type=string default= required=false hidden=false env=
 flag    aicr validate  --validator-service-account-name  type=string default= required=false hidden=false env=
-flag    aicr validate  --with  type= default= required=false hidden=false env=
 flag    aicr validate  --yes,--assume-yes  type=bool default=false required=false hidden=false env=AICR_ASSUME_YES
 flag    aicr verify  --certificate-identity-regexp  type=string default= required=false hidden=false env=
 flag    aicr verify  --cli-version-constraint  type=string default= required=false hidden=false env=

@@ -42,7 +42,7 @@ func TestDigestPinnedRecipe(t *testing.T) {
 	}
 }
 
-// RunVendorDigestCases passes against a generate that checks the pinned
+// RunVendorDigestCases passes against a generate that checks the registry
 // digest against the archive, the way a deployer's vendor step does.
 func TestRunVendorDigestCases(t *testing.T) {
 	archive := []byte("archive")
@@ -52,11 +52,7 @@ func TestRunVendorDigestCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetComponentRegistryFor: %v", err)
 		}
-		pinned, err := recipe.PinnedArchiveDigest(rr.ComponentRefs[0], registry.Get(DigestedComponent))
-		if err != nil {
-			return err
-		}
-		if pinned != "sha256:"+hex.EncodeToString(sum[:]) {
+		if registry.Get(DigestedComponent).Helm.DefaultDigest != "sha256:"+hex.EncodeToString(sum[:]) {
 			return errors.New(errors.ErrCodeConflict, "digest mismatch")
 		}
 		return nil

@@ -51,5 +51,5 @@ platform: aws
 runtimeFetches:
   - ref: core_v0.15.2
     url: https://github.com/NVIDIA/Megatron-LM.git
-sourceCommit: 71938bfb774985a407e0f05bc4b96a0ce404aea3
-sourceVersion: v0.16.0
+sourceCommit: bdd3131c7ae293996cadbeb9e73b3b0b26988684
+sourceVersion: v0.12.0

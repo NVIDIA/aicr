@@ -18,12 +18,12 @@
 # driver.
 #
 # WHY THIS IS NOT IN THE RECIPE'S HEALTH CHECK. recipes/checks/nvsentinel
-# does not assert GPU Health Monitor readiness: the 4.x DaemonSet can
-# legitimately schedule no pods on lanes without a DCGM host engine, and
-# NVSentinel v1.35+ does not render the 3.x DaemonSet. The upstream
+# omits these DaemonSets: it excludes the 3.x one by name and never lists the
+# 4.x one, because both legitimately sit at desiredNumberScheduled 0 on any
+# lane that supplies no DCGM host engine. The upstream
 # gpu-operator chart ships its standalone host engine off (dcgm.enabled: false);
 # AICR's values turn it on (recipes/components/gpu-operator/values.yaml:46-47)
-# and recipes/overlays/kind.yaml turns it off again. Asserting readiness in the
+# and recipes/overlays/kind.yaml turns it off again. Asserting them in the
 # shared check would fail those lanes for being correctly configured. This lane
 # SUPPLIES the host engine, so it can demand that the monitor is Ready and
 # connected to it. Same split, and the same reason, as verify-topology.sh.
@@ -73,9 +73,8 @@ DCGM_FAILURE_PATTERN='treating the DCGM probe as unresponsive|Indicating connect
 
 # expected_dcgm_major <image-reference>
 #
-# Derives the dcgm.version nvidia-labeler will write, using ITS rule rather than
-# a hardcoded answer: nvidia-labeler/pkg/labeler/labeler.go matches
-# `.*dcgm:<major>\..*`
+# Derives the dcgm.version the labeler will write, using ITS rule rather than a
+# hardcoded answer: labeler/pkg/labeler/labeler.go matches `.*dcgm:<major>\..*`
 # against the image string and maps 3 and 4 to "3.x" and "4.x". Deriving it
 # here means a pin that the labeler cannot parse fails in this lane, at the
 # point the pin changes, instead of surfacing as an absent DaemonSet later.
@@ -93,8 +92,8 @@ expected_dcgm_major() {
 
 # monitor_daemonset <dcgm-version>
 #
-# The DaemonSet that version activates. The other version must be inactive;
-# on NVSentinel v1.35+ the 3.x DaemonSet is absent.
+# The DaemonSet that version activates. Its sibling stays at 0 by design: the
+# labeler writes exactly one version, so asserting both would fail forever.
 monitor_daemonset() {
     local version="$1"
     case "${version}" in
@@ -294,7 +293,7 @@ main() {
             echo "error: $(grep -c . <<<"${missing}") of ${expected} worker(s) lack" \
                 "${DCGM_VERSION_LABEL}=${version} after ${MONITOR_TIMEOUT}s:" \
                 "$(paste -sd ' ' - <<<"${missing}")" >&2
-            echo "       nvidia-labeler writes it from a Ready pod labelled app=${DCGM_NAME}" >&2
+            echo "       the labeler writes it from a Ready pod labelled app=${DCGM_NAME}" >&2
             echo "       whose image matches dcgm:<major>. Check the host engine first." >&2
             return 1
         fi
@@ -352,20 +351,15 @@ main() {
     done
     echo "all ${expected} monitor(s) connected to DCGM and watch ${GPUS_PER_WORKER} GPU(s) each"
 
-    # NVSentinel v1.35+ does not render a DCGM 3.x DaemonSet. Older charts
-    # may still render it but it must not schedule alongside the 4.x monitor.
-    # The name distinguishes an absent DaemonSet from one with no status.
-    if ! desired="$(kubectl --context "${context}" --request-timeout="${KUBECTL_TIMEOUT}" \
-        get daemonset "${sibling}" -n "${NVSENTINEL_NAMESPACE}" --ignore-not-found \
-        -o 'jsonpath={.metadata.name}{" "}{.status.desiredNumberScheduled}' 2>/dev/null)"; then
+    # The sibling must stay at 0. If both ever schedule, the labeler wrote two
+    # versions and one monitor is reading a host engine that is not there. The
+    # chart renders both DaemonSets, so a read that fails or yields no count is
+    # an error, never a 0: defaulting it would pass the gate on a lookup that
+    # never happened.
+    if ! desired="$(ds_field "${context}" "${sibling}" desiredNumberScheduled)"; then
         echo "error: could not read ${sibling}; a failed lookup does not prove it inactive" >&2
         return 1
     fi
-    if [[ -z "${desired}" && "${version}" == "4.x" ]]; then
-        echo "${sibling} is not installed"
-        return 0
-    fi
-    desired="${desired#"${sibling} "}"
     if [[ ! "${desired}" =~ ^[0-9]+$ ]]; then
         echo "error: ${sibling} reported desiredNumberScheduled '${desired}', not a count" >&2
         return 1

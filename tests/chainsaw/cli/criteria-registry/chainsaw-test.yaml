@@ -36,9 +36,7 @@ spec:
               set -eu
               AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
               WORK="/tmp/chainsaw-criteria-registry"
-              # Recipes are written beside the catalog: an output inside --data
-              # joins the catalog and is deprecated.
-              rm -rf "${WORK}" "${WORK}-out" && mkdir -p "${WORK}/overlays" "${WORK}-out"
+              rm -rf "${WORK}" && mkdir -p "${WORK}/overlays"
 
               # Minimal registry.yaml (required by the data provider).
               cat > "${WORK}/registry.yaml" << 'EOF'
@@ -125,8 +123,8 @@ spec:
               AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
               WORK="/tmp/chainsaw-criteria-registry"
               ${AICR_BIN} recipe --service ncp-internal --accelerator h100 --intent training \
-                --data "${WORK}" -o "${WORK}-out/ncp-recipe.yaml"
-              test -f "${WORK}-out/ncp-recipe.yaml"
+                --data "${WORK}" -o "${WORK}/ncp-recipe.yaml"
+              test -f "${WORK}/ncp-recipe.yaml"
             check:
               ($error == null): true
 
@@ -139,8 +137,8 @@ spec:
               AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
               WORK="/tmp/chainsaw-criteria-registry"
               ${AICR_BIN} recipe --service eks --accelerator h100 --intent training --platform nvmesh \
-                --data "${WORK}" -o "${WORK}-out/nvmesh-recipe.yaml"
-              test -f "${WORK}-out/nvmesh-recipe.yaml"
+                --data "${WORK}" -o "${WORK}/nvmesh-recipe.yaml"
+              test -f "${WORK}/nvmesh-recipe.yaml"
             check:
               ($error == null): true
 
@@ -177,8 +175,8 @@ spec:
               AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
               WORK="/tmp/chainsaw-criteria-registry"
               ${AICR_BIN} recipe --service eks --accelerator h100 --intent training \
-                --data "${WORK}" --criteria-strict -o "${WORK}-out/oss-recipe.yaml"
-              test -f "${WORK}-out/oss-recipe.yaml"
+                --data "${WORK}" --criteria-strict -o "${WORK}/oss-recipe.yaml"
+              test -f "${WORK}/oss-recipe.yaml"
             check:
               ($error == null): true
 
@@ -235,4 +233,4 @@ spec:
       cleanup:
         - script:
             content: |
-              rm -rf /tmp/chainsaw-criteria-registry /tmp/chainsaw-criteria-registry-out
+              rm -rf /tmp/chainsaw-criteria-registry

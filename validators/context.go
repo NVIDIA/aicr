@@ -155,27 +155,6 @@ type checkContext struct {
 	signalCtx context.Context
 }
 
-type signalCtxKey struct{}
-
-// Value exposes the SIGTERM-only context to SignalContext.
-func (c *checkContext) Value(key any) any {
-	if _, ok := key.(signalCtxKey); ok {
-		return c.signalCtx
-	}
-	return c.Context.Value(key)
-}
-
-// SignalContext returns a context canceled only by SIGTERM (and when the check
-// ends), never by a deadline. ctx may be any context derived from a check's Ctx;
-// one that is not is returned unchanged. A check uses it to see a SIGTERM that
-// arrives after its deadline, which the timed context's error cannot show.
-func SignalContext(ctx context.Context) context.Context {
-	if sig, ok := ctx.Value(signalCtxKey{}).(context.Context); ok {
-		return sig
-	}
-	return ctx
-}
-
 // newCheckContext returns the context a check runs under: bounded by timeout
 // and canceled with cause errTerminated on SIGTERM. The returned cancel func
 // releases both and is safe to call more than once.
@@ -240,7 +219,7 @@ func LoadContext() (*Context, error) {
 
 	// Load validation
 	validationPath := envOrDefault("AICR_VALIDATION_PATH", "/data/validation/validation.yaml")
-	validation, err := loadValidationInput(validationPath)
+	validation, err := serializer.FromFile[v1.ValidationInput](validationPath)
 	if err != nil {
 		cancel()
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to load validation", err)
@@ -325,16 +304,4 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// loadValidationInput reads the validation input the checks run against. A
-// recipe saved by an earlier release is validated as written, so its criteria
-// can carry a deprecated value; the checks key on the current one.
-func loadValidationInput(path string) (*v1.ValidationInput, error) {
-	validation, err := serializer.FromFile[v1.ValidationInput](path)
-	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read validation input")
-	}
-	validation.Criteria.NormalizeDeprecated()
-	return validation, nil
 }

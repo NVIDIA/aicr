@@ -47,7 +47,6 @@ var drainScopeDynamicPaths = []string{
 	drainscope.DeleteAfterTimeoutPath,
 	drainscope.EvictionTimeoutPath,
 	drainscope.DrainGPUPodsPath,
-	drainscope.DrainConfiguredDevicePodsPath,
 	drainscope.PartialDrainEnabledPath,
 	drainscope.GlobalPartialDrainEnabledPath,
 	faultQuarantinePartialDrainPath,
@@ -88,7 +87,6 @@ var drainScopeDynamicPaths = []string{
 //     [drainscope.MinEvictionTimeoutSeconds,
 //     drainscope.MaxEvictionTimeoutSeconds];
 //   - drainGPUPods or partialDrainEnabled is not an explicit boolean,
-//     drainOnlyConfiguredDevicePods is set to a non-boolean,
 //     global.partialDrainEnabled is set to a non-boolean or disagrees with
 //     node-drainer's, or partial drain renders on without fault-quarantine's
 //     copy in step.
@@ -210,10 +208,6 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 		fail("%s is %v, want an explicit true or false: the chart renders it unquoted, so anything else "+
 			"either inherits the chart default or fails node-drainer's config load", drainscope.DrainGPUPodsPath,
 			describe(raw, ok))
-	}
-	if raw, ok := component.GetValueByPath(values, drainscope.DrainConfiguredDevicePodsPath); ok && !isBool(raw) {
-		fail("%s is %v, want true or false: the chart combines it with %s and renders the result unquoted",
-			drainscope.DrainConfiguredDevicePodsPath, describe(raw, ok), drainscope.DrainGPUPodsPath)
 	}
 	errs = append(errs, partialDrainViolations(componentName, values)...)
 
@@ -342,7 +336,7 @@ func drainEntryViolations(componentName string, values map[string]any) []error {
 // that several userNamespaces entries match: it collects the namespace under
 // every matching entry's mode, then acts on Immediate before
 // DeleteAfterTimeout before AllowCompletion, whatever the entries' order
-// (node-drainer/pkg/evaluator/evaluator.go, NVSentinel v1.34.0).
+// (node-drainer/pkg/evaluator/evaluator.go, NVSentinel v1.32.0).
 func modeStrength(mode string) int {
 	return map[string]int{
 		drainscope.ModeAllowCompletion:    1,
@@ -388,7 +382,7 @@ func catchAllViolations(values map[string]any, fail func(format string, args ...
 
 // podDrainPolicyViolations checks a podDrainPolicies entry's namespace glob,
 // pod selector and owner kinds the way node-drainer compiles them at startup
-// (node-drainer/pkg/config/pod_policies.go, NVSentinel v1.34.0), where any one
+// (node-drainer/pkg/config/pod_policies.go, NVSentinel v1.32.0), where any one
 // invalid stops it from starting. An empty namespace means every namespace. A
 // policy needs a podSelector, ownerKinds, or both.
 func podDrainPolicyViolations(componentName, path string, i int, fields map[string]any) []error {

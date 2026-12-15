@@ -93,12 +93,8 @@ func resolveNCCLBenchmarkProfile(ctx *validators.Context) (*ncclBenchmarkTarget,
 
 	// Normalize like criteria values: criteria parsing lowercases its input,
 	// and the testdata template directories are lowercase.
-	accelerator := recipe.CriteriaAcceleratorType(strings.ToLower(strings.TrimSpace(parts[0])))
-	if _, deprecated := recipe.DeprecatedAcceleratorNotice(string(accelerator)); deprecated {
-		accelerator = recipe.CriteriaAcceleratorVeraRubinNVL72
-	}
 	target := ncclBenchmarkTarget{
-		accelerator: accelerator,
+		accelerator: recipe.CriteriaAcceleratorType(strings.ToLower(strings.TrimSpace(parts[0]))),
 		service:     recipe.CriteriaServiceType(strings.ToLower(strings.TrimSpace(parts[1]))),
 		fromProfile: true,
 	}

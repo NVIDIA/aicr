@@ -15,16 +15,13 @@
 package aicr
 
 import (
-	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"aicr.run/pkg/artifact"
@@ -37,7 +34,6 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
-	"gopkg.in/yaml.v3"
 )
 
 // FromCluster is the UpgradeCheckRequest.From value that reads the `from`
@@ -79,12 +75,8 @@ type UpgradeCheckRequest struct {
 	// Empty is the namespace the operator's chart installs into.
 	OperatorNamespace string
 
-	// ScanAtRisk turns on or off the two advisory cluster checks: the
-	// at-risk scan, which reports the objects the crossed transition records
-	// name that carry no deployer ownership marker, and the CRD owner check,
-	// which lists the CRDs the target installs from manifest files that
-	// another Helm release, or no release, owns, and reads every CRD on the
-	// cluster to do so. upgrade.CRDOwnersReport says which CRDs it covers.
+	// ScanAtRisk additionally reports the objects the crossed transition
+	// records name that carry no deployer ownership marker.
 	//
 	// It is an axis of its own rather than a consequence of From, per ADR-021
 	// Decision 5: the scan needs a cluster wherever the `from` table came
@@ -95,9 +87,8 @@ type UpgradeCheckRequest struct {
 	// with: nil leaves the implication in force, a pointer to true asks for
 	// the scan whatever the source, and a pointer to false suppresses it even
 	// for a cluster read. An explicit refusal wins, and the report then
-	// accounts for the two empty sections with NotScannedDeclined and
-	// CRDOwnersDeclined rather than reporting a cluster that was there as one
-	// never offered.
+	// accounts for the empty section with NotScannedDeclined rather than
+	// reporting a cluster that was there as one never offered.
 	ScanAtRisk *bool
 }
 
@@ -153,10 +144,10 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 //     asked for without a Deployer, or a manual or blocked result needs a
 //     Deployer that was not supplied.
 //   - Loader, resolver, cluster-read and record errors propagate with their
-//     own codes. The two advisory cluster checks, the at-risk scan and the
-//     CRD owner check, are the exception: a failure of either is reported in
-//     the section it could not fill, unless the caller's own context died,
-//     which is ErrCodeCanceled or ErrCodeTimeout like anywhere else.
+//     own codes. The advisory at-risk scan is the one exception: its failure
+//     is reported in the section it could not fill, unless the caller's own
+//     context died, which is ErrCodeCanceled or ErrCodeTimeout like anywhere
+//     else.
 func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*UpgradeReport, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
@@ -217,7 +208,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		if err != nil {
 			return nil, err
 		}
-		from, err = c.loadRecipe(ctx, fromPath, req.Kubeconfig, false)
+		from, err = c.LoadRecipe(ctx, fromPath, req.Kubeconfig)
 		if err != nil {
 			return nil, artifactConsumerError(err, "artifact-upgrade-unsupported")
 		}
@@ -244,8 +235,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	distinct := distinctRenamedManifests(ctx, req.From, from, req.To, to)
-	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
+	fromTable, toTable := componentIdentities(from, fromNames), componentIdentities(to, toNames)
 	var cluster clusterRead
 	if fromCluster {
 		cluster, err = c.clusterVersions(ctx, dp, req, deployer, to)
@@ -271,9 +261,27 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 				strings.Join(config.GetDeployerTypes(), ", "))
 	}
 
-	atRisk, crdOwners, advisoryErr := c.upgradeCheckAdvisories(ctx, req, deployer, to, results)
-	if advisoryErr != nil {
-		return nil, advisoryErr
+	// After the match and not before it: the scan looks only for the kinds the
+	// crossed records name, and an upgrade that is not being made cannot put
+	// anything at risk. Scanning the whole record set instead would list
+	// objects no jump here goes near.
+	scanRequested := req.ScanAtRisk != nil && *req.ScanAtRisk
+	scanRefused := req.ScanAtRisk != nil && !*req.ScanAtRisk
+
+	var atRisk *upgrade.AtRiskReport
+	switch {
+	case scanRefused:
+		// Tested before the implication rather than after it: a refusal the
+		// caller stated is the one thing FromCluster must not talk over. The
+		// section is filled here instead of being left to NewReport's offline
+		// default, which would report access that existed as access nobody had.
+		atRisk = &upgrade.AtRiskReport{Reason: upgrade.NotScannedDeclined}
+	case fromCluster || scanRequested:
+		scanned, scanErr := c.upgradeCheckScan(ctx, req.Kubeconfig, upgrade.AffectedKinds(results))
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		atRisk = scanned
 	}
 
 	return upgrade.NewReport(results, upgrade.ReportOptions{
@@ -283,7 +291,6 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		Source:              cluster.source,
 		Unproven:            cluster.unproven,
 		AtRisk:              atRisk,
-		CRDOwners:           crdOwners,
 		ObjectNamesCompared: skipped == "",
 		ObjectNamesSkipped:  skipped,
 	}), nil
@@ -445,43 +452,6 @@ func reportSourceFrom(info inventory.SourceInfo, kubeconfig string, matched int)
 	}
 }
 
-// upgradeCheckAdvisories fills the report's two advisory sections, which read
-// the cluster on the same terms: a cluster read implies them, ScanAtRisk asks
-// for or refuses them, and a nil section is one NewReport reports as offline.
-func (c *Client) upgradeCheckAdvisories(ctx context.Context, req UpgradeCheckRequest, deployer string,
-	to *RecipeResult, results []upgrade.ComponentResult) (*upgrade.AtRiskReport, *upgrade.CRDOwnersReport, error) {
-
-	// After the match and not before it: the scan looks only for the kinds the
-	// crossed records name, and an upgrade that is not being made cannot put
-	// anything at risk. Scanning the whole record set instead would list
-	// objects no jump here goes near.
-	scanRequested := req.ScanAtRisk != nil && *req.ScanAtRisk
-	scanRefused := req.ScanAtRisk != nil && !*req.ScanAtRisk
-
-	switch {
-	case scanRefused:
-		// Tested before the implication rather than after it: a refusal the
-		// caller stated is the one thing FromCluster must not talk over. The
-		// sections are filled here instead of being left to NewReport's offline
-		// default, which would report access that existed as access nobody had.
-		return &upgrade.AtRiskReport{Reason: upgrade.NotScannedDeclined},
-			&upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersDeclined}, nil
-	case req.From == FromCluster || scanRequested:
-		atRisk, err := c.upgradeCheckScan(ctx, req.Kubeconfig, upgrade.AffectedKinds(results))
-		if err != nil {
-			return nil, nil, err
-		}
-		crdOwners, err := c.upgradeCheckCRDOwners(ctx, req, deployer, to)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		return atRisk, crdOwners, nil
-	}
-
-	return nil, nil, nil
-}
-
 // upgradeCheckScan runs the advisory at-risk scan, and returns a report for
 // every failure the caller did not cause.
 //
@@ -517,181 +487,6 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 	}
 
 	return atRiskReportFrom(result), nil
-}
-
-// bundleCRDOwners returns the release the bundle at dir installs each CRD in
-// its recipe's manifest files from, read from the bundle's own copy of each
-// file and its own record of the release that renders it. reason is set, with
-// no owners, for a bundle that cannot answer: one with no record, or one built
-// for a deployer other than d.
-func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
-	to *RecipeResult) (owners []inventory.CRDOwner, reason string, err error) {
-
-	info, err := bundleinfo.Read(ctx, dir)
-	if err != nil {
-		if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
-			return nil, upgrade.CRDOwnersBundleNoRecord, nil
-		}
-		return nil, "", err
-	}
-	if info.Build.Deployer != string(d) {
-		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
-			"about %q; check a bundle built for that deployer", info.Build.Deployer, d), nil
-	}
-	// Only a deployed component takes a release name. recipe.yaml also keeps
-	// one the selected profile's install gate turned off.
-	var deployed []string
-	for i := range to.internal.ComponentRefs {
-		if to.internal.ComponentRefs[i].IsEnabled() {
-			deployed = append(deployed, to.internal.ComponentRefs[i].Name)
-		}
-	}
-	for i := range to.internal.ComponentRefs {
-		ref := &to.internal.ComponentRefs[i]
-		if !ref.IsEnabled() {
-			continue
-		}
-		for _, pre := range []bool{true, false} {
-			files := ref.ManifestFiles
-			if pre {
-				files = ref.PreManifestFiles
-			}
-			if len(files) == 0 {
-				continue
-			}
-			release := manifestRelease(info.Layout.Releases, deployed, ref.Name, pre)
-			if release == nil && pre && d != inventory.DeployerFlux {
-				// The writer emits no "-pre" release when every pre-manifest
-				// renders empty, so its absence installs no CRD. That is also
-				// the only case in which it deploys a component of that name.
-				// Flux emits one whenever pre-manifest files are listed.
-				continue
-			}
-			if release == nil {
-				return nil, "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
-					"the bundle records no release for the manifest files of component %s", ref.Name))
-			}
-			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
-			for _, file := range files {
-				names, err := bundledCRDNames(ctx, dir, d, release, ref.Name, file)
-				if err != nil {
-					return nil, "", err
-				}
-				for _, name := range names {
-					owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
-						Release: installedAs, Namespace: release.Namespace})
-				}
-			}
-		}
-	}
-
-	return owners, "", nil
-}
-
-// bundledCRDNames returns the CRD names in the bundle's copy of a manifest
-// file that the recipe lists under component and release renders. Flux writes
-// the file into the release's templates directory under its whole catalog
-// path, every file unrendered, and the other deployers under its file name,
-// leaving out a file whose render is empty, so a file missing from a release
-// that is there installs no CRD.
-func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
-	component, file string) ([]string, error) {
-
-	if err := ctx.Err(); err != nil {
-		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD owner check canceled")
-	}
-	if !filepath.IsLocal(filepath.FromSlash(file)) {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"manifest file %s of component %s is not a path inside a release", file, component))
-	}
-	name := path.Base(file)
-	if d == inventory.DeployerFlux {
-		name = file
-	}
-	data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", name))
-	if err != nil {
-		return nil, err
-	}
-	if exists {
-		return recipe.ManifestCRDNames(data, file)
-	}
-
-	folder, err := os.Stat(filepath.Join(dir, filepath.FromSlash(release.Path)))
-	if err != nil || !folder.IsDir() {
-		return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
-			"the bundle holds no folder for release %s, so the CRDs component %s installs from %s are unknown",
-			release.Name, component, file))
-	}
-
-	return nil, nil
-}
-
-// upgradeCheckCRDOwners compares the CRDs to installs from manifest files
-// with the Helm release that owns each one on the cluster. It is advisory as
-// upgradeCheckScan is: a failure fills the section's reason, and only the
-// caller's own dead context fails the run.
-//
-// The manifest files are read from this client's data for a recipe and for
-// no target at all, which both ask what would deploy now, and from a bundle's
-// own copies for a bundle.
-func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequest, deployer string,
-	to *RecipeResult) (*upgrade.CRDOwnersReport, error) {
-
-	if deployer == "" {
-		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoDeployer}, nil
-	}
-	failed := func(err error) (*upgrade.CRDOwnersReport, error) {
-		if aborted := ctx.Err(); aborted != nil {
-			return nil, errors.WrapCtxErrWithContext(aborted, errors.ErrCodeTimeout,
-				"the upgrade check was aborted while checking who owns the CRDs the target installs",
-				map[string]any{"checkError": err.Error()})
-		}
-		slog.Warn("CRD owner check failed; the upgrade comparison is unaffected", "error", err)
-
-		return &upgrade.CRDOwnersReport{Reason: "the check failed: " + err.Error()}, nil
-	}
-
-	if _, ok := inventory.HelmReleaseName(inventory.Deployer(deployer), "", ""); !ok {
-		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoHelmRelease}, nil
-	}
-	var owners []inventory.CRDOwner
-	if dir, targetIsBundle := bundleDirectory(req.To); targetIsBundle {
-		bundled, reason, err := bundleCRDOwners(ctx, dir, inventory.Deployer(deployer), to)
-		if err != nil {
-			return failed(err)
-		}
-		if reason != "" {
-			return &upgrade.CRDOwnersReport{Reason: reason}, nil
-		}
-		owners = bundled
-	} else {
-		comps, err := to.internal.ManifestCRDs(ctx)
-		if err != nil {
-			return failed(err)
-		}
-		owners, _ = inventory.CRDOwners(inventory.Deployer(deployer), comps)
-	}
-	out := &upgrade.CRDOwnersReport{Checked: true, Expected: len(owners)}
-	if len(owners) == 0 {
-		return out, nil
-	}
-	result, err := c.deps.scanCRDOwners(ctx, inventory.CRDOwnersOptions{Kubeconfig: req.Kubeconfig, Owners: owners})
-	if err != nil {
-		return failed(err)
-	}
-	out.Installed = result.Installed
-	for _, finding := range result.Findings {
-		out.Findings = append(out.Findings, upgrade.CRDOwnerFinding{
-			Name:          finding.Name,
-			Component:     finding.Component,
-			Release:       finding.Release,
-			Namespace:     finding.Namespace,
-			LiveRelease:   finding.LiveRelease,
-			LiveNamespace: finding.LiveNamespace,
-		})
-	}
-
-	return out, nil
 }
 
 // atRiskKinds hands the crossed records' kinds to the scanner.
@@ -954,7 +749,7 @@ func (c *Client) upgradeCheckTarget(
 		if err != nil {
 			return nil, err
 		}
-		target, err := c.loadRecipe(ctx, toPath, req.Kubeconfig, false)
+		target, err := c.LoadRecipe(ctx, toPath, req.Kubeconfig)
 		if err != nil {
 			return nil, artifactConsumerError(err, "artifact-upgrade-unsupported")
 		}
@@ -1053,11 +848,8 @@ func inheritedRecipePath(ref string) (string, error) {
 // chart owns. Dropping a component's fullnameOverride renames every one of
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
-//
-// distinctManifests holds, per component, the earlier paths of renamed manifests that are not
-// read as their current path; see distinctRenamedManifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]map[string]bool,
+	r *RecipeResult, objectNames map[string]map[string]string,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -1080,251 +872,11 @@ func componentIdentities(
 		if r.internal != nil {
 			if ref := r.internal.GetComponentRef(c.Name); ref != nil {
 				id.Path = ref.Path
-				// A recipe saved by an earlier release names a renamed
-				// manifest by its earlier path; it is the same manifest
-				// unless a site replaced it.
-				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests[c.Name])
-				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests[c.Name])
+				id.ManifestFiles = ref.ManifestFiles
+				id.PreManifestFiles = ref.PreManifestFiles
 			}
 		}
 		table[c.Name] = id
 	}
 	return table
-}
-
-// distinctRenamedManifests returns the earlier paths of the renamed component
-// manifests that the two artifacts are shown to differ in.
-//
-// A manifest renamed between releases is one manifest, so its two paths
-// compare as equal: the comparison is of identity by path, here as for every
-// other manifest, and the rename moved the path and nothing else. The one
-// exception is evidence to the contrary. When both artifacts are bundles
-// that hold the manifest rendered, and the two renderings are not the same
-// YAML, a site changed the file along with its name, and the earlier path
-// stands so that the manifest list is reported as changed. A recipe file, a
-// bundle that keeps the manifest as a template and an omitted target hold no
-// rendering to compare, as they hold no object names.
-//
-// A recipe lists a manifest under a component, and any component may list
-// it, so the rendering is looked for in the release of the component the
-// source recipe lists it under. The result is keyed by that component.
-func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) map[string]map[string]bool {
-	if from == nil || from.internal == nil {
-		return nil
-	}
-	// Each bundle is read with its own recipe: a component one declares
-	// may be an injected release's name to the other.
-	declared, declaredTo := declaredComponents(from), declaredComponents(to)
-	var distinct map[string]map[string]bool
-	for earlier, current := range recipe.RenamedManifests() {
-		for _, ref := range from.internal.ComponentRefs {
-			// A manifest listed to apply before the chart and one listed
-			// to apply after it are rendered into different releases.
-			for _, pre := range []bool{false, true} {
-				listed := ref.ManifestFiles
-				if pre {
-					listed = ref.PreManifestFiles
-				}
-				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
-					continue
-				}
-				source, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
-				target, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
-				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
-					continue
-				}
-				if distinct == nil {
-					distinct = make(map[string]map[string]bool)
-				}
-				if distinct[ref.Name] == nil {
-					distinct[ref.Name] = make(map[string]bool)
-				}
-				distinct[ref.Name][earlier] = true
-			}
-		}
-	}
-	return distinct
-}
-
-// renderedManifest returns the YAML documents the bundle at ref rendered for
-// the manifest renamed from earlier to current, which the recipe lists under
-// component, to apply before the chart when pre is set and after it
-// otherwise. declared names the recipe's components. It reports false when ref is not a bundle directory, when the
-// bundle does not record the release that renders the manifest, when that
-// release holds the manifest under both names or not at all, when the
-// rendering cannot be read whole or is not YAML, and when it is still a
-// template.
-//
-// The release is the one the bundle's own record names, not one guessed from
-// a directory name: another release may hold a file of the same name.
-func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
-	dir, isBundle := bundleDirectory(ref)
-	if !isBundle {
-		return nil, false
-	}
-	info, err := bundleinfo.Read(ctx, dir)
-	if err != nil {
-		return nil, false
-	}
-	release := manifestRelease(info.Layout.Releases, declared, component, pre)
-	if release == nil {
-		return nil, false
-	}
-	// A deployer writes the manifest into the release's templates
-	// directory, under its file name or under its whole catalog path.
-	// The read is confined to the bundle as its other content is: a
-	// symlink is not followed, and only a regular file is read.
-	var data []byte
-	found := 0
-	for _, catalogPath := range []string{earlier, current} {
-		for _, file := range []string{path.Base(catalogPath), catalogPath} {
-			content, exists, readErr := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", file))
-			if readErr != nil {
-				return nil, false
-			}
-			if exists {
-				data = content
-				found++
-			}
-		}
-	}
-	if found != 1 {
-		return nil, false
-	}
-	// A deployer that leaves the manifest a template renders it later,
-	// from the file name and from values this file does not hold, so its
-	// bytes are no proof of what is deployed.
-	if bytes.Contains(data, []byte("{{")) {
-		return nil, false
-	}
-	var documents []*yaml.Node
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		var document yaml.Node
-		err := decoder.Decode(&document)
-		if stderrors.Is(err, io.EOF) {
-			return documents, true
-		}
-		if err != nil {
-			return nil, false
-		}
-		documents = append(documents, &document)
-	}
-}
-
-// sameYAML reports whether two YAML nodes hold the same data: the same
-// structure, with sequences in the same order, and the same type and text
-// for every scalar. Comments and layout are not data. Scalars are compared as
-// written and not as the values they parse to, because what reads the
-// manifest may keep two spellings of one date or number apart.
-func sameYAML(a, b *yaml.Node) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() || a.Value != b.Value || a.Anchor != b.Anchor {
-		return false
-	}
-	// A plain scalar is typed by whatever reads it, and readers differ:
-	// "on" is a string to one and true to another. A quoted or block
-	// scalar is a string to all of them, so the two are not the same.
-	// An explicit tag fixes the type too: "!!str on" is a string to every
-	// reader, a bare "on" is not.
-	const fixed = yaml.TaggedStyle
-	if a.Kind == yaml.ScalarNode && (plainScalar(a) != plainScalar(b) || a.Style&fixed != b.Style&fixed) {
-		return false
-	}
-	if !sameYAML(a.Alias, b.Alias) {
-		return false
-	}
-	if a.Kind == yaml.MappingNode {
-		return sameYAMLMapping(a, b)
-	}
-	return slices.EqualFunc(a.Content, b.Content, sameYAML)
-}
-
-// sameYAMLMapping reports whether two mappings hold the same keys with the
-// same values. The order of the keys is layout, not data: no reader of the
-// manifest tells two orders apart. A mapping with a repeated key is never
-// the same as another, since readers differ on which value they keep.
-func sameYAMLMapping(a, b *yaml.Node) bool {
-	if len(a.Content) != len(b.Content) || len(a.Content)%2 != 0 {
-		return false
-	}
-	matched := make([]bool, len(b.Content)/2)
-	for i := 0; i < len(a.Content); i += 2 {
-		found := false
-		for j := 0; j < len(b.Content); j += 2 {
-			if !sameYAML(a.Content[i], b.Content[j]) {
-				continue
-			}
-			if found || matched[j/2] {
-				return false
-			}
-			found, matched[j/2] = true, true
-			if !sameYAML(a.Content[i+1], b.Content[j+1]) {
-				return false
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
-}
-
-// declaredComponents returns the names of the components a recipe declares.
-func declaredComponents(r *RecipeResult) []string {
-	if r == nil || r.internal == nil {
-		return nil
-	}
-	names := make([]string, 0, len(r.internal.ComponentRefs))
-	for _, ref := range r.internal.ComponentRefs {
-		names = append(names, ref.Name)
-	}
-	return names
-}
-
-// manifestRelease returns the release that renders the manifests a recipe
-// lists for component: the "-pre" release for those applied before the
-// chart, and for the others the "-post" release, or the component's own
-// release when the bundle records no "-post" one: a component with no chart
-// gets none, and one with a chart gets none when the bundler left all its
-// manifest files out, so its own release then holds none of them. It returns
-// nil when the bundle records no such release.
-//
-// Releases are told apart by name and by the recipe, not by the component a
-// bundle records for them: some deployers record the release of a component
-// named "<component>-post" under this component. So a release named
-// "<component>-post" is one injected around component only when owners, the
-// component names the caller treats as owning a release of their own, does
-// not hold that name, and a component's own release is the one that carries
-// its name.
-func manifestRelease(releases []bundleinfo.Release, owners []string, component string, pre bool) *bundleinfo.Release {
-	named := func(name string) *bundleinfo.Release {
-		for i := range releases {
-			if releases[i].Name == name {
-				return &releases[i]
-			}
-		}
-		return nil
-	}
-	injected := func(name string) *bundleinfo.Release {
-		if slices.Contains(owners, name) {
-			return nil
-		}
-		return named(name)
-	}
-	if pre {
-		return injected(component + "-pre")
-	}
-	if release := injected(component + "-post"); release != nil {
-		return release
-	}
-	return named(component)
-}
-
-// plainScalar reports whether a scalar is written without quotes and not as
-// a block.
-func plainScalar(n *yaml.Node) bool {
-	return n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
 }

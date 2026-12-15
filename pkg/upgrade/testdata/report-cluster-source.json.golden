@@ -93,10 +93,5 @@
         "examined": 6
       }
     ]
-  },
-  "crdOwners": {
-    "checked": true,
-    "expected": 2,
-    "installed": 2
   }
 }

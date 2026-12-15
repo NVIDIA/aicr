@@ -116,7 +116,7 @@ RUN python -m py_compile /opt/aicr/aiperf_entrypoint.py
 # renovate: pinned by digest. The tag is retained for readability; the digest
 # is what actually resolves, so a retag upstream cannot silently change the
 # runtime. Bump both together.
-FROM nvcr.io/nvidia/distroless/python:3.13-v4.2.6@sha256:3d0533a2f1dc9c985e6b4edad9d01a45e0b35fa54f8f6f2ffb624976616a280d
+FROM nvcr.io/nvidia/distroless/python:3.13-v4.2.3@sha256:5dba1c0e201d9f854ccdb291ef4d6dcd72ddb1c6a6ded6016b7d3fb29f78eefd
 
 ARG AIPERF_VERSION
 

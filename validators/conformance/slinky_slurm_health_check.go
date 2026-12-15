@@ -144,8 +144,15 @@ func CheckSlinkySlurmHealth(ctx *validators.Context) error {
 }
 
 func resolveSlinkySlurmNamespace(ctx *validators.Context) string {
-	namespace, _ := resolveComponentNamespace(ctx, slinkySlurmComponent, slinkySlurmNamespace)
-	return namespace
+	if ctx.ValidationInput == nil {
+		return slinkySlurmNamespace
+	}
+	for _, ref := range ctx.ValidationInput.ComponentRefs {
+		if ref.Name == slinkySlurmComponent && ref.IsEnabled() && strings.TrimSpace(ref.Namespace) != "" {
+			return ref.Namespace
+		}
+	}
+	return slinkySlurmNamespace
 }
 
 func slinkySlurmHealthCommandsForNodeSetPods(

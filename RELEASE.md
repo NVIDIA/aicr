@@ -62,9 +62,8 @@ breaking.
 ### Criteria enums name recognized values, not covered ones
 
 The recipe criteria enums (`service`, `accelerator`, `os`, `intent`,
-`platform`, in `pkg/recipe/criteria.go`, listed in `api/aicr/v1/server.yaml` as
-`x-aicr-builtin-values` rather than a closed `enum:`) list the values AICR
-*recognizes*, not the values a recipe covers. A recognized value
+`platform`, in `api/aicr/v1/server.yaml` and `pkg/recipe/criteria.go`) list the
+values AICR *recognizes*, not the values a recipe covers. A recognized value
 with no recipe resolves to `INVALID_REQUEST` naming the gap, which is intended:
 the request was well-formed, and coverage does not exist.
 
@@ -73,8 +72,7 @@ At v1.0.0, `os=rhel`, `os=amazonlinux`, `os=talos`, `service=metal3`, and
 them as cleanup**: removing a request enum value is breaking on both the CLI and
 REST surfaces and requires the next major. Coverage arrives by adding a recipe,
 which is additive; `platform=runai` gained its first two leaves (H100 training
-on EKS Ubuntu and GKE COS, Preview) this way, and two H100 inference leaves on
-the same targets after them.
+on EKS Ubuntu and GKE COS, Preview) this way.
 
 ### Notice owed before removal
 
@@ -87,42 +85,14 @@ retirement has its own maturity-scoped window, defined in
 **Closing a fail-open gate is not a deprecation.** When two enforcement paths
 disagree about the same document and one already rejects it, aligning the
 permissive path to the strict one owes no window: the permissive behavior was a
-defect, not a contract. Compare the paths on the document as authored: a
-bundle-time option such as `--set <component>:enabled=false` is the
-operator's change at install time, so a document the strict path accepts only
-with such an option still counts as one it rejects. Record the change in
+defect, not a contract. Record the change in
 [`docs/user/deprecations.md`](docs/user/deprecations.md) with its real release,
-and its rationale in the governing ADR, or in the entry itself when no ADR
-governs the check. The one precedent is v0.21, where the
+and its rationale in the governing ADR. The one precedent is v0.21, where the
 direct-input path started rejecting an empty `apiVersion` that the catalog
 scanner already rejected (ADR-022 §3,
 [#2421](https://github.com/NVIDIA/aicr/issues/2421)). This does not cover
 tightening validation that both paths previously accepted, which is an ordinary
 breaking change and owes the full notice.
-
-**A preview component takes its own controls with it.** A preview component
-here is one that AICR ships beside the four frozen surfaces and whose own
-documentation declares it a preview. A [Preview](ROADMAP.md#maturity) recipe
-coordinate is not one, and neither is a registry component. When such a
-component is removed, a CLI flag, REST parameter or Go SDK identifier that was
-added for it while it was a preview may be removed in the same release, together
-with the behavior behind it, without waiting for the next major. It qualifies
-only if it reads or acts on nothing but state that the component wrote, so that
-on a cluster holding none of that state, a caller that does not use it sees no
-change. Its reference entry names the component. A control that also acts on
-other state is not covered and owes the full notice, and so does a covered
-control kept past that release.
-
-Such a removal gets no runtime warning first. Instead:
-
-- When the removal merges, record each control under
-  [Active](docs/user/deprecations.md#active) in
-  [`docs/user/deprecations.md`](docs/user/deprecations.md) with its removal
-  release, and move it to [Removed](docs/user/deprecations.md#removed) after the
-  tag, as for any removal. The entry says what a caller that still uses the
-  control sees, and what a cluster that still holds state the component wrote
-  now reports, with what to use instead.
-- List each removed control in that release's notes.
 
 ### How a deprecation is announced
 
@@ -143,7 +113,7 @@ the user who read neither.
    |---|---|
    | CLI | Warning on stderr naming the replacement and the removal release. Honors `NO_COLOR` and the existing logger conventions |
    | REST | A `Deprecation` response header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html)) carrying the deprecation date, a `Sunset` header ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) carrying the removal date, a `Link` with `rel="deprecation"`, and `deprecated: true` on the operation in `api/aicr/v1/server.yaml` |
-   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically. A deprecated behavior with no identifier to mark calls `deprecation.Warn` instead, a `slog` warning at run time |
+   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically |
    | Bundle + schemas | The loader accepts the deprecated shape and warns, naming the file and the release that stops reading it |
 
 #### A deprecated parameter value, not a deprecated operation

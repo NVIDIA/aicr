@@ -82,7 +82,7 @@ const (
 	AssessmentJobDeadline = 5 * time.Minute
 	// ValidationJobDeadline bounds deployment validation; the rollout
 	// deadline can shorten it further.
-	ValidationJobDeadline = 70 * time.Minute
+	ValidationJobDeadline = 60 * time.Minute
 	// ValidationJobTerminationGrace is the validation Job pod's
 	// terminationGracePeriodSeconds. When ValidationJobDeadline fires, the
 	// `aicr validate` it runs gets SIGTERM and needs its full cancellation
@@ -135,11 +135,8 @@ const (
 	RegistryTokenMinValidity = 6 * time.Hour
 	// RegistryTokenMinServeValidity is the least validity a cached ECR token
 	// may have left to stay in use while minting a new one fails. It covers
-	// the longest pushing AICR Job, which carries the token it started with:
-	// deployment validation, ValidationJobDeadline plus
-	// ValidationJobTerminationGrace. TestRegistryTokenOutlastsEveryPushingJob
-	// in pkg/operator/aicrjob pins it against every pushing stage.
-	RegistryTokenMinServeValidity = 75 * time.Minute
+	// the longest pushing AICR Job, which carries the token it started with.
+	RegistryTokenMinServeValidity = time.Hour
 	// RegistryTokenMintRetryBackoff is the least time between a failed ECR
 	// token mint and the next one started in the background.
 	RegistryTokenMintRetryBackoff = time.Minute
@@ -151,9 +148,8 @@ const (
 	// RepoCredsRetryMaxBackoff caps the wait between failed refreshes.
 	RepoCredsRetryMaxBackoff = 5 * time.Minute
 	// RepoCredsStaleAfter is how close to expiry the engine's registry token
-	// may get before the runtime reports RegistryCredentialsStale: from then
-	// on the operator no longer serves its cached token.
-	RepoCredsStaleAfter = RegistryTokenMinServeValidity
+	// may get before the runtime reports RegistryCredentialsStale.
+	RepoCredsStaleAfter = time.Hour
 )
 
 // Rollout bounds used when the runtime does not set them; they equal the

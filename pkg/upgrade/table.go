@@ -129,9 +129,6 @@ func WriteTable(w io.Writer, r *Report) error {
 		if err := writeAtRisk(w, ew, &r.AtRisk); err != nil {
 			return err
 		}
-		if err := writeCRDOwners(w, ew, &r.CRDOwners); err != nil {
-			return err
-		}
 		return wrapTableErr(ew.err)
 	}
 
@@ -147,9 +144,6 @@ func WriteTable(w io.Writer, r *Report) error {
 
 	ew.println("")
 	if err := writeAtRisk(w, ew, &r.AtRisk); err != nil {
-		return err
-	}
-	if err := writeCRDOwners(w, ew, &r.CRDOwners); err != nil {
 		return err
 	}
 

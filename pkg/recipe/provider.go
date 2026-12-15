@@ -17,15 +17,12 @@ package recipe
 import (
 	"context"
 	"embed"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -46,9 +43,7 @@ import (
 //     refs (..), and (on Windows) reserved device names. It also acts
 //     as a path-injection sanitizer for static analysis, so callers can
 //     pass relPath values derived from external data without tripping
-//     go/path-injection. The check sits in openExternalFile, beside the
-//     opens it guards: CodeQL does not carry a guard made here into the
-//     closure the read runs in.
+//     go/path-injection.
 //   - When allowSymlinks is false (the default), os.OpenRoot confines
 //     all opens to baseDir at the syscall level. If a regular file gets
 //     swapped to a symlink between walk-time validation and the read,
@@ -63,56 +58,15 @@ import (
 // a TOCTOU window or network-mount swap can substitute a much larger
 // file between walk and read, so the read-time bound is the
 // authoritative guard.
-//
-// Once ctx ends, readExternalFile returns ctx's error, classified by
-// aicrerrors.WrapCtxErr, even if the read has also finished. Go cannot
-// interrupt an open, stat or read on a regular file, so a read stuck on
-// a hung mount keeps its goroutine until the syscall returns. Only the
-// caller is released.
-func readExternalFile(ctx context.Context, baseDir, relPath string, maxBytes int64, allowSymlinks bool) ([]byte, error) {
-	return readExternalFileWith(ctx, relPath, maxBytes, func() (io.ReadCloser, error) {
-		return openExternalReader(baseDir, relPath, allowSymlinks)
-	})
-}
-
-// externalReadResult is the outcome of one bounded external read.
-type externalReadResult struct {
-	data []byte
-	err  error
-}
-
-// readExternalFileWith is readExternalFile for the file that open opens.
-// name identifies the file in errors.
-func readExternalFileWith(ctx context.Context, name string, maxBytes int64, open func() (io.ReadCloser, error)) ([]byte, error) {
+func readExternalFile(baseDir, relPath string, maxBytes int64, allowSymlinks bool) ([]byte, error) {
+	if !filepath.IsLocal(relPath) {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("external data path %q is not local to base directory", relPath))
+	}
 	if maxBytes <= 0 {
 		maxBytes = defaults.MaxExternalDataFileBytes
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, externalReadEnded(err, name)
-	}
-	// Buffered so the worker can deliver its result and exit after the
-	// caller has stopped waiting.
-	results := make(chan externalReadResult, 1)
-	go func() {
-		data, err := readBoundedExternalFile(open, name, maxBytes)
-		results <- externalReadResult{data: data, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, externalReadEnded(ctx.Err(), name)
-	case res := <-results:
-		if err := ctx.Err(); err != nil {
-			return nil, externalReadEnded(err, name)
-		}
-		return res.data, res.err
-	}
-}
-
-// readBoundedExternalFile reads at most maxBytes of the file that open
-// opens. It returns an ErrCodeInvalidRequest error when the file is larger
-// than maxBytes.
-func readBoundedExternalFile(open func() (io.ReadCloser, error), name string, maxBytes int64) ([]byte, error) {
-	f, err := open()
+	f, err := openExternalFile(baseDir, relPath, allowSymlinks)
 	if err != nil {
 		return nil, err
 	}
@@ -123,36 +77,16 @@ func readBoundedExternalFile(open func() (io.ReadCloser, error), name string, ma
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("external data file %q exceeds %d-byte limit", name, maxBytes))
+			fmt.Sprintf("external data file %q exceeds %d-byte limit", relPath, maxBytes))
 	}
 	return data, nil
-}
-
-// externalReadEnded returns the error for a read of name whose context
-// ended with err.
-func externalReadEnded(err error, name string) error {
-	return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout,
-		fmt.Sprintf("context ended before external data file %q was read", name))
-}
-
-// openExternalReader is openExternalFile returning an io.ReadCloser.
-func openExternalReader(baseDir, relPath string, allowSymlinks bool) (io.ReadCloser, error) {
-	f, err := openExternalFile(baseDir, relPath, allowSymlinks)
-	if err != nil {
-		return nil, err
-	}
-	return f, nil
 }
 
 // openExternalFile opens relPath under baseDir using the path-confinement
 // strategy appropriate to the provider's symlink policy. See readExternalFile
 // for the rationale. It returns an ErrCodeInvalidRequest error when relPath
-// is not local or not a regular file.
+// is not a regular file.
 func openExternalFile(baseDir, relPath string, allowSymlinks bool) (*os.File, error) {
-	if !filepath.IsLocal(relPath) {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("external data path %q is not local to base directory", relPath))
-	}
 	if !allowSymlinks {
 		root, err := os.OpenRoot(baseDir)
 		if err != nil {
@@ -224,16 +158,16 @@ func requireRegularExternalFile(relPath string, info os.FileInfo) error {
 // field). The safe and idiomatic shape is methods on a pointer receiver, as
 // the in-tree EmbeddedDataProvider / LayeredDataProvider do.
 //
-// ReadFile and WalkDir accept a context.Context. The in-tree
-// LayeredDataProvider's ReadFile returns once ctx ends, even while an
-// external read is blocked, for example on a stalled NFS or sshfs mount.
-// The blocked syscall cannot be interrupted, so it keeps a goroutine until
-// it returns. A caller that finds another caller's merge of the registry
-// or validator catalog in flight waits for that merge, which the other
-// caller's context bounds. WalkDir honors cancellation between entries,
-// not during a blocked stat or readdir. Embedded reads are in-memory and
-// cannot hang. They honor cancellation before each I/O for symmetry.
-// Source is pure metadata and is not context-aware.
+// ReadFile and WalkDir accept a context.Context. Cancellation is honored
+// at I/O boundaries — before each file open, and between WalkDir entries —
+// not mid-syscall on an in-flight read. The in-tree LayeredDataProvider
+// reads external files through os.Open + io.ReadAll, which are not
+// cancelable once started; a caller that cancels mid-syscall (e.g. on a
+// stalled NFS / sshfs mount mid-readv) will see the cancellation honored
+// on the *next* file the walk touches, not on the one currently blocked.
+// Embedded reads are in-memory and cannot hang; they honor cancellation
+// before each I/O for symmetry. Source is pure metadata and is not
+// context-aware.
 type DataProvider interface {
 	// ReadFile reads a file by path (relative to data directory). Returns
 	// the context's error if it is canceled before the read completes.
@@ -268,13 +202,7 @@ func (p *EmbeddedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 	}
 	fullPath := filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, path)))
 	slog.Debug("reading file from embedded provider", "path", path, "fullPath", fullPath)
-	data, err := p.fs.ReadFile(fullPath)
-	if err != nil {
-		if current, renamed := renamedCatalogFile(path); renamed {
-			return p.fs.ReadFile(filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, current))))
-		}
-	}
-	return data, err
+	return p.fs.ReadFile(fullPath)
 }
 
 // WalkDir walks the embedded filesystem.
@@ -319,11 +247,8 @@ func (p *EmbeddedDataProvider) Source(path string) string {
 // ExternalOnly disables all embedded reads and merges.
 type LayeredDataProvider struct {
 	externalOnly bool
-	// embedded is the base the external directory is layered over: the
-	// embedded catalog for --data, or a ComposedDataProvider for --with
-	// plus --data. Nil only when externalOnly is set.
-	embedded    DataProvider
-	externalDir string
+	embedded     *EmbeddedDataProvider
+	externalDir  string
 
 	// maxFileSize bounds read-time loads against the same limit the walk-time
 	// check uses, so a TOCTOU swap on a network mount cannot bypass a
@@ -335,15 +260,18 @@ type LayeredDataProvider struct {
 	// and a containment-checked EvalSymlinks path (caller opted in).
 	allowSymlinks bool
 
-	mergedRegistry mergeCache
-	mergedCatalog  mergeCache
+	// Cached merged registry (computed once on first access)
+	mergedRegistryOnce sync.Once
+	mergedRegistry     []byte
+	mergedRegistryErr  error
+
+	// Cached merged catalog (computed once on first access)
+	mergedCatalogOnce sync.Once
+	mergedCatalog     []byte
+	mergedCatalogErr  error
 
 	// Track which files came from external (for debugging)
 	externalFiles map[string]bool
-
-	// earlierPaths maps one path of a renamed file to the other path, for
-	// a file the external directory ships under only that other path.
-	earlierPaths map[string]string
 
 	// patchedOverlays holds the overlay paths whose external file was a profile
 	// patch, recorded by ReadFile so Source can report their embedded origin.
@@ -402,24 +330,6 @@ const (
 // - Path traversal is detected
 // - File size exceeds limits
 func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
-	// Keep a nil *EmbeddedDataProvider a nil interface, not a non-nil
-	// interface holding a nil pointer.
-	var base DataProvider
-	if embedded != nil {
-		base = embedded
-	}
-	return NewLayeredDataProviderOver(base, config)
-}
-
-// NewLayeredDataProviderOver layers the external directory in config over
-// base, which is any DataProvider (the embedded catalog, or a composition of
-// catalogs). The external directory is the last override layer: it wins over
-// base file by file, exactly as it does over the embedded catalog.
-//
-// base may be nil only when config.ExternalOnly is set; without it, a nil base
-// is rejected here with ErrCodeInvalidRequest rather than panicking on the first
-// read that falls through to it.
-func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
 	slog.Debug("creating layered data provider",
 		"external_dir", config.ExternalDir,
 		"max_file_size", config.MaxFileSize,
@@ -429,10 +339,7 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "external-only catalog requires an external data directory")
 	}
 	if config.ExternalOnly {
-		base = nil
-	} else if base == nil {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			"a base catalog is required unless the catalog is external-only")
+		embedded = nil
 	}
 
 	if config.MaxFileSize == 0 {
@@ -530,104 +437,15 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 	for path := range externalFiles {
 		slog.Debug("external file registered", "path", path)
 	}
-	// A file still at the path it had before the accelerator rename keeps
-	// replacing the renamed embedded file. Say so: nothing in the file
-	// itself may use an earlier spelling, and at the removal it would stop
-	// replacing anything without a word.
-	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		current, renamed := currentCatalogPath(path)
-		if !renamed {
-			continue
-		}
-		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
-			if err := sameOverlayUnderBothNames(config, path, current); err != nil {
-				return nil, err
-			}
-		}
-		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
-	}
-
-	// A renamed manifest can be asked for by either path, and the external
-	// directory can ship it under either. A request for the path it does
-	// not ship reads the one it does, so the external copy wins over the
-	// embedded one whichever spelling is used. Shipping both is refused:
-	// the two paths name one manifest, and which file a recipe got would
-	// depend on the spelling it happened to carry.
-	earlierPaths := make(map[string]string)
-	for earlier, current := range renamedManifests {
-		switch {
-		case externalFiles[earlier] && externalFiles[current]:
-			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"external data directory ships %s and %s, one manifest under its earlier and its current name; keep one of them",
-				earlier, current))
-		case externalFiles[earlier]:
-			earlierPaths[current] = earlier
-		case externalFiles[current]:
-			earlierPaths[earlier] = current
-		}
-	}
 
 	return &LayeredDataProvider{
 		externalOnly:  config.ExternalOnly,
-		embedded:      base,
+		embedded:      embedded,
 		externalDir:   config.ExternalDir,
 		maxFileSize:   config.MaxFileSize,
 		allowSymlinks: config.AllowSymlinks,
 		externalFiles: externalFiles,
-		earlierPaths:  earlierPaths,
 	}, nil
-}
-
-// sameOverlayUnderBothNames returns an error when the two files, which
-// differ only in the accelerator's spelling, define one overlay. They are
-// then one overlay shipped under both names of its file, and loading would
-// keep one and drop the other unseen. It is checked where the directory is
-// opened, by what the files declare, so that every consumer gets the same
-// answer, including one that never loads the overlays, such as bundling a
-// saved recipe. Two different overlays in such a pair are a site's own
-// naming, and so is a pair in which one file is not an overlay. A file that
-// cannot be read or parsed is left to the catalog load. A read that misses
-// defaults.FileReadTimeout returns its timeout error, since the pair is then
-// unchecked.
-//
-//nolint:contextcheck // NewLayeredDataProvider has no caller context to pass.
-func sameOverlayUnderBothNames(config LayeredProviderConfig, earlier, current string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
-	defer cancel()
-	return sameOverlayUnderBothNamesContext(ctx, config, earlier, current)
-}
-
-// sameOverlayUnderBothNamesContext is sameOverlayUnderBothNames with its
-// reads bounded by ctx.
-func sameOverlayUnderBothNamesContext(ctx context.Context, config LayeredProviderConfig, earlier, current string) error {
-	declared := func(path string) (string, error) {
-		data, err := readExternalFile(ctx, config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
-		if err != nil {
-			if isTransientLoadError(err) {
-				return "", err
-			}
-			return "", nil
-		}
-		// Only an overlay: any other document kept under overlays/, such as
-		// a ConfigMap an overlay refers to, may share its name.
-		var header RecipeMetadataHeader
-		if yaml.Unmarshal(data, &header) != nil || header.Kind != RecipeMetadataKind {
-			return "", nil
-		}
-		name, _ := CurrentRecipeName(header.Metadata.Name)
-		return name, nil
-	}
-	name, err := declared(earlier)
-	if err != nil || name == "" {
-		return err
-	}
-	currentName, err := declared(current)
-	if err != nil || name != currentName {
-		return err
-	}
-	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"external data directory ships %s and %s, which both define overlay %q, one under its earlier file name; keep one of them",
-		earlier, current, name))
 }
 
 // ExternalFiles returns a sorted list of file paths that came from the external
@@ -657,7 +475,7 @@ func (p *LayeredDataProvider) ReadExternalFile(ctx context.Context, relPath stri
 	if !p.externalFiles[lookupPath] {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeNotFound, fmt.Sprintf("external data file %q not found", relPath))
 	}
-	data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+	data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", relPath))
 	}
@@ -671,18 +489,13 @@ func (p *LayeredDataProvider) ReadExternalFile(ctx context.Context, relPath stri
 // replaces embedded.
 func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context ended before reading %q", path))
+		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path), err)
 	}
 	slog.Debug("reading file from layered provider", "path", path)
 
-	// Cleaned first: the alias map is keyed by catalog paths, and a request
-	// such as "./x" must find the entry for "x".
-	lookupPath := cleanManifestPath(path)
-	if earlier, renamed := p.earlierPaths[lookupPath]; renamed {
-		lookupPath = earlier
-	}
+	lookupPath := filepath.ToSlash(path)
 	if p.externalOnly {
-		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to read external catalog file %q", lookupPath))
 		}
@@ -703,7 +516,7 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 
 	// Check external directory first
 	if p.externalFiles[lookupPath] {
-		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", path))
 		}
@@ -752,10 +565,6 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 	// Track files we've visited (to avoid duplicates)
 	visited := make(map[string]bool)
 
-	// fs.SkipAll ends the whole walk. The external walk consumes it, so it is
-	// recorded here to keep the walk from continuing into the base.
-	stopped := false
-
 	// Walk external directory first
 	externalRoot := filepath.Join(p.externalDir, root)
 	if _, err := os.Stat(externalRoot); err == nil {
@@ -778,18 +587,8 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 			slashRelPath := filepath.ToSlash(relPath)
 
 			visited[slashRelPath] = true
-			// An external file named for the earlier accelerator value
-			// replaced the embedded file of that name. The embedded file
-			// has since been renamed, so shadow its current path too.
-			if current, renamed := currentCatalogPath(slashRelPath); renamed {
-				visited[current] = true
-			}
 			slog.Debug("visiting external file", "path", slashRelPath, "isDir", d.IsDir())
-			fnErr := fn(slashRelPath, d, nil)
-			if stderrors.Is(fnErr, fs.SkipAll) {
-				stopped = true
-			}
-			return fnErr
+			return fn(slashRelPath, d, nil)
 		})
 		if err != nil {
 			return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal,
@@ -797,7 +596,7 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 		}
 	}
 
-	if p.externalOnly || stopped {
+	if p.externalOnly {
 		return nil
 	}
 
@@ -823,9 +622,6 @@ func (p *LayeredDataProvider) Source(path string) string {
 		return sourceExternal
 	}
 	normalizedPath := filepath.ToSlash(path)
-	if earlier, renamed := p.earlierPaths[normalizedPath]; renamed {
-		normalizedPath = earlier
-	}
 	var source string
 	// The catalog loader reads a file before asking for its source, so ReadFile
 	// has already recorded whether the file was a profile patch.
@@ -841,30 +637,16 @@ func (p *LayeredDataProvider) Source(path string) string {
 		// Merged only when external catalog exists (catalog is optional).
 		source = sourceMerged
 	case p.externalFiles[normalizedPath] && patched:
-		// A profile patch adds values to a base overlay whose criteria and
-		// identity stay the base's, so it keeps the base's provenance.
-		source = p.baseSource(path)
+		// A profile patch adds values to an embedded overlay whose criteria
+		// and identity stay embedded.
+		source = sourceEmbedded
 	case p.externalFiles[normalizedPath] && !patched:
 		source = sourceExternal
 	default:
-		// A file the external directory does not own keeps the provenance
-		// its base reports.
-		source = p.baseSource(path)
+		source = sourceEmbedded
 	}
 	slog.Debug("resolved file source", "path", path, "source", source)
 	return source
-}
-
-// baseSource reports where a path the external directory does not own comes
-// from. The base is the embedded catalog, which always answers "embedded", or
-// a composition of catalogs, whose answer tells the built-in catalog from a
-// partner one. Reporting "embedded" for everything the override does not own
-// would let adding --data change how a partner overlay is validated.
-func (p *LayeredDataProvider) baseSource(path string) string {
-	if p.embedded == nil {
-		return sourceEmbedded
-	}
-	return p.embedded.Source(path)
 }
 
 // fileReader is a minimal interface for reading a file by path.
@@ -877,15 +659,10 @@ type fileReader interface {
 // a validator is supplied, merges them, and serializes the result back to YAML
 // bytes. Validation deliberately precedes merge so an embedded header cannot
 // erase an unsupported external one.
-//
-// baseOptional says the base may legitimately lack the file: a composition of
-// catalogs that ships no validators/catalog.yaml serves none, and an external
-// one layered over it must still load. A missing file then merges as an empty
-// base. Any other read failure is still an error.
 func mergeEmbeddedAndExternal[T any](
 	ctx context.Context,
 	embedded fileReader, externalDir string, maxFileSize int64, allowSymlinks bool,
-	fileName string, baseOptional bool, validateExternal func(embedded, external *T) error,
+	fileName string, validateExternal func(embedded, external *T) error,
 	merge func(embedded, external *T) *T,
 ) ([]byte, error) {
 
@@ -894,21 +671,17 @@ func mergeEmbeddedAndExternal[T any](
 
 	// Load embedded
 	embeddedData, err := embedded.ReadFile(ctx, fileName)
-	missingBase := baseOptional && stderrors.Is(err, fs.ErrNotExist)
-	if err != nil && !missingBase {
-		// A canceled or timed-out read from the base keeps its code.
-		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read embedded "+kind)
+	if err != nil {
+		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to read embedded "+kind, err)
 	}
 
 	var embeddedVal T
-	if !missingBase {
-		if unmarshalErr := yaml.Unmarshal(embeddedData, &embeddedVal); unmarshalErr != nil {
-			return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to parse embedded "+kind, unmarshalErr)
-		}
+	if unmarshalErr := yaml.Unmarshal(embeddedData, &embeddedVal); unmarshalErr != nil {
+		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to parse embedded "+kind, unmarshalErr)
 	}
 
 	// Load external
-	externalData, err := readExternalFile(ctx, externalDir, fileName, maxFileSize, allowSymlinks)
+	externalData, err := readExternalFile(externalDir, fileName, maxFileSize, allowSymlinks)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read external "+kind)
 	}
@@ -935,47 +708,31 @@ func mergeEmbeddedAndExternal[T any](
 	return data, nil
 }
 
-// mergeCache holds one merged file for the lifetime of a LayeredDataProvider.
-// The first successful merge, or the first deterministic failure (a missing
-// or malformed file), is cached. A context cancellation or deadline is not:
-// it belongs to the caller whose context ended, so the next caller merges
-// again with its own context.
-type mergeCache struct {
-	mu   sync.Mutex
-	done bool
-	data []byte
-	err  error
-}
-
-// get returns the cached result, or runs merge and caches its result unless
-// the error is transient. Concurrent callers wait for the merge in flight.
-func (c *mergeCache) get(merge func() ([]byte, error)) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.done {
-		return c.data, c.err
-	}
-	data, err := merge()
-	if err != nil && isTransientLoadError(err) {
-		return nil, err
-	}
-	c.data, c.err, c.done = data, err, true
-	return data, err
-}
-
 // getMergedRegistry returns the merged registryFileName content.
 // External registry components are merged with embedded, with external
 // taking precedence.
+//
+// Caching invariant: sync.Once captures the *first* caller's context, so
+// whatever ctx error the merge surfaces on first call is cached for the
+// provider's lifetime. In production this is safe because the only
+// reachable entry point (loadComponentRegistryFor) supplies a fresh
+// bounded background ctx, and per-command Clients discard their
+// LayeredDataProvider at command end. Callers that hold a LayeredDataProvider
+// across requests with cancelable contexts MUST NOT cancel a request's
+// ctx before the first merge completes or every later caller will see
+// the cached cancellation error.
 func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, error) {
-	return p.mergedRegistry.get(func() ([]byte, error) {
-		return mergeEmbeddedAndExternal(
-			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName, false,
+	p.mergedRegistryOnce.Do(func() {
+		p.mergedRegistry, p.mergedRegistryErr = mergeEmbeddedAndExternal(
+			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName,
 			func(_ *ComponentRegistry, registry *ComponentRegistry) error {
 				return validateComponentRegistryHeader(registry, "external "+registryFileName)
 			},
 			mergeRegistries,
 		)
 	})
+
+	return p.mergedRegistry, p.mergedRegistryErr
 }
 
 // mergeByName merges two slices by a name key. Items from external override
@@ -1040,7 +797,6 @@ func mergeRegistries(embedded, external *ComponentRegistry) *ComponentRegistry {
 	return &ComponentRegistry{
 		APIVersion: embedded.APIVersion,
 		Kind:       embedded.Kind,
-		Metadata:   embedded.Metadata,
 		Components: mergeByName(embedded.Components, external.Components,
 			func(c ComponentConfig) string { return c.Name }),
 	}
@@ -1050,106 +806,32 @@ func mergeRegistries(embedded, external *ComponentRegistry) *ComponentRegistry {
 // Uses generic map types to avoid importing pkg/validator/catalog (which would
 // create a circular dependency). All validator entry fields are preserved through
 // the map[string]any round-trip.
-// catalogForMerge omits an absent header when serialized: the validator
-// loader checks apiVersion and kind whenever metadata is present, so writing an
-// empty metadata for headerless catalogs would make a valid merge fail it.
 type catalogForMerge struct {
-	APIVersion string           `yaml:"apiVersion,omitempty"`
-	Kind       string           `yaml:"kind,omitempty"`
-	Metadata   map[string]any   `yaml:"metadata,omitempty"`
-	Validators []validatorEntry `yaml:"validators"`
-}
-
-// validatorEntry is one validator as its catalog wrote it. Merging replaces
-// whole entries by name and never edits one, so each is kept as its YAML node
-// and written back unchanged: a generic map would reread an unquoted scalar
-// such as 0644 or 010 as a number and write 420 or 8 into a Job's arguments
-// or environment. The name is read the way the typed validator loader reads
-// it, as the scalar's text, so `name: 404` and `name: "404"` are one validator.
-type validatorEntry struct {
-	name string
-	node *yaml.Node
-}
-
-func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
-	// Aliases are expanded so the entry stands alone: merging reorders and
-	// replaces entries, which would otherwise put an alias before its anchor,
-	// or leave a name written as an alias unread.
-	budget := maxYAMLExpandNodes
-	resolved, err := expandYAMLAliases(node, 0, &budget)
-	if err != nil {
-		return err
-	}
-	// The name is decoded the way the typed loader decodes it, so a merge
-	// key (<<) and a name that overrides a merged one resolve the same way.
-	// A name that is not a string is left empty for the loader to report.
-	var named struct {
-		Name string `yaml:"name"`
-	}
-	if decodeErr := resolved.Decode(&named); decodeErr != nil {
-		named.Name = ""
-	}
-	*v = validatorEntry{name: named.Name, node: resolved}
-	return nil
-}
-
-// Alias expansion is bounded in depth and in the nodes it creates, so a cycle
-// or an alias bomb fails instead of exhausting the stack or memory.
-const (
-	maxYAMLExpandDepth = 100
-	maxYAMLExpandNodes = 100000
-)
-
-// expandYAMLAliases returns a copy of node with every alias replaced by a copy
-// of the node it names and every anchor dropped. Scalars keep their tag and
-// style, so their values read back exactly as written.
-func expandYAMLAliases(node *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
-	if depth > maxYAMLExpandDepth {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("validator catalog nests deeper than %d levels once its YAML aliases are expanded", maxYAMLExpandDepth))
-	}
-	if *budget--; *budget < 0 {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("validator catalog entry expands to more than %d YAML nodes once its aliases are expanded", maxYAMLExpandNodes))
-	}
-	if node.Kind == yaml.AliasNode {
-		if node.Alias == nil {
-			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "validator catalog has a YAML alias with no anchor")
-		}
-		return expandYAMLAliases(node.Alias, depth+1, budget)
-	}
-	out := *node
-	out.Anchor = ""
-	if len(node.Content) > 0 {
-		out.Content = make([]*yaml.Node, len(node.Content))
-		for i, child := range node.Content {
-			expanded, err := expandYAMLAliases(child, depth+1, budget)
-			if err != nil {
-				return nil, err
-			}
-			out.Content[i] = expanded
-		}
-	}
-	return &out, nil
-}
-
-// MarshalYAML writes the entry back as it was read.
-//
-//nolint:unparam // the (any, error) shape is yaml.Marshaler's fixed contract
-func (v validatorEntry) MarshalYAML() (any, error) {
-	return v.node, nil
+	APIVersion string           `yaml:"apiVersion"`
+	Kind       string           `yaml:"kind"`
+	Metadata   map[string]any   `yaml:"metadata"`
+	Validators []map[string]any `yaml:"validators"`
 }
 
 // getMergedCatalog returns the merged catalogFileName content.
 // External catalog validators are merged with embedded, with external
 // taking precedence by name.
+//
+// Caching invariant: see getMergedRegistry. sync.Once captures the first
+// caller's context; today this is safe because LayeredDataProvider is
+// per-command and discarded at command end, but a long-lived
+// LayeredDataProvider reused across requests with cancelable contexts
+// could see a single canceled first read poison the cache for the
+// provider's lifetime.
 func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, error) {
-	return p.mergedCatalog.get(func() ([]byte, error) {
-		return mergeEmbeddedAndExternal(
-			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName, true,
+	p.mergedCatalogOnce.Do(func() {
+		p.mergedCatalog, p.mergedCatalogErr = mergeEmbeddedAndExternal(
+			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName,
 			nil, mergeCatalogs,
 		)
 	})
+
+	return p.mergedCatalog, p.mergedCatalogErr
 }
 
 // mergeCatalogs merges external catalog into embedded.
@@ -1163,25 +845,19 @@ func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 	// ValidatorCatalog uses a separate API domain and is explicitly outside
 	// ADR-022. Preserve its existing advisory mismatch behavior until that
 	// schema defines its own compatibility policy.
-	if embedded.APIVersion != "" && external.APIVersion != "" && external.APIVersion != embedded.APIVersion {
+	if external.APIVersion != "" && external.APIVersion != embedded.APIVersion {
 		slog.Warn("external catalog has different API version",
 			"embedded", embedded.APIVersion,
 			"external", external.APIVersion)
 	}
 
-	merged := &catalogForMerge{
+	return &catalogForMerge{
 		APIVersion: embedded.APIVersion,
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Validators: mergeByName(embedded.Validators, external.Validators,
-			func(v validatorEntry) string { return v.name }),
+			func(v map[string]any) string { s, _ := v["name"].(string); return s }),
 	}
-	if embedded.APIVersion == "" && embedded.Kind == "" {
-		// The base shipped no validator catalog, so the external one supplies
-		// the document header.
-		merged.APIVersion, merged.Kind, merged.Metadata = external.APIVersion, external.Kind, external.Metadata
-	}
-	return merged
 }
 
 // defaultEmbeddedProvider is the singleton embedded-data provider used as the

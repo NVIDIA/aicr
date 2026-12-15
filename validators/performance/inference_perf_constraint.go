@@ -41,7 +41,6 @@ import (
 	"aicr.run/validators"
 	"aicr.run/validators/helper"
 	"aicr.run/validators/internal/allocmode"
-	"aicr.run/validators/internal/dynamoimage"
 	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
 	resourcev1 "k8s.io/api/resource/v1"
@@ -616,7 +615,7 @@ func hasDynamoPlatform(ctx *validators.Context) bool {
 		return false
 	}
 	for _, ref := range ctx.ValidationInput.ComponentRefs {
-		if ref.Name == dynamoimage.PlatformComponent {
+		if ref.Name == dynamoPlatformComponent {
 			return true
 		}
 	}
@@ -787,7 +786,7 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 		return nil, err
 	}
 
-	dynamoRuntimeTag, err := dynamoimage.RuntimeTag(ctx)
+	dynamoRuntimeTag, err := resolveDynamoRuntimeTag(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1650,8 +1649,8 @@ func inferenceTemplateData(config *inferenceWorkloadConfig) map[string]string {
 		"GPU_COUNT":                 strconv.Itoa(config.gpuCount),
 		"DEPLOYMENT_NAME":           inferenceDeploymentName,
 		"CLAIM_TEMPLATE_NAME":       inferenceClaimTemplateName,
-		"DYNAMO_VLLM_RUNTIME_IMAGE": dynamoimage.RuntimeImage(dynamoimage.VLLMRuntime, config.dynamoRuntimeTag),
-		"DYNAMO_FRONTEND_IMAGE":     dynamoimage.RuntimeImage(dynamoimage.Frontend, config.dynamoRuntimeTag),
+		"DYNAMO_VLLM_RUNTIME_IMAGE": dynamoRuntimeImage(dynamoVLLMRuntimeImageName, config.dynamoRuntimeTag),
+		"DYNAMO_FRONTEND_IMAGE":     dynamoRuntimeImage(dynamoFrontendImageName, config.dynamoRuntimeTag),
 	}
 }
 

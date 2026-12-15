@@ -323,7 +323,8 @@ func localArgs(t *testing.T, args []string, values map[string]string) []string {
 }
 
 // commitVersion is the version the commit build reports: the newest fixture
-// release with a -next prerelease, as goreleaser stamps snapshot builds.
+// release with a -next prerelease, as goreleaser stamps snapshot builds. Any
+// supported version at or above v1.1.0 takes the operator's current paths.
 func commitVersion(t *testing.T) string {
 	t.Helper()
 	return newestFixtureVersion(t) + "-next"

@@ -29,13 +29,12 @@ import (
 // the deployment-phase check (issue #2176 review):
 //
 //   - healthy: everything rolled out → pass;
-//   - nvidia-metadata-collector ABSENT (the gate-permitted
+//   - metadata-collector ABSENT (the gate-permitted
 //     global.metadataCollector.enabled=false renders no DaemonSet) →
 //     pass — a positive existence assert here would fail deployment
 //     validation for a configuration bundling explicitly allows;
-//   - nvidia-metadata-collector present with 0 desired (the issue #2175
+//   - metadata-collector present with 0 desired (the issue #2175
 //     signature) → fail, naming the DaemonSet;
-//   - nvidia-labeler absent → fail, naming it;
 //   - each remediation-pipeline workload absent or fully rolled out →
 //     pass; one fault on any of its rollout ops → fail, naming it.
 //
@@ -55,11 +54,6 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 	labeler := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
 		"metadata": map[string]any{"name": "labeler", "namespace": "nvsentinel"},
-		"status":   map[string]any{"availableReplicas": int64(1)},
-	}
-	nvidiaLabeler := map[string]any{
-		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "nvidia-labeler", "namespace": "nvsentinel"},
 		"status":   map[string]any{"availableReplicas": int64(1)},
 	}
 	// dsGen builds a DaemonSet with explicit updatedNumberScheduled/
@@ -127,7 +121,6 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 		collector    map[string]any   // nil = absent (disabled subchart)
 		syslog       map[string]any   // nil = absent (disabled subchart)
 		pipeline     []map[string]any // nil = absent (every shipped recipe)
-		noNVLabeler  bool             // nvidia-labeler Deployment absent
 		wantPass     bool
 		wantContains string
 	}
@@ -135,47 +128,39 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 	tests := []clusterState{
 		{
 			name:      "healthy: all rolled out → pass",
-			collector: ds("nvidia-metadata-collector", 2, 2),
+			collector: ds("metadata-collector", 2, 2),
 			syslog:    healthySyslog,
 			wantPass:  true,
 		},
 		{
-			name:         "nvidia-labeler absent → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 2),
-			syslog:       healthySyslog,
-			noNVLabeler:  true,
-			wantPass:     false,
-			wantContains: "nvidia-labeler",
-		},
-		{
-			name:      "nvidia-metadata-collector absent (gate-permitted subchart disable) → pass",
+			name:      "metadata-collector absent (gate-permitted subchart disable) → pass",
 			collector: nil,
 			syslog:    healthySyslog,
 			wantPass:  true,
 		},
 		{
-			name:         "nvidia-metadata-collector at 0 desired (the #2175 signature) → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 0, 0),
+			name:         "metadata-collector at 0 desired (the #2175 signature) → fail naming it",
+			collector:    ds("metadata-collector", 0, 0),
 			syslog:       healthySyslog,
 			wantPass:     false,
-			wantContains: "nvidia-metadata-collector",
+			wantContains: "metadata-collector",
 		},
 		{
-			name:         "nvidia-metadata-collector partial rollout → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 1),
+			name:         "metadata-collector partial rollout → fail naming it",
+			collector:    ds("metadata-collector", 2, 1),
 			syslog:       healthySyslog,
 			wantPass:     false,
-			wantContains: "nvidia-metadata-collector",
+			wantContains: "metadata-collector",
 		},
 		{
 			name:      "syslog absent (disabled subchart) → pass",
-			collector: ds("nvidia-metadata-collector", 2, 2),
+			collector: ds("metadata-collector", 2, 2),
 			syslog:    nil,
 			wantPass:  true,
 		},
 		{
 			name:         "syslog at 0 desired → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 2),
+			collector:    ds("metadata-collector", 2, 2),
 			syslog:       ds("syslog-health-monitor-regular", 0, 0),
 			wantPass:     false,
 			wantContains: "syslog-health-monitor-regular",
@@ -187,7 +172,7 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 			// disarming only the syslog partial-rollout block would
 			// still pass the suite.
 			name:         "syslog partial rollout → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 2),
+			collector:    ds("metadata-collector", 2, 2),
 			syslog:       ds("syslog-health-monitor-regular", 2, 1),
 			wantPass:     false,
 			wantContains: "syslog-health-monitor-regular",
@@ -197,54 +182,54 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 			// desiredNumberScheduled), but one node is still running the
 			// previous revision (updatedNumberScheduled < desired) — the
 			// gap the numberReady-only check above cannot see.
-			name:         "nvidia-metadata-collector stale rollout (ready but not updated) → fail naming it",
-			collector:    dsGen("nvidia-metadata-collector", 2, 2, 1, 2, 2),
+			name:         "metadata-collector stale rollout (ready but not updated) → fail naming it",
+			collector:    dsGen("metadata-collector", 2, 2, 1, 2, 2),
 			syslog:       healthySyslog,
 			wantPass:     false,
-			wantContains: "nvidia-metadata-collector",
+			wantContains: "metadata-collector",
 		},
 		{
 			// observedGeneration lagging metadata.generation: the
 			// controller hasn't yet processed the latest spec change, so
 			// numberReady/updatedNumberScheduled can still show the OLD
 			// revision's already-complete rollout.
-			name:         "nvidia-metadata-collector observedGeneration stale → fail naming it",
-			collector:    dsGen("nvidia-metadata-collector", 2, 2, 2, 2, 1),
+			name:         "metadata-collector observedGeneration stale → fail naming it",
+			collector:    dsGen("metadata-collector", 2, 2, 2, 2, 1),
 			syslog:       healthySyslog,
 			wantPass:     false,
-			wantContains: "nvidia-metadata-collector",
+			wantContains: "metadata-collector",
 		},
 		{
 			name:         "syslog stale rollout (ready but not updated) → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 2),
+			collector:    ds("metadata-collector", 2, 2),
 			syslog:       dsGen("syslog-health-monitor-regular", 2, 2, 1, 2, 2),
 			wantPass:     false,
 			wantContains: "syslog-health-monitor-regular",
 		},
 		{
 			name:         "syslog observedGeneration stale → fail naming it",
-			collector:    ds("nvidia-metadata-collector", 2, 2),
+			collector:    ds("metadata-collector", 2, 2),
 			syslog:       dsGen("syslog-health-monitor-regular", 2, 2, 2, 2, 1),
 			wantPass:     false,
 			wantContains: "syslog-health-monitor-regular",
 		},
 		{
 			name:      "remediation pipeline fully rolled out → pass",
-			collector: ds("nvidia-metadata-collector", 2, 2),
+			collector: ds("metadata-collector", 2, 2),
 			syslog:    healthySyslog,
 			pipeline:  pipeline("", "", nil),
 			wantPass:  true,
 		},
 		{
 			name:      "quarantine set only, fault-remediation and janitor absent → pass",
-			collector: ds("nvidia-metadata-collector", 2, 2),
+			collector: ds("metadata-collector", 2, 2),
 			syslog:    healthySyslog,
 			pipeline:  pipeline("", "", nil)[:2],
 			wantPass:  true,
 		},
 		{
 			name:      "node validation alone, only lifecycle-manager rendered → pass",
-			collector: ds("nvidia-metadata-collector", 2, 2),
+			collector: ds("metadata-collector", 2, 2),
 			syslog:    healthySyslog,
 			pipeline:  pipeline("", "", nil)[len(pipelineWorkloads)-1:],
 			wantPass:  true,
@@ -269,7 +254,7 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 			}
 			tests = append(tests, clusterState{
 				name:         w.name + " " + fl.desc + " → fail naming it",
-				collector:    ds("nvidia-metadata-collector", 2, 2),
+				collector:    ds("metadata-collector", 2, 2),
 				syslog:       healthySyslog,
 				pipeline:     pipeline(w.name, fl.field, fl.value),
 				wantPass:     false,
@@ -283,14 +268,11 @@ func TestNVSentinelHealthCheckClusterStates(t *testing.T) {
 			t.Parallel()
 			f := newFakeFetcher()
 			f.addGet("apps/v1", "Deployment", "nvsentinel", "labeler", labeler)
-			if !tt.noNVLabeler {
-				f.addGet("apps/v1", "Deployment", "nvsentinel", "nvidia-labeler", nvidiaLabeler)
-			}
 			if tt.syslog != nil {
 				f.addGet("apps/v1", "DaemonSet", "nvsentinel", "syslog-health-monitor-regular", tt.syslog)
 			}
 			if tt.collector != nil {
-				f.addGet("apps/v1", "DaemonSet", "nvsentinel", "nvidia-metadata-collector", tt.collector)
+				f.addGet("apps/v1", "DaemonSet", "nvsentinel", "metadata-collector", tt.collector)
 			}
 			for _, obj := range tt.pipeline {
 				md, _ := obj["metadata"].(map[string]any)

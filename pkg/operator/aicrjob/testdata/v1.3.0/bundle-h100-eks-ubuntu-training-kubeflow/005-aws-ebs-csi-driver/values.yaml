@@ -2,8 +2,6 @@
 ---
 controller:
   enableMetrics: true
-  nodeSelector:
-    pool: system
   replicaCount: 2
   resources:
     limits:
@@ -18,10 +16,7 @@ controller:
   serviceMonitor:
     forceEnable: true
   tolerations:
-    - effect: NoSchedule
-      key: dedicated
-      operator: Equal
-      value: system
+    - operator: Exists
 defaultStorageClass:
   enabled: true
 fullnameOverride: aws-ebs-csi-driver
@@ -48,13 +43,7 @@ node:
     forceEnable: true
   tolerateAllTaints: true
   tolerations:
-    - effect: NoSchedule
-      key: dedicated
-      operator: Equal
-      value: system
-    - effect: NoSchedule
-      key: nvidia.com/gpu
-      operator: Exists
+    - operator: Exists
   updateStrategy:
     rollingUpdate:
       maxUnavailable: 10%

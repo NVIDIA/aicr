@@ -316,12 +316,6 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
-	// Before anything is written or pulled, so that refused values cost no
-	// chart download and leave no partial bundle.
-	if err := g.trialRenderManifests(ctx, sortedRefs); err != nil {
-		return nil, err
-	}
-
 	// Resolve the sources directory path. Creation is deferred to
 	// writeSources, which creates it only when a source CR is written.
 	sourcesDir, err := deployer.SafeJoin(outputDir, "sources")
@@ -470,8 +464,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	return output, nil
 }
 
-// resolveVendoring returns the chart puller and the chart digests pinned for
-// each ref (see deployer.ResolveChartDigests) for a vendored bundle. When VendorCharts is off it returns g.Puller
+// resolveVendoring returns the chart puller and the registry-pinned chart
+// digests for a vendored bundle. When VendorCharts is off it returns g.Puller
 // unchanged and no digests.
 func (g *Generator) resolveVendoring(
 	ctx context.Context,
@@ -519,7 +513,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 	// exist, and rewire the primary's dependsOn to point at the pre release.
 	// Chain becomes: previous → <name>-pre → <name> → <name>-post → next.
 	if hasPreManifests {
-		preName := ManifestChartName(ref, true)
+		preName := ref.Name + "-pre"
 		preDir, preDirErr := deployer.SafeJoin(outputDir, preName)
 		if preDirErr != nil {
 			return nil, preDirErr
@@ -548,7 +542,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// Manifest-only Helm component: no chart or source, only manifests.
 		// Package as a local Helm chart so Flux renders the templates natively.
 		if ref.Chart == "" && ref.Source == "" && hasManifests {
-			wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, ManifestChartName(ref, false), ref.Namespace, compDir, ref.Version,
+			wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, ref.Name, ref.Namespace, compDir, ref.Version,
 				g.ComponentManifests[ref.Name], gitSources, primaryDependsOn, output)
 			if genErr != nil {
 				return nil, genErr
@@ -599,7 +593,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// referencing the primary HelmRelease — same for both vendored and
 		// non-vendored paths.
 		if hasManifests {
-			postName := ManifestChartName(ref, false)
+			postName := ref.Name + "-post"
 			postDir, postErr := deployer.SafeJoin(outputDir, postName)
 			if postErr != nil {
 				return nil, postErr
@@ -806,7 +800,7 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 	}
 	for _, ref := range sortedRefs {
 		if len(g.ComponentPreManifests[ref.Name]) > 0 {
-			if _, clash := declared[ManifestChartName(ref, true)]; clash {
+			if _, clash := declared[ref.Name+"-pre"]; clash {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q has preManifestFiles and would inject %q-pre, but a component named %q-pre is already declared in the recipe — rename one to avoid collision",
 						ref.Name, ref.Name, ref.Name))
@@ -817,7 +811,7 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 		// into the primary release and never emit a -post folder.
 		hasChartOrSource := ref.Chart != "" || ref.Source != ""
 		if hasChartOrSource && len(g.ComponentManifests[ref.Name]) > 0 {
-			if _, clash := declared[ManifestChartName(ref, false)]; clash {
+			if _, clash := declared[ref.Name+"-post"]; clash {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q is mixed (helm + manifests) and would inject %q-post, but a component named %q-post is already declared in the recipe — rename one to avoid collision",
 						ref.Name, ref.Name, ref.Name))
@@ -915,25 +909,11 @@ func serialDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[string]
 // Free function so the README renderer (buildComponentSummaries) can reuse it
 // without a Generator handle.
 func terminalReleaseNameFor(ref recipe.ComponentRef, postManifests map[string]map[string][]byte) string {
-	if len(postManifests[ref.Name]) > 0 {
-		return ManifestChartName(ref, false)
+	hasChart := ref.Chart != "" || ref.Source != ""
+	if hasChart && len(postManifests[ref.Name]) > 0 {
+		return ref.Name + "-post"
 	}
 	return ref.Name
-}
-
-// ManifestChartName returns the name of the local chart Flux builds from
-// ref's pre-manifests (pre) or manifests, which templates read as
-// .Chart.Name: <name>-pre, <name>-post beside an upstream chart or source,
-// and <name> for a manifest-only component.
-func ManifestChartName(ref recipe.ComponentRef, pre bool) string {
-	switch {
-	case pre:
-		return ref.Name + "-pre"
-	case ref.Chart != "" || ref.Source != "":
-		return ref.Name + "-post"
-	default:
-		return ref.Name
-	}
 }
 
 // dependsOnStr renders a dependsOn target list for the README "Depends On"
@@ -1011,7 +991,7 @@ func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, man
 		// Reflect that in the README so the table matches the generated CRs.
 		primaryDependsOn := headDependsOn
 		if len(preManifests[ref.Name]) > 0 {
-			preName := ManifestChartName(ref, true)
+			preName := ref.Name + "-pre"
 			summaries = append(summaries, ComponentSummary{
 				Name:         preName,
 				Type:         summaryTypeHelmRelease,
@@ -1036,7 +1016,7 @@ func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, man
 		isMixed := (ref.Chart != "" || ref.Source != "") && len(manifests[ref.Name]) > 0
 		if isMixed {
 			summaries = append(summaries, ComponentSummary{
-				Name:         ManifestChartName(ref, false),
+				Name:         ref.Name + "-post",
 				Type:         summaryTypeHelmRelease,
 				Namespace:    ref.Namespace,
 				DependsOnStr: ref.Name,

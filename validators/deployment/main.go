@@ -24,7 +24,6 @@
 //	deployment gke-gpu-nic-networks
 //	deployment gke-gpu-nic-topology
 //	deployment secondary-network-attachment
-//	deployment snapshot-requirements
 package main
 
 import (
@@ -46,6 +45,5 @@ func deploymentChecks() map[string]validators.CheckFunc {
 		"gke-gpu-nic-networks":         checkGKEGPUNICNetworks,
 		"gke-gpu-nic-topology":         checkGKEGPUNICTopology,
 		"secondary-network-attachment": checkSecondaryNetworkAttachment,
-		"snapshot-requirements":        checkSnapshotRequirements,
 	}
 }

@@ -303,7 +303,7 @@ func (r *HTTPReader) apply() {
 		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 	tr.TLSClientConfig.MinVersion = tls.VersionTLS12
-	tr.TLSClientConfig.InsecureSkipVerify = *r.InsecureSkipVerify //nolint:gosec // false unless the caller opts in via WithInsecureSkipVerify
+	tr.TLSClientConfig.InsecureSkipVerify = *r.InsecureSkipVerify
 }
 
 // ReadWithContext fetches data from the specified URL and returns it as a byte slice.

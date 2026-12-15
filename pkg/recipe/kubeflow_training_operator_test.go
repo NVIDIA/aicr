@@ -55,9 +55,8 @@ var kubeflowTrainingOperatorCRDs = []string{
 	"xgboostjobs.kubeflow.org",
 }
 
-// runaiTrainingLeafCriteria are the two training coordinates that resolve to
-// a Run:ai leaf.
-func runaiTrainingLeafCriteria() map[string]func() *Criteria {
+// runaiLeafCriteria are the two coordinates that resolve to a Run:ai leaf.
+func runaiLeafCriteria() map[string]func() *Criteria {
 	return map[string]func() *Criteria{
 		"h100-eks-ubuntu-training-runai": func() *Criteria {
 			c := NewCriteria()
@@ -106,7 +105,7 @@ func TestRunaiLeavesCarryKubeflowTrainingOperator(t *testing.T) {
 			len(kubeflowTrainingOperatorCRDs))
 	}
 
-	for leaf, criteria := range runaiTrainingLeafCriteria() {
+	for leaf, criteria := range runaiLeafCriteria() {
 		t.Run(leaf, func(t *testing.T) {
 			t.Parallel()
 

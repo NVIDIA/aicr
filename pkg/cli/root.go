@@ -20,8 +20,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -108,23 +106,6 @@ var (
 	by name). All other files (base.yaml, overlays, component values) fully
 	replace embedded files or add new ones. Use --external-only to disable all
 	embedded catalog merging and fallback.`,
-			Category: catInput,
-		}
-	}
-
-	withFlag = func() cli.Flag {
-		return &cli.GenericFlag{
-			Name:  "with",
-			Value: &catalogRefsValue{},
-			Usage: `Compose catalogs by graph union (repeatable). Each value is "nvidia" (the
-	built-in catalog) or the path of a catalog directory whose registry.yaml declares
-	metadata.name. The result does not depend on the order given. Two catalogs that
-	define the same component, validator, overlay, mixin or file fail with an error
-	naming both. Repeat the flag to add a catalog (--with nvidia --with ./partner); each
-	value is taken whole, commas included. With no --with and no spec.recipe.catalogs
-	the built-in catalog is used. --data still layers one override directory over the
-	composition, last wins. Not compatible with --external-only, and not with --attest
-	when a value is a directory or --data is also given.`,
 			Category: catInput,
 		}
 	}
@@ -446,24 +427,8 @@ func recipeClientFromCmd(
 	if err != nil {
 		return nil, err
 	}
-	refs, err := catalogRefsFromCmd(cmd, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if len(refs) > 0 && externalOnly {
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			"--with (spec.recipe.catalogs) cannot be combined with --external-only (spec.recipe.externalOnly): external-only composes nothing")
-	}
 	source := aicr.EmbeddedSource()
-	switch {
-	case len(refs) > 0:
-		slog.Info("composing catalogs", "catalogs", refs, "override_directory", dataDir)
-		catalogs := make([]aicr.RecipeSourceOption, 0, len(refs))
-		for _, ref := range refs {
-			catalogs = append(catalogs, aicr.CatalogSource(ref))
-		}
-		source = aicr.ComposedSource(catalogs...).WithOverride(dataDir)
-	case dataDir != "":
+	if dataDir != "" {
 		slog.Info("initializing external data provider", "directory", dataDir, "external_only", externalOnly)
 		source = aicr.FilesystemSource(dataDir)
 		if externalOnly {
@@ -482,117 +447,7 @@ func recipeClientFromCmd(
 	return client, nil
 }
 
-// catalogRefsValue holds the --with values. Each occurrence of the flag adds
-// one catalog, taken whole: a slice flag would split a value on commas on every
-// command except bundle, which disables the split for all its slice flags.
-type catalogRefsValue struct {
-	refs []string
-}
-
-func (v *catalogRefsValue) Set(ref string) error {
-	v.refs = append(v.refs, ref)
-	return nil
-}
-
-func (v *catalogRefsValue) Get() any {
-	return slices.Clone(v.refs)
-}
-
-func (v *catalogRefsValue) String() string {
-	return strings.Join(v.refs, ", ")
-}
-
-// catalogRefsFromCmd returns the catalogs to compose: the values of the
-// repeatable --with flag, or spec.recipe.catalogs when the flag is not set.
-// Each is "nvidia" or a catalog directory. It returns nil when none is set,
-// which leaves the built-in catalog (and --data) behaving exactly as before.
-func catalogRefsFromCmd(cmd *cli.Command, cfg *aicr.Config) ([]string, error) {
-	refs, _ := cmd.Value("with").([]string)
-	if len(refs) == 0 {
-		refs = cfg.CatalogList()
-	}
-	out := make([]string, 0, len(refs))
-	for _, ref := range refs {
-		ref = strings.TrimSpace(ref)
-		if ref == "" {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				`--with (spec.recipe.catalogs) needs "nvidia" or a catalog directory, got an empty value`)
-		}
-		out = append(out, ref)
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
-// catalogFlags are the flags that select a command's recipe catalog.
-var catalogFlags = []string{"config", "data", "external-only", "with"}
-
-// rejectShadowedCatalogFlags fails when a catalog flag was given to a parent
-// command whose subcommand declares the same flag. The subcommand reads only
-// its own, so "aicr recipe --data ./x list" would otherwise run without ./x
-// and say nothing. Rejecting the placement keeps one source per flag.
-func rejectShadowedCatalogFlags(cmd *cli.Command) error {
-	lineage := cmd.Lineage()
-	for _, name := range catalogFlags {
-		if !declaresFlag(cmd, name) {
-			continue
-		}
-		for _, parent := range lineage[1:] {
-			for _, f := range parent.Flags {
-				if slices.Contains(f.Names(), name) && f.IsSet() {
-					return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-						"--%s was given before %q, which reads its own --%s; pass it after the subcommand (%s --%s ...)",
-						name, cmd.Name, name, cmd.FullName(), name))
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func declaresFlag(cmd *cli.Command, name string) bool {
-	for _, f := range cmd.Flags {
-		if slices.Contains(f.Names(), name) {
-			return true
-		}
-	}
-	return false
-}
-
-// rejectAttestedComposition fails --attest for a bundle built from a
-// composition that includes a catalog directory or a --data layer. The bundle
-// does not carry a composed directory's files in data/, and a --data layer over
-// a composition is not captured, so the attestation would not describe the
-// recipe data the bundle was built from. It runs before any signing prompt; the
-// bundler enforces the same rule for SDK and server callers.
-func rejectAttestedComposition(cmd *cli.Command, cfg *aicr.Config) error {
-	refs, err := catalogRefsFromCmd(cmd, cfg)
-	if err != nil || len(refs) == 0 {
-		return err
-	}
-	dataDir, _, err := catalogInputsFromCmd(cmd, cfg)
-	if err != nil {
-		return err
-	}
-	catalogs := make([]aicr.RecipeSourceOption, 0, len(refs))
-	for _, ref := range refs {
-		catalogs = append(catalogs, aicr.CatalogSource(ref))
-	}
-	if dataDir != "" || aicr.ComposedSource(catalogs...).IncludesDirectoryCatalog() {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			"--attest cannot sign a bundle built from a composed catalog (--with, spec.recipe.catalogs) "+
-				"that includes a catalog directory or a --data layer: the bundle does not carry those files as captured in data/; "+
-				"remove --attest, or build the bundle from a single --data catalog, which is captured and copied into the bundle")
-	}
-	return nil
-}
-
 func catalogInputsFromCmd(cmd *cli.Command, cfg *aicr.Config) (string, bool, error) {
-	if err := rejectShadowedCatalogFlags(cmd); err != nil {
-		return "", false, err
-	}
 	dataDir := cmd.String("data")
 	if dataDir == "" && cfg.Unwrap() != nil {
 		dataDir = cfg.Unwrap().Recipe().DataDir()
@@ -750,47 +605,4 @@ func loadFacadeConfig(ctx context.Context, cmd *cli.Command) (*aicr.Config, erro
 	// drift between what the CLI sees and what an SDK consumer sees from the
 	// same document.
 	return aicr.LoadConfig(ctx, src)
-}
-
-// checkOutputPaths checks each file or directory a command writes against
-// the client's --data directory. An empty path means the output was not
-// requested. Every other value is a path, "-" included, and is resolved as
-// the filesystem resolves it. Pass a destination the serializer opens through
-// serializerOutputPath first, and one whose writer makes it absolute through
-// lexicalOutputPath.
-func checkOutputPaths(client *aicr.Client, paths ...string) error {
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		if err := client.CheckOutputPath(path); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// lexicalOutputPath returns path as a writer that first makes it absolute
-// uses it: ".." segments are applied by name, before the filesystem resolves
-// any symlink. The OCI layout and --image-refs writers work this way.
-func lexicalOutputPath(path string) string {
-	if path == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	return abs
-}
-
-// serializerOutputPath returns the file a serializer destination names, as
-// serializer.NewFileWriterOrStdoutWithKubeconfig reads it, or "" for
-// standard output and a ConfigMap.
-func serializerOutputPath(destination string) string {
-	path := strings.TrimSpace(destination)
-	if path == serializer.StdoutURI || strings.HasPrefix(path, serializer.ConfigMapURIScheme) {
-		return ""
-	}
-	return path
 }

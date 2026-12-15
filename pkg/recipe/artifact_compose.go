@@ -277,8 +277,15 @@ func (p *ArtifactProvider) initializeProvenance(options artifact.Options, byName
 			p.relocatedInventories = append(p.relocatedInventories, name)
 		}
 	}
-	p.provenance.BaseCatalogDigest, err = catalogDigest(p.embedded, p.external, excluded)
-	return err
+	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(p.embedded, excluded))
+	if err != nil {
+		return err
+	}
+	p.provenance.BaseCatalogDigest, err = canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(p.external, excluded)})
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 func (p *ArtifactProvider) excludedInputs(inventoryPaths ...string) map[string]bool {
@@ -300,19 +307,7 @@ func artifactExcludedFiles(files map[string][]byte, inventoryPaths ...string) ma
 			excluded[name] = true
 		}
 	}
-	for name, data := range files {
-		if name == artifactBindingsPath || name == artifactInventoryPath {
-			continue
-		}
-		removeArtifactReferences(excluded, data)
-	}
-	return excluded
-}
-
-// removeArtifactReferences deletes from excluded every path that data, parsed
-// as YAML, uses as a string value: a document used as catalog data must also
-// participate in the base digest.
-func removeArtifactReferences(excluded map[string]bool, data []byte) {
+	// A document used as catalog data must also participate in the base digest.
 	var inspect func(any)
 	inspect = func(value any) {
 		switch v := value.(type) {
@@ -328,10 +323,16 @@ func removeArtifactReferences(excluded map[string]bool, data []byte) {
 			}
 		}
 	}
-	var value any
-	if yaml.Unmarshal(data, &value) == nil {
-		inspect(value)
+	for name, data := range files {
+		if name == artifactBindingsPath || name == artifactInventoryPath {
+			continue
+		}
+		var value any
+		if yaml.Unmarshal(data, &value) == nil {
+			inspect(value)
+		}
 	}
+	return excluded
 }
 
 func (p *ArtifactProvider) applyImageTarget(item artifact.Identity, target artifact.Target, writes map[string][]string) error {

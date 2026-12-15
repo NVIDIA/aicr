@@ -17,8 +17,6 @@ nodeExporter:
   enabled: false
 prometheus:
   prometheusSpec:
-    nodeSelector:
-      pool: system
     podMonitorNamespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name
@@ -70,10 +68,7 @@ prometheus:
       emptyDir:
         sizeLimit: 2Gi
     tolerations:
-      - effect: NoSchedule
-        key: dedicated
-        operator: Equal
-        value: system
+      - operator: Exists
   serviceMonitor:
     selfMonitor: true
 prometheusOperator:
@@ -81,8 +76,6 @@ prometheusOperator:
     enabled: false
   kubeletService:
     enabled: false
-  nodeSelector:
-    pool: system
   resources:
     limits:
       cpu: 500m
@@ -95,7 +88,4 @@ prometheusOperator:
   tls:
     enabled: false
   tolerations:
-    - effect: NoSchedule
-      key: dedicated
-      operator: Equal
-      value: system
+    - operator: Exists

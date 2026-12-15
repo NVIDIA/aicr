@@ -391,7 +391,14 @@ type sliceValidation struct {
 // namespace is empty or when no componentRefs are available at all
 // (standalone runs; GetComponentRefs is nil-safe).
 func resolveDRADriverNamespace(ctx *validators.Context) (namespace, source string) {
-	return resolveComponentNamespace(ctx, draDriverComponentName, draDriverNamespace)
+	for _, ref := range ctx.ValidationInput.GetComponentRefs() {
+		if ref.Name == draDriverComponentName && ref.IsEnabled() && ref.Namespace != "" {
+			return ref.Namespace, fmt.Sprintf(
+				"resolved recipe componentRef %s", draDriverComponentName)
+		}
+	}
+	return draDriverNamespace, fmt.Sprintf(
+		"default (no resolved namespace on an enabled %s componentRef)", draDriverComponentName)
 }
 
 // probeStandaloneDriverScope is the backward-compat scoping fallback for

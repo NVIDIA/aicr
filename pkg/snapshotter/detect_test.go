@@ -16,14 +16,8 @@ package snapshotter
 
 import (
 	"context"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 
-	"aicr.run/pkg/logging/loggingtest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -38,26 +32,6 @@ func gpuNode() *corev1.Node {
 			},
 		},
 	}
-}
-
-const restrictedRequireGPUWarning = "--require-gpu no longer disables GPU node auto-targeting"
-
-func TestRestrictedRequireGPUAnchorResolves(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	for _, line := range strings.Split(string(data), "\n") {
-		heading, ok := strings.CutPrefix(line, "### ")
-		if !ok {
-			continue
-		}
-		if strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-") == restrictedRequireGPUAnchor {
-			return
-		}
-	}
-	t.Errorf("no deprecations.md heading has anchor %q", restrictedRequireGPUAnchor)
 }
 
 func TestMaybeInjectGPUNodeSelector(t *testing.T) {
@@ -81,25 +55,6 @@ func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 		}
 	})
 
-	t.Run("injects selector in privileged mode without RequireGPU", func(t *testing.T) {
-		clientset := fake.NewClientset(gpuNode())
-		cfg := &AgentConfig{Privileged: true}
-		logs := loggingtest.CaptureText(t, slog.LevelInfo)
-
-		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
-
-		if !injected {
-			t.Error("expected injection in privileged mode without RequireGPU")
-		}
-		if cfg.NodeSelector["nvidia.com/gpu.present"] != "true" {
-			t.Errorf("NodeSelector[nvidia.com/gpu.present] = %q, want %q",
-				cfg.NodeSelector["nvidia.com/gpu.present"], "true")
-		}
-		if strings.Contains(logs.String(), restrictedRequireGPUWarning) {
-			t.Errorf("logs = %q, want no restricted --require-gpu warning", logs.String())
-		}
-	})
-
 	t.Run("no-op when GPU nodes exist but NodeSelector already set", func(t *testing.T) {
 		clientset := fake.NewClientset(gpuNode())
 		existing := map[string]string{"kubernetes.io/hostname": "my-gpu-node"}
@@ -115,43 +70,17 @@ func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 		}
 	})
 
-	t.Run("no-op when RequireGPU is true in privileged mode", func(t *testing.T) {
+	t.Run("no-op when RequireGPU is true", func(t *testing.T) {
 		clientset := fake.NewClientset(gpuNode())
-		cfg := &AgentConfig{RequireGPU: true, Privileged: true}
+		cfg := &AgentConfig{RequireGPU: true}
 
 		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
 
 		if injected {
-			t.Error("expected no injection when RequireGPU is set in privileged mode")
+			t.Error("expected no injection when RequireGPU is set")
 		}
 		if len(cfg.NodeSelector) != 0 {
 			t.Error("NodeSelector should remain empty")
-		}
-	})
-
-	t.Run("injects selector when RequireGPU is true in restricted mode", func(t *testing.T) {
-		clientset := fake.NewClientset(gpuNode())
-		cfg := &AgentConfig{RequireGPU: true, Privileged: false}
-		logs := loggingtest.CaptureText(t, slog.LevelInfo)
-
-		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
-
-		if !injected {
-			t.Error("expected injection when RequireGPU is set in restricted mode")
-		}
-		if cfg.NodeSelector["nvidia.com/gpu.present"] != "true" {
-			t.Errorf("NodeSelector[nvidia.com/gpu.present] = %q, want %q",
-				cfg.NodeSelector["nvidia.com/gpu.present"], "true")
-		}
-		for _, want := range []string{
-			"level=WARN",
-			restrictedRequireGPUWarning,
-			"choose the agent's node with --node-selector, spec.snapshot.agent.nodeSelector, or AgentConfig.NodeSelector",
-			"deprecations.md#" + restrictedRequireGPUAnchor,
-		} {
-			if !strings.Contains(logs.String(), want) {
-				t.Errorf("logs = %q, want them to contain %q", logs.String(), want)
-			}
 		}
 	})
 

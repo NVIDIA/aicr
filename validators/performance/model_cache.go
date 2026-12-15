@@ -28,7 +28,6 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/validators"
-	"aicr.run/validators/internal/dynamoimage"
 	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -126,7 +125,7 @@ const (
 func cacheWorkerImage(config *inferenceWorkloadConfig) string {
 	// The workers' own vLLM runtime image, so the Job writes HF_HOME in the
 	// layout the offline workers read.
-	return dynamoimage.RuntimeImage(dynamoimage.VLLMRuntime, config.dynamoRuntimeTag)
+	return dynamoRuntimeImage(dynamoVLLMRuntimeImageName, config.dynamoRuntimeTag)
 }
 
 // storageCompatibilityRule declares that on a given CSI provisioner, the
@@ -386,9 +385,8 @@ func ensureModelCache(ctx *validators.Context, config *inferenceWorkloadConfig) 
 
 // wrapPopulateJobError classifies a WaitForJobCompletion failure for the model-
 // cache populate Job. WaitForJobCompletion returns coded errors (ErrCodeTimeout
-// on the deadline, ErrCodeUnavailable when the apiserver stays unreachable
-// until the deadline or a watch resync fails with an error retrying cannot
-// fix), and errors.PropagateOrWrap keeps those codes — but on the timeout path (the exact
+// on the deadline, ErrCodeUnavailable when the watch closes), and
+// errors.PropagateOrWrap keeps those codes — but on the timeout path (the exact
 // case #1859 targets) that would discard the actionable remediation. So on a
 // timeout, return a fresh ErrCodeTimeout error that carries the remedy in-band
 // (an operator triaging a red run won't be reading the env-var reference: the
