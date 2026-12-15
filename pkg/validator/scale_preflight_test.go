@@ -206,7 +206,7 @@ func scaleOversizedLoadEntryYAML() string {
 
 func scaleDataFiles() map[string][]byte {
 	return map[string][]byte{
-		"validators/catalog.yaml": []byte(scaleCatalogYAML + scaleOversizedLoadEntryYAML()),
+		"validators/catalog.yaml": []byte(scaleCatalogYAML),
 		"scale/runner.yaml":       []byte(scaleRunnerConfig),
 		"scale/huge.yaml":         bytes.Repeat([]byte("y"), defaults.ConfigMapMaxBytes+1),
 	}
@@ -279,11 +279,6 @@ func TestPreflightScale(t *testing.T) {
 			`runner.configRef "scale/missing.yaml" could not be read`},
 		{"oversized runner config", scaleRecipeInput("config-ref-oversized"), nil,
 			"above the 1048576-byte ConfigMap limit"},
-		// Distinct from the row above: nothing is read from the data
-		// directory, so only the per-scenario definition-size bound can
-		// reject it.
-		{"scenario made oversized by its inline load", scaleRecipeInput("load-oversized"), nil,
-			"effective definition is"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -806,4 +801,18 @@ func TestPreflightScaleOmitsTheBannerForARejectedScenario(t *testing.T) {
 	if strings.Contains(logs, "no scale runner ships in this build") {
 		t.Errorf("rejected preflight announced a plan banner; log:\n%s", logs)
 	}
+}
+
+// TestPreflightScaleRejectsAScenarioOversizedByItsInlineLoad reaches the
+// per-scenario definition-size bound, which nothing else can: a configRef
+// large enough trips readRunnerConfig's own bound first, and several
+// individually-fitting scenarios trip the aggregate bound instead. It builds
+// its own catalog so the other subtests do not re-parse a megabyte of YAML.
+func TestPreflightScaleRejectsAScenarioOversizedByItsInlineLoad(t *testing.T) {
+	files := scaleDataFiles()
+	files["validators/catalog.yaml"] = []byte(scaleCatalogYAML + scaleOversizedLoadEntryYAML())
+	v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"))
+
+	err := v.PreflightScale(t.Context(), scaleRecipeInput("load-oversized"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "effective definition is")
 }

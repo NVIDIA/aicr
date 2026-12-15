@@ -405,7 +405,7 @@ func settleQuiet(ctx context.Context, kube kubernetes.Interface, plan *Report) (
 	pending := make(map[string][]*Object) // run ID -> its waiting candidates
 	for i := range plan.Objects {
 		obj := &plan.Objects[i]
-		if obj.Status == StatusWouldDelete && isRunScoped(obj.Kind) {
+		if obj.Status == StatusWouldDelete && waitsForQuiet(obj) {
 			pending[obj.RunID] = append(pending[obj.RunID], obj)
 		}
 	}
@@ -553,6 +553,23 @@ func isRunScoped(kind string) bool {
 		return true
 	}
 	return false
+}
+
+// waitsForQuiet reports whether obj must survive the settle observation
+// before it is deleted.
+//
+// A namespace qualifies only when it carries a run ID, which today means a
+// scale load namespace. The plan's run-liveness check reads one instant, and
+// a run between two of its checks shows no Job at all while cleanup deletes
+// each one as it finishes; the pod guard cannot stand in, because such a
+// namespace holds generated API objects rather than pods. Every other check
+// namespace keeps the age-and-pods guard and is deleted without waiting, so
+// an ordinary sweep does not grow a settle window it never had.
+func waitsForQuiet(obj *Object) bool {
+	if obj.Kind == kindNamespace {
+		return obj.RunID != ""
+	}
+	return isRunScoped(obj.Kind)
 }
 
 // deleteObject issues one UID-pinned, background-propagation delete bounded
