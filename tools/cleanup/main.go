@@ -49,6 +49,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -212,6 +213,7 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 		dyn:               dyn,
 		owners:            ownership{names: ownedReleaseNames(registry)},
 		readReleases:      inventory.ReadReleases,
+		readRecords:       inventory.ReadReleases,
 		components:        inventoryComponents(registry),
 		namespaceWait:     defaults.ClusterCleanupNamespaceDeleteWait,
 		helmListRetryWait: defaults.ClusterCleanupHelmListRetryWait,
@@ -221,9 +223,17 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 		if bundleErr != nil {
 			return nil, bundleErr
 		}
+		owned, nsErr := ownedNamespaces(ctx, registry)
+		if nsErr != nil {
+			return nil, nsErr
+		}
 		c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
-	} else if c.namespaces, err = ownedNamespaces(ctx, registry); err != nil {
-		return nil, err
+		c.recordNamespaces = sortedUnion(owned, b.namespaces)
+	} else {
+		if c.namespaces, err = ownedNamespaces(ctx, registry); err != nil {
+			return nil, err
+		}
+		c.recordNamespaces = c.namespaces
 	}
 	if _, err := exec.LookPath(helm.Binary); err == nil {
 		// Pinned because helm otherwise resolves its own target, for example
@@ -318,4 +328,9 @@ func newPrompt(in io.Reader, out io.Writer) prompt {
 			return answer == "y" || answer == "Y"
 		}
 	}
+}
+
+// sortedUnion returns the sorted, deduplicated union of a and b.
+func sortedUnion(a, b []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
 }

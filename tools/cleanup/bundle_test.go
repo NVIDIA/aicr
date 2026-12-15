@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/bundler/bundleinfo"
@@ -176,4 +177,80 @@ func TestRunWithArgoCDBundleWarns(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 	f.wantOutput(t, `level=WARN msg="the bundle's deployer installs Argo CD Applications rather than helm releases`)
+}
+
+// Without helm, --bundle checks every AICR release record in the registry's
+// namespaces and the bundle's, since phase 3 deletes CRDs cluster-wide, while
+// ownership stays limited to the bundle.
+func TestRunWithBundleWithoutHelm(t *testing.T) {
+	recordsIn := func(namespace string) *fakeInventory {
+		return &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", namespace)}}},
+		}}
+	}
+	tests := []struct {
+		name     string
+		inv      *fakeInventory
+		wantCode errors.ErrorCode // empty for success
+		wantErr  string
+	}{
+		{name: "Argo CD bundle with no release records proceeds", inv: &fakeInventory{}},
+		{
+			name:     "a record in the bundle's namespace stops cleanup",
+			inv:      recordsIn("gpu-operator"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(gpu-operator/gpu-operator)",
+		},
+		{
+			name:     "a record in a registry namespace outside the bundle stops cleanup",
+			inv:      recordsIn("skyhook"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(skyhook/gpu-operator)",
+		},
+		{
+			name:     "a failed read stops cleanup",
+			inv:      &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: errors.New(errors.ErrCodeTimeout, "list secrets timed out")}},
+			wantCode: errors.ErrCodeTimeout,
+			wantErr:  "could not be checked for AICR helm releases",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			b, err := loadBundle(context.Background(), writeBundle(t, "argocd", bundleReleases()...))
+			if err != nil {
+				t.Fatalf("loadBundle() error = %v", err)
+			}
+			c := f.cleaner(options{assumeYes: true})
+			c.helm = nil
+			c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
+			c.recordNamespaces = sortedUnion(testNamespaces, b.namespaces)
+			c.readRecords = tt.inv.read
+
+			err = c.run(context.Background(), nil)
+
+			if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(tt.inv.asked, want) {
+				t.Errorf("read the inventory under %q, want %q", tt.inv.asked, want)
+			}
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("run() error = %q, want it to contain %q", err, tt.wantErr)
+			}
+			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+				t.Errorf("run mutated the cluster: %q", got)
+			}
+		})
+	}
+}
+
+func TestSortedUnion(t *testing.T) {
+	if got, want := sortedUnion([]string{"b", "a"}, []string{"c", "a"}), []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("sortedUnion() = %q, want %q", got, want)
+	}
 }

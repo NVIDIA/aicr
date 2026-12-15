@@ -237,6 +237,7 @@ func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 	c := f.cleaner(options{assumeYes: true})
 	c.helm = nil
 	c.readReleases = inv.read
+	c.readRecords = inv.read
 
 	err := c.run(context.Background(), nil)
 

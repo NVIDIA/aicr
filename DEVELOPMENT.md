@@ -874,17 +874,19 @@ unremovable, since helm can no longer map its custom resources. So cleanup
 stops, before its confirmation prompt and before any change, and exits
 non-zero, in these cases:
 
-- `helm list` fails. A timeout or an unavailable API server is retried a few
-  times first; any other failure, such as RBAC or a bad kubeconfig, is not.
-  The exit code is the timeout or unavailable one when that was the cause.
-  Retry once the cluster responds.
-- helm is not installed, and the cluster holds Helm release records that
-  phase 1 would uninstall: those of AICR components or carrying the AICR
-  stamp, in AICR namespaces, not excluded and not managed by Flux. The error
-  names a few of them. Install helm and retry. A cluster with no such records,
-  such as one deployed with Argo CD, is cleaned as before.
-- helm is not installed, and cleanup cannot read the release records, or runs
-  with `--bundle`, which reads none.
+- `helm list` fails. Any failure is retried a few times first. When the last
+  attempt timed out on the client side, cleanup exits with the timeout exit
+  code (5); any other failure, an unreachable or erroring API server
+  included, exits with the internal error code (8). Retry once the cluster
+  responds.
+- helm is not installed, and the cluster holds AICR Helm release records:
+  those of AICR components or carrying the AICR stamp, in AICR namespaces,
+  not excluded and not managed by Flux. The error names a few of them.
+  Install helm and retry. A cluster with no such records, such as one
+  deployed with Argo CD, is cleaned as before. With `--bundle`, the check
+  also covers the registry's namespaces outside the bundle, since phase 3
+  deletes CRDs cluster-wide.
+- helm is not installed, and cleanup cannot read the release records.
 
 `--dry-run` never stops. It warns about each of these and goes on.
 
@@ -958,17 +960,22 @@ since the API server may have accepted it. It names each object left:
 - not confirmed gone, when it cannot read the object.
 
 A failed `helm uninstall` does not stop cleanup. Cleanup runs helm uninstall
-with `--debug`, since helm prints the cause of a failure only then, and its
-warning carries the end of helm's stderr before the `Error:` line. Before
-phase 3, cleanup lists the releases again. If a release whose uninstall failed
-still has its record, as after a failed pre-delete hook, or the list fails,
-cleanup keeps every CRD and names the releases. A release whose record helm
-removed despite the failure does not block CRD deletion.
+with `--debug`, since helm prints the cause of a failure only then. The
+warning carries the end of helm's stderr before the `Error:` line, each line
+prefixed with `helm|` so it is not mistaken for cleanup's own output.
+
+Before phase 3, cleanup lists the releases again. If a release whose
+uninstall failed still has its record, as after a failed pre-delete hook, or
+the list fails, cleanup keeps every CRD and the namespace holding that
+release, and names the releases. Deleting the namespace would delete the
+release record, so the next run would no longer see the release and would
+delete the CRDs. A release whose record helm removed despite the failure
+blocks neither.
 
 When any uninstall failed or any object is left, cleanup finishes with "AICR
 cleanup incomplete" instead of "AICR cleanup complete". It then exits
-non-zero, with an error naming the failed releases, whether CRDs were kept,
-and the objects left in each state. `--dry-run` changes nothing, so it never
+non-zero, with an error naming the failed releases, those whose CRDs and
+namespaces were kept, and the objects left in each state. `--dry-run` changes nothing, so it never
 fails this way.
 
 ### Debugging Tests
