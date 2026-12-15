@@ -873,6 +873,18 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
+		// A Job that ended Failed because its pod was killed (OOM, lost
+		// node, eviction) skipped the check's own teardown just as an
+		// abandoned one did. Classified only when the reap below could run;
+		// a pod whose fate is unknown is not reaped, since the reap deletes.
+		var killed bool
+		if waitErr == nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+			var killedErr error
+			if killed, killedErr = deployer.KilledBeforeTeardown(); killedErr != nil {
+				slog.Warn("leaving workload namespaces of failed validator: could not tell whether its pod was killed",
+					"name", entry.Name, "runID", v.RunID, "error", killedErr)
+			}
+		}
 		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
@@ -922,11 +934,12 @@ func (v *Validator) runPhase(
 			termCancel()
 		}
 
-		// An abandoned check's pod died with its Job before its own cleanup
-		// ran, so its workload namespace would keep holding GPUs. Runs after
-		// the verdict is recorded, and not on the interrupted paths, which
-		// have no budget for it.
-		if waitErr != nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+		// An abandoned check's pod died with its Job, and a killed check's pod
+		// died before its teardown ran; either way the check's cleanup never
+		// ran, so its workload namespace would keep holding GPUs. Runs after the verdict is
+		// recorded, and not on the interrupted paths, which have no budget
+		// for it.
+		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
 			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 		}
 
