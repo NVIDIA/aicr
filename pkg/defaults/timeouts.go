@@ -84,7 +84,10 @@ const (
 // bootstrap watch early. NICDaemonDiagnosisTimeout bounds the reads that
 // explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
 // warning events quoted there. NICDaemonNodePatchConcurrency caps the
-// parallel node patches that remove the daemon's node label.
+// parallel node patches that remove the daemon's node label, and
+// NICDaemonNodePatchInterval is what each of those patches adds to that
+// step's deadline: client-go's default limit of 5 requests a second, which
+// the run's clientset keeps, sets the pace whatever the concurrency.
 // NICDaemonQuotaPodsPerNode sizes the pod cap of the ResourceQuota in the
 // daemon's namespace: one daemon pod per node, and room for its replacement
 // while the old one terminates. NICDaemonBootstrapBudget is what
@@ -99,6 +102,7 @@ const (
 	NICDaemonDiagnosisTimeout     = 10 * time.Second
 	NICDaemonFailureEventLimit    = 5
 	NICDaemonNodePatchConcurrency = 16
+	NICDaemonNodePatchInterval    = 200 * time.Millisecond
 	NICDaemonQuotaPodsPerNode     = 2
 	NICDaemonBootstrapBudget      = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
 )
