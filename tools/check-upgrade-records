@@ -4,7 +4,7 @@
 #
 # Verify every committed ComponentUpgrades record is well-formed (ADR-021 AC7),
 # names the apply step of each manual step group and keeps its held steps
-# within the AICR Operator's bounds (upgrade_records_test.go), and run the
+# within the authoring limits (upgrade_records_test.go), and run the
 # ADR-021 Decision 10 coverage gate against the merge base: a
 # record must cover every pin it has reached, a pin no record covers
 # may not move, and a record may not disappear. pkg/recipe's
@@ -23,7 +23,7 @@ readonly TEST_NAMES=(
 	TestBaseCoverageViewMatchesEmbedded
 	TestChangedPinsHaveUpgradeRecords
 	TestManualRecordsNameTheirApplyStep
-	TestManualRecordsFitTheOperatorsHold
+	TestManualRecordsFitTheHeldStepLimits
 )
 
 if [[ -n "${AICR_UPGRADE_BASE_REF:-}" ]]; then

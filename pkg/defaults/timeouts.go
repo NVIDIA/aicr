@@ -1578,9 +1578,25 @@ const (
 	// keeps per-run RBAC alive through the validator pod's SIGTERM grace
 	// (ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin), and
 	// the separate privileged RBAC/data teardown window (K8sCleanupTimeout).
-	// A Job running the CLI needs terminationGracePeriodSeconds above it.
+	// A Job running the CLI needs ValidateJobTerminationGrace, which covers it.
 	ValidationCancellationBudget = 2*K8sCleanupTimeout +
 		ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin
+
+	// ValidateJobTerminationGrace is the terminationGracePeriodSeconds that
+	// lets an interrupted `aicr validate` running in a Job finish its cleanup
+	// (ValidationCancellationBudget) and flush its result
+	// (ValidatorResultFlushMargin) before SIGKILL. It is a published limit
+	// for callers: pkg/validator/catalog fails when those budgets outgrow it,
+	// so raising it is a deliberate, documented change.
+	ValidateJobTerminationGrace = 155 * time.Second
+
+	// ValidateJobDeploymentDeadline is the activeDeadlineSeconds that lets a
+	// Job running `aicr validate --phase deployment --snapshot` receive every
+	// embedded check's result even when each check runs to the end of its wait
+	// envelope. A run that captures its own snapshot needs that capture's
+	// budget on top. It is a published limit for callers: pkg/validator/catalog
+	// fails when the embedded deployment phase outgrows it.
+	ValidateJobDeploymentDeadline = 70 * time.Minute
 
 	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
 	// deletion of, and wait for, the namespaces labeled with a run's ID after

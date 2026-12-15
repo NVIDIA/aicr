@@ -69,9 +69,9 @@ validators:
     # defaults.SecondaryNetworkProbeReportReserve (15s) and discovery and
     # setup ahead of the probes; TestSecondaryNetworkAttachmentCatalogEnvelope
     # pins it above that sum. The deployment phase's total envelope is
-    # bounded by the operator's ValidationJobDeadline
-    # (TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline), which leaves
-    # less than 6m20s for this entry.
+    # bounded by defaults.ValidateJobDeploymentDeadline
+    # (TestDeploymentPhaseEnvelopeFitsJobDeadline), which leaves less than
+    # 6m20s for this entry.
     timeout: 1m45s
     args: ["secondary-network-attachment"]
     env: []
