@@ -501,8 +501,8 @@ const exitCodeSIGKILL int32 = 137
 // node was lost, or the pod was removed before the kubelet reported an exit).
 // It was killed when p is nil or has no terminated validator container, when
 // p was evicted or carries a DisruptionTarget condition, or when the
-// container was OOMKilled or exited with SIGKILL's code. Any other exit, a caught or
-// uncaught SIGTERM included, ended on its own.
+// container was OOMKilled or exited with SIGKILL's code. Any other exit, a
+// caught or uncaught SIGTERM included, ended on its own.
 func validatorKilled(p *corev1.Pod) bool {
 	cs, found := pod.ContainerStatus(p, ValidatorContainerName)
 	if !found || cs.State.Terminated == nil {

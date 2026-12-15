@@ -643,6 +643,10 @@ func jobOutcomeClient(t *testing.T, cond batchv1.JobConditionType, podStatus *co
 	return cs
 }
 
+// unknownFateLog is the warning runPhase logs when it cannot tell whether a
+// failed check's pod was killed.
+const unknownFateLog = "leaving workload namespaces of failed validator: could not tell whether its pod was killed"
+
 // TestRunPhaseKilledCheckCleansRunNamespaces covers issue #4395: a check whose
 // Job ends Failed because its pod was killed, not because the check exited on
 // its own, never ran its own teardown, so the orchestrator deletes the run's
@@ -654,7 +658,6 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 			Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
 		}}}
 	}
-	const unknownFateLog = "leaving workload namespaces of failed validator: could not tell whether its pod was killed"
 	oomKilled := &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")}
 	tests := []struct {
 		name      string
@@ -920,4 +923,47 @@ func failPodLists(cs *fake.Clientset, mode podListFailure) {
 		}
 		return false, nil, nil
 	})
+}
+
+// TestRunPhaseCanceledSkipsKilledClassification checks that a run canceled
+// while capturing a failed check's result neither classifies its pod nor
+// deletes its workload namespace: the capture's pod lookup cancels the run and
+// fails, so a classification would log the unknown-fate warning.
+func TestRunPhaseCanceledSkipsKilledClassification(t *testing.T) {
+	const ncclCheck = "nccl-all-reduce-bw"
+	t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+	logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ours := ncclNS(testRunID)
+	cs := jobOutcomeClient(t, batchv1.JobFailed, &corev1.PodStatus{
+		Phase: corev1.PodFailed,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"},
+		}}},
+	}, ours)
+	cs.PrependReactor("list", "pods", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.(clienttesting.ListAction).GetListRestrictions().Fields.Empty() {
+			cancel()
+		}
+		return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+	})
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: ncclCheck, Phase: "performance", Image: "example.com/check:v1"},
+	}}
+	v := New(WithRunID(testRunID), WithCleanup(true))
+
+	// The run is interrupted, so its error is expected and not the subject.
+	_, _ = v.runPhase(ctx, cs, nil, cat, catalogSelection{}, PhasePerformance,
+		validationWithChecks(map[Phase][]string{PhasePerformance: {ncclCheck}}))
+
+	if ctx.Err() == nil {
+		t.Fatal("the pod lookup never ran, so the run was not canceled")
+	}
+	if strings.Contains(logs.String(), unknownFateLog) {
+		t.Error("classified a check's pod after the run was canceled")
+	}
+	if !namespaceExists(t, cs, ours.Name) {
+		t.Error("deleted the run's workload namespace after the run was canceled")
+	}
 }
