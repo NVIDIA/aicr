@@ -428,7 +428,8 @@ func (e ScaleEntry) actionProblems() []string {
 	// are far more often a copy-paste defect than an intent.
 	seenAction := make(map[string]int, len(e.DisruptiveActions))
 	for i, a := range e.DisruptiveActions {
-		wellFormed := scaleOperations[a.Operation] && strings.TrimSpace(a.Target) != ""
+		_, targetErr := ParseScaleTarget(a.Target)
+		wellFormed := scaleOperations[a.Operation] && strings.TrimSpace(a.Target) != "" && targetErr == nil
 		key := string(a.Operation) + "\x00" + a.Target
 		if first, dup := seenAction[key]; dup && wellFormed {
 			problems = append(problems, fmt.Sprintf(
@@ -450,8 +451,8 @@ func (e ScaleEntry) actionProblems() []string {
 			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: target is required", i))
 			continue
 		}
-		if _, err := ParseScaleTarget(a.Target); err != nil {
-			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: %s", i, err.Error()))
+		if targetErr != nil {
+			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: %s", i, targetErr.Error()))
 		}
 	}
 	return problems

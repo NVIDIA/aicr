@@ -200,10 +200,30 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"workload component that is not a subdomain", func(e *ScaleEntry) {
 			e.Workload.Components = []string{"NFD"}
 		}, "must be a lowercase RFC 1123 subdomain"},
+		// Four 63-character labels joined by dots: every label is legal, so
+		// only the whole-name bound can reject it. A single long label would
+		// be caught by the pattern instead and leave the bound untested.
 		{"target name above the length bound", func(e *ScaleEntry) {
+			label := strings.Repeat("a", 63)
+			name := label + "." + label + "." + label + "." + label
+			if len(name) <= defaults.ScaleMaxNameLength {
+				panic("fixture no longer exceeds ScaleMaxNameLength")
+			}
 			e.DisruptiveActions = []DisruptiveAction{{
 				Operation: ScaleOperationRestart,
-				Target:    "component:nfd/Deployment/" + strings.Repeat("a", defaults.ScaleMaxNameLength+1),
+				Target:    "component:nfd/Deployment/" + name,
+			}}
+		}, "is not a lowercase RFC 1123 subdomain"},
+		{"a 63-character label is legal", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{
+				Operation: ScaleOperationRestart,
+				Target:    "component:nfd/Deployment/" + strings.Repeat("a", 63),
+			}}
+		}, ""},
+		{"a 64-character label is not", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{
+				Operation: ScaleOperationRestart,
+				Target:    "component:nfd/Deployment/" + strings.Repeat("a", 64),
 			}}
 		}, "is not a lowercase RFC 1123 subdomain"},
 		{"target name with consecutive dots", func(e *ScaleEntry) {
