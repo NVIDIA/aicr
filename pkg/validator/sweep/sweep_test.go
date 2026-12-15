@@ -90,12 +90,17 @@ func floorOptions() Options {
 
 // --- object builders -------------------------------------------------------
 
+// testNamespaceObj builds a check namespace as production stamps one: the
+// ownership token AND the orchestrator's run ID, which the deployment probe
+// puts on its own namespace (validators/deployment/probe_namespace.go). A
+// fixture carrying only the token would let a guard keyed on the run ID look
+// correctly scoped while silently covering every check namespace.
 func testNamespaceObj(name, token string, age time.Duration) *corev1.Namespace {
 	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 		Name:              name,
 		UID:               types.UID("uid-" + name),
 		CreationTimestamp: created(age),
-		Labels:            map[string]string{labels.GPUTestRun: token},
+		Labels:            map[string]string{labels.GPUTestRun: token, labels.RunID: "run-of-" + token},
 	}}
 }
 

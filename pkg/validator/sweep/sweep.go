@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -34,6 +35,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/validator/labels"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // Options configures a sweep. The zero value selects the validation namespace
@@ -376,7 +378,7 @@ func intersectFreshPlan(ctx context.Context, kube kubernetes.Interface, dyn dyna
 // validators/conformance uses for cleanupTimeout.
 var settleWindow = defaults.ValidationSweepSettleWindow
 
-// settleQuiet holds the deletion of run-scoped objects while a live run
+// settleQuiet holds the deletion of run-scoped objects and scale load namespaces while a live run
 // could be between its validator Jobs and therefore invisible to the Job
 // liveness guard: with cleanup on, the validator deletes each Job right
 // after its check, so a quiet cluster proves nothing at one instant. While
@@ -398,9 +400,10 @@ var settleWindow = defaults.ValidationSweepSettleWindow
 // candidates there is nothing to wait for, and Execute skips the post-settle
 // re-plan.
 //
-// Namespace and Run:ai residue candidates do not gate on this signal —
-// the namespace guard is live pods below the default floor, the residue
-// guard is name shape.
+// Run:ai residue candidates do not gate on this signal: their guard is name
+// shape. Nor do most namespaces, whose guard is live pods below the default
+// floor — a scale load namespace is the exception, because its load is API
+// objects that guard cannot see (see waitsForQuiet).
 func settleQuiet(ctx context.Context, kube kubernetes.Interface, plan *Report) (waited bool, err error) {
 	pending := make(map[string][]*Object) // run ID -> its waiting candidates
 	for i := range plan.Objects {
@@ -413,7 +416,7 @@ func settleQuiet(ctx context.Context, kube kubernetes.Interface, plan *Report) (
 		return false, nil
 	}
 
-	slog.Info("sweep observing the settle window before deleting run-scoped objects: "+
+	slog.Info("sweep observing the settle window before deleting run-scoped objects and scale load namespaces: "+
 		"a live run between its validator Jobs shows none, so quiet must be observed first",
 		"window", settleWindow, "namespace", plan.Namespace, "runs", len(pending))
 	window := time.NewTimer(settleWindow)
@@ -558,16 +561,18 @@ func isRunScoped(kind string) bool {
 // waitsForQuiet reports whether obj must survive the settle observation
 // before it is deleted.
 //
-// A namespace qualifies only when it carries a run ID, which today means a
-// scale load namespace. The plan's run-liveness check reads one instant, and
-// a run between two of its checks shows no Job at all while cleanup deletes
-// each one as it finishes; the pod guard cannot stand in, because such a
-// namespace holds generated API objects rather than pods. Every other check
-// namespace keeps the age-and-pods guard and is deleted without waiting, so
-// an ordinary sweep does not grow a settle window it never had.
+// Among namespaces only a scale load namespace does, and it is recognized by
+// name: the deployment probe stamps a run ID on its own namespace too, so
+// carrying one does not distinguish the family. The plan's run-liveness check
+// reads one instant, and a run between two of its checks shows no Job at all
+// while cleanup deletes each one as it finishes; the pod guard cannot stand
+// in, because a scale load namespace holds generated API objects rather than
+// pods. Every other check namespace keeps the age-and-pods guard and is
+// deleted without waiting, so an ordinary sweep does not grow a settle window
+// it never had.
 func waitsForQuiet(obj *Object) bool {
 	if obj.Kind == kindNamespace {
-		return obj.RunID != ""
+		return strings.HasPrefix(obj.Name, v1.ScaleLoadNamespacePrefix+"-")
 	}
 	return isRunScoped(obj.Kind)
 }

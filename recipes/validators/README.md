@@ -91,7 +91,6 @@ make the scenario permanently unpassable rather than rejected.
 These field names are provisional: no runner produces them yet, and the PR
 that introduces one reconciles the two sides.
 
-
 ### Runners
 
 The runner type is not catalog data: a scenario is executable only if this
