@@ -32,7 +32,12 @@
 //
 //   - Selection is by label AND shape, never by label alone: a labeled
 //     namespace is a candidate only when its name is a known test-namespace
-//     prefix followed by the hex token the label carries, a
+//     prefix followed by the hex token the label carries — or, under the
+//     scale load prefix (v1.ScaleLoadNamespacePrefix), only when it carries
+//     the full scale ownership label set AND its name reconstructs from the
+//     run ID and the check hash those labels carry (ADR-033 requires the
+//     sweeper to recognize each scale namespace prefix and to require the
+//     ownership labels) — a
 //     ClusterRoleBinding only when its name, roleRef and single ServiceAccount
 //     subject match what pkg/validator/job writes for the run, a data or CTRF
 //     ConfigMap only when its name is exactly one the validator writes for

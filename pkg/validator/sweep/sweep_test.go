@@ -2159,10 +2159,138 @@ func TestAcceptTestNamespace(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := acceptTestNamespace(tt.ns, tt.token); got != tt.want {
+			if got := acceptTestNamespace(tt.ns, map[string]string{labels.GPUTestRun: tt.token}); got != tt.want {
 				t.Errorf("acceptTestNamespace(%q, %q) = %v, want %v", tt.ns, tt.token, got, tt.want)
 			}
 		})
+	}
+}
+
+// scaleRunID and scaleCheck are one run and one check whose derived namespace
+// the scale-ownership tests accept; every other case edits exactly one thing
+// about them and must be kept.
+const (
+	scaleRunID = "run-2026-12-15-a"
+	scaleCheck = "scale-api-object-load"
+)
+
+// scaleLoadLabels is the full ownership label set a scale run stamps on a
+// generated load namespace.
+// It comes from the producer's own constructor, so a label the producer stops
+// stamping fails these tests instead of silently widening what is deleted.
+func scaleLoadLabels() map[string]string {
+	return v1.ScaleLoadNamespaceLabels(scaleRunID, hexToken32a, scaleCheck)
+}
+
+// TestAcceptScaleLoadNamespace is a destructive-path guard: every "false" row
+// is a namespace a sweep must leave alone. The decoys are deliberately close
+// to the real thing — the exact name with no labels, the exact labels on
+// another name, one label dropped or altered at a time — because an
+// over-broad predicate here deletes a user's workload.
+func TestAcceptScaleLoadNamespace(t *testing.T) {
+	owned := v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0)
+	otherRun := v1.ScaleLoadNamespace("some-other-run", scaleCheck, 0)
+	if owned == otherRun {
+		t.Fatalf("test setup: two runs derived the same namespace %q", owned)
+	}
+
+	tests := []struct {
+		name   string
+		ns     string
+		mutate func(map[string]string)
+		want   bool
+	}{
+		{"owned", owned, nil, true},
+		{"owned iteration 1", v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 1), nil, true},
+		{"owned iteration 999999", v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 999999), nil, true},
+
+		{"no labels at all", owned, func(l map[string]string) { clear(l) }, false},
+		{"only the run id", owned, func(l map[string]string) {
+			clear(l)
+			l[labels.RunID] = scaleRunID
+		}, false},
+		{"component label dropped", owned, func(l map[string]string) { delete(l, labels.Component) }, false},
+		{"component label of another producer", owned, func(l map[string]string) {
+			l[labels.Component] = labels.ValueNCCLPerf
+		}, false},
+		{"managed-by dropped", owned, func(l map[string]string) { delete(l, labels.ManagedBy) }, false},
+		{"managed-by is the generic aicr value", owned, func(l map[string]string) {
+			l[labels.ManagedBy] = labels.ValueAICR
+		}, false},
+		{"name label dropped", owned, func(l map[string]string) { delete(l, labels.Name) }, false},
+		{"run id dropped", owned, func(l map[string]string) { delete(l, labels.RunID) }, false},
+		{"run id of another run", owned, func(l map[string]string) { l[labels.RunID] = "some-other-run" }, false},
+		{"check hash dropped", owned, func(l map[string]string) { delete(l, labels.ScaleCheck) }, false},
+		{"check hash of another check", owned, func(l map[string]string) {
+			l[labels.ScaleCheck] = v1.ScaleCheckHash("a-different-check")
+		}, false},
+		{"gpu-test-run token dropped", owned, func(l map[string]string) { delete(l, labels.GPUTestRun) }, false},
+		{"gpu-test-run token of the wrong shape", owned, func(l map[string]string) {
+			l[labels.GPUTestRun] = hexToken8
+		}, false},
+
+		{"the labels copied onto a user namespace", "team-scale-lab", nil, false},
+		{"the labels copied onto a lookalike under the prefix", "aicr-scale-prod", nil, false},
+		{"another run's derived name with this run's labels", otherRun, nil, false},
+		{"the prefix alone", "aicr-scale-", nil, false},
+		{"a longer run suffix", owned + "0", nil, false},
+		{"an uppercase check hash", strings.ToUpper(owned), nil, false},
+		{"a trailing iteration of zero", owned + "-0", nil, false},
+		{"a zero-padded iteration", owned + "-01", nil, false},
+		{"a non-numeric iteration", owned + "-x", nil, false},
+		{"an over-long iteration", owned + "-1234567", nil, false},
+		{"a nested name", owned + "-1-2", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := scaleLoadLabels()
+			if tt.mutate != nil {
+				tt.mutate(l)
+			}
+			if got := acceptTestNamespace(tt.ns, l); got != tt.want {
+				t.Errorf("acceptTestNamespace(%q, %v) = %v, want %v", tt.ns, l, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestScaleLoadNamespaceSurvivesTheWholeSweep proves the decoys survive the
+// planner, not just the predicate: a sweep plans a delete for the owned
+// namespace and keeps the two lookalikes.
+func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
+	noSettle(t)
+	owned := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	owned.Labels = scaleLoadLabels()
+
+	// A pre-existing user namespace under the prefix, labeled only with the
+	// run token (which is all the server-side selector requires).
+	unlabeled := testNamespaceObj("aicr-scale-prod", hexToken32a, old)
+
+	// A namespace that copied every ownership label but kept its own name.
+	copied := testNamespaceObj("team-scale-lab", hexToken32a, old)
+	copied.Labels = scaleLoadLabels()
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{owned, unlabeled, copied})
+	wantStatus(t, report, kindNamespace, owned.Name, StatusWouldDelete, "")
+	wantStatus(t, report, kindNamespace, unlabeled.Name, StatusSkipped, reasonForeignNamespace)
+	wantStatus(t, report, kindNamespace, copied.Name, StatusSkipped, reasonForeignNamespace)
+}
+
+// TestDataConfigMapOwnsScaleReport keeps the scale CTRF ConfigMap from
+// leaking: the scale phase is explicit-only, so it is absent from every
+// default-run phase list and easy to leave out of a recovery path.
+func TestDataConfigMapOwnsScaleReport(t *testing.T) {
+	const runID = "run-1"
+	for _, phase := range v1.ReportingPhases {
+		if !dataConfigMapOwnsName(ctrf.ConfigMapName(runID, string(phase)), runID) {
+			t.Errorf("the %s CTRF ConfigMap is not recognized as owned", phase)
+		}
+	}
+	if !dataConfigMapOwnsName(ctrf.ConfigMapName(runID, string(v1.PhaseScale)), runID) {
+		t.Error("the scale CTRF ConfigMap is not recognized as owned")
+	}
+	if dataConfigMapOwnsName(ctrf.ConfigMapName("another-run", string(v1.PhaseScale)), runID) {
+		t.Error("another run's scale CTRF ConfigMap is recognized as owned")
 	}
 }
 

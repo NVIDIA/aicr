@@ -130,7 +130,7 @@ func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Optio
 			// it carries: fail closed before the name check can accept it.
 			obj.Status = StatusSkipped
 			obj.Reason = fmt.Sprintf("carries %s: a Run:ai Project namespace is never swept", labels.RunAIQueue)
-		case !acceptTestNamespace(ns.Name, ns.Labels[labels.GPUTestRun]):
+		case !acceptTestNamespace(ns.Name, ns.Labels):
 			obj.Status = StatusSkipped
 			obj.Reason = reasonForeignNamespace
 		default:
