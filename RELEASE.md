@@ -240,20 +240,15 @@ Every release must pass these automated gates before artifacts are published:
 - The Go dependency license allowlist (`make license-check`) and CodeQL (Go) on the tagged commit
 - Per-platform vulnerability, malware and secret checks of the exact candidate image digests (see [Release Checks](#release-checks))
 - A signed Test Result of all five checks on every platform digest, verified before promotion (see [Signed check results](#signed-check-results))
-- Malware scans of the release binaries and the `kubectl-aicr` plugin
+- Malware scans of the release binaries
 - SLSA Build Level 3 provenance for those same digests
 
 Container builds first publish only a run-unique
-`candidate-<run-id>-<run-attempt>` tag. Version aliases stay unchanged until
-all seven candidate digests pass AICR's own gates (resolution, image and
-source checks, and attestation). The operator gate needs the validator and gate images' version
-aliases, so those are promoted first; the `aicr`, `aicrd` and `aiperf-bench`
-version aliases, `latest` and the public GitHub release stay unchanged until
-the operator gate passes too. Homebrew publication starts only after the GitHub
-release is public. If an AICR gate fails, the candidate tags stay available
-for diagnosis but are not promoted. If only the operator gate fails, the
-validator and gate version aliases exist without a release; see
-[Release Pipeline](#release-pipeline).
+`candidate-<run-id>-<run-attempt>` tag. Version aliases, `latest`, and the
+public GitHub release stay unchanged until all seven candidate digests pass
+their gates (resolution, image and source checks, and attestation). Homebrew
+publication starts only after the GitHub release is public. If a gate fails,
+the candidate tags stay available for diagnosis but are not promoted.
 
 ## How to Release
 
@@ -332,11 +327,10 @@ make bump-rc          # v1.2.3 → v1.3.0-rc1 (always the next minor)
 make bump-rc          # v1.3.0-rc1 → v1.3.0-rc2
 ```
 
-The release workflow accepts only `vX.Y.Z` and `vX.Y.Z-(alpha|beta|rc)N` tags
-(a dot before `N` is allowed), the versions the AICR Operator's release builds
-accept. An RC runs the full build, test, scan, and attest pipeline and gets
-image tags spelled exactly as its git tag (`vX.Y.Z-rcN` or `vX.Y.Z-rc.N`), but
-it does not update:
+The release workflow accepts only SemVer tags (`vX.Y.Z` with an optional
+pre-release suffix). An RC runs the full build, test, scan, and attest pipeline
+and gets image tags spelled exactly as its git tag (`vX.Y.Z-rcN`), but it does
+not update:
 
 - the Homebrew formula
 - container `:latest` tags
@@ -398,7 +392,7 @@ validation of those changes.
   only when its name and tag both equal the release tag, its pre-release state
   matches the tag, and every asset belongs to the release's fixed asset set
   (`expected_release_asset_names` in `.github/scripts/release-images.sh`: the
-  GoReleaser assets and the four `kubectl-aicr` binaries). It then replaces expected assets, uploads missing ones, and regenerates
+  GoReleaser assets). It then replaces expected assets, uploads missing ones, and regenerates
   release notes from the current tag. Unexpected, duplicate, or malformed
   assets fail closed for maintainer inspection. The generated Homebrew formula
   is kept for GitHub's 30-day workflow-rerun window.
@@ -442,7 +436,7 @@ published attestations match a current release.
 ## Release Pipeline
 
 ```
-Tag Push --> CI --> Candidate Images --> Resolve Digests --> Scan + Attest --> Promote Operator Gate Version Aliases --> Operator Gate --> Promote Remaining Version Aliases and latest --> Publish
+Tag Push --> CI --> Candidate Images --> Resolve Digests --> Scan + Attest --> Promote Aliases --> Publish
 ```
 
 The workflow resolves one authoritative seven-image digest map, checks both
@@ -455,29 +449,12 @@ write. Stable
 releases also fail closed if the same or a newer stable version is already
 public, even if registry aliases were changed out of band.
 
-Promotion runs in two jobs.
-
-- `promote-versions` creates and verifies the immutable version aliases of the
-  `deployment`, `conformance` and `performance` validators and of `aicr-gate`
-  once AICR's own gates pass (`aicr-check`: resolution, the image and source
-  checks with their signed results, and attestation).
-  It runs before the operator gate, because the operator qualifies this tag's
-  AICR, which resolves those images by the version tag: the operator checks
-  each validator's tag against its pinned digest, and AICR's bundles name the
-  gate image by tag. The operator runs the `aicr` image by digest.
-- `promote-images` runs after `release-check`, the full gate including the
-  operator. It runs the preflight again, finds the operator gate's version
-  aliases already in place, creates the `aicr`, `aicrd` and `aiperf-bench`
-  version aliases, and moves `latest` for a stable release.
-
-If the operator gate fails, the validator and gate version aliases exist
-without a GitHub release, but no `aicr`, `aicrd` or `aiperf-bench` version tag
-does. They are
-the same bytes that passed AICR's tests, scans and attestation, and the tag
-pins the commit, so a fix needs a new tag anyway. Promotion across seven
-GHCR repositories is not
-transactional, so a registry failure while updating `latest` can leave a mix of
-prior and current aliases. Re-running the failed jobs with the same candidate is
+Promotion (`promote-images`) runs after `release-check`, which requires
+resolution, the image and source checks with their signed results, and
+attestation to succeed. It creates and verifies all seven immutable version
+aliases before a stable release touches `latest`. Promotion across seven GHCR
+repositories is not transactional, so a registry failure while updating
+`latest` can leave a mix of prior and current aliases. Re-running the failed jobs with the same candidate is
 idempotent and finishes only the remaining aliases. A repository-wide
 concurrency group serializes promotion, but GitHub Actions keeps at most one
 pending run and may replace an older one, so confirm the surviving run belongs
@@ -485,18 +462,16 @@ to the intended release before retrying.
 
 ### Release Checks
 
-Each release image is checked on both architectures before promotion: the seven
-main images by their candidate digests (`image-checks`,
-`.github/workflows/check-images.yaml`) and the operator's two images from the
-candidate's local layouts before they are pushed (`operator-checks`,
-`.github/workflows/check-operator.yaml`). `tools/image-unpack` verifies every
+Each of the seven release images is checked on both architectures before
+promotion, by its candidate digest (`image-checks`,
+`.github/workflows/check-images.yaml`). `tools/image-unpack` verifies every
 blob against its digest and unpacks each layer separately, so files a later
 layer deletes are still scanned. The malware scan reads every non-empty file
 the layers ship; the secret scan reads them within the scope described below
-the table. Grype catalogs the image's final filesystem. For the main images it
-reads the candidate from the registry by digest, as the weekly scan does,
-because OpenVEX statements name the image by its registry repository; it must
-report the platform manifest the unpack verified.
+the table. Grype catalogs the image's final filesystem. It reads the candidate
+from the registry by digest, as the weekly scan does, because OpenVEX
+statements name the image by its registry repository; it must report the
+platform manifest the unpack verified.
 
 | Check | Scanner (pinned in `.settings.yaml`) | Blocks on |
 |-------|--------------------------------------|-----------|
@@ -519,7 +494,7 @@ and result are written to `checks.json` in the
 in the scanner reports beside it, with secret values redacted. The Grype report
 there is a projection of the scan without the raw image config.
 
-A secret finding on one of the seven main images means the value is already
+A secret finding on a release image means the value is already
 public in the candidate tag: rotate the credential before anything else, then
 fix the image and cut a new tag. A false positive is fixed in
 `.gitleaks.toml` with the narrowest allowlist the match allows and a
@@ -538,25 +513,18 @@ a reason clears on a rerun of the failed jobs.
 
 Once all five checks pass, the results are signed on each platform's manifest
 digest as an in-toto Test Result attestation
-(`.github/actions/check-results-attest`). `check-images.yaml` signs the seven
-main images' results, all five of which it ran, and pushes them to the
-registry beside the image. `check-operator.yaml` signs the operator's two: the
-three image checks it ran, plus the source checks summary `check-images.yaml`
-produced in the same run, bound by digest. Those stay in the repository's
-attestation store, because the operator's images are not pushed yet. The
-subject is the platform manifest the signing job resolves itself, from the
-index or from `candidate.json`, and the summary must name the same one. The
+(`.github/actions/check-results-attest`). `check-images.yaml`, which ran all
+five checks, signs the seven images' results and pushes them to the registry
+beside the image. The subject is the platform manifest the signing job
+resolves itself from the index, and the summary must name the same one. The
 predicate embeds `checks.json` and `source-checks.json` and binds
 `.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest.
 A failed check leaves its digest without an attestation.
 
 `release-images.sh preflight` verifies one on both platform digests of each
-main image before `promote-versions` and again before `promote-images`:
-signed by `check-images.yaml` at this tag and commit, `PASSED`, with exactly
-the five checks passed. The `operator-check-results` job verifies the same
-against `check-operator.yaml` on the candidate's platform manifests, and
-`release-check` needs it, so a refusal stops the release before
-`promote-images` moves any alias. Missing, failed or wrongly signed results
+image before `promote-images` moves any alias: signed by `check-images.yaml`
+at this tag and commit, `PASSED`, with exactly the five checks passed. Missing,
+failed or wrongly signed results
 stop the release, and rerunning the failed jobs is the recovery. Releases up to
 and including v1.4.0 carry none. How consumers verify them is in
 [Supply Chain Verification](docs/integrator/supply-chain-verification.md#release-check-results).
@@ -596,75 +564,6 @@ Stable releases promote `vX.Y.Z` and `latest`; pre-releases promote
 `candidate-<run-id>-<run-attempt>` tags stay in the public packages for audit,
 diagnosis, and recovery.
 
-### AICR Operator (preview)
-
-The [AICR Operator](docs/operator/index.md) ships at the release's version
-outside the image promotion above: `operator-candidate` builds it from the tag
-(`make operator-candidate`) and malware-scans the `kubectl-aicr` binaries,
-`operator-checks` runs the [release checks](#release-checks) on the operator
-and in-cluster registry images on both architectures, from the candidate's
-local layouts before anything is pushed, `operator-reproducible` builds the candidate twice (the second
-time with an empty Go build cache) and requires identical bytes, and
-`operator-lifecycle` installs the newest published operator release older than
-the tag and runs the qualify suite's lifecycle scenarios upgrading to this
-candidate (`make operator-qualify-published`), after `promote-versions`.
-`operator-validation` runs the operator e2e suite (`make operator-e2e`) with
-this tag's AICR image and validator images, also after `promote-versions`:
-AICR's Jobs as the operator builds them, recipe through deployment
-validation, with the validators pulled by their version aliases and the
-evidence checked against the pinned digests. Both candidate jobs fetch every
-module first: `go mod download`, then, on a refreshed Artifactory token, ko's
-modules (`make operator-candidate-deps` builds the pinned ko from source).
-They then remove the token and build with `GOPROXY=off`, so no fetch can
-outlive its token. `operator-publish` runs only
-after the release integrity check, and `operator-attest`
-(`attest-operator.yaml`) attests what it pushed. It publishes:
-
-| Artifact | Where |
-|----------|-------|
-| Operator image | `ghcr.io/nvidia/aicr-operator:vX.Y.Z`, with build provenance on the index and each platform image and a CycloneDX SBOM and OpenVEX on each platform image, in the registry |
-| In-cluster registry image | `ghcr.io/nvidia/aicr-registry:vX.Y.Z`, built from `cmd/aicr-registry`, attested as the operator image is |
-| Helm chart | `oci://ghcr.io/nvidia/charts/aicr-operator`, version `X.Y.Z`, with build provenance in the registry |
-| `kubectl-aicr` | Release assets `kubectl-aicr-<os>-<arch>` for darwin and linux on amd64 and arm64, malware-scanned and attested |
-
-The chart defaults to the operator and registry images by digest and to this
-tag's own AICR release: the `aicr` and validator images by the digests
-`resolve-candidates` resolved, pinned as `:vX.Y.Z@sha256:<digest>`. A release
-candidate's chart also sets `aicr.allowPrerelease`, since its AICR is a
-prerelease. `operator-lifecycle` upgrades the published operator, on its own
-AICR, to the candidate on this tag's AICR, as the chart defaults do, then runs
-the candidate through rollout, rollback, uninstall, and a rollout that
-requires deployment validation, which fails on kind as expected and promotes
-nothing. A stock component the new AICR adds to or drops from the kind recipe
-needs no change to the suite: it disables the new recipe's components and
-rolls out the plan they resolve. `operator-validation` runs the candidate with
-this tag's AICR and validator images through deployment validation.
-Local and CI builds outside a release default to the AICR release
-`.settings.yaml` pins (`operator:`).
-`release-check` fails closed on the operator candidate, its scans, and the
-reproducibility, lifecycle and validation checks, so neither `latest` nor the operator is
-published when they fail, and `publish` waits for
-`operator-publish` and `operator-attest`. Publishing the same candidate again is
-a no-op, so re-running the failed jobs converges; a tag that already names
-other content is refused. The operator image takes no `latest` alias.
-
-The first release that publishes each of the `aicr-operator`, `aicr-registry`
-and `charts/aicr-operator` packages creates it. If GHCR creates one private, an
-organization administrator makes it public once, as for the other images, so
-users can pull and verify it anonymously.
-
-The operator's attestations come from the reusable `attest-operator.yaml`, which
-runs the same `sbom-and-attest` action as AICR's images, so they are SLSA Build
-Level 3. v1.2.0 and its release candidates were attested in `on-tag.yaml` itself
-(Level 2, SPDX SBOMs, no OpenVEX). Verify against the workflow that signed the
-release and its tag:
-
-```shell
-SIGNER=NVIDIA/aicr/.github/workflows/attest-operator.yaml   # for v1.2.0 and its release candidates: NVIDIA/aicr/.github/workflows/on-tag.yaml
-gh attestation verify "oci://ghcr.io/nvidia/charts/aicr-operator:${VERSION}" --repo NVIDIA/aicr \
-  --signer-workflow "${SIGNER}" --source-ref "refs/tags/v${VERSION}"
-```
-
 ### Supply Chain
 
 Every release includes, for the AICR binaries and the seven images above:
@@ -686,17 +585,6 @@ Every release includes, for the AICR binaries and the seven images above:
   `GITHUB_TOKEN` keeps its license-URL probes from being rate-limited. The
   `notices-generator` merge-gate job runs it on dependency changes, so a break
   shows up on the PR rather than at tag time.
-
-The AICR Operator preview's images carry the same evidence as the seven images
-above, from the reusable `attest-operator.yaml`: Level 3 provenance on each
-index and platform image, and a CycloneDX SBOM and OpenVEX on each platform
-image, plus signed check results on each platform image from
-`check-operator.yaml`, in the attestations API only. Its chart and each
-`kubectl-aicr` binary carry Level 3 provenance; the
-plugin has no `aicr_checksums.txt` entry, since its attestations bind its
-digests. v1.2.0 and its release candidates carry less: Level 2 provenance from
-`on-tag.yaml`, SPDX SBOMs and no OpenVEX
-([AICR Operator (preview)](#aicr-operator-preview)).
 
 ## Versioning
 
@@ -825,7 +713,7 @@ fi
 | Draft identity or asset check fails | Inspect the exact-tag draft; correct the name/tag or remove only verified stale assets, then re-run failed jobs |
 | Need a full rebuild | Re-run all jobs only before public aliases move; this creates a new candidate tag |
 | `make bump-rc` skips an RC number or refuses an existing tag | It counts from the latest tag reachable from `HEAD` in your local clone. A local tag deleted on the remote makes it skip a number: delete it (`git tag -d <tag>`). An RC on the remote you have not fetched makes it pick a taken number and stop: run `git fetch origin --tags` and `git pull origin main`, since a tag on a newer commit is not reachable from an older `HEAD` |
-| `Publish Operator Artifacts` fails with `403 Forbidden` while downloading Go modules | Usually a transient Go module proxy error: re-run the failed job (`gh run rerun <run-id> --failed`). If it repeats, check the proxy access |
+| A release job fails with `403 Forbidden` while downloading Go modules | Usually a transient Go module proxy error: re-run the failed job (`gh run rerun <run-id> --failed`). If it repeats, check the proxy access |
 
 ## Prerequisites
 

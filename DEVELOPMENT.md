@@ -711,7 +711,7 @@ The merge gate runs `make operator-check-generated` and `make operator-envtest-f
 | `make build` | Build binaries for current OS/arch |
 | `make image` | Build and push aicr container image (Ko) |
 | `make image-validators` | Build and push per-phase validator images (Docker) |
-| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator, `aicr-gate`, and Operator (`aicr-operator`, `aicr-registry`) images are built by `.github/workflows/on-tag.yaml`) |
+| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator and `aicr-gate` images are built by `.github/workflows/on-tag.yaml`) |
 | `make bump-major` | Bump major version (1.2.3 → 2.0.0) |
 | `make bump-minor` | Bump minor version (1.2.3 → 1.3.0) |
 | `make bump-patch` | Bump patch version (1.2.3 → 1.2.4) |
