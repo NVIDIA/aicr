@@ -523,7 +523,7 @@ set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
 ### Snapshots written without NetworkTopology when network discovery fails
 
 **Surface:** CLI, Go SDK ·
-**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+**Deprecated in:** the release that follows v1.5.0 · **Removed in:** v2.0.0
 
 `aicr snapshot --discover-network` skips the `NetworkTopology` measurement
 when discovery fails, for example when no `nic-configuration-daemon` is
