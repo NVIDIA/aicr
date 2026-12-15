@@ -226,7 +226,7 @@ bundle as passing (verdict `0`, process exit `0`). From predicate schema
 above zero gets verdict `1`, "recorded validator phase results show failures"
 (process exit `2`), exactly as a `failed` check does. The Go SDK's
 `EvidenceVerification.Exit` reports `EvidenceExitValidPhaseFailures` for the
-same bundles. The operator likewise no longer treats such evidence as a pass.
+same bundles.
 
 This closes a fail-open gate rather than deprecating a behavior:
 `aicr validate` already rejected these runs, and the verifier now agrees with

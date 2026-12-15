@@ -112,7 +112,7 @@ check "route-kwok-argocd" 0 "argocd-git argocd-helm-oci argocd-oci" 0 "$(selecte
 check "route-kwok-flux" 0 "flux-git flux-oci" 0 "$(selected_for '["kwok-flux"]')"
 
 # 16-17. A group no KWOK cell reads, or none at all, runs no cell.
-check "route-other-group-runs-none" 0 "" 0 "$(selected_for '["operator"]')"
+check "route-other-group-runs-none" 0 "" 0 "$(selected_for '["mirror"]')"
 check "route-no-group-runs-none" 0 "" 0 "$(selected_for '[]')"
 
 # 18-21. Anything but a JSON array of groups, or an empty deployer, is an
@@ -155,7 +155,7 @@ recipes_gate() { # <route-full> <groups-json>
     echo "rc=${rc} ${out}"
 }
 check "recipes-gate-keeps-selected" 0 'rc=0 tier1=["argocd-git"] tier2=[]' 0 "$(recipes_gate false '["kwok-git"]')"
-check "recipes-gate-drops-unselected" 0 'rc=0 tier1=[] tier2=[]' 0 "$(recipes_gate false '["operator"]')"
+check "recipes-gate-drops-unselected" 0 'rc=0 tier1=[] tier2=[]' 0 "$(recipes_gate false '["mirror"]')"
 check "recipes-gate-fails-on-error" 0 \
     'rc=1 ::error::could not decide whether the route selects helm (groups=groups)' 0 "$(recipes_gate false 'groups')"
 check "recipes-gate-full-keeps-all" 0 'rc=0 tier1=["helm","argocd-git"] tier2=[{"recipe":"r","deployer":"helm"}]' 0 \
