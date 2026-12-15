@@ -29,8 +29,13 @@ production. The exception is a behavior with no identifier to mark, such as
 a fallback inside `NewClient`; that one warns through `slog` at run time, so
 keep `slog` warnings from an SDK caller visible.
 
-That announcement is the contract. If something was removed without one, that is
-a bug worth [filing](https://github.com/NVIDIA/aicr/issues/new/choose).
+That announcement is the contract. The one exception is a control that belongs
+to a preview component and goes in the release that removes the component: it
+gets no runtime warning, and is announced on this page and in the release notes
+instead (see
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
+Anything else removed without an announcement is a bug worth
+[filing](https://github.com/NVIDIA/aicr/issues/new/choose).
 
 ## Active
 
