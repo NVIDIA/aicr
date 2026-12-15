@@ -144,7 +144,7 @@ func Plan(ctx context.Context, kube kubernetes.Interface, dyn dynamic.Interface,
 
 	// Check namespaces first: the accepted set also scopes the Run:ai
 	// residue pass, which must leave their contents to the namespace delete.
-	namespaces, accepted, err := planCheckNamespaces(ctx, kube, o)
+	namespaces, accepted, err := planCheckNamespaces(ctx, kube, o, live)
 	if err != nil {
 		return nil, err
 	}

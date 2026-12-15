@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strings"
 
@@ -174,6 +175,21 @@ func (v *Validator) resolveScaleScenarios(
 		total += scenario.size
 		scenarios = append(scenarios, scenario)
 	}
+	// Two check names whose hashes collide derive the same load namespace and
+	// the same ownership label, so one scenario's load would be created into
+	// the other's namespace and deleted under it mid-run. The collision is
+	// deterministic and silent, so it is rejected at selection instead.
+	byHash := make(map[string]string, len(scenarios))
+	for _, s := range scenarios {
+		hash := v1.ScaleCheckHash(s.entry.Name)
+		if first, clash := byHash[hash]; clash {
+			problems = append(problems, fmt.Sprintf(
+				"scale checks %q and %q derive the same load namespace (check hash %s); rename one",
+				first, s.entry.Name, hash))
+			continue
+		}
+		byHash[hash] = s.entry.Name
+	}
 	if total > defaults.ConfigMapMaxBytes {
 		problems = append(problems, fmt.Sprintf(
 			"selected scale scenarios total %d bytes, above the %d-byte ConfigMap limit a run transports them in; "+
@@ -219,6 +235,17 @@ func (v *Validator) resolveScaleScenario(
 	}
 	for _, name := range entry.Workload.Components {
 		problems = append(problems, componentRefProblem(entry.Name, "references component", name, refs, false)...)
+	}
+	for i, o := range entry.Observations {
+		if o.ComponentRef == "" {
+			continue
+		}
+		// Watching a component's pods needs the same resolved namespace a
+		// disruptive target does. Unresolved, the observation records nothing
+		// and its pass conditions are unsatisfiable — an offline defect that
+		// would otherwise surface only after the disruption had run.
+		what := fmt.Sprintf("observations[%d] observes component", i)
+		problems = append(problems, componentRefProblem(entry.Name, what, o.ComponentRef, refs, true)...)
 	}
 
 	runner, ok := v1.ScaleRunnerFor(entry.Runner.Type)
@@ -298,6 +325,14 @@ func (v *Validator) readRunnerConfig(ctx context.Context, entry v1.ScaleEntry) (
 		if stderrors.Is(readCtx.Err(), context.DeadlineExceeded) {
 			return "", nil, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf(
 				"reading runner config %q of scale check %q exceeded %s", ref, entry.Name, defaults.FileReadTimeout), err)
+		}
+		if !stderrors.Is(err, fs.ErrNotExist) {
+			// A mount that returns EIO or EACCES says nothing about the
+			// scenario. Reporting it as a contract defect tells the operator
+			// to edit a correct recipe, and tells a caller that retries
+			// infrastructure errors not to retry.
+			return "", nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf(
+				"failed to read runner config %q of scale check %q", ref, entry.Name))
 		}
 		return "", []string{fmt.Sprintf(
 			"scale check %q: runner.configRef %q could not be read from the data directory: %v", entry.Name, ref, err)}, nil

@@ -16,6 +16,7 @@ package v1
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -132,9 +133,86 @@ func TestScaleEntryValidate(t *testing.T) {
 				PodSelector: map[string]string{"app": " "}}}
 		}, "blank key or value"},
 
+		{"podLifecycle with a measurement", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd",
+				Measurement: "m"}}
+		}, "does not take a measurement"},
+		{"podSelector key that is not a label key", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd",
+				PodSelector: map[string]string{"app/x/y": "nfd"}}}
+		}, "is not a valid label key"},
+		{"podSelector value that is not a label value", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd",
+				PodSelector: map[string]string{"app": "a value with spaces"}}}
+		}, "is not a valid label value"},
+		{"snapshot prerequisite with a componentRef", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteSnapshot, ComponentRef: "nfd"}}
+		}, "takes neither a componentRef nor an apiGroup"},
+
 		{"condition without an observation", func(e *ScaleEntry) {
 			e.PassConditions = []ScaleCondition{{Field: "f", Value: "== 0"}}
 		}, "passConditions[0]: observation is required"},
+		{"condition on a field the observation does not report", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+			e.PassConditions = []ScaleCondition{{Observation: "o", Field: "oomKils", Value: "== 0"}}
+		}, `field "oomKils" is not reported by observation "o"`},
+		{"condition on a field of another kind", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationRunnerMeasurement, Measurement: "m"}}
+			e.PassConditions = []ScaleCondition{{Observation: "o", Field: "restarts", Value: "== 0"}}
+		}, "of kind runnerMeasurement"},
+		{"condition on a field the observation does report", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+			e.PassConditions = []ScaleCondition{{Observation: "o", Field: "oomKills", Value: "== 0"}}
+		}, ""},
+
+		{"too many disruptive actions", func(e *ScaleEntry) {
+			e.DisruptiveActions = make([]DisruptiveAction, defaults.ScaleMaxDisruptiveActions+1)
+			for i := range e.DisruptiveActions {
+				e.DisruptiveActions[i] = DisruptiveAction{
+					Operation: ScaleOperationRestart,
+					Target:    fmt.Sprintf("component:nfd/Deployment/nfd-%d", i),
+				}
+			}
+		}, "above the limit of"},
+		{"the most disruptive actions allowed", func(e *ScaleEntry) {
+			e.DisruptiveActions = make([]DisruptiveAction, defaults.ScaleMaxDisruptiveActions)
+			for i := range e.DisruptiveActions {
+				e.DisruptiveActions[i] = DisruptiveAction{
+					Operation: ScaleOperationRestart,
+					Target:    fmt.Sprintf("component:nfd/Deployment/nfd-%d", i),
+				}
+			}
+		}, ""},
+		{"repeated disruptive action", func(e *ScaleEntry) {
+			a := DisruptiveAction{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}
+			e.DisruptiveActions = []DisruptiveAction{a, a}
+		}, "disruptiveActions[1] repeats disruptiveActions[0]"},
+		{"the same target under different operations is not a repeat", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{
+				{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"},
+				{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-worker"},
+			}
+		}, ""},
+
+		{"configRef with surrounding whitespace", func(e *ScaleEntry) {
+			e.Runner.ConfigRef = "scale/runner.yaml "
+		}, "must not have surrounding whitespace"},
+		{"workload component that is not a subdomain", func(e *ScaleEntry) {
+			e.Workload.Components = []string{"NFD"}
+		}, "must be a lowercase RFC 1123 subdomain"},
+		{"target name above the length bound", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{
+				Operation: ScaleOperationRestart,
+				Target:    "component:nfd/Deployment/" + strings.Repeat("a", defaults.ScaleMaxNameLength+1),
+			}}
+		}, "is not a lowercase RFC 1123 subdomain"},
+		{"target name with consecutive dots", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{
+				Operation: ScaleOperationRestart,
+				Target:    "component:nfd/Deployment/nfd..master",
+			}}
+		}, "is not a lowercase RFC 1123 subdomain"},
+
 		{"condition naming an undeclared observation", func(e *ScaleEntry) {
 			e.PassConditions = []ScaleCondition{{Observation: "ghost", Field: "f", Value: "== 0"}}
 		}, `observation "ghost" is not declared`},
