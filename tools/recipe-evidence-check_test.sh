@@ -50,8 +50,11 @@ case "$1 $2" in
         case "$4" in
             */recipe.yaml)
                 [[ -f "$4" ]] || { echo "stub: no such file $4" >&2; exit 2; }
+                if [[ -n "${STUB_BUNDLE_DIGEST_FAIL:-}" ]]; then echo "stub bundle digest failure" >&2; exit 2; fi
                 echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
-            *) echo "${STUB_OVERLAY_DIGEST:-sha256:overlay}" ;;
+            *)
+                if [[ -n "${STUB_OVERLAY_FAIL:-}" ]]; then echo "stub overlay digest failure" >&2; exit 2; fi
+                echo "${STUB_OVERLAY_DIGEST:-sha256:overlay}" ;;
         esac ;;
     "bundle -r")
         if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
@@ -61,6 +64,7 @@ case "$1 $2" in
             if [[ "$1" == "-o" ]]; then out="$2"; fi
             shift
         done
+        if [[ -n "${STUB_BUNDLE_NOFILE:-}" ]]; then mkdir -p "${out}"; exit 0; fi
         mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
     "evidence verify") printf '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"%s"}}}\n' "${STUB_SIGNED:-sha256:0000}" ;;
     *) echo '{}' ;;
@@ -232,6 +236,7 @@ new_repo_edit "${DRIFT}" site-x
 STUB_SIGNED=sha256:9999 run_ok "${DRIFT}"
 expect "a signed digest matching neither is stale" "${DRIFT}/report.md" ':warning: stale'
 expect "the stale cell names what was compared" "${DRIFT}/report.md" 'compared: overlay and bundle'
+expect "the stale cell prints each digest by name" "${DRIFT}/report.md" 'overlay `sha256:overl…` / bundle recipe `sha256:0000…`'
 
 FALLBACK="${TMP}/bundle-fails"
 new_repo_edit "${FALLBACK}" site-x
@@ -248,6 +253,33 @@ expect "a profiled pointer digests the overlay with its profile" "${PROFILED}/ca
     '^evidence digest -r .*recipes/overlays/site-x\.yaml --profile gpuStack=a$'
 expect_not "a profiled pointer runs no bundle" "${PROFILED}/calls.log" '^bundle '
 expect "a profiled pointer is compared against the overlay" "${PROFILED}/report.md" ':white_check_mark: matches \(overlay digest\)'
+
+PROFILED_DRIFT="${TMP}/profiled-drift"
+new_repo_edit "${PROFILED_DRIFT}" site-x gpuStack=a
+STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DRIFT}"
+expect "a drifted profiled pointer names the overlay-only comparison" "${PROFILED_DRIFT}/report.md" 'compared: overlay only \(profiled pointer\)'
+
+OVERLAY_FAILS="${TMP}/overlay-fails"
+new_repo_edit "${OVERLAY_FAILS}" site-x
+STUB_OVERLAY_FAIL=1 run_ok "${OVERLAY_FAILS}"
+expect "a bundle-signed pointer still matches when the overlay digest fails" "${OVERLAY_FAILS}/report.md" ':white_check_mark: matches \(bundle digest\)'
+OVERLAY_FAILS_DRIFT="${TMP}/overlay-fails-drift"
+new_repo_edit "${OVERLAY_FAILS_DRIFT}" site-x
+STUB_OVERLAY_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${OVERLAY_FAILS_DRIFT}"
+expect "a failed overlay digest is not reported as compared" "${OVERLAY_FAILS_DRIFT}/report.md" 'overlay `n/a` / bundle recipe `sha256:0000…`; compared: bundle only \(overlay digest failed\)'
+
+BUNDLE_DIGEST_FAILS="${TMP}/bundle-digest-fails"
+new_repo_edit "${BUNDLE_DIGEST_FAILS}" site-x
+STUB_BUNDLE_DIGEST_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_DIGEST_FAILS}"
+expect "a failed bundle digest is warned about" "${BUNDLE_DIGEST_FAILS}/log.txt" 'bundle digest failed'
+expect "the warning quotes the digest error" "${BUNDLE_DIGEST_FAILS}/log.txt" 'stub bundle digest failure'
+expect "a failed bundle digest falls back to the overlay" "${BUNDLE_DIGEST_FAILS}/report.md" 'compared: overlay only \(bundle digest failed\)'
+
+BUNDLE_NOFILE="${TMP}/bundle-nofile"
+new_repo_edit "${BUNDLE_NOFILE}" site-x
+STUB_BUNDLE_NOFILE=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_NOFILE}"
+expect "a bundle without recipe.yaml is reported as failed" "${BUNDLE_NOFILE}/log.txt" 'bundle failed for'
+expect "a bundle without recipe.yaml falls back to the overlay" "${BUNDLE_NOFILE}/report.md" 'compared: overlay only \(bundle failed\)'
 
 if [[ "${failures}" -ne 0 ]]; then
     echo "recipe-evidence-check: ${failures} case(s) failed" >&2

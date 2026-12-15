@@ -655,10 +655,11 @@ while IFS= read -r slug; do
       else
         bundle_tmp=$(mktemp -d)
         if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
-          if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${bundle_tmp}/bundle/recipe.yaml" 2>/dev/null); then
+          if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${bundle_tmp}/bundle/recipe.yaml" 2>"${bundle_tmp}/derr"); then
             bundle_by_profile[$profile_key]="$b_out"
             bundle_note_by_profile[$profile_key]="overlay and bundle"
           else
+            echo "::warning::bundle digest failed for $(log_sanitize "$overlay"); comparing the overlay digest only: $(log_sanitize "$(tail -c 300 "${bundle_tmp}/derr" 2>/dev/null)")"
             bundle_note_by_profile[$profile_key]="overlay only (bundle digest failed)"
           fi
         else
@@ -671,6 +672,7 @@ while IFS= read -r slug; do
     current_digest="${digest_by_profile[$profile_key]}"
     bundle_digest="${bundle_by_profile[$profile_key]}"
     compared="${bundle_note_by_profile[$profile_key]}"
+    if [[ -z "$current_digest" && -n "$bundle_digest" ]]; then compared="bundle only (overlay digest failed)"; fi
     # Pointer identifier = bundle-digest filename (the immutable <bundle-digest>
     # leaf), so two pointers committed under the same source remain
     # distinguishable. Strip the .yaml suffix; the basename is already the
@@ -786,7 +788,9 @@ while IFS= read -r slug; do
       elif [[ -n "$bundle_digest" && "$signed_digest" == "$bundle_digest" ]]; then
         digest_cell=":white_check_mark: matches (bundle digest)"
       else
-        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs current \`${current_digest:0:12}…\`; compared: ${compared})"
+        ov="n/a"; if [[ -n "$current_digest" ]]; then ov="${current_digest:0:12}…"; fi
+        bu="n/a"; if [[ -n "$bundle_digest" ]]; then bu="${bundle_digest:0:12}…"; fi
+        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs overlay \`${ov}\` / bundle recipe \`${bu}\`; compared: ${compared})"
         warnings=$((warnings + 1))
       fi
     else

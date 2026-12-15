@@ -1540,7 +1540,8 @@ phase_conformance() {
   # --recipe reads the bundle's recipe.yaml, the deployed set (see
   # install_readiness_gate). The emitted evidence binds predicate.recipe.digest
   # to that file; recipe-evidence-check.sh accepts either that digest or the
-  # hydrated overlay digest as current (#3044).
+  # hydrated overlay digest as current (#3044). Lane evidence is ingested by
+  # reference, so no committed pointer is known to carry the bundle digest.
   local -a validate_args=(--config "${config}" --recipe bundle/recipe.yaml --phase "${VALIDATE_PHASES}" --output report.json)
   if [[ "${UAT_ALLOW_MUTABLE_VALIDATOR_TAGS:-}" == "true" ]]; then
     validate_args+=(--allow-mutable-validator-tags)
