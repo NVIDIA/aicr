@@ -1638,12 +1638,11 @@ the 3m append
 the apiserver finishes them on its own.
 
 The identity running `aicr validate` needs `list`, `watch` and `delete` on
-namespaces for this step. Two supported setups do not grant them: the AICR
-Operator's validation launcher (the `aicr-validation` ServiceAccount) and a
-caller holding only the Role documented for `--validator-service-account-name`.
-In both, the List is refused first with `Forbidden`, so nothing is deleted and
-no namespace can be named: the namespaces stay until someone deletes them, and
-the abandoned check's message ends with
+namespaces for this step. A caller holding only the Role documented for
+`--validator-service-account-name` does not have them. There the List is
+refused first with `Forbidden`, so nothing is deleted and no namespace can be
+named: the namespaces stay until someone deletes them, and the abandoned
+check's message ends with
 `workload namespace cleanup failed: <cause>`. When even the pod lookup fails
 after a failed wait, the message says
 `validator pod could not be read: <cause>` rather than claiming the pod never

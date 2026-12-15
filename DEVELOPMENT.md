@@ -654,7 +654,7 @@ See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troublesh
 
 ## AICR Operator
 
-The opt-in AICR Operator ([ADR-027](docs/design/027-aicr-operator.md)) lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`, and its user documentation is in [docs/operator](docs/operator/index.md).
+The opt-in AICR Operator lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`.
 
 Its unit and envtest suites run in `make test`. The targets below cover the rest; the kind suites need Docker, kind, Helm, yq and envsubst.
 

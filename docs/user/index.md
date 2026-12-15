@@ -2,7 +2,7 @@
 
 Documentation for platform operators deploying and operating GPU-accelerated Kubernetes clusters using AI Cluster Runtime (AICR). AICR gives you one workflow to discover what a cluster has, select a recipe, generate deployment artifacts for your deployment tool, and validate the result.
 
-You can run the whole workflow with the `aicr` CLI (start with [Installation](installation.md)) or the Go SDK; the `aicrd` API server serves recipe selection and artifact generation. The [AICR Operator](../operator/index.md) runs it continuously inside a cluster; it is in Preview, its API may change, and no hardware profile is qualified for it yet.
+You can run the whole workflow with the `aicr` CLI (start with [Installation](installation.md)) or the Go SDK; the `aicrd` API server serves recipe selection and artifact generation.
 
 ## Audience
 

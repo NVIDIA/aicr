@@ -1,6 +1,6 @@
 # AICR videos
 
-The 60-second series covers cluster discovery, GPU stack deployment, validation, and workload operations. The release examples use AICR v1.3.0. Operator preview and unreleased examples are labeled.
+The 60-second series covers cluster discovery, GPU stack deployment, validation, and workload operations. The release examples use AICR v1.3.0. Unreleased examples are labeled.
 
 This is our first pass at the series, and some details may be inaccurate. Corrections and suggestions are welcome on [GitHub Issues](https://github.com/NVIDIA/aicr/issues).
 
@@ -8,7 +8,7 @@ Follow the [local rebuild guide](./REBUILD.md) to render a video by episode numb
 
 ## Opening episodes
 
-- [**01 · AICR Overview**](episodes/01.json) — Follow the GPU chip mascot from cluster configuration to a recipe, deployment bundle, and validated GPU workload. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/README.md#how-it-works) · [Watch](https://www.youtube.com/watch?v=PebXskoMBfY)
+- [**01 · AICR Overview**](episodes/01.json) — Follow the GPU chip mascot from cluster configuration to a recipe, deployment bundle, and validated GPU workload. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/README.md#how-it-works)
 - [**02 · Recipes You Can Trust**](episodes/02.json) — Trace a bundle creator to the AICR release, see a one-character change fail verification, and examine signed results from real clusters. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/artifact-verification.md) · [Watch](https://www.youtube.com/watch?v=N_hgOzqoF2Y)
 
 ## Core workflow
@@ -18,7 +18,6 @@ Follow the [local rebuild guide](./REBUILD.md) to render a video by episode numb
 - [**05 · One query, two clusters**](episodes/05.json) — Hold the query selector fixed and see it return different kernel-module settings for two real recipe targets. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/demos/query.md#driver-config-differs-by-accelerator) · [Watch](https://www.youtube.com/watch?v=RFQBvDJvp_M)
 - [**06 · One recipe, seven deployment formats**](episodes/06.json) — Keep one resolved recipe while generating deployer-specific artifacts and handing Argo CD the format it expects. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/bundling.md#choose-a-deployer) · [Watch](https://www.youtube.com/watch?v=4oSuPQb9DTk)
 - [**07 · Will this cluster run my recipe?**](episodes/07.json) — Watch an illustrative kernel prerequisite fail before validator Jobs run, then read a phase-specific result after deployment. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/validation.md#when-to-validate) · [Watch](https://www.youtube.com/watch?v=qwjGHrwDyhU)
-- [**08 · What does the AICR Operator do?**](episodes/08.json) — Trace `ClusterRuntime` intent through a pinned AICR release, an ordered Argo CD rollout, and deployment evidence. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/index.md) · [Watch](https://www.youtube.com/watch?v=eiMYTEYYCFA)
 - [**09 · Put AICR inside your Go app**](episodes/09.json) — Follow one typed platform request through `ResolveRecipe` and `MakeBundle` to deployer artifacts returned by a Go app. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/integrator/go-library.md#quick-start) · [Watch](https://www.youtube.com/watch?v=BZb1_CX8_Jc)
 - [**10 · What changed since last week?**](episodes/10.json) — Use a saved baseline and fresh snapshot to identify one changed kernel reading and flag drift in CI. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/cli-reference.md#aicr-diff) · [Watch](https://www.youtube.com/watch?v=-VizhjVXQUU)
 - [**11 · Can I make this upgrade in one step?**](episodes/11.json) — Compare the deployed stack with a proposed recipe and use a blocked transition to decide what to assess separately. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/upgrading.md) · [Watch](https://www.youtube.com/watch?v=-u-H7tsnMmo)
@@ -43,16 +42,6 @@ Follow the [local rebuild guide](./REBUILD.md) to render a video by episode numb
 - [**24 · Turn trust into a deployment gate**](episodes/24.json) — Enforce verified trust in CI and watch a valid but lower-trust bundle stop before deployment. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/user/artifact-verification.md#minimum-trust-level-enforcement) · [Watch](https://www.youtube.com/watch?v=aS0lHTJlIZ4)
 - [**25 · What’s inside the release?**](episodes/25.json) — Follow one image index into an architecture-specific manifest to find the right signed records. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/integrator/supply-chain-verification.md#unified-metadata-retrieval) · [Watch](https://www.youtube.com/watch?v=TWD5Yk0TQ58)
 - [**26 · Bring your own validation check**](episodes/26.json) — Register a containerized prerequisite check and catch a misspelled catalog name before any Job starts. [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/integrator/validator-extension.md) · [Watch](https://www.youtube.com/watch?v=9JbYQlAuCYY)
-
-## Operator preview
-
-- [**27 · Healthy at which revision?**](episodes/27.json) — See a dependent release wait until the expected digest, current values, fresh reconciliation, and health line up. **Operator preview.** [Check readiness at the current revision](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/argocd.md#readiness-at-the-current-revision) · [Watch](https://www.youtube.com/watch?v=9fomFt9JpMU)
-- [**28 · Who approves a GPU-stack change?**](episodes/28.json) — Decide which transitions need a second person and see an approved rollout stall if its starting state changes. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/operations.md#approving-a-rollout) · [Watch](https://www.youtube.com/watch?v=KGx8BnXC87o)
-- [**29 · Pause, suspend, or revoke?**](episodes/29.json) — Choose between holding new Operator steps, stopping automated Argo CD sync, and ending the rollout. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/operations.md#pausing-versus-suspending-the-engine) · [Watch](https://www.youtube.com/watch?v=X5h3D9yUzeo)
-- [**30 · Roll back by plan digest**](episodes/30.json) — Select a retained plan by its digest, then assess and approve the transition back to it. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/operations.md#rolling-back-by-pinning) · [Watch](https://www.youtube.com/watch?v=rb0E98ZdDSc)
-- [**31 · Prove what rolled out**](episodes/31.json) — Compare the Operator’s bundle with a local render and link the rollout to its validation evidence. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/cli-reference.md#reproduce) · [Watch](https://www.youtube.com/watch?v=X8eZBC8bUwQ)
-- [**32 · Keep the stack when the Operator goes away**](episodes/32.json) — See how retaining releases differs from approved removal, including when explicit adoption is needed. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/lifecycle.md#uninstall) · [Watch](https://www.youtube.com/watch?v=zmZ2_ERp3SA)
-- [**33 · Where do the pinned charts live?**](episodes/33.json) — Follow one chart from the publisher through the runtime registry to a digest-pinned Argo CD pull. **Operator preview.** [Source](https://github.com/NVIDIA/aicr/blob/v1.3.0/docs/operator/index.md#choosing-a-registry) · [Watch](https://www.youtube.com/watch?v=3yz62LCPUPs)
 
 ## SDK, API, and automation
 
