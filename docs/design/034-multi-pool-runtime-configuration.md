@@ -26,13 +26,10 @@ cluster-wide intent or establish support for combining workload platforms.
 
 ## Background and Existing Support
 
-AICR selects [catalog overlays](../contributor/recipe.md) to build a recipe,
-then generates deployment artifacts from it. The existing
-[`AICRConfig`](../user/cli-config.md) supplies recipe criteria through `--config`.
-[Structured component overrides](../user/bundling.md#override-values) and
-[native manifests](../user/component-catalog.md#opt-in-nvidiadriver-cr-ownership)
-already provide configuration and packaging mechanisms for pool-specific
-resources.
+The proposal builds on existing [`AICRConfig`](../user/cli-config.md),
+[catalog selection](../contributor/recipe.md),
+[structured overrides](../user/bundling.md#override-values) and
+[native manifests](../user/component-catalog.md#opt-in-nvidiadriver-cr-ownership).
 
 GPU Operator supports multiple
 [selector-scoped NVIDIADriver resources](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/nvidia-driver-configuration.html).
@@ -93,9 +90,9 @@ generation remain available.
 Add named pools under `spec.recipe.pools` in the existing `AICRConfig`, supplied
 through `aicr recipe --config`. AICR selects catalog configuration for each
 pool, combines the results into one recipe, and generates shared components
-once alongside pool-targeted resources. Hardware-specific driver, kernel, fabric and tuning
-defaults come from the catalog; the input supplies pool identity, placement,
-site-specific settings and supported overrides.
+once alongside pool-targeted resources. Hardware-specific driver, kernel,
+fabric and tuning defaults come from the catalog; the input supplies pool
+identity, placement, site-specific settings and supported overrides.
 
 Resolve global criteria using AICR's existing configuration/CLI precedence,
 then apply each pool's explicit criteria over those defaults. Reuse existing
@@ -136,11 +133,7 @@ to a separate effort.
 
 ### Proposed pool input contract
 
-Keep service selection in global recipe criteria (`spec.recipe.criteria.service`
-or `--service`). Pool criteria inherit global defaults, with explicit pool
-values taking precedence. Reuse existing criteria names, catalog selection and
-component override behavior. Hardware/software defaults remain in the catalog;
-cluster-specific inputs and supported overrides belong in the configuration.
+Service remains global (`spec.recipe.criteria.service` or `--service`).
 
 The following fields are under `spec.recipe`. Without `pools`, existing behavior
 is unchanged; an explicitly empty pool list is an error.
@@ -204,13 +197,9 @@ aicr recipe --config aicr-config.yaml --output recipe.yaml
 The saved recipe retains pool definitions and effective settings, so bundling
 does not require the original configuration file.
 
-Global `spec.recipe.criteria` supplies GB200, Ubuntu and training defaults. Pool
-`training-a` inherits all three; `training-b` overrides only the accelerator.
-Each effective selection resolves independently, so neither pool inherits the
-other pool's hardware settings. The catalog supplies driver versions, kernel
-settings and fabric requirements. Supply any additional devices and addressing
-required by the selected configurations; supported overrides can change catalog
-defaults.
+Pool `training-a` inherits the global criteria; `training-b` overrides only
+the accelerator. Complete the site-specific devices and addressing required by
+the selected catalog configurations.
 
 Expected output for the example, once required site inputs are complete:
 
@@ -224,14 +213,8 @@ Expected output for the example, once required site inputs are complete:
 
 Input processing follows these rules:
 
-- Resolve global criteria first, overlay each pool's explicitly supplied
-  criteria, then select its catalog configuration. Apply supported component
-  overrides using AICR's existing [structured override behavior](../user/bundling.md#override-values):
-  maps merge recursively, scalars and lists replace, and `null` entries in
-  override maps delete keys. Omission preserves underlying values; explicit
-  `false` and empty lists remain overrides. An empty map does not clear an
-  inherited map. Check the resulting configuration for required fields and
-  supported types.
+- Apply supported component overrides using existing
+  [AICR structured override semantics](../user/bundling.md#override-values).
 - Keep pool identity and membership selectors explicit, separate from shared
   controller placement. No pool inherits another pool's settings.
 - Require pool-level `tolerations` and `driver.tolerations` to agree when both
@@ -247,29 +230,15 @@ Input processing follows these rules:
   Unknown or misplaced fields are errors, not silently promoted to shared
   settings.
 
-### Generation example: drivers and networking
+### Generation evidence
 
-The [catalog experiment #4246](https://github.com/NVIDIA/aicr/pull/4246) demonstrates
-native driver and network generation. Its
-[complete fixture](https://github.com/marklee77/aicr/blob/13ee8ae953e44f099f4150901bd81e38b37b538b/examples/nvke-multi-pool/pools.yaml)
-contains the GB200 kernel ConfigMap and four IB rails. It generates:
-
-| Output | Pool configuration applied |
-|---|---|
-| Two `NVIDIADriver` resources and one kernel ConfigMap | Independent driver versions, selectors and GB200 kernel settings. |
-| One shared `NicClusterPolicy` | Node-affinity terms select pools declaring RDMA rails; inbox-driver, Multus and nvIPAM settings stay shared. |
-| One `NodeWright` resource | Loads RDMA modules on the GB200 pool. |
-| Four each of `SriovNetworkNodePolicy`, `IPPool` and `SriovIBNetwork` | Per-rail devices, VF counts, MTU, addressing, selectors and attachment/resource names. |
-
-The [experiment's README](https://github.com/marklee77/aicr/blob/13ee8ae953e44f099f4150901bd81e38b37b538b/examples/nvke-multi-pool/README.md)
-provides runnable commands using a candidate binary, an opt-in catalog and
-bundle-time `--set-file` arguments. Its input format does not implement the
-proposed `AICRConfig` pool fields, per-pool catalog selection or complete
-component mappings. It supplies hardware settings explicitly and is not evidence that the
-proposed selection and composition are implemented.
-Local rendering, independence and persistence checks support the generation
-approach. Their detailed results and limitations belong with the implementation
-PR; deployment and hardware qualification remain separate.
+[Experiment #4246](https://github.com/NVIDIA/aicr/pull/4246) demonstrates
+pool-selected driver resources and shared inbox-driver/IB networking.
+Its [README and fixture](https://github.com/marklee77/aicr/blob/13ee8ae953e44f099f4150901bd81e38b37b538b/examples/nvke-multi-pool/README.md)
+record generation checks and limitations. It supplies hardware settings
+explicitly; it does not implement the proposed `AICRConfig` fields, per-pool
+catalog selection or complete component mappings, and is not runtime
+qualification.
 
 ### Required AICR changes
 
@@ -309,9 +278,10 @@ needed upstream capability separately. A missing upstream capability blocks
 that configuration, not generation work for configurations the APIs can express.
 
 Workload authors explicitly select the intended GPU type or pool during this
-phase; workload placement is distinct from driver-resource selection. AICR must generate the pool configuration needed to support that
-placement, but this proposal does not automatically assign workloads to pools
-or generate a workload runtime for every pool. Any included workload templates
+phase; workload placement is distinct from driver-resource selection. AICR must
+generate the pool configuration needed to support that placement, but this
+proposal does not automatically assign workloads to pools or generate a
+workload runtime for every pool. Any included workload templates
 must preserve explicit GPU requests, selectors, tolerations and network
 attachments.
 
@@ -346,18 +316,10 @@ They do not establish successful operator reconciliation or workload execution.
 
 ### Follow-on runtime qualification
 
+Pool-aware runtime checks, coverage reporting and signed evidence are tracked in
 [AICR-1290](https://linear.app/nvidia/issue/AICR-1290), linked to
-[AICR-634](https://linear.app/nvidia/issue/AICR-634), covers pool-aware observations,
-validators, result coverage and signed evidence. Runtime validation must target
-each pool, compare observed state with its requirements, and report which pools
-and nodes were checked. This is separate from configuration-generation checks.
-Remove the interim rejection only when that support is implemented and
-qualified. A pass on one pool cannot establish support for another.
-
-The broader roadmap covers deployment, actual driver/workload placement,
-networking, isolation, updates and recovery in simulation and on physical GPUs.
-Those results are necessary to claim working multi-pool clusters. Validation
-machinery can be developed separately from qualifying each recipe combination.
+[AICR-634](https://linear.app/nvidia/issue/AICR-634). Remove the interim validation
+guard only when that support is implemented and qualified.
 
 ## Alternatives Considered
 
