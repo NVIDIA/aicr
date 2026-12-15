@@ -26,7 +26,7 @@ import (
 // validator skips the TrainJob check as superseded. The GKE kubeflow leaf stays
 // opt-in: no committed closure covers gcp, so the closure gate is not met. Both
 // adopting leaves keep kubeflow-trainer on the registry pin rather than the
-// 2.2.1 CRE v0.12.0 documents (#3949), because 2.2.1 brings back the Argo CD
+// 2.2.1 CRE documents (#3949), because 2.2.1 brings back the Argo CD
 // webhook-certificate loop (#3425).
 func TestH100TrainingCREAdoption(t *testing.T) {
 	const (

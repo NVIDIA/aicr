@@ -629,7 +629,7 @@ do, so the PoC's measured value is not yet available to stock recipes.
 
 1. ~~Upstream: add build provenance to the controller image, attributable to
    the release workflow and meeting a stated SLSA build level.~~ Closed at
-   v0.2.0 and still verifying at the current v0.12.0 pin — SLSA v1.0 provenance
+   v0.2.0 and still verifying at the v0.16.0 pin — SLSA v1.0 provenance
    verifies against the release workflow identity.
 2. Upstream: publish a chart SBOM. ~~Sign the Helm chart and publish chart
    provenance.~~ Signature and SLSA v1.0 provenance have been present since

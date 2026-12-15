@@ -491,3 +491,69 @@ transitions:
       - https://github.com/NVIDIA/cluster-readiness-engine/pull/533
       - https://github.com/NVIDIA/cluster-readiness-engine/pull/531
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#enabling-nvcre
+  - from: ">=0.12.0 <0.16.0"
+    to: "0.16.0"
+    verdict: manual
+    verifiedBy: >-
+      Compared helm show crds for v0.12.0 and v0.16.0. The same seven CRDs
+      remain on v1alpha1 with no conversion change. The schema adds optional
+      spec.gpuResourceName on WorkloadRun and status.failureLog.containerID
+      on Job without changing the Certification schema. Helm template with
+      AICR values still renders nvcre-manager and all seven CRDs, with the
+      ServiceMonitor disabled. Release notes and rendered manifests are the
+      evidence for this record; GPU performance was not requalified.
+    summary: >-
+      With old CRDs still installed, Kubernetes prunes WorkloadRun's
+      spec.gpuResourceName, so a run intended for a custom GPU resource
+      instead uses nvidia.com/gpu. The old Job schema also discards the
+      failed container ID used for retry log recovery.
+    reversible: true
+    reversibleNotes: >-
+      The new fields are optional. Before downgrading, finish any runs using
+      a custom GPU resource and stop submitting that field: the older
+      controller does not honor it. Keep the newer CRDs in place.
+    affectedResources:
+      - group: nvcre.nvidia.com
+        kinds:
+          - Job
+          - WorkloadRun
+    stepsByDeployer:
+      - deployers: [helmfile, terraform, fleet]
+        steps:
+          - id: apply-new-crds
+            description: >-
+              Before applying the regenerated bundle, follow "Upgrading
+              components that own CRDs" in docs/user/component-catalog.md with
+              CHART=oci://ghcr.io/nvidia/cluster-readiness-engine,
+              VERSION=v0.16.0, and the installed CRDs' field manager
+              (normally helm for Helmfile and terraform-provider-helm for
+              Terraform). Apply to every Fleet downstream cluster.
+            reason: >-
+              The controller chart puts CRDs in a crds subchart. These
+              deployers do not update its crds/ on Helm upgrade.
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: Roll out the v0.16.0 controller.
+          - id: verify-crds
+            description: >-
+              Run kubectl explain workloadrun.spec.gpuResourceName
+              --api-version=nvcre.nvidia.com/v1alpha1 and confirm the
+              nvcre-manager Deployment is Ready.
+            reason: Controller readiness alone does not verify the schema.
+      - steps:
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: Roll out the v0.16.0 controller and CRDs.
+          - id: verify-crds
+            description: >-
+              Run kubectl explain workloadrun.spec.gpuResourceName
+              --api-version=nvcre.nvidia.com/v1alpha1 and confirm the
+              nvcre-manager Deployment is Ready. If the field is absent,
+              apply the v0.16.0 CRDs using the command under "Upgrading
+              components that own CRDs" in docs/user/component-catalog.md.
+            reason: Controller readiness alone does not verify the schema.
+    references:
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.13.0
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.14.0
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.16.0
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#upgrading-components-that-own-crds
