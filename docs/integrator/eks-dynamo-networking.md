@@ -88,15 +88,16 @@ aws ec2 describe-network-interfaces \
   --query "NetworkInterfaces[*].Groups[*].GroupId" --output text
 ```
 
-The pod IP lookup finds the ENI only when pod IPs are assigned as individual
-secondary addresses. With prefix delegation (`ENABLE_PREFIX_DELEGATION=true` on
-the `aws-node` DaemonSet), it can return nothing. Use the node's `ENIConfig`
-instead.
-
 **Security groups for pods.** With `ENABLE_POD_ENI=true` on `aws-node`, a
 `SecurityGroupPolicy` can give matching pods their own security groups. They
 override the `ENIConfig` groups and differ from the node's. So, with or without
 custom networking, take the groups from the ENIs of the NKTP pods themselves.
+
+The pod IP lookup finds the ENI that carries the pod. For a pod that a
+`SecurityGroupPolicy` selects, that is a branch ENI whose primary IP is the pod
+IP, even on a node that uses prefixes; use its groups. Only an ordinary pod
+whose IP comes from a delegated prefix (`ENABLE_PREFIX_DELEGATION=true`) can
+return nothing. For such a pod, use the node's `ENIConfig`.
 
 The instance security groups, found as in the [example](#example) below, are
 the right ones only when pods share the node's ENI security groups. That is the
@@ -147,32 +148,48 @@ If a Service lists no ready address, check why its pods are not ready
 (`kubectl get pods -n nktp -o wide`, then `kubectl describe pod`) before
 looking at security groups.
 
-Probe each address from a pod pinned to a source node chosen per port:
+Probe each address from a real NKTP sender pod, with an ephemeral debug
+container. It shares the pod's network namespace, so it uses that pod's ENI and
+security groups exactly, whatever selects them. Pick the sender per port:
 
 - `4317` to the gateway and watchdog addresses, and `8443` to the target
-  allocator address: from a node outside the system node group, such as a GPU
-  node, and from a node in each other pod security group.
-- `4320` to the watchdog addresses: from each node that runs a target
-  allocator, covering every pod security group the allocators use. Find them
-  with `kubectl get pods -n nktp -o wide | grep targetallocator`. This holds
-  with or without `--system-node-selector`.
+  allocator address: from a `nktp-daemonset-collector` pod on a node outside
+  the system node group, such as a GPU node, and on a node in each other pod
+  security group.
+- `4320` to the watchdog addresses: from each target allocator pod
+  (`nktp-*-targetallocator-*`). This holds with or without
+  `--system-node-selector`.
 
 ```shell
-TARGET_POD_IP="10.0.12.34"                # replace with an address from the output above
-PORT="4317"                               # replace with the port under test
-SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with the source node for that port
+kubectl get pods -n nktp -o wide | grep -E 'daemonset-collector|targetallocator'  # pick a sender pod
+
+SENDER_POD="nktp-daemonset-collector-abcde"   # replace with the sender pod for the port under test
+TARGET_POD_IP="10.0.12.34"                    # replace with an address from the endpoint list above
+PORT="4317"                                   # replace with the port under test
+kubectl debug -n nktp "${SENDER_POD}" --image=busybox:1.36 -i \
+  -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
+```
+
+A timeout on one address, with others reachable, is this failure. If the
+command exits before its output is shown, read it with
+`kubectl logs -n nktp "${SENDER_POD}" -c <debugger container>`, using the name
+`kubectl debug` printed.
+
+Ephemeral containers are stable since Kubernetes 1.25, and `kubectl debug`
+needs `patch` on `pods/ephemeralcontainers` in `nktp`. An ephemeral container
+cannot be removed, so it stays in the pod spec until the pod is recreated.
+
+Before NKTP is installed, or where you cannot add ephemeral containers, a
+throwaway pod pinned to the source node tests the same path. It gets the
+node's pod security group from the `ENIConfig`, not any group a
+`SecurityGroupPolicy` would give the NKTP pods:
+
+```shell
+SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with the source node for the port under test
 kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
   --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
   -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
 ```
-
-A timeout on one address, with others reachable, is this failure.
-
-Without a `SecurityGroupPolicy`, pinning the node is enough: the probe pod gets
-the same security groups as the NKTP pods on that node. With one, the probe pod
-must match the policy too. Run it in `nktp` (`-n nktp`) with labels that the
-policy's selector matches (`--labels`), and confirm its ENI groups with the
-lookup above before trusting the result.
 
 ### Example NKTP rules
 
