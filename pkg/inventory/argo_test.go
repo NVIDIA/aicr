@@ -370,6 +370,28 @@ func TestArgoApplications(t *testing.T) {
 			want:    []installedRelease{{Source: sourceArgo, Name: "my-kustomize-app", Namespace: "my-app"}},
 		},
 		{
+			// An OCI artifact at path "." pinned by digest is path-based too.
+			// Its digest is not a chart version, so the Application reads as
+			// installed and unversioned rather than absent or at the digest.
+			name: "path-based OCI source pinned by digest",
+			objects: []runtime.Object{syncedTo(t, argoApp(t, `
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: "gpu-operator"
+  namespace: argocd
+spec:
+  source:
+    repoURL: oci://registry.example.com/charts/gpu-operator
+    targetRevision: sha256:1111111111111111111111111111111111111111111111111111111111111111
+    path: .
+  destination:
+    server: "https://kubernetes.default.svc"
+    namespace: "gpu-operator"
+`))},
+			want: []installedRelease{{Source: sourceArgo, Name: "gpu-operator", Namespace: "gpu-operator"}},
+		},
+		{
 			// Every generated Application is written into argocd whatever it
 			// deploys, so the Application's own namespace answers a different
 			// question from the one the inventory asks.
@@ -849,7 +871,7 @@ spec: {source: {path: 001-alpha}, destination: {server: "https://kubernetes.defa
 				within = argoTestScope()
 			}
 
-			read, err := argoApplications(ctx, client, within, testOperatorNamespace)
+			read, err := argoApplications(ctx, client, within)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("argoApplications() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -974,7 +996,7 @@ func TestArgoApplicationsFollowsListPages(t *testing.T) {
 				return true, tt.answers[listed-1], nil
 			})
 
-			read, err := argoApplications(context.Background(), client, argoTestScope(), testOperatorNamespace)
+			read, err := argoApplications(context.Background(), client, argoTestScope())
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("argoApplications() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -1019,7 +1041,7 @@ func TestArgoApplicationsCancellationBetweenPages(t *testing.T) {
 		return true, list, nil
 	})
 
-	read, err := argoApplications(ctx, client, argoTestScope(), testOperatorNamespace)
+	read, err := argoApplications(ctx, client, argoTestScope())
 	if err == nil {
 		t.Fatalf("argoApplications() = %+v, want an error", read)
 	}
@@ -1077,7 +1099,7 @@ func TestArgoApplicationsEchoesPagingOptions(t *testing.T) {
 		t.Fatalf("dynamic client for %s: %v", server.URL, err)
 	}
 
-	read, err := argoApplications(context.Background(), client, argoTestScope(), testOperatorNamespace)
+	read, err := argoApplications(context.Background(), client, argoTestScope())
 	if err != nil {
 		t.Fatalf("argoApplications() error = %v", err)
 	}
@@ -1428,7 +1450,7 @@ func TestArgoApplicationsReadsOnlyThisCluster(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := argoApplications(t.Context(), argoClient(tt.objects...), newScope("cert-manager", "gpu-operator"), testOperatorNamespace)
+			got, err := argoApplications(t.Context(), argoClient(tt.objects...), newScope("cert-manager", "gpu-operator"))
 			if tt.wantErrCode != "" {
 				if err == nil {
 					t.Fatalf("argoApplications() = %+v, want an error", got)
@@ -1501,7 +1523,7 @@ func TestArgoApplicationsReadsClusterSecretsOnlyWhenNamed(t *testing.T) {
 
 				return false, nil, nil
 			})
-			if _, err := argoApplications(t.Context(), client, newScope("cert-manager", "gpu-operator"), testOperatorNamespace); err != nil {
+			if _, err := argoApplications(t.Context(), client, newScope("cert-manager", "gpu-operator")); err != nil {
 				t.Fatalf("argoApplications() error = %v", err)
 			}
 			if lists != tt.wantLists {
@@ -1518,7 +1540,7 @@ func TestArgoApplicationsClassifiesAClusterSecretDenial(t *testing.T) {
 	client.PrependReactor("list", "secrets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", stderrors.New("denied"))
 	})
-	_, err := argoApplications(t.Context(), client, newScope("cert-manager"), testOperatorNamespace)
+	_, err := argoApplications(t.Context(), client, newScope("cert-manager"))
 	if errorstest.ReportedCode(err) != errors.ErrCodeUnauthorized {
 		t.Fatalf("error = %v, want %s", err, errors.ErrCodeUnauthorized)
 	}

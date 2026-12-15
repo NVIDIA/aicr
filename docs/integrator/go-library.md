@@ -1171,13 +1171,9 @@ if report.FailsRun() {
   reported in its section rather than returned as an error, unless the
   caller's own context ended, which returns `ErrCodeCanceled` or
   `ErrCodeTimeout`.
-- `OperatorNamespace` is where a cluster read finds the AICR Operator's plans,
-  which version the Argo CD `Application`s the operator wrote. Empty selects
-  `aicr-system`, where the operator's chart installs.
 
 `aicr.FromCluster`, `ScanAtRisk`, and `ObjectNamesCompared`/`ObjectNamesSkipped`
 are not in v0.22.0 or earlier; pin a later release to use them.
-`OperatorNamespace` is not in v1.2.0 or earlier.
 
 `*UpgradeReport` is a transparent alias of `pkg/upgrade.Report`. Verdicts are
 data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,

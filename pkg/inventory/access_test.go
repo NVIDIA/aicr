@@ -624,45 +624,32 @@ func TestReadReleasesArgoNotFoundBetweenNamespaces(t *testing.T) {
 
 func TestReadUsesCallerAccess(t *testing.T) {
 	tests := []struct {
-		name              string
-		operatorNamespace string
-		maxPages          int
-		denyPlans         bool
-		wantCode          errors.ErrorCode
-		wantCalls         int
+		name       string
+		namespaces []string
+		maxPages   int
+		wantCode   errors.ErrorCode
+		wantCalls  int
 	}{
-		{"default operator namespace", "", 0, false, "", 2},
-		{"custom operator namespace", "aicr-ops", 0, false, "", 2},
-		{"exact page budget", "", 2, false, "", 2},
-		{"operator plans share the page budget", "", 1, false, errors.ErrCodeInvalidRequest, 1},
-		{"plan denial stays in operator namespace", "aicr-ops", 0, true, errors.ErrCodeUnauthorized, 2},
+		{"unlimited page budget", []string{"apps"}, 0, "", 1},
+		{"exact page budget", []string{"apps"}, 1, "", 1},
+		{"exhausted page budget", []string{"apps", "more"}, 1, errors.ErrCodeInvalidRequest, 1},
 	}
 	for _, tt := range tests {
 		for _, deployer := range []Deployer{DeployerArgoCD, DeployerArgoCDHelm} {
 			t.Run(tt.name+"/"+string(deployer), func(t *testing.T) {
-				app := syncedAt(t, operatorApp("gpu-operator", "gpu-operator", opDigestDeployed, opPlanDigestA), opDigestDeployed)
+				app := argoApp(t, gpuOperatorApp)
 				app.SetNamespace("apps")
-				plan := planConfigMap(t, "plan", opRelease{id: "gpu-operator", digest: opDigestDeployed, version: "v25.3.3"})
-				if tt.operatorNamespace != "" {
-					plan.SetNamespace(tt.operatorNamespace)
-				}
-				// A conflicting plan in the Application namespace must not be read.
-				foreign := inNamespace(planConfigMap(t, "foreign",
-					opRelease{id: "gpu-operator", digest: opDigestDeployed, version: "v26.7.2"}), "apps")
-				dyn := argoClient(app, plan, foreign)
+				dyn := argoClient(app)
 				dyn.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
 					resource, namespace := action.GetResource().Resource, action.GetNamespace()
-					if action.GetVerb() == "list" && (resource == argoApplicationGVR.Resource && namespace == "apps" ||
-						resource == resourceConfigMaps && namespace == plan.GetNamespace() && !tt.denyPlans &&
-							action.(k8stesting.ListAction).GetListRestrictions().Labels.String() == operatorPlanSelector) {
-
+					if action.GetVerb() == "list" && resource == argoApplicationGVR.Resource && namespace == "apps" {
 						return false, nil, nil
 					}
 					return true, nil, forbidden(resource)
 				})
 				got, err := Read(t.Context(), Options{Kubeconfig: "/nonexistent/do-not-resolve-kubeconfig",
 					DynamicClient: dyn, Deployer: deployer, Components: []Component{fixtureGPUOperator},
-					OperatorNamespace: tt.operatorNamespace, Namespaces: []string{"apps"}, MaxPages: tt.maxPages})
+					Namespaces: tt.namespaces, MaxPages: tt.maxPages})
 				switch {
 				case tt.wantCode != "":
 					errorstest.WantReportedCode(t, err, tt.wantCode)
@@ -671,19 +658,17 @@ func TestReadUsesCallerAccess(t *testing.T) {
 					}
 				case err != nil:
 					t.Fatal(err)
-				case got.Versions["gpu-operator"] != "v25.3.3":
+				case got.Versions["gpu-operator"] != "v25.10.0":
 					t.Fatalf("versions = %v", got.Versions)
 				}
 				actions := dyn.Actions()
 				if len(actions) != tt.wantCalls {
 					t.Fatalf("API calls = %v, want %d", actions, tt.wantCalls)
 				}
-				for i, action := range actions {
-					resource, namespace := argoApplicationGVR.Resource, "apps"
-					if i > 0 {
-						resource, namespace = resourceConfigMaps, plan.GetNamespace()
-					}
-					if action.GetVerb() != "list" || action.GetResource().Resource != resource || action.GetNamespace() != namespace {
+				for _, action := range actions {
+					if action.GetVerb() != "list" || action.GetResource().Resource != argoApplicationGVR.Resource ||
+						action.GetNamespace() != "apps" {
+
 						t.Errorf("unexpected API call: %v", action)
 					}
 				}

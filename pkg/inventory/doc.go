@@ -75,12 +75,6 @@
 // named explicitly. Application-only namespaces need no cluster Secret access
 // and cannot supply cluster registrations. Missing or conflicting
 // destinations fail confident matches and leave loose matches unproven.
-// Read's operator plans use only Options.OperatorNamespace (default "aicr-system"), independently of
-// Options.Namespaces. A matched, synced operator-managed Application in apps
-// can therefore resolve its version with only list ConfigMaps in the operator
-// namespace; no Application or Helm reads are added there. Plans are read only
-// when a matched operator Application has a deployed digest. ReadReleases
-// never reads plans.
 // With non-empty Namespaces, an absent component means no record in the read
 // namespaces; it may still be installed elsewhere.
 //
@@ -225,15 +219,8 @@
 // at a version it may not be running. A path-based Application, which is the
 // shape of every generated wrapper and every Kustomize component, reports no
 // version at all: the only revision it carries is the bundle repository's git
-// branch, and reporting that would claim each such component sits at "main".
-//
-// The exception is an Application the AICR Operator wrote. It is path-based
-// too, an OCI chart at path "." pinned by digest, but the operator records each
-// chart's version beside its digest in a plan ConfigMap. The digest status
-// establishes as deployed is looked up there, by release ID, in the operator's
-// namespace only, since only that namespace is guarded by the operator's
-// admission policy. A digest no plan records fails the read with the
-// alternatives rather than reading every operator component as unversioned.
+// branch or an OCI digest, neither of which is a chart version, and reporting a
+// branch would claim each such component sits at "main".
 //
 // Only an Application deploying into this cluster is read. On an Argo CD
 // management cluster most deploy elsewhere, and a remote one carrying a
