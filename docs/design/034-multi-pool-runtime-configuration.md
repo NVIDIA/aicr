@@ -119,32 +119,6 @@ configuration must be compatible across the selected pools, or generation
 reports the conflict. Changes needed to make those platforms coexist belong
 to a separate effort.
 
-### User workflow
-
-The existing workflow uses cluster-wide GPU settings:
-
-```bash
-aicr recipe --service nvke --accelerator gb200 --os ubuntu --intent training --output recipe.yaml
-aicr bundle --recipe recipe.yaml --deployer helm --output ./legacy-bundle
-```
-
-For multiple independently configured pools, add the proposed pool fields to
-`aicr-config.yaml` and use the existing command interface:
-
-```bash
-aicr recipe --config aicr-config.yaml --output recipe.yaml
-aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle
-```
-
-The pool fields and their resolution/composition require implementation in the
-shared library used by the CLI, SDK and API. The existing config loader and
-`--config` option remain the entry point; there is no separate pool-file flag.
-
-The saved recipe contains the pool definitions and effective settings. Bundling
-needs neither the original configuration file nor repeated component-specific
-`--set-file` flags. Cluster authors use the shared catalog rather than maintaining
-a catalog for each cluster.
-
 ### Pool selection, defaults and ownership
 
 - Require stable pool names and a common membership label with a distinct value
@@ -219,6 +193,16 @@ spec:
         criteria: {accelerator: gb300}
         nodeSelector: {example.com/gpu-pool: training-b}
 ```
+
+Once the pool fields are implemented in the shared recipe library, save this
+example as `aicr-config.yaml` and use the existing command:
+
+```bash
+aicr recipe --config aicr-config.yaml --output recipe.yaml
+```
+
+The saved recipe retains pool definitions and effective settings, so bundling
+does not require the original configuration file.
 
 Global `spec.recipe.criteria` supplies GB200, Ubuntu and training defaults. Pool
 `training-a` inherits all three; `training-b` overrides only the accelerator.
