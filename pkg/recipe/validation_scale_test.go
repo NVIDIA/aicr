@@ -121,20 +121,18 @@ const (
 	scaleTestBase     = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: base\nspec:\n  componentRefs: []\n"
 )
 
-func scaleOverlay(name, base, validation string) []byte {
-	baseLine := ""
-	if base != "" {
-		baseLine = "\n  base: " + base
-	}
+// scaleOverlay builds an eks overlay on scaleTestBase.
+func scaleOverlay(name, validation string) []byte {
 	return fmt.Appendf(nil, `kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
   name: %s
-spec:%s
+spec:
+  base: base
   criteria:
     service: eks
   componentRefs: []
-%s`, name, baseLine, validation)
+%s`, name, validation)
 }
 
 func TestResolveRecipeScaleOptIn(t *testing.T) {
@@ -154,7 +152,7 @@ func TestResolveRecipeScaleOptIn(t *testing.T) {
 			dp := newInMemoryProvider("scale-"+tt.name, map[string][]byte{
 				"registry.yaml":      []byte(scaleTestRegistry),
 				"overlays/base.yaml": base,
-				"overlays/leaf.yaml": scaleOverlay("leaf", "base", tt.validation),
+				"overlays/leaf.yaml": scaleOverlay("leaf", tt.validation),
 			})
 			store, err := LoadMetadataStoreFor(t.Context(), dp)
 			if err != nil {
@@ -180,7 +178,7 @@ func TestResolveRecipeScaleInheritedAndOptedOut(t *testing.T) {
 	dp := newInMemoryProvider("scale-chain", map[string][]byte{
 		"registry.yaml":        []byte(scaleTestRegistry),
 		"overlays/base.yaml":   []byte(scaleTestBase),
-		"overlays/parent.yaml": scaleOverlay("parent", "base", "  validation:\n    scale:\n      checks: [alpha]\n"),
+		"overlays/parent.yaml": scaleOverlay("parent", "  validation:\n    scale:\n      checks: [alpha]\n"),
 		"overlays/child.yaml": []byte(`kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
@@ -230,6 +228,76 @@ spec:
 	again, err := store.BuildRecipeResult(t.Context(), &Criteria{Service: "eks", Accelerator: "h100"})
 	if err != nil || !reflect.DeepEqual(again.Validation.Scale.Checks, []string{"alpha"}) {
 		t.Errorf("resolving the opted-out leaf leaked into the cached parent overlay: %v", err)
+	}
+}
+
+// TestResolveRecipeRejectsScaleStructure pins the resolve-time structure
+// check: each overlay loads cleanly, and only the merged result is invalid.
+func TestResolveRecipeRejectsScaleStructure(t *testing.T) {
+	child := []byte(`kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: child
+spec:
+  base: parent
+  criteria:
+    service: eks
+    accelerator: h100
+  componentRefs: []
+  validation:
+    scale:
+      checks: [a]
+`)
+	tests := []struct {
+		name     string
+		overlays map[string][]byte
+		criteria *Criteria
+		want     string
+	}{
+		{
+			name: "duplicate",
+			overlays: map[string][]byte{
+				"overlays/leaf.yaml": scaleOverlay("leaf", "  validation:\n    scale:\n      checks: [a, a]\n"),
+			},
+			criteria: &Criteria{Service: "eks"},
+			want:     "more than once",
+		},
+		{
+			name: "also deployment",
+			overlays: map[string][]byte{
+				"overlays/leaf.yaml": scaleOverlay("leaf",
+					"  validation:\n    deployment:\n      checks: [a]\n    scale:\n      checks: [a]\n"),
+			},
+			criteria: &Criteria{Service: "eks"},
+			want:     "also declared in validation.deployment",
+		},
+		{
+			name: "deployment in parent, scale in child",
+			overlays: map[string][]byte{
+				"overlays/parent.yaml": scaleOverlay("parent", "  validation:\n    deployment:\n      checks: [a]\n"),
+				"overlays/child.yaml":  child,
+			},
+			criteria: &Criteria{Service: "eks", Accelerator: "h100"},
+			want:     "also declared in validation.deployment",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(ResetMetadataStoreForTesting)
+			files := map[string][]byte{
+				"registry.yaml":      []byte(scaleTestRegistry),
+				"overlays/base.yaml": []byte(scaleTestBase),
+			}
+			for k, v := range tt.overlays {
+				files[k] = v
+			}
+			store, err := LoadMetadataStoreFor(t.Context(), newInMemoryProvider("scale-reject-"+tt.name, files))
+			if err != nil {
+				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+			_, err = store.BuildRecipeResult(t.Context(), tt.criteria)
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.want)
+		})
 	}
 }
 
@@ -303,6 +371,25 @@ func TestScaleFieldClosure(t *testing.T) {
 			t.Errorf("decoded checks = %v, want [alpha]", got)
 		}
 	})
+
+	// The lenient loader ignores an overlay's top-level validation key, so the
+	// guard must inspect only spec.validation.scale. The scalar case fails if
+	// the guard decodes the top-level key into a struct.
+	for _, tt := range []struct{ name, top string }{
+		{"scalar", "validation: extension\n"},
+		{"scale timeout", "validation:\n  scale:\n    timeout: 5m\n"},
+	} {
+		t.Run("overlay ignores top-level validation "+tt.name, func(t *testing.T) {
+			t.Cleanup(ResetMetadataStoreForTesting)
+			dp := newInMemoryProvider("closure-top-"+tt.name, map[string][]byte{
+				"overlays/base.yaml": []byte(scaleTestBase),
+				"overlays/leaf.yaml": []byte(tt.top + overlayDoc("aicr.run/v1beta1", "      checks: [alpha]\n")),
+			})
+			if _, err := LoadMetadataStoreFor(t.Context(), dp); err != nil {
+				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+		})
+	}
 }
 
 func TestScaleFieldClosureProfileBearingStrict(t *testing.T) {

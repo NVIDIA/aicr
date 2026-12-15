@@ -537,11 +537,35 @@ func TestGenerateClosesTaggedStructFields(t *testing.T) {
 		t.Errorf("open.additionalProperties = %v, want unset", *got)
 	}
 
-	type badHolder struct {
-		Name string `json:"name" schema:"closed"`
+	// A map describes as an object too, so only the PropertyNames half of the
+	// guard keeps additionalProperties:false off it.
+	rejected := []struct {
+		name  string
+		owner reflect.Type
+	}{
+		{"string", reflect.TypeOf(struct {
+			F string `json:"f" schema:"closed"`
+		}{})},
+		{"map", reflect.TypeOf(struct {
+			F map[string]string `json:"f" schema:"closed"`
+		}{})},
+		{"slice of struct", reflect.TypeOf(struct {
+			F []inner `json:"f" schema:"closed"`
+		}{})},
+		{"any", reflect.TypeOf(struct {
+			F any `json:"f" schema:"closed"`
+		}{})},
 	}
-	if _, err := Generate(reflect.TypeOf(badHolder{}), Options{Title: "Bad"}); err == nil {
-		t.Error("schema:\"closed\" on a non-struct field should fail generation")
+	for _, tt := range rejected {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Generate(tt.owner, Options{Title: "Bad"})
+			if err == nil {
+				t.Fatal("schema:\"closed\" on a non-struct field should fail generation")
+			}
+			if !strings.Contains(err.Error(), `schema:"closed" applies only to a struct`) {
+				t.Errorf("error = %v, want the schema:\"closed\" rejection", err)
+			}
+		})
 	}
 }
 

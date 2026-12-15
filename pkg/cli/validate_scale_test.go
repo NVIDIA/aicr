@@ -159,6 +159,13 @@ users:
 }
 
 func TestValidateScaleContractRejections(t *testing.T) {
+	// No --no-cluster on this row: no-cluster mode drops config attestation
+	// before the scale guard sees it.
+	attestConfig := filepath.Join(t.TempDir(), "config.yaml")
+	attestDoc := "apiVersion: aicr.run/v1beta1\nkind: AICRConfig\nmetadata:\n  name: test\nspec:\n  validate:\n    evidence:\n      attestation:\n        out: " + t.TempDir() + "\n"
+	if err := os.WriteFile(attestConfig, []byte(attestDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name       string
 		validation string
@@ -170,6 +177,7 @@ func TestValidateScaleContractRejections(t *testing.T) {
 		{"scale with deployment", scaleOptIn, []string{"--phase", "scale", "--phase", "deployment", "--no-cluster"}, "cannot be combined"},
 		{"scale with all", scaleOptIn, []string{"--phase", "scale", "--phase", "all", "--no-cluster"}, "cannot be combined"},
 		{"scale with attestation flags", scaleOptIn, []string{"--phase", "scale", "--emit-attestation", t.TempDir(), "--push", "ghcr.io/x/y"}, "not recipe evidence"},
+		{"scale with config attestation", scaleOptIn, []string{"--config", attestConfig, "--phase", "scale"}, "spec.validate.evidence.attestation"},
 		{"scale with node selector", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--node-selector", "a=b"}, "do not apply to --phase scale"},
 		{"scale with toleration", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--toleration", "k=v:NoSchedule"}, "do not apply to --phase scale"},
 		{"scale with bundle", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--bundle", t.TempDir()}, "--bundle does not apply to --phase scale"},

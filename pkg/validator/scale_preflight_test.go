@@ -15,6 +15,8 @@
 package validator
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -279,9 +281,28 @@ func TestDefaultRunExcludesScale(t *testing.T) {
 	}
 }
 
-func TestWarnPhasesAgainstRecipeCountsScale(_ *testing.T) {
-	// Advisory only: it must not panic for a scale selection with and without checks.
-	for _, scale := range []*recipe.ScalePhase{nil, {Checks: []string{"ok"}}} {
-		WarnPhasesAgainstRecipe([]Phase{PhaseScale}, &recipe.RecipeResult{Validation: &recipe.ValidationConfig{Scale: scale}})
+func TestWarnPhasesAgainstRecipeCountsScale(t *testing.T) {
+	const emptyPhaseWarning = "phase requested but no checks defined in recipe"
+	tests := []struct {
+		name     string
+		scale    *recipe.ScalePhase
+		wantWarn bool
+	}{
+		{"nil scale phase warns", nil, true},
+		{"scale with checks is silent", &recipe.ScalePhase{Checks: []string{"ok"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			WarnPhasesAgainstRecipe([]Phase{PhaseScale}, &recipe.RecipeResult{Validation: &recipe.ValidationConfig{Scale: tt.scale}})
+
+			if got := strings.Contains(buf.String(), emptyPhaseWarning); got != tt.wantWarn {
+				t.Errorf("empty-phase warning logged = %v, want %v; log:\n%s", got, tt.wantWarn, buf.String())
+			}
+		})
 	}
 }
