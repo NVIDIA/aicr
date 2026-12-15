@@ -105,9 +105,11 @@ pool-targeted resources. Hardware-specific driver, kernel, fabric and tuning
 defaults come from the catalog; the input supplies pool identity, placement,
 site-specific settings and supported overrides.
 
-Reuse AICR's existing criteria selection and overlay resolution for each pool,
-with the service selected on the recipe request. Retain each pool's effective
-settings and constraints under its identity. Catalog mappings identify which
+Resolve global criteria using AICR's existing configuration/CLI precedence,
+then apply each pool's explicit criteria over those defaults. Reuse existing
+catalog selection and overlay resolution independently for each pool, with
+service kept at request level. Retain each pool's effective settings and
+constraints under its identity. Catalog mappings identify which
 configuration belongs to pool-specific resources and which belongs to shared
 components, then translate it into chart values and Kubernetes resources.
 
@@ -140,7 +142,7 @@ pool-file loading, per-pool catalog selection and composition belong in the
 shared library used by the CLI, SDK and API.
 
 ```bash
-aicr recipe --service nvke --pool-config pools.yaml --output recipe.yaml
+aicr recipe --service nvke --accelerator gb200 --os ubuntu --intent training --pool-config pools.yaml --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle
 ```
 
@@ -167,8 +169,9 @@ for each cluster.
 ### Proposed pool input contract
 
 Keep service selection on the recipe request (`--service nvke`). Each pool's
-criteria select catalog configuration using existing field names and
-values. Keep reusable hardware/software defaults in the catalog, with
+criteria inherit request-level defaults and select catalog configuration using
+existing field names and values. Pool-specific criteria take precedence over
+those defaults. Keep reusable hardware/software defaults in the catalog, with
 cluster-specific settings and supported overrides in the pool input.
 
 | Field | Requirement and meaning |
@@ -177,7 +180,7 @@ cluster-specific settings and supported overrides in the pool input.
 | `shared` | Optional map keyed by catalog component name. Supported shared settings, such as toolkit or Multus settings, otherwise use catalog defaults. |
 | `pools` | Nonempty list of independently configured pools; order has no meaning. |
 | `pools[].name` | Required, unique DNS label. Stable identity for generated driver, tuning and network resources. |
-| `pools[].criteria` | Required `accelerator`, `os` and `intent`; optional `platform`. Together with the request-level service, select each pool’s catalog overlays and effective settings using existing resolution rules. Platform selections also participate in shared-component conflict checks. |
+| `pools[].criteria` | Optional overrides of request-level `accelerator`, `os`, `intent` and `platform`. Omitted fields inherit global criteria; fields still unspecified use existing AICR matching behavior. Effective criteria select each pool’s catalog configuration. Platform selections participate in shared-component conflict checks. |
 | `pools[].nodeSelector` | Required string map containing `poolLabelKey`. Placement for driver resources, tuning, network policies and supported workload templates. |
 | `pools[].tolerations` | Optional; use mapped catalog defaults when absent and preserve an explicit empty list. Shared controller placement remains separate. |
 | `pools[].driver` | Optional supported overrides of catalog-derived driver settings; the effective configuration must include a driver version. AICR owns `default: false` and `nodeSelector`. |
@@ -193,7 +196,6 @@ fragment, not a complete deployment configuration:
 poolLabelKey: example.com/gpu-pool
 pools:
   - name: training-a
-    criteria: {accelerator: gb200, os: ubuntu, intent: training}
     nodeSelector: {example.com/gpu-pool: training-a}
     rdma:
       rails:
@@ -203,13 +205,17 @@ pools:
           gateway: 10.255.0.1
           numVfs: 16
   - name: training-b
-    criteria: {accelerator: gb300, os: ubuntu, intent: training}
+    criteria: {accelerator: gb300}
     nodeSelector: {example.com/gpu-pool: training-b}
 ```
 
-The catalog supplies each pool's driver version, kernel settings and fabric
-requirements. Supply any additional devices and addressing required by the
-selected configurations; supported overrides can change catalog defaults.
+The command supplies GB200, Ubuntu and training as global defaults. Pool
+`training-a` inherits all three; `training-b` overrides only the accelerator.
+Each effective selection resolves independently, so neither pool inherits the
+other pool's hardware settings. The catalog supplies driver versions, kernel
+settings and fabric requirements. Supply any additional devices and addressing
+required by the selected configurations; supported overrides can change catalog
+defaults.
 
 Expected output for the example, once required site inputs are complete:
 
@@ -223,24 +229,29 @@ Expected output for the example, once required site inputs are complete:
 
 Input processing follows these rules:
 
-- Resolve each pool independently from the catalog, then apply its supported
-  explicit overrides. Within a pool, nested objects and lists replace their
-  default counterparts; nothing is inherited from another pool. This is separate
-  from AICR's existing deep merging of component override maps, which remains
-  unchanged.
-- Retain explicit false and empty values. Require complete structured
-  manager/upgrade overrides where the template requires them.
+- Resolve global criteria first, overlay each pool's explicitly supplied
+  criteria, then select its catalog configuration. Apply supported component
+  overrides using AICR's existing [structured override behavior](../user/bundling.md#override-values):
+  maps merge recursively, scalars and lists replace, and `null` entries in
+  override maps delete keys. Omission preserves underlying values; explicit
+  `false` and empty lists remain overrides. An empty map does not clear an
+  inherited map. Check the resulting configuration for required fields and
+  supported types.
+- Keep pool identity and membership selectors explicit. Pool criteria inherit
+  global defaults; no pool inherits another pool's settings.
 - Require pool-level `tolerations` and `driver.tolerations` to agree when both
   are supplied.
-- Reject conflicting cluster-wide hardware, intent or placement CLI options
-  in pool mode rather than using them as hidden defaults for one pool.
+- Treat global hardware, OS, intent and platform criteria as defaults for all
+  pools, not overrides of explicit pool criteria. Shared-controller placement
+  stays separate from pool membership selectors.
 - Give every accepted field a defined mapping and type check. Neither component
   map accepts arbitrary Helm values; pool settings cannot override shared
   release settings, generated identity/placement, or fields owned by `driver`
   and `rdma`.
-- If supplied or catalog-derived configuration requests incompatible values for
-  a shared field, reject the request. These are configuration/API checks, not
-  hardware compatibility qualification. Unknown or misplaced fields are errors,
+- Apply override precedence within each pool; do not use it to reconcile
+  differences between pools. If their supplied or catalog-derived configuration
+  requests incompatible values for a shared field, reject the request. These
+  are configuration/API checks, not hardware compatibility qualification. Unknown or misplaced fields are errors,
   not silently promoted to shared settings.
 
 ### Generation example: drivers and networking
@@ -277,8 +288,8 @@ following areas:
 |---|---|
 | Catalog: `recipes/overlays/`, `recipes/components/` | Add pool-capable templates/defaults for driver, network and node-software resources. Generate shared components once; include components according to requested capabilities. |
 | Recipe input: [CLI](../../pkg/cli/recipe.go), [configuration](../../pkg/config/config.go), [shared client](../../pkg/client/v1/) | Read/check one pool file and invoke shared per-pool resolution/composition; retain inputs and effective settings in the recipe. |
-| Resolution and composition: [recipe engine](../../pkg/recipe/), [shared client](../../pkg/client/v1/) | Select catalog configuration for each pool with existing criteria resolution. Preserve pool-specific settings, constraints and dependencies; combine shared components once and reject conflicts. |
-| Preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Apply the pool defaulting rules separately from component override merging. Check names/resource identities, selectors, types, auxiliary-reference ownership and known API constraints. Configure driver-CR mode without a default resource. |
+| Resolution and composition: [recipe engine](../../pkg/recipe/), [shared client](../../pkg/client/v1/) | Derive each pool’s criteria from global defaults and explicit pool overrides, then select catalog configuration with existing resolution. Preserve pool-specific settings, constraints and dependencies; combine shared components once and reject conflicts. |
+| Preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Reuse existing structured component override merging. Check names/resource identities, selectors, types, auxiliary-reference ownership and known API constraints. Configure driver-CR mode without a default resource. |
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Preserve caller-owned inputs and effective settings. Rebundling must reproduce configuration without the pool file; enforce the reader compatibility requirements below. |
 | Placement: catalog and [component helpers](../../pkg/component/overrides.go) | Extend generation beyond the cluster-wide `acceleratedNodeSelector` and tolerations. Retain supplied or resolved hardware/software settings and target the appropriate pool without duplicating shared controllers. |
 | Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | Retain each pool's effective OS/architecture targets, enumerate its driver/sidecar images and support those inputs in mirroring. Current target derivation is cluster-wide. |
@@ -334,7 +345,7 @@ They do not establish successful operator reconciliation or workload execution.
 |---|---|
 | Legacy behavior | Without pool input, preserve values/resources, ownership, validation and evidence semantics across existing overrides and all seven deployment formats. No implicit migration or fallback from invalid pool input. Existing optional cluster-level sizing under [ADR-030](030-node-count-sizing.md) remains unchanged. |
 | Saved artifacts | Follow [ADR-022](022-artifact-maturity-and-deprecation.md). Recipes containing pool settings need a schema version accepted only by readers that understand the pool model and enforce the runtime guard; a producer version or extra override key is insufficient. Test rejection by unsupported readers. Retain the legacy version without pool input. Snapshot, runtime-validation result and evidence formats do not change here. |
-| Input and replay | Reject missing/malformed files, unsupported fields and conflicting options. Check each consumer's effective settings against the selected catalog configuration, retain pool-specific constraints, and reproduce output after save/reload without the source file. Compare with equivalent explicit overrides. |
+| Input and replay | Reject missing/malformed files, unsupported fields and incompatible shared settings. Test inherited criteria, explicit pool overrides and existing map/list/null semantics. Check each consumer's effective settings against the selected catalog configuration, retain pool-specific constraints, and reproduce output after save/reload without the source file. Compare with equivalent explicit overrides. |
 | Pool independence | Compare mixed output with single-configuration references. Cover same-model pools, independent defaults, reorder/edit/removal, namespaces/references, selectors, tolerations and image targets. Keep unrelated pool output stable while permitting intended shared membership, capability or explicit cluster-sizing changes. |
 | Generated configuration | Render affected charts and check available schemas and known API constraints, including shared ownership and intent-specific settings. Record missing schemas and unsupported capabilities explicitly. |
 | Runtime guard | Reject declared pool configuration at CLI and shared entry points before cluster access, including after reload and with phase/skip/offline options. Emit no pass report or attestation. Ordinary legacy validation stays unchanged; the guard does not discover mixed hardware in legacy recipes. |
