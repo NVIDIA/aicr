@@ -19,6 +19,9 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +48,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
@@ -623,6 +628,22 @@ type fakeHPAControlPlane struct {
 	// the HPA added for it. scraped is false until the first reconcile.
 	lastMetric int
 	scraped    bool
+	// pushed records each metric value pushed, by pod, in push order.
+	pushed []string
+}
+
+// pushMetric accepts every push and records it.
+func (f *fakeHPAControlPlane) pushMetric(_ context.Context, _, pod string, value int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pushed = append(f.pushed, fmt.Sprintf("%s=%d", pod, value))
+	return nil
+}
+
+func (f *fakeHPAControlPlane) pushes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.pushed)
 }
 
 func newFakeHPAControlPlane(c *k8sfake.Clientset, ns string) *fakeHPAControlPlane {
@@ -923,6 +944,9 @@ func newTestHPAScenario(t *testing.T, cp *fakeHPAControlPlane, c *k8sfake.Client
 		testRun:               run,
 		metricsVersion:        "v1beta1",
 		readMetrics:           cp.readMetrics,
+		pushMetric:            cp.pushMetric,
+		pushTimeout:           time.Second,
+		pushRequestTimeout:    time.Second,
 		promURL:               "http://prometheus.monitoring.svc:9090",
 		listScrapePools:       cp.listScrapePools,
 		newScrapePoolLister:   func(string) func(context.Context) ([]byte, error) { return cp.listScrapePools },
@@ -1058,6 +1082,17 @@ func TestHPAScenarioPhases(t *testing.T) {
 					if _, ok := s.timings[phase]; !ok {
 						t.Errorf("no timing recorded for phase %s", phase)
 					}
+				}
+				// Each change reaches the pods Ready when it is made: the
+				// baseline pod on the raise, both scaled-up pods on the lower.
+				pushes := strings.Join(cp.pushes(), ",")
+				for _, want := range []string{"=" + strconv.Itoa(hpaScaleUpValue), "=" + strconv.Itoa(hpaScaleDownValue)} {
+					if !strings.Contains(pushes, want) {
+						t.Errorf("pushes %q lack a push of %s", pushes, strings.TrimPrefix(want, "="))
+					}
+				}
+				if n := strings.Count(pushes, "="+strconv.Itoa(hpaScaleDownValue)); n != int(hpaMaxReplicas) {
+					t.Errorf("lowered value pushed to %d pods, want %d (pushes %q)", n, hpaMaxReplicas, pushes)
 				}
 			} else {
 				errorstest.WantReportedCode(t, err, tt.wantCode)
@@ -1756,6 +1791,240 @@ func TestHPAHeldWhileUnreadable(t *testing.T) {
 			if got := hpaHeldWhileUnreadable(tt.st); got != tt.want {
 				t.Errorf("hpaHeldWhileUnreadable() = %v, want %v", got, tt.want)
 			}
+		})
+	}
+}
+
+// pushTestScenario builds a scenario over a ConfigMap at the baseline value
+// and the given pods, pushing through push with short test bounds.
+func pushTestScenario(t *testing.T, push hpaMetricPusher, pods ...corev1.Pod) (*hpaScenario, *k8sfake.Clientset) {
+	t.Helper()
+	const ns = defaults.PodAutoscalingTestNamespacePrefix + "push-unit"
+	objs := make([]runtime.Object, 0, 2+len(pods))
+	objs = append(objs,
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: hpaWorkloadName, Namespace: ns}},
+		buildHPAMetricConfigMap(ns, hpaBaselineValue))
+	for i := range pods {
+		pods[i].Namespace = ns
+		objs = append(objs, &pods[i])
+	}
+	c := k8sfake.NewClientset(objs...)
+	s := newTestHPAScenario(t, newFakeHPAControlPlane(c, ns), c)
+	s.pushMetric = push
+	s.pushTimeout = 200 * time.Millisecond
+	s.pushRequestTimeout = 100 * time.Millisecond
+	return s, c
+}
+
+func configMapValue(ctx context.Context, t *testing.T, c *k8sfake.Clientset, ns string) string {
+	t.Helper()
+	cm, err := c.CoreV1().ConfigMaps(ns).Get(ctx, hpaWorkloadName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get ConfigMap: %v", err)
+	}
+	return cm.Data[hpaMetricValueKey]
+}
+
+// TestHPAScenarioSetMetric pins how a metric change reaches the workload: the
+// ConfigMap first (so a pod created later starts at the new value), then a
+// push to every Ready pod and to no other. A pod that keeps refusing the push
+// fails the change after bounded retries, naming the pod; a transient refusal
+// is retried; a definitive API verdict is not retried; a pod deleted before
+// it accepted is skipped; and a canceled context ends the change.
+func TestHPAScenarioSetMetric(t *testing.T) {
+	t.Parallel()
+	pending := readyHPAPod(hpaWorkloadName + "-pending")
+	pending.Status = corev1.PodStatus{Phase: corev1.PodPending}
+	forbidden := k8serrors.NewForbidden(schema.GroupResource{Resource: "pods/proxy"}, hpaWorkloadName+"-0", stderrors.New("denied"))
+	unavailable := k8serrors.NewServiceUnavailable("no endpoints")
+
+	tests := []struct {
+		name string
+		pods []corev1.Pod
+		// refuse answers a push to pod on its attempt (from 1); nil accepts.
+		refuse      func(pod string, attempt int) error
+		deleteOnTry bool // delete the refused pod at its first attempt
+		cancel      bool // cancel the context at the first push
+		wantPushed  []string
+		wantCode    errors.ErrorCode
+		wantMsg     string
+		maxAttempts int // per refused pod; 0 = no bound checked
+		minAttempts int
+	}{
+		{
+			name:       "every Ready pod, and only Ready pods, gets the value",
+			pods:       []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0"), readyHPAPod(hpaWorkloadName + "-1"), pending},
+			wantPushed: []string{hpaWorkloadName + "-0=100", hpaWorkloadName + "-1=100"},
+		},
+		{
+			name: "a pod that keeps refusing fails the change after bounded retries",
+			pods: []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0"), readyHPAPod(hpaWorkloadName + "-1")},
+			refuse: func(pod string, _ int) error {
+				if pod == hpaWorkloadName+"-1" {
+					return unavailable
+				}
+				return nil
+			},
+			wantPushed:  []string{hpaWorkloadName + "-0=100"},
+			wantCode:    errors.ErrCodeUnavailable,
+			wantMsg:     "pod " + hpaWorkloadName + "-1 did not accept the value within 200ms",
+			minAttempts: 2, maxAttempts: 200,
+		},
+		{
+			name: "a transient refusal is retried",
+			pods: []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0")},
+			refuse: func(_ string, attempt int) error {
+				if attempt < 3 {
+					return unavailable
+				}
+				return nil
+			},
+			wantPushed: []string{hpaWorkloadName + "-0=100"},
+		},
+		{
+			name:        "a definitive API verdict is not retried",
+			pods:        []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0")},
+			refuse:      func(string, int) error { return forbidden },
+			wantCode:    errors.ErrCodeUnavailable,
+			wantMsg:     "forbidden",
+			minAttempts: 1, maxAttempts: 1,
+		},
+		{
+			name:        "a pod deleted before it accepted is skipped",
+			pods:        []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0")},
+			refuse:      func(string, int) error { return unavailable },
+			deleteOnTry: true,
+		},
+		{
+			name:     "a canceled context ends the change",
+			pods:     []corev1.Pod{readyHPAPod(hpaWorkloadName + "-0"), readyHPAPod(hpaWorkloadName + "-1")},
+			refuse:   func(string, int) error { return unavailable },
+			cancel:   true,
+			wantCode: errors.ErrCodeTimeout,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var mu sync.Mutex
+			var pushed []string
+			attempts := map[string]int{}
+			var s *hpaScenario
+			var c *k8sfake.Clientset
+			push := func(pushCtx context.Context, ns, pod string, value int) error {
+				// The ConfigMap must already hold the value, so a pod
+				// created while the push runs starts at it.
+				if got := configMapValue(context.WithoutCancel(pushCtx), t, c, ns); got != strconv.Itoa(value) {
+					t.Errorf("push to %s ran with the ConfigMap at %s, want %d", pod, got, value)
+				}
+				mu.Lock()
+				attempts[pod]++
+				attempt := attempts[pod]
+				mu.Unlock()
+				if tt.cancel {
+					cancel()
+				}
+				if tt.refuse != nil {
+					if err := tt.refuse(pod, attempt); err != nil {
+						if tt.deleteOnTry && attempt == 1 {
+							if delErr := c.CoreV1().Pods(ns).Delete(context.WithoutCancel(pushCtx), pod, metav1.DeleteOptions{}); delErr != nil {
+								t.Errorf("delete pod %s: %v", pod, delErr)
+							}
+						}
+						return err
+					}
+				}
+				mu.Lock()
+				pushed = append(pushed, fmt.Sprintf("%s=%d", pod, value))
+				mu.Unlock()
+				return nil
+			}
+			s, c = pushTestScenario(t, push, tt.pods...)
+
+			err := s.setMetric(ctx, hpaScaleUpValue)
+			if got := configMapValue(context.WithoutCancel(ctx), t, c, s.testRun.namespace); got != strconv.Itoa(hpaScaleUpValue) {
+				t.Errorf("ConfigMap value = %s, want %d", got, hpaScaleUpValue)
+			}
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("setMetric: %v", err)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("setMetric passed, want an error")
+				}
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if !strings.Contains(err.Error(), tt.wantMsg) {
+					t.Errorf("error %q lacks %q", err.Error(), tt.wantMsg)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(pushed, tt.wantPushed) {
+				t.Errorf("accepted pushes = %v, want %v", pushed, tt.wantPushed)
+			}
+			for pod, n := range attempts {
+				if tt.refuse == nil || tt.refuse(pod, 1) == nil {
+					continue
+				}
+				if tt.minAttempts > 0 && n < tt.minAttempts {
+					t.Errorf("pod %s: %d push attempts, want at least %d", pod, n, tt.minAttempts)
+				}
+				if tt.maxAttempts > 0 && n > tt.maxAttempts {
+					t.Errorf("pod %s: %d push attempts, want at most %d", pod, n, tt.maxAttempts)
+				}
+			}
+		})
+	}
+}
+
+// TestProxyHPAMetricPusher pins the pod proxy request (POST to the metrics
+// port's /value through pods/proxy, the value as the body) and that only the
+// pod's echo of exactly that value confirms the push.
+func TestProxyHPAMetricPusher(t *testing.T) {
+	t.Parallel()
+	const ns, pod = "hpa-ns", "hpa-workload-0"
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		wantCode errors.ErrorCode
+	}{
+		{name: "echoed value confirms", status: http.StatusOK, body: "100.0\n"},
+		{name: "different echo fails", status: http.StatusOK, body: "1.0\n", wantCode: errors.ErrCodeInternal},
+		{name: "non-numeric echo fails", status: http.StatusOK, body: "ok\n", wantCode: errors.ErrCodeInternal},
+		{name: "pod error fails", status: http.StatusServiceUnavailable, body: "not ready\n", wantCode: errors.ErrCodeUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantPath := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/%s", ns, pod, hpaMetricsPort, hpaMetricPushPath)
+				if r.Method != http.MethodPost || r.URL.Path != wantPath {
+					t.Errorf("request %s %s, want POST %s", r.Method, r.URL.Path, wantPath)
+				}
+				if b, _ := io.ReadAll(r.Body); string(b) != "100" {
+					t.Errorf("body %q, want 100", b)
+				}
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+			if err != nil {
+				t.Fatalf("NewForConfig: %v", err)
+			}
+			err = newProxyHPAMetricPusher(cs.CoreV1().RESTClient())(context.Background(), ns, pod, hpaScaleUpValue)
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("push: %v", err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
 	}
 }

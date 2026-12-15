@@ -44,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 )
@@ -58,7 +59,10 @@ import (
 // serves the hpaMetricSeries gauge as the per-pod custom metric of the same
 // name (the rule ships in recipes/components/prometheus-adapter/values.yaml).
 // The gauge stands in for an inference server's per-replica queue depth; the
-// check sets it directly through a mounted ConfigMap.
+// check sets it directly: a mounted ConfigMap holds the value a pod starts
+// at, and each change is also pushed to the Ready pods through the API
+// server's pod proxy (POST hpaMetricPushPath), so it does not wait for the
+// kubelet to resync the mounted file.
 const (
 	hpaWorkloadName       = "hpa-workload"
 	hpaMetricSourceLabel  = "ai-conformance.kubernetes.io/hpa-metric-source"
@@ -68,6 +72,7 @@ const (
 	hpaMetricsPort        = 8080
 	hpaMetricMountPath    = "/etc/hpa-metric"
 	hpaMetricValueKey     = "value"
+	hpaMetricPushPath     = "value"
 	hpaContainerName      = "workload"
 	hpaCustomMetricsGroup = "custom.metrics.k8s.io"
 
@@ -118,25 +123,56 @@ const (
 	hpaPhaseScaleDown       hpaPhase = "scale-down"
 )
 
-// hpaMetricServerScript serves the mounted ConfigMap value as a Prometheus
-// gauge, re-reading it on every request. /healthz (the readiness probe)
-// succeeds only while the value is a finite number.
+// hpaMetricServerScript serves the metric value as a Prometheus gauge: the
+// mounted ConfigMap value, re-read on every request, until a value is POSTed
+// to /value; from then on the last POSTed value, which the validator pushes
+// only after writing the same value to the ConfigMap. POST /value echoes the
+// accepted value. /healthz (the readiness probe) succeeds only while the
+// value is a finite number.
 const hpaMetricServerScript = `
-import math, os, socket
+import math, os, socket, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VALUE_FILE = os.environ["HPA_METRIC_FILE"]
 SERIES = os.environ["HPA_METRIC_SERIES"]
 PORT = int(os.environ["HPA_METRIC_PORT"])
+MAX_BODY = 64
 
-def read_value():
-    with open(VALUE_FILE) as f:
-        value = float(f.read().strip())
+pushed = None
+lock = threading.Lock()
+
+def parse_value(text):
+    value = float(text.strip())
     if not math.isfinite(value):
         raise ValueError("metric value %r is not finite" % value)
     return value
 
+def read_value():
+    with lock:
+        if pushed is not None:
+            return pushed
+    with open(VALUE_FILE) as f:
+        return parse_value(f.read())
+
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        global pushed
+        if self.path != "/value":
+            return self.reply(404, "text/plain", b"not found\n")
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            return self.reply(411, "text/plain", b"Content-Length required\n")
+        if length < 0 or length > MAX_BODY:
+            return self.reply(413, "text/plain", b"body too large\n")
+        try:
+            value = parse_value(self.rfile.read(length).decode("ascii"))
+        except (UnicodeDecodeError, ValueError) as e:
+            return self.reply(400, "text/plain", (str(e) + "\n").encode())
+        with lock:
+            pushed = value
+        self.reply(200, "text/plain", ("%r\n" % value).encode())
+
     def do_GET(self):
         if self.path not in ("/healthz", "/metrics"):
             return self.reply(404, "text/plain", b"not found\n")
@@ -194,8 +230,8 @@ exec python3 -c "$HPA_METRIC_SERVER"`
 //  1. deploy: a one-replica Deployment whose pod requests exactly one
 //     accelerator (DRA claim or nvidia.com/gpu: 1, following the resolved
 //     allocation mode as secure-accelerator-access does) and serves the gauge
-//     from a mounted ConfigMap, plus the PodMonitor that makes the recipe's
-//     Prometheus scrape it;
+//     (initially from a mounted ConfigMap; see setMetric), plus the
+//     PodMonitor that makes the recipe's Prometheus scrape it;
 //  2. baseline: the pod is Running and Ready, the recipe's Prometheus has
 //     loaded the PodMonitor into its scrape pools (so the metric wait that
 //     follows measures the pipeline, not prometheus-operator's reconcile
@@ -299,6 +335,12 @@ type hpaScenario struct {
 	metricsVersion string
 	readMetrics    func(ctx context.Context) ([]byte, error)
 
+	// pushMetric delivers a metric change to one pod; pushTimeout bounds
+	// its retries for that pod and pushRequestTimeout each API request.
+	pushMetric         hpaMetricPusher
+	pushTimeout        time.Duration
+	pushRequestTimeout time.Duration
+
 	// promURL and listScrapePools observe the recipe's Prometheus so the
 	// baseline waits for the PodMonitor to be loaded before judging the
 	// metric pipeline. A nil listScrapePools skips that wait: the recipe
@@ -371,6 +413,9 @@ func newHPAScenario(ctx *validators.Context, dynClient dynamic.Interface, metric
 		negativeControlWindow: defaults.HPANegativeControlWindow,
 		unreadableGrace:       defaults.HPAMetricUnreadableGrace,
 		stabilization:         defaults.HPAScaleDownStabilization,
+		pushMetric:            newProxyHPAMetricPusher(ctx.Clientset.CoreV1().RESTClient()),
+		pushTimeout:           defaults.HPAMetricPushTimeout,
+		pushRequestTimeout:    defaults.HPAMetricPushRequestTimeout,
 		timings:               map[hpaPhase]time.Duration{},
 		monitorNamespace:      run.namespace,
 		monitorName:           hpaWorkloadName,
@@ -647,7 +692,7 @@ func (s *hpaScenario) scaleUp(ctx *validators.Context) error {
 	s.phase = hpaPhaseScaleUp
 	start := time.Now()
 	slog.Info("raising the custom metric", "value", hpaScaleUpValue, "target", hpaTargetValue)
-	if err := setHPAMetricValue(ctx.Ctx, s.clientset, s.testRun.namespace, hpaScaleUpValue); err != nil {
+	if err := s.setMetric(ctx.Ctx, hpaScaleUpValue); err != nil {
 		return err
 	}
 	if err := s.waitForMetric(ctx.Ctx, hpaScaleUpValue, s.readyLivePods); err != nil {
@@ -711,7 +756,7 @@ func (s *hpaScenario) scaleDown(ctx *validators.Context) error {
 	s.phase = hpaPhaseScaleDown
 	start := time.Now()
 	slog.Info("lowering the custom metric", "value", hpaScaleDownValue, "target", hpaTargetValue)
-	if err := setHPAMetricValue(ctx.Ctx, s.clientset, s.testRun.namespace, hpaScaleDownValue); err != nil {
+	if err := s.setMetric(ctx.Ctx, hpaScaleDownValue); err != nil {
 		return err
 	}
 	if err := s.waitForMetric(ctx.Ctx, hpaScaleDownValue, s.livePods); err != nil {
@@ -1342,8 +1387,9 @@ func isPermanentAPIError(err error) bool {
 		!k8serrors.IsServiceUnavailable(err) && !k8serrors.IsInternalError(err)
 }
 
-// setHPAMetricValue changes the value every workload pod reports; the kubelet
-// propagates the ConfigMap update into the mounted volume.
+// setHPAMetricValue changes the value a workload pod starts at; the kubelet
+// also propagates the update into running pods' mounted volume, but only on
+// its sync loop (typically 60-90s), which is why setMetric pushes as well.
 func setHPAMetricValue(ctx context.Context, c kubernetes.Interface, namespace string, value int) error {
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cm, err := c.CoreV1().ConfigMaps(namespace).Get(ctx, hpaWorkloadName, metav1.GetOptions{})
@@ -1361,6 +1407,113 @@ func setHPAMetricValue(ctx context.Context, c kubernetes.Interface, namespace st
 		return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to set the HPA metric ConfigMap to %d", value), err)
 	}
 	return nil
+}
+
+// hpaMetricPusher delivers value to the metric server of pod in namespace and
+// returns once the pod has confirmed it.
+type hpaMetricPusher func(ctx context.Context, namespace, pod string, value int) error
+
+// newProxyHPAMetricPusher pushes through the API server's pod proxy
+// (pods/proxy create, which the validator's cluster-admin grant covers), so
+// the validator needs no network path to the pod of its own.
+func newProxyHPAMetricPusher(rc rest.Interface) hpaMetricPusher {
+	return func(ctx context.Context, namespace, pod string, value int) error {
+		result := rc.Post().Namespace(namespace).Resource("pods").
+			Name(fmt.Sprintf("%s:%d", pod, hpaMetricsPort)).SubResource("proxy").Suffix(hpaMetricPushPath).
+			SetHeader("Content-Type", "text/plain").Body([]byte(strconv.Itoa(value))).Do(ctx)
+		if err := result.Error(); err != nil {
+			return errors.Wrap(errors.ErrCodeUnavailable,
+				fmt.Sprintf("pod proxy POST /%s to %s/%s failed", hpaMetricPushPath, namespace, pod), err)
+		}
+		body, err := result.Raw()
+		if err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to read the pod proxy response body", err)
+		}
+		got, err := strconv.ParseFloat(strings.TrimSpace(string(body)), 64)
+		if err != nil || got != float64(value) {
+			return errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+				"pod %s/%s answered %q to the metric push, want %d", namespace, pod, hpaOneLine(string(body)), value))
+		}
+		return nil
+	}
+}
+
+// setMetric moves the metric every workload pod reports to value. The
+// ConfigMap is written first, so a pod created from then on starts at value,
+// and the pods Ready after that get value pushed directly. A pod that exists
+// but is not yet Ready is left to the kubelet's ConfigMap resync; the metric
+// waits that follow cover it either way, since they require every expected
+// pod to report value.
+func (s *hpaScenario) setMetric(ctx context.Context, value int) error {
+	if err := setHPAMetricValue(ctx, s.clientset, s.testRun.namespace, value); err != nil {
+		return err
+	}
+	listCtx, cancel := context.WithTimeout(ctx, s.pushRequestTimeout)
+	pods, err := s.readyLivePods(listCtx)
+	cancel()
+	if err != nil {
+		return wrapWithCode(err, errors.ErrCodeUnavailable, "failed to list the workload pods to push the metric to")
+	}
+	var failures []string
+	for _, pod := range pods {
+		if ctx.Err() != nil {
+			return errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())
+		}
+		if pushErr := s.pushToPod(ctx, pod, value); pushErr != nil {
+			failures = append(failures, pushErr.Error())
+		}
+	}
+	if len(failures) > 0 {
+		code := errors.ErrCodeUnavailable
+		if ctx.Err() != nil {
+			code = errors.ErrCodeTimeout
+		}
+		return errors.New(code, fmt.Sprintf(
+			"metric value %d was not delivered to every Ready workload pod through the API server's pod proxy "+
+				"(the API server must reach pod port %d): %s",
+			value, hpaMetricsPort, strings.Join(failures, "; ")))
+	}
+	slog.Info("pushed the metric value to the Ready workload pods", "value", value, "pods", pods)
+	return nil
+}
+
+// pushToPod retries the push to one pod until it is confirmed or pushTimeout
+// elapses; a definitive API verdict (e.g. Forbidden) ends the retries early.
+// A pod that is gone or terminating by then is no longer one the HPA
+// averages over, so it is skipped rather than failed.
+func (s *hpaScenario) pushToPod(ctx context.Context, pod string, value int) error {
+	ns := s.testRun.namespace
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, s.pollInterval, s.pushTimeout, true, func(ctx context.Context) (bool, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, s.pushRequestTimeout)
+		defer cancel()
+		lastErr = s.pushMetric(reqCtx, ns, pod, value)
+		if lastErr == nil {
+			return true, nil
+		}
+		if isPermanentAPIError(lastErr) {
+			return false, lastErr
+		}
+		slog.Debug("metric push not accepted; retrying", "pod", pod, "value", value, "error", lastErr)
+		return false, nil
+	})
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil {
+		getCtx, cancel := context.WithTimeout(ctx, s.pushRequestTimeout)
+		p, getErr := s.clientset.CoreV1().Pods(ns).Get(getCtx, pod, metav1.GetOptions{})
+		cancel()
+		if k8serrors.IsNotFound(getErr) || (getErr == nil && p.DeletionTimestamp != nil) {
+			slog.Info("skipping the metric push to a pod that is gone or terminating", "pod", pod, "value", value)
+			return nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = err
+	}
+	return errors.Wrap(errors.ErrCodeUnavailable,
+		fmt.Sprintf("pod %s did not accept the value within %s", pod, s.pushTimeout), lastErr)
 }
 
 func hpaWorkloadLabels() map[string]string {
