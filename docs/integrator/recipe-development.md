@@ -1236,7 +1236,7 @@ validation:
 
 **Phases:** `deployment`, `performance`, `conformance` (readiness constraints are evaluated implicitly), and the explicit-only `scale`, which carries `checks` only and never runs as part of the default validation.
 
-Profile-bearing recipes (`aicr.run/v1beta2`) decode strictly, so an older `aicr` rejects `validation.scale` in them with an unknown-field error. Do not add `validation.scale` to a profile-bearing overlay until a release that reads it has shipped. An older `aicr` reading a default-track recipe ignores the field and validates without it.
+An older `aicr` rejects `validation.scale` with an unknown-field error wherever it decodes strictly: in profile-bearing recipes (`aicr.run/v1beta2`), and in every overlay under `aicr recipe validate`. Only when resolving or validating a default-track recipe (`aicr recipe`, `aicr validate`) does it ignore the field. Add `validation.scale` to a profile-bearing overlay only after a release that reads it has shipped, and to a default-track overlay only after that or where only such a release runs `aicr recipe validate`.
 
 ### Testing
 

@@ -36,7 +36,7 @@ ships no scale entry yet.
 scale:
   - name: example-scenario          # Unique across scale and validators
     description: "Human-readable"
-    timeout: 30m                    # Required; envelope must stay strictly below 75m
+    timeout: 30m                    # Required; below 65m55s (envelope = timeout + 9m05s, strictly below 75m)
     runner:
       type: kube-burner             # Required; runner-specific config follows
       config: {}

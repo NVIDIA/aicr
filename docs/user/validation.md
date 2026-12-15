@@ -26,7 +26,7 @@ a later wave than the operator) that is absent fails `expected-resources`
 immediately instead of waiting for the sync to deliver it.
 
 Readiness pre-flight constraints (K8s version, OS, kernel) run implicitly before
-any phase. If pre-flight fails, no validator Jobs are deployed. A submission run
+every phase except `scale`. If pre-flight fails, no validator Jobs are deployed. A submission run
 (`--cncf-submission`) adds two pre-flights of its own once the snapshot is
 loaded or captured and before any validator Job: the cluster's Kubernetes minor
 must match a carried checklist exactly (1.34 and 1.38 are refused alike, since
@@ -1234,13 +1234,17 @@ Before any cluster object is created it checks that the recipe opts in, that
 every check names a scale entry in the validator catalog (including entries
 from `--data`), that each entry declares its disruptive actions, that every
 component it references is present and enabled in the recipe, and that its
-timeout envelope stays strictly below the 75-minute operation budget. A failure
-is reported as `INVALID_REQUEST`. A recipe that passes then stops: a live run
+timeout envelope (the timeout plus 9m05s of Job, termination and cleanup
+overhead) stays strictly below the 75-minute operation budget, so the timeout
+must be below 65m55s. A failure is reported as `INVALID_REQUEST`. A recipe that
+passes then stops: a live run
 also exits with `INVALID_REQUEST` (exit code 2), with a message saying the scale
 runner is not available in this build. Retrying does not help, because the
 result does not depend on the cluster. `--no-cluster` reports each selected
 scenario as skipped and exits 0, which is how to check a scale contract in this
-release. The phase never reports a scenario as passed.
+release. The phase never reports a scenario as passed. It does not evaluate
+readiness constraints either, so a `--no-cluster` exit 0 says nothing about
+readiness; run another phase to check them.
 
 The shipped catalog defines no scale entry yet, so the scenario a recipe names
 must come from a `--data` directory whose `validators/catalog.yaml` defines it
@@ -1972,7 +1976,8 @@ pre-flight — if a readiness constraint
 (K8s version, OS, kernel) is not met, the run still fails closed with exit 2
 before any phase executes. In `--no-cluster` mode this is the dominant path,
 since all phase checks report `skipped` and readiness is the only inline
-constraint evaluation.
+constraint evaluation. `--phase scale` is the exception: it evaluates no
+readiness constraints (see [Scale checks](#scale-checks-preview)).
 
 ## Troubleshooting
 

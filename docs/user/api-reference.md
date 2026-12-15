@@ -347,6 +347,8 @@ All GET /v1/recipe parameters are supported, plus:
 |-----------|------|----------|-------------|
 | `selector` | string | Yes | Dot-delimited path to the value to extract (e.g. `components.gpu-operator.values.driver.version`). Empty string returns the entire hydrated recipe. |
 
+`selector` also resolves `validation.<phase>` for the effective validation phases (`readiness`, `deployment`, `performance`, `conformance`, `scale`), and the whole-document response (empty `selector`) includes `validation`. A phase with nothing to report is omitted, so its selector returns `404 Not Found`; `validation.scale` is present only when the recipe opts in (see the `validation` notes under [POST /v1/recipe](#post-v1recipe) above).
+
 **Response:**
 
 - **Scalar values** (string, number, bool) are returned as plain JSON values
@@ -370,6 +372,9 @@ curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&intent=trai
 
 # Get a component subtree
 curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&selector=components.gpu-operator.values.driver" | jq '.'
+
+# Get the effective deployment validation phase
+curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&intent=training&selector=validation.deployment" | jq '.'
 ```
 
 ---
