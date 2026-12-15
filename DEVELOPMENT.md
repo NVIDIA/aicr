@@ -891,6 +891,14 @@ non-zero, in these cases:
 
 `--dry-run` never stops. It warns about each of these and goes on.
 
+Known limitation: without helm, the check cannot see an AICR-stamped release
+that is not a catalog component when it has records under both helm storage
+drivers (Secret and ConfigMap), for example a `--data` custom component
+installed again after a `HELM_DRIVER` switch. The release reader treats it as
+unproven and drops its stamp, so cleanup can delete its CRDs while it is still
+installed. Install helm before running cleanup on such a cluster. See
+[#4462](https://github.com/NVIDIA/aicr/issues/4462).
+
 ### How Cleanup Decides Which Releases AICR Owns
 
 Phase 1 uninstalls a Helm release only when AICR owns it. Without `--bundle`,
