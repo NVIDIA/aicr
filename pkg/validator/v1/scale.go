@@ -16,16 +16,23 @@ package v1
 
 import (
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
+	"aicr.run/pkg/constraints/expr"
 	"aicr.run/pkg/errors"
 )
 
 // ScaleEntry defines one scale scenario in the validator catalog (ADR-033).
-// Name, Timeout, Workload.Components and DisruptiveActions drive the contract
-// checks; the remaining fields are versioned scenario data this release
-// carries without interpreting.
+// Every field is a closed, typed vocabulary: a prerequisite, observation,
+// condition, measurement or disruptive operation AICR has no code for is
+// rejected at decode time rather than carried to a runner that would ignore
+// it. Runner.Config and Workload.Config stay free-form because they are the
+// runner's and the workload's own surface, and Load because how a runner
+// applies load is runner-specific (ADR-033, "The scale check"). All three are
+// still covered byte-for-byte by the definition digest (see scale_digest.go).
 type ScaleEntry struct {
 	// Name is the unique identifier a recipe lists in validation.scale.checks.
 	Name string `json:"name" yaml:"name"`
@@ -48,28 +55,42 @@ type ScaleEntry struct {
 	DisruptiveActions []DisruptiveAction `json:"disruptiveActions" yaml:"disruptiveActions"`
 
 	// Prerequisites lists the conditions that must hold before the load starts.
-	Prerequisites []string `json:"prerequisites,omitempty" yaml:"prerequisites,omitempty"`
+	Prerequisites []ScalePrerequisite `json:"prerequisites,omitempty" yaml:"prerequisites,omitempty"`
 
-	// Load describes how load is applied.
+	// Load describes how load is applied. Its shape belongs to the runner.
 	Load map[string]any `json:"load,omitempty" yaml:"load,omitempty"`
 
-	// Measurements lists the measured quantities and their units.
+	// Measurements lists the measured quantities, their units and who reports
+	// them.
 	Measurements []ScaleMeasurement `json:"measurements,omitempty" yaml:"measurements,omitempty"`
 
-	// Observations lists the observations the run must record.
-	Observations []string `json:"observations,omitempty" yaml:"observations,omitempty"`
+	// Observations lists the observations the run must record. PassConditions
+	// reference them by Name.
+	Observations []ScaleObservation `json:"observations,omitempty" yaml:"observations,omitempty"`
 
-	// PassConditions lists the conditions that make the scenario pass.
-	PassConditions []string `json:"passConditions,omitempty" yaml:"passConditions,omitempty"`
+	// PassConditions lists the conditions that make the scenario pass. Every
+	// condition reads a field of a declared observation.
+	PassConditions []ScaleCondition `json:"passConditions,omitempty" yaml:"passConditions,omitempty"`
 }
 
-// ScaleRunner selects the runner of a scale scenario.
+// ScaleRunner selects the runner of a scale scenario. The runner type is not a
+// closed set in this package: which runners a build can actually execute is a
+// property of the binary, answered by ScaleRunnerFor, so a catalog that parses
+// here can still be rejected by a build that ships no such runner.
 type ScaleRunner struct {
 	// Type names the runner, for example "kube-burner".
 	Type string `json:"type" yaml:"type"`
 
-	// Config is runner-specific configuration.
+	// Config is runner-specific configuration, given inline.
 	Config map[string]any `json:"config,omitempty" yaml:"config,omitempty"`
+
+	// ConfigRef is a path to runner configuration inside the data directory
+	// (`--data`), relative and without parent-directory segments. It is an
+	// alternative to Config, never a companion: a scenario that set both would
+	// leave which one the runner used unstated, and the digest binds the
+	// content actually read, not the path (ADR-033, "Scale evidence and
+	// signing").
+	ConfigRef string `json:"configRef,omitempty" yaml:"configRef,omitempty"`
 }
 
 // ScaleWorkload describes the workload of a scale scenario.
@@ -82,24 +103,238 @@ type ScaleWorkload struct {
 	Config map[string]any `json:"config,omitempty" yaml:"config,omitempty"`
 }
 
-// DisruptiveAction is one operation a scale scenario performs on a target.
-type DisruptiveAction struct {
-	// Operation is what the action does, for example "cordon".
-	Operation string `json:"operation" yaml:"operation"`
+// ScalePrerequisiteKind is what a scenario requires before its load starts.
+type ScalePrerequisiteKind string
 
-	// Target is what the action does it to.
-	Target string `json:"target" yaml:"target"`
+// The prerequisite kinds a scale scenario may declare. A kind outside this set
+// is rejected: a prerequisite nothing evaluates is indistinguishable from one
+// that always holds, and the difference decides whether a result means
+// anything.
+const (
+	// ScalePrerequisiteComponentReady requires the named recipe component's
+	// workload to be present and ready.
+	ScalePrerequisiteComponentReady ScalePrerequisiteKind = "componentReady"
+
+	// ScalePrerequisiteAPIGroupServed requires the API server to serve the
+	// named API group.
+	ScalePrerequisiteAPIGroupServed ScalePrerequisiteKind = "apiGroupServed"
+
+	// ScalePrerequisiteSnapshot requires a cluster snapshot to be captured and
+	// transported to the scenario. No release satisfies it yet: capture at
+	// scale is blocked on https://github.com/NVIDIA/aicr/issues/3253, so the
+	// scale preflight rejects a scenario that declares it. The kind exists so
+	// such a scenario is refused by name rather than silently running without
+	// the snapshot it asked for.
+	ScalePrerequisiteSnapshot ScalePrerequisiteKind = "snapshot"
+)
+
+// ScalePrerequisite is one condition that must hold before a scenario's load
+// starts.
+type ScalePrerequisite struct {
+	// Kind selects what is required.
+	Kind ScalePrerequisiteKind `json:"kind" yaml:"kind"`
+
+	// ComponentRef names the recipe component, for kind componentReady.
+	ComponentRef string `json:"componentRef,omitempty" yaml:"componentRef,omitempty"`
+
+	// APIGroup names the API group, for kind apiGroupServed. The core group
+	// is written as the empty string, so the key is required for that kind
+	// only in the sense that the kind rejects a ComponentRef.
+	APIGroup string `json:"apiGroup,omitempty" yaml:"apiGroup,omitempty"`
 }
+
+// ScaleObservationKind is what a scenario observes while its load runs.
+type ScaleObservationKind string
+
+// The observation kinds a scale scenario may declare. Each needs a check that
+// knows how to make it (ADR-033), so the set grows only with Go code.
+const (
+	// ScaleObservationPodLifecycle watches a component's pods for Ready
+	// transitions, restarts, OOM kills and replacements, and tracks whether
+	// the watch history stayed continuous.
+	ScaleObservationPodLifecycle ScaleObservationKind = "podLifecycle"
+
+	// ScaleObservationReadyTransition records the time from load start to a
+	// component's Ready transition.
+	ScaleObservationReadyTransition ScaleObservationKind = "readyTransition"
+
+	// ScaleObservationRunnerMeasurement reads a quantity the load runner
+	// reports itself, named by Measurement. Which names are meaningful is the
+	// runner's own vocabulary, which is why the kind is not spelled after any
+	// one runner.
+	ScaleObservationRunnerMeasurement ScaleObservationKind = "runnerMeasurement"
+)
+
+// ScaleObservation is one observation a scenario records while its load runs.
+type ScaleObservation struct {
+	// Name identifies the observation within the scenario. PassConditions
+	// reference it.
+	Name string `json:"name" yaml:"name"`
+
+	// Kind selects what is observed.
+	Kind ScaleObservationKind `json:"kind" yaml:"kind"`
+
+	// ComponentRef names the recipe component observed, for the kinds that
+	// observe a component's pods.
+	ComponentRef string `json:"componentRef,omitempty" yaml:"componentRef,omitempty"`
+
+	// PodSelector narrows the observed pods within the component's namespace.
+	PodSelector map[string]string `json:"podSelector,omitempty" yaml:"podSelector,omitempty"`
+
+	// Measurement names the runner-reported quantity, for kind
+	// runnerMeasurement.
+	Measurement string `json:"measurement,omitempty" yaml:"measurement,omitempty"`
+}
+
+// ScaleCondition is one condition that must hold for a scenario to pass.
+// Missing data never satisfies one: an observation that recorded nothing is
+// not an observation of zero (ADR-033).
+type ScaleCondition struct {
+	// Observation names a declared ScaleObservation.
+	Observation string `json:"observation" yaml:"observation"`
+
+	// Field names the field of that observation the condition reads.
+	Field string `json:"field" yaml:"field"`
+
+	// Value is a pkg/constraints comparison expression, for example ">= 1" or
+	// "== 0".
+	Value string `json:"value" yaml:"value"`
+}
+
+// ScaleMeasurementSource says who reports a measured quantity.
+type ScaleMeasurementSource string
+
+// The sources a measurement may come from. A configured target that nothing
+// reported is not a measured count (ADR-033), so the source is recorded with
+// the quantity rather than inferred from it.
+const (
+	// ScaleMeasurementFromObservation is reported by one of the scenario's
+	// own observations.
+	ScaleMeasurementFromObservation ScaleMeasurementSource = "observation"
+
+	// ScaleMeasurementFromRunner is reported by the load runner.
+	ScaleMeasurementFromRunner ScaleMeasurementSource = "runner"
+)
 
 // ScaleMeasurement is a measured quantity of a scale scenario.
 type ScaleMeasurement struct {
-	Name string `json:"name" yaml:"name"`
-	Unit string `json:"unit" yaml:"unit"`
+	Name   string                 `json:"name" yaml:"name"`
+	Unit   string                 `json:"unit" yaml:"unit"`
+	Source ScaleMeasurementSource `json:"source" yaml:"source"`
 }
 
-// Validate reports every structural defect of e: a missing name, deadline,
-// runner type or disruption declaration, an incomplete action, or a blank or
-// repeated component name. It needs no recipe and no catalog.
+// ScaleOperation is what a disruptive action does.
+type ScaleOperation string
+
+// ScaleOperationRestart rolls a workload's pods, the one disruptive operation
+// AICR executes. It is AICR's own check that performs it, never the load
+// runner.
+const ScaleOperationRestart ScaleOperation = "restart"
+
+// ScaleTargetKind is the workload kind a disruptive action targets.
+type ScaleTargetKind string
+
+// The workload kinds a disruptive action may target: the three that own pods
+// and accept a rollout restart.
+const (
+	ScaleTargetDeployment  ScaleTargetKind = "Deployment"
+	ScaleTargetStatefulSet ScaleTargetKind = "StatefulSet"
+	ScaleTargetDaemonSet   ScaleTargetKind = "DaemonSet"
+)
+
+// DisruptiveAction is one operation a scale scenario performs on a target.
+type DisruptiveAction struct {
+	// Operation is what the action does. Only ScaleOperationRestart is
+	// executable in this release.
+	Operation ScaleOperation `json:"operation" yaml:"operation"`
+
+	// Target is what the action does it to, in the grammar
+	// "component:<componentRef>/<Kind>/<name>" (see ParseScaleTarget). The
+	// namespace is not written here: it is resolved from the recipe's
+	// componentRefs, so a scenario cannot name a namespace the recipe does
+	// not deploy into.
+	Target string `json:"target" yaml:"target"`
+}
+
+// ScaleTarget is a parsed DisruptiveAction target. Namespace is deliberately
+// absent: parsing is offline and recipe-free, and the namespace comes from the
+// recipe (see ResolvedScaleTarget).
+type ScaleTarget struct {
+	ComponentRef string
+	Kind         ScaleTargetKind
+	Name         string
+}
+
+// scaleTargetPrefix is the only target domain this release understands.
+// Spelling it out leaves room for other domains (a node, say) to be added as
+// their own prefix, each with its own resolution rules.
+const scaleTargetPrefix = "component:"
+
+// scaleNamePattern matches a Kubernetes object name and a recipe componentRef:
+// a lowercase RFC 1123 subdomain. Both are compared literally against recipe
+// and cluster data, so anything else could never resolve.
+var scaleNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
+// scaleTargetKinds is the closed set of targetable workload kinds.
+var scaleTargetKinds = map[ScaleTargetKind]bool{
+	ScaleTargetDeployment:  true,
+	ScaleTargetStatefulSet: true,
+	ScaleTargetDaemonSet:   true,
+}
+
+// scaleOperations is the closed set of executable disruptive operations.
+var scaleOperations = map[ScaleOperation]bool{ScaleOperationRestart: true}
+
+// ScaleTargetKinds returns the targetable workload kinds, sorted, for error
+// messages and documentation.
+func ScaleTargetKinds() []string {
+	return []string{string(ScaleTargetDaemonSet), string(ScaleTargetDeployment), string(ScaleTargetStatefulSet)}
+}
+
+// ScaleOperations returns the executable disruptive operations, sorted.
+func ScaleOperations() []string {
+	return []string{string(ScaleOperationRestart)}
+}
+
+// ParseScaleTarget parses a DisruptiveAction target written as
+// "component:<componentRef>/<Kind>/<name>". It needs no recipe and no cluster:
+// it decides only that the target names one workload unambiguously. Resolving
+// the component to a namespace is the preflight's job.
+func ParseScaleTarget(target string) (ScaleTarget, error) {
+	rest, ok := strings.CutPrefix(target, scaleTargetPrefix)
+	if !ok {
+		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"target %q must start with %q", target, scaleTargetPrefix))
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 {
+		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"target %q must be %s<componentRef>/<Kind>/<name>", target, scaleTargetPrefix))
+	}
+	t := ScaleTarget{ComponentRef: parts[0], Kind: ScaleTargetKind(parts[1]), Name: parts[2]}
+	if !scaleNamePattern.MatchString(t.ComponentRef) {
+		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"target %q: componentRef %q is not a lowercase RFC 1123 subdomain", target, t.ComponentRef))
+	}
+	if !scaleTargetKinds[t.Kind] {
+		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"target %q: kind %q must be one of: %s", target, t.Kind, strings.Join(ScaleTargetKinds(), ", ")))
+	}
+	if !scaleNamePattern.MatchString(t.Name) {
+		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"target %q: name %q is not a lowercase RFC 1123 subdomain", target, t.Name))
+	}
+	return t, nil
+}
+
+// Validate reports every structural defect of e: a missing name, deadline or
+// runner type, a missing disruption declaration, an action with an unknown
+// operation or an unparseable target, a prerequisite, observation, condition
+// or measurement outside the closed vocabulary, a condition that references no
+// declared observation, a runner configuration given twice or by an escaping
+// path, or a blank or repeated component name. It needs no recipe and no
+// catalog, so the catalog loader and the validator preflight apply exactly the
+// same rules.
 func (e ScaleEntry) Validate() error {
 	var problems []string
 	switch {
@@ -113,20 +348,207 @@ func (e ScaleEntry) Validate() error {
 	if e.Timeout <= 0 {
 		problems = append(problems, "timeout is required and must be positive")
 	}
+	problems = append(problems, e.runnerProblems()...)
+	problems = append(problems, e.actionProblems()...)
+	problems = append(problems, e.prerequisiteProblems()...)
+	observations := e.observationNames()
+	problems = append(problems, e.observationProblems()...)
+	problems = append(problems, e.conditionProblems(observations)...)
+	problems = append(problems, e.measurementProblems()...)
+	problems = append(problems, e.componentProblems()...)
+
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("scale entry %q: %s", e.Name, strings.Join(problems, "; ")))
+}
+
+func (e ScaleEntry) runnerProblems() []string {
+	var problems []string
 	if strings.TrimSpace(e.Runner.Type) == "" {
 		problems = append(problems, "runner.type is required")
 	}
+	if e.Runner.ConfigRef == "" {
+		return problems
+	}
+	if len(e.Runner.Config) > 0 {
+		problems = append(problems, "runner.config and runner.configRef are mutually exclusive")
+	}
+	ref := e.Runner.ConfigRef
+	// filepath.IsLocal rejects absolute paths, parent-directory escapes and
+	// (on Windows) reserved names; requiring the cleaned form in addition
+	// keeps one path spelling per file, so the digest cannot differ between
+	// two scenarios that read the same bytes.
+	if !filepath.IsLocal(ref) || filepath.Clean(ref) != ref {
+		problems = append(problems, fmt.Sprintf(
+			"runner.configRef %q must be a clean relative path inside the data directory", ref))
+	}
+	return problems
+}
+
+func (e ScaleEntry) actionProblems() []string {
+	var problems []string
 	if e.DisruptiveActions == nil {
 		problems = append(problems, "disruptiveActions is required (use [] for none)")
 	}
 	for i, a := range e.DisruptiveActions {
-		if strings.TrimSpace(a.Operation) == "" {
+		switch {
+		case strings.TrimSpace(string(a.Operation)) == "":
 			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: operation is required", i))
+		case !scaleOperations[a.Operation]:
+			problems = append(problems, fmt.Sprintf(
+				"disruptiveActions[%d]: operation %q must be one of: %s",
+				i, a.Operation, strings.Join(ScaleOperations(), ", ")))
 		}
 		if strings.TrimSpace(a.Target) == "" {
 			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: target is required", i))
+			continue
+		}
+		if _, err := ParseScaleTarget(a.Target); err != nil {
+			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: %s", i, err.Error()))
 		}
 	}
+	return problems
+}
+
+func (e ScaleEntry) prerequisiteProblems() []string {
+	var problems []string
+	for i, p := range e.Prerequisites {
+		switch p.Kind {
+		case ScalePrerequisiteComponentReady:
+			if !scaleNamePattern.MatchString(p.ComponentRef) {
+				problems = append(problems, fmt.Sprintf(
+					"prerequisites[%d]: kind %s requires a componentRef that is a lowercase RFC 1123 subdomain", i, p.Kind))
+			}
+			if p.APIGroup != "" {
+				problems = append(problems, fmt.Sprintf("prerequisites[%d]: kind %s does not take an apiGroup", i, p.Kind))
+			}
+		case ScalePrerequisiteAPIGroupServed:
+			if p.ComponentRef != "" {
+				problems = append(problems, fmt.Sprintf("prerequisites[%d]: kind %s does not take a componentRef", i, p.Kind))
+			}
+		case ScalePrerequisiteSnapshot:
+			if p.ComponentRef != "" || p.APIGroup != "" {
+				problems = append(problems, fmt.Sprintf(
+					"prerequisites[%d]: kind %s takes neither a componentRef nor an apiGroup", i, p.Kind))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf(
+				"prerequisites[%d]: kind %q must be one of: %s",
+				i, p.Kind, strings.Join(ScalePrerequisiteKinds(), ", ")))
+		}
+	}
+	return problems
+}
+
+// observationNames returns the set of declared observation names, including
+// ones whose declaration is otherwise defective, so a condition is reported
+// against the observation it actually names rather than twice.
+func (e ScaleEntry) observationNames() map[string]bool {
+	names := make(map[string]bool, len(e.Observations))
+	for _, o := range e.Observations {
+		if o.Name != "" {
+			names[o.Name] = true
+		}
+	}
+	return names
+}
+
+func (e ScaleEntry) observationProblems() []string {
+	var problems []string
+	seen := make(map[string]bool, len(e.Observations))
+	for i, o := range e.Observations {
+		switch {
+		case strings.TrimSpace(o.Name) == "":
+			problems = append(problems, fmt.Sprintf("observations[%d]: name is required", i))
+		case seen[o.Name]:
+			problems = append(problems, fmt.Sprintf("observations[%d]: duplicate name %q", i, o.Name))
+		}
+		seen[o.Name] = true
+
+		switch o.Kind {
+		case ScaleObservationPodLifecycle, ScaleObservationReadyTransition:
+			if !scaleNamePattern.MatchString(o.ComponentRef) {
+				problems = append(problems, fmt.Sprintf(
+					"observations[%d]: kind %s requires a componentRef that is a lowercase RFC 1123 subdomain", i, o.Kind))
+			}
+			if o.Measurement != "" {
+				problems = append(problems, fmt.Sprintf("observations[%d]: kind %s does not take a measurement", i, o.Kind))
+			}
+		case ScaleObservationRunnerMeasurement:
+			if strings.TrimSpace(o.Measurement) == "" {
+				problems = append(problems, fmt.Sprintf("observations[%d]: kind %s requires a measurement", i, o.Kind))
+			}
+			if o.ComponentRef != "" || len(o.PodSelector) > 0 {
+				problems = append(problems, fmt.Sprintf(
+					"observations[%d]: kind %s takes neither a componentRef nor a podSelector", i, o.Kind))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf(
+				"observations[%d]: kind %q must be one of: %s",
+				i, o.Kind, strings.Join(ScaleObservationKinds(), ", ")))
+		}
+		for k, v := range o.PodSelector {
+			if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+				problems = append(problems, fmt.Sprintf(
+					"observations[%d]: podSelector has a blank key or value", i))
+				break
+			}
+		}
+	}
+	return problems
+}
+
+func (e ScaleEntry) conditionProblems(observations map[string]bool) []string {
+	var problems []string
+	for i, c := range e.PassConditions {
+		switch {
+		case strings.TrimSpace(c.Observation) == "":
+			problems = append(problems, fmt.Sprintf("passConditions[%d]: observation is required", i))
+		case !observations[c.Observation]:
+			problems = append(problems, fmt.Sprintf(
+				"passConditions[%d]: observation %q is not declared in observations", i, c.Observation))
+		}
+		if strings.TrimSpace(c.Field) == "" {
+			problems = append(problems, fmt.Sprintf("passConditions[%d]: field is required", i))
+		}
+		if strings.TrimSpace(c.Value) == "" {
+			problems = append(problems, fmt.Sprintf("passConditions[%d]: value is required", i))
+			continue
+		}
+		if _, err := expr.ParseConstraintExpression(c.Value); err != nil {
+			problems = append(problems, fmt.Sprintf("passConditions[%d]: value %q: %v", i, c.Value, err))
+		}
+	}
+	return problems
+}
+
+func (e ScaleEntry) measurementProblems() []string {
+	var problems []string
+	seen := make(map[string]bool, len(e.Measurements))
+	for i, m := range e.Measurements {
+		switch {
+		case strings.TrimSpace(m.Name) == "":
+			problems = append(problems, fmt.Sprintf("measurements[%d]: name is required", i))
+		case seen[m.Name]:
+			problems = append(problems, fmt.Sprintf("measurements[%d]: duplicate name %q", i, m.Name))
+		}
+		seen[m.Name] = true
+		if strings.TrimSpace(m.Unit) == "" {
+			problems = append(problems, fmt.Sprintf("measurements[%d]: unit is required", i))
+		}
+		if m.Source != ScaleMeasurementFromObservation && m.Source != ScaleMeasurementFromRunner {
+			problems = append(problems, fmt.Sprintf(
+				"measurements[%d]: source %q must be one of: %s",
+				i, m.Source, strings.Join(ScaleMeasurementSources(), ", ")))
+		}
+	}
+	return problems
+}
+
+func (e ScaleEntry) componentProblems() []string {
+	var problems []string
 	seen := make(map[string]bool, len(e.Workload.Components))
 	for i, c := range e.Workload.Components {
 		switch {
@@ -137,11 +559,30 @@ func (e ScaleEntry) Validate() error {
 		}
 		seen[c] = true
 	}
-	if len(problems) == 0 {
-		return nil
+	return problems
+}
+
+// ScalePrerequisiteKinds returns the declarable prerequisite kinds, sorted.
+func ScalePrerequisiteKinds() []string {
+	return []string{
+		string(ScalePrerequisiteAPIGroupServed),
+		string(ScalePrerequisiteComponentReady),
+		string(ScalePrerequisiteSnapshot),
 	}
-	return errors.New(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("scale entry %q: %s", e.Name, strings.Join(problems, "; ")))
+}
+
+// ScaleObservationKinds returns the declarable observation kinds, sorted.
+func ScaleObservationKinds() []string {
+	return []string{
+		string(ScaleObservationPodLifecycle),
+		string(ScaleObservationReadyTransition),
+		string(ScaleObservationRunnerMeasurement),
+	}
+}
+
+// ScaleMeasurementSources returns the declarable measurement sources, sorted.
+func ScaleMeasurementSources() []string {
+	return []string{string(ScaleMeasurementFromObservation), string(ScaleMeasurementFromRunner)}
 }
 
 // ScaleChecks returns the scale entries a recipe selects, in the order the
