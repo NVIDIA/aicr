@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +40,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/cli/cli/config/configfile"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -804,6 +804,104 @@ func TestCredentialReadSkippedForEndedContext(t *testing.T) {
 	}
 }
 
+// endingContext is a context whose Err reports nil on its first call and
+// context.Canceled on every later one, and whose Done closes at its second
+// call, so a read admitted while it was live finishes before it ends.
+type endingContext struct {
+	context.Context
+	calls atomic.Int32
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (c *endingContext) Done() <-chan struct{} { return c.done }
+
+func (c *endingContext) Err() error {
+	if c.calls.Add(1) == 1 {
+		return nil
+	}
+	c.once.Do(func() { close(c.done) })
+	return context.Canceled
+}
+
+// TestCredentialReadFinishedAfterContextEnds checks that a read which finds no
+// configuration, and so never checks ctx again, is not returned as a success
+// once ctx has ended.
+func TestCredentialReadFinishedAfterContextEnds(t *testing.T) {
+	const host = "registry.example.com"
+	isolateRegistryCredentials(t)
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	target, err := name.NewRegistry(host)
+	if err != nil {
+		t.Fatalf("parse registry: %v", err)
+	}
+	ctx := &endingContext{Context: t.Context(), done: make(chan struct{})}
+	auth, err := (&dockerKeychain{}).ResolveContext(ctx, target)
+	errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
+	if auth != nil {
+		t.Errorf("ResolveContext() authenticator = %v, want nil", auth)
+	}
+	// One check by the read, which then finishes, and one after it.
+	if n := ctx.calls.Load(); n != 2 {
+		t.Errorf("Err calls = %d, want 2", n)
+	}
+}
+
+// TestReadAuthConfigKeepsRepositoryReadError checks that a failed read of the
+// repository key is returned when the registry key holds no credential, so
+// the lookup warns and goes anonymous, and that a registry credential is
+// still used when it does.
+func TestReadAuthConfigKeepsRepositoryReadError(t *testing.T) {
+	const host = "registry.example.com"
+	registryAuth := base64.StdEncoding.EncodeToString([]byte("registry-user:secret"))
+	tests := []struct {
+		name     string
+		auths    string
+		wantUser string
+		wantErr  bool
+	}{
+		{name: "registry holds no credential", auths: `{}`, wantErr: true},
+		{name: "registry holds a credential", auths: `{"` + host + `":{"auth":"` + registryAuth + `"}}`,
+			wantUser: "registry-user"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			dir := t.TempDir()
+			t.Setenv("DOCKER_CONFIG", dir)
+			writeTestFile(t, filepath.Join(dir, "config.json"), []byte(fmt.Sprintf(
+				`{"auths":%s,"credHelpers":{%q:"aicr-test-missing-helper"}}`, tt.auths, host+"/team/app")))
+			cf, found, err := loadCredentialConfig()
+			if err != nil || !found {
+				t.Fatalf("loadCredentialConfig() = %v, %v, want a configuration", found, err)
+			}
+			target, err := name.NewRepository(host + "/team/app")
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if tt.wantErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "read the repository credential")
+				var logs bytes.Buffer
+				previousLogger := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(previousLogger) })
+				auth, readErr := (&dockerKeychain{}).read(target, func() error { return nil })
+				if readErr != nil || auth != authn.Anonymous {
+					t.Errorf("read() = %v, %v, want anonymous", auth, readErr)
+				}
+				if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "registry="+host) {
+					t.Errorf("read() logged no warning naming %s; logs:\n%s", host, logs.String())
+				}
+				return
+			}
+			if err != nil || got.Username != tt.wantUser {
+				t.Errorf("readAuthConfig() = %q, %v, want %q", got.Username, err, tt.wantUser)
+			}
+		})
+	}
+}
+
 func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
 	host, requests, _ := startTestRegistry(t, nil)
 	helperRuns, release := installCredentialHelper(t, host)
@@ -1516,7 +1614,7 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 				user := strings.ReplaceAll(key, "://", "+")
 				auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
 			}
-			data, err := json.Marshal(map[string]any{"auths": auths, "credHelpers": map[string]string{"docker.io": "hub"}})
+			data, err := json.Marshal(map[string]any{"auths": auths})
 			if err != nil {
 				t.Fatalf("marshal auth file: %v", err)
 			}
@@ -1526,11 +1624,6 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("loadAuthFile() error = %v", err)
 			}
-			if got := cf.CredentialHelpers[authn.DefaultAuthKey]; got != "hub" {
-				t.Errorf("Docker Hub credential helper = %q, want %q", got, "hub")
-			}
-			// The helper does not exist, so the credentials are read from the file.
-			cf.CredentialHelpers = nil
 			target, err := name.NewRepository(tt.repository)
 			if err != nil {
 				t.Fatalf("parse repository: %v", err)
@@ -1541,6 +1634,114 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 			}
 			if got.Username != tt.wantUser {
 				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
+// TestCredentialHelperKeys checks which credential helper each configuration
+// asks for an image's credential, and by which key. A Podman auth file asks
+// only its helper for the registry, by docker.io for Docker Hub, in place of
+// the file's own credential for the registry, as Podman does, though a
+// credential for the image's repository still comes first. A Docker
+// configuration asks Docker Hub's helper by https://index.docker.io/v1/.
+func TestCredentialHelperKeys(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credential helper is a shell script")
+	}
+	const registry = "registry.example.com"
+	fileAuth := base64.StdEncoding.EncodeToString([]byte("file-user:secret"))
+	tests := []struct {
+		name       string
+		docker     bool
+		config     string
+		authConfig string
+		// notFound makes the helper report that it holds no credential.
+		notFound bool
+		image    string
+		wantUser string
+		wantKeys []string
+	}{
+		{name: "Podman Docker Hub helper", config: `{"credHelpers":{"docker.io":"aicr-test-keys"}}`,
+			image: "library/busybox", wantUser: "helper-user", wantKeys: []string{"docker.io"}},
+		{name: "Podman registry helper", config: `{"credHelpers":{"` + registry + `":"aicr-test-keys"}}`,
+			image: registry + "/team/app", wantUser: "helper-user", wantKeys: []string{registry}},
+		{name: "Podman registry helper beside the file's registry credential",
+			config: `{"auths":{"` + registry + `":{"auth":"` + fileAuth + `"}},` +
+				`"credHelpers":{"` + registry + `":"aicr-test-keys"}}`,
+			image: registry + "/team/app", wantUser: "helper-user", wantKeys: []string{registry}},
+		{name: "Podman registry helper that finds nothing beside the file's registry credential",
+			config: `{"auths":{"` + registry + `":{"auth":"` + fileAuth + `"}},` +
+				`"credHelpers":{"` + registry + `":"aicr-test-keys"}}`,
+			notFound: true, image: registry + "/team/app", wantKeys: []string{registry}},
+		{name: "repository credential before the Podman registry helper",
+			config: `{"auths":{"` + registry + `/team/app":{"auth":"` + fileAuth + `"}},` +
+				`"credHelpers":{"` + registry + `":"aicr-test-keys"}}`,
+			image: registry + "/team/app", wantUser: "file-user"},
+		{name: "Podman Docker Hub helper under Docker's key",
+			config: `{"auths":{"docker.io":{"auth":"` + fileAuth + `"}},` +
+				`"credHelpers":{"` + authn.DefaultAuthKey + `":"aicr-test-keys"}}`,
+			image: "library/busybox", wantUser: "file-user"},
+		{name: "Podman repository helper", config: `{"credHelpers":{"` + registry + `/team/app":"aicr-test-keys"}}`,
+			image: registry + "/team/app"},
+		{name: "Podman credsStore", config: `{"credsStore":"aicr-test-keys"}`, image: registry + "/team/app"},
+		{name: "DOCKER_AUTH_CONFIG before the Podman Docker Hub helper",
+			config:     `{"credHelpers":{"docker.io":"aicr-test-keys"}}`,
+			authConfig: `{"auths":{"` + authn.DefaultAuthKey + `":{"auth":"` + fileAuth + `"}}}`,
+			image:      "library/busybox", wantUser: "file-user"},
+		{name: "Docker Docker Hub helper", docker: true,
+			config: `{"credHelpers":{"` + authn.DefaultAuthKey + `":"aicr-test-keys"}}`,
+			image:  "library/busybox", wantUser: "helper-user", wantKeys: []string{authn.DefaultAuthKey}},
+		{name: "Docker helper keyed docker.io", docker: true, config: `{"credHelpers":{"docker.io":"aicr-test-keys"}}`,
+			image: "library/busybox"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			t.Setenv("DOCKER_AUTH_CONFIG", tt.authConfig)
+			helpers := t.TempDir()
+			keys := filepath.Join(helpers, "keys")
+			t.Setenv("AICR_TEST_HELPER_KEYS", keys)
+			t.Setenv("AICR_TEST_HELPER_NOT_FOUND", strconv.FormatBool(tt.notFound))
+			script := "#!/bin/sh\nkey=$(cat)\nprintf '%s\\n' \"$key\" >>\"$AICR_TEST_HELPER_KEYS\"\n" +
+				"if [ \"$AICR_TEST_HELPER_NOT_FOUND\" = true ]; then\n" +
+				"echo 'credentials not found in native keychain'\nexit 1\nfi\n" +
+				"printf '{\"ServerURL\":\"%s\",\"Username\":\"helper-user\",\"Secret\":\"secret\"}' \"$key\"\n"
+			helper := filepath.Join(helpers, "docker-credential-aicr-test-keys")
+			if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+				t.Fatalf("write credential helper: %v", err)
+			}
+			t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
+			dockerDir := t.TempDir()
+			t.Setenv("DOCKER_CONFIG", dockerDir)
+			if tt.docker {
+				writeTestFile(t, filepath.Join(dockerDir, "config.json"), []byte(tt.config))
+			} else {
+				writeTestFile(t, os.Getenv("REGISTRY_AUTH_FILE"), []byte(tt.config))
+			}
+			cf, found, err := loadCredentialConfig()
+			if err != nil || !found {
+				t.Fatalf("loadCredentialConfig() = %v, %v, want a configuration", found, err)
+			}
+			target, err := name.NewRepository(tt.image)
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if err != nil {
+				t.Fatalf("readAuthConfig() error = %v", err)
+			}
+			if got.Username != tt.wantUser {
+				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			}
+			var gotKeys []string
+			if data, err := os.ReadFile(keys); err == nil {
+				gotKeys = strings.Fields(string(data))
+			} else if !stderrors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("read helper keys: %v", err)
+			}
+			if !slices.Equal(gotKeys, tt.wantKeys) {
+				t.Errorf("keys the helper was asked = %q, want %q", gotKeys, tt.wantKeys)
 			}
 		})
 	}
@@ -1609,7 +1810,7 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 // authFileWithKeys loads an auth file that holds a credential under each of
 // keys, whose user is the key with "://" written as "+", so the auth field
 // decodes it whole, and an empty entry under each of emptyKeys.
-func authFileWithKeys(t *testing.T, keys []string, emptyKeys ...string) *configfile.ConfigFile {
+func authFileWithKeys(t *testing.T, keys []string, emptyKeys ...string) *credentialConfig {
 	t.Helper()
 	auths := map[string]map[string]string{}
 	for _, key := range keys {
@@ -1673,7 +1874,7 @@ func TestReadAuthConfigPicksOneRegistryAlias(t *testing.T) {
 // wantSameUserEveryRead checks that every read of target's credential from cf
 // returns wantUser. Docker reads a host's keys in map order, which changes
 // from read to read, so one read could pick the wanted key by chance.
-func wantSameUserEveryRead(t *testing.T, cf *configfile.ConfigFile, target authn.Resource, wantUser string) {
+func wantSameUserEveryRead(t *testing.T, cf *credentialConfig, target authn.Resource, wantUser string) {
 	t.Helper()
 	for range 64 {
 		got, err := readAuthConfig(cf, target, func() error { return nil })
@@ -1973,6 +2174,34 @@ func rewriteManifestHeaders(rewrite func(http.Header)) func(http.Handler) http.H
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// TestImageResolverWithholdsHeadDigestOnceContextEnds checks that a lookup
+// whose context ends after a HEAD answered with a digest that does not parse
+// fails without repeating the digest header.
+func TestImageResolverWithholdsHeadDigestOnceContextEnds(t *testing.T) {
+	const headerSecret = "aicr-test-header-secret"
+	host, _, server := startTestRegistry(t, rewriteManifestHeaders(func(h http.Header) {
+		h.Set(dockerContentDigestHeader, headerSecret)
+	}))
+	pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	resolver := newTestImageResolver(t, host, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	endsAfterHead := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := ggcrremote.DefaultTransport.RoundTrip(req)
+		if err == nil && req.Method == http.MethodHead && strings.Contains(req.URL.Path, "/manifests/") {
+			cancel()
+		}
+		return resp, err
+	})
+	resolver.remote = append(resolver.remote, ggcrremote.WithTransport(boundedBodies{next: boundedRedirects{
+		next: recordManifestHead{next: httpsOnly{next: endsAfterHead, plainHTTP: resolver.plainHTTP}}}}))
+	_, err := resolver.Resolve(ctx, host+"/team/app:v1")
+	errorstest.WantError(t, err, apperrors.ErrCodeCanceled, "without a usable digest")
+	if err != nil && strings.Contains(err.Error(), headerSecret) {
+		t.Errorf("error %q repeats the digest header", err)
 	}
 }
 
@@ -2585,6 +2814,7 @@ func TestImageResolverHeadWithoutDigestThenNotAManifest(t *testing.T) {
 
 func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 	const page = "<html>sign in</html>"
+	const bodySecret = "aicr-test-body-secret"
 	manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":%q,"digest":%q,"size":2},"layers":[]}`,
 		ociv1.MediaTypeImageManifest, ociv1.MediaTypeImageConfig, digest.FromString("{}"))
 	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[]}`, ociv1.MediaTypeImageIndex)
@@ -2624,6 +2854,12 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 		{name: "manifest without mediaType served as an image index", mediaType: ociv1.MediaTypeImageIndex,
 			body:    strings.Replace(manifest, `"mediaType":"`+ociv1.MediaTypeImageManifest+`",`, "", 1),
 			wantErr: "it has no manifests"},
+		{name: "manifest declaring an unknown media type", mediaType: ociv1.MediaTypeImageManifest,
+			body:    strings.Replace(manifest, ociv1.MediaTypeImageManifest, bodySecret, 1),
+			wantErr: "it declares another media type"},
+		{name: "manifest with a config digest that does not parse", mediaType: ociv1.MediaTypeImageManifest,
+			body:    strings.Replace(manifest, digest.FromString("{}").String(), bodySecret, 1),
+			wantErr: "it does not parse as one"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2651,6 +2887,9 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, tt.wantErr)
 				if got != "" {
 					t.Errorf("Resolve() = %q, want empty", got)
+				}
+				if err != nil && strings.Contains(err.Error(), bodySecret) {
+					t.Errorf("error %q repeats a value from the body", err)
 				}
 			}
 			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
@@ -2764,6 +3003,8 @@ func TestImageResolverChecksManifestContentType(t *testing.T) {
 			wantErr:     true},
 		{name: "not a manifest despite a digest",
 			contentType: func(string) string { return "text/html" }, wantErr: true},
+		{name: "content type carrying a secret",
+			contentType: func(string) string { return "application/x-aicr-test-secret" }, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2777,6 +3018,9 @@ func TestImageResolverChecksManifestContentType(t *testing.T) {
 			got, err := resolver.Resolve(t.Context(), ref)
 			if tt.wantErr {
 				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+				if sent := tt.contentType(""); err != nil && strings.Contains(err.Error(), sent) {
+					t.Errorf("error %q repeats the content type %q", err, sent)
+				}
 			} else if err != nil || got != image.Digest.String() {
 				t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
 			}

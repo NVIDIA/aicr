@@ -183,7 +183,7 @@ func (k *dockerKeychain) read(target authn.Resource, ended func() error) (authn.
 // under XDG_RUNTIME_DIR or the XDG configuration directory, that exists.
 // found reports whether any does. It returns an error when a location cannot
 // be checked, or the file it finds cannot be read or parsed.
-func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
+func loadCredentialConfig() (cf *credentialConfig, found bool, err error) {
 	home, homeErr := os.UserHomeDir()
 	dockerDir := os.Getenv("DOCKER_CONFIG")
 	if dockerDir == "" && homeErr == nil {
@@ -197,11 +197,11 @@ func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
 		if exists {
 			// Given an empty path, Load reads the directory it cached on its
 			// first call.
-			cf, err = dockerconfig.Load(dockerDir)
-			if err != nil {
-				return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", err)
+			docker, loadErr := dockerconfig.Load(dockerDir)
+			if loadErr != nil {
+				return nil, false, apperrors.Wrap(apperrors.ErrCodeInternal, "load the Docker configuration", loadErr)
 			}
-			return cf, true, nil
+			return &credentialConfig{ConfigFile: docker}, true, nil
 		}
 	}
 	configDir := os.Getenv("XDG_CONFIG_HOME")
@@ -231,9 +231,19 @@ func loadCredentialConfig() (cf *configfile.ConfigFile, found bool, err error) {
 	return nil, false, nil
 }
 
-// loadAuthFile parses the Podman auth file at path as a Docker configuration,
-// with its Docker Hub keys renamed by withDockerHubKeys.
-func loadAuthFile(path string) (*configfile.ConfigFile, error) {
+// credentialConfig is a credential configuration. For a Podman auth file,
+// podmanHelpers holds the file's credHelpers under the keys it gives them,
+// and the Docker configuration holds no credential helper or credsStore,
+// because Podman asks a helper only for a registry, by docker.io for Docker
+// Hub, and reads no credsStore.
+type credentialConfig struct {
+	*configfile.ConfigFile
+	podmanHelpers map[string]string
+}
+
+// loadAuthFile parses the Podman auth file at path as a credentialConfig,
+// with its auths keys for Docker Hub renamed by withDockerHubKeys.
+func loadAuthFile(path string) (*credentialConfig, error) {
 	f, err := os.Open(path) //nolint:gosec // the path is the user's own auth file
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "open the registry auth file", err)
@@ -244,16 +254,17 @@ func loadAuthFile(path string) (*configfile.ConfigFile, error) {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "parse the registry auth file", err)
 	}
 	cf.AuthConfigs = withDockerHubKeys(cf.AuthConfigs)
-	cf.CredentialHelpers = withDockerHubKeys(cf.CredentialHelpers)
-	return cf, nil
+	podman := &credentialConfig{ConfigFile: cf, podmanHelpers: cf.CredentialHelpers}
+	cf.CredentialHelpers, cf.CredentialsStore = nil, ""
+	return podman, nil
 }
 
 // withDockerHubKeys returns a copy of entries in which a docker.io key becomes
 // https://index.docker.io/v1/ and a docker.io/<path> key becomes
 // index.docker.io/<path>, the keys a Docker configuration gives Docker Hub,
 // unless entries already holds the new key.
-func withDockerHubKeys[V any](entries map[string]V) map[string]V {
-	renamed := make(map[string]V, len(entries))
+func withDockerHubKeys(entries map[string]dockertypes.AuthConfig) map[string]dockertypes.AuthConfig {
+	renamed := make(map[string]dockertypes.AuthConfig, len(entries))
 	for key, value := range entries {
 		renamed[key] = value
 	}
@@ -298,14 +309,18 @@ func isFile(path string) (bool, error) {
 // repository key or, failing that, its registry key. Each key is read once,
 // and the registry key reads only credentials keyed by a registry, so one
 // repository's credential is never used for another. A failed read of the
-// repository key goes on to the registry key. A target that is a registry has
-// only its registry key. Neither key is read once ended reports that the
-// lookup has stopped waiting.
-func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
+// repository key goes on to the registry key, and its error is returned when
+// the registry key holds no credential. A target that is a registry has only
+// its registry key. A Podman auth file's helper for the registry is read by
+// readPodmanHelper in place of the file's registry credentials, but not of
+// its repository credential, which Podman would not read beside the helper.
+// Neither key is read once ended reports that the lookup has stopped waiting.
+func readAuthConfig(cf *credentialConfig, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
 	keys := []string{target.String(), target.RegistryStr()}
 	if keys[0] == keys[1] {
 		keys = keys[1:]
 	}
+	var repositoryErr error
 	for i, key := range keys {
 		registryKey := i == len(keys)-1
 		if err := ended(); err != nil {
@@ -313,17 +328,25 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 				"read the credential for "+key)
 		}
 		if registryKey {
-			cf = withoutRepositoryKeys(cf)
+			cf = &credentialConfig{ConfigFile: withoutRepositoryKeys(cf.ConfigFile), podmanHelpers: cf.podmanHelpers}
 		}
+		podmanKey := key
 		if key == name.DefaultRegistry {
-			key = authn.DefaultAuthKey
+			key, podmanKey = authn.DefaultAuthKey, dockerHubPodmanKey
 		}
-		cfg, err := cf.GetAuthConfig(key)
+		var cfg dockertypes.AuthConfig
+		var err error
+		if helper, ok := cf.podmanHelpers[podmanKey]; ok && registryKey {
+			cfg, err = readPodmanHelper(helper, key, podmanKey)
+		} else {
+			cfg, err = cf.GetAuthConfig(key)
+		}
 		if err != nil {
-			// A repository key matches no credHelpers entry, so its read goes
-			// to the default credsStore, whose failure must not hide the
-			// registry's own helper.
+			// A repository key that matches no credHelpers entry is read from
+			// the default credsStore, whose failure, like that of a helper
+			// for the repository, must not hide the registry's own helper.
 			if !registryKey {
+				repositoryErr = apperrors.Wrap(apperrors.ErrCodeUnavailable, "read the repository credential", err)
 				continue
 			}
 			return dockertypes.AuthConfig{}, apperrors.Wrap(apperrors.ErrCodeUnavailable, "read the registry credential", err)
@@ -334,7 +357,19 @@ func readAuthConfig(cf *configfile.ConfigFile, target authn.Resource, ended func
 			return cfg, nil
 		}
 	}
-	return dockertypes.AuthConfig{}, nil
+	return dockertypes.AuthConfig{}, repositoryErr
+}
+
+// readPodmanHelper returns the credential DOCKER_AUTH_CONFIG holds for key
+// or, failing that, the one helper holds for podmanKey, asked by that key as
+// Podman asks it.
+func readPodmanHelper(helper, key, podmanKey string) (dockertypes.AuthConfig, error) {
+	var none configfile.ConfigFile
+	cfg, err := none.GetAuthConfig(key)
+	if err != nil || holdsCredential(cfg) {
+		return cfg, err
+	}
+	return credentials.NewNativeStore(&none, helper).Get(podmanKey)
 }
 
 // withoutRepositoryKeys returns a copy of cf with only the credentials keyed
@@ -415,7 +450,8 @@ var credentialReads = make(chan struct{}, 1)
 // ResolveContext resolves target as Resolve does, but returns once ctx ends
 // and starts no read after ctx has ended. A credential helper cannot be
 // interrupted, so a read that has started runs until its helper exits, and
-// its result is dropped.
+// its result is dropped. Once ctx has ended it returns ctx's error, even for
+// a read that has finished.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
 	message := "read registry credentials for " + target.RegistryStr()
 	select {
@@ -435,6 +471,11 @@ func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resour
 	}()
 	select {
 	case r := <-done:
+		// A read can finish after ctx ends without checking it, such as one
+		// that finds no configuration.
+		if err := ctx.Err(); err != nil {
+			return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, message)
+		}
 		return r.auth, r.err
 	case <-ctx.Done():
 		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout, message)
@@ -574,7 +615,9 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 	_, unreached := stderrors.AsType[*url.Error](err)
 	headUnsupported := refused && askedForManifest(status.Request, tag) &&
 		(status.StatusCode == http.StatusMethodNotAllowed || status.StatusCode == http.StatusNotImplemented)
-	if err != nil && head.answered.Load() && (headUnsupported || !refused && !unreached) && ctx.Err() == nil {
+	headRejected := err != nil && head.answered.Load() && !refused && !unreached
+	switch {
+	case (headUnsupported && head.answered.Load() || headRejected) && ctx.Err() == nil:
 		// The registry answered the HEAD but does not serve HEAD, or answered
 		// it without a usable digest, content type or length. A failure before
 		// the HEAD was answered, such as a malformed token response, would only
@@ -585,6 +628,10 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 				desc = &got.Descriptor
 			}
 		}
+	case headRejected:
+		// The lookup ended before a GET. go-containerregistry's error quotes a
+		// digest header it cannot parse, so it is replaced.
+		err = stderrors.New("registry answered the manifest HEAD without a usable digest, content type or length")
 	}
 	if err != nil {
 		return "", classifyImageLookupError(ctx, tag, key, err)
@@ -594,8 +641,10 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 			fmt.Sprintf("resolve image %s: registry returned a %s digest, not sha256", key, desc.Digest.Algorithm))
 	}
 	if _, ok := imageManifestMediaType(desc.MediaType); !ok {
+		// The content type is left out, because a registry can put anything
+		// in it.
 		return "", apperrors.New(apperrors.ErrCodeUnavailable,
-			fmt.Sprintf("resolve image %s: registry answered with %q, not an image manifest or index", key, desc.MediaType))
+			fmt.Sprintf("resolve image %s: registry answered with a content type that is not an image manifest or index", key))
 	}
 	return desc.Digest.String(), nil
 }
@@ -678,14 +727,19 @@ func checkManifestBody(got *remote.Descriptor) error {
 			}
 		}
 	}
+	// A value from the body is named only when it is a known media type,
+	// because a registry can put anything in it, and the parse error is left
+	// out, because go-containerregistry quotes a digest it cannot parse.
 	switch {
 	case err != nil:
-		return apperrors.Wrap(apperrors.ErrCodeUnavailable, notThat, err)
+		return apperrors.New(apperrors.ErrCodeUnavailable, notThat+": it does not parse as one")
 	case schemaVersion != 2:
 		return apperrors.New(apperrors.ErrCodeUnavailable,
 			fmt.Sprintf("%s: schemaVersion %d, not 2", notThat, schemaVersion))
-	case declared != "" && declared != mediaType:
+	case declared != "" && declared != mediaType && isImageManifestMediaType(string(declared)):
 		return apperrors.New(apperrors.ErrCodeUnavailable, fmt.Sprintf("%s: it declares %s", notThat, declared))
+	case declared != "" && declared != mediaType:
+		return apperrors.New(apperrors.ErrCodeUnavailable, notThat+": it declares another media type")
 	case missing != "":
 		return apperrors.New(apperrors.ErrCodeUnavailable, fmt.Sprintf("%s: it has no %s", notThat, missing))
 	}
