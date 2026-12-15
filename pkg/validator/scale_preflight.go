@@ -185,6 +185,14 @@ func (v *Validator) resolveScaleScenarios(
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"scale validation does not match the validator catalog:\n  - "+strings.Join(problems, "\n  - "))
 	}
+	if !v.NoCluster {
+		// A live run resolves and prints its scenarios and then fails closed,
+		// because no runner ships in this build. Saying so first keeps the
+		// block below readable as intent: without it, a printed list of
+		// namespaces and workloads reads as writes that are about to happen.
+		slog.Warn("no scale runner ships in this build: the scenarios below are resolved and validated, not executed",
+			"scenarios", len(scenarios))
+	}
 	for _, s := range scenarios {
 		s.log()
 	}
@@ -318,7 +326,10 @@ func scalePrerequisiteProblems(entry v1.ScaleEntry, refs map[string]recipe.Compo
 				componentRefProblem(entry.Name, "declares a componentReady prerequisite on component", p.ComponentRef, refs, false)...)
 		case v1.ScalePrerequisiteAPIGroupServed:
 			// Nothing to resolve offline: whether the API group is served is
-			// the scenario's own runtime prerequisite.
+			// the scenario's own runtime prerequisite. A runner that finds it
+			// unmet reports the scenario skipped with the reason, not failed
+			// (ADR-033 Q4): the claim was never evaluated, and a cluster that
+			// does not serve the group has not disproved it.
 		}
 	}
 	return problems

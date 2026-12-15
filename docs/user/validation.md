@@ -1247,11 +1247,14 @@ capture at scale is blocked on
 snapshot-free. A failure is reported as `INVALID_REQUEST`.
 
 For every scenario that passes, the run logs one block before any Job could
-exist: the scenario name, its effective-definition digest, the runner and
-interpretation version, and each operation with the namespace, kind and name it
-will act on (a scenario that declares none says so). The declaration describes
-intended writes without restricting them, so read it before running a scenario
-on a cluster you care about. The digest is `sha256:<hex>` over the entry, the
+exist. On a live run the block is preceded by a warning that no runner ships in
+this build, because the run prints its plan and then fails closed without
+performing any of it. The block itself holds the scenario name, its
+effective-definition digest, the runner and interpretation version, and each
+operation with the namespace, kind and name it would act on (a scenario that
+declares none says so). The declaration describes intended writes without
+restricting them, so read it before running a scenario on a cluster you care
+about. The digest is `sha256:<hex>` over the entry, the
 content of any referenced runner config and the resolved targets; editing a
 threshold, operation or target changes it.
 
