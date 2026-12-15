@@ -788,8 +788,6 @@ func (v *Validator) preflightForwardedEnv(
 }
 
 // runPhase executes all validators for a single phase sequentially.
-//
-//nolint:funlen // Orchestration function with sequential lifecycle steps
 func (v *Validator) runPhase(
 	ctx context.Context,
 	clientset kubernetes.Interface,
