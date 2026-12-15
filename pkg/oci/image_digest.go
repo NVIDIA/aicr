@@ -258,13 +258,13 @@ type podmanAuthFile struct {
 	CredHelpers map[string]string `json:"credHelpers"`
 }
 
-// loadAuthFile parses the Podman auth file at path as a credentialConfig,
-// with its auths keys for Docker Hub renamed by withDockerHubKeys. An auths
+// loadAuthFile parses the Podman auth file at path as a credentialConfig
+// whose Docker Hub auths keys are the ones withDockerHubKeys gives. An auths
 // entry is decoded as Podman decodes it. One whose auth field is not base64
 // fails a read of its key, not the whole file, and one that does not decode
 // to user:password, an empty one included, holds no credential, even beside
-// an identitytoken. A file is parsed whole, so data after its JSON object is
-// an error, as it is to Podman.
+// an identitytoken. Data after the file's JSON object is an error, as it is
+// to Podman.
 func loadAuthFile(path string) (*credentialConfig, error) {
 	f, err := os.Open(path) //nolint:gosec // the path is the user's own auth file
 	if err != nil {
@@ -1048,8 +1048,10 @@ func errResponseTooLarge() error {
 // written ref. Once ctx, the lookup's own context, has ended, the code is
 // Timeout or Canceled whatever err is, and the text still names the step that
 // stalled. A 404 is NotFound only when it answered tag's manifest request,
-// not the ping or token exchange. The code is read from err, but the returned
-// error carries safeLookupCause(tag, err) in its place.
+// not the ping or token exchange. Otherwise the code follows err's HTTP
+// status. The returned error never wraps err. Its cause is ctx's error once
+// ctx has ended and safeLookupCause(tag, err) otherwise, and its text
+// describes err by safeLookupCause(tag, err) either way.
 func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -1083,11 +1085,14 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 // *transport.Error is described by its request's method, the request URL
 // without its query, the status and, for tag's manifest request only, the
 // registry's error codes that registryErrorCodes lists, without the
-// registry's messages. Any other error keeps its text, with a JSON decode
-// error its chain reaches described in fixed text, with the userinfo, query
-// and fragment removed from the URL of each url.Error its chain reaches, from
-// each absolute URL, and from each quoted URL, and with anything it quotes
-// from a registry's response that responseQuotes marks cut off.
+// registry's messages. Any other error keeps its text, with these parts
+// withheld:
+//   - the text of a JSON decode error its chain reaches, replaced by fixed
+//     text
+//   - the userinfo, query and fragment of the URL of each url.Error its chain
+//     reaches, of each absolute URL, and of each quoted URL
+//   - the text after each responseQuotes marker, where the error quotes a
+//     registry's response
 func safeLookupCause(tag name.Tag, err error) error {
 	// A *transport.Error keeps the request, whose header or body can hold a
 	// credential, and quotes the response, which can hold one too.
@@ -1210,24 +1215,27 @@ func withoutURLQuery(ref string) string {
 
 // responseQuotes lists the text that begins an error which goes on to quote
 // what a registry sent, with the note that replaces the quote.
-// go-containerregistry v0.22.1 quotes a token response that parses but
-// carries no token, which can hold a refresh token, and prints the parameters
-// of a challenge without a realm. net/http quotes the status line or header
-// value of an HTTP/1 response it cannot parse, such as a malformed
-// Content-Length, and the debug data of an HTTP/2 GOAWAY frame.
 var responseQuotes = []struct{ marker, note string }{
+	// go-containerregistry v0.22.1 quotes the whole token response, which can
+	// hold a refresh token.
 	{"no token in bearer response", "(response withheld because it can carry a credential)"},
+	// go-containerregistry v0.22.1 prints the challenge's parameters.
 	{"malformed www-authenticate, missing realm", "(challenge withheld because the registry chose it)"},
+	// net/http quotes the status line or header value it cannot parse, such
+	// as a malformed Content-Length.
 	{"net/http: HTTP/1.x transport connection broken", "(cause withheld because it can quote the response)"},
+	// net/http quotes the GOAWAY frame's debug data.
 	{"http2: server sent GOAWAY and closed the connection", "(details withheld because the server chose them)"},
 }
 
 // withoutJSONDecodeError returns text, the text of err, with the text of the
 // first *json.UnmarshalTypeError and the first *json.SyntaxError err's chain
-// holds replaced by fixed text. go-containerregistry v0.22.1 returns a token
-// response's decode error as encoding/json gives it, and that error can quote
-// a number from the response, such as an expires_in that does not fit an int.
+// holds replaced by fixed text, because either can quote text from the
+// registry's response.
 func withoutJSONDecodeError(err error, text string) string {
+	// go-containerregistry v0.22.1 returns a token response's decode error as
+	// encoding/json gives it, such as for an expires_in that does not fit an
+	// int.
 	if typeErr, ok := stderrors.AsType[*json.UnmarshalTypeError](err); ok {
 		text = strings.ReplaceAll(text, typeErr.Error(), jsonDecodeNote)
 	}
