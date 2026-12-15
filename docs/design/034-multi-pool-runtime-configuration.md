@@ -41,20 +41,25 @@ remain shared through the ClusterPolicy.
 
 ### Goals
 
-- Identify pools independently of GPU model and list order, with explicit node
-  selection and supported tolerations.
-- Generate shared components once and preserve each pool's supplied or resolved
-  software settings in every affected component.
-- Keep unrelated pool resources stable when a pool is edited or removed. Shared
-  resources may change to reflect membership, capabilities or existing optional
-  cluster-level sizing. Reordering alone must not change configuration.
-- Preserve legacy generation without pool input, and support a single pool
-  through the new path without implicitly migrating existing clusters.
-- Save pool definitions and effective settings in the recipe so bundling does
-  not depend on the original input file.
-- Reject invalid inputs, conflicting shared settings and configuration that
-  existing chart/controller APIs cannot express. Never silently discard a pool
-  setting or replace it with a global value.
+AICR should:
+
+- Allow cluster operators to specify criteria independently for each node pool,
+  with pool identity independent of GPU model and list order, and use those
+  criteria to select configuration from the AICR catalog.
+- Generate Helm values and Kubernetes resources from those selections that
+  apply each pool's configuration to the intended nodes and configure shared
+  components once.
+- Generate deterministic, predictable configuration: the same inputs and catalog
+  version should produce the same output, regardless of pool list order. Editing
+  or removing a pool should preserve unrelated pools' generated resources,
+  except where shared configuration must change.
+- Preserve existing behavior when no pool input is supplied, while supporting a
+  single pool through the new interface without implicitly migrating existing
+  clusters.
+- Report invalid, conflicting or unsupported configuration clearly, rather than
+  silently discarding a pool setting or substituting a cluster-wide value.
+
+### Initial scope
 
 Initial fixtures use fresh pools, whole GPUs, one GPU model per node and
 GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool;
