@@ -1093,38 +1093,23 @@ func TestReleasePreflightRejectsMovedCurrentTag(t *testing.T) {
 	}
 }
 
-// operator-versions revalidates every image, not only the ones it promotes.
 func TestReleasePromotionRejectsPostPreflightAliasMutationWithoutWrites(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name    string
-		phase   []string
-		mutated string
-	}{
-		{name: "full promotion", mutated: "performance"},
-		{name: "operator-versions, image it does not promote", phase: []string{"operator-versions"}, mutated: "aicr"},
+	fixture := newStableReleaseFixture(t)
+	mapPath := filepath.Join(fixture.dir, "digests.json")
+	writeDigestMap(t, mapPath, fixture.digests)
+	validated := filepath.Join(fixture.dir, "validated.json")
+	result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "preflight", mapPath, validated)
+	if result.err != nil {
+		t.Fatalf("stable preflight failed: %v\n%s", result.err, result.output)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			fixture := newStableReleaseFixture(t)
-			mapPath := filepath.Join(fixture.dir, "digests.json")
-			writeDigestMap(t, mapPath, fixture.digests)
-			validated := filepath.Join(fixture.dir, "validated.json")
-			result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "preflight", mapPath, validated)
-			if result.err != nil {
-				t.Fatalf("stable preflight failed: %v\n%s", result.err, result.output)
-			}
-			appendFile(t, fixture.digestState, releaseImages[tc.mutated]+":latest\tsha256:"+strings.Repeat("f", 64)+"\n")
-			args := append([]string{"promote", validated}, tc.phase...)
-			result = runScript(t, fixture.environment(), ".github/scripts/release-images.sh", args...)
-			if result.err == nil {
-				t.Fatalf("promotion accepted post-preflight latest mutation\n%s", result.output)
-			}
-			if mutations := readOptional(t, fixture.mutations); mutations != "" {
-				t.Errorf("post-preflight mutation caused partial writes: %s", mutations)
-			}
-		})
+	appendFile(t, fixture.digestState, releaseImages["performance"]+":latest\tsha256:"+strings.Repeat("f", 64)+"\n")
+	result = runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated)
+	if result.err == nil {
+		t.Fatalf("promotion accepted post-preflight latest mutation\n%s", result.output)
+	}
+	if mutations := readOptional(t, fixture.mutations); mutations != "" {
+		t.Errorf("post-preflight mutation caused partial writes: %s", mutations)
 	}
 }
 
@@ -1256,50 +1241,36 @@ func TestReleasePromotionDefersLatestUntilEveryVersionIsVerified(t *testing.T) {
 	}
 }
 
-// The release workflow promotes the operator gate's version aliases before
-// the gate and every other alias after release-check: operator-versions
-// writes only the gate's version aliases, and the later full promotion
-// writes the remaining version aliases before any latest (#3859).
-func TestReleaseStablePromotionSplitsOperatorVersionsFromTheRest(t *testing.T) {
+// One promotion writes every version alias, then every latest, and the
+// script takes no phase argument.
+func TestReleaseStablePromotionWritesEveryVersionThenLatest(t *testing.T) {
 	t.Parallel()
 	fixture := newStableReleaseFixture(t)
 	mapPath := filepath.Join(fixture.dir, "digests.json")
 	writeDigestMap(t, mapPath, fixture.digests)
 	validated := filepath.Join(fixture.dir, "validated.json")
-	preflight := func() {
-		t.Helper()
-		if result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "preflight", mapPath, validated); result.err != nil {
-			t.Fatalf("stable preflight failed: %v\n%s", result.err, result.output)
-		}
-	}
-
-	preflight()
-	result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated, "operator-versions")
-	if result.err != nil {
-		t.Fatalf("operator version promotion failed: %v\n%s", result.err, result.output)
-	}
-	early := strings.TrimSpace(readOptional(t, fixture.mutations))
-	if got, want := writtenAliases(t, early), operatorGateAliases(fixture.releaseTag); !slices.Equal(got, want) {
-		t.Fatalf("operator-versions wrote %v, want %v", got, want)
-	}
-
-	preflight()
-	if result = runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated); result.err != nil {
-		t.Fatalf("full promotion failed: %v\n%s", result.err, result.output)
-	}
-	all := strings.TrimSpace(readOptional(t, fixture.mutations))
-	want := heldAliases(fixture.releaseTag)
-	for _, key := range sortedReleaseImageKeys() {
-		want = append(want, releaseImages[key]+":latest")
-	}
-	if got := writtenAliases(t, strings.TrimPrefix(all, early)); !slices.Equal(got, want) {
-		t.Fatalf("full promotion wrote %v, want %v", got, want)
+	if result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "preflight", mapPath, validated); result.err != nil {
+		t.Fatalf("stable preflight failed: %v\n%s", result.err, result.output)
 	}
 
 	for _, phase := range []string{"versions", "latest"} {
-		if result = runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated, phase); result.err == nil {
-			t.Errorf("promotion accepted the unknown phase %q", phase)
+		if result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated, phase); result.err == nil {
+			t.Errorf("promotion accepted the phase argument %q", phase)
 		}
+	}
+	if mutations := readOptional(t, fixture.mutations); mutations != "" {
+		t.Fatalf("a rejected phase argument caused writes: %s", mutations)
+	}
+
+	if result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validated); result.err != nil {
+		t.Fatalf("promotion failed: %v\n%s", result.err, result.output)
+	}
+	want := versionAliases(fixture.releaseTag)
+	for _, key := range sortedReleaseImageKeys() {
+		want = append(want, releaseImages[key]+":latest")
+	}
+	if got := writtenAliases(t, readOptional(t, fixture.mutations)); !slices.Equal(got, want) {
+		t.Fatalf("promotion wrote %v, want %v", got, want)
 	}
 }
 
@@ -1397,20 +1368,11 @@ func TestReleasePromotionPrereleaseWritesOnlyVersionAliases(t *testing.T) {
 	}
 	validatedPath := filepath.Join(fixture.dir, "validated.json")
 	writeJSON(t, validatedPath, validated)
-	result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validatedPath, "operator-versions")
-	if result.err != nil {
-		t.Fatalf("operator version promotion failed: %v\n%s", result.err, result.output)
-	}
-	early := strings.TrimSpace(readOptional(t, fixture.mutations))
-	if got, want := writtenAliases(t, early), operatorGateAliases(fixture.releaseTag); !slices.Equal(got, want) {
-		t.Fatalf("operator-versions wrote %v, want %v", got, want)
-	}
-	result = runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validatedPath)
+	result := runScript(t, fixture.environment(), ".github/scripts/release-images.sh", "promote", validatedPath)
 	if result.err != nil {
 		t.Fatalf("promote failed: %v\n%s", result.err, result.output)
 	}
-	rest := strings.TrimPrefix(strings.TrimSpace(readOptional(t, fixture.mutations)), early)
-	if got, want := writtenAliases(t, rest), heldAliases(fixture.releaseTag); !slices.Equal(got, want) {
+	if got, want := writtenAliases(t, readOptional(t, fixture.mutations)), versionAliases(fixture.releaseTag); !slices.Equal(got, want) {
 		t.Fatalf("prerelease promotion wrote %v, want %v and no latest", got, want)
 	}
 }
@@ -1672,10 +1634,6 @@ func expectedReleaseAssets(tag string) []map[string]any {
 		"aicrd_" + version + "_linux_arm64.sbom.json",
 		"aicrd_" + version + "_linux_arm64.sbom.json.sigstore.json",
 		"aicr_checksums.txt",
-		"kubectl-aicr-darwin-amd64",
-		"kubectl-aicr-darwin-arm64",
-		"kubectl-aicr-linux-amd64",
-		"kubectl-aicr-linux-arm64",
 		"recipe-catalog.sigstore.json",
 		"THIRD_PARTY_NOTICES.md",
 	}
@@ -2045,24 +2003,12 @@ func sortedReleaseImageKeys() []string {
 	return slices.Sorted(maps.Keys(releaseImages))
 }
 
-// operatorGateAliases and heldAliases are the version aliases promoted before
-// and after the operator gate, in the script's image order.
-func operatorGateAliases(releaseTag string) []string {
-	var aliases []string
+// versionAliases are the version aliases of every release image, in the
+// script's image order.
+func versionAliases(releaseTag string) []string {
+	aliases := make([]string, 0, len(releaseImages))
 	for _, key := range sortedReleaseImageKeys() {
-		if slices.Contains(operatorGateKeys, key) {
-			aliases = append(aliases, releaseImages[key]+":"+releaseTag)
-		}
-	}
-	return aliases
-}
-
-func heldAliases(releaseTag string) []string {
-	var aliases []string
-	for _, key := range sortedReleaseImageKeys() {
-		if !slices.Contains(operatorGateKeys, key) {
-			aliases = append(aliases, releaseImages[key]+":"+releaseTag)
-		}
+		aliases = append(aliases, releaseImages[key]+":"+releaseTag)
 	}
 	return aliases
 }

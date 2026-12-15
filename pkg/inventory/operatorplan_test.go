@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -30,11 +32,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/yaml"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
-	"aicr.run/pkg/operator/engine/argocd"
-	"aicr.run/pkg/operator/plan"
 )
 
 const (
@@ -504,79 +505,49 @@ func TestArgoApplicationsVersionsOperatorApplications(t *testing.T) {
 	}
 }
 
-// TestOperatorPlanReadsWhatTheOperatorWrites builds the Application and its
-// plan with the operator's own writers, so a change to the labels,
-// annotations, data key or document shape the read depends on fails here
-// rather than on a cluster.
-func TestOperatorPlanReadsWhatTheOperatorWrites(t *testing.T) {
-	target := argocd.Target{Namespace: "argocd", Project: "aicr", RuntimeName: "default"}
-	valuesJSON := []byte(`{}`)
-	values := plan.ValuesContent("gpu-operator", valuesJSON)
-	doc := &plan.Document{
-		SchemaVersion: plan.SchemaVersion,
-		RuntimeUID:    "0b8f4a52-5f2e-4b8c-9d3a-2f6c1e7a9b10",
-		Engine:        plan.EngineArgoCD,
-		EnginePolicy:  "argocd.v1",
-		Provenance:    plan.Provenance{Source: plan.SourceResolved, OperatorVersion: "v0.0.0-dev", AICRVersion: "v1.2.0"},
-		Recipe: &plan.Recipe{
-			Name:         "h100-eks-ubuntu-training",
-			ConfigMapRef: plan.DigestedRef{ConfigMap: "aicr-recipe-aaaaaaaaaaaaaaaa", Digest: opPlanDigestB},
-		},
-		Releases: []plan.Release{{
-			ID: "gpu-operator", Component: "gpu-operator", Phase: plan.PhasePrimary, TargetNamespace: "gpu-operator",
-			Chart: plan.Chart{
-				Source: plan.ChartMirrored, Repository: "oci://registry.example.com/charts/gpu-operator",
-				Version: "v26.7.2", Digest: opDigestDeployed,
-				Upstream: &plan.UpstreamChart{Repository: "https://helm.ngc.nvidia.com/nvidia", ArchiveDigest: opDigestNext},
-			},
-			Values:   values.Ref(),
-			OwnsCRDs: true,
-		}},
-	}
-	digest, err := plan.ComputeDesiredStateDigest(doc)
+// operatorObject loads an object the operator wrote, captured from its v1.5.0
+// writers in testdata/operator-plans.
+func operatorObject(t *testing.T, name string) *unstructured.Unstructured {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "operator-plans", name))
 	if err != nil {
-		t.Fatalf("ComputeDesiredStateDigest() error = %v", err)
+		t.Fatalf("read fixture %s: %v", name, err)
 	}
-	doc.DesiredStateDigest = digest
-	app, err := argocd.Application(target, doc, &doc.Releases[0], valuesJSON)
+	doc, err := yaml.YAMLToJSON(data)
 	if err != nil {
-		t.Fatalf("Application() error = %v", err)
+		t.Fatalf("convert fixture %s: %v", name, err)
 	}
-	app = syncedAt(t, app, opDigestDeployed)
-	rebuilt, _, err := argocd.Rebuild(target, doc.RuntimeUID, []unstructured.Unstructured{*app})
-	if err != nil {
-		t.Fatalf("Rebuild() error = %v", err)
+	object := &unstructured.Unstructured{}
+	if err := object.UnmarshalJSON(doc); err != nil {
+		t.Fatalf("decode fixture %s: %v", name, err)
 	}
-	planObject := func(t *testing.T, d *plan.Document) *unstructured.Unstructured {
-		t.Helper()
-		cm, err := plan.ToConfigMap(d, testOperatorNamespace, target.RuntimeName)
-		if err != nil {
-			t.Fatalf("ToConfigMap() error = %v", err)
-		}
-		object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cm)
-		if err != nil {
-			t.Fatalf("convert plan ConfigMap: %v", err)
-		}
 
-		return &unstructured.Unstructured{Object: object}
-	}
+	return object
+}
+
+// TestOperatorPlanReadsWhatTheOperatorWrites reads an Application and its
+// resolved and rebuilt plans as the operator's v1.5.0 writers produced them, so
+// a change to the labels, annotations, data key or document shape the read
+// depends on fails here rather than on a cluster.
+func TestOperatorPlanReadsWhatTheOperatorWrites(t *testing.T) {
+	app := syncedAt(t, operatorObject(t, "application.yaml"), opDigestDeployed)
 
 	tests := []struct {
 		name     string
-		plan     *plan.Document
+		plan     string
 		want     string
 		wantCode errors.ErrorCode
 		wantText string
 	}{
-		{name: "a resolved plan versions the Application", plan: doc, want: "v26.7.2"},
+		{name: "a resolved plan versions the Application", plan: "plan-resolved.yaml", want: "v26.7.2"},
 		{
-			name: "a rebuilt plan alone does not", plan: rebuilt, wantCode: errors.ErrCodeNotFound,
+			name: "a rebuilt plan alone does not", plan: "plan-rebuilt.yaml", wantCode: errors.ErrCodeNotFound,
 			wantText: "rebuilt from its Applications records no chart versions",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := argoClient(app.DeepCopy(), planObject(t, tt.plan))
+			client := argoClient(app.DeepCopy(), operatorObject(t, tt.plan))
 			got, err := argoApplications(context.Background(), client, argoTestScope(), testOperatorNamespace)
 			if tt.wantCode != "" {
 				if code := errorstest.ReportedCode(err); code != tt.wantCode {

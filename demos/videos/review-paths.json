@@ -5,7 +5,8 @@
     "pkg/cli/recipe.go",
     "pkg/cli/bundle.go",
     "pkg/cli/validate.go",
-    "docs/integrator/data-flow.md"
+    "docs/integrator/data-flow.md",
+    "pkg/cli/upgrade_check.go"
   ],
   "02": [
     "docs/user/artifact-verification.md",
@@ -51,14 +52,6 @@
     "pkg/constraints/",
     "pkg/validator/v1/validation_input.go",
     "recipes/validators/catalog.yaml"
-  ],
-  "08": [
-    "docs/operator/index.md",
-    "api/operator/v1alpha1/clusterruntime_types.go",
-    "pkg/operator/controller/resolver.go",
-    "pkg/operator/controller/rollout.go",
-    "pkg/operator/controller/validation.go",
-    "pkg/operator/engine/argocd/adapter.go"
   ],
   "09": [
     "docs/integrator/go-library.md",
@@ -198,57 +191,6 @@
     "pkg/validator/v1/validation_input.go",
     "pkg/recipe/validation.go",
     "recipes/validators/catalog.yaml"
-  ],
-  "27": [
-    "docs/operator/argocd.md",
-    "pkg/operator/engine/argocd/adapter.go",
-    "pkg/operator/engine/argocd/application.go",
-    "pkg/operator/controller/rollout.go"
-  ],
-  "28": [
-    "docs/operator/operations.md",
-    "api/operator/v1alpha1/runtimerollout_types.go",
-    "pkg/operator/controller/approval.go",
-    "pkg/operator/controller/assessment.go",
-    "pkg/operator/controller/rollout.go",
-    "charts/aicr-operator/templates/admission-state.yaml"
-  ],
-  "29": [
-    "docs/operator/operations.md",
-    "api/operator/v1alpha1/clusterruntime_types.go",
-    "pkg/operator/controller/rollout.go",
-    "pkg/operator/controller/approval.go",
-    "pkg/operator/engine/argocd/adapter.go"
-  ],
-  "30": [
-    "docs/operator/operations.md",
-    "api/operator/v1alpha1/clusterruntime_types.go",
-    "pkg/operator/plan/digest.go",
-    "pkg/operator/plan/content.go",
-    "pkg/operator/controller/assessment.go",
-    "pkg/operator/controller/rollout.go"
-  ],
-  "31": [
-    "docs/operator/cli-reference.md",
-    "cmd/kubectl-aicr/main.go",
-    "pkg/operator/plan/content.go",
-    "pkg/operator/registry/bundle.go",
-    "pkg/operator/evidence/binding.go",
-    "pkg/operator/controller/validation.go"
-  ],
-  "32": [
-    "docs/operator/lifecycle.md",
-    "pkg/operator/controller/adoption.go",
-    "pkg/operator/controller/deletion.go",
-    "pkg/operator/engine/argocd/rebuild.go",
-    "docs/operator/operations.md"
-  ],
-  "33": [
-    "docs/operator/index.md",
-    "pkg/operator/registry/mirror.go",
-    "pkg/operator/registry/bundle.go",
-    "pkg/operator/engine/argocd/application.go",
-    "charts/aicr-operator/values.yaml"
   ],
   "34": [
     "docs/user/api-reference.md",

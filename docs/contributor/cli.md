@@ -433,7 +433,9 @@ a breaking change to a frozen surface and it owes the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy): ship the deprecation
 with a warning first, remove it only after the window, and add an entry to
 [`docs/user/deprecations.md`](../user/deprecations.md). Regenerate the golden
-only once the removal is actually due.
+only once the removal is actually due. The exception is a flag that belongs to
+a preview component and goes in the release that removes it; `RELEASE.md` says
+what that removal owes instead.
 
 **Framework-injected surface is covered separately.** `renderSurface` walks
 `RootCommand()`, which is the tree *before* urfave performs setup, so the

@@ -1,0 +1,13 @@
+attestations:
+  - attestedAt: 2026-12-15T04:48:21Z
+    bundle:
+      digest: sha256:780748f17b682b897ffa836960940ac0a89f3ba7aee0d1601cebca0d2dcefeac
+      oci: ghcr.io/atif1996/aicr-evidence:gb300-mistral-ubuntu-training-gpustack-mistral-managed-94786e378e9e
+      predicateType: https://aicr.run/recipe-evidence/v4
+    signer:
+      identity: 10677309+atif1996@users.noreply.github.com
+      issuer: https://github.com/login/oauth
+      rekorLogIndex: 251887852
+profile: gpuStack=mistral-managed
+recipe: gb300-mistral-ubuntu-training-gpustack-mistral-managed
+schemaVersion: 1.0.0

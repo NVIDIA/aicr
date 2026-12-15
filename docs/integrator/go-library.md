@@ -2489,7 +2489,13 @@ Versioning][semver]:
 Nothing in `pkg/client/v1` is removed without first being marked deprecated for
 the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-— two minor releases before v1.0, and after v1.0 the next major.
+— two minor releases before v1.0, and after v1.0 the next major. The one
+exception is an identifier that belongs to a preview component and acts only on
+state that component wrote: it may go in the release that removes the
+component, announced in
+[`docs/user/deprecations.md`](https://github.com/NVIDIA/aicr/blob/main/docs/user/deprecations.md)
+and the release notes rather than by a `// Deprecated:` marker (see
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
 
 A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 

@@ -39,7 +39,7 @@
     },
     {
       "voice": [
-        "As your cluster changes, the optional AICR Operator coordinates rollouts.",
+        "As your cluster changes, check each upgrade with AICR before you roll it out.",
         "Argo CD applies the changes."
       ]
     },
@@ -114,7 +114,7 @@
     {
       "start": 43.43,
       "end": 48.39,
-      "text": "As your cluster changes, the optional AICR Operator coordinates rollouts."
+      "text": "As your cluster changes, check each upgrade with AICR before you roll it out."
     },
     {
       "start": 48.87,

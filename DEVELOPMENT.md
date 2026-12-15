@@ -654,7 +654,7 @@ See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troublesh
 
 ## AICR Operator
 
-The opt-in AICR Operator ([ADR-027](docs/design/027-aicr-operator.md)) lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`, and its user documentation is in [docs/operator](docs/operator/index.md).
+The opt-in AICR Operator lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`.
 
 Its unit and envtest suites run in `make test`. The targets below cover the rest; the kind suites need Docker, kind, Helm, yq and envsubst.
 
@@ -711,7 +711,7 @@ The merge gate runs `make operator-check-generated` and `make operator-envtest-f
 | `make build` | Build binaries for current OS/arch |
 | `make image` | Build and push aicr container image (Ko) |
 | `make image-validators` | Build and push per-phase validator images (Docker) |
-| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator, `aicr-gate`, and Operator (`aicr-operator`, `aicr-registry`) images are built by `.github/workflows/on-tag.yaml`) |
+| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator and `aicr-gate` images are built by `.github/workflows/on-tag.yaml`) |
 | `make bump-major` | Bump major version (1.2.3 → 2.0.0) |
 | `make bump-minor` | Bump minor version (1.2.3 → 1.3.0) |
 | `make bump-patch` | Bump patch version (1.2.3 → 1.2.4) |

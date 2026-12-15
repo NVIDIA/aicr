@@ -61,11 +61,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # The operator's release builds accept only these tags
-          # (pkg/operator/version), and a failing operator blocks the release.
-          SEMVER_TAG_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.?(0|[1-9][0-9]*))?$'
+          SEMVER_TAG_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
           if [[ ! "${TAG}" =~ ${SEMVER_TAG_PATTERN} ]]; then
-            echo "::error::release tag is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc)N: ${TAG}"
+            echo "::error::release tag is not valid SemVer: ${TAG}"
             exit 1
           fi
           CANDIDATE_TAG="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -687,8 +685,6 @@ jobs:
       packages: read
     outputs:
       digest_map: ${{ steps.resolve.outputs.digest_map }}
-      aicr_image: ${{ steps.aicr.outputs.image }}
-      aicr_validator_images: ${{ steps.aicr.outputs.validator_images }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -720,29 +716,6 @@ jobs:
           .github/scripts/release-images.sh resolve candidate-digests.json
           digest_map="$(jq -cS . candidate-digests.json)"
           echo "digest_map=${digest_map}" >> "$GITHUB_OUTPUT"
-
-      # The operator chart defaults to this tag's AICR (#3560), pinned by the
-      # digests resolved above rather than by reading the tags again.
-      - name: Pin the operator's AICR images
-        id: aicr
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          pin() {
-            local digest
-            digest="$(jq -er --arg key "$1" '.[$key]' candidate-digests.json)"
-            [[ "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::no digest for $1 in the digest map" >&2; return 1; }
-            printf '%s:%s@%s' "$2" "${RELEASE_TAG}" "${digest}"
-          }
-          image="$(pin aicr ghcr.io/nvidia/aicr)"
-          deployment="$(pin deployment ghcr.io/nvidia/aicr-validators/deployment)"
-          conformance="$(pin conformance ghcr.io/nvidia/aicr-validators/conformance)"
-          performance="$(pin performance ghcr.io/nvidia/aicr-validators/performance)"
-          {
-            echo "image=${image}"
-            echo "validator_images=${deployment},${conformance},${performance}"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Upload candidate digest map
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -796,114 +769,15 @@ jobs:
       candidate_tag: ${{ needs.detect.outputs.candidate_tag }}
       digest_map: ${{ needs.resolve-candidates.outputs.digest_map }}
 
-
   # =============================================================================
-  # AICR integrity: require resolution, the image and source checks, and
-  # attestation to all succeed before any immutable version alias is published
-  # =============================================================================
-
-  aicr-check:
-    name: AICR Integrity Check
-    runs-on: ubuntu-24.04
-    needs: [resolve-candidates, image-checks, attest]
-    if: always()
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Check AICR security gates
-        env:
-          RESOLVE_RESULT: ${{ needs.resolve-candidates.result }}
-          IMAGE_CHECKS_RESULT: ${{ needs.image-checks.result }}
-          ATTEST_RESULT: ${{ needs.attest.result }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [[ "${RESOLVE_RESULT}" != "success" || \
-            "${IMAGE_CHECKS_RESULT}" != "success" || \
-            "${ATTEST_RESULT}" != "success" ]]; then
-            echo "::error::AICR security gates did not all succeed for ${TAG}."
-            echo "::error::Candidate aliases remain non-public; repair the failure and rerun this tag."
-            exit 1
-          fi
-
-          echo "AICR integrity check passed."
-
-  # The operator qualifies against this tag's AICR, which resolves its
-  # validator and gate images by the release tag at run time, so those four
-  # version aliases exist before the operator gate (release-images.sh
-  # OPERATOR_GATE_KEYS). The operator runs the aicr image by digest, so the
-  # aicr, aicrd and aiperf-bench version aliases wait for release-check with
-  # :latest and the GitHub release (promote-images, publish), and a release
-  # the operator gate stops publishes no user-facing version tag (#3859). A
-  # failed operator gate still leaves the validator and gate version aliases
-  # without a release; a fix needs a new tag.
-  promote-versions:
-    name: Promote Operator Gate Version Aliases
-    runs-on: ubuntu-24.04
-    needs: [detect, resolve-candidates, aicr-check]
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-      attestations: read
-    concurrency:
-      group: aicr-release-image-alias-promotion
-      cancel-in-progress: false
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Authenticate to registry
-        uses: ./.github/actions/ghcr-login
-
-      - name: Setup crane
-        uses: ./.github/actions/setup-build-tools
-        with:
-          install_crane: 'true'
-          crane_version: ${{ steps.versions.outputs.crane }}
-
-      - name: Preflight image promotion
-        env:
-          CANDIDATE_TAG: ${{ needs.detect.outputs.candidate_tag }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          IS_PRERELEASE: ${{ needs.detect.outputs.is_prerelease }}
-          GITHUB_SHA: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
-          DIGEST_MAP: ${{ needs.resolve-candidates.outputs.digest_map }}
-          AICR_NETWORK_TIMEOUT_SECONDS: '120'
-        run: |
-          set -euo pipefail
-          printf '%s\n' "${DIGEST_MAP}" > candidate-digests.json
-          .github/scripts/release-images.sh preflight \
-            candidate-digests.json validated-digests.json
-
-      - name: Promote the operator gate's version aliases
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          IS_PRERELEASE: ${{ needs.detect.outputs.is_prerelease }}
-          GH_TOKEN: ${{ github.token }}
-          AICR_NETWORK_TIMEOUT_SECONDS: '120'
-        run: |
-          set -euo pipefail
-          .github/scripts/release-images.sh promote validated-digests.json operator-versions
-
-  # =============================================================================
-  # Integrity: require the AICR gates, the operator gate's version aliases and
-  # every operator check to succeed before the remaining version aliases,
-  # :latest, the operator and the GitHub release
+  # Integrity: require resolution, the image and source checks, and attestation
+  # to all succeed before any image alias or the GitHub release is published
   # =============================================================================
 
   release-check:
     name: Release Integrity Check
     runs-on: ubuntu-24.04
-    needs: [resolve-candidates, image-checks, attest, promote-versions, operator-candidate, operator-checks, operator-check-results, operator-reproducible, operator-lifecycle, operator-validation]
+    needs: [resolve-candidates, image-checks, attest]
     if: always()
     timeout-minutes: 5
     permissions:
@@ -914,560 +788,21 @@ jobs:
           RESOLVE_RESULT: ${{ needs.resolve-candidates.result }}
           IMAGE_CHECKS_RESULT: ${{ needs.image-checks.result }}
           ATTEST_RESULT: ${{ needs.attest.result }}
-          PROMOTE_VERSIONS_RESULT: ${{ needs.promote-versions.result }}
-          OPERATOR_CANDIDATE_RESULT: ${{ needs.operator-candidate.result }}
-          OPERATOR_CHECKS_RESULT: ${{ needs.operator-checks.result }}
-          OPERATOR_CHECK_RESULTS_RESULT: ${{ needs.operator-check-results.result }}
-          OPERATOR_REPRODUCIBLE_RESULT: ${{ needs.operator-reproducible.result }}
-          OPERATOR_LIFECYCLE_RESULT: ${{ needs.operator-lifecycle.result }}
-          OPERATOR_VALIDATION_RESULT: ${{ needs.operator-validation.result }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [[ "${RESOLVE_RESULT}" != "success" || \
             "${IMAGE_CHECKS_RESULT}" != "success" || \
-            "${ATTEST_RESULT}" != "success" || \
-            "${PROMOTE_VERSIONS_RESULT}" != "success" || \
-            "${OPERATOR_CANDIDATE_RESULT}" != "success" || \
-            "${OPERATOR_CHECKS_RESULT}" != "success" || \
-            "${OPERATOR_CHECK_RESULTS_RESULT}" != "success" || \
-            "${OPERATOR_REPRODUCIBLE_RESULT}" != "success" || \
-            "${OPERATOR_LIFECYCLE_RESULT}" != "success" || \
-            "${OPERATOR_VALIDATION_RESULT}" != "success" ]]; then
+            "${ATTEST_RESULT}" != "success" ]]; then
             echo "::error::Release security gates did not all succeed for ${TAG}."
-            echo "::error::The aicr, aicrd and aiperf-bench version aliases, latest, the operator and the GitHub release stay unpublished; repair the failure and rerun this tag."
+            echo "::error::Candidate aliases remain non-public; repair the failure and rerun this tag."
             exit 1
           fi
 
           echo "Release integrity check passed."
 
   # =============================================================================
-  # AICR Operator (preview, ADR-027): one candidate of the tagged source, built
-  # as OCI layouts, the deterministically packaged chart and the
-  # kubectl-aicr binaries (tools/operator-candidate). Its chart defaults to
-  # this tag's AICR images, by the digests resolve-candidates pinned; once
-  # promote-versions has published the validator and gate version aliases, the
-  # lifecycle check runs the operator with them and the validation check runs
-  # the validator images. Its images get the same checks as every release image;
-  # release-check fails closed on its build, image checks, reproducibility,
-  # lifecycle and validation, so they gate the remaining version aliases and
-  # :latest too. It is
-  # published and attested only after
-  # promote-images, and publish waits for it, so a failing operator blocks the
-  # release.
-  # =============================================================================
-
-  operator-candidate:
-    name: Operator Candidate
-    runs-on: ubuntu-24.04
-    needs: [detect, tests, resolve-candidates]
-    timeout-minutes: 30
-    outputs:
-      artifact: ${{ steps.name.outputs.name }}
-    permissions:
-      contents: read
-      id-token: write
-      security-events: write
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version: ${{ steps.versions.outputs.go }}
-          cache: false
-
-      # The candidate build's modules come through Artifactory like the rest
-      # of the release, all of them in the warm step.
-      - name: Configure the DGXC Go proxy
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Assert the proxy is actually in front
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          [ "${proxy}" = "${expected}" ] \
-            || { echo "::error::GOPROXY is '${proxy}', expected exactly '${expected}'"; exit 1; }
-          [ "$(go env GOSUMDB)" != off ] \
-            || { echo "::error::GOSUMDB=off; modules would not be verified against the transparency log"; exit 1; }
-
-      - name: Install Helm and yq
-        uses: ./.github/actions/setup-build-tools
-        with:
-          install_helm: 'true'
-          helm_version: ${{ steps.versions.outputs.helm }}
-          install_yq: 'true'
-          yq_version: ${{ steps.versions.outputs.yq }}
-
-      - name: Warm the module cache through the proxy
-        shell: bash
-        run: go mod download
-
-      # A fresh token for ko's modules, so a slow proxy does not hold both
-      # fetches to one ~15-minute credential (see build-ko).
-      - name: Refresh the proxy credential
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      # ko resolves outside the main module, so `go mod download` fetches none
-      # of its modules; this builds it from its pinned source (#3860).
-      - name: Install ko through the proxy
-        shell: bash
-        run: make operator-candidate-deps
-
-      # setup-dgxc-goproxy left a live Artifactory token in $RUNNER_TEMP
-      # (see build-ko). Nothing after this contacts the proxy.
-      - name: Remove the proxy credential
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
-
-      # Also checks the candidate for credential material and that its
-      # linux/amd64 operator refuses development settings. GOPROXY=off fails a
-      # build that needs a module the steps above did not fetch, so no fetch
-      # can outlive the proxy token.
-      - name: Build the operator candidate
-        env:
-          CANDIDATE_VERSION: ${{ github.ref_name }}
-          CANDIDATE_REPOSITORY: ghcr.io/nvidia/aicr-operator
-          CANDIDATE_REGISTRY_REPOSITORY: ghcr.io/nvidia/aicr-registry
-          CANDIDATE_AICR_VERSION: ${{ github.ref_name }}
-          CANDIDATE_AICR_IMAGE: ${{ needs.resolve-candidates.outputs.aicr_image }}
-          CANDIDATE_AICR_VALIDATOR_IMAGES: ${{ needs.resolve-candidates.outputs.aicr_validator_images }}
-        run: GOPROXY=off make operator-candidate
-
-      # Before release-check, so a finding stops promotion and every push.
-      - name: Malware scan the kubectl-aicr binaries
-        uses: ./.github/actions/malware-scan
-        with:
-          scan_path: dist/candidate/plugin/
-          category: 'clamav-operator-plugin'
-
-      - name: Name the candidate artifact
-        id: name
-        env:
-          CANDIDATE_TAG: ${{ needs.detect.outputs.candidate_tag }}
-        run: echo "name=aicr-operator-candidate-${CANDIDATE_TAG}-attempt-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the candidate
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: ${{ steps.name.outputs.name }}
-          path: dist/candidate
-          retention-days: 30
-          if-no-files-found: error
-
-  # The tagged source builds the operator candidate byte for byte twice, the
-  # second time with an empty Go build cache (tools/operator-candidate verify).
-  # It runs beside operator-candidate and gates publishing.
-  operator-reproducible:
-    name: Operator Reproducibility
-    runs-on: ubuntu-24.04
-    needs: [detect, tests, resolve-candidates]
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version: ${{ steps.versions.outputs.go }}
-          cache: false
-
-      - name: Configure the DGXC Go proxy
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Assert the proxy is actually in front
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          [ "${proxy}" = "${expected}" ] \
-            || { echo "::error::GOPROXY is '${proxy}', expected exactly '${expected}'"; exit 1; }
-          [ "$(go env GOSUMDB)" != off ] \
-            || { echo "::error::GOSUMDB=off; modules would not be verified against the transparency log"; exit 1; }
-
-      - name: Install Helm and yq
-        uses: ./.github/actions/setup-build-tools
-        with:
-          install_helm: 'true'
-          helm_version: ${{ steps.versions.outputs.helm }}
-          install_yq: 'true'
-          yq_version: ${{ steps.versions.outputs.yq }}
-
-      - name: Warm the module cache through the proxy
-        shell: bash
-        run: go mod download
-
-      - name: Refresh the proxy credential
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Install ko through the proxy
-        shell: bash
-        run: make operator-candidate-deps
-
-      - name: Remove the proxy credential
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
-
-      - name: Build the candidate twice and compare
-        env:
-          CANDIDATE_VERSION: ${{ github.ref_name }}
-          CANDIDATE_REPOSITORY: ghcr.io/nvidia/aicr-operator
-          CANDIDATE_REGISTRY_REPOSITORY: ghcr.io/nvidia/aicr-registry
-          CANDIDATE_AICR_VERSION: ${{ github.ref_name }}
-          CANDIDATE_AICR_IMAGE: ${{ needs.resolve-candidates.outputs.aicr_image }}
-          CANDIDATE_AICR_VALIDATOR_IMAGES: ${{ needs.resolve-candidates.outputs.aicr_validator_images }}
-        run: GOPROXY=off make operator-candidate-verify
-
-  # The lifecycle scenarios from the newest published release older than this
-  # tag, attestations verified, upgraded to this candidate, run through a
-  # rollout with deployment validation required, rolled back and uninstalled
-  # in the documented order (make operator-qualify-published). The published
-  # operator runs its own AICR and the candidate this tag's, so the upgrade
-  # moves AICR as the chart defaults do. A failure blocks the remaining
-  # version aliases, :latest and publishing, as ADR-027 requires of an
-  # operator gate; the validator and gate version aliases are already
-  # promoted. It runs third-party images on privileged kind nodes, so it
-  # holds neither the release's OIDC identity nor the Go proxy's credential;
-  # its modules come from the default proxy, as the PR lanes' do, and it
-  # publishes nothing.
-  operator-lifecycle:
-    name: Operator Lifecycle from the Published Release
-    runs-on: ubuntu-24.04
-    needs: [detect, operator-candidate, promote-versions]
-    timeout-minutes: 75
-    permissions:
-      contents: read
-      attestations: read
-      packages: read
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the kind cluster
-        uses: ./.github/actions/operator-kind
-        with:
-          kubernetes: newest
-
-      - name: Download the candidate
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: ${{ needs.operator-candidate.outputs.artifact }}
-          path: dist/candidate
-
-      - name: Qualify the upgrade from the published release
-        env:
-          OPERATOR_E2E_REQUIRED: '1'
-          OPERATOR_KIND_IMAGE_CACHE: ${{ runner.temp }}/kind-images
-          GH_TOKEN: ${{ github.token }}
-          PUBLISHED_BELOW: ${{ github.ref_name }}
-        run: make operator-qualify-published
-
-      - name: Operator logs
-        if: ${{ failure() || cancelled() }}
-        run: |
-          kubectl --kubeconfig .operator-e2e/kubeconfig -n aicr-system logs deployment/aicr-operator --tail=300 || true
-          kubectl --kubeconfig .operator-e2e/kubeconfig get clusterruntimes,runtimerollouts -o yaml || true
-
-      - name: Delete kind cluster
-        if: ${{ always() }}
-        run: make operator-kind-down
-
-  # Deployment validation with this tag's AICR (#3560). The operator e2e
-  # suite runs this tag's AICR image as operator-built Jobs, recipe through
-  # validation, with the stamped validator images; each validator runs by the
-  # version alias promote-versions published, its evidence names the pinned
-  # tags, each tag resolves to its pinned digest, and the operator's evidence
-  # binding reads back. operator-lifecycle covers install, upgrade and
-  # rollout, and the candidate operator's own validation stage (#3646). Like
-  # it, this runs third-party images on privileged kind nodes, holds no
-  # release identity and publishes nothing.
-  operator-validation:
-    name: Operator Validation with the Tag's AICR
-    runs-on: ubuntu-24.04
-    needs: [detect, resolve-candidates, promote-versions]
-    timeout-minutes: 50
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the kind cluster
-        uses: ./.github/actions/operator-kind
-        with:
-          kubernetes: newest
-
-      - name: Run the operator e2e suite with this tag's AICR
-        env:
-          OPERATOR_E2E_REQUIRED: '1'
-          AICR_E2E_VERSION: ${{ github.ref_name }}
-          AICR_E2E_IMAGE: ${{ needs.resolve-candidates.outputs.aicr_image }}
-          AICR_E2E_VALIDATOR_IMAGES: ${{ needs.resolve-candidates.outputs.aicr_validator_images }}
-        run: make operator-e2e
-
-      - name: Delete kind cluster
-        if: ${{ always() }}
-        run: make operator-kind-down
-
-  # The operator and in-cluster registry images, checked from the candidate's
-  # local layouts before anything is pushed (.github/workflows/check-operator.yaml).
-  operator-checks:
-    name: Operator Image Checks
-    needs: [operator-candidate, image-checks]
-    permissions:
-      actions: read
-      attestations: write
-      contents: read
-      id-token: write
-      security-events: write
-    uses: ./.github/workflows/check-operator.yaml
-    with:
-      artifact: ${{ needs.operator-candidate.outputs.artifact }}
-      source_checks_artifact: ${{ needs.image-checks.outputs.source_checks_artifact }}
-      source_checks_digest: ${{ needs.image-checks.outputs.source_checks_digest }}
-
-  # check-operator.yaml signs each operator platform digest's check results
-  # into the attestation store only, because nothing is pushed yet, so they
-  # are verified here against the candidate's own manifest blobs. release-check
-  # needs this job, so a refusal stops the release before promote-images moves
-  # any user-facing alias, as the operator gate does (#3859).
-  operator-check-results:
-    name: Verify Operator Check Results
-    runs-on: ubuntu-24.04
-    needs: [detect, operator-candidate, operator-checks]
-    timeout-minutes: 10
-    permissions:
-      attestations: read
-      contents: read
-    steps:
-      - name: Download the candidate
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: ${{ needs.operator-candidate.outputs.artifact }}
-          path: dist/candidate
-
-      - name: Verify the operator check results
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          CANDIDATE: dist/candidate
-          PREDICATE_TYPE: https://in-toto.io/attestation/test-result/v0.1
-          SIGNER: NVIDIA/aicr/.github/workflows/check-operator.yaml
-          REQUIRED_CHECKS: '["image-malware-scan","image-secret-scan","image-vulnerability-scan","source-codeql","source-license-check"]'
-        run: |
-          set -euo pipefail
-          for pair in operator=image registry=registry-image; do
-            field="${pair%%=*}"
-            layout="${CANDIDATE}/${pair#*=}"
-            platforms="$(jq -r --arg field "${field}" '.[$field].platforms | to_entries[] | "\(.key)\t\(.value)"' "${CANDIDATE}/candidate.json")"
-            if [[ "$(cut -f1 <<<"${platforms}" | sort | paste -sd, -)" != "linux/amd64,linux/arm64/v8" ]]; then
-              echo "::error::candidate.json must list exactly linux/amd64 and linux/arm64/v8 for ${field}"
-              exit 1
-            fi
-            while IFS=$'\t' read -r platform digest; do
-              if [[ ! "${digest}" =~ ^sha256:([0-9a-f]{64})$ ]]; then
-                echo "::error::${field} ${platform} digest is not a sha256 digest"
-                exit 1
-              fi
-              blob="${layout}/blobs/sha256/${BASH_REMATCH[1]}"
-              if [[ ! -f "${blob}" || -L "${blob}" ]]; then
-                echo "::error::${field} ${platform} manifest ${digest} is not in the candidate layout"
-                exit 1
-              fi
-              if ! verified="$(timeout --foreground 120s gh attestation verify "${blob}" </dev/null \
-                --repo NVIDIA/aicr \
-                --signer-workflow "${SIGNER}" \
-                --source-ref "refs/tags/${TAG}" \
-                --source-digest "${GITHUB_SHA}" \
-                --predicate-type "${PREDICATE_TYPE}" \
-                --deny-self-hosted-runners \
-                --format json)"; then
-                echo "::error::check results verification failed for ${field} ${platform} ${digest}"
-                exit 1
-              fi
-              if ! jq -e --argjson required "${REQUIRED_CHECKS}" '
-                any(.[]; .verificationResult.statement.predicate as $p |
-                  $p.result == "PASSED" and
-                  (($p.passedTests // []) | sort) == $required and
-                  (($p.failedTests // []) | length) == 0)
-              ' <<<"${verified}" > /dev/null; then
-                echo "::error::${field} ${platform} ${digest} has no check results that passed all of ${REQUIRED_CHECKS}"
-                exit 1
-              fi
-              echo "${field} ${platform} ${digest}: check results verified"
-            done <<<"${platforms}"
-          done
-
-  operator-publish:
-    name: Publish Operator Artifacts
-    runs-on: ubuntu-24.04
-    needs: [detect, release-check, promote-images, operator-candidate, operator-checks, operator-reproducible, operator-lifecycle]
-    timeout-minutes: 20
-    outputs:
-      digests: ${{ steps.digests.outputs.digests }}
-    permissions:
-      contents: write
-      # setup-dgxc-goproxy mints its Artifactory credential through OIDC.
-      id-token: write
-      packages: write
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load versions
-        id: versions
-        uses: ./.github/actions/load-versions
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version: ${{ steps.versions.outputs.go }}
-          cache: false
-
-      - name: Configure the DGXC Go proxy
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Assert the proxy is actually in front
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          [ "${proxy}" = "${expected}" ] \
-            || { echo "::error::GOPROXY is '${proxy}', expected exactly '${expected}'"; exit 1; }
-          [ "$(go env GOSUMDB)" != off ] \
-            || { echo "::error::GOSUMDB=off; modules would not be verified against the transparency log"; exit 1; }
-
-      - name: Warm the module cache through the proxy
-        shell: bash
-        run: go mod download
-
-      - name: Download the candidate
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: ${{ needs.operator-candidate.outputs.artifact }}
-          path: dist/candidate
-
-      - name: Check the candidate is this tag
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="$(jq -r '.version' dist/candidate/candidate.json)"
-          commit="$(jq -r '.source.commit' dist/candidate/candidate.json)"
-          if [[ "${version}" != "${TAG}" || "${commit}" != "${GITHUB_SHA}" ]]; then
-            echo "::error::the candidate is ${version} at ${commit}, not ${TAG} at ${GITHUB_SHA}"
-            exit 1
-          fi
-
-      # Publishing the same candidate again is a no-op, so a rerun converges;
-      # a tag that already names other content is refused.
-      - name: Push the operator and registry images and the chart
-        id: push
-        env:
-          CANDIDATE_REGISTRY_USERNAME: ${{ github.actor }}
-          CANDIDATE_REGISTRY_PASSWORD: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          go run ./tools/operator-release push -dir dist/candidate -chart-registry ghcr.io/nvidia/charts | tee -a "$GITHUB_OUTPUT"
-
-      # attest-operator.yaml attests these exact digests: each image index
-      # and platform manifest from the candidate, and the chart as pushed.
-      - name: Record the published digests
-        id: digests
-        env:
-          IMAGE_DIGEST: ${{ steps.push.outputs.image-digest }}
-          REGISTRY_DIGEST: ${{ steps.push.outputs.registry-digest }}
-          CHART_DIGEST: ${{ steps.push.outputs.chart-digest }}
-        run: |
-          set -euo pipefail
-          digests="$(jq -cS -e \
-            --arg operator "${IMAGE_DIGEST}" --arg registry "${REGISTRY_DIGEST}" --arg chart "${CHART_DIGEST}" '{
-              operator: $operator,
-              "operator-amd64": .operator.platforms["linux/amd64"],
-              "operator-arm64": .operator.platforms["linux/arm64/v8"],
-              registry: $registry,
-              "registry-amd64": .registry.platforms["linux/amd64"],
-              "registry-arm64": .registry.platforms["linux/arm64/v8"],
-              chart: $chart
-            }' dist/candidate/candidate.json)"
-          echo "digests=${digests}" >> "$GITHUB_OUTPUT"
-      # The draft release build-ko created; publish requires these names
-      # (expected_release_asset_names in release-images.sh).
-      - name: Attach the kubectl-aicr binaries to the release
-        env:
-          TAG: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "${TAG}" dist/candidate/plugin/kubectl-aicr-* --clobber --repo "${GITHUB_REPOSITORY}"
-
-      # setup-dgxc-goproxy left a live Artifactory token in $RUNNER_TEMP
-      # (see build-ko).
-      - name: Remove the proxy credential
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
-
-  # CycloneDX SBOM, OpenVEX and provenance for the operator's images, and
-  # provenance for its chart and plugin, from the reusable workflow so the
-  # provenance is SLSA Build Level 3, like AICR's images.
-  operator-attest:
-    name: Attest Operator Artifacts
-    needs: [operator-publish, operator-candidate]
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    uses: ./.github/workflows/attest-operator.yaml
-    with:
-      digests: ${{ needs.operator-publish.outputs.digests }}
-      plugin_artifact: ${{ needs.operator-candidate.outputs.artifact }}
-
-  # =============================================================================
-  # Promote: after the operator gate, preflight all public aliases again, then
-  # converge them to exact digests. promote-versions already published the
-  # operator gate's version aliases, so this publishes the aicr, aicrd and
-  # aiperf-bench version aliases, then converges :latest for a stable release.
+  # Promote: preflight all public aliases, then converge them to exact digests
   # =============================================================================
 
   promote-images:
@@ -1533,7 +868,7 @@ jobs:
   publish:
     name: Publish Release
     runs-on: ubuntu-24.04
-    needs: [detect, promote-images, operator-publish, operator-attest]
+    needs: [detect, promote-images]
     timeout-minutes: 5
     permissions:
       contents: write
@@ -1869,18 +1204,8 @@ jobs:
       - image-checks
       - attest
       - attach-source
-      - aicr-check
-      - promote-versions
       - release-check
       - promote-images
-      - operator-candidate
-      - operator-checks
-      - operator-check-results
-      - operator-reproducible
-      - operator-lifecycle
-      - operator-validation
-      - operator-publish
-      - operator-attest
       - publish
       - publish-homebrew
       - notify
@@ -1899,18 +1224,8 @@ jobs:
           RESOLVE: ${{ needs.resolve-candidates.result }}
           IMAGE_CHECKS: ${{ needs.image-checks.result }}
           ATTEST: ${{ needs.attest.result }}
-          AICR_CHECK: ${{ needs.aicr-check.result }}
-          PROMOTE_VERSIONS: ${{ needs.promote-versions.result }}
           RELEASE_CHECK: ${{ needs.release-check.result }}
           PROMOTE: ${{ needs.promote-images.result }}
-          OPERATOR_CANDIDATE: ${{ needs.operator-candidate.result }}
-          OPERATOR_CHECKS: ${{ needs.operator-checks.result }}
-          OPERATOR_CHECK_RESULTS: ${{ needs.operator-check-results.result }}
-          OPERATOR_REPRODUCIBLE: ${{ needs.operator-reproducible.result }}
-          OPERATOR_LIFECYCLE: ${{ needs.operator-lifecycle.result }}
-          OPERATOR_VALIDATION: ${{ needs.operator-validation.result }}
-          OPERATOR_PUBLISH: ${{ needs.operator-publish.result }}
-          OPERATOR_ATTEST: ${{ needs.operator-attest.result }}
           PUBLISH: ${{ needs.publish.result }}
           HOMEBREW: ${{ needs.publish-homebrew.result }}
           NOTIFY: ${{ needs.notify.result }}
@@ -1940,18 +1255,8 @@ jobs:
             echo "| Resolve Candidate Digests | ${RESOLVE} |"
             echo "| Release Checks (license, CodeQL, vulnerability, malware, secret) and Signed Results | ${IMAGE_CHECKS} |"
             echo "| Attestation | ${ATTEST} |"
-            echo "| AICR Check | ${AICR_CHECK} |"
-            echo "| Operator Gate Version Aliases | ${PROMOTE_VERSIONS} |"
             echo "| Release Check | ${RELEASE_CHECK} |"
-            echo "| Remaining Version Aliases and latest | ${PROMOTE} |"
-            echo "| Operator Candidate | ${OPERATOR_CANDIDATE} |"
-            echo "| Operator Image Checks and Signed Results | ${OPERATOR_CHECKS} |"
-            echo "| Operator Check Results Verified | ${OPERATOR_CHECK_RESULTS} |"
-            echo "| Operator Reproducibility | ${OPERATOR_REPRODUCIBLE} |"
-            echo "| Operator Lifecycle | ${OPERATOR_LIFECYCLE} |"
-            echo "| Operator Validation | ${OPERATOR_VALIDATION} |"
-            echo "| Operator Publish | ${OPERATOR_PUBLISH} |"
-            echo "| Operator Attestation | ${OPERATOR_ATTEST} |"
+            echo "| Image Promotion | ${PROMOTE} |"
             echo "| Publish | ${PUBLISH} |"
             echo "| Third-Party Source | ${ATTACH_SOURCE} |"
             echo "| Homebrew | ${HOMEBREW} |"
