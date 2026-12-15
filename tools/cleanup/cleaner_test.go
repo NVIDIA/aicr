@@ -427,6 +427,20 @@ func TestRunWithoutHelm(t *testing.T) {
 			wantErr:  "holds 7 AICR helm releases (gpu-operator/a, gpu-operator/b, gpu-operator/c, gpu-operator/d, gpu-operator/e, and 2 more)",
 		},
 		{
+			name: "a record left by helm uninstall --keep-history proceeds",
+			opts: options{assumeYes: true},
+			inv: records(inventory.Record{Source: "helm", Name: "gpu-operator", Namespace: "gpu-operator",
+				InstallNamespace: "gpu-operator", Status: helmStatusUninstalled}),
+			wantOutput: []string{helmMissing, `msg="AICR cleanup complete"`},
+		},
+		{
+			name:     "a read refused by RBAC stops cleanup with its code",
+			opts:     options{assumeYes: true},
+			inv:      &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: errors.New(errors.ErrCodeUnauthorized, "cannot list secrets")}},
+			wantCode: errors.ErrCodeUnauthorized,
+			wantErr:  "could not be checked for AICR helm releases",
+		},
+		{
 			name:     "a failed read stops cleanup with its code",
 			opts:     options{assumeYes: true},
 			inv:      &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: errors.New(errors.ErrCodeTimeout, "list secrets timed out")}},
@@ -784,8 +798,6 @@ func TestRunReportsStuckValidationNamespace(t *testing.T) {
 	}
 }
 
-// A failed release in defaults.ValidationNamespace, which a --data overlay
-// can place there, keeps phase 2 from deleting the namespace and its record.
 // Without helm, a release record in defaults.ValidationNamespace, which a
 // --data overlay can place there, stops cleanup before phase 2 deletes it.
 func TestRunWithoutHelmChecksValidationNamespace(t *testing.T) {
@@ -815,6 +827,19 @@ func TestRunWithoutHelmChecksValidationNamespace(t *testing.T) {
 	}
 }
 
+// A failed release in defaults.ValidationNamespace, which a --data overlay
+// can place there, keeps phase 2 from deleting the namespace and its record.
+func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
+	f := newFixture(nil, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true, keepNamespaces: true}).run(context.Background(), confirmed)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+	f.wantOutput(t, "name=dynamographdeployments.nvidia.com service=dynamo-system/op")
+}
+
 func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
 	key := defaults.ValidationNamespace + "/gpu-operator"
 	for _, keepCRDs := range []bool{false, true} {
@@ -838,6 +863,25 @@ func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
 				t.Errorf("remaining CRDs = %q, want all %d", got, len(clusterCRDs()))
 			}
 		})
+	}
+}
+
+func TestRunWithoutHelmCanceledDuringRecordRead(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := f.cleaner(options{assumeYes: true})
+	c.helm = nil
+	c.readRecords = func(context.Context, inventory.Options) (inventory.Releases, error) {
+		cancel()
+		return inventory.Releases{}, errors.New(errors.ErrCodeInternal, "list secrets failed")
+	}
+
+	err := c.run(ctx, confirmed)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+		t.Errorf("canceled run mutated the cluster: %q", got)
 	}
 }
 
@@ -885,6 +929,8 @@ func TestHelmFailureCause(t *testing.T) {
 		{"unstructured error", context.Canceled, ""},
 		{"no stderr", errors.New(errors.ErrCodeInternal, "boom"), ""},
 		{"only the Error block", withStderr("Error: failed to delete release: x\nmore"), ""},
+		{"indented Error line", withStderr("cause\n  Error: failed"), "\n  helm| cause"},
+		{"Error: inside a cause line", withStderr("cause: Error: inner\nError: outer"), "\n  helm| cause: Error: inner"},
 		{"lines before Error", withStderr("  cause one\ncause two\nError: failed"), "\n  helm| cause one\n  helm| cause two"},
 		{"no Error line", withStderr("cause"), "\n  helm| cause"},
 		{"bounded on a rune boundary", withStderr("é" + long[1:]), "\n  helm| " + long[1:]},

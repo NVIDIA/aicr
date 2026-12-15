@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,13 +32,15 @@ import (
 // fakeInventory answers each deployer's read from its own entry, and records
 // the deployers it was asked for.
 type fakeInventory struct {
-	results map[inventory.Deployer]inventory.Releases
-	errs    map[inventory.Deployer]error
-	asked   []inventory.Deployer
+	results    map[inventory.Deployer]inventory.Releases
+	errs       map[inventory.Deployer]error
+	asked      []inventory.Deployer
+	components [][]inventory.Component // per read, in order
 }
 
 func (f *fakeInventory) read(_ context.Context, opts inventory.Options) (inventory.Releases, error) {
 	f.asked = append(f.asked, opts.Deployer)
+	f.components = append(f.components, opts.Components)
 	return f.results[opts.Deployer], f.errs[opts.Deployer]
 }
 
@@ -238,6 +241,7 @@ func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 	c.helm = nil
 	c.readReleases = inv.read
 	c.readRecords = inv.read
+	c.components = []inventory.Component{{Name: "gpu-operator", Namespace: "gpu-operator"}}
 
 	err := c.run(context.Background(), nil)
 
@@ -248,6 +252,9 @@ func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 	}
 	if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(inv.asked, want) {
 		t.Errorf("read the inventory under %q, want %q", inv.asked, want)
+	}
+	if len(inv.components) != 1 || !reflect.DeepEqual(inv.components[0], c.components) {
+		t.Errorf("read the inventory for components %v, want %v", inv.components, c.components)
 	}
 }
 

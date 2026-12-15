@@ -298,7 +298,7 @@ func TestReportStillTerminating(t *testing.T) {
 			crds: []string{"dynamographdeployments.nvidia.com"},
 			want: leftovers{notDeleted: []string{"customresourcedefinitions/dynamographdeployments.nvidia.com"}},
 			wantOutput: []string{
-				`msg="CRD was not deleted, see the delete failure above" name=dynamographdeployments.nvidia.com`,
+				`msg="CRD still exists and is not marked for deletion" name=dynamographdeployments.nvidia.com`,
 			},
 		},
 		{
@@ -347,15 +347,20 @@ func TestDeleteCRDsFailedDeleteIsCheckedButNotRescued(t *testing.T) {
 
 func TestReportStillTerminatingGetErrorIsNotGone(t *testing.T) {
 	f := crdFixture()
-	f.kube.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+	unavailable := func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
-	})
-
-	want := leftovers{unconfirmed: []string{"namespace/monitoring"}}
-	if got := f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), nil, []string{"monitoring"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("reportStillTerminating() = %q, want a Get error counted as not confirmed gone", got)
 	}
-	f.wantOutput(t, `msg="could not confirm the namespace is gone" namespace=monitoring`)
+	f.kube.PrependReactor("get", "namespaces", unavailable)
+	f.dyn.PrependReactor("get", crdGVR.Resource, unavailable)
+
+	want := leftovers{unconfirmed: []string{"customresourcedefinitions/podcliques.grove.io", "namespace/monitoring"}}
+	got := f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), []string{"podcliques.grove.io"}, []string{"monitoring"})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("reportStillTerminating() = %+v, want each Get error counted as not confirmed gone", got)
+	}
+	f.wantOutput(t,
+		`msg="could not confirm the CRD is gone" name=podcliques.grove.io`,
+		`msg="could not confirm the namespace is gone" namespace=monitoring`)
 }
 
 func TestRunChecksCRDWhoseDeleteTimedOut(t *testing.T) {

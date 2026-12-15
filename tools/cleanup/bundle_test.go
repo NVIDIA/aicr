@@ -19,6 +19,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -302,6 +303,9 @@ func TestSetScope(t *testing.T) {
 			}
 			if c.bundle != tt.bundle {
 				t.Errorf("bundle = %v, want %v", c.bundle, tt.bundle)
+			}
+			if tt.bundle != nil && !reflect.DeepEqual(c.owners, tt.bundle.owners) {
+				t.Errorf("owners = %+v, want the bundle's %+v", c.owners, tt.bundle.owners)
 			}
 		})
 	}

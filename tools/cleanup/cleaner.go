@@ -284,6 +284,15 @@ func releasesIn(releases []string, ns string) []string {
 	return names
 }
 
+// reportedCode returns the code err reports, or ErrCodeInternal when it
+// carries none.
+func reportedCode(err error) errors.ErrorCode {
+	if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+		return se.Code
+	}
+	return errors.ErrCodeInternal
+}
+
 // transientCode returns the code err reports when it is ErrCodeTimeout or
 // ErrCodeUnavailable, so a retryable failure keeps its exit code, and
 // ErrCodeInternal otherwise.
@@ -311,7 +320,7 @@ func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
 			c.log.Warn("could not check the cluster for AICR helm releases", "error", err)
 			return nil
 		}
-		return errors.Wrap(transientCode(err),
+		return errors.Wrap(reportedCode(err),
 			"helm is not installed and the cluster could not be checked for AICR helm releases, "+
 				"so cleanup stopped before changing the cluster. Install helm and retry", err)
 	case len(found) == 0:
@@ -334,8 +343,9 @@ func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
 // releaseRecords reads the cluster's Helm release records, as helm is not
 // installed, and returns the namespace/name of each AICR release that
 // deleting CRDs would strand: a record under the Helm naming, or one carrying
-// the AICR stamp, in one of recordNamespaces, not excluded and not left to
-// Flux.
+// the AICR stamp, in one of recordNamespaces, not excluded, not left to Flux,
+// and not left by helm uninstall --keep-history, which holds nothing
+// installed.
 func (c *cleaner) releaseRecords(ctx context.Context) ([]string, error) {
 	if c.readRecords == nil {
 		return nil, errors.New(errors.ErrCodeUnavailable, "no helm release record reader")
@@ -352,7 +362,7 @@ func (c *cleaner) releaseRecords(ctx context.Context) ([]string, error) {
 	for _, rec := range records {
 		ns := rec.InstallNamespace
 		_, inScope := slices.BinarySearch(c.recordNamespaces, ns)
-		if managedBy(inventory.DeployerHelm, rec) != "" || c.excludedNS(ns) || !inScope {
+		if rec.Status == helmStatusUninstalled || managedBy(inventory.DeployerHelm, rec) != "" || c.excludedNS(ns) || !inScope {
 			continue
 		}
 		found = append(found, ns+"/"+rec.Name)
@@ -711,7 +721,7 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 			c.log.Warn("could not confirm the CRD is gone", "name", name, "error", err)
 		case obj.GetDeletionTimestamp() == nil:
 			left.notDeleted = append(left.notDeleted, crdGVR.Resource+"/"+name)
-			c.log.Warn("CRD was not deleted, see the delete failure above", "name", name)
+			c.log.Warn("CRD still exists and is not marked for deletion", "name", name)
 		default:
 			left.terminating = append(left.terminating, crdGVR.Resource+"/"+name)
 			c.log.Warn("CRD still terminating, so reinstalling its operator fails until it is gone. "+

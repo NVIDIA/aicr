@@ -861,6 +861,11 @@ Some namespaces are kept without any flag:
 - Every phase 4 namespace, when helm is not installed, or when `helm list`
   fails under `--dry-run`. Without the release list, cleanup cannot tell which
   namespaces hold releases it would orphan.
+- A namespace, `aicr-validation` included, holding an AICR release whose
+  `helm uninstall` failed and whose record may remain. Deleting the namespace
+  would delete the record, and the next run would delete the release's CRDs.
+  See "When Cleanup Stops Before Changing the Cluster" and the end-of-run
+  check below.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
@@ -868,6 +873,11 @@ agent's Job, ServiceAccount, Role and RoleBinding. The snapshot agent's
 staging ConfigMap (`aicr-agent-snapshot-<runID>`) is left in place.
 
 ### When Cleanup Stops Before Changing the Cluster
+
+The exit codes in this section and below are those of a built `tools/cleanup`
+binary (`go build -o cleanup ./tools/cleanup`). `make cleanup` runs it with
+`go run`, which exits 1 for any non-zero exit of the program, and make then
+exits 2.
 
 Deleting the CRDs of a release that is still installed leaves the release
 unremovable, since helm can no longer map its custom resources. So cleanup
