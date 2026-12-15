@@ -533,9 +533,9 @@ type validationConfig struct {
 // validationCancellationBudget covers the shared phase cleanup window, the pod
 // termination wait that keeps per-run RBAC alive through the validator pod's
 // SIGTERM grace, and the separate privileged RBAC/data teardown window
-// (125s: 2x30s + 60s grace + 5s margin). Partial output cannot renew it. The
-// operator's validation Job gives its pod a termination grace above it
-// (defaults.ValidationCancellationBudget).
+// (125s: 2x30s + 60s grace + 5s margin). Partial output cannot renew it. A
+// Job running the CLI gives its pod a termination grace above it
+// (defaults.ValidateJobTerminationGrace).
 const validationCancellationBudget = defaults.ValidationCancellationBudget
 
 type validationCancellation struct {

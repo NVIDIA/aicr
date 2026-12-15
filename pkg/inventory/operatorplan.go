@@ -36,8 +36,8 @@ import (
 // What the AICR Operator writes on its Argo CD Applications and plan
 // ConfigMaps (api/operator/v1alpha1, pkg/operator/plan). They are read as data,
 // as Argo CD's objects are, so the aicr binary carries no operator code;
-// TestOperatorPlanReadsWhatTheOperatorWrites holds them to the operator's own
-// encoder.
+// TestOperatorPlanReadsWhatTheOperatorWrites holds them to objects the
+// operator's v1.5.0 writers produced.
 const (
 	operatorManagedByLabel      = "app.kubernetes.io/managed-by"
 	operatorManagedByValue      = "aicr-operator"

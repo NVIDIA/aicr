@@ -35,7 +35,7 @@ readonly TESTS=(
 	TestBaseCoverageViewMatchesEmbedded
 	TestChangedPinsHaveUpgradeRecords
 	TestManualRecordsNameTheirApplyStep
-	TestManualRecordsFitTheOperatorsHold
+	TestManualRecordsFitTheHeldStepLimits
 )
 
 mkdir -p "${TMP}/bin" "${TMP}/fixture/recipes"
