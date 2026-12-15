@@ -16,6 +16,7 @@ package talos
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -66,6 +68,53 @@ func TestNewCollectors_SharedConfigFetchesNodeOnce(t *testing.T) {
 
 	if got := gets.Load(); got != 1 {
 		t.Errorf("expected exactly 1 Node Get across both collectors, got %d", got)
+	}
+}
+
+func TestNewCollectors_NodeSourceContext(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kubeconfig string
+		uid        types.UID
+	}{
+		{name: "default path", uid: "node-uid"},
+		{name: "blank path", kubeconfig: " 	", uid: "node-uid"},
+		{name: "explicit path", kubeconfig: "unused-kubeconfig", uid: "node-uid"},
+		{name: "missing UID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "talos-node-0", UID: tc.uid},
+				Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{
+					ContainerRuntimeVersion: "containerd://1.7.20",
+					KubeletVersion:          "v1.32.4",
+					OSImage:                 "Talos (v1.7.6)",
+				}},
+			}
+			svc, osCol := NewCollectors(
+				WithClientSet(fake.NewSimpleClientset(node)),
+				WithNodeName(node.Name),
+				WithKubeconfigPath(tc.kubeconfig),
+			)
+			want := map[string]string{"kubernetes-node-name": node.Name}
+			if tc.uid != "" {
+				want["kubernetes-node-uid"] = string(tc.uid)
+			}
+			for _, collect := range []func(context.Context) (*measurement.Measurement, error){svc.Collect, osCol.Collect} {
+				got, err := collect(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Subtypes) == 0 {
+					t.Fatalf("no subtypes for %s", got.Type)
+				}
+				for _, subtype := range got.Subtypes {
+					if !maps.Equal(want, subtype.Context) {
+						t.Errorf("%s context = %v, want %v", subtype.Name, subtype.Context, want)
+					}
+				}
+			}
+		})
 	}
 }
 

@@ -102,7 +102,7 @@ func (c *OSCollector) Collect(ctx context.Context) (*measurement.Measurement, er
 		subs = append(subs, *ext)
 	}
 
-	c.cfg.annotateNodeSource(subs, node)
+	annotateNodeSource(subs, node)
 	return &measurement.Measurement{
 		Type:     measurement.TypeOS,
 		Subtypes: subs,

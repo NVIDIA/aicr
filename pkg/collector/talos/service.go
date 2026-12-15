@@ -79,7 +79,7 @@ func (s *ServiceCollector) Collect(ctx context.Context) (*measurement.Measuremen
 		buildContainerdSubtype(&node.Status.NodeInfo),
 		buildKubeletSubtype(&node.Status.NodeInfo),
 	}
-	s.cfg.annotateNodeSource(subs, node)
+	annotateNodeSource(subs, node)
 	return &measurement.Measurement{
 		Type:     measurement.TypeSystemD,
 		Subtypes: subs,

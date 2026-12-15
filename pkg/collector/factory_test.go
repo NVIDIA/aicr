@@ -244,8 +244,7 @@ func TestDefaultCollectorFactory_ExplicitKubeconfig(t *testing.T) {
 			}
 			if tc.name == "talos-os" || tc.name == "talos-service" {
 				if subtype.Context["kubernetes-node-name"] != node.Name ||
-					subtype.Context["kubernetes-node-uid"] != string(node.UID) ||
-					subtype.Context["kubernetes-source"] != "explicit-kubeconfig" {
+					subtype.Context["kubernetes-node-uid"] != string(node.UID) {
 
 					t.Errorf("unexpected Talos source context: %v", subtype.Context)
 				}

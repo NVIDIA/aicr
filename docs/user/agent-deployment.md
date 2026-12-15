@@ -137,7 +137,7 @@ aicr snapshot \
 ```
 
 **Available flags:**
-- `--kubeconfig`: Custom kubeconfig path (default: `~/.kube/config` or `$KUBECONFIG`). In local agent mode (`AICR_AGENT_MODE=true`), the explicit path selects the cluster for Kubernetes-backed collectors. Host-backed measurements describe the command-running host. Talos OS and service subtypes derive their readings from the selected API and record the Node name, UID when available, and kubeconfig source in their context.
+- `--kubeconfig`: Custom kubeconfig path (default: `~/.kube/config` or `$KUBECONFIG`). In local agent mode (`AICR_AGENT_MODE=true`), the explicit path selects the cluster for Kubernetes-backed collectors. Host-backed measurements describe the command-running host. Talos OS and service subtypes derive their readings from the selected API and record the Node name and UID (when available) in their context. Set `NODE_NAME` to a valid Node name in the selected cluster when collecting Talos measurements locally. If the local hostname is used as a fallback and does not match a Node, the Talos readings are absent.
 - `--namespace`: Deployment namespace (default: `default`)
 - `--image`: Container image (default: `ghcr.io/nvidia/aicr` tagged with the CLI's own version; dev and snapshot builds use `:latest`)
 - `--image-pull-secret`: Secret name for pulling the agent image from a private registry (repeatable)

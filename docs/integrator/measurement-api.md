@@ -133,6 +133,13 @@ All four keys remain in raw snapshots and `--full` evidence, and constraint
 evaluation reads them from the raw snapshot. The default minimal evidence
 policy drops them, because its `K8s.node` allowlist does not include them.
 
+## Talos Node Context
+
+Talos OS and service subtypes derive their readings from the same Kubernetes
+Node. Each subtype's `context` includes `kubernetes-node-name` and includes
+`kubernetes-node-uid` when the API supplies a UID. The values identify the
+Node independently of how the collector connects to the API.
+
 ## K8s workload-images shape
 
 `K8s.workload-images` records requested images from regular, init, and
