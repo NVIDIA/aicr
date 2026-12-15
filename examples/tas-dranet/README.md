@@ -53,23 +53,46 @@ the snippet):
     - feature-gates=GenericWorkload=true
   ```
 
-  Verify with `kubectl api-versions | grep scheduling.k8s.io/v1beta1`.
+  `kubectl api-versions | grep scheduling.k8s.io/v1beta1` only shows that the
+  API is served. It does not show that the gates are on; use the field checks
+  after the apply below.
 
 What a missing prerequisite does:
 
-- No API-server gate, or `scheduling.k8s.io/v1beta1` not served: `kubectl apply`
-  rejects the `PodGroup`.
+- `scheduling.k8s.io/v1beta1` not served: `kubectl apply` rejects the
+  `PodGroup`.
+- No `GenericWorkload` on `kube-apiserver`: the `PodGroup` apply fails, but the
+  pods are still created, with `spec.schedulingGroup` stripped, and schedule
+  one by one with no gang. The demo looks as if it ran.
+- No `TopologyAwareWorkloadScheduling` on `kube-apiserver`: the API server drops
+  `spec.schedulingConstraints`, so the `PodGroup` applies cleanly but carries no
+  constraint.
 - No scheduler gate: the pods are accepted and the topology constraint is
   silently ignored.
 - No controller-manager gate: the ResourceClaim controller refuses pods that
   carry `schedulingGroup.podGroupName`, so all four pods stay `Pending` and no
   `ResourceClaim` is created from the template.
 
+The API-server cases are silent, so after the apply confirm the objects kept
+their fields (commands in "Apply the workload").
+
 ```shell
 aicr recipe --data examples/tas-dranet \
   --service rke2 --accelerator vera-rubin-nvl72 --os ubuntu \
   --intent training --platform tas-dranet --output recipe.yaml
 aicr bundle --data examples/tas-dranet --recipe recipe.yaml --output ./bundles
+```
+
+The hardware bundle is the full Vera Rubin NVL72 RKE2 training stack, so follow
+its [setup guide](../../docs/integrator/rke2-vera-rubin-nvl72-setup.md) before
+installing it. Skipping the cluster prerequisites there has silent costs: the
+host `nvidia-imex` service must be masked on every GPU node or the ComputeDomain
+daemon never goes `Ready`, and the bundle's node customization reboots GPU
+nodes. A cluster already running the embedded Vera Rubin NVL72 RKE2 leaf needs
+only the Topograph component from this bundle:
+
+```shell
+(cd bundles/*-topograph && ./install.sh)
 ```
 
 Install the bundle, then check the labels below before applying the workload.
@@ -110,6 +133,10 @@ kubectl get deviceclass mlnx-cx9
 kubectl apply -f examples/tas-dranet/workload/tas-dranet-demo.yaml
 kubectl get pods -l app=train -o wide   # pods on 2+ nodes, one domain (see the note below)
 kubectl get podgroup train -o jsonpath='{.status.conditions[0].message}{"\n"}'
+
+# The API server silently drops fields whose gate is off. Both must print a value.
+kubectl get podgroup train -o jsonpath='{.spec.schedulingConstraints}{"\n"}'  # the topology key
+kubectl get pod train-0 -o jsonpath='{.spec.schedulingGroup}{"\n"}'           # the podGroupName
 kubectl get resourceclaim               # one allocated claim per pod
 ```
 
@@ -144,7 +171,9 @@ kind create cluster --config examples/tas-dranet/kind/kind-config.yaml \
 # Makes the Topograph node observer regenerate topology when a lab worker is
 # added or removed (nodeObserver.topograph.trigger.nodeSelector in the overlay).
 # Domain labels are still written once at install, because the chart's API-ready
-# trigger is on by default; the label only matters for later node changes.
+# trigger is on by default; for the topology refresh the label only matters for
+# later node changes. The negative test below also selects workers by it, so
+# apply it before running that test.
 kubectl label nodes -l '!node-role.kubernetes.io/control-plane' tas-lab=worker
 
 aicr recipe --data examples/tas-dranet --service kind \
@@ -184,6 +213,9 @@ without exercising the constraint. It ends in one `PASS` or `FAIL` line:
 ```shell
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
 kubectl wait --for=delete pod -l app=train --timeout=60s
+# The claim controller deletes the generated claims after their pods go; wait for
+# that, or the claim count below can still see them. (No claims left is fine.)
+kubectl wait --for=delete resourceclaim --all --timeout=60s 2>/dev/null || true
 
 # Preconditions, asserted: 4 workers with a non-empty domain, 4 dra.net slices
 # (one per worker), and no claims. The gang is applied only if all hold.
