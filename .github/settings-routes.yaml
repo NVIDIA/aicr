@@ -168,16 +168,4 @@ routes:
       - testing.component_test.nvml_mock_image
       - testing.component_test.nvml_mock_image_digest
       - testing.component_test.nvml_mock_version
-      - operator.aicr_version
-      - operator.aicr_version_range
-      - operator.aicr_image
-      - operator.aicr_validator_images.deployment
-      - operator.aicr_validator_images.performance
-      - operator.aicr_validator_images.conformance
-      - operator.aicr_e2e.*.version
-      - operator.aicr_e2e.*.image
-      - operator.aicr_e2e.*.validator_images
-      - operator.kind_node_image_floor
-      - operator.controller_gen
-      - operator.envtest_kubernetes_floor
     groups: []
