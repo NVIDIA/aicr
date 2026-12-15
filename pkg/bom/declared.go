@@ -129,11 +129,13 @@ func (i DeclaredImage) PinValues(dgst string) map[string]string {
 // digest, has both, has an empty pins, has a pin with no form or several or
 // that uses clearTag without digest, or has a blocker that is not an https
 // URL with a hostname and no credentials. i.Image must already have passed
-// validImageRef, so a digest is the only part of it ParseImageRef splits at @.
+// validImageRef.
 func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 	if i.Pins == nil && i.BlockedBy == nil {
 		return nil, nil
 	}
+	// A valid reference has no other @, so a digest is the only part of it
+	// ParseImageRef splits there.
 	if ParseImageRef(i.Image).Digest != "" {
 		return nil, stderrors.New("is already pinned by digest, so it takes neither pins nor blockedBy")
 	}
@@ -142,30 +144,35 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 }
 
 // ParseDeclaredImages decodes and validates the images.yaml document of the
-// named component. It returns an ErrCodeInvalidRequest error for an empty
-// document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, both charts and manifests
-// entries, a duplicate entry or image, a charts entry with no launched or
-// rendered image, a manifests entry with no launched image, a charts entry
-// with no launched image when component is in LaunchingComponents, a
-// manifests entry with no operatorImage or one that is not a valid reference
-// with a tag or digest, a launched image that is not a valid reference with a
-// tag or digest, or a template that does not parse. A
-// rendered image is also rejected when it has no tag or has a digest, has both
-// or neither of pins and a blockedBy, has an empty pins, has a pin with no form
-// or several or that sets clearTag without digest, names an empty, malformed
-// or overlapping path, or has a blockedBy that is not an https URL with a
-// hostname and no credentials. A launched image is also rejected when it has
-// both pins and a blockedBy, either one and a digest, or pins on a manifests
-// entry, or when its pins or blockedBy break a rule for a rendered image
-// other than needing one of them. Its pin paths may not overlap any other pin
-// path of its entry, except a pin identical to one of a rendered item of the
-// same image, written the same way. A launched or rendered image is also
-// rejected when its enabledBy is an empty string, is not a well-formed dotted
-// path, or equals, contains or lies under a path a launched or rendered image
-// of its entry pins, and a launched image of a manifests entry when its
-// enabledBy has a value. An enabledBy, pins or blockedBy with no value
-// decodes as absent.
+// named component. An enabledBy, pins or blockedBy with no value decodes as
+// absent. It returns an ErrCodeInvalidRequest error for:
+//
+//   - an empty document, an unknown field, a missing required field, or a
+//     second YAML document
+//   - a component other than component, both charts and manifests entries, or
+//     a duplicate entry or image
+//   - a charts entry with no launched or rendered image, a manifests entry
+//     with no launched image, or a charts entry with no launched image when
+//     component is in LaunchingComponents
+//   - a manifests entry with no operatorImage or one that is not a valid
+//     reference with a tag or digest
+//   - a launched image that is not a valid reference with a tag or digest, or
+//     a template that does not parse
+//   - a rendered image with no tag or with a digest, with both or neither of
+//     pins and a blockedBy, with an empty pins, with a pin that has no form or
+//     several or sets clearTag without digest, that names an empty, malformed
+//     or overlapping path, or with a blockedBy that is not an https URL with a
+//     hostname and no credentials
+//   - a launched image with both pins and a blockedBy, with either one and a
+//     digest, with pins on a manifests entry, or whose pins or blockedBy break
+//     a rule for a rendered image other than needing one of them
+//   - a launched pin path that overlaps any other pin path of its entry,
+//     except a pin identical to one of a rendered item of the same image,
+//     written the same way
+//   - an enabledBy of a launched or rendered image that is an empty string,
+//     is not a well-formed dotted path, or equals, contains or lies under a
+//     path a launched or rendered image of its entry pins
+//   - an enabledBy with a value on a launched image of a manifests entry
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
