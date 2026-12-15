@@ -51,6 +51,11 @@ Without that selector, receivers can land on any node. Then open `4317`,
 `4320`, and `8443` between every pair of pod security groups, in both
 directions, and within each.
 
+**Outbound rules.** These rules, like the [example](#example-nktp-rules) below,
+grant ingress to the receiver only. If a sender's pod security group restricts
+outbound traffic, also allow outbound TCP from it to the receiver's pod
+security group on the same port.
+
 **Kubelet probes.** The kubelet probes each collector's `health_check`
 extension on `13133` and its sidecar's on `13134`, from the node that hosts the
 pod. This is not traffic between pods. It matters only when pod security groups
@@ -69,15 +74,15 @@ group. So one node group can put its pods in more than one security group, and
 the receivers' security group depends on which nodes they land on. Check every
 `ENIConfig` that a system node uses.
 
-Find the security groups on the pod ENIs at both ends, and use those as both
-`--group-id` and `--source-group`:
+Find the security groups on the ENIs of the actual NKTP sender and receiver
+pods, and use those as both `--group-id` and `--source-group`:
 
 ```shell
 # Security groups per ENIConfig
 kubectl get eniconfigs -o custom-columns=NAME:.metadata.name,SG:.spec.securityGroups
 
 # Or the security groups on the ENI that carries a given pod IP
-POD_IP="10.0.12.34"  # replace with the IP of a pod on the node
+POD_IP="10.0.12.34"  # replace with the IP of an NKTP sender or receiver pod
 aws ec2 describe-network-interfaces \
   --filters "Name=addresses.private-ip-address,Values=${POD_IP}" \
   --query "NetworkInterfaces[*].Groups[*].GroupId" --output text
@@ -87,6 +92,11 @@ The pod IP lookup finds the ENI only when pod IPs are assigned as individual
 secondary addresses. With prefix delegation (`ENABLE_PREFIX_DELEGATION=true` on
 the `aws-node` DaemonSet), it can return nothing. Use the node's `ENIConfig`
 instead.
+
+**Security groups for pods.** With `ENABLE_POD_ENI=true` on `aws-node`, a
+`SecurityGroupPolicy` can give matching pods their own security groups. They
+override the `ENIConfig` groups and differ from the node's. So, with or without
+custom networking, take the groups from the ENIs of the NKTP pods themselves.
 
 The instance security groups, found as in the [example](#example) below, are
 the right ones only when pods share the node's ENI security groups. That is the
@@ -142,8 +152,10 @@ Probe each address from a pod pinned to a source node chosen per port:
 - `4317` to the gateway and watchdog addresses, and `8443` to the target
   allocator address: from a node outside the system node group, such as a GPU
   node, and from a node in each other pod security group.
-- `4320` to the watchdog addresses: from a system node other than the one the
-  target runs on, preferably one whose pods use a different security group.
+- `4320` to the watchdog addresses: from each node that runs a target
+  allocator, covering every pod security group the allocators use. Find them
+  with `kubectl get pods -n nktp -o wide | grep targetallocator`. This holds
+  with or without `--system-node-selector`.
 
 ```shell
 TARGET_POD_IP="10.0.12.34"                # replace with an address from the output above
@@ -155,6 +167,12 @@ kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
 ```
 
 A timeout on one address, with others reachable, is this failure.
+
+Without a `SecurityGroupPolicy`, pinning the node is enough: the probe pod gets
+the same security groups as the NKTP pods on that node. With one, the probe pod
+must match the policy too. Run it in `nktp` (`-n nktp`) with labels that the
+policy's selector matches (`--labels`), and confirm its ENI groups with the
+lookup above before trusting the result.
 
 ### Example NKTP rules
 
