@@ -84,6 +84,11 @@ terminal (a RestartPolicyAlways Deployment's pods keep Running, gang
 members the scheduler holds Pending), so the namespace is deleted with its pods.
 Run:ai gang residue follows the same rule: below the default floor a pod or
 PodGroup is kept while any gang pod of its run token is non-terminal.
+A scale scenario's load namespace is guarded differently, because it holds
+generated API objects rather than pods, so neither the pod guard nor the
+gang guard sees anything: it is kept while a validator Job carrying its run
+ID exists, and it waits out the same settle observation as a run-scoped
+object before it is deleted.
 Run-scoped objects are kept while a validator Job carrying their run ID
 exists in ANY namespace (a run started with -n another-ns owns
 cluster-scoped agent RBAC that this sweep would otherwise orphan). A --no-cleanup run's retained Jobs keep its
@@ -96,7 +101,8 @@ re-plans against the cluster's current state, then — while run-scoped
 candidates remain — lists the run-labeled Jobs and watches from the list's
 resourceVersion for up to about 5m30s (a conservative margin over the usual
 between-checks gap, not a proven bound) for a Job to appear, and re-plans
-once more against current state before deleting anything run-scoped;
+once more against current state before deleting anything run-scoped or any
+scale load namespace;
 a run that stays suspended while idle between checks for longer than that
 cannot be told from a dead one. An apiserver watch outlasts this window by
 far, so a watch that ends before it elapses is an anomaly: the apply aborts

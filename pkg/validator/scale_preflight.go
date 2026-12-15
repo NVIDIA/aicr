@@ -326,13 +326,18 @@ func (v *Validator) readRunnerConfig(ctx context.Context, entry v1.ScaleEntry) (
 			return "", nil, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf(
 				"reading runner config %q of scale check %q exceeded %s", ref, entry.Name, defaults.FileReadTimeout), err)
 		}
-		if !stderrors.Is(err, fs.ErrNotExist) {
-			// A mount that returns EIO or EACCES says nothing about the
-			// scenario. Reporting it as a contract defect tells the operator
-			// to edit a correct recipe, and tells a caller that retries
-			// infrastructure errors not to retry.
-			return "", nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf(
-				"failed to read runner config %q of scale check %q", ref, entry.Name))
+		// A provider that rejects the request itself — a file above the
+		// external-data size limit, a path that is not a regular file — has
+		// judged the reference, so it stays an authoring defect and joins the
+		// aggregation below. Anything else, such as a mount returning EIO or
+		// EACCES, says nothing about the scenario: reporting that as a
+		// contract defect tells the operator to edit a correct recipe, and
+		// tells a caller that retries infrastructure errors not to retry.
+		authoring := stderrors.Is(err, fs.ErrNotExist) ||
+			stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, ""))
+		if !authoring {
+			return "", nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf(
+				"failed to read runner config %q of scale check %q", ref, entry.Name), err)
 		}
 		return "", []string{fmt.Sprintf(
 			"scale check %q: runner.configRef %q could not be read from the data directory: %v", entry.Name, ref, err)}, nil

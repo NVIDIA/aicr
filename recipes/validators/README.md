@@ -74,9 +74,23 @@ scale:
       #   measurement: podLatencyQuantiles   # The runner's own vocabulary
     passConditions:
       - observation: nfd-pods       # Must name a declared observation
-        field: oomKills
+        field: oomKills             # Must be a field that observation's kind reports
         value: "== 0"               # pkg/constraints comparison syntax
 ```
+
+A condition's `field` is closed per observation kind, because missing data
+never satisfies a condition: a field the observation does not report would
+make the scenario permanently unpassable rather than rejected.
+
+| Observation kind | Fields a condition may read |
+|------------------|-----------------------------|
+| `podLifecycle` | `restarts`, `oomKills`, `evictions`, `failures` |
+| `readyTransition` | `readySeconds`, `unreadySeconds`, `transitions` |
+| `runnerMeasurement` | `value` |
+
+These field names are provisional: no runner produces them yet, and the PR
+that introduces one reconciles the two sides.
+
 
 ### Runners
 
