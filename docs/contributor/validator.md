@@ -210,6 +210,19 @@ per run. Per-phase containers are built from
 | `conformance` | Workload-specific requirements | DRA, gang scheduling, autoscaling |
 | `performance` | Cluster meets perf thresholds | NCCL bandwidth, AIPerf TTFT p99 |
 
+A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
+and the default run never include it, `--phase scale` must be the only phase,
+and a recipe opts in with `validation.scale.checks`. A scale check resolves to
+a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
+image or Job in this release. `Validator.PreflightScale` resolves the contract
+(opt-in, entry match, entry rules, enabled component references, and
+`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
+`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+`ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
+that retries an unavailable cluster must not retry it. `--no-cluster` reports
+the selected scenarios as skipped.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before
@@ -593,7 +606,7 @@ restore stop-on-first-failure behavior for cost-sensitive runs.
 is **not** a container-per-validator phase. Readiness runs as
 inline constraint evaluation in
 `pkg/validator/validator.go::checkReadiness` before any phase
-container is scheduled — see [Constraints](#constraints-declarative)
+container is scheduled (every phase except `scale`, which skips it) — see [Constraints](#constraints-declarative)
 above for how the evaluator works.
 
 ### Quick start
@@ -1809,7 +1822,7 @@ return; this is one of the two CLAUDE.md-sanctioned uses of `Background()`.
 
 `pkg/validator/validator.go::checkReadiness` evaluates the recipe's
 top-level `constraints` plus any `validation.readiness.constraints`
-*before* any phase runs. A parse error or a failing constraint returns
+*before* any phase runs (a `--phase scale` run skips it). A parse error or a failing constraint returns
 `ErrCodeInvalidRequest` and aborts the entire run. **Do not** `slog.Warn; continue` on an evaluator
 error — that masquerades a broken validation YAML as a passing
 constraint, which is an explicit anti-pattern in CLAUDE.md.

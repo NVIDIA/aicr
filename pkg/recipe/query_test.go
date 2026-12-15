@@ -15,9 +15,12 @@
 package recipe
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/serializer"
 )
 
@@ -600,6 +603,83 @@ func TestHydrateResultProjectsCatalogIdentity(t *testing.T) {
 			if err != nil || got != tt.want {
 				t.Errorf("Select(%q) = %v, %v; want %v", tt.selector, got, err, tt.want)
 			}
+		})
+	}
+}
+
+func TestHydrateResultValidationProjection(t *testing.T) {
+	result := &RecipeResult{
+		Kind:       RecipeResultKind,
+		APIVersion: RecipeResultAPIVersion,
+		Validation: &ValidationConfig{
+			Deployment: &ValidationPhase{Timeout: "5m", Checks: []string{"dep"}},
+			Performance: &ValidationPhase{NodeSelection: &NodeSelection{
+				Selector: map[string]string{"pool": "gpu"},
+			}},
+			Conformance: &ValidationPhase{
+				Timeout:     "7m",
+				Constraints: []Constraint{{Name: "K8s.server.version", Value: ">= 1.32"}},
+				NodeSelection: &NodeSelection{
+					MaxNodes:     3,
+					ExcludeNodes: []string{"n1"},
+				},
+				Infrastructure: "nccl-doctor",
+			},
+			Readiness: &ValidationPhase{},
+			Scale:     &ScalePhase{Checks: []string{"alpha", "beta"}},
+		},
+	}
+	hydrated, err := HydrateResult(result)
+	if err != nil {
+		t.Fatalf("HydrateResult: %v", err)
+	}
+
+	got, err := Select(hydrated, "validation.scale")
+	if err != nil {
+		t.Fatalf("Select(validation.scale): %v", err)
+	}
+	if want := map[string]any{"checks": []any{"alpha", "beta"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("validation.scale = %#v, want %#v", got, want)
+	}
+	if got, err := Select(hydrated, "validation.deployment.checks"); err != nil || !reflect.DeepEqual(got, []any{"dep"}) {
+		t.Errorf("validation.deployment.checks = %#v, %v", got, err)
+	}
+	if got, err := Select(hydrated, "validation.performance.nodeSelection.selector.pool"); err != nil || got != "gpu" {
+		t.Errorf("validation.performance.nodeSelection.selector.pool = %#v, %v", got, err)
+	}
+	for selector, want := range map[string]any{
+		"validation.deployment.timeout":                     "5m",
+		"validation.conformance.timeout":                    "7m",
+		"validation.conformance.nodeSelection.maxNodes":     3,
+		"validation.conformance.nodeSelection.excludeNodes": []any{"n1"},
+		"validation.conformance.infrastructure":             "nccl-doctor",
+		"validation.conformance.constraints": []map[string]any{
+			{"name": "K8s.server.version", "value": ">= 1.32"},
+		},
+	} {
+		if got, err := Select(hydrated, selector); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, %v; want %#v", selector, got, err, want)
+		}
+	}
+	if _, err := Select(hydrated, "validation.performance.nodeSelection.maxNodes"); err == nil {
+		t.Error("an unset maxNodes must be omitted")
+	}
+	if _, err := Select(hydrated, "validation.readiness"); err == nil {
+		t.Error("a phase with nothing to project must be omitted")
+	}
+
+	for name, v := range map[string]*ValidationConfig{
+		"no validation": nil,
+		"opted out":     {Scale: &ScalePhase{Checks: []string{}}},
+		"other phases":  {Deployment: &ValidationPhase{Checks: []string{"dep"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, err := HydrateResult(&RecipeResult{Kind: RecipeResultKind, APIVersion: RecipeResultAPIVersion, Validation: v})
+			if err != nil {
+				t.Fatalf("HydrateResult: %v", err)
+			}
+			_, err = Select(h, "validation.scale")
+			errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
 		})
 	}
 }

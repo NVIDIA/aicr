@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
@@ -236,6 +237,13 @@ func (v *Validator) PreflightSkipChecks(
 	}
 	if len(phases) == 0 {
 		phases = PhaseOrder
+	}
+	// Reject what the scale path in ValidatePhases rejects, without a catalog.
+	if slices.Contains(phases, PhaseScale) {
+		if err := requireScaleAlone(phases); err != nil {
+			return err
+		}
+		return scaleSkipChecksUnsupported()
 	}
 
 	cat, err := catalog.LoadWithDataProvider(ctx, v.dataProvider, v.Version, v.Commit)

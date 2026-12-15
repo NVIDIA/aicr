@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -364,6 +365,15 @@ func (v *Validator) ValidatePhases(
 
 	slog.Info("running validation phases", "runID", v.RunID, "phases", phases)
 
+	// The scale phase is explicit-only and exclusive; it resolves its own
+	// contract and never reaches the readiness, catalog-input or cluster steps.
+	if slices.Contains(phases, PhaseScale) {
+		if err = requireScaleAlone(phases); err != nil {
+			return nil, err
+		}
+		return v.validateScale(ctx, validationInput)
+	}
+
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier by reading the
 	// referenced template from the --data tree. Fails fast on a bad ref before
 	// deploying any Jobs.
@@ -501,6 +511,14 @@ func (v *Validator) ValidatePhase(
 	validationInput *v1.ValidationInput,
 	snap *snapshotter.Snapshot,
 ) (result *PhaseResult, err error) {
+
+	if phase == PhaseScale {
+		results, scaleErr := v.validateScale(ctx, validationInput)
+		if scaleErr != nil {
+			return nil, scaleErr
+		}
+		return results[0], nil
+	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
 	// phase runs (or is skipped), so a bad ref fails fast even offline.
@@ -723,8 +741,6 @@ func (v *Validator) preflightForwardedEnv(
 }
 
 // runPhase executes all validators for a single phase sequentially.
-//
-//nolint:funlen // Orchestration function with sequential lifecycle steps
 func (v *Validator) runPhase(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -786,8 +802,6 @@ func (v *Validator) runPhase(
 		default:
 		}
 
-		slog.Info("running validator", "name", entry.Name, "phase", phase)
-
 		deployer := job.NewDeployer(job.Config{
 			Clientset:             clientset,
 			Factory:               factory,
@@ -805,143 +819,24 @@ func (v *Validator) runPhase(
 			ComponentRefs:         validationInput.GetComponentRefs(),
 		})
 
-		// Deploy
-		if deployErr := deployer.DeployJob(ctx); deployErr != nil {
-			slog.Warn("failed to deploy validator Job", "name", entry.Name, "error", deployErr)
-			builder.AddResult(&ctrf.ValidatorResult{
-				Name:           entry.Name,
-				Phase:          entry.Phase,
-				ExitCode:       -1,
-				TerminationMsg: fmt.Sprintf("failed to deploy Job: %v", deployErr),
-			})
-			if ctx.Err() != nil {
-				// An interrupted apply may have persisted the Job before its
-				// response was lost. Its run-scoped name is already known.
-				cleanupCtx, cleanupCancel := detachedCleanupContext(ctx)
-				var deleted time.Time
-				if v.Cleanup {
-					if cleanupErr := deployer.CleanupJob(cleanupCtx); cleanupErr != nil {
-						slog.Warn("failed to cleanup interrupted Job apply", "name", entry.Name, "error", cleanupErr)
-					}
-					deleted = time.Now()
+		notRun := entries[i+1:]
+		exit := v.runValidatorJob(ctx, deployer, entry, phase, builder, validatorJobHooks{
+			afterCapture: func(result *ctrf.ValidatorResult) {
+				requireCatalogInputVersion(selected, entry.Check(), result)
+			},
+			// An abandoned check's pod died with its Job before its own
+			// cleanup ran, so its workload namespace would keep holding GPUs.
+			afterTermination: func(ctx context.Context, waitErr error, result *ctrf.ValidatorResult) {
+				if waitErr != nil && !v1.RetainsWorkloadNamespace(entry) {
+					v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 				}
-				partial, cancelErr := v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, entries[i+1:], start)
-				if v.Cleanup {
-					waitForInterruptedPodTermination(cleanupCtx, deployer, entry.Name, deleted)
-				}
-				cleanupCancel()
-				return partial, cancelErr
-			}
-			continue
-		}
-
-		// Wait
-		timeout := entry.Timeout
-		if timeout == 0 {
-			timeout = defaults.ValidatorDefaultTimeout
-		}
-
-		waitErr := deployer.WaitForCompletion(ctx, timeout)
-
-		// Without cancellation, normal capture and Job deletion keep the
-		// caller's context (the CLI leaves it uncapped), and timeout/infra
-		// capture keeps its own fresh cleanup window. Once cancellation is
-		// observed, capture, deletion and report persistence share that one
-		// detached budget, which the interrupted pod wait extends only to
-		// cover the pod's SIGTERM grace from Job deletion.
-		live := waitErr == nil && ctx.Err() == nil
-		captureCtx, captureCancel := ctx, context.CancelFunc(func() {})
-		if !live {
-			captureCtx, captureCancel = detachedCleanupContext(ctx)
-		}
-		var result *ctrf.ValidatorResult
-		if waitErr != nil {
-			// Timeout or infra error — extract what we can.
-			// Thread waitErr so the rendered message reflects the ACTUAL cause
-			// (infra/unavailable vs a genuine deadline), not always the
-			// configured catalog timeout (issue #1966).
-			result = deployer.HandleTimeout(captureCtx, waitErr)
-			slog.Warn("validator wait failed", "name", entry.Name, "phase", phase, "runID", v.RunID, "error", waitErr)
-		} else {
-			// Normal completion — extract exit code, termination msg, stdout
-			result = deployer.ExtractResult(captureCtx)
-		}
-		if live && ctx.Err() != nil {
-			// Cancellation may have cut the live capture short; repeat it
-			// within the detached budget rather than lose the verdict.
-			live = false
-			captureCtx, captureCancel = detachedCleanupContext(ctx)
-			result = deployer.ExtractResult(captureCtx)
-		}
-		requireCatalogInputVersion(selected, entry.Check(), result)
-
-		builder.AddResult(result)
-		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())
-
-		// Surface per-check summary lines to the CLI's own output. The preceding
-		// "validator completed" line already names the validator, so echoed
-		// summaries are emitted without a redundant key.
-		for _, summary := range extractResultSummaries(result.Stdout) {
-			slog.Info(summary)
-		}
-
-		// Cleanup Job
-		var deleted time.Time
-		if v.Cleanup {
-			cleanupErr := deployer.CleanupJob(captureCtx)
-			if live && ctx.Err() != nil {
-				// Cancellation may have cut the live delete short.
-				live = false
-				captureCtx, captureCancel = detachedCleanupContext(ctx)
-				cleanupErr = deployer.CleanupJob(captureCtx)
-			}
-			if cleanupErr != nil {
-				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", cleanupErr)
-			}
-			deleted = time.Now()
-		}
-
-		if ctx.Err() != nil {
-			if live {
-				captureCtx, captureCancel = detachedCleanupContext(ctx)
-			}
-			partial, cancelErr := v.interruptedPhase(ctx, captureCtx, clientset, builder, phase, entries[i+1:], start)
-			if v.Cleanup {
-				waitForInterruptedPodTermination(captureCtx, deployer, entry.Name, deleted)
-			}
-			captureCancel()
-			return partial, cancelErr
-		}
-		captureCancel()
-
-		if v.Cleanup {
-			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
-			if termErr := deployer.WaitForPodTermination(termCtx); termErr != nil {
-				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
-			}
-			termCancel()
-		}
-
-		// An abandoned check's pod died with its Job before its own cleanup
-		// ran, so its workload namespace would keep holding GPUs. Runs after
-		// the verdict is recorded, and not on the interrupted paths, which
-		// have no budget for it.
-		if waitErr != nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
-			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
-		}
-
-		if ctx.Err() != nil {
-			// Cancellation can interrupt the normal termination watch after
-			// capture's budget ended. Persist first, then resume the known
-			// pod wait within the same fresh phase budget, extended only to
-			// cover the pod's grace from the earlier Job deletion.
-			cleanupCtx, cleanupCancel := detachedCleanupContext(ctx)
-			partial, cancelErr := v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, entries[i+1:], start)
-			if v.Cleanup {
-				waitForInterruptedPodTermination(cleanupCtx, deployer, entry.Name, deleted)
-			}
-			cleanupCancel()
-			return partial, cancelErr
+			},
+			onInterrupt: func(cleanupCtx context.Context) (*PhaseResult, error) {
+				return v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, notRun, start)
+			},
+		})
+		if exit != nil {
+			return exit.result, exit.err
 		}
 	}
 

@@ -168,11 +168,14 @@ type Options struct {
 	Authored bool
 }
 
-// schemaTag is the struct tag key Generate reads, and schemaTagEmitted its
-// only value; see Options.Authored.
+// schemaTag is the struct tag key Generate reads. schemaTagEmitted is
+// described on Options.Authored; schemaTagClosed marks a struct field whose
+// loader rejects unknown keys, so its object is published with
+// additionalProperties false.
 const (
 	schemaTag        = "schema"
 	schemaTagEmitted = "emitted"
+	schemaTagClosed  = "closed"
 )
 
 // Generate derives a JSON Schema from a Go type.
@@ -351,6 +354,13 @@ func collectFields(target reflect.Type, opts Options, seen map[reflect.Type]bool
 			return fmt.Errorf("field %s.%s: %w", target.Name(), field.Name, err)
 		}
 		child.Description = strings.TrimSpace(child.Description)
+		if field.Tag.Get(schemaTag) == schemaTagClosed {
+			if child.Type != typeObject || child.PropertyNames != nil {
+				return fmt.Errorf("field %s.%s: schema:%q applies only to a struct", target.Name(), field.Name, schemaTagClosed)
+			}
+			closed := false
+			child.AdditionalProperties = &closed
+		}
 
 		// Without omitempty the encoder always writes the key -- and writes
 		// null when the value is a nil pointer, slice, map or interface. The
