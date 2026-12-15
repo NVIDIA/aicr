@@ -1780,6 +1780,34 @@ aicr validate \
   dedicated to validation, and let only the intended caller create workloads
   or write ConfigMaps in it.
 
+## Running `aicr validate` in a Kubernetes Job
+
+A Job that runs `aicr validate` can stop the run before it reports, through
+its deadline or through the SIGKILL that follows its termination grace. Size
+the Job with at least these values:
+
+| Job field | At least | What it protects |
+|---|---|---|
+| `spec.activeDeadlineSeconds`, for `--phase deployment` | `4200` (70 minutes) | Every embedded deployment-phase check can run to the end of its wait and still report its result |
+| `spec.template.spec.terminationGracePeriodSeconds` | `155` | An interrupted run deletes the per-run resources it created and writes its results before SIGKILL |
+
+These values assume:
+
+- One attempt: `backoffLimit: 0` and `restartPolicy: Never`. The deadline
+  spans every attempt, so a retry runs in whatever time the first one left.
+- `--snapshot` supplies the snapshot. Without it, the run first captures one,
+  which can take its `--timeout` plus 1 minute (6 minutes by default); add
+  that to the deadline.
+- `aicr` receives the SIGTERM itself: run it as the container's command, not
+  under a shell that does not pass signals on.
+
+AICR's tests fail when the embedded catalog or the cleanup budgets outgrow
+these values, so a release that needs more raises them here. A `--data`
+catalog that adds checks or lengthens their timeouts can need a longer
+deadline: sum its deployment-phase check timeouts (5 minutes for an entry
+without `timeout`), add 4m35s per check for startup, cleanup and result
+capture, and leave headroom for the run's own setup.
+
 ## CI/CD integration
 
 By default `aicr validate` exits non-zero when any phase reports `failed` or

@@ -1578,7 +1578,13 @@ container terminated, so `ExtractResult` can report the check's own exit code an
 termination message after the Job controller deletes the pod at the deadline
 (the verdict stays `failed`; the message gains `check reported: …`). The
 arithmetic is pinned in `pkg/defaults/timeouts_test.go` and
-`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table.
+`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table. Two
+results of that arithmetic are published limits for callers that run
+`aicr validate` in a Job: `ValidateJobDeploymentDeadline` (70m, the
+`activeDeadlineSeconds` of a caller's Job running `--phase deployment` with
+`--snapshot`) and `ValidateJobTerminationGrace` (155s), documented
+in [Running `aicr validate` in a Kubernetes Job](../user/validation.md#running-aicr-validate-in-a-kubernetes-job).
+Raising either is a deliberate change to that page.
 
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
 while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is

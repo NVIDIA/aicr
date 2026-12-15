@@ -100,6 +100,30 @@ scanner already rejected (ADR-022 §3,
 tightening validation that both paths previously accepted, which is an ordinary
 breaking change and owes the full notice.
 
+**A preview component takes its own controls with it.** A preview component
+here is one that AICR ships beside the four frozen surfaces and whose own
+documentation declares it a preview. A [Preview](ROADMAP.md#maturity) recipe
+coordinate is not one, and neither is a registry component. When such a
+component is removed, a CLI flag, REST parameter or Go SDK identifier that was
+added for it while it was a preview may be removed in the same release, together
+with the behavior behind it, without waiting for the next major. It qualifies
+only if it reads or acts on nothing but state that the component wrote, so that
+on a cluster holding none of that state, a caller that does not use it sees no
+change. Its reference entry names the component. A control that also acts on
+other state is not covered and owes the full notice, and so does a covered
+control kept past that release.
+
+Such a removal gets no runtime warning first. Instead:
+
+- When the removal merges, record each control under
+  [Active](docs/user/deprecations.md#active) in
+  [`docs/user/deprecations.md`](docs/user/deprecations.md) with its removal
+  release, and move it to [Removed](docs/user/deprecations.md#removed) after the
+  tag, as for any removal. The entry says what a caller that still uses the
+  control sees, and what a cluster that still holds state the component wrote
+  now reports, with what to use instead.
+- List each removed control in that release's notes.
+
 ### How a deprecation is announced
 
 Every deprecation appears in all three places. Release notes are read once, the
