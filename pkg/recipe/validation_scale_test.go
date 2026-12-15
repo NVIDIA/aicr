@@ -314,6 +314,7 @@ func TestScaleFieldClosure(t *testing.T) {
 		"timeout":        "      timeout: 10m\n",
 		"nodeSelection":  "      nodeSelection:\n        maxNodes: 2\n",
 		"bogus":          "      bogus: true\n",
+		"null":           "      ~: true\n",
 	}
 	for field, body := range fields {
 		t.Run("overlay v1beta1/"+field, func(t *testing.T) {

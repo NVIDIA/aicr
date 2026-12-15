@@ -145,9 +145,12 @@ func ParsePhaseSelection(phaseStrs []string) ([]Phase, error) {
 }
 
 // requireScaleAlone rejects a selection that combines PhaseScale with another
-// phase. Scale runs in its own invocation with its own preconditions.
+// phase. Scale runs in its own invocation with its own preconditions; listing
+// PhaseScale more than once is still scale alone.
 func requireScaleAlone(phases []Phase) error {
-	if len(phases) > 1 && slices.Contains(phases, PhaseScale) {
+	if slices.Contains(phases, PhaseScale) &&
+		slices.ContainsFunc(phases, func(p Phase) bool { return p != PhaseScale }) {
+
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("phase %q cannot be combined with other phases: run it as its own invocation", PhaseScale))
 	}

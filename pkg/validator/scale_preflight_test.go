@@ -250,10 +250,57 @@ func TestValidateScalePreflightRunsBeforeAnyCreate(t *testing.T) {
 	}
 }
 
-func TestValidatePhasesRejectsScaleWithOtherPhases(t *testing.T) {
-	_, err := scaleValidator(t, WithNoCluster(true)).ValidatePhases(
-		t.Context(), []Phase{PhaseScale, PhaseDeployment}, scaleRecipeInput("ok"), nil)
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "cannot be combined")
+func TestValidatePhasesScaleSelection(t *testing.T) {
+	tests := []struct {
+		name    string
+		phases  []Phase
+		wantErr bool
+	}{
+		{"scale with another phase is rejected", []Phase{PhaseScale, PhaseDeployment}, true},
+		{"another phase then scale is rejected", []Phase{PhaseDeployment, PhaseScale}, true},
+		{"scale listed twice is still scale alone", []Phase{PhaseScale, PhaseScale}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results, err := scaleValidator(t, WithNoCluster(true)).ValidatePhases(
+				t.Context(), tt.phases, scaleRecipeInput("ok"), nil)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "cannot be combined")
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidatePhases() = %v", err)
+			}
+			if len(results) != 1 || results[0].Phase != PhaseScale {
+				t.Errorf("results = %+v, want one scale result", results)
+			}
+		})
+	}
+}
+
+// The CLI calls PreflightScale and then ValidatePhases for a --no-cluster
+// scale run; each selected scenario is announced once, by the run.
+func TestScaleScenarioSelectedLoggedOnce(t *testing.T) {
+	const selected = "scale scenario selected"
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	v := scaleValidator(t, WithNoCluster(true))
+	in := scaleRecipeInput("ok")
+	if err := v.PreflightScale(t.Context(), in); err != nil {
+		t.Fatalf("PreflightScale() = %v", err)
+	}
+	if strings.Contains(buf.String(), selected) {
+		t.Errorf("PreflightScale logged %q; only the run announces a scenario:\n%s", selected, buf.String())
+	}
+	if _, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, in, nil); err != nil {
+		t.Fatalf("ValidatePhases() = %v", err)
+	}
+	if got := strings.Count(buf.String(), selected); got != 1 {
+		t.Errorf("%q logged %d times, want 1:\n%s", selected, got, buf.String())
+	}
 }
 
 func TestScaleSkipsReadinessConstraints(t *testing.T) {

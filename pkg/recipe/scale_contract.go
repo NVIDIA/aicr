@@ -29,31 +29,34 @@ import (
 const scaleChecksField = "checks"
 
 // scaleValidation is the validation block of a raw recipe document, reduced
-// to the scale key set. V is the decoder's raw value type: the keys are read
-// without decoding the values.
-type scaleValidation[V any] struct {
-	Scale map[string]V `json:"scale" yaml:"scale"`
+// to the scale key set. K is the key type the decoder can represent (YAML
+// keys may be null or non-string scalars) and V its raw value type: the keys
+// are read without decoding the values.
+type scaleValidation[K comparable, V any] struct {
+	Scale map[K]V `json:"scale" yaml:"scale"`
 }
 
 // overlayScaleDocument and resultScaleDocument locate validation.scale in a
 // RecipeMetadata (under spec) and a RecipeResult (at the top level). Each
 // declares only its own path, so a key at the other kind's path, which the
 // lenient loader ignores, is not parsed here either.
-type overlayScaleDocument[V any] struct {
+type overlayScaleDocument[K comparable, V any] struct {
 	Spec *struct {
-		Validation *scaleValidation[V] `json:"validation" yaml:"validation"`
+		Validation *scaleValidation[K, V] `json:"validation" yaml:"validation"`
 	} `json:"spec" yaml:"spec"`
 }
 
-type resultScaleDocument[V any] struct {
-	Validation *scaleValidation[V] `json:"validation" yaml:"validation"`
+type resultScaleDocument[K comparable, V any] struct {
+	Validation *scaleValidation[K, V] `json:"validation" yaml:"validation"`
 }
 
-// scaleKeys parses data with unmarshal and returns its validation.scale keys.
-func scaleKeys[V any](data []byte, unmarshal func([]byte, any) error, overlay bool) ([]string, error) {
-	var scale map[string]V
+// extraScaleKeys parses data with unmarshal and returns its validation.scale
+// keys other than checks. A null key is reported as "null" and any other
+// non-string key by its value, so neither passes as checks.
+func extraScaleKeys[K comparable, V any](data []byte, unmarshal func([]byte, any) error, overlay bool) ([]string, error) {
+	var scale map[K]V
 	if overlay {
-		var doc overlayScaleDocument[V]
+		var doc overlayScaleDocument[K, V]
 		if err := unmarshal(data, &doc); err != nil {
 			return nil, err
 		}
@@ -61,7 +64,7 @@ func scaleKeys[V any](data []byte, unmarshal func([]byte, any) error, overlay bo
 			scale = doc.Spec.Validation.Scale
 		}
 	} else {
-		var doc resultScaleDocument[V]
+		var doc resultScaleDocument[K, V]
 		if err := unmarshal(data, &doc); err != nil {
 			return nil, err
 		}
@@ -69,11 +72,20 @@ func scaleKeys[V any](data []byte, unmarshal func([]byte, any) error, overlay bo
 			scale = doc.Validation.Scale
 		}
 	}
-	keys := make([]string, 0, len(scale))
+	var extra []string
 	for key := range scale {
-		keys = append(keys, key)
+		switch k := any(key).(type) {
+		case string:
+			if k != scaleChecksField {
+				extra = append(extra, k)
+			}
+		case nil:
+			extra = append(extra, "null")
+		default:
+			extra = append(extra, fmt.Sprint(k))
+		}
 	}
-	return keys, nil
+	return extra, nil
 }
 
 // rejectScaleExtraFields fails when the raw recipe document declares any
@@ -85,22 +97,16 @@ func scaleKeys[V any](data []byte, unmarshal func([]byte, any) error, overlay bo
 // UTF-16 surrogate escapes), so a JSON document goes through encoding/json,
 // the parser the artifact reader uses.
 func rejectScaleExtraFields(data []byte, format serializer.Format, overlay bool, source string) error {
-	var keys []string
+	var extra []string
 	var parseErr error
 	if format == serializer.FormatJSON {
-		keys, parseErr = scaleKeys[json.RawMessage](data, json.Unmarshal, overlay)
+		extra, parseErr = extraScaleKeys[string, json.RawMessage](data, json.Unmarshal, overlay)
 	} else {
-		keys, parseErr = scaleKeys[yaml.Node](data, yaml.Unmarshal, overlay)
+		extra, parseErr = extraScaleKeys[any, yaml.Node](data, yaml.Unmarshal, overlay)
 	}
 	if parseErr != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("failed to inspect validation.scale in %s", source), parseErr)
-	}
-	var extra []string
-	for _, key := range keys {
-		if key != scaleChecksField {
-			extra = append(extra, key)
-		}
 	}
 	if len(extra) == 0 {
 		return nil
