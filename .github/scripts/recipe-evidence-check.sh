@@ -619,8 +619,10 @@ while IFS= read -r slug; do
   # signed digest was produced with `--profile name=value`, so the
   # recompute must hydrate the same selection. Keys are prefixed ("p:")
   # because bash rejects an empty associative-array subscript.
-  unset digest_by_profile
+  unset digest_by_profile bundle_by_profile bundle_note_by_profile
   declare -A digest_by_profile=()
+  declare -A bundle_by_profile=()
+  declare -A bundle_note_by_profile=()
 
   for pointer in "${pointers[@]}"; do
     if [[ "$rows_written" -ge "$MAX_ROWS" ]]; then rows_truncated=$((rows_truncated + 1)); continue; fi
@@ -631,21 +633,13 @@ while IFS= read -r slug; do
     [[ "$ptr_profile" == "null" ]] && ptr_profile=""
     profile_key="p:${ptr_profile}"
     if [[ -z "${digest_by_profile[$profile_key]+x}" ]]; then
-      # The signed digest is of the bundle's recipe.yaml (#2848), so compare against
-      # the same filtered inventory: bundle the overlay and digest that. A profiled
-      # pointer (aicr bundle takes no --profile), or an overlay that cannot bundle
-      # without settings, keeps the overlay digest.
-      digest_target="$overlay"
-      bundle_tmp=""
-      if [[ -z "$ptr_profile" ]]; then
-        bundle_tmp=$(mktemp -d)
-        if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
-          digest_target="${bundle_tmp}/bundle/recipe.yaml"
-        else
-          echo "::warning::bundle failed for $(log_sanitize "$overlay"); comparing the overlay digest instead: $(log_sanitize "$(head -c 300 "${bundle_tmp}/err" 2>/dev/null)")"
-        fi
-      fi
-      digest_args=( evidence digest -r "$digest_target" )
+      # Two digests can be current. `aicr validate -r recipes/overlays/<slug>.yaml`
+      # (the contributor path in evidence-publishing.md) signs the hydrated
+      # overlay; a UAT lane signs the bundle's recipe.yaml (#2848) and its
+      # evidence is ingested by reference, not committed. Compute the overlay
+      # digest always, and for an unprofiled pointer the default bundle's too
+      # (aicr bundle takes no --profile).
+      digest_args=( evidence digest -r "$overlay" )
       if [[ -n "$ptr_profile" ]]; then digest_args+=( --profile "$ptr_profile" ); fi
       digest_err=$(mktemp)
       if d_out=$(timeout "$AICR_TIMEOUT" "$AICR" "${digest_args[@]}" 2>"$digest_err"); then
@@ -655,9 +649,28 @@ while IFS= read -r slug; do
         digest_by_profile[$profile_key]=""
       fi
       rm -f "$digest_err"
-      if [[ -n "$bundle_tmp" ]]; then rm -rf "$bundle_tmp"; fi
+      bundle_by_profile[$profile_key]=""
+      if [[ -n "$ptr_profile" ]]; then
+        bundle_note_by_profile[$profile_key]="overlay only (profiled pointer)"
+      else
+        bundle_tmp=$(mktemp -d)
+        if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
+          if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${bundle_tmp}/bundle/recipe.yaml" 2>/dev/null); then
+            bundle_by_profile[$profile_key]="$b_out"
+            bundle_note_by_profile[$profile_key]="overlay and bundle"
+          else
+            bundle_note_by_profile[$profile_key]="overlay only (bundle digest failed)"
+          fi
+        else
+          echo "::warning::bundle failed for $(log_sanitize "$overlay"); comparing the overlay digest only: $(log_sanitize "$(tail -c 300 "${bundle_tmp}/err" 2>/dev/null)")"
+          bundle_note_by_profile[$profile_key]="overlay only (bundle failed)"
+        fi
+        rm -rf "$bundle_tmp"
+      fi
     fi
     current_digest="${digest_by_profile[$profile_key]}"
+    bundle_digest="${bundle_by_profile[$profile_key]}"
+    compared="${bundle_note_by_profile[$profile_key]}"
     # Pointer identifier = bundle-digest filename (the immutable <bundle-digest>
     # leaf), so two pointers committed under the same source remain
     # distinguishable. Strip the .yaml suffix; the basename is already the
@@ -764,14 +777,16 @@ while IFS= read -r slug; do
       esac
     fi
 
-    if [[ -z "$current_digest" ]]; then
+    if [[ -z "$current_digest" && -z "$bundle_digest" ]]; then
       digest_cell=":warning: could not compute current digest"
       warnings=$((warnings + 1))
     elif [[ -n "$signed_digest" ]]; then
-      if [[ "$signed_digest" == "$current_digest" ]]; then
-        digest_cell=":white_check_mark: matches"
+      if [[ -n "$current_digest" && "$signed_digest" == "$current_digest" ]]; then
+        digest_cell=":white_check_mark: matches (overlay digest)"
+      elif [[ -n "$bundle_digest" && "$signed_digest" == "$bundle_digest" ]]; then
+        digest_cell=":white_check_mark: matches (bundle digest)"
       else
-        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs current \`${current_digest:0:12}…\`)"
+        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs current \`${current_digest:0:12}…\`; compared: ${compared})"
         warnings=$((warnings + 1))
       fi
     else

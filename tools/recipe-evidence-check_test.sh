@@ -46,21 +46,23 @@ cat >"${STUB}" <<'STUB_EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
     "evidence digest")
-        # A bundle's recipe.yaml digests to STUB_BUNDLE_DIGEST (default: the signed
-        # digest); an overlay digests to a different value, as in #3044.
+        if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
         case "$4" in
-            */recipe.yaml) echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
-            *) echo "sha256:overlay" ;;
+            */recipe.yaml)
+                [[ -f "$4" ]] || { echo "stub: no such file $4" >&2; exit 2; }
+                echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
+            *) echo "${STUB_OVERLAY_DIGEST:-sha256:overlay}" ;;
         esac ;;
     "bundle -r")
-        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then exit 2; fi
+        if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
+        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then echo "stub bundle failure" >&2; exit 2; fi
         out=""
         while [[ $# -gt 0 ]]; do
             if [[ "$1" == "-o" ]]; then out="$2"; fi
             shift
         done
         mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
-    "evidence verify") echo '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"sha256:0000"}}}' ;;
+    "evidence verify") printf '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"%s"}}}\n' "${STUB_SIGNED:-sha256:0000}" ;;
     *) echo '{}' ;;
 esac
 STUB_EOF
@@ -173,14 +175,15 @@ run_check "${OTHER}" || true
 expect "an unrelated rename is not protected" "${OTHER}/log.txt" 'Protected \(have pointers\): 0'
 expect "an unrelated rename orphans the pointer" "${OTHER}/log.txt" 'Orphan evidence pointers: 1'
 
-# --- the staleness gate compares against the bundle's recipe.yaml (#3044) -----
-# The UAT lanes validate bundle/recipe.yaml, so the signed digest is of the
-# bundle recipe, not of the overlay.
+# --- the gate accepts the overlay digest or the bundle digest (#3044) ---------
+# A pointer committed through `aicr validate -r recipes/overlays/<slug>.yaml` is
+# signed over the hydrated overlay; UAT-lane evidence is signed over the bundle's
+# recipe.yaml. A row is current when the signed digest equals either one.
 
-# new_repo_edit <dir> <name>: an overlay and its evidence pointer under one name;
-# the head commit edits the overlay so the recipe is affected.
+# new_repo_edit <dir> <name> [profile]: an overlay and its evidence pointer under
+# one name; the head commit edits the overlay so the recipe is affected.
 new_repo_edit() {
-    local dir="$1" name="$2"
+    local dir="$1" name="$2" profile="${3:-}"
     mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${name}/source-a"
     (
         cd "${dir}" || exit 1
@@ -190,31 +193,50 @@ new_repo_edit() {
         git config commit.gpgsign false
         overlay "${name}" >"recipes/overlays/${name}.yaml"
         printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
+        if [[ -n "${profile}" ]]; then
+            printf 'profile: %s\n' "${profile}" >>"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
+        fi
         git add -A && git commit -q -m base
         printf '# touched\n' >>"recipes/overlays/${name}.yaml"
         git add -A && git commit -q -m head
     ) || { echo "FAIL could not build the fixture repository" >&2; exit 1; }
 }
 
-CURRENT="${TMP}/bundle-current"
-new_repo_edit "${CURRENT}" site-x
-run_check "${CURRENT}" || true
-# shellcheck disable=SC2016 # the backticks are literal Markdown
-expect "an evidence row is written for the overlay" "${CURRENT}/report.md" \
-    '^\| `site-x` \| `source-a` \| `sha256-aaaa` \|'
-expect_not "evidence matching the bundle recipe is not stale although the overlay digest differs" \
-    "${CURRENT}/report.md" ':warning: stale'
+# Overlay digest: sha256:overlay. Bundle digest: sha256:0000 (STUB_BUNDLE_DIGEST).
+# Signed digest: sha256:0000 unless STUB_SIGNED says otherwise.
 
-CHANGED="${TMP}/bundle-changed"
-new_repo_edit "${CHANGED}" site-x
-STUB_BUNDLE_DIGEST=sha256:1111 run_check "${CHANGED}" || true
-expect "a changed bundle recipe is stale" "${CHANGED}/report.md" ':warning: stale'
+OVERLAY_SIGNED="${TMP}/overlay-signed"
+new_repo_edit "${OVERLAY_SIGNED}" site-x
+STUB_SIGNED=sha256:overlay run_check "${OVERLAY_SIGNED}" || true
+expect "a pointer signed over the overlay is current" "${OVERLAY_SIGNED}/report.md" ':white_check_mark: matches \(overlay digest\)'
+expect_not "a pointer signed over the overlay is not stale" "${OVERLAY_SIGNED}/report.md" ':warning: stale'
+
+BUNDLE_SIGNED="${TMP}/bundle-signed"
+new_repo_edit "${BUNDLE_SIGNED}" site-x
+run_check "${BUNDLE_SIGNED}" || true
+expect "a pointer signed over the bundle recipe is current" "${BUNDLE_SIGNED}/report.md" ':white_check_mark: matches \(bundle digest\)'
+expect_not "a pointer signed over the bundle recipe is not stale" "${BUNDLE_SIGNED}/report.md" ':warning: stale'
+
+DRIFT="${TMP}/drift"
+new_repo_edit "${DRIFT}" site-x
+STUB_SIGNED=sha256:9999 run_check "${DRIFT}" || true
+expect "a signed digest matching neither is stale" "${DRIFT}/report.md" ':warning: stale'
+expect "the stale cell names what was compared" "${DRIFT}/report.md" 'compared: overlay and bundle'
 
 FALLBACK="${TMP}/bundle-fails"
 new_repo_edit "${FALLBACK}" site-x
 STUB_BUNDLE_FAIL=1 run_check "${FALLBACK}" || true
 expect "a failing bundle is reported" "${FALLBACK}/log.txt" 'bundle failed'
-expect "a failing bundle falls back to the overlay digest" "${FALLBACK}/report.md" ':warning: stale'
+expect "the warning quotes the tail of the error output" "${FALLBACK}/log.txt" 'stub bundle failure'
+expect "a failed bundle falls back to the overlay digest" "${FALLBACK}/report.md" 'compared: overlay only \(bundle failed\)'
+
+PROFILED="${TMP}/profiled"
+new_repo_edit "${PROFILED}" site-x gpuStack=a
+STUB_LOG="${PROFILED}/calls.log" STUB_SIGNED=sha256:overlay run_check "${PROFILED}" || true
+expect "a profiled pointer digests the overlay with its profile" "${PROFILED}/calls.log" \
+    '^evidence digest -r .*recipes/overlays/site-x\.yaml --profile gpuStack=a$'
+expect_not "a profiled pointer runs no bundle" "${PROFILED}/calls.log" '^bundle '
+expect "a profiled pointer is compared against the overlay" "${PROFILED}/report.md" ':white_check_mark: matches \(overlay digest\)'
 
 if [[ "${failures}" -ne 0 ]]; then
     echo "recipe-evidence-check: ${failures} case(s) failed" >&2

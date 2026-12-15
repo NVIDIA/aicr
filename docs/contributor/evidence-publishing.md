@@ -419,23 +419,29 @@ signer lands the pointer under a different `<src>` directory.
 
 ## Which digest the staleness gate compares
 
-The UAT lanes validate `bundle/recipe.yaml`, the recipe as the bundler filtered it,
-so the `predicate.recipe.digest` in a signed bundle is the digest of that file.
-The recipe-evidence gate (`.github/scripts/recipe-evidence-check.sh`) therefore
-bundles the overlay (`aicr bundle -r <overlay>`) and digests the bundle's
-`recipe.yaml`, rather than the hydrated overlay, so evidence is not reported
-stale only because the bundler dropped a component.
+A committed pointer is signed over one of two recipes. `aicr validate -r
+recipes/overlays/<slug>.yaml` (the contributor path above) signs the digest of the
+hydrated overlay. A UAT lane validates the bundle's `recipe.yaml`, the recipe as the
+bundler filtered it (#2848), and signs that digest; lane evidence is ingested by
+reference and is not committed.
 
-The gate keeps digesting the hydrated overlay, and logs a warning, when the
-overlay cannot be bundled without extra settings (for example a Slurm overlay)
-or when the pointer records a `profile` (`aicr bundle` takes no `--profile`).
-It bundles with default settings, so a lane that bundles with settings that
-change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read
-as stale. Conversely, when the gate compares the bundle digest, a match shows the
-evidence is current for the default bundle of the overlay, not for a lane that
-bundles with such settings. On the overlay-digest paths (a profiled pointer, or a
-bundle that failed) a match says only that the evidence matches the hydrated
-overlay.
+The recipe-evidence gate (`.github/scripts/recipe-evidence-check.sh`) computes both
+digests and treats a row as current when the signed digest equals either one: the
+hydrated overlay (`aicr evidence digest -r <overlay>`) or the default bundle's
+`recipe.yaml` (`aicr bundle -r <overlay>`). A catalog change alters both, so real
+drift still reads as stale. The report cell names the digest that matched and, for a
+stale row, what was compared.
+
+- A profiled pointer is compared against the overlay digest only (with its
+  `--profile`), because `aicr bundle` takes no `--profile`. No warning is logged for it.
+- If `aicr bundle` fails (for example for a Slurm overlay that needs settings), the
+  gate logs a warning with the tail of its error output and compares the overlay
+  digest only.
+- The bundle is built with default settings. A lane that bundles with settings that
+  change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as
+  stale, and a bundle-digest match proves currentness only for the default bundle,
+  not for such a lane. An overlay-digest match says only that the evidence matches
+  the hydrated overlay.
 
 ## See also
 
