@@ -36,8 +36,8 @@ import (
 // by digest.
 const DeclaredImagesFile = "images.yaml"
 
-const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
-	"and update any rendered list for that version"
+const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches and " +
+	"the values paths their pins name, and update any rendered list for that version"
 
 const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is the operator image its " +
 	"manifests deploy, and re-read the images that operator launches"
@@ -165,7 +165,8 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     hostname and no credentials
 //   - a launched image with both pins and a blockedBy, with either one and a
 //     digest, with pins on a manifests entry, or whose pins or blockedBy break
-//     a rule for a rendered image other than needing one of them
+//     a rule for a rendered image other than needing one of them or sharing an
+//     identical pin
 //   - a launched pin path that overlaps any other pin path of its entry,
 //     except a pin identical to one of a rendered item of the same image,
 //     written the same way
