@@ -263,8 +263,8 @@ type podmanAuthFile struct {
 // entry is decoded as Podman decodes it. One whose auth field is not base64
 // fails a read of its key, not the whole file, and one that does not decode
 // to user:password, an empty one included, holds no credential, even beside
-// an identitytoken. Data after the file's JSON object is an error, as it is
-// to Podman.
+// an identitytoken. A file that is empty or holds data after its JSON object
+// is an error, as it is to Podman.
 func loadAuthFile(path string) (*credentialConfig, error) {
 	f, err := os.Open(path) //nolint:gosec // the path is the user's own auth file
 	if err != nil {
@@ -273,13 +273,11 @@ func loadAuthFile(path string) (*credentialConfig, error) {
 	defer func() { _ = f.Close() }()
 	decoder := json.NewDecoder(f)
 	var file podmanAuthFile
-	if err = decoder.Decode(&file); err != nil && !stderrors.Is(err, io.EOF) {
+	if err = decoder.Decode(&file); err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "parse the registry auth file", err)
 	}
-	if err == nil {
-		if _, trailing := decoder.Token(); !stderrors.Is(trailing, io.EOF) {
-			return nil, apperrors.New(apperrors.ErrCodeInternal, "the registry auth file holds data after its JSON object")
-		}
+	if _, trailing := decoder.Token(); !stderrors.Is(trailing, io.EOF) {
+		return nil, apperrors.New(apperrors.ErrCodeInternal, "the registry auth file holds data after its JSON object")
 	}
 	auths := make(map[string]dockertypes.AuthConfig, len(file.Auths))
 	undecodable := make(map[string]error)
@@ -306,31 +304,46 @@ func loadAuthFile(path string) (*credentialConfig, error) {
 	}, nil
 }
 
-// withDockerHubKeys returns a copy of entries in which a docker.io key becomes
-// https://index.docker.io/v1/ and a docker.io/<path> key becomes
-// index.docker.io/<path>, the keys a Docker configuration gives Docker Hub,
-// unless entries already holds a credential under the new key.
+// withDockerHubKeys returns a copy of entries in which each docker.io/<path>
+// key is replaced by index.docker.io/<path>, and https://index.docker.io/v1/
+// holds the entry of the Docker Hub alias that comes first by keyPrecedes for
+// the host docker.io. Those are the keys a Docker configuration gives Docker
+// Hub.
 func withDockerHubKeys(entries map[string]dockertypes.AuthConfig) map[string]dockertypes.AuthConfig {
 	renamed := make(map[string]dockertypes.AuthConfig, len(entries))
 	for key, value := range entries {
 		renamed[key] = value
 	}
+	var registryKey string
 	for key, value := range entries {
-		var hubKey string
 		switch {
-		case key == dockerHubPodmanKey:
-			hubKey = authn.DefaultAuthKey
 		case strings.HasPrefix(key, dockerHubPodmanKey+"/"):
-			hubKey = name.DefaultRegistry + strings.TrimPrefix(key, dockerHubPodmanKey)
-		default:
-			continue
-		}
-		if held, ok := entries[hubKey]; !ok || !holdsCredential(held) {
 			delete(renamed, key)
-			renamed[hubKey] = value
+			renamed[name.DefaultRegistry+strings.TrimPrefix(key, dockerHubPodmanKey)] = value
+		case !isDockerHubAlias(key):
+		case registryKey == "" || keyPrecedes(key, registryKey, dockerHubPodmanKey, entries):
+			registryKey = key
 		}
 	}
+	if registryKey != "" {
+		renamed[authn.DefaultAuthKey] = entries[registryKey]
+	}
 	return renamed
+}
+
+// isDockerHubAlias reports whether key is one Podman reads as Docker Hub's
+// registry, such as docker.io, registry-1.docker.io or
+// https://index.docker.io/v1/.
+func isDockerHubAlias(key string) bool {
+	host := strings.TrimPrefix(strings.TrimPrefix(key, "http://"), "https://")
+	if host != key {
+		host, _, _ = strings.Cut(host, "/")
+	}
+	switch host {
+	case dockerHubPodmanKey, "registry-1.docker.io", name.DefaultRegistry:
+		return true
+	}
+	return false
 }
 
 // dockerHubPodmanKey is the key a Podman auth file gives Docker Hub.
@@ -720,7 +733,12 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 	_, unreached := stderrors.AsType[*url.Error](err)
 	headUnsupported := refused && askedForManifest(status.Request, tag) &&
 		(status.StatusCode == http.StatusMethodNotAllowed || status.StatusCode == http.StatusNotImplemented)
-	headRejected := err != nil && head.answered.Load() && !refused && !unreached
+	var typeParses bool
+	if err == nil {
+		// go-containerregistry accepts any Content-Type that is not empty.
+		_, typeParses = parseMediaType(desc.MediaType)
+	}
+	headRejected := head.answered.Load() && (err != nil && !refused && !unreached || err == nil && !typeParses)
 	switch {
 	case (headUnsupported && head.answered.Load() || headRejected) && ctx.Err() == nil:
 		// The registry answered the HEAD but does not serve HEAD, or answered
@@ -734,8 +752,9 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 			}
 		}
 	case headRejected:
-		// The lookup ended before a GET. go-containerregistry's error quotes a
-		// digest header it cannot parse, so it is replaced.
+		// The lookup ended before a GET. Any error the HEAD returned is
+		// replaced, because go-containerregistry's error quotes a digest header
+		// it cannot parse.
 		err = stderrors.New("registry answered the manifest HEAD without a usable digest, content type or length")
 	}
 	if err != nil {
@@ -774,11 +793,16 @@ func registryTag(named reference.NamedTagged, plainHTTP []string) (name.Tag, err
 // and whether it is an image manifest or index. Parameters such as charset
 // are ignored, malformed ones included.
 func imageManifestMediaType(contentType types.MediaType) (types.MediaType, bool) {
-	mediaType, _, err := mime.ParseMediaType(string(contentType))
-	if err != nil && !stderrors.Is(err, mime.ErrInvalidMediaParameter) {
-		return "", false
-	}
-	return types.MediaType(mediaType), isImageManifestMediaType(mediaType)
+	mediaType, ok := parseMediaType(contentType)
+	return mediaType, ok && isImageManifestMediaType(string(mediaType))
+}
+
+// parseMediaType returns the media type a Content-Type header names, without
+// its parameters, and whether it parses. The parameters are not parsed.
+func parseMediaType(contentType types.MediaType) (types.MediaType, bool) {
+	base, _, _ := strings.Cut(string(contentType), ";")
+	mediaType, _, err := mime.ParseMediaType(base)
+	return types.MediaType(mediaType), err == nil
 }
 
 // checkManifestBody returns an error when a fetched manifest is not the image

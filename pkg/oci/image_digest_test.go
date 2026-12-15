@@ -1633,6 +1633,7 @@ func TestLoadCredentialConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home, other := t.TempDir(), t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("DOCKER_CONFIG", "")
 			isolateRegistryCredentials(t)
 			tt.setup(t, home, other)
@@ -1678,12 +1679,17 @@ func lockedDirectory(t *testing.T, parent, file string) string {
 }
 
 // TestLoadAuthFileRenamesDockerHubKeys checks that a Podman auth file's
-// docker.io credentials are read for Docker Hub images, and that a Docker Hub
-// key the file also holds is kept.
+// docker.io credentials are read for Docker Hub images, as are those under a
+// key Podman reads as Docker Hub's registry when the file has no docker.io
+// key. A docker.io key comes before the Docker Hub key the file also holds for
+// the same repository or registry, as it does in Podman. Of several Docker Hub
+// registry keys, the same one is read on every load. Keys in empty hold no
+// credential.
 func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 	tests := []struct {
 		name       string
 		keys       []string
+		empty      []string
 		repository string
 		wantUser   string
 	}{
@@ -1694,7 +1700,27 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 		{name: "docker.io repository key, other repository", keys: []string{"docker.io/team/app"},
 			repository: "team/other"},
 		{name: "Docker Hub key held beside docker.io", keys: []string{"docker.io", authn.DefaultAuthKey},
-			repository: "library/busybox", wantUser: "https+index.docker.io/v1/"},
+			repository: "library/busybox", wantUser: "docker.io"},
+		{name: "Docker Hub repository key held beside docker.io's",
+			keys:       []string{"docker.io/team/app", name.DefaultRegistry + "/team/app"},
+			repository: "team/app", wantUser: "docker.io/team/app"},
+		{name: "empty docker.io key beside an alias", keys: []string{"https://docker.io/v1/"},
+			empty: []string{"docker.io"}, repository: "library/busybox"},
+		{name: "https docker.io alias", keys: []string{"https://docker.io/v1/"},
+			repository: "library/busybox", wantUser: "https+docker.io/v1/"},
+		{name: "http registry-1 alias", keys: []string{"http://registry-1.docker.io/v2/"},
+			repository: "library/busybox", wantUser: "http+registry-1.docker.io/v2/"},
+		{name: "registry-1 host alias", keys: []string{"registry-1.docker.io"},
+			repository: "library/busybox", wantUser: "registry-1.docker.io"},
+		{name: "index host alias", keys: []string{name.DefaultRegistry},
+			repository: "library/busybox", wantUser: "index.docker.io"},
+		{name: "aliases sorted", keys: []string{"registry-1.docker.io", "https://docker.io/v1/", authn.DefaultAuthKey},
+			repository: "library/busybox", wantUser: "https+docker.io/v1/"},
+		{name: "alias holding a credential beside empty ones", keys: []string{"registry-1.docker.io"},
+			empty:      []string{authn.DefaultAuthKey, "https://docker.io/v1/"},
+			repository: "library/busybox", wantUser: "registry-1.docker.io"},
+		{name: "not an alias", keys: []string{"https://docker.io.example.com/v1/", "docker.io.example.com", "index.docker.io/v1/"},
+			repository: "library/busybox"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1704,26 +1730,31 @@ func TestLoadAuthFileRenamesDockerHubKeys(t *testing.T) {
 				user := strings.ReplaceAll(key, "://", "+")
 				auths[key] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":secret"))}
 			}
+			for _, key := range tt.empty {
+				auths[key] = map[string]string{}
+			}
 			data, err := json.Marshal(map[string]any{"auths": auths})
 			if err != nil {
 				t.Fatalf("marshal auth file: %v", err)
 			}
 			path := filepath.Join(t.TempDir(), "auth.json")
 			writeTestFile(t, path, data)
-			cf, err := loadAuthFile(path)
-			if err != nil {
-				t.Fatalf("loadAuthFile() error = %v", err)
-			}
 			target, err := name.NewRepository(tt.repository)
 			if err != nil {
 				t.Fatalf("parse repository: %v", err)
 			}
-			got, err := readAuthConfig(cf, target, func() error { return nil })
-			if err != nil {
-				t.Fatalf("readAuthConfig() error = %v", err)
-			}
-			if got.Username != tt.wantUser {
-				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			for range 32 {
+				cf, err := loadAuthFile(path)
+				if err != nil {
+					t.Fatalf("loadAuthFile() error = %v", err)
+				}
+				got, err := readAuthConfig(cf, target, func() error { return nil })
+				if err != nil {
+					t.Fatalf("readAuthConfig() error = %v", err)
+				}
+				if got.Username != tt.wantUser {
+					t.Fatalf("credential user = %q, want %q", got.Username, tt.wantUser)
+				}
 			}
 		})
 	}
@@ -1959,7 +1990,8 @@ func TestReadAuthConfigReadsPodmanNamespaces(t *testing.T) {
 // Podman reads it. A field Podman ignores, such as credsStore, is ignored
 // whatever its type, an auth field that is not user:password holds no
 // credential, even beside an identitytoken, and one that is not base64 fails
-// the read of its own key only. Data after the file's JSON object is an error.
+// the read of its own key only. A file that is empty or holds data after its
+// JSON object is an error.
 func TestLoadAuthFileDecodesAsPodman(t *testing.T) {
 	const registry = "registry.example.com"
 	encode := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -1986,7 +2018,9 @@ func TestLoadAuthFileDecodesAsPodman(t *testing.T) {
 			file: `{"auths":{"` + registry + `":{"auth":"` + encode("aicr-test-secret") + `"}}}`},
 		{name: "identitytoken without auth",
 			file: `{"auths":{"` + registry + `":{"identitytoken":"token"}}}`},
-		{name: "empty file", file: ""},
+		{name: "empty file", file: "", wantLoadErr: true},
+		{name: "whitespace only", file: " \n", wantLoadErr: true},
+		{name: "empty object", file: "{}"},
 		{name: "data after the JSON object",
 			file: `{"auths":{"` + registry + `":` + good + `}} {}`, wantLoadErr: true},
 		{name: "auth that is not base64",
@@ -2014,6 +2048,16 @@ func TestLoadAuthFileDecodesAsPodman(t *testing.T) {
 			want:   dockertypes.AuthConfig{Username: "user", Password: "pass"}},
 		{name: "auth that is not base64 under the empty key",
 			file: `{"auths":{"":` + bad + `}}`},
+		{name: "auth that is not base64 under a Docker Hub alias",
+			file:   `{"auths":{"registry-1.docker.io":` + bad + `}}`,
+			target: "index.docker.io", wantReadErr: true},
+		{name: "auth that is not base64 under a Docker Hub alias, beside another",
+			file:   `{"auths":{"https://docker.io/v1/":` + bad + `,"registry-1.docker.io":` + good + `}}`,
+			target: "index.docker.io",
+			want:   dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "auth that is not base64 under docker.io, beside a Docker Hub alias",
+			file:   `{"auths":{"docker.io":` + bad + `,"registry-1.docker.io":` + good + `}}`,
+			target: "index.docker.io", wantReadErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2428,13 +2472,28 @@ func rewriteManifestHeaders(rewrite func(http.Header)) func(http.Handler) http.H
 	}
 }
 
-// TestImageResolverWithholdsHeadDigestOnceContextEnds checks that a lookup
-// whose context ends after a HEAD answered with a digest that does not parse
-// fails without repeating the digest header.
-func TestImageResolverWithholdsHeadDigestOnceContextEnds(t *testing.T) {
+// TestImageResolverWithholdsHeadHeaderOnceContextEnds checks that a lookup
+// whose context ends after a HEAD answered with a digest, or a content type,
+// that does not parse fails without repeating the header.
+func TestImageResolverWithholdsHeadHeaderOnceContextEnds(t *testing.T) {
 	const headerSecret = "aicr-test-header-secret"
+	for header, value := range map[string]string{
+		dockerContentDigestHeader: headerSecret,
+		"Content-Type":            headerSecret + "/",
+	} {
+		t.Run(header, func(t *testing.T) {
+			testHeadHeaderWithheldOnceContextEnds(t, header, value, headerSecret)
+		})
+	}
+}
+
+// testHeadHeaderWithheldOnceContextEnds resolves an image whose manifest
+// responses set header to value, ending the lookup's context once the HEAD is
+// answered, and checks that the error is Canceled and omits headerSecret.
+func testHeadHeaderWithheldOnceContextEnds(t *testing.T, header, value, headerSecret string) {
+	t.Helper()
 	host, _, server := startTestRegistry(t, rewriteManifestHeaders(func(h http.Header) {
-		h.Set(dockerContentDigestHeader, headerSecret)
+		h.Set(header, value)
 	}))
 	pushTestImage(t, server, host, "team/app", "v1", "amd64")
 	resolver := newTestImageResolver(t, host, true)
@@ -2452,7 +2511,7 @@ func TestImageResolverWithholdsHeadDigestOnceContextEnds(t *testing.T) {
 	_, err := resolver.Resolve(ctx, host+"/team/app:v1")
 	errorstest.WantError(t, err, apperrors.ErrCodeCanceled, "without a usable digest")
 	if err != nil && strings.Contains(err.Error(), headerSecret) {
-		t.Errorf("error %q repeats the digest header", err)
+		t.Errorf("error %q repeats the %s header", err, header)
 	}
 }
 
@@ -2478,6 +2537,53 @@ func TestImageResolverHeadWithoutDigest(t *testing.T) {
 		if n := requests.count(http.MethodGet, tc.repository, "v1"); n != 1 {
 			t.Errorf("GET %s requests = %d, want 1", tc.repository, n)
 		}
+	}
+}
+
+// TestImageResolverFallsBackToGetForUnparseableHeadContentType checks that a
+// HEAD answered with a content type whose media type does not parse is
+// followed by a GET, and that a GET answered the same way is rejected without
+// repeating it.
+func TestImageResolverFallsBackToGetForUnparseableHeadContentType(t *testing.T) {
+	const contentType = "aicr-test-secret/"
+	for _, tc := range []struct {
+		name    string
+		methods []string
+		wantErr bool
+	}{
+		{name: "HEAD only", methods: []string{http.MethodHead}},
+		{name: "HEAD and GET", methods: []string{http.MethodHead, http.MethodGet}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if slices.Contains(tc.methods, r.Method) && strings.Contains(r.URL.Path, "/manifests/") {
+						w = &headerRewriter{ResponseWriter: w, rewrite: func(h http.Header) {
+							h.Set("Content-Type", contentType)
+						}}
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			resolver := newTestImageResolver(t, host, true)
+			ref := host + "/team/app:v1"
+			got, err := resolver.Resolve(t.Context(), ref)
+			if tc.wantErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+				if err != nil && strings.Contains(err.Error(), contentType) {
+					t.Errorf("error %q repeats the content type", err)
+				}
+			} else if err != nil || got != image.Digest.String() {
+				t.Errorf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+			}
+			if n := requests.count(http.MethodHead, "team/app", "v1"); n != 1 {
+				t.Errorf("HEAD requests = %d, want 1", n)
+			}
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+				t.Errorf("GET requests = %d, want 1", n)
+			}
+		})
 	}
 }
 
@@ -3389,6 +3495,8 @@ func TestImageResolverChecksManifestContentType(t *testing.T) {
 			contentType: func(original string) string { return original + "; charset=utf-8" }},
 		{name: "media type with a malformed parameter",
 			contentType: func(original string) string { return original + "; charset" }},
+		{name: "media type with a duplicate parameter",
+			contentType: func(original string) string { return original + "; a=1; a=2" }},
 		{name: "OCI image index",
 			contentType: func(string) string { return ociv1.MediaTypeImageIndex }},
 		{name: "Docker image manifest",
