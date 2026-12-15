@@ -1,5 +1,273 @@
 # EKS Dynamo Networking Prerequisites
 
+This page lists the traffic an EKS cluster must allow between node groups that
+sit in separate security groups, such as clusters that use VPC CNI custom
+networking with an allowlist per group. It covers:
+
+- NKTP's collector traffic, which every EKS recipe needs, training and
+  inference alike.
+- Dynamo Frontend and Worker traffic, for Dynamo inference recipes.
+- The `9090` dials of the `ai-service-metrics` and `pod-autoscaling`
+  conformance checks, and in-cluster clients of the inference gateway.
+
+## NKTP Collector Traffic
+
+Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
+namespace. Its node collectors talk to receivers on other nodes:
+
+- `nktp-daemonset-collector` runs on every node. It exports OTLP to the
+  `nktp-gateway-{metrics,logs,traces}-collector` gateways, and its sidecar
+  exports the collector's own telemetry to `nktp-watchdog-collector`.
+- Each node collector fetches its scrape targets from
+  `nktp-daemonset-targetallocator`.
+- The target allocators send their own telemetry to the watchdog.
+- With `--system-node-selector`, the gateways, the watchdog, and every target
+  allocator run on the system node group.
+
+### NKTP ports
+
+Allow these TCP ports into the security group of each receiver. The node
+security group applies to a receiver on the host network; for any other
+receiver, it is the pod security group.
+
+| Port | Receiver | Sender | Notes |
+|------|----------|--------|-------|
+| `4317` | Gateways and watchdog | Daemonset collectors on every node, and collector sidecars | OTLP gRPC with mTLS |
+| `4317` | `lgtm` | Gateways and watchdog | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
+| `8443` | `nktp-daemonset-targetallocator` | Daemonset collectors | mTLS. Service port `443` maps to pod port `8443`. Collector startup waits for the first sync |
+| `8443` | `nktp-watchdog-targetallocator`, `nktp-large-target-metrics-targetallocator` | Watchdog and large-target collectors | mTLS, as above |
+| `8443` | `nktp-operator` | Watchdog | Metrics only, over HTTPS with a bearer token |
+| `4320` | Watchdog | Target allocators | Plaintext: the `otlp/insecure` receiver, with no TLS or client authentication |
+| `8080`-`8081` | Central kube-state-metrics shards (`nktp-ksm-*` Deployments) | Large-target collectors | Metrics only, plain HTTP with no client authentication |
+| `9153` | CoreDNS pods | Large-target collectors | Metrics only. CoreDNS can run on any node |
+| `10249` | kube-proxy on every node | Large-target collectors | Metrics only. kube-proxy runs on the host network, so the receiver is the node security group |
+
+A blocked metrics-only path leaves every collector healthy, but those metrics
+silently stop.
+
+**Direction.** With `--system-node-selector` set, every NKTP receiver runs on
+the system node group, and so do the large-target collectors. You need:
+
+- every pod security group in the cluster into each pod security group that
+  system nodes use, on `4317` and `8443`;
+- the pod security groups of system nodes into each other and into
+  themselves, on `4317`, `4320`, `8443`, and `8080`-`8081`, where they do not
+  already admit that traffic;
+- those system pod security groups into the pod security groups of CoreDNS on
+  `9153`, and into every node security group on `10249`.
+
+Without that selector, receivers and large-target collectors can land on any
+node. Then open `4317`, `4320`, `8443`, and `8080`-`8081` between every pair of
+pod security groups, in both directions, and within each. Also open every pod
+security group into the CoreDNS pod security groups on `9153`, and into every
+node security group on `10249`.
+
+**Receivers without client authentication.** The rules admit three: the
+watchdog on `4320`, `lgtm` on `4317`, and kube-state-metrics on `8080`-`8081`.
+`lgtm` runs on the system nodes, so in both modes the rule into the system pod
+security groups admits it from every pod security group. Without the selector,
+the pairwise rules also open `4320` and `8080`-`8081` across every group.
+
+**Outbound rules.** These rules, like the [example](#example-nktp-rules) below,
+grant ingress to the receiver only. If a sender's pod security group restricts
+outbound traffic, also allow outbound TCP from it on the same port to the
+receiver's security group: the pod security group, or the node security group
+for kube-proxy on `10249`.
+
+**Kubelet probes.** The kubelet probes each collector's `health_check`
+extension on `13133` and its sidecar's on `13134`, from the node that hosts the
+pod. This is not traffic between pods. It matters only when pod security groups
+differ from node security groups: then allow `13133`-`13134` from the node
+security group into the pod security group.
+
+### Use the pod security groups
+
+With VPC CNI custom networking, pods sit on secondary ENIs whose security
+groups come from the node's `ENIConfig`, not from the instance. A rule on the
+instance security group can succeed while the connection to the pod still
+times out.
+
+The `ENIConfig` is chosen per node, often per availability zone, not per node
+group. So one node group can put its pods in more than one security group, and
+the receivers' security group depends on which nodes they land on. Check every
+`ENIConfig` that a system node uses.
+
+Find the security groups on the ENIs of the actual NKTP sender and receiver
+pods, and use those as both `--group-id` and `--source-group`:
+
+```shell
+# Security groups per ENIConfig
+kubectl get eniconfigs -o custom-columns=NAME:.metadata.name,SG:.spec.securityGroups
+
+# Or the security groups on the ENI that carries a given pod IP
+POD_IP="10.0.12.34"  # replace with the IP of an NKTP sender or receiver pod
+aws ec2 describe-network-interfaces \
+  --filters "Name=addresses.private-ip-address,Values=${POD_IP}" \
+  --query "NetworkInterfaces[*].Groups[*].GroupId" --output text
+```
+
+**Security groups for pods.** With `ENABLE_POD_ENI=true` on `aws-node`, a
+`SecurityGroupPolicy` can give matching pods their own security groups. They
+override the `ENIConfig` groups and differ from the node's. So, with or without
+custom networking, take the groups from the ENIs of the NKTP pods themselves.
+
+The pod IP lookup finds the ENI that carries the pod. For a pod that a
+`SecurityGroupPolicy` selects, that is a branch ENI whose primary IP is the pod
+IP, even on a node that uses prefixes; use its groups. Only an ordinary pod
+whose IP comes from a delegated prefix (`ENABLE_PREFIX_DELEGATION=true`) can
+return nothing. For such a pod, use the security groups of the node's primary
+ENI under default networking, or of the node's `ENIConfig` under custom
+networking.
+
+The instance security groups, found as in the [example](#example) below, are
+the right ones only when pods share the node's ENI security groups. For pods
+without a `SecurityGroupPolicy`, that is the case without custom networking, or
+when an `ENIConfig` lists no `securityGroups`.
+
+### Symptom and diagnosis
+
+`nktp-daemonset-collector` crash-loops on some or all nodes:
+
+```text
+Startup probe failed: HTTP probe failed with statuscode: 503
+```
+
+Its log may show OTLP exports to a gateway or watchdog Service timing out:
+
+```text
+dial tcp <gateway ClusterIP>:4317: i/o timeout
+```
+
+A timeout like this shows that the export path to at least one replica is
+blocked. The ClusterIP spreads connections across replicas, so only those to a
+replica behind a restrictive security group fail. Whether a cluster hits it
+depends on where replicas are scheduled, so a passing install does not prove
+the rules are in place.
+
+For a startup 503, also check whether the collector finished its initial sync
+with the target allocator on `8443`. The pinned collector's `health_check`
+reports pipeline readiness, so a receiver that has not started keeps it at 503.
+A collector that synced logs `Starting target allocator discovery` followed by
+`Scrape job added` lines and `Everything is ready`.
+
+### Check reachability
+
+List the ready backends of each receiver Service. Every address listed is a
+real backend for that Service's ports:
+
+```shell
+for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
+  nktp-gateway-traces-collector nktp-watchdog-collector lgtm \
+  nktp-daemonset-targetallocator nktp-watchdog-targetallocator \
+  nktp-large-target-metrics-targetallocator nktp-operator; do
+  echo "${SVC}:"
+  kubectl get endpointslices -n nktp -l "kubernetes.io/service-name=${SVC}" \
+    -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{"\n"}{end}'
+done
+```
+
+If a Service lists no ready address, check why its pods are not ready
+(`kubectl get pods -n nktp -o wide`, then `kubectl describe pod`) before
+looking at security groups.
+
+Probe each address from a real NKTP sender pod, with an ephemeral debug
+container. It shares the pod's network namespace, so it uses that pod's ENI and
+security groups exactly, whatever selects them. Pick the sender per port:
+
+- `4317` to the gateway and watchdog addresses, and `8443` to
+  `nktp-daemonset-targetallocator`: from a `nktp-daemonset-collector` pod on a
+  node outside the system node group, such as a GPU node, and on a node in each
+  other pod security group.
+- `8443` to `nktp-watchdog-targetallocator` and
+  `nktp-large-target-metrics-targetallocator`: from each watchdog and
+  large-target collector pod, respectively.
+- `4317` to the `lgtm` address: from each gateway and watchdog pod.
+- `8443` to the `nktp-operator` address: from each watchdog pod.
+- `4320` to the watchdog addresses: from each target allocator pod
+  (`nktp-*-targetallocator-*`). This holds with or without
+  `--system-node-selector`.
+- `8080` and `8081` to the central kube-state-metrics pods, `9153` to the
+  CoreDNS pods, and `10249` to each node: from each large-target collector pod.
+  These receivers have no NKTP Service, so look them up directly:
+
+```shell
+# Central kube-state-metrics shards; the nktp-ksm-pods DaemonSet is scraped on its own node.
+kubectl get pods -n nktp -o wide | grep nktp-ksm- | grep -v nktp-ksm-pods-
+kubectl get pods -n kube-system -l k8s-app=kube-dns -o wide
+kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
+```
+
+The target allocators set `runAsNonRoot` without a numeric user, so the
+debugger must run as a non-root UID. Pass it in a partial container spec with
+`--custom`, which needs kubectl 1.31 or later:
+
+```shell
+kubectl get pods -n nktp -o wide | grep -E 'collector|targetallocator'  # pick a sender pod
+
+cat > nktp-probe-debugger.yaml <<'YAML'
+securityContext:
+  runAsUser: 65534
+  runAsNonRoot: true
+YAML
+
+SENDER_POD="nktp-daemonset-collector-abcde"   # replace with the sender pod for the port under test
+TARGET_POD_IP="10.0.12.34"                    # replace with an address from the lookups above
+PORT="4317"                                   # replace with the port under test
+kubectl debug -n nktp "${SENDER_POD}" --image=busybox:1.36 -i \
+  --profile=restricted --custom=nktp-probe-debugger.yaml \
+  -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
+```
+
+A timeout on one address, with others reachable, is this failure.
+
+Ephemeral containers are stable since Kubernetes 1.25. An ephemeral container
+cannot be removed, so it stays in the pod spec until the pod is recreated.
+
+In `nktp`, `kubectl debug -i` needs:
+
+- `get`, `list`, and `watch` on `pods`, to read the target pod and wait for the
+  debugger to start;
+- `patch` on `pods/ephemeralcontainers`, to add the debugger;
+- `create` on `pods/attach` and `get` on `pods/log`, to show the output. When
+  the debugger has already exited or the attach fails, kubectl prints a warning
+  and streams its logs instead.
+
+`patch` on `pods/ephemeralcontainers` in `nktp` lets its holder add a
+privileged container to the root `nktp-daemonset-collector` pod on every node.
+That is node-level access, so grant it to cluster operators only.
+
+### Example NKTP rules
+
+With `--system-node-selector` set, using pod security group IDs:
+
+```shell
+SYSTEM_POD_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with a pod SG that system nodes use
+WORKER_POD_SG_ID="sg-0fedcba9876543210"   # replace with another pod SG in the cluster
+
+# Every other pod SG into each pod SG that system nodes use.
+for PORT in 4317 8443; do
+  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${WORKER_POD_SG_ID}"
+done
+
+# Within a system pod SG, only if it does not already admit itself. When
+# system nodes use several pod SGs, also open these ports between them.
+for PORT in 4317 4320 8443 8080-8081; do
+  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${SYSTEM_POD_SG_ID}"
+done
+
+# Metrics-only paths from the large-target collectors on the system nodes.
+COREDNS_POD_SG_ID="sg-0123456789abcdef0"  # replace with the pod SG of the CoreDNS pods
+NODE_SG_ID="sg-0f1e2d3c4b5a69788"         # replace with a node SG; repeat for each
+aws ec2 authorize-security-group-ingress --group-id "${COREDNS_POD_SG_ID}" \
+  --protocol tcp --port 9153 --source-group "${SYSTEM_POD_SG_ID}"
+aws ec2 authorize-security-group-ingress --group-id "${NODE_SG_ID}" \
+  --protocol tcp --port 10249 --source-group "${SYSTEM_POD_SG_ID}"
+```
+
+## Dynamo and Conformance Check Traffic
+
 For `*-eks-ubuntu-inference-dynamo` and `h100-eks-amazonlinux-inference-dynamo` recipes, AICR configures
 `dynamo-platform` with Kubernetes-native discovery. As of the Dynamo 1.4+
 bump, AICR no longer installs bundled NATS by default: the request plane
@@ -160,6 +428,9 @@ resolved) makes this far less likely, but because it is best-effort the `9090`
 SG rule below remains the reliable cluster-side guarantee.
 
 ## Required Security Group Rules
+
+These rules cover Dynamo, the conformance checks, and the inference gateway.
+NKTP's rules are in [NKTP Collector Traffic](#nktp-collector-traffic) above.
 
 ### Frontend↔Worker rules
 
