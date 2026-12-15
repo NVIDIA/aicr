@@ -293,7 +293,7 @@ func TestWorkflowFilterRegexp(t *testing.T) {
 	}{
 		{pattern: "BOM Refresh", name: "BOM Refresh", want: true},
 		{pattern: "BOM Refresh", name: "BOM Refresh Two", want: false},
-		{pattern: "Operator Nightly (main AICR)", name: "Operator Nightly (main AICR)", want: true},
+		{pattern: "Nightly Check (main)", name: "Nightly Check (main)", want: true},
 		{pattern: `GPU Smoke Test (nvkind \+ L40G)`, name: "GPU Smoke Test (nvkind + L40G)", want: true},
 		// Unescaped, + repeats the space before it, so the real name never matches.
 		{pattern: "GPU Smoke Test (nvkind + L40G)", name: "GPU Smoke Test (nvkind + L40G)", want: false},
@@ -392,7 +392,6 @@ func TestScheduledRunNotifyCoversEveryScheduledWorkflow(t *testing.T) {
 	}
 
 	mainRed := watchedNames(t, mainRedNotifyPath, byName)
-	postedByMainRed := decideEnvNames(t, "POSTED_BY_MAIN_RED")
 	for name, info := range byName {
 		if len(info.alsoNamed) > 0 && (info.scheduled || watchCount[name] > 0 || mainRed[name]) {
 			t.Errorf("%s and %s are all named %q, so a workflow_run filter cannot tell them apart. Rename all but one",
@@ -415,105 +414,34 @@ func TestScheduledRunNotifyCoversEveryScheduledWorkflow(t *testing.T) {
 		case count > 1:
 			t.Errorf("%s (%q) is watched by %d entries. List it once", info.file, name, count)
 		}
-		if count := watchCount[name]; count > 0 && mainRed[name] && !slices.Contains(postedByMainRed, name) {
+		if count := watchCount[name]; count > 0 && mainRed[name] {
 			t.Errorf("%s (%q) is also watched by main-red-notify.yaml, so its failure would post twice. "+
-				"Add it to POSTED_BY_MAIN_RED in %s", info.file, name, scheduledNotifyPath)
+				"Watch it in only one of %s and %s", info.file, name, scheduledNotifyPath, mainRedNotifyPath)
 		}
 	}
 }
 
 // TestScheduledRunNotifyQuietOnFailure checks that each workflow named in
-// SELF_REPORTING or POSTED_BY_MAIN_RED is a watched scheduled workflow that is
-// not exempt, since it still needs the notifier for a run that never starts or
-// times out, and that main-red-notify.yaml watches each one in
-// POSTED_BY_MAIN_RED and posts its scheduled failures on main.
+// SELF_REPORTING is a watched scheduled workflow that is not exempt, since it
+// still needs the notifier for a run that never starts or times out.
 func TestScheduledRunNotifyQuietOnFailure(t *testing.T) {
 	t.Parallel()
 	byName := workflowsByName(t)
 	watched := watchedNames(t, scheduledNotifyPath, byName)
-	mainRed := watchedNames(t, mainRedNotifyPath, byName)
-	for _, key := range []string{"SELF_REPORTING", "POSTED_BY_MAIN_RED"} {
-		names := decideEnvNames(t, key)
-		if len(names) == 0 {
-			t.Errorf("%s names no workflow", key)
+	names := decideEnvNames(t, "SELF_REPORTING")
+	if len(names) == 0 {
+		t.Error("SELF_REPORTING names no workflow")
+	}
+	for _, name := range names {
+		if info, ok := byName[name]; !ok || !info.scheduled {
+			t.Errorf("SELF_REPORTING names %q, which is no scheduled workflow", name)
 		}
-		for _, name := range names {
-			if info, ok := byName[name]; !ok || !info.scheduled {
-				t.Errorf("%s names %q, which is no scheduled workflow", key, name)
-			}
-			if !watched[name] {
-				t.Errorf("%s names %q, which the workflows list does not watch", key, name)
-			}
-			if _, exempt := scheduledRunNotifyExempt[name]; exempt {
-				t.Errorf("%s names %q, which is also exempt", key, name)
-			}
-			if key == "POSTED_BY_MAIN_RED" && !mainRed[name] {
-				t.Errorf("POSTED_BY_MAIN_RED names %q, which main-red-notify.yaml does not watch, so its failure would post nowhere", name)
-			}
+		if !watched[name] {
+			t.Errorf("SELF_REPORTING names %q, which the workflows list does not watch", name)
 		}
-	}
-	assertMainRedAdmitsScheduledFailure(t)
-}
-
-// assertMainRedAdmitsScheduledFailure checks that main-red-notify.yaml posts
-// a scheduled run on main that failed, so a plain failure the notifier leaves
-// to it still posts. Each conjunct of its job condition must be one this test
-// knows a scheduled failure on main satisfies, so a new conjunct fails here
-// until this test reads it.
-func assertMainRedAdmitsScheduledFailure(t *testing.T) {
-	t.Helper()
-	doc := loadYAML(t, mainRedNotifyPath)
-	trigger := mapValue(t, mapValue(t, doc, "on"), "workflow_run")
-	if got := stringSlice(trigger["types"]); !slices.Contains(got, "completed") {
-		t.Errorf("%s workflow_run types = %q, want completed among them", mainRedNotifyPath, got)
-	}
-	// GitHub drops a run its branch filters exclude before the job condition
-	// is read. A literal main with no negation and no branches-ignore admits
-	// main whatever else is listed.
-	if ignored, ok := trigger["branches-ignore"]; ok {
-		t.Errorf("%s workflow_run sets branches-ignore %v, want only branches, so main cannot be excluded", mainRedNotifyPath, ignored)
-	}
-	branches := stringSlice(trigger["branches"])
-	if !slices.Contains(branches, "main") {
-		t.Errorf("%s workflow_run branches = %q, want main among them", mainRedNotifyPath, branches)
-	}
-	for _, branch := range branches {
-		if strings.HasPrefix(branch, "!") {
-			t.Errorf("%s workflow_run branches has negation %q, which can exclude main", mainRedNotifyPath, branch)
+		if _, exempt := scheduledRunNotifyExempt[name]; exempt {
+			t.Errorf("SELF_REPORTING names %q, which is also exempt", name)
 		}
-	}
-	jobs := mapValue(t, doc, "jobs")
-	if len(jobs) != 1 {
-		t.Fatalf("%s has %d jobs, want only notify", mainRedNotifyPath, len(jobs))
-	}
-	notify := mapValue(t, jobs, "notify")
-	steps := sliceValue(t, notify, "steps")
-	for _, step := range steps {
-		if condition, ok := step.(map[string]any)["if"]; ok {
-			t.Errorf("%s step has if: %v, want every step to run when the job does", mainRedNotifyPath, condition)
-		}
-	}
-	satisfied := map[string]bool{
-		"github.event.workflow_run.conclusion == 'failure'": true,
-		"github.event.workflow_run.head_branch == 'main'":   true,
-	}
-	const scheduled = "github.event.workflow_run.event == 'schedule'"
-	for _, conjunct := range topLevelConjuncts(stringValue(t, notify, "if")) {
-		if satisfied[conjunct] {
-			continue
-		}
-		inner, grouped := strings.CutPrefix(conjunct, "(")
-		inner, closed := strings.CutSuffix(inner, ")")
-		if grouped && closed && !strings.ContainsAny(inner, "()") {
-			disjuncts := strings.Split(inner, "||")
-			for i := range disjuncts {
-				disjuncts[i] = strings.TrimSpace(disjuncts[i])
-			}
-			if slices.Contains(disjuncts, scheduled) {
-				continue
-			}
-		}
-		t.Errorf("%s job condition has %q, which this test cannot tell admits a scheduled failure on main", mainRedNotifyPath, conjunct)
 	}
 }
 
@@ -1136,13 +1064,6 @@ func TestScheduledRunNotifyDecision(t *testing.T) {
 			wantPost: "false", wantDetail: "Rekor Monitor reports its own failures", noLookup: true},
 		{name: "self-reporting startup failure", workflow: "Release Re-Verification", conclusion: "startup_failure",
 			fixtures: map[string]string{"runs.json": prevGood}, wantPost: "true"},
-		{name: "main-red failure", workflow: "Operator Nightly (main AICR)", conclusion: "failure",
-			fixtures: map[string]string{"runs.json": prevGood},
-			wantPost: "false", wantDetail: "main-red-notify.yaml posts its failures", noLookup: true},
-		{name: "main-red timeout", workflow: "Operator Nightly (main AICR)", conclusion: "cancelled",
-			fixtures: map[string]string{"runs.json": prevGood, "jobs-42.json": cancelledJob,
-				"annotations-2.json": annotationsJSON(t, annotationTimeout, annotationCanceled)},
-			wantPost: "true", wantDetail: "a job exceeded its timeout"},
 
 		// Why a canceled run was canceled.
 		{name: "timeout", workflow: "BOM Refresh", conclusion: "cancelled",
@@ -1772,8 +1693,7 @@ func TestScheduledRunNotifyDecision(t *testing.T) {
 				"REPO=NVIDIA/aicr", "RUN_ID=42", "WORKFLOW_ID=7", "RUN_ATTEMPT="+tt.attempt,
 				"CREATED_AT="+createdAt, "UPDATED_AT="+updatedAt,
 				"WORKFLOW="+tt.workflow, "CONCLUSION="+tt.conclusion,
-				"SELF_REPORTING="+stringValue(t, env, "SELF_REPORTING"),
-				"POSTED_BY_MAIN_RED="+stringValue(t, env, "POSTED_BY_MAIN_RED"))
+				"SELF_REPORTING="+stringValue(t, env, "SELF_REPORTING"))
 			if err != nil {
 				t.Fatalf("decide step failed: %v\n%s", err, log)
 			}
