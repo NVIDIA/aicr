@@ -67,23 +67,34 @@ GPU requests and worker placement are distinct from driver-resource selection.
 No fixed node count is required. Existing optional cluster-level sizing remains
 unchanged; this proposal adds no per-pool node-count input.
 
+This ADR defines how operators express per-pool criteria and how AICR generates
+configuration for upstream Helm charts and associated Kubernetes resources.
+Acceptance concerns the interface and generated configuration. Upstream software
+changes, deployment testing and qualification of recipe combinations belong to
+the broader multi-pool roadmap and are not prerequisites for agreeing this
+interface.
+
 ### Non-goals
 
+- Implement upstream chart or controller changes needed to make particular
+  pool combinations work.
+- Demonstrate successful deployment, GPU operation, networking or workload
+  execution on real clusters, or qualify recipe combinations, upgrades and
+  recovery.
 - Author production hardware/intent recipes, select customer/provider settings,
   or establish hardware/software compatibility matrices.
-- Change upstream charts or controllers, provision nodes or their operating
-  systems, or integrate a deployment controller.
-- Deploy and qualify the stack, including device advertisement, workloads,
-  upgrades, recovery and other lifecycle guarantees.
+- Provision nodes or their operating systems, or integrate a deployment
+  controller.
 - Support mixed preinstalled/operator-managed drivers, existing-cluster
   migration, dynamic scheduling or MIG/sharing.
-- Add pool-aware snapshots, runtime checks, result formats or signed evidence;
-  these belong to [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
+- Implement pool-aware snapshots, runtime checks, result formats or signed
+  evidence; these belong to [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
 
-Until pool-aware runtime checks are supported, reject recipes containing pool
+Until pool-aware runtime checks are supported, `aicr validate` and shared
+runtime-validation entry points must reject recipes containing pool
 configuration with a nonzero exit status and no pass report or attestation.
-This interim guard is in scope; static input checks and bundle generation
-remain available.
+This interim guard is in scope; configuration checks and recipe/bundle
+generation remain available.
 
 ## Proposed Decision
 
@@ -315,6 +326,10 @@ attachments.
 
 ### Backward compatibility and acceptance
 
+Generation checks cover inputs, preservation of catalog settings, pool selectors
+and resource references, known conflicts, chart rendering and available schemas.
+They do not establish successful operator reconciliation or workload execution.
+
 | Area | Required checks |
 |---|---|
 | Legacy behavior | Without pool input, preserve values/resources, ownership, validation and evidence semantics across existing overrides and all seven deployment formats. No implicit migration or fallback from invalid pool input. Existing optional cluster-level sizing under [ADR-030](030-node-count-sizing.md) remains unchanged. |
@@ -328,14 +343,16 @@ attachments.
 
 [AICR-1290](https://linear.app/nvidia/issue/AICR-1290), linked to
 [AICR-634](https://linear.app/nvidia/issue/AICR-634), covers pool-aware observations,
-validators, result coverage and signed evidence. Remove the interim rejection
-only when that support is implemented and qualified. A pass on one pool cannot
-establish support for another.
+validators, result coverage and signed evidence. Runtime validation must target
+each pool, compare observed state with its requirements, and report which pools
+and nodes were checked. This is separate from configuration-generation checks.
+Remove the interim rejection only when that support is implemented and
+qualified. A pass on one pool cannot establish support for another.
 
 The broader roadmap covers deployment, actual driver/workload placement,
 networking, isolation, updates and recovery in simulation and on physical GPUs.
-Those results are necessary to claim working multi-pool clusters; they do not
-gate acceptance of this generation design.
+Those results are necessary to claim working multi-pool clusters. Validation
+machinery can be developed separately from qualifying each recipe combination.
 
 ## Alternatives Considered
 
