@@ -394,8 +394,11 @@ type hpaScenario struct {
 	pushRequestTimeout time.Duration
 	// pushToken authorizes pushes; the probe reads it from the per-run
 	// Secret. generation numbers the metric changes, from 0 at deploy.
-	pushToken  string
-	generation int
+	// listPushTargets, when set, replaces readyLivePods as the source of the
+	// pods to push to.
+	pushToken       string
+	generation      int
+	listPushTargets func(ctx context.Context) ([]string, error)
 
 	// promURL and listScrapePools observe the recipe's Prometheus so the
 	// baseline waits for the PodMonitor to be loaded before judging the
@@ -1573,12 +1576,16 @@ func (s *hpaScenario) setMetric(ctx context.Context, value int) (hpaMetricDelive
 	if err := setHPAMetricValue(ctx, s.clientset, s.testRun.namespace, value, s.generation); err != nil {
 		return d, err
 	}
+	list := s.readyLivePods
+	if s.listPushTargets != nil {
+		list = s.listPushTargets
+	}
 	listCtx, cancel := context.WithTimeout(ctx, s.pushRequestTimeout)
-	pods, err := s.readyLivePods(listCtx)
+	pods, err := list(listCtx)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
-			return d, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())
+			return d, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, fmt.Sprintf("check budget ended while pushing metric value %d", value))
 		}
 		slog.Warn("failed to list the workload pods to push the metric to; relying on ConfigMap resync", "value", value, "error", err)
 		d.reason = "listing the pods failed: " + hpaOneLine(err.Error())
@@ -1586,7 +1593,7 @@ func (s *hpaScenario) setMetric(ctx context.Context, value int) (hpaMetricDelive
 	}
 	for i, pod := range pods {
 		if ctx.Err() != nil {
-			return d, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())
+			return d, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, fmt.Sprintf("check budget ended while pushing metric value %d", value))
 		}
 		gone, pushErr := s.pushToPod(ctx, pod, value, d.generation)
 		switch {
@@ -1597,7 +1604,7 @@ func (s *hpaScenario) setMetric(ctx context.Context, value int) (hpaMetricDelive
 			d.skipped = append(d.skipped, pod)
 			continue
 		case ctx.Err() != nil:
-			return d, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf("check budget exhausted while pushing metric value %d", value), ctx.Err())
+			return d, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, fmt.Sprintf("check budget ended while pushing metric value %d", value))
 		}
 		reason := fmt.Sprintf("%s: %s", pod, hpaOneLine(pushErr.Error()))
 		d.reason = strings.TrimPrefix(d.reason+"; "+reason, "; ")

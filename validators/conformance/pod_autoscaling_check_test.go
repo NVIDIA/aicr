@@ -2049,6 +2049,9 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 		terminateOnTry bool // mark the refused pod terminating at its first attempt
 		cancel         bool // cancel the context at the first push
 		cancelOnList   bool // cancel the context during the pod List
+		expired        bool // run with the check budget already past its deadline
+		blockFirstPush bool // the first push blocks until its request context ends
+		blockList      bool // the pod List blocks until its request context ends
 		wantPushed     []string
 		wantFallback   []string
 		wantAttempts   map[string]attemptBound
@@ -2056,8 +2059,10 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 		listErr        bool // fail the pod List the push targets come from
 		wantSkipped    []string
 		// wantDelivery is the delivery's rendering: exact, or a prefix when
-		// it ends in ": " (the rest is an error message).
+		// it ends in ": " (the rest is an error message); wantContains lists
+		// fragments it must also contain.
 		wantDelivery string
+		wantContains []string
 	}{
 		{
 			name:         "every Ready pod, and only Ready pods, gets the value",
@@ -2159,17 +2164,65 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantDelivery: "ConfigMap resync only (listing the pods failed: ",
 		},
 		{
-			name:         "a context canceled during the pod List ends the change",
+			name:         "a context canceled during the pod List ends the change as canceled",
 			pods:         ready(pod0),
 			cancelOnList: true,
-			wantCode:     errors.ErrCodeTimeout,
+			wantCode:     errors.ErrCodeCanceled,
 		},
 		{
-			name:     "a canceled context ends the change",
+			name:     "a context canceled during the pushes ends the change as canceled",
 			pods:     ready(pod0, pod1),
 			refuse:   func(string, int) error { return unreachable },
 			cancel:   true,
+			wantCode: errors.ErrCodeCanceled,
+		},
+		{
+			name:     "a context canceled between pushes ends the change as canceled",
+			pods:     ready(pod0, pod1),
+			cancel:   true,
+			wantCode: errors.ErrCodeCanceled,
+		},
+		{
+			name:     "an expired check budget at the pod List ends the change as a timeout",
+			pods:     ready(pod0),
+			listErr:  true,
+			expired:  true,
 			wantCode: errors.ErrCodeTimeout,
+		},
+		{
+			name:     "an expired check budget before the pushes ends the change as a timeout",
+			pods:     ready(pod0),
+			expired:  true,
+			wantCode: errors.ErrCodeTimeout,
+		},
+		{
+			name:           "a push that hangs past its request timeout is retried",
+			pods:           ready(pod0),
+			blockFirstPush: true,
+			wantPushed:     []string{pod0 + "=100"},
+			wantAttempts:   map[string]attemptBound{pod0: {2, 2}},
+			wantDelivery:   "pushed to " + pod0 + " through the pod proxy",
+		},
+		{
+			name:         "a pod List that hangs past its request timeout falls back to the resync",
+			pods:         ready(pod0),
+			blockList:    true,
+			wantDelivery: "ConfigMap resync only (listing the pods failed: ",
+			wantContains: []string{"deadline exceeded"},
+		},
+		{
+			name: "every refusing pod's reason is recorded",
+			pods: ready(pod0, pod1, pod2),
+			refuse: func(pod string, _ int) error {
+				if pod == pod2 {
+					return nil
+				}
+				return probeAnswer(http.StatusBadRequest)
+			},
+			wantPushed:   []string{pod2 + "=100"},
+			wantFallback: []string{pod0, pod1},
+			wantDelivery: "pushed to " + pod2 + " through the pod proxy; fell back to kubelet ConfigMap resync for " + pod0 + "," + pod1 + " (" + pod0 + ": ",
+			wantContains: []string{"; " + pod1 + ": "},
 		},
 	}
 	for _, tt := range tests {
@@ -2177,6 +2230,15 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			switch {
+			case tt.expired:
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+				defer cancel()
+			case tt.blockList:
+				// Bounds the case if the List's own timeout is lost.
+				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+			}
 			var mu sync.Mutex
 			var pushed []string
 			attempts := map[string]int{}
@@ -2197,6 +2259,10 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 				mu.Unlock()
 				if tt.cancel {
 					cancel()
+				}
+				if tt.blockFirstPush && attempt == 1 {
+					<-pushCtx.Done()
+					return pushCtx.Err()
 				}
 				if tt.refuse != nil {
 					if err := tt.refuse(pod, attempt); err != nil {
@@ -2237,6 +2303,15 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 					return true, nil, context.Canceled
 				})
 			}
+			if tt.blockFirstPush {
+				s.pushTimeout = time.Second
+			}
+			if tt.blockList {
+				s.listPushTargets = func(listCtx context.Context) ([]string, error) {
+					<-listCtx.Done()
+					return nil, listCtx.Err()
+				}
+			}
 
 			d, err := s.setMetric(ctx, hpaScaleUpValue)
 			if got, want := configMapValue(context.WithoutCancel(ctx), t, c, s.testRun.namespace), hpaMetricUpdate(hpaScaleUpValue, 1); got != want {
@@ -2262,6 +2337,11 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 				(!prefix && tt.wantDelivery != "" && d.String() != tt.wantDelivery)
 			if mismatch {
 				t.Errorf("delivery = %q, want %q (prefix: %t)", d, tt.wantDelivery, prefix)
+			}
+			for _, frag := range tt.wantContains {
+				if !strings.Contains(d.String(), frag) {
+					t.Errorf("delivery %q lacks %q", d, frag)
+				}
 			}
 			if !slices.Equal(d.skipped, tt.wantSkipped) {
 				t.Errorf("skipped = %v, want %v", d.skipped, tt.wantSkipped)
@@ -2644,5 +2724,69 @@ func TestHPAScenarioDeliverMetricArtifact(t *testing.T) {
 	}
 	if got := s.deliveries[hpaPhaseScaleUp].String(); got != "pushed to "+hpaWorkloadName+"-0 through the pod proxy" {
 		t.Errorf("recorded delivery = %q", got)
+	}
+}
+
+// TestHPAScenarioDeliverMetricFailures pins that a change that fails, at the
+// ConfigMap update or by the context ending during the pod List, returns its
+// error and records neither a delivery nor an artifact, so the evidence never
+// claims a delivery for a change that did not happen. Not parallel: it
+// captures stdout, where the evidence is written.
+func TestHPAScenarioDeliverMetricFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		inject   func(c *k8sfake.Clientset, cancel context.CancelFunc)
+		wantCode errors.ErrorCode
+	}{
+		{
+			name: "the ConfigMap update fails",
+			inject: func(c *k8sfake.Clientset, _ context.CancelFunc) {
+				c.PrependReactor("update", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, k8serrors.NewServiceUnavailable("etcd leader changed")
+				})
+			},
+			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name: "the context is canceled during the pod List",
+			inject: func(c *k8sfake.Clientset, cancel context.CancelFunc) {
+				c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					cancel()
+					return true, nil, context.Canceled
+				})
+			},
+			wantCode: errors.ErrCodeCanceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pushed := 0
+			push := func(context.Context, string, string, string, int, int) error {
+				pushed++
+				return nil
+			}
+			s, c := pushTestScenario(t, push, readyHPAPod(hpaWorkloadName+"-0"))
+			s.phase = hpaPhaseScaleUp
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tt.inject(c, cancel)
+			var err error
+			out := captureStdout(t, func() {
+				err = s.deliverMetric(&validators.Context{Ctx: ctx, Clientset: c}, hpaScaleUpValue)
+			})
+			if err == nil {
+				t.Fatal("deliverMetric passed, want an error")
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if d, ok := s.deliveries[hpaPhaseScaleUp]; ok {
+				t.Errorf("a delivery was recorded for a failed change: %s", d)
+			}
+			if strings.Contains(out, "HPA metric delivery") {
+				t.Errorf("an artifact was recorded for a failed change:\n%s", out)
+			}
+			if pushed != 0 {
+				t.Errorf("%d pushes for a failed change, want 0", pushed)
+			}
+		})
 	}
 }
