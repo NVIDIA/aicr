@@ -63,13 +63,18 @@
 //     gang members the scheduler holds Pending), so the namespace is deleted
 //     with its pods. Run:ai gang residue follows the same rule: below the
 //     floor a residue pod or PodGroup is kept while any gang pod of its run
-//     token is non-terminal. The floor does not bound a whole uncapped `aicr
+//     token is non-terminal. A scale scenario's load namespace is guarded
+//     differently, because it holds generated API objects rather than pods
+//     and neither the pod guard nor the gang guard sees anything in it: it
+//     is kept while a validator Job carrying its run ID exists, and it
+//     waits out the settle observation below as a run-scoped object does.
+//     The floor does not bound a whole uncapped `aicr
 //     validate`, and a live run with cleanup on shows no Job between its
 //     checks, so Execute additionally re-plans against current cluster
 //     state, then lists the run-labeled Jobs and watches from the list's
 //     ResourceVersion for defaults.ValidationSweepSettleWindow for a Job
 //     to appear, and re-plans once more before deleting anything
-//     run-scoped. A watch the apiserver ends before the window elapses is
+//     run-scoped or any scale load namespace. A watch the apiserver ends before the window elapses is
 //     an anomaly (apiserver watch timeouts are far longer): the apply
 //     aborts with nothing deleted rather than treating quiet as observed.
 //     The window is a conservative margin over the usual between-checks
