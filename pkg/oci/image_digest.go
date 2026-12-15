@@ -138,8 +138,12 @@ type dockerKeychain struct {
 	warned sync.Map
 }
 
+// Resolve resolves target as ResolveContext does, bounded by
+// defaults.ImageDigestLookupTimeout.
 func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, error) {
-	return k.read(target, func() error { return nil })
+	ctx, cancel := context.WithTimeout(context.Background(), defaults.ImageDigestLookupTimeout)
+	defer cancel()
+	return k.ResolveContext(ctx, target)
 }
 
 // read returns target's credentials. Once ended reports that the lookup has
@@ -565,11 +569,11 @@ func namesRegistry(key string) bool {
 // queued behind it.
 var credentialReads = make(chan struct{}, 1)
 
-// ResolveContext resolves target as Resolve does, but returns once ctx ends
-// and starts no read after ctx has ended. A credential helper cannot be
-// interrupted, so a read that has started runs until its helper exits, and
-// its result is dropped. Once ctx has ended it returns ctx's error, even for
-// a read that has finished.
+// ResolveContext returns target's credentials, read once credentialReads
+// admits it. It returns once ctx ends and starts no read after ctx has ended.
+// A credential helper cannot be interrupted, so a read that has started runs
+// until its helper exits, and its result is dropped. Once ctx has ended it
+// returns ctx's error, even for a read that has finished.
 func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
 	message := "read registry credentials for " + target.RegistryStr()
 	select {

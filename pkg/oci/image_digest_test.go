@@ -865,6 +865,72 @@ func TestCredentialReadFinishedAfterContextEnds(t *testing.T) {
 	}
 }
 
+// TestDockerKeychainResolve checks that Resolve waits for the credential read
+// slot, as ResolveContext does, and then returns the credentials
+// ResolveContext returns.
+func TestDockerKeychainResolve(t *testing.T) {
+	const host = "registry.example.com"
+	isolateRegistryCredentials(t)
+	config := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", config)
+	encoded := base64.StdEncoding.EncodeToString([]byte("user:secret"))
+	writeTestFile(t, filepath.Join(config, "config.json"), []byte(`{"auths":{"`+host+`":{"auth":"`+encoded+`"}}}`))
+	target, err := name.NewRegistry(host)
+	if err != nil {
+		t.Fatalf("parse registry: %v", err)
+	}
+	keychain := &dockerKeychain{}
+	want, err := keychain.ResolveContext(t.Context(), target)
+	if err != nil {
+		t.Fatalf("ResolveContext() error = %v", err)
+	}
+	wantConfig, err := want.Authorization()
+	if err != nil {
+		t.Fatalf("ResolveContext() Authorization() error = %v", err)
+	}
+	if wantConfig.Username != "user" || wantConfig.Password != "secret" {
+		t.Fatalf("ResolveContext() credential = %+v, want user:secret", wantConfig)
+	}
+
+	select {
+	case credentialReads <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("credential read slot still held")
+	}
+	type resolved struct {
+		auth authn.Authenticator
+		err  error
+	}
+	done := make(chan resolved, 1)
+	go func() {
+		auth, resolveErr := keychain.Resolve(target)
+		done <- resolved{auth: auth, err: resolveErr}
+	}()
+	select {
+	case <-done:
+		<-credentialReads
+		t.Fatal("Resolve() returned while the credential read slot was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	<-credentialReads
+	var got resolved
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Resolve() did not return after the credential read slot was freed")
+	}
+	if got.err != nil {
+		t.Fatalf("Resolve() error = %v", got.err)
+	}
+	gotConfig, err := got.auth.Authorization()
+	if err != nil {
+		t.Fatalf("Resolve() Authorization() error = %v", err)
+	}
+	if *gotConfig != *wantConfig {
+		t.Errorf("Resolve() credential = %+v, want %+v", gotConfig, wantConfig)
+	}
+}
+
 // TestReadAuthConfigReportsFailingPodmanHelper checks that a Podman auth
 // file's failing helper for the registry fails the read with the step it
 // failed in, and that the lookup warns and goes anonymous without logging
