@@ -891,7 +891,9 @@ non-zero, in these cases:
   responds.
 - helm is not installed, and the cluster holds AICR Helm release records:
   those of AICR components or carrying the AICR stamp, in AICR namespaces,
-  not excluded and not managed by Flux. The error names a few of them.
+  not excluded, not managed by Flux, and not in `uninstalled` status (records
+  `helm uninstall --keep-history` leaves are skipped). The error names a few
+  of them.
   Install helm and retry. A cluster with no such records, such as one
   deployed with Argo CD, is cleaned as before. The check always covers
   `aicr-validation`, which phase 2 deletes. With `--bundle`, it also covers
@@ -980,8 +982,9 @@ delete, `aicr-validation` included, and for each CRD whose delete call failed,
 since the API server may have accepted it. It names each object left:
 
 - still `Terminating`, with the namespace's deletion-failure condition;
-- not deleted, when the object has no deletion timestamp, for example because
-  RBAC or admission refused the delete;
+- not marked for deletion, when the object has no deletion timestamp: RBAC
+  or admission refused the delete, or a controller recreated the object
+  after it was deleted;
 - not confirmed gone, when it cannot read the object.
 
 A failed `helm uninstall` does not stop cleanup. Cleanup runs helm uninstall

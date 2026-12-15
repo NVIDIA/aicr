@@ -287,7 +287,7 @@ func TestReportStillTerminating(t *testing.T) {
 			name: "namespace whose delete was refused",
 			opts: options{assumeYes: true},
 			nss:  []string{"refused"},
-			want: leftovers{notDeleted: []string{"namespace/refused"}},
+			want: leftovers{notMarked: []string{"namespace/refused"}},
 			wantOutput: []string{
 				`msg="namespace was not deleted, see the delete failure above" namespace=refused`,
 			},
@@ -296,7 +296,7 @@ func TestReportStillTerminating(t *testing.T) {
 			name: "CRD whose delete failed",
 			opts: options{assumeYes: true},
 			crds: []string{"dynamographdeployments.nvidia.com"},
-			want: leftovers{notDeleted: []string{"customresourcedefinitions/dynamographdeployments.nvidia.com"}},
+			want: leftovers{notMarked: []string{"customresourcedefinitions/dynamographdeployments.nvidia.com"}},
 			wantOutput: []string{
 				`msg="CRD still exists and is not marked for deletion" name=dynamographdeployments.nvidia.com`,
 			},

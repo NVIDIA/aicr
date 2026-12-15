@@ -904,10 +904,10 @@ func TestIncompleteSummary(t *testing.T) {
 			name: "each leftover state has its own label",
 			left: leftovers{
 				terminating: []string{"namespace/a"},
-				notDeleted:  []string{"namespace/b"},
+				notMarked:   []string{"namespace/b"},
 				unconfirmed: []string{"customresourcedefinitions/c"},
 			},
-			want: "cleanup incomplete: still terminating: namespace/a; not deleted: namespace/b; not confirmed gone: customresourcedefinitions/c",
+			want: "cleanup incomplete: still terminating: namespace/a; not marked for deletion: namespace/b; not confirmed gone: customresourcedefinitions/c",
 		},
 	}
 	for _, tt := range tests {

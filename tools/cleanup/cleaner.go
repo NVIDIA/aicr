@@ -202,7 +202,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	incomplete := len(failed) > 0 || !left.empty()
 	if incomplete {
 		c.log.Warn("AICR cleanup incomplete, see the warnings above", "failedUninstalls", failed,
-			"stillTerminating", left.terminating, "notDeleted", left.notDeleted, "notConfirmedGone", left.unconfirmed)
+			"stillTerminating", left.terminating, "notMarkedForDeletion", left.notMarked, "notConfirmedGone", left.unconfirmed)
 	} else {
 		c.log.Info("AICR cleanup complete")
 	}
@@ -235,7 +235,7 @@ func incompleteSummary(failed []string, left leftovers, remaining []string) stri
 		objects []string
 	}{
 		{"still terminating", left.terminating},
-		{"not deleted", left.notDeleted},
+		{"not marked for deletion", left.notMarked},
 		{"not confirmed gone", left.unconfirmed},
 	} {
 		if len(l.objects) > 0 {
@@ -720,7 +720,7 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 			left.unconfirmed = append(left.unconfirmed, crdGVR.Resource+"/"+name)
 			c.log.Warn("could not confirm the CRD is gone", "name", name, "error", err)
 		case obj.GetDeletionTimestamp() == nil:
-			left.notDeleted = append(left.notDeleted, crdGVR.Resource+"/"+name)
+			left.notMarked = append(left.notMarked, crdGVR.Resource+"/"+name)
 			c.log.Warn("CRD still exists and is not marked for deletion", "name", name)
 		default:
 			left.terminating = append(left.terminating, crdGVR.Resource+"/"+name)
@@ -744,7 +744,7 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 			continue
 		}
 		if ns.DeletionTimestamp == nil {
-			left.notDeleted = append(left.notDeleted, "namespace/"+name)
+			left.notMarked = append(left.notMarked, "namespace/"+name)
 			c.log.Warn("namespace was not deleted, see the delete failure above", "namespace", name)
 			continue
 		}
@@ -762,16 +762,16 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 }
 
 // leftovers are the objects a run deleted that are not confirmed gone, each
-// as <resource>/<name>: still terminating, never marked for deletion, or not
-// readable.
+// as <resource>/<name>: still terminating, present but not marked for deletion
+// (its delete was refused, or a controller recreated it), or not readable.
 type leftovers struct {
 	terminating []string
-	notDeleted  []string
+	notMarked   []string
 	unconfirmed []string
 }
 
 func (l leftovers) empty() bool {
-	return len(l.terminating)+len(l.notDeleted)+len(l.unconfirmed) == 0
+	return len(l.terminating)+len(l.notMarked)+len(l.unconfirmed) == 0
 }
 
 // disableConversionWebhook sets a webhook-converted CRD's conversion strategy
