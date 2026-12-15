@@ -1167,8 +1167,10 @@ func (v *Validator) cleanupDataConfigMaps(ctx context.Context, clientset kuberne
 		}
 	}
 
-	// Also cleanup CTRF ConfigMaps
-	for _, phase := range PhaseOrder {
+	// Also cleanup CTRF ConfigMaps, for every phase that can write one —
+	// PhaseScale included, which PhaseOrder does not carry because the
+	// default run never selects it.
+	for _, phase := range v1.ReportingPhases {
 		if err := ctrf.DeleteCTRFConfigMap(ctx, clientset, v.Namespace, v.RunID, string(phase)); err != nil {
 			errs = append(errs, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to delete CTRF ConfigMap for phase %s", phase), err))
