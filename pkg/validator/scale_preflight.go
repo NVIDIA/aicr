@@ -132,7 +132,7 @@ func (v *Validator) preflightScale(cat *catalog.ValidatorCatalog, validationInpu
 					"scale check %q references component %q which is not in the recipe's componentRefs", entry.Name, name))
 			case !ref.IsEnabled():
 				problems = append(problems, fmt.Sprintf(
-					"scale check %q references component %q which is disabled (overrides.enabled=false)", entry.Name, name))
+					"scale check %q references component %q which is disabled (overrides.enabled or overrides.install is false)", entry.Name, name))
 			}
 		}
 		slog.Info("scale scenario selected", "check", entry.Name, "disruptiveActions", entry.DisruptiveActions)

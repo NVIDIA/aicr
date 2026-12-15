@@ -1462,8 +1462,10 @@ Run specific phases:
     --phase deployment --phase conformance
 
 Check a recipe's scale contract offline (scale is explicit, never part of the
-default run, and not yet executed against a cluster):
-  aicr validate -r recipe.yaml -s snapshot.yaml --phase scale --no-cluster
+default run, and not yet executed against a cluster). The embedded catalog
+ships no scale entry, so the scenario must come from a --data catalog:
+  aicr validate -r recipe.yaml -s snapshot.yaml --phase scale --no-cluster \
+    --data ./my-data
 
 Save CTRF report to file:
   aicr validate -r recipe.yaml -s snapshot.yaml --output report.json

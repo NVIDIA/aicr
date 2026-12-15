@@ -58,9 +58,9 @@ var PhaseOrder = []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 
 // PhaseAll is the wildcard string accepted by both the `aicr validate
 // --phase` CLI flag and the spec.validate.execution.phases config field
-// to mean "run every phase." It is not a Phase value — the CLI parser
-// collapses it into a nil selection that ValidatePhases interprets as
-// "run all phases."
+// to mean "run every phase in PhaseOrder", never PhaseScale, which is
+// explicit-only. It is not a Phase value — the CLI parser collapses it into a
+// nil selection that ValidatePhases interprets as "run PhaseOrder."
 const PhaseAll = "all"
 
 // PhaseNames is the canonical user-facing vocabulary accepted by the
@@ -80,7 +80,7 @@ var PhaseNames = []string{
 // Returns false for PhaseAll (the wildcard, which has no Phase value)
 // and for unrecognized inputs. Callers that want to accept the wildcard
 // handle it separately, typically by collapsing the whole selection to
-// nil (= run every phase).
+// nil (= run PhaseOrder).
 func ParsePhase(s string) (Phase, bool) {
 	for _, p := range append([]Phase{PhaseScale}, PhaseOrder...) {
 		if string(p) == s {
@@ -93,10 +93,10 @@ func ParsePhase(s string) (Phase, bool) {
 // ParsePhaseSelection parses a list of user-facing phase names (from the
 // `--phase` CLI flag or the spec.validate.execution.phases config field)
 // into typed Phase values. The PhaseAll wildcard collapses the whole
-// selection to nil (= run every phase), matching the documented "Default:
-// all phases" behavior. PhaseAll is exclusive: combining it with any
-// specific phase is a hard error rather than silently treating the
-// selection as wildcard, so a typo like `--phase deployment --phase all`
+// selection to nil (= run every phase in PhaseOrder), matching the
+// documented "Default: all phases" behavior. PhaseAll is exclusive:
+// combining it with any specific phase is a hard error rather than silently
+// treating the selection as wildcard, so a typo like `--phase deployment --phase all`
 // does not mask the user's mistake.
 //
 // PhaseScale is explicit-only and exclusive: it never runs as part of the
