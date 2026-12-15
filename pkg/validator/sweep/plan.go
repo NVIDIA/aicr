@@ -146,13 +146,17 @@ func planCheckNamespaces(
 			obj.Reason = reasonForeignNamespace
 		default:
 			accepted[ns.Name] = true
-			if runID := ns.Labels[labels.RunID]; live[runID] {
+			// Carried so the settle observation can enroll this namespace
+			// under its run; a candidate with no RunID would wait under the
+			// empty key and never be kept by a Job that appears.
+			obj.RunID = ns.Labels[labels.RunID]
+			if live[obj.RunID] {
 				// Age says nothing while the run is still going, and the pod
 				// guard below is vacuous for a namespace holding no pods, so
 				// this is the only thing standing between a running scale
 				// scenario and the deletion of the load it is measuring.
 				obj.Status = StatusSkipped
-				obj.Reason = "run " + runID + " still has a validator Job"
+				obj.Reason = "run " + obj.RunID + " still has a validator Job"
 				break
 			}
 			if ageGate(&obj, ns.CreationTimestamp, o.OlderThan) {
@@ -169,11 +173,11 @@ func planCheckNamespaces(
 				obj.Reason = "older than the default floor: its non-terminal pods are leaked workload, deleted with it"
 				break
 			}
-			live, err := namespaceHasLivePods(ctx, kube, ns.Name)
+			hasPods, err := namespaceHasLivePods(ctx, kube, ns.Name)
 			if err != nil {
 				return nil, nil, err
 			}
-			if live {
+			if hasPods {
 				obj.Status = StatusSkipped
 				obj.Reason = "namespace still has live pods"
 				break

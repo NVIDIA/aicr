@@ -278,12 +278,14 @@ type ScaleTarget struct {
 // their own prefix, each with its own resolution rules.
 const scaleTargetPrefix = "component:"
 
-// scaleNamePattern matches a Kubernetes object name and a recipe componentRef:
-// a lowercase RFC 1123 subdomain. Both are compared literally against recipe
-// and cluster data, so anything else could never resolve. Consecutive dots
-// are excluded because the API server rejects them, and scaleName applies the
-// length bound the pattern cannot express.
-var scaleNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*\.?[a-z0-9]+)*$`)
+// scaleNamePattern matches a Kubernetes object name and a recipe
+// componentRef: a lowercase RFC 1123 subdomain, written as the API server
+// defines it — dot-separated labels, each starting and ending alphanumeric
+// and at most 63 characters. Both are compared literally against recipe and
+// cluster data, so anything else could never resolve. scaleName adds the
+// whole-name length bound the pattern cannot express.
+var scaleNamePattern = regexp.MustCompile(
+	`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`)
 
 // scaleName reports whether name is usable as a componentRef or object name:
 // the pattern above, within the length the API server accepts. Rejecting an
@@ -426,11 +428,14 @@ func (e ScaleEntry) actionProblems() []string {
 	// are far more often a copy-paste defect than an intent.
 	seenAction := make(map[string]int, len(e.DisruptiveActions))
 	for i, a := range e.DisruptiveActions {
+		wellFormed := scaleOperations[a.Operation] && strings.TrimSpace(a.Target) != ""
 		key := string(a.Operation) + "\x00" + a.Target
-		if first, dup := seenAction[key]; dup {
+		if first, dup := seenAction[key]; dup && wellFormed {
 			problems = append(problems, fmt.Sprintf(
 				"disruptiveActions[%d] repeats disruptiveActions[%d]: %s on %q", i, first, a.Operation, a.Target))
-		} else {
+		} else if wellFormed {
+			// A malformed action is already reported for what it is; calling
+			// two of them repeats of each other says nothing further.
 			seenAction[key] = i
 		}
 		switch {
@@ -511,9 +516,9 @@ var scaleConditionFields = map[ScaleObservationKind]map[string]bool{
 	ScaleObservationRunnerMeasurement: {"value": true},
 }
 
-// ScaleConditionFields returns the fields a condition may read from an
-// observation of the given kind, sorted, for error messages and documentation.
-func ScaleConditionFields(kind ScaleObservationKind) []string {
+// scaleConditionFieldsFor returns the fields a condition may read from an
+// observation of the given kind, sorted, for error messages.
+func scaleConditionFieldsFor(kind ScaleObservationKind) []string {
 	fields := make([]string, 0, len(scaleConditionFields[kind]))
 	for f := range scaleConditionFields[kind] {
 		fields = append(fields, f)
@@ -602,7 +607,7 @@ func (e ScaleEntry) conditionProblems(observations map[string]ScaleObservationKi
 			// and guessing a vocabulary for it would report it twice.
 			problems = append(problems, fmt.Sprintf(
 				"passConditions[%d]: field %q is not reported by observation %q of kind %s (one of: %s)",
-				i, c.Field, c.Observation, kind, strings.Join(ScaleConditionFields(kind), ", ")))
+				i, c.Field, c.Observation, kind, strings.Join(scaleConditionFieldsFor(kind), ", ")))
 		}
 		if strings.TrimSpace(c.Value) == "" {
 			problems = append(problems, fmt.Sprintf("passConditions[%d]: value is required", i))

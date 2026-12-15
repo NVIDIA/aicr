@@ -2316,6 +2316,56 @@ func TestScaleCheckHashIsComparedCaseSensitively(t *testing.T) {
 	}
 }
 
+// TestScaleLoadNamespaceKeptByTheSettleWindow pins the second half of the
+// scale namespace guard. The plan's run-liveness check reads one instant, and
+// a run with cleanup on shows no Job at all between two of its checks, so a
+// sweep issued in that gap sees a dead run. The load is API objects, so the
+// pod guard reports nothing either: the settle observation is the only thing
+// that sees the run come back.
+func TestScaleLoadNamespaceKeptByTheSettleWindow(t *testing.T) {
+	useSettle(t, 200*time.Millisecond)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	// No validator Job at plan time: the run is between checks.
+	report, cs := planWith(t, testOptions(), []runtime.Object{ns})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+
+	fw := watchJobs(t, cs, 1)
+	fw.Add(validatorJob(testNamespace, scaleRunID))
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), testPodGroupListKinds)
+
+	if err := Execute(context.Background(), cs, dyn, report); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	wantStatus(t, report, kindNamespace, ns.Name, StatusSkipped, "started a validator Job while the sweep waited")
+	for _, d := range deleteActions(cs) {
+		if d.GetName() == ns.Name {
+			t.Error("deleted a scale load namespace whose run reappeared during the settle window")
+		}
+	}
+}
+
+// TestScaleLoadNamespaceCarriesItsRunID guards the plumbing the test above
+// depends on: with no RunID on the Object, the settle observation would enroll
+// the namespace under the empty key and no reappearing Job could keep it.
+func TestScaleLoadNamespaceCarriesItsRunID(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns})
+	for _, obj := range report.Objects {
+		if obj.Kind == kindNamespace && obj.Name == ns.Name {
+			if obj.RunID != scaleRunID {
+				t.Errorf("planned namespace RunID = %q, want %q", obj.RunID, scaleRunID)
+			}
+			return
+		}
+	}
+	t.Fatal("the scale load namespace is not in the plan")
+}
+
 // TestDataConfigMapOwnsScaleReport keeps the scale CTRF ConfigMap from
 // leaking: the scale phase is explicit-only, so it is absent from every
 // default-run phase list and easy to leave out of a recovery path.

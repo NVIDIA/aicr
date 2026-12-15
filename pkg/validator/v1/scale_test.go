@@ -396,3 +396,20 @@ func TestValidationInputWithoutScaleSerializesNoScaleKey(t *testing.T) {
 		t.Errorf("a recipe without scale serialized a scale key into the validator Job input: %s", data)
 	}
 }
+
+// TestEveryObservationKindDeclaresItsFields closes the silence the condition
+// vocabulary exists to remove. conditionProblems skips the field check when a
+// kind has no entry, so a fourth kind added without one would accept any
+// field name and make a typo unpassable rather than rejected.
+func TestEveryObservationKindDeclaresItsFields(t *testing.T) {
+	for _, name := range ScaleObservationKinds() {
+		kind := ScaleObservationKind(name)
+		if len(scaleConditionFields[kind]) == 0 {
+			t.Errorf("observation kind %q declares no condition fields; a condition on it would go unchecked", kind)
+		}
+	}
+	if len(scaleConditionFields) != len(ScaleObservationKinds()) {
+		t.Errorf("scaleConditionFields has %d kinds, ScaleObservationKinds() has %d; one lists a kind the other does not",
+			len(scaleConditionFields), len(ScaleObservationKinds()))
+	}
+}
