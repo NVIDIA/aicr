@@ -846,8 +846,9 @@ const (
 
 	// HPAMetricPushTimeout bounds delivering one metric change to one Ready
 	// workload pod through the API server's pod proxy, retries included.
-	// A pod that has not accepted the value by then fails the phase.
-	HPAMetricPushTimeout = 30 * time.Second
+	// A pod that has not accepted the value by then is left to the kubelet's
+	// ConfigMap resync, which HPAMetricTimeout covers.
+	HPAMetricPushTimeout = 15 * time.Second
 
 	// HPAMetricPushRequestTimeout bounds a single API request made to deliver
 	// a metric change: listing the workload pods, one pod proxy call, or
