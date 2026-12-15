@@ -643,8 +643,8 @@ install `nvcre`. `h100-eks-ubuntu-training-kubeflow` and
 `>= 300` and `cre-training-goodput` with `>= 0.4`; the CRE check stands in for
 `nccl-all-reduce-bw`, and the goodput check adds coverage. Both stay on the
 registry's Kubeflow Trainer `2.4.0` rather than the `2.2.1` NVCRE v0.16.0
-documents. Both checks have passed on `2.4.0` on `aks` x `h100` only; the EKS
-H100 runs were on Trainer `2.2.0` and `2.2.1`.
+documents. Both checks passed with Trainer `2.4.0` on AKS H100 with CRE v0.12.0
+and on [EKS H100 with CRE v0.16.0](https://github.com/NVIDIA/aicr/actions/runs/49556445714).
 `gb300-eks-ubuntu-training-kubeflow` declares
 `nccl-cre-all-reduce-bw` with `>= 700` and `nccl-cre-all-reduce-bw-net` with
 `>= 40`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the

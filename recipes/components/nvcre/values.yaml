@@ -52,7 +52,8 @@ manager:
 
 # The performance validator creates its Certification in its own namespace
 # without binding permissions there. Keep cluster scope so its Workflows
-# can run without per-namespace RoleBindings.
+# can run without per-namespace RoleBindings after the chart's default
+# switches to namespaced scope.
 rbac:
   scope: cluster
 

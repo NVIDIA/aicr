@@ -330,12 +330,12 @@ The findings above are v0.1.0. Rechecked at the pin AICR ships:
 
 | Artifact | Digest |
 |---|---|
-| Chart `v0.12.0` | `sha256:2ccbc4834af7038df6c7cf00375b8b162b76e40e5d7c4485b2237f7808f6de39` |
-| Image index `manager:v0.12.0` | `sha256:50eb3e1e022bacdbf103ea4694d2a939a766596b9f13d66005457482c9370eaa` |
+| Chart `v0.16.0` | `sha256:68dabb8bf3a8d3d1a0c4a955bda703a34a5cf28dffc2a928f3786c5927cfa90e` |
+| Image index `manager:v0.16.0` | `sha256:a4c7661e3f72c319e661d139bf3b6495376f5cf3af627450923df352765aa97e` |
 
 Both carry a cosign signature and a SLSA v1.0 provenance attestation, and both
 verify against certificate identity
-`https://github.com/NVIDIA/cluster-readiness-engine/.github/workflows/attest.yml@refs/tags/v0.12.0`
+`https://github.com/NVIDIA/cluster-readiness-engine/.github/workflows/attest.yml@refs/tags/v0.16.0`
 at the GitHub Actions OIDC issuer. The chart attestations bind the chart digest
 — confirmed by running `cosign tree` against the digest rather than the tag.
 Anonymous `helm pull` succeeds with an empty registry config, so no pull secret
@@ -633,7 +633,7 @@ do, so the PoC's measured value is not yet available to stock recipes.
    verifies against the release workflow identity.
 2. Upstream: publish a chart SBOM. ~~Sign the Helm chart and publish chart
    provenance.~~ Signature and SLSA v1.0 provenance have been present since
-   v0.2.0 and bind the chart digest; the **SBOM** is still absent at v0.12.0,
+   v0.2.0 and bind the chart digest; the **SBOM** is still absent at v0.16.0,
    because the CycloneDX attestation covers the image's per-platform children
    only. Open, so item 6 is not yet reached.
 3. Upstream: add a run-level cap on the node footprint, so a `Certification`
