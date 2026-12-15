@@ -209,29 +209,60 @@ func TestApplyRuntimeInventoryGrantsOnGKE(t *testing.T) {
 	}
 }
 
-// k8s-aibom v1.7.0 discovers Dynamo and NIMService CRDs installed later.
-func TestGrantedRuntimeInventoryHasNoWorkloadOperatorDependencies(t *testing.T) {
+// Dynamo and NIMService late discovery is verified. Grant-time ordering
+// still waits for LWS when it is enabled.
+func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 	t.Parallel()
 
-	result := &RecipeResult{
-		Criteria: &Criteria{Service: CriteriaServiceGKE},
-		ComponentRefs: []ComponentRef{
-			{Name: "gpu-operator", Type: ComponentTypeHelm},
-			{Name: "dynamo-platform", Type: ComponentTypeHelm},
-			{Name: "k8s-nim-operator", Type: ComponentTypeHelm},
+	for _, tt := range []struct {
+		name     string
+		lws      *ComponentRef
+		wantDeps []string
+	}{
+		{name: "absent"},
+		{
+			name: "disabled",
+			lws:  &ComponentRef{Name: "lws", Type: ComponentTypeHelm, Overrides: map[string]any{"install": false}},
 		},
-	}
-	if err := applyRuntimeInventoryMode(result, RuntimeInventoryEnabled); err != nil {
-		t.Fatalf("applyRuntimeInventoryMode: %v", err)
-	}
-	ref := result.GetComponentRef(runtimeInventoryComponentName)
-	if ref == nil {
-		t.Fatal("k8s-aibom was not granted")
-	}
-	for _, operator := range []string{"dynamo-platform", "k8s-nim-operator"} {
-		if slices.Contains(ref.DependencyRefs, operator) {
-			t.Errorf("granted k8s-aibom depends on %s: %v", operator, ref.DependencyRefs)
-		}
+		{
+			name:     "enabled",
+			lws:      &ComponentRef{Name: "lws", Type: ComponentTypeHelm},
+			wantDeps: []string{"lws"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := &RecipeResult{
+				Criteria: &Criteria{Service: CriteriaServiceGKE},
+				ComponentRefs: []ComponentRef{
+					{Name: "gpu-operator", Type: ComponentTypeHelm},
+					{Name: "dynamo-platform", Type: ComponentTypeHelm},
+					{Name: "k8s-nim-operator", Type: ComponentTypeHelm, DependencyRefs: tt.wantDeps},
+				},
+			}
+			if tt.lws != nil {
+				result.ComponentRefs = append(result.ComponentRefs, *tt.lws)
+			}
+			mode := RuntimeInventoryEnabled
+			if err := applyBuildConfig(result, &buildConfig{runtimeInventoryMode: &mode}); err != nil {
+				t.Fatalf("applyBuildConfig: %v", err)
+			}
+			ref := result.GetComponentRef(runtimeInventoryComponentName)
+			if ref == nil {
+				t.Fatal("k8s-aibom was not granted")
+			}
+			if !slices.Equal(ref.DependencyRefs, tt.wantDeps) {
+				t.Errorf("granted k8s-aibom dependencies = %v, want %v", ref.DependencyRefs, tt.wantDeps)
+			}
+			if len(tt.wantDeps) > 0 {
+				aibomIndex := slices.Index(result.DeploymentOrder, runtimeInventoryComponentName)
+				lwsIndex := slices.Index(result.DeploymentOrder, "lws")
+				if lwsIndex < 0 || aibomIndex <= lwsIndex {
+					t.Errorf("expected k8s-aibom after lws in deployment order %v", result.DeploymentOrder)
+				}
+			}
+		})
 	}
 }
 

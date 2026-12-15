@@ -120,11 +120,17 @@ func grantRuntimeInventoryComponent(result *RecipeResult) error {
 				runtimeInventoryComponentName))
 	}
 
-	result.ComponentRefs = append(result.ComponentRefs, ComponentRef{
+	ref := ComponentRef{
 		Name:       runtimeInventoryComponentName,
 		Type:       ComponentTypeHelm,
 		ValuesFile: runtimeInventoryValuesFile,
-	})
+	}
+	// Keep the same ordering as the Run:ai overlay until late LeaderWorkerSet
+	// discovery has been verified on GKE.
+	if lws := result.GetComponentRef("lws"); lws != nil && lws.IsEnabled() {
+		ref.DependencyRefs = []string{"lws"}
+	}
+	result.ComponentRefs = append(result.ComponentRefs, ref)
 
 	// The package-level pass rather than ref.ApplyRegistryDefaults: only this
 	// one hydrates healthCheck.assertFile, and finalizeRecipeResult's

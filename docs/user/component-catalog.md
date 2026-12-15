@@ -2188,7 +2188,8 @@ aicr recipe --service gke --accelerator a100 --os cos --intent training \
 The grant adds the same componentRef `h100-gke-cos-inference` declares by
 hand — name, type, and `valuesFile: components/k8s-aibom/values.yaml` — with
 chart, repository, and version filled in from the registry, so a granted
-recipe and a declaring one render the same artifact. The grant is scoped to `gke`
+recipe and a declaring one render the same artifact. If the recipe enables
+`lws`, the grant orders k8s-aibom after it. The grant is scoped to `gke`
 because that is the footprint qualified for the widened adoption; the same
 flag against a non-GKE recipe that does not already declare the component is
 rejected exactly as it always has been.
@@ -2203,11 +2204,12 @@ topology caveats noted in the evidence below.
 On the GKE Dynamo recipes, k8s-aibom v1.7.0 starts watching Dynamo workloads
 when their CRDs are installed, even if k8s-aibom starts first. This applies
 whether the recipe includes k8s-aibom by default or through the opt-in.
+See the [GKE Dynamo late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-dynamo.md).
 
-On a version before v1.7.0, if k8s-aibom was already running when
-`dynamo-platform` was first installed, for example on a cluster moving from
-`h100-gke-cos-inference` to its Dynamo variant, restart the controller once
-after `dynamo-platform` is ready; Helm does not restart it:
+With k8s-aibom versions before v1.7.0, restart the controller once after
+`dynamo-platform` is ready if k8s-aibom started before the Dynamo CRDs were
+installed. This can happen on a fresh install or when moving from
+`h100-gke-cos-inference` to its Dynamo variant:
 
 ```bash
 kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
@@ -3366,14 +3368,17 @@ the operator next rewrites it, without a restart. `k8s-nim-operator` deploys
 after `lws` because it decides when it starts whether to watch
 `LeaderWorkerSet` objects.
 
-On the GKE leaf, `k8s-aibom` deploys after `lws` pending a separate test of
-late `LeaderWorkerSet` installation. The pinned v1.7.0 starts watching
-`NIMService` when its CRD is installed, so k8s-aibom can start before the NIM
-Operator and a cluster moving from `h100-gke-cos-inference` to this leaf needs
-no restart. See the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/main/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
-If you hold `k8s-aibom` at a version before v1.7.0 on such a cluster,
-restart the controller once after `lws` and `k8s-nim-operator` are ready;
-Helm does not restart it:
+On a fresh install of the GKE leaf, `k8s-aibom` deploys after `lws` pending
+[verification of late `LeaderWorkerSet` installation](https://github.com/NVIDIA/aicr/issues/4468). When moving
+from `h100-gke-cos-inference` to the Run:ai leaf, `lws` installs after the
+running k8s-aibom controller. Restart k8s-aibom once after `lws` is ready to
+ensure it watches `LeaderWorkerSet`.
+
+The pinned k8s-aibom v1.7.0 starts watching `NIMService` when its CRD is
+installed without a restart. See the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
+With k8s-aibom versions before v1.7.0, restart the controller once after
+`k8s-nim-operator` and `lws` are ready if either CRD was installed after
+k8s-aibom started. This applies to fresh installs and migrations:
 
 ```bash
 kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
