@@ -219,7 +219,7 @@ record in three places:
 - **A "Before You Upgrade" table** near the top of `README.md`, naming each
   affected component, its verdict, and the versions it applies to when you
   upgrade from them.
-- **A warning** at the top of the `Note:` block that `aicr bundle` prints.
+- **A notice** at the top of the `Note:` block that `aicr bundle` prints.
 
 The guidance applies only when you apply the bundle over an existing
 installation of an earlier version. A fresh install can skip it. A bundle
@@ -243,7 +243,8 @@ the upgrade steps instead.
 Every bundle carries a `bundle-info.yaml` at its root, written unconditionally
 by every deployer — no flag turns it off. It answers three questions a
 bundle cannot answer for itself: which deployer built it, which `aicr` binary
-built it, and which Helm release landed in which directory.
+built it, and which Helm release landed in which directory. It also records
+the warnings the bundle run reported.
 
 `layout.entrypoint` names the file a consumer invokes or applies —
 `deploy.sh`, `helmfile.yaml`, `app-of-apps.yaml`, `Chart.yaml`,
@@ -290,20 +291,31 @@ timestamp — the record feeds `checksums.txt`, which is the subject of the
 bundle attestation, so a wall-clock field would make every bundle
 irreproducible.
 
-`warnings` is reserved for the non-blocking warnings `aicr bundle` prints in
-its `Note:` block. Each entry has a stable UPPER_SNAKE `code`, an optional
-`component`, and a `message` that may change. This release reads the field
-but does not write it yet: `bundle-info.yaml` is decoded strictly, and a
-release that predates the field rejects a record that carries it, so a release
-that reads it ships before one that writes it. Until then, warnings appear
-only in the `Note:` block.
+`warnings` records the non-blocking warnings `aicr bundle` reports: the
+notes that begin with `Warning:`, which the `Note:` block lists when the
+output is a directory. OCI output (`oci://` or `oci-layout:`) prints no
+`Note:` block, so there the record is where the warnings are. Each entry has a stable
+UPPER_SNAKE `code`, the one recipe `component` to inspect or change to clear
+it (absent for a bundle-wide warning), and a `message` for people. Automation
+keys on `code`; `message` may be reworded in any release and is not for
+parsing. The list is sorted by code, component and message, an exact
+duplicate appears once, and a bundle with no warnings has no `warnings` key.
+Upgrade notices and deployer instructions in the `Note:` block are not
+warnings and are not recorded. Warnings are advisory: they never fail a
+bundle or change its exit status. If recording them would take
+`bundle-info.yaml` over its 1 MiB size limit, none are recorded and `aicr
+bundle` logs how many it left out, so a missing `warnings` key does not by
+itself mean the run had none; for directory output the `Note:` block still
+lists them. See [Bundle warning codes](#bundle-warning-codes)
+for every code. Releases before v1.1 cannot read a record that carries
+warnings.
 
 Below is a fully populated example, generated from the shipped serializer and
 extended with fields (`repoURL`, `provenance`, an injected `-post`/`-readiness`
 pair) that a single bundle rarely exercises all at once. Key order is
 alphabetical at every nesting level — `serializer.MarshalYAMLDeterministic`
 sorts mapping keys before writing — so the top level reads `apiVersion, build,
-kind, layout, metadata`, not a hand-arranged order. Expect the same
+kind, layout, metadata, warnings`, not a hand-arranged order. Expect the same
 alphabetical order in your own bundle.
 
 ```yaml
@@ -377,7 +389,10 @@ layout:
       namespace: nvidia-network-operator
       path: 005-network-operator-readiness
 metadata:
-  version: v0.22.0
+  version: v1.6.0
+warnings:
+  - code: UPGRADE_GUIDANCE_UNAVAILABLE
+    message: upgrade guidance was not added to this bundle; run aicr upgrade-check to review upgrade steps. A transition record could not be read
 ```
 
 `build.recipe.version` and `metadata.version` can diverge: the former is the
@@ -406,6 +421,46 @@ written into `sources/gitrepo-*.yaml`, and `targetRevision: main`. That is
 deliberate: the placeholder is what ships, and a bundle that needs its repo
 URL replaced before it can be applied should say so rather than look
 unconfigured.
+
+### Bundle warning codes
+
+Every code `aicr bundle` can write to `bundle-info.yaml` `warnings`. A code is
+stable: adding one is additive, while renaming, removing, splitting or repurposing one is
+a breaking change under the [deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy),
+and a retired code is never reused. Treat a code you do not recognize as an
+ordinary warning. A message can carry text from your inputs, so escape it
+before rendering it as HTML or Markdown.
+
+| Code | Component | Meaning and remedy | Added in |
+|------|-----------|--------------------|----------|
+| `DRA_EVICTION_LABEL_DERIVED` | each DRA driver component | `dra-node-labeler` derives the DRA eviction node label from GPU Feature Discovery, so node pools need no label; a GPU node GFD has not labeled runs no DRA kubelet plugin until it carries the label. | v1.6.0 |
+| `DRA_EVICTION_LABEL_REQUIRED` | each DRA driver component | The DRA eviction node label must be on every GPU node pool; label the pools. | v1.6.0 |
+| `DRA_EVICTION_NOT_CONFIGURED` | each DRA driver component | The DRA kubelet plugin is not descheduled before a GPU driver container restart; set `--dra-eviction-node-label`. | v1.6.0 |
+| `GATEWAY_SOURCE_RANGES_ANY_SOURCE` | `agentgateway` | The inference gateway's allowed source ranges include an any-source CIDR; scope them unless public exposure is intended. | v1.6.0 |
+| `GATEWAY_SOURCE_RANGES_DEFAULTED` | `agentgateway` | Source ranges were not set, or set to an empty list, so the inference gateway defaults to private ranges; set them to allow specific clients. | v1.6.0 |
+| `GATEWAY_SOURCE_RANGES_IGNORED` | `agentgateway` | Source ranges are set, but the gateway Service is not a LoadBalancer, so they do not apply. | v1.6.0 |
+| `GATEWAY_SOURCE_RANGES_NOT_DEFAULTED` | `agentgateway` | The gateway Service is not a LoadBalancer, so no private source ranges are injected; for a NodePort Service, restrict access with a network policy or firewall. | v1.6.0 |
+| `GPU_ALLOCATION_POLICY_OVERRIDE_DEPRECATED` | the overridden component | A bundle-time override of GPU allocation-policy keys reads as recipe and cluster drift; move it to a recipe overlay. | v1.6.0 |
+| `GPU_DRIVER_INSTALLER_EXCLUDED` | the excluded GPU Operator | The GPU Operator is excluded while the snapshot saw no NVIDIA driver, so nothing installs one; provide the driver another way. | v1.6.0 |
+| `HOST_MOFED_WITHOUT_NETWORK_OPERATOR` | the validated component | On AKS, `--set networkoperator:enabled=false` was given without `--set gpuoperator:driver.rdma.useHostMofed=false`; add it unless the hosts provide MOFED. | v1.6.0 |
+| `MARIADB_OPERATOR_OWNERSHIP_UNVERIFIED` | the validated component | The bundle cannot verify which installation owns the MariaDB operator. | v1.6.0 |
+| `NFD_NIC_LABEL_RULE_UNVERIFIED` | `nfd` | NFD has no rule labelling NVIDIA NIC nodes, and its label inputs cannot be checked at bundle time. | v1.6.0 |
+| `NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR` | `nfd` | NFD labels NVIDIA NIC nodes, but the network operator is not in this bundle; drop the rule or install the operator. | v1.6.0 |
+| `NRI_MANAGEMENT_NAMESPACE_ORPHANED` | `gpu-operator` | The NRI management allowlist names a namespace nothing in the bundle deploys to; remove the entry unless a workload outside the bundle in that namespace still needs management access. | v1.6.0 |
+| `NVSENTINEL_DATASTORE_PREREQUISITES_UNVERIFIED` | the validated component | NVSentinel's datastore prerequisites cannot be verified at bundle time. | v1.6.0 |
+| `NVSENTINEL_EXTERNAL_REMEDIATION_ROUTING` | the validated component | NVSentinel external remediation routing is incomplete or inconsistent. | v1.6.0 |
+| `NVSENTINEL_FILE_SERVER_STORAGE_CLASS_UNVERIFIED` | the validated component | The storage class for NVSentinel's file server cannot be verified at bundle time. | v1.6.0 |
+| `NVSENTINEL_NODE_VALIDATION_INCOMPLETE` | the validated component | NVSentinel lifecycle-manager or its new-node validation is missing a prerequisite, such as a cert-manager for its webhook certificate when this bundle deploys none (check whether the cluster already runs one), or `global.dryRun` is true while new-node validation is active although lifecycle-manager ignores it: it runs the configured validation tests and uncordons nodes that pass. | v1.6.0 |
+| `NVSENTINEL_POST_REMEDIATION_TEMPLATE_UNVERIFIED` | the validated component | NVSentinel's post-remediation validation template cannot be verified at bundle time. | v1.6.0 |
+| `PEERMEM_READINESS_GATE_DISABLED` | the GPU Operator | The GPUDirect RDMA driver installs without readiness gating, so nothing waits for the network operator; use `--readiness-hooks` with Helm, Argo CD or Terraform, or an external barrier that waits for the network operator's `NicClusterPolicy` to report `ready`. | v1.6.0 |
+| `PROMQL_SERIES_EMPTY` | the PromQL server component | A PromQL server is enabled, but no enabled component declares series for it and the bundle sets no `runtimeMetrics.series`, so its Prometheus keeps none; set one of them. | v1.6.0 |
+| `RDMA_NAMESPACE_MODE_MISMATCH` | the validated component | The RDMA namespace mode does not match the bundle's network configuration. | v1.6.0 |
+| `SLURM_ACCOUNTING_OVERRIDE_DEPRECATED` | `slinky-slurm` | A bundle-time `accounting.enabled` override on a legacy recipe; regenerate the recipe with `--slurm-accounting-mode`. | v1.6.0 |
+| `SNAPSHOT_SHARED_STORAGE_CLASS_UNRESOLVED` | the validated component | The shared storage class the snapshot component needs is not set. | v1.6.0 |
+| `STORAGE_CLASS_UNRESOLVED` | the component that renders the PVC | A PVC renders without `storageClassName` and relies on the cluster default; set `--storage-class`, and remove any blank storage class override on the component, which takes precedence. One entry per value path. | v1.6.0 |
+| `TOOLKIT_HARDENING_EXCLUDED` | the excluded component | The component that delivers the NVIDIA container toolkit device-isolation hardening is excluded from this bundle. | v1.6.0 |
+| `UPGRADE_GUIDANCE_UNAVAILABLE` | none (bundle-wide) | A transition record could not be read, so the bundle carries no upgrade guidance; the console note gives the read error. Fix the record, for example in a `--data` overlay, and bundle again. | v1.6.0 |
+| `VALIDATION_WARNING` | the validated component | A component validation without its own code reported a warning, such as a custom one; the record carries a fixed message. For directory output the `Note:` block has the full text; OCI output keeps only the fixed message. | v1.6.0 |
 
 ### Generated chart versions
 

@@ -2556,6 +2556,20 @@ func TestFilterEnabledComponents_ExcludedToolkitHardeningWarning(t *testing.T) {
 					t.Errorf("warnings = %v, want substring %q", r.warnings, want)
 				}
 			}
+			if len(r.warningRecords) != len(r.warnings) {
+				t.Fatalf("warningRecords = %d, warnings = %d; want them aligned", len(r.warningRecords), len(r.warnings))
+			}
+			for _, rec := range r.warningRecords {
+				if rec.Code != string(warnToolkitHardeningExcluded) {
+					t.Errorf("record code = %s, want %s", rec.Code, warnToolkitHardeningExcluded)
+				}
+				if tt.wantWarning == "could not be resolved" &&
+					(!strings.HasSuffix(rec.Message, "(gpu-operator toolkit.enabled could not be resolved)") ||
+						strings.Contains(rec.Message, "resolved:")) {
+
+					t.Errorf("record message = %q, want the stable text without the error", rec.Message)
+				}
+			}
 		})
 	}
 }

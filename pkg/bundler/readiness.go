@@ -343,7 +343,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			"gpu_operator", pair.gpuOperator,
 			"network_operator", pair.networkOperator,
 			"readiness_hooks", false)
-		r.appendWarning(warning)
+		r.appendWarning(warnPeermemReadinessGateDisabled, pair.gpuOperator, warning)
 		return nil
 	}
 

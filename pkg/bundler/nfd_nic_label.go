@@ -68,6 +68,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 	hasRule := nfdLabelsMellanoxNIC(nfdValues)
 
 	var warning string
+	var code warningCode
 	switch {
 	case networkOperator && !hasRule && nfdStripsFeature(nfdValues, nfdPCIDeviceFeature):
 		msg := fmt.Sprintf(
@@ -84,10 +85,12 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 		if evaluable {
 			return errors.New(errors.ErrCodeInvalidRequest, msg)
 		}
+		code = warnNFDNICLabelRuleUnverified
 		warning = msg + fmt.Sprintf(" This is a warning, not an error, because %s sets %s, %s, a "+
 			"labelsTemplate rule or a --dynamic label input, which this check does not evaluate.",
 			nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath)
 	case !networkOperator && hasRule && len(r.Config.Bundlers()) == 0:
+		code = warnNFDNICLabelWithoutNetworkOperator
 		warning = fmt.Sprintf(
 			"%[1]s labels NVIDIA NIC nodes %[2]s (%[3]s), but %[4]s is not in this bundle. The GPU "+
 				"Operator validator waits on those nodes for the %[4]s MOFED driver when the GPU Operator "+
@@ -103,7 +106,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 	slog.Warn(warning,
 		"network_operator_in_bundle", networkOperator,
 		"nic_label_rule", hasRule)
-	r.appendWarning(warning)
+	r.appendWarning(code, nfdComponentName, warning)
 	return nil
 }
 
