@@ -97,7 +97,9 @@ The pod IP lookup finds the ENI that carries the pod. For a pod that a
 `SecurityGroupPolicy` selects, that is a branch ENI whose primary IP is the pod
 IP, even on a node that uses prefixes; use its groups. Only an ordinary pod
 whose IP comes from a delegated prefix (`ENABLE_PREFIX_DELEGATION=true`) can
-return nothing. For such a pod, use the node's `ENIConfig`.
+return nothing. For such a pod, use the security groups of the node's primary
+ENI under default networking, or of the node's `ENIConfig` under custom
+networking.
 
 The instance security groups, found as in the [example](#example) below, are
 the right ones only when pods share the node's ENI security groups. That is the
@@ -160,13 +162,24 @@ security groups exactly, whatever selects them. Pick the sender per port:
   (`nktp-*-targetallocator-*`). This holds with or without
   `--system-node-selector`.
 
+The target allocators set `runAsNonRoot` without a numeric user, so the
+debugger must run as a non-root UID. Pass it in a partial container spec with
+`--custom`, which needs kubectl 1.31 or later:
+
 ```shell
 kubectl get pods -n nktp -o wide | grep -E 'daemonset-collector|targetallocator'  # pick a sender pod
+
+cat > nktp-probe-debugger.yaml <<'YAML'
+securityContext:
+  runAsUser: 65534
+  runAsNonRoot: true
+YAML
 
 SENDER_POD="nktp-daemonset-collector-abcde"   # replace with the sender pod for the port under test
 TARGET_POD_IP="10.0.12.34"                    # replace with an address from the endpoint list above
 PORT="4317"                                   # replace with the port under test
 kubectl debug -n nktp "${SENDER_POD}" --image=busybox:1.36 -i \
+  --profile=restricted --custom=nktp-probe-debugger.yaml \
   -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
 ```
 
@@ -178,18 +191,6 @@ command exits before its output is shown, read it with
 Ephemeral containers are stable since Kubernetes 1.25, and `kubectl debug`
 needs `patch` on `pods/ephemeralcontainers` in `nktp`. An ephemeral container
 cannot be removed, so it stays in the pod spec until the pod is recreated.
-
-Before NKTP is installed, or where you cannot add ephemeral containers, a
-throwaway pod pinned to the source node tests the same path. It gets the
-node's pod security group from the `ENIConfig`, not any group a
-`SecurityGroupPolicy` would give the NKTP pods:
-
-```shell
-SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with the source node for the port under test
-kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
-  --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
-  -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
-```
 
 ### Example NKTP rules
 
