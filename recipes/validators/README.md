@@ -32,23 +32,96 @@ a valid `validators[]` phase. The list decodes strictly, so a misspelled field
 is rejected. `--data` entries merge by name like `validators`; catalogs composed with `--with` union their entries, and a name two catalogs define is rejected. The catalog
 ships no scale entry yet.
 
+Every field is a closed vocabulary. A prerequisite, observation, condition,
+measurement or disruptive operation AICR has no code for is rejected when the
+catalog is read, rather than carried to a runner that would ignore it. The
+three free-form maps — `runner.config`, `workload.config` and `load` — are the
+runner's and the workload's own surface; they are still covered by the
+definition digest below.
+
 ```yaml
 scale:
   - name: example-scenario          # Unique across scale and validators
     description: "Human-readable"
     timeout: 30m                    # Required; below 65m55s (envelope = timeout + 9m05s, strictly below 75m)
     runner:
-      type: kube-burner             # Required; runner-specific config follows
-      config: {}
+      type: kube-burner             # Required; must be a runner this build ships
+      config: {}                    # Inline runner config, or configRef — never both
+      # configRef: scale/runner.yaml  # Clean relative path inside --data; its content is read and digested
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
-    disruptiveActions: []           # Required; [] declares none, else operation and target each
-    prerequisites: []
-    load: {}
-    measurements: []                # name and unit each
-    observations: []
-    passConditions: []
+    disruptiveActions: []           # Required; [] declares none
+      # - operation: restart        # One of: restart
+      #   target: component:node-feature-discovery/Deployment/nfd-master
+    prerequisites:
+      - kind: componentReady        # One of: apiGroupServed, componentReady, snapshot
+        componentRef: node-feature-discovery
+    load: {}                        # Runner-specific
+    measurements:
+      - name: nodes
+        unit: count
+        source: observation         # One of: observation, runner
+    observations:
+      - name: nfd-pods
+        kind: podLifecycle          # One of: podLifecycle, readyTransition, runnerMeasurement
+        componentRef: node-feature-discovery
+        podSelector: {app: nfd-master}
+    passConditions:
+      - observation: nfd-pods       # Must name a declared observation
+        field: oomKills
+        value: "== 0"               # pkg/constraints comparison syntax
 ```
+
+### Runners
+
+The runner type is not catalog data: a scenario is executable only if this
+build ships code that can interpret the runner's results, so the type is
+looked up in a Go dispatch table (`pkg/validator/v1/scale_runners.go`), which
+also fixes the validator image and the result-interpretation version recorded
+with every result. A type outside the table fails the scale preflight with
+`ErrCodeInvalidRequest`, offline, before any Job exists.
+
+| Type | Image | Interpretation version |
+|------|-------|------------------------|
+| `kube-burner` | `ghcr.io/nvidia/aicr-validators/scale` | 1 |
+
+The scale validator image is not published yet.
+
+### Disruptive action targets
+
+A target is written `component:<componentRef>/<Kind>/<name>`, with `Kind` one
+of `Deployment`, `StatefulSet` or `DaemonSet`. The namespace is never written
+in the target: it is resolved from the recipe's `componentRefs`, so a scenario
+cannot name a namespace the recipe does not deploy into. The preflight
+resolves every target offline and rejects a component that is missing,
+disabled, or has no resolved namespace.
+
+Before any Job exists, the run logs one block per selected scenario: the
+scenario name, its definition digest, the runner and interpretation version,
+and each operation with the namespace, kind and name it resolved to. A
+scenario that declares none says so rather than printing nothing.
+
+### Definition digest
+
+Each scenario has an effective-definition digest, `sha256:<hex>` over the
+deterministic serialization of the catalog entry, the content of
+`runner.configRef` (the bytes, never the path), and the resolved targets. It
+is stable across runs and processes, and it changes whenever any of those
+change — an edited threshold, operation or target included. `--no-cluster`
+reports it with each skipped scenario.
+
+### Prerequisites
+
+`snapshot` is declarable but satisfied by no release: capture at scale is
+blocked on [#3253](https://github.com/NVIDIA/aicr/issues/3253), so a scenario
+declaring it is rejected rather than run without the snapshot it asked for.
+Scale scenarios are snapshot-free.
+
+### Size
+
+A scenario's effective definition, and the selected scenarios in total, must
+fit the 1 MiB ConfigMap a run transports them in. An oversized `--data` entry
+or referenced runner config is rejected before any Job exists.
 
 ## Image Tag Resolution
 

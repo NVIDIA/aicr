@@ -44,8 +44,25 @@ func TestScaleEntryValidate(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*ScaleEntry) {}, ""},
-		{"valid with an action", func(e *ScaleEntry) {
-			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon", Target: "node"}}
+		{"valid fully populated", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+			e.Prerequisites = []ScalePrerequisite{
+				{Kind: ScalePrerequisiteComponentReady, ComponentRef: "nfd"},
+				{Kind: ScalePrerequisiteAPIGroupServed, APIGroup: "nfd.k8s-sigs.io"},
+			}
+			e.Observations = []ScaleObservation{
+				{Name: "nfd-pods", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd", PodSelector: map[string]string{"app": "nfd"}},
+				{Name: "latency", Kind: ScaleObservationRunnerMeasurement, Measurement: "podLatency.P99"},
+			}
+			e.PassConditions = []ScaleCondition{
+				{Observation: "nfd-pods", Field: "oomKills", Value: "== 0"},
+				{Observation: "latency", Field: "value", Value: "<= 5000"},
+			}
+			e.Measurements = []ScaleMeasurement{
+				{Name: "nodes", Unit: "count", Source: ScaleMeasurementFromObservation},
+				{Name: "podLatencyP99", Unit: "ms", Source: ScaleMeasurementFromRunner},
+			}
+			e.Runner.Config = map[string]any{"qps": 20}
 		}, ""},
 		{"missing name", func(e *ScaleEntry) { e.Name = " " }, "name is required"},
 		{"padded name", func(e *ScaleEntry) { e.Name = " " + e.Name + " " }, "surrounding whitespace"},
@@ -53,16 +70,112 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"missing runner type", func(e *ScaleEntry) { e.Runner.Type = "" }, "runner.type is required"},
 		{"missing disruption declaration", func(e *ScaleEntry) { e.DisruptiveActions = nil }, "disruptiveActions is required"},
 		{"action without operation", func(e *ScaleEntry) {
-			e.DisruptiveActions = []DisruptiveAction{{Target: "node"}}
+			e.DisruptiveActions = []DisruptiveAction{{Target: "component:nfd/Deployment/nfd-master"}}
 		}, "disruptiveActions[0]: operation is required"},
 		{"action without target", func(e *ScaleEntry) {
-			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon"}}
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart}}
 		}, "disruptiveActions[0]: target is required"},
 		{"blank operation", func(e *ScaleEntry) {
-			e.DisruptiveActions = []DisruptiveAction{{Operation: "  ", Target: "node"}}
+			e.DisruptiveActions = []DisruptiveAction{{Operation: "  ", Target: "component:nfd/Deployment/nfd-master"}}
 		}, "operation is required"},
+		{"unknown operation", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon", Target: "component:nfd/Deployment/nfd-master"}}
+		}, `operation "cordon" must be one of: restart`},
+		{"free-form target", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "node"}}
+		}, `must start with "component:"`},
+		{"target with an unknown kind", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Job/nfd-master"}}
+		}, "kind \"Job\" must be one of"},
 		{"blank component", func(e *ScaleEntry) { e.Workload.Components = []string{""} }, "workload.components[0]"},
 		{"duplicate component", func(e *ScaleEntry) { e.Workload.Components = []string{"a", "a"} }, "more than once"},
+
+		{"unknown prerequisite kind", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: "gpusPresent"}}
+		}, `kind "gpusPresent" must be one of`},
+		{"componentReady without a componentRef", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteComponentReady}}
+		}, "requires a componentRef"},
+		{"componentReady with an apiGroup", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteComponentReady, ComponentRef: "nfd", APIGroup: "x"}}
+		}, "does not take an apiGroup"},
+		{"apiGroupServed with a componentRef", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteAPIGroupServed, ComponentRef: "nfd"}}
+		}, "does not take a componentRef"},
+		{"snapshot prerequisite parses", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteSnapshot}}
+		}, ""},
+
+		{"observation without a name", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+		}, "observations[0]: name is required"},
+		{"duplicate observation name", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{
+				{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"},
+				{Name: "o", Kind: ScaleObservationReadyTransition, ComponentRef: "nfd"},
+			}
+		}, `duplicate name "o"`},
+		{"unknown observation kind", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: "cpuUsage"}}
+		}, `kind "cpuUsage" must be one of`},
+		{"podLifecycle without a componentRef", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle}}
+		}, "requires a componentRef"},
+		{"runnerMeasurement without a measurement", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationRunnerMeasurement}}
+		}, "requires a measurement"},
+		{"runnerMeasurement with a componentRef", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationRunnerMeasurement, Measurement: "m", ComponentRef: "nfd"}}
+		}, "takes neither a componentRef nor a podSelector"},
+		{"blank podSelector value", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd",
+				PodSelector: map[string]string{"app": " "}}}
+		}, "blank key or value"},
+
+		{"condition without an observation", func(e *ScaleEntry) {
+			e.PassConditions = []ScaleCondition{{Field: "f", Value: "== 0"}}
+		}, "passConditions[0]: observation is required"},
+		{"condition naming an undeclared observation", func(e *ScaleEntry) {
+			e.PassConditions = []ScaleCondition{{Observation: "ghost", Field: "f", Value: "== 0"}}
+		}, `observation "ghost" is not declared`},
+		{"condition without a field", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+			e.PassConditions = []ScaleCondition{{Observation: "o", Value: "== 0"}}
+		}, "passConditions[0]: field is required"},
+		{"condition without a value", func(e *ScaleEntry) {
+			e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+			e.PassConditions = []ScaleCondition{{Observation: "o", Field: "f"}}
+		}, "passConditions[0]: value is required"},
+
+		{"measurement without a unit", func(e *ScaleEntry) {
+			e.Measurements = []ScaleMeasurement{{Name: "nodes", Source: ScaleMeasurementFromObservation}}
+		}, "measurements[0]: unit is required"},
+		{"measurement without a source", func(e *ScaleEntry) {
+			e.Measurements = []ScaleMeasurement{{Name: "nodes", Unit: "count"}}
+		}, `source "" must be one of`},
+		{"duplicate measurement name", func(e *ScaleEntry) {
+			e.Measurements = []ScaleMeasurement{
+				{Name: "nodes", Unit: "count", Source: ScaleMeasurementFromRunner},
+				{Name: "nodes", Unit: "count", Source: ScaleMeasurementFromRunner},
+			}
+		}, `duplicate name "nodes"`},
+
+		{"configRef and config together", func(e *ScaleEntry) {
+			e.Runner.Config = map[string]any{"qps": 1}
+			e.Runner.ConfigRef = "scale/config.yaml"
+		}, "mutually exclusive"},
+		{"configRef escaping the data directory", func(e *ScaleEntry) {
+			e.Runner.ConfigRef = "../secrets.yaml"
+		}, "must be a clean relative path"},
+		{"absolute configRef", func(e *ScaleEntry) {
+			e.Runner.ConfigRef = "/etc/passwd"
+		}, "must be a clean relative path"},
+		{"unclean configRef", func(e *ScaleEntry) {
+			e.Runner.ConfigRef = "scale/./config.yaml"
+		}, "must be a clean relative path"},
+		{"configRef that merely contains dots", func(e *ScaleEntry) {
+			e.Runner.ConfigRef = "scale/config..bak.yaml"
+		}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

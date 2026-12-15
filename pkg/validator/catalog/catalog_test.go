@@ -1884,6 +1884,7 @@ func TestParseScale(t *testing.T) {
     measurements:
       - name: latency
         unit: ms
+        source: runner
 `
 	tests := []struct {
 		name  string
@@ -1891,7 +1892,7 @@ func TestParseScale(t *testing.T) {
 		want  string
 	}{
 		{"valid entry", "scale:\n" + validEntry, ""},
-		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon\n        target: node", 1), ""},
+		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), ""},
 		{"missing disruption declaration", "scale:\n" + strings.Replace(validEntry, "    disruptiveActions: []\n", "", 1), "disruptiveActions is required"},
 		{"action without target", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon", 1), "target is required"},
 		{"action without operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - target: node", 1), "operation is required"},
