@@ -32,12 +32,13 @@ transitions:
       cordons and drains each RDMA node, maxParallelUpgrades at a time,
       evicting the pods on it, before restarting the driver pod. On NVLink 5
       systems running containerized DOCA-OFED that restart can stall with the
-      node cordoned, so the upgrade waits there for the GPU Operator workaround
-      that prepare-driver-drain names. Where the policy deploys multus
-      (secondaryNetwork.multus), a pod created on a node while its multus pod
-      is being replaced can start without its secondary networks, or fail
-      sandbox creation until the new multus pod has written its conf; with
-      deploymentType: thick the same apply switches multus from thin to thick.
+      node cordoned: hold such a system at its current release until its bundle
+      carries the GPU Operator workaround that prepare-driver-drain names.
+      Where the policy deploys multus (secondaryNetwork.multus), a pod created
+      on a node while its multus pod is being replaced can start without its
+      secondary networks, or fail sandbox creation until the new multus pod has
+      written its conf; with deploymentType: thick the same apply switches
+      multus from thin to thick.
     precondition: >-
       The NicClusterPolicy is healthy. Check with `kubectl get nicclusterpolicy
       nic-cluster-policy`; STATUS must be ready. On NVKE, where thin multus
@@ -74,10 +75,10 @@ transitions:
               checkpoint the workloads on the RDMA nodes, and save each pod
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
-              the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, start this upgrade only once the bundle carries the
-              GPU Operator workaround for its known issue with containerized
-              DOCA-OFED updates (an NVIDIADriver selected by the
+              the upgrade. On NVLink 5 systems running containerized DOCA-OFED,
+              start this upgrade only once the bundle carries the GPU Operator
+              workaround for its known issue with containerized DOCA-OFED
+              updates (an NVIDIADriver selected by the
               network.nvidia.com/operator.mofed.wait node label, and no default
               NVIDIADriver). AICR bundles do not carry it yet, and the apply or
               a GitOps self-heal reverts one made on the live cluster.
@@ -166,10 +167,10 @@ transitions:
               checkpoint the workloads on the RDMA nodes, and save each pod
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
-              the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, start this upgrade only once the bundle carries the
-              GPU Operator workaround for its known issue with containerized
-              DOCA-OFED updates (an NVIDIADriver selected by the
+              the upgrade. On NVLink 5 systems running containerized DOCA-OFED,
+              start this upgrade only once the bundle carries the GPU Operator
+              workaround for its known issue with containerized DOCA-OFED
+              updates (an NVIDIADriver selected by the
               network.nvidia.com/operator.mofed.wait node label, and no default
               NVIDIADriver). AICR bundles do not carry it yet, and the apply or
               a GitOps self-heal reverts one made on the live cluster.
@@ -260,10 +261,10 @@ transitions:
               checkpoint the workloads on the RDMA nodes, and save each pod
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
-              the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, start this upgrade only once the bundle carries the
-              GPU Operator workaround for its known issue with containerized
-              DOCA-OFED updates (an NVIDIADriver selected by the
+              the upgrade. On NVLink 5 systems running containerized DOCA-OFED,
+              start this upgrade only once the bundle carries the GPU Operator
+              workaround for its known issue with containerized DOCA-OFED
+              updates (an NVIDIADriver selected by the
               network.nvidia.com/operator.mofed.wait node label, and no default
               NVIDIADriver). AICR bundles do not carry it yet, and the apply or
               a GitOps self-heal reverts one made on the live cluster.
@@ -354,10 +355,10 @@ transitions:
               checkpoint the workloads on the RDMA nodes, and save each pod
               there that no controller owns (kubectl get pod -o yaml, without
               status, uid, resourceVersion and nodeName) to re-create it after
-              the upgrade. On NVLink 5 systems (GB300) running containerized
-              DOCA-OFED, start this upgrade only once the bundle carries the
-              GPU Operator workaround for its known issue with containerized
-              DOCA-OFED updates (an NVIDIADriver selected by the
+              the upgrade. On NVLink 5 systems running containerized DOCA-OFED,
+              start this upgrade only once the bundle carries the GPU Operator
+              workaround for its known issue with containerized DOCA-OFED
+              updates (an NVIDIADriver selected by the
               network.nvidia.com/operator.mofed.wait node label, and no default
               NVIDIADriver). AICR bundles do not carry it yet, and the apply or
               a GitOps self-heal reverts one made on the live cluster.
@@ -444,17 +445,22 @@ transitions:
     verdict: manual
     summary: >-
       Patch release; the chart differs from 26.10.0 only in image tags, and
-      every operand whose image moves is replaced. Where the
-      NicClusterPolicy's multus image moves, the operator replaces the
-      kube-multus-ds pods node by node, and a pod created on a node while its
-      multus pod is being replaced can start without its secondary networks,
-      or fail sandbox creation until the new multus pod has written its conf.
-      Where the policy sets ofedDriver, the DOCA/OFED driver is upgraded as
-      ofedDriver.upgradePolicy directs, which with autoUpgrade and drain
-      enabled cordons and drains each RDMA node in turn.
+      every operand whose image moves is replaced. Where the NicClusterPolicy's
+      multus image moves, the operator replaces the kube-multus-ds pods node by
+      node, and a pod created on a node while its multus pod is being replaced
+      can start without its secondary networks, or fail sandbox creation until
+      the new multus pod has written its conf. Where the policy sets
+      ofedDriver, the DOCA/OFED driver is upgraded as ofedDriver.upgradePolicy
+      directs, which with autoUpgrade and drain enabled cordons and drains each
+      RDMA node in turn. On NVLink 5 systems running containerized DOCA-OFED
+      that upgrade can stall with the node cordoned: hold such a system at
+      26.10.0 until its bundle carries the GPU Operator workaround that
+      prepare-driver-drain names.
     precondition: >-
-      The NicClusterPolicy is healthy. Check with `kubectl get
-      nicclusterpolicy nic-cluster-policy`; STATUS must be ready.
+      The NicClusterPolicy is healthy. Check with `kubectl get nicclusterpolicy
+      nic-cluster-policy`; STATUS must be ready. On NVLink 5 systems running
+      containerized DOCA-OFED, the bundle carries the GPU Operator workaround
+      that prepare-driver-drain names.
     reversible: true
     reversibleNotes: >-
       Rolling back to 26.10.0 replaces the same pods again: repeat the
@@ -465,6 +471,26 @@ transitions:
         kinds: [NicClusterPolicy]
     stepsByDeployer:
       - steps:
+          - id: prepare-driver-drain
+            description: >-
+              Skip this step where the policy has no ofedDriver, or sets
+              ofedDriver.upgradePolicy.autoUpgrade to false. Finish or
+              checkpoint the workloads on the RDMA nodes, and save each pod
+              there that no controller owns (kubectl get pod -o yaml, without
+              status, uid, resourceVersion and nodeName) to re-create it after
+              the upgrade. On NVLink 5 systems running containerized DOCA-OFED,
+              start this upgrade only once the bundle carries the GPU Operator
+              workaround for its known issue with containerized DOCA-OFED
+              updates (an NVIDIADriver selected by the
+              network.nvidia.com/operator.mofed.wait node label, and no default
+              NVIDIADriver). AICR bundles do not carry it yet, and the apply or
+              a GitOps self-heal reverts one made on the live cluster.
+            reason: >-
+              The apply starts a driver upgrade that drains each RDMA node in
+              turn. With drain.force a pod that no controller owns is deleted
+              and nothing recreates it. On NVLink 5 the GPU driver pod holds
+              ib_umad through nvlsm, which blocks the DOCA driver reload and
+              leaves the node cordoned.
           - id: apply
             description: >-
               Install a bundle generated at the new pins the way the bundle's
