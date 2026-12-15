@@ -212,29 +212,23 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 		disc:              bounded.Discovery(),
 		dyn:               dyn,
 		owners:            ownership{names: ownedReleaseNames(registry)},
-		readReleases:      inventory.ReadReleases,
-		readRecords:       inventory.ReadReleases,
 		components:        inventoryComponents(registry),
 		namespaceWait:     defaults.ClusterCleanupNamespaceDeleteWait,
 		helmListRetryWait: defaults.ClusterCleanupHelmListRetryWait,
 	}
+	owned, err := ownedNamespaces(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+	var bundle *bundleScope
 	if opts.bundleDir != "" {
 		b, bundleErr := loadBundle(ctx, opts.bundleDir)
 		if bundleErr != nil {
 			return nil, bundleErr
 		}
-		owned, nsErr := ownedNamespaces(ctx, registry)
-		if nsErr != nil {
-			return nil, nsErr
-		}
-		c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
-		c.recordNamespaces = sortedUnion(owned, b.namespaces)
-	} else {
-		if c.namespaces, err = ownedNamespaces(ctx, registry); err != nil {
-			return nil, err
-		}
-		c.recordNamespaces = c.namespaces
+		bundle = &b
 	}
+	c.setScope(owned, bundle)
 	if _, err := exec.LookPath(helm.Binary); err == nil {
 		// Pinned because helm otherwise resolves its own target, for example
 		// from HELM_KUBECONTEXT. With neither flag, helm falls back to the
@@ -327,6 +321,20 @@ func newPrompt(in io.Reader, out io.Writer) prompt {
 			answer = strings.TrimSpace(answer)
 			return answer == "y" || answer == "Y"
 		}
+	}
+}
+
+// setScope sets the namespaces and release readers for the registry's owned
+// namespaces, or with b, for what bundle b installed. Under --bundle the
+// inventory read that widens ownership is off, but the check run without helm
+// still reads records in owned as well, since phase 3 deletes CRDs
+// cluster-wide.
+func (c *cleaner) setScope(owned []string, b *bundleScope) {
+	c.readReleases, c.readRecords = inventory.ReadReleases, inventory.ReadReleases
+	c.namespaces, c.recordNamespaces = owned, owned
+	if b != nil {
+		c.bundle, c.namespaces, c.owners, c.readReleases = b, b.namespaces, b.owners, nil
+		c.recordNamespaces = sortedUnion(owned, b.namespaces)
 	}
 }
 

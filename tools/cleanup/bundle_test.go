@@ -223,8 +223,7 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 			}
 			c := f.cleaner(options{assumeYes: true})
 			c.helm = nil
-			c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
-			c.recordNamespaces = sortedUnion(testNamespaces, b.namespaces)
+			c.setScope(testNamespaces, &b)
 			c.readRecords = tt.inv.read
 
 			err = c.run(context.Background(), nil)
@@ -244,6 +243,45 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 			}
 			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
 				t.Errorf("run mutated the cluster: %q", got)
+			}
+		})
+	}
+}
+
+func TestSetScope(t *testing.T) {
+	b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleReleases()...))
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	owned := []string{"gpu-operator", "skyhook"}
+	tests := []struct {
+		name               string
+		bundle             *bundleScope
+		wantNamespaces     []string
+		wantRecordNS       []string
+		wantInventoryReads bool
+	}{
+		{"registry", nil, owned, owned, true},
+		{"bundle", &b, []string{"gpu-operator"}, owned, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &cleaner{}
+			c.setScope(owned, tt.bundle)
+			if c.readRecords == nil {
+				t.Error("readRecords is nil, so the check without helm cannot read release records")
+			}
+			if got := c.readReleases != nil; got != tt.wantInventoryReads {
+				t.Errorf("readReleases set = %v, want %v", got, tt.wantInventoryReads)
+			}
+			if !slices.Equal(c.namespaces, tt.wantNamespaces) {
+				t.Errorf("namespaces = %q, want %q", c.namespaces, tt.wantNamespaces)
+			}
+			if !slices.Equal(c.recordNamespaces, tt.wantRecordNS) {
+				t.Errorf("recordNamespaces = %q, want %q", c.recordNamespaces, tt.wantRecordNS)
+			}
+			if c.bundle != tt.bundle {
+				t.Errorf("bundle = %v, want %v", c.bundle, tt.bundle)
 			}
 		})
 	}

@@ -173,8 +173,9 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	}
 
 	failed := c.uninstallReleases(ctx, releases)
-	deletedNamespaces := c.removeValidatorArtifacts(ctx)
+	// Checked before phase 2, which can delete a namespace holding one.
 	remaining := c.remainingFailedReleases(ctx, failed)
+	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining)
 	var deletedCRDs []string
 	switch {
 	case c.opts.keepCRDs:
@@ -270,6 +271,17 @@ func (c *cleaner) remainingFailedReleases(ctx context.Context, failed []string) 
 			"Fix the uninstall failure and re-run cleanup", "releases", remaining)
 	}
 	return remaining
+}
+
+// releasesIn returns the names of the namespace/name releases in namespace ns.
+func releasesIn(releases []string, ns string) []string {
+	var names []string
+	for _, key := range releases {
+		if releaseNS, name, _ := strings.Cut(key, "/"); releaseNS == ns {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // transientCode returns the code err reports when it is ErrCodeTimeout or
@@ -511,12 +523,15 @@ func helmFailureCause(err error) string {
 	}
 	cause := strings.TrimSpace(strings.Join(lines, "\n"))
 	if excess := len(cause) - defaults.ClusterCleanupHelmStderrLogLimit; excess > 0 {
+		atLineStart := cause[excess-1] == '\n'
 		cause = cause[excess:]
-		for len(cause) > 0 && !utf8.RuneStart(cause[0]) {
-			cause = cause[1:]
-		}
-		if _, rest, found := strings.Cut(cause, "\n"); found {
-			cause = rest
+		if !atLineStart {
+			for len(cause) > 0 && !utf8.RuneStart(cause[0]) {
+				cause = cause[1:]
+			}
+			if _, rest, found := strings.Cut(cause, "\n"); found {
+				cause = rest
+			}
 		}
 	}
 	if cause == "" {

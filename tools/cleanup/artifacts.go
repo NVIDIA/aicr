@@ -65,8 +65,11 @@ var validationRunSweeps = []sweep{
 }
 
 // removeValidatorArtifacts returns the namespace it deleted, or nil when it
-// kept defaults.ValidationNamespace or ran under --dry-run.
-func (c *cleaner) removeValidatorArtifacts(ctx context.Context) []string {
+// kept defaults.ValidationNamespace or ran under --dry-run. It keeps the
+// namespace when it holds one of failedReleases, namespace/name releases whose
+// uninstall failed and that may still be installed, since deleting it deletes
+// their records. Its sweeps never match a release's Secret.
+func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases []string) []string {
 	c.log.Info("phase 2: removing AICR validator and snapshot-agent artifacts")
 	for _, s := range artifactSweeps {
 		if ctx.Err() != nil {
@@ -74,12 +77,18 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context) []string {
 		}
 		c.runSweep(ctx, s)
 	}
+	failedHere := releasesIn(failedReleases, defaults.ValidationNamespace)
 	switch {
 	case c.excludedNS(defaults.ValidationNamespace):
 		c.log.Info("skipping excluded namespace", "namespace", defaults.ValidationNamespace)
-	case c.opts.keepNamespaces:
-		c.log.Info("skipping namespace deletion, removing its aicr validate objects",
-			"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
+	case c.opts.keepNamespaces || len(failedHere) > 0:
+		if len(failedHere) > 0 {
+			c.log.Warn("keeping namespace that holds helm releases whose uninstall failed, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "releases", failedHere)
+		} else {
+			c.log.Info("skipping namespace deletion, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
+		}
 		for _, s := range validationRunSweeps {
 			if ctx.Err() != nil {
 				return nil

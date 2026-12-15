@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -783,6 +784,34 @@ func TestRunReportsStuckValidationNamespace(t *testing.T) {
 	}
 }
 
+// A failed release in defaults.ValidationNamespace, which a --data overlay
+// can place there, keeps phase 2 from deleting the namespace and its record.
+func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
+	key := defaults.ValidationNamespace + "/gpu-operator"
+	for _, keepCRDs := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keepCRDs=%v", keepCRDs), func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: defaults.ValidationNamespace}}
+			f.helm.uninstallErrs = map[string]error{key: errors.New(errors.ErrCodeInternal, "helm uninstall failed: pre-delete hook failed")}
+			c := f.cleaner(options{assumeYes: true, keepCRDs: keepCRDs})
+			c.namespaces = sortedUnion(testNamespaces, []string{defaults.ValidationNamespace})
+
+			err := c.run(context.Background(), confirmed)
+
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+			if want := "CRDs and the namespaces of " + key + " kept"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("run() error = %v, want it to contain %q", err, want)
+			}
+			if !f.namespaceExists(t, defaults.ValidationNamespace) {
+				t.Errorf("namespace %s, which holds the failed release, was deleted", defaults.ValidationNamespace)
+			}
+			if got := f.crdNames(t); len(got) != len(clusterCRDs()) {
+				t.Errorf("remaining CRDs = %q, want all %d", got, len(clusterCRDs()))
+			}
+		})
+	}
+}
+
 func TestIncompleteSummary(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -830,6 +859,7 @@ func TestHelmFailureCause(t *testing.T) {
 		{"lines before Error", withStderr("  cause one\ncause two\nError: failed"), "\n  helm| cause one\n  helm| cause two"},
 		{"no Error line", withStderr("cause"), "\n  helm| cause"},
 		{"bounded on a rune boundary", withStderr("é" + long[1:]), "\n  helm| " + long[1:]},
+		{"cut at a line start keeps that line", withStderr("aaa\n" + long[5:] + "\nlast"), "\n  helm| " + long[5:] + "\n  helm| last"},
 		{"bounded on a line boundary", withStderr("first\n" + long + "\nlast\nError: failed"), "\n  helm| last"},
 	}
 	for _, tt := range tests {
@@ -1113,7 +1143,7 @@ func TestRemoveValidatorArtifacts(t *testing.T) {
 		object(rbac, "RoleBinding", agentNS, "aicr", map[string]string{k8slabels.Component: k8slabels.ValueAgentRBAC}),
 	)
 
-	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background())
+	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background(), nil)
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1173,7 +1203,7 @@ func TestRemoveValidatorArtifactsKeepNamespacesSweepsValidationRuns(t *testing.T
 		object(rbac, "RoleBinding", "aicr-operator-sa", operatorRBAC),
 	)
 
-	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background())
+	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil)
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1214,7 +1244,7 @@ func TestRemoveValidatorArtifactsProtectsValidationNamespace(t *testing.T) {
 			f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace)})
 			tt.opts.assumeYes = true
 
-			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background())
+			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background(), nil)
 
 			if !f.namespaceExists(t, defaults.ValidationNamespace) {
 				t.Errorf("namespace %s was deleted", defaults.ValidationNamespace)

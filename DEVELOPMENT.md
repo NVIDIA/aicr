@@ -964,20 +964,21 @@ with `--debug`, since helm prints the cause of a failure only then. The
 warning carries the end of helm's stderr before the `Error:` line, each line
 prefixed with `helm|` so it is not mistaken for cleanup's own output.
 
-Before phase 3, cleanup lists the releases again. If a release whose
+Right after phase 1, cleanup lists the releases again. If a release whose
 uninstall failed still has its record, as after a failed pre-delete hook, or
 the list fails, cleanup keeps every CRD and the namespace holding that
-release, and names the releases. The namespace is kept under `--keep-crds`
-too. Deleting the namespace would delete the
-release record, so the next run would no longer see the release and would
-delete the CRDs. A release whose record helm removed despite the failure
-blocks neither.
+release, `aicr-validation` included, and names the releases. The namespace is
+kept under `--keep-crds` too. In `aicr-validation`, phase 2 still removes the
+`aicr validate` objects, which never include a release's Secret. Deleting the
+namespace would delete the release record, so the next run would no longer see
+the release and would delete the CRDs. A release whose record helm removed
+despite the failure blocks neither.
 
 When any uninstall failed or any object is left, cleanup finishes with "AICR
 cleanup incomplete" instead of "AICR cleanup complete". It then exits
 non-zero, with an error naming the failed releases, those whose CRDs and
-namespaces were kept, and the objects left in each state. `--dry-run` changes nothing, so it never
-fails this way.
+namespaces were kept, and the objects left in each state. `--dry-run` changes
+nothing, so it never fails this way.
 
 ### Debugging Tests
 
