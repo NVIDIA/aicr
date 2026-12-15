@@ -813,10 +813,10 @@ func parseMediaType(contentType types.MediaType) (types.MediaType, bool) {
 // manifest or index its content type names, such as an error page served with
 // a manifest content type, whose digest would pin nothing pullable. The body
 // must be one JSON value with schemaVersion 2 and, if it declares a
-// mediaType, the content type's. A manifest must have config and layers, and
-// an index must have manifests, each with a digest. Empty layers and
-// manifests arrays are accepted. A content type that names neither kind is
-// not checked.
+// mediaType, the content type's. An image manifest must have a config and
+// layers, each with a digest. An index must have manifests, each with a
+// digest. Empty layers and manifests arrays are accepted. A content type that
+// names neither kind is not checked.
 func checkManifestBody(got *remote.Descriptor) error {
 	mediaType, ok := imageManifestMediaType(got.MediaType)
 	if !ok {
@@ -857,6 +857,13 @@ func checkManifestBody(got *remote.Descriptor) error {
 				missing = "config"
 			case manifest.Layers == nil:
 				missing = "layers"
+			default:
+				for i, layer := range manifest.Layers {
+					if layer.Digest.Hex == "" {
+						missing = fmt.Sprintf("digest in layers[%d]", i)
+						break
+					}
+				}
 			}
 		}
 	}

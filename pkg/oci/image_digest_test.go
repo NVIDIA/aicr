@@ -2490,6 +2490,9 @@ func TestImageResolverCanceledContext(t *testing.T) {
 		if elapsed := time.Since(start); elapsed > defaults.ImageDigestLookupTimeout/2 {
 			t.Errorf("ResolveAll() took %v after cancellation", elapsed)
 		}
+		if len(results) != len(refs) {
+			t.Fatalf("ResolveAll() returned %d results, want %d", len(results), len(refs))
+		}
 		for i, result := range results {
 			if result.Reference != refs[i] {
 				t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
@@ -3384,6 +3387,7 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 	indexOf := func(manifests string) string {
 		return strings.Replace(index, `"manifests":[]`, `"manifests":[`+manifests+`]`, 1)
 	}
+	layer := fmt.Sprintf(`{"mediaType":%q,"digest":%q,"size":2}`, ociv1.MediaTypeImageLayerGzip, digest.FromString("{}"))
 	listed := fmt.Sprintf(`{"mediaType":%q,"digest":%q,"size":%d}`,
 		ociv1.MediaTypeImageManifest, digest.FromString(manifest), len(manifest))
 	tests := []struct {
@@ -3420,6 +3424,11 @@ func TestImageResolverChecksFallbackManifestBody(t *testing.T) {
 			body: `{"schemaVersion":2,"manifests":[]}`, wantErr: "it has no config"},
 		{name: "manifest without layers", mediaType: ociv1.MediaTypeImageManifest,
 			body: strings.Replace(manifest, `,"layers":[]`, "", 1), wantErr: "it has no layers"},
+		{name: "manifest with a layer that has no digest", mediaType: ociv1.MediaTypeImageManifest,
+			body:    strings.Replace(manifest, `"layers":[]`, `"layers":[`+layer+`,{}]`, 1),
+			wantErr: "it has no digest in layers[1]"},
+		{name: "manifest with a layer", mediaType: ociv1.MediaTypeImageManifest,
+			body: strings.Replace(manifest, `"layers":[]`, `"layers":[`+layer+`]`, 1)},
 		{name: "manifest without mediaType served as an image index", mediaType: ociv1.MediaTypeImageIndex,
 			body:    strings.Replace(manifest, `"mediaType":"`+ociv1.MediaTypeImageManifest+`",`, "", 1),
 			wantErr: "it has no manifests"},
