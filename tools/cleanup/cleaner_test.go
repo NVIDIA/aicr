@@ -924,6 +924,8 @@ func TestReportExclusions(t *testing.T) {
 		{"none", options{}, nil, []string{nsOnly, crdOnly, "excluding"}},
 		{"namespace only", options{excludeNS: []string{"skyhook"}},
 			[]string{`msg="excluding namespaces from helm uninstall and namespace deletion" namespaces=[skyhook]`, nsOnly}, []string{crdOnly}},
+		{"namespace only with --keep-crds", options{excludeNS: []string{"skyhook"}, keepCRDs: true},
+			[]string{`msg="excluding namespaces from helm uninstall and namespace deletion" namespaces=[skyhook]`}, []string{nsOnly, crdOnly}},
 		{"crd only", options{excludeCRD: []string{"skyhook.nvidia.com"}},
 			[]string{`msg="excluding CRDs" matching=[skyhook.nvidia.com]`, crdOnly}, []string{nsOnly}},
 		{"both", options{excludeNS: []string{"skyhook"}, excludeCRD: []string{"skyhook.nvidia.com"}},

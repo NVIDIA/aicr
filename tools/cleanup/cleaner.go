@@ -372,7 +372,8 @@ func (c *cleaner) reportExclusions() {
 	if crd {
 		c.log.Info("excluding CRDs", "matching", c.opts.excludeCRD)
 	}
-	if ns && !crd {
+	// --keep-crds already keeps every CRD and its CRs.
+	if ns && !crd && !c.opts.keepCRDs {
 		c.log.Warn("--exclude-ns given without --exclude-crd, so the install's CRDs and CRs are still deleted")
 	}
 	if crd && !ns {
