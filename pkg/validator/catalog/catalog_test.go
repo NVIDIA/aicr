@@ -37,12 +37,13 @@ import (
 // the orchestrator wait (v1.WaitEnvelopeFor, which already covers the Job
 // deadline and the SIGTERM window), the post-wait result capture
 // (K8sCleanupTimeout), the pod termination wait
-// (K8sPodTerminationWaitTimeout) and, when the wait failed, the cleanup of
-// the run's workload namespaces (ValidatorWorkloadNamespaceCleanupTimeout).
+// (K8sPodTerminationWaitTimeout) and, when the wait failed or the check's pod
+// was killed, the cleanup of the run's workload namespaces
+// (ValidatorWorkloadNamespaceCleanupTimeout).
 // Otherwise a controller/library caller (which gets that facade deadline when
 // no explicit timeout is set) could hit the top-level "context deadline
 // exceeded" before the per-check Job reaches its own verdict or, on the
-// abandon path, after the verdict is recorded but while the namespace
+// abandon or killed path, after the verdict is recorded but while the namespace
 // cleanup is still running, ending the run with a deadline error.
 func TestCatalogTimeoutsFitFacadeBudget(t *testing.T) {
 	catalog, err := LoadWithDataProvider(context.Background(), nil, "", "")

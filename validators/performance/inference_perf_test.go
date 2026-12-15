@@ -164,7 +164,8 @@ func TestInferServicePort(t *testing.T) {
 
 // TestWorkloadNamespacesMatchOrchestrator pins that every namespace the
 // performance checks create under a run is one the orchestrator's
-// abandon-path cleanup recognizes for that run, so the two cannot drift.
+// cleanup of abandoned or killed checks recognizes for that run, so the two
+// cannot drift.
 func TestWorkloadNamespacesMatchOrchestrator(t *testing.T) {
 	const runID = "20261106-173024-0123456789abcdef"
 	t.Setenv(runIDEnv, runID)
@@ -2191,7 +2192,8 @@ func TestEnsureNamespace(t *testing.T) {
 	})
 
 	// The orchestrator deletes namespaces carrying its run ID when it
-	// abandons a check, so every namespace a run creates must carry it.
+	// abandons a check or finds its pod killed, so every namespace a run
+	// creates must carry it.
 	t.Run("stamps the run ID under an orchestrated run", func(t *testing.T) {
 		const runID = "20261106-173024-0123456789abcdef"
 		t.Setenv(runIDEnv, runID)
@@ -2240,7 +2242,7 @@ func TestEnsureNamespace(t *testing.T) {
 
 	// A namespace kept for inspection must stay out of reach of the
 	// orchestrator's run-ID reap when a later check in the same run is
-	// abandoned.
+	// abandoned or killed.
 	t.Run("leaves the run ID off a namespace kept for inspection", func(t *testing.T) {
 		t.Setenv(runIDEnv, "20261106-173024-0123456789abcdef")
 		for _, keep := range []string{"1", "true"} {

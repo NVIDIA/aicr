@@ -1776,7 +1776,8 @@ aicr validate \
   namespaces it could not list. The cleanup does not run at all when the run
   is interrupted (canceled) or `--no-cleanup` is set: the namespaces then
   stay, and the check's message says nothing about them. Nor does it run for
-  a failed check whose pod termination record could not be read: the
+  a check whose Job ended Failed and whose pod termination record could not
+  be read: the
   namespaces stay, the run logs a warning naming the check, and the check's
   message says nothing about them.
 - This changes who grants the validators' access, and when. It does not make
