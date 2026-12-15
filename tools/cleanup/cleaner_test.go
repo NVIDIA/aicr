@@ -786,6 +786,35 @@ func TestRunReportsStuckValidationNamespace(t *testing.T) {
 
 // A failed release in defaults.ValidationNamespace, which a --data overlay
 // can place there, keeps phase 2 from deleting the namespace and its record.
+// Without helm, a release record in defaults.ValidationNamespace, which a
+// --data overlay can place there, stops cleanup before phase 2 deletes it.
+func TestRunWithoutHelmChecksValidationNamespace(t *testing.T) {
+	for _, keepCRDs := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keepCRDs=%v", keepCRDs), func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			c := f.cleaner(options{assumeYes: true, keepCRDs: keepCRDs})
+			c.helm = nil
+			c.setScope(testNamespaces, nil)
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {Components: map[string][]inventory.Record{
+					"gpu-operator": {helmRecord("gpu-operator", defaults.ValidationNamespace)},
+				}},
+			}}
+			c.readRecords = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+			if want := "(" + defaults.ValidationNamespace + "/gpu-operator)"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("run() error = %v, want it to name %s", err, want)
+			}
+			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+				t.Errorf("run mutated the cluster: %q", got)
+			}
+		})
+	}
+}
+
 func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
 	key := defaults.ValidationNamespace + "/gpu-operator"
 	for _, keepCRDs := range []bool{false, true} {

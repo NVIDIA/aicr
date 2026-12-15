@@ -883,9 +883,10 @@ non-zero, in these cases:
   those of AICR components or carrying the AICR stamp, in AICR namespaces,
   not excluded and not managed by Flux. The error names a few of them.
   Install helm and retry. A cluster with no such records, such as one
-  deployed with Argo CD, is cleaned as before. With `--bundle`, the check
-  also covers the registry's namespaces outside the bundle, since phase 3
-  deletes CRDs cluster-wide.
+  deployed with Argo CD, is cleaned as before. The check always covers
+  `aicr-validation`, which phase 2 deletes. With `--bundle`, it also covers
+  the registry's namespaces outside the bundle, since phase 3 deletes CRDs
+  cluster-wide.
 - helm is not installed, and cleanup cannot read the release records.
 
 `--dry-run` never stops. It warns about each of these and goes on.

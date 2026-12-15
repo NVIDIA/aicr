@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler/bundleinfo"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -202,6 +203,18 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 			wantErr:  "(gpu-operator/gpu-operator)",
 		},
 		{
+			name:     "a record in a namespace only the bundle installs into stops cleanup",
+			inv:      recordsIn("team-net"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(team-net/gpu-operator)",
+		},
+		{
+			name:     "a record in aicr-validation stops cleanup",
+			inv:      recordsIn(defaults.ValidationNamespace),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(" + defaults.ValidationNamespace + "/gpu-operator)",
+		},
+		{
 			name:     "a record in a registry namespace outside the bundle stops cleanup",
 			inv:      recordsIn("skyhook"),
 			wantCode: errors.ErrCodeUnavailable,
@@ -217,7 +230,7 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(clusterObjects(), clusterCRDs()...)
-			b, err := loadBundle(context.Background(), writeBundle(t, "argocd", bundleReleases()...))
+			b, err := loadBundle(context.Background(), writeBundle(t, "argocd", bundleOnlyReleases()...))
 			if err != nil {
 				t.Fatalf("loadBundle() error = %v", err)
 			}
@@ -248,12 +261,19 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 	}
 }
 
+// bundleOnlyReleases adds a release in a namespace the registry fixture does
+// not own.
+func bundleOnlyReleases() []bundleinfo.Release {
+	return append(bundleReleases(), bundleRelease("network-operator", "network-operator", "team-net"))
+}
+
 func TestSetScope(t *testing.T) {
-	b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleReleases()...))
+	b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleOnlyReleases()...))
 	if err != nil {
 		t.Fatalf("loadBundle() error = %v", err)
 	}
 	owned := []string{"gpu-operator", "skyhook"}
+	withValidation := sortedUnion(owned, []string{defaults.ValidationNamespace})
 	tests := []struct {
 		name               string
 		bundle             *bundleScope
@@ -261,8 +281,8 @@ func TestSetScope(t *testing.T) {
 		wantRecordNS       []string
 		wantInventoryReads bool
 	}{
-		{"registry", nil, owned, owned, true},
-		{"bundle", &b, []string{"gpu-operator"}, owned, false},
+		{"registry", nil, owned, withValidation, true},
+		{"bundle", &b, []string{"gpu-operator", "team-net"}, sortedUnion(withValidation, []string{"team-net"}), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
