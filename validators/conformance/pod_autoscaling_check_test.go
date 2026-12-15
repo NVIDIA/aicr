@@ -632,13 +632,15 @@ type fakeHPAControlPlane struct {
 	resyncDelay time.Duration
 	refusePush  func(pod string, value int) error
 
-	// cmValue is the ConfigMap value as of the last reconcile and
-	// cmChangedAt when it last changed; podFile is each pod's mounted file
-	// and podPushed the value pushed to it with the file it was pushed over,
-	// served as the probe script does: until the file changes.
+	// cmValue and cmGen are the ConfigMap's value and generation as of the
+	// last reconcile and cmChangedAt when they last changed; podFile is each
+	// pod's mounted file and podPushed the value pushed to it, each as
+	// {value, generation}, served as the probe script does: the newer
+	// generation wins.
 	cmValue     int
+	cmGen       int
 	cmChangedAt time.Time
-	podFile     map[string]int
+	podFile     map[string][2]int
 	podPushed   map[string][2]int
 	// lastServed is what each pod served at the last reconcile, which the
 	// fake adapter reports, so a sample trails the reconcile the way a
@@ -649,9 +651,15 @@ type fakeHPAControlPlane struct {
 	pushed []string
 }
 
-// pushMetric stands in for the probe's POST /value: unless refusePush
-// refuses it, the pod serves value until its mounted file next changes.
-func (f *fakeHPAControlPlane) pushMetric(_ context.Context, _, pod string, value int) error {
+// pushMetric stands in for the probe's POST /value: a token other than the
+// one in the run's Secret (the probe's env) gets 401; unless refusePush
+// refuses it, the pod serves value until a file of a newer generation lands,
+// and a push older than what the pod holds is refused with 409.
+func (f *fakeHPAControlPlane) pushMetric(ctx context.Context, ns, pod, token string, value, generation int) error {
+	secret, err := f.c.CoreV1().Secrets(ns).Get(ctx, hpaPushTokenSecret, metav1.GetOptions{})
+	if err != nil || token == "" || secret.StringData[hpaPushTokenKey] != token {
+		return k8serrors.NewGenericServerResponse(http.StatusUnauthorized, "POST", schema.GroupResource{Resource: "pods"}, pod, "unauthorized", 0, true)
+	}
 	if f.refusePush != nil {
 		if err := f.refusePush(pod, value); err != nil {
 			return err
@@ -661,9 +669,16 @@ func (f *fakeHPAControlPlane) pushMetric(_ context.Context, _, pod string, value
 	defer f.mu.Unlock()
 	file, ok := f.podFile[pod]
 	if !ok {
-		file = f.cmValue
+		file = [2]int{f.cmValue, f.cmGen}
 	}
-	f.podPushed[pod] = [2]int{value, file}
+	held := file[1]
+	if p, has := f.podPushed[pod]; has {
+		held = max(held, p[1])
+	}
+	if generation < held {
+		return k8serrors.NewGenericServerResponse(http.StatusConflict, "POST", schema.GroupResource{Resource: "pods"}, pod, "stale generation", 0, true)
+	}
+	f.podPushed[pod] = [2]int{value, generation}
 	f.pushed = append(f.pushed, fmt.Sprintf("%s=%d", pod, value))
 	return nil
 }
@@ -671,12 +686,12 @@ func (f *fakeHPAControlPlane) pushMetric(_ context.Context, _, pod string, value
 // servedLocked returns what pod serves now. Call with f.mu held.
 func (f *fakeHPAControlPlane) servedLocked(pod string) int {
 	if p, ok := f.podPushed[pod]; ok {
-		if p[1] == f.podFile[pod] {
+		if p[1] > f.podFile[pod][1] {
 			return p[0]
 		}
 		delete(f.podPushed, pod)
 	}
-	return f.podFile[pod]
+	return f.podFile[pod][0]
 }
 
 func (f *fakeHPAControlPlane) pushes() []string {
@@ -688,7 +703,7 @@ func (f *fakeHPAControlPlane) pushes() []string {
 func newFakeHPAControlPlane(c *k8sfake.Clientset, ns string) *fakeHPAControlPlane {
 	return &fakeHPAControlPlane{c: c, ns: ns, created: time.Now(), stop: make(chan struct{}), stopped: make(chan struct{}),
 		pendingSince: map[string]time.Time{}, resyncDelay: time.Hour,
-		podFile: map[string]int{}, podPushed: map[string][2]int{}, lastServed: map[string]int{}}
+		podFile: map[string][2]int{}, podPushed: map[string][2]int{}, lastServed: map[string]int{}}
 }
 
 // poolLoaded reports whether Prometheus has the PodMonitor's scrape pool.
@@ -725,18 +740,22 @@ func (f *fakeHPAControlPlane) shutdown() {
 	<-f.stopped
 }
 
-func (f *fakeHPAControlPlane) metricValue(ctx context.Context) (int, bool) {
+// metricValue reads the ConfigMap's "<value> <generation>".
+func (f *fakeHPAControlPlane) metricValue(ctx context.Context) (int, int, bool) {
 	cm, err := f.c.CoreV1().ConfigMaps(f.ns).Get(ctx, hpaWorkloadName, metav1.GetOptions{})
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	v, err := strconv.Atoi(cm.Data[hpaMetricValueKey])
-	return v, err == nil
+	var v, g int
+	if _, err := fmt.Sscanf(cm.Data[hpaMetricValueKey], "%d %d", &v, &g); err != nil {
+		return 0, 0, false
+	}
+	return v, g, true
 }
 
 func (f *fakeHPAControlPlane) reconcile() {
 	ctx := context.Background()
-	value, ok := f.metricValue(ctx)
+	value, gen, ok := f.metricValue(ctx)
 	if !ok {
 		return
 	}
@@ -748,7 +767,7 @@ func (f *fakeHPAControlPlane) reconcile() {
 	if err != nil {
 		return
 	}
-	served := f.syncPods(value, pods.Items)
+	served := f.syncPods(value, gen, pods.Items)
 	// The HPA averages what the Ready pods serve.
 	if len(served) > 0 {
 		sum := 0
@@ -771,18 +790,18 @@ func (f *fakeHPAControlPlane) reconcile() {
 
 // syncPods advances the kubelet's view of the ConfigMap at value into the
 // pods' mounted files and records what the Ready pods serve.
-func (f *fakeHPAControlPlane) syncPods(value int, pods []corev1.Pod) map[string]int {
+func (f *fakeHPAControlPlane) syncPods(value, gen int, pods []corev1.Pod) map[string]int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.scraped || value != f.cmValue {
-		f.cmValue, f.cmChangedAt = value, time.Now()
+	if !f.scraped || gen != f.cmGen {
+		f.cmValue, f.cmGen, f.cmChangedAt = value, gen, time.Now()
 	}
 	served := map[string]int{}
 	for i := range pods {
 		name := pods[i].Name
 		file, ok := f.podFile[name]
-		if !ok || (file != value && time.Since(f.cmChangedAt) >= f.resyncDelay) {
-			f.podFile[name] = value
+		if !ok || (file[1] != gen && time.Since(f.cmChangedAt) >= f.resyncDelay) {
+			f.podFile[name] = [2]int{value, gen}
 		}
 		if podIsReady(&pods[i]) {
 			served[name] = f.servedLocked(name)
@@ -1018,6 +1037,7 @@ func newTestHPAScenario(t *testing.T, cp *fakeHPAControlPlane, c *k8sfake.Client
 		metricsVersion:        "v1beta1",
 		readMetrics:           cp.readMetrics,
 		pushMetric:            cp.pushMetric,
+		pushToken:             "test-push-token",
 		pushTimeout:           time.Second,
 		pushRequestTimeout:    time.Second,
 		promURL:               "http://prometheus.monitoring.svc:9090",
@@ -1410,11 +1430,37 @@ func TestHPAScenarioDeployCreatesScrapeConfig(t *testing.T) {
 	if len(endpoints) != 1 || endpoints[0].(map[string]any)["port"] != hpaMetricsPortName {
 		t.Errorf("PodMonitor endpoints = %v, want port %s", endpoints, hpaMetricsPortName)
 	}
-	if _, err := c.CoreV1().ConfigMaps(cp.ns).Get(context.Background(), hpaWorkloadName, metav1.GetOptions{}); err != nil {
-		t.Errorf("metric ConfigMap not created: %v", err)
+	cm, cmErr := c.CoreV1().ConfigMaps(cp.ns).Get(context.Background(), hpaWorkloadName, metav1.GetOptions{})
+	if cmErr != nil {
+		t.Errorf("metric ConfigMap not created: %v", cmErr)
 	}
-	if _, err := c.AppsV1().Deployments(cp.ns).Get(context.Background(), hpaWorkloadName, metav1.GetOptions{}); err != nil {
-		t.Errorf("Deployment not created: %v", err)
+	// The push token lives in the test namespace, so the namespace teardown
+	// removes it, and reaches the probe only through the Secret.
+	secret, err := c.CoreV1().Secrets(cp.ns).Get(context.Background(), hpaPushTokenSecret, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("push token Secret not created in the test namespace: %v", err)
+	}
+	if got := secret.StringData[hpaPushTokenKey]; got == "" || got != s.pushToken {
+		t.Errorf("push token Secret holds %q, want the scenario's token", got)
+	}
+	if cmErr == nil && strings.Contains(fmt.Sprint(cm.Data), s.pushToken) {
+		t.Error("the push token leaked into the metric ConfigMap")
+	}
+	deploy, err := c.AppsV1().Deployments(cp.ns).Get(context.Background(), hpaWorkloadName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("Deployment not created: %v", err)
+	}
+	var tokenRef *corev1.SecretKeySelector
+	for _, e := range deploy.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "HPA_METRIC_TOKEN" && e.ValueFrom != nil {
+			tokenRef = e.ValueFrom.SecretKeyRef
+		}
+		if strings.Contains(e.Value, s.pushToken) {
+			t.Errorf("env %s carries the push token in plain text", e.Name)
+		}
+	}
+	if tokenRef == nil || tokenRef.Name != hpaPushTokenSecret || tokenRef.Key != hpaPushTokenKey {
+		t.Errorf("HPA_METRIC_TOKEN secretKeyRef = %+v, want %s/%s", tokenRef, hpaPushTokenSecret, hpaPushTokenKey)
 	}
 	if _, err := c.AutoscalingV2().HorizontalPodAutoscalers(cp.ns).Get(context.Background(), hpaWorkloadName, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
 		t.Errorf("HPA must not exist before the baseline is established: %v", err)
@@ -1927,7 +1973,7 @@ func pushTestScenario(t *testing.T, push hpaMetricPusher, pods ...corev1.Pod) (*
 	objs := make([]runtime.Object, 0, 2+len(pods))
 	objs = append(objs,
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: hpaWorkloadName, Namespace: ns}},
-		buildHPAMetricConfigMap(ns, hpaBaselineValue))
+		buildHPAMetricConfigMap(ns, hpaBaselineValue, 0))
 	for i := range pods {
 		pods[i].Namespace = ns
 		objs = append(objs, &pods[i])
@@ -2098,11 +2144,14 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			attempts := map[string]int{}
 			var s *hpaScenario
 			var c *k8sfake.Clientset
-			push := func(pushCtx context.Context, ns, pod string, value int) error {
-				// The ConfigMap must already hold the value, so a pod
-				// created while the push runs starts at it.
-				if got := configMapValue(context.WithoutCancel(pushCtx), t, c, ns); got != strconv.Itoa(value) {
-					t.Errorf("push to %s ran with the ConfigMap at %s, want %d", pod, got, value)
+			push := func(pushCtx context.Context, ns, pod, token string, value, generation int) error {
+				if token != s.pushToken {
+					t.Errorf("push to %s carried token %q, want the scenario's", pod, token)
+				}
+				// The ConfigMap must already hold the value at the push's
+				// generation, so a pod created while the push runs starts at it.
+				if got, want := configMapValue(context.WithoutCancel(pushCtx), t, c, ns), hpaMetricUpdate(value, generation); got != want {
+					t.Errorf("push to %s ran with the ConfigMap at %q, want %q", pod, got, want)
 				}
 				mu.Lock()
 				attempts[pod]++
@@ -2134,8 +2183,8 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			}
 
 			d, err := s.setMetric(ctx, hpaScaleUpValue)
-			if got := configMapValue(context.WithoutCancel(ctx), t, c, s.testRun.namespace); got != strconv.Itoa(hpaScaleUpValue) {
-				t.Errorf("ConfigMap value = %s, want %d", got, hpaScaleUpValue)
+			if got, want := configMapValue(context.WithoutCancel(ctx), t, c, s.testRun.namespace), hpaMetricUpdate(hpaScaleUpValue, 1); got != want {
+				t.Errorf("ConfigMap value = %q, want %q", got, want)
 			}
 			if tt.wantCode != "" {
 				if err == nil {
@@ -2172,9 +2221,11 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 
 // TestProxyHPAMetricPusher pins the pod proxy request (POST to the metrics
 // port's /value through pods/proxy, the value as the body) and that only the
-// pod's echo of exactly that value confirms the push. The probe's own 4xx
-// answers and a different echo classify as the pod's refusal; a 503 (what the
-// API server answers when it cannot reach the pod) does not.
+// pod's echo of exactly that value at that generation confirms the push. The
+// push token travels in hpaPushTokenHeader, separate from the client's own
+// Authorization, which the API server strips. The probe's own 4xx answers
+// (401 and 409 included) and a different echo classify as the pod's refusal;
+// a 503 (what the API server answers when it cannot reach the pod) does not.
 func TestProxyHPAMetricPusher(t *testing.T) {
 	t.Parallel()
 	const ns, pod = "hpa-ns", "hpa-workload-0"
@@ -2185,8 +2236,12 @@ func TestProxyHPAMetricPusher(t *testing.T) {
 		wantCode    errors.ErrorCode
 		wantRefused bool
 	}{
-		{name: "echoed value confirms", status: http.StatusOK, body: "100.0\n"},
-		{name: "different echo fails", status: http.StatusOK, body: "1.0\n", wantCode: errors.ErrCodeInternal, wantRefused: true},
+		{name: "echoed value and generation confirm", status: http.StatusOK, body: "100.0 3\n"},
+		{name: "different echoed value fails", status: http.StatusOK, body: "1.0 3\n", wantCode: errors.ErrCodeInternal, wantRefused: true},
+		{name: "different echoed generation fails", status: http.StatusOK, body: "100.0 2\n", wantCode: errors.ErrCodeInternal, wantRefused: true},
+		{name: "echo without generation fails", status: http.StatusOK, body: "100.0\n", wantCode: errors.ErrCodeInternal, wantRefused: true},
+		{name: "probe 401 fails", status: http.StatusUnauthorized, body: "unauthorized\n", wantCode: errors.ErrCodeUnavailable, wantRefused: true},
+		{name: "probe 409 fails", status: http.StatusConflict, body: "stale generation\n", wantCode: errors.ErrCodeUnavailable, wantRefused: true},
 		{name: "non-numeric echo fails", status: http.StatusOK, body: "ok\n", wantCode: errors.ErrCodeInternal, wantRefused: true},
 		{name: "probe 400 fails", status: http.StatusBadRequest, body: "could not convert\n", wantCode: errors.ErrCodeUnavailable, wantRefused: true},
 		{name: "probe 411 fails", status: http.StatusLengthRequired, body: "Content-Length required\n", wantCode: errors.ErrCodeUnavailable, wantRefused: true},
@@ -2201,19 +2256,25 @@ func TestProxyHPAMetricPusher(t *testing.T) {
 				if r.Method != http.MethodPost || r.URL.Path != wantPath {
 					t.Errorf("request %s %s, want POST %s", r.Method, r.URL.Path, wantPath)
 				}
-				if b, _ := io.ReadAll(r.Body); string(b) != "100" {
-					t.Errorf("body %q, want 100", b)
+				if b, _ := io.ReadAll(r.Body); string(b) != "100 3\n" {
+					t.Errorf("body %q, want %q", b, "100 3\n")
+				}
+				if got := r.Header.Get(hpaPushTokenHeader); got != "push-token" {
+					t.Errorf("%s = %q, want the push token", hpaPushTokenHeader, got)
+				}
+				if got := r.Header.Get("Authorization"); got != "Bearer cluster-credential" {
+					t.Errorf("Authorization = %q, want the client's own credential, untouched", got)
 				}
 				w.Header().Set("Content-Type", "text/plain")
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, tt.body)
 			}))
 			defer srv.Close()
-			cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+			cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL, BearerToken: "cluster-credential"})
 			if err != nil {
 				t.Fatalf("NewForConfig: %v", err)
 			}
-			err = newProxyHPAMetricPusher(cs.CoreV1().RESTClient())(context.Background(), ns, pod, hpaScaleUpValue)
+			err = newProxyHPAMetricPusher(cs.CoreV1().RESTClient())(context.Background(), ns, pod, "push-token", hpaScaleUpValue, 3)
 			if tt.wantCode == "" {
 				if err != nil {
 					t.Fatalf("push: %v", err)
@@ -2238,7 +2299,7 @@ g = {"__name__": "hpa_probe_harness"}
 exec(compile(os.environ["HPA_METRIC_SERVER"], "hpa-metric-server", "exec"), g)
 Handler = g["Handler"]
 
-def call(method, path, body, length):
+def call(method, path, body, length, token):
     h = Handler.__new__(Handler)
     h.command, h.path, h.request_version = method, path, "HTTP/1.1"
     h.requestline = "%s %s HTTP/1.1" % (method, path)
@@ -2248,6 +2309,8 @@ def call(method, path, body, length):
     data = body.encode() if body is not None else b""
     if length is not None:
         h.headers["Content-Length"] = str(length)
+    if token is not None:
+        h.headers[os.environ["HPA_METRIC_TOKEN_HEADER"]] = token
     h.rfile, h.wfile = io.BytesIO(data), io.BytesIO()
     getattr(h, "do_" + method)()
     head, _, payload = h.wfile.getvalue().partition(b"\r\n\r\n")
@@ -2260,7 +2323,7 @@ for i, step in enumerate(json.loads(os.environ["HPA_TEST_STEPS"])):
         continue
     body = step.get("body")
     length = step.get("length", len(body) if body is not None else None)
-    status, payload = call(step["op"], step["path"], body, length)
+    status, payload = call(step["op"], step["path"], body, length, step.get("token"))
     if status != step["status"] or step.get("want", "") not in payload:
         print("step %d %s: got %d %r, want %d containing %r" % (i, json.dumps(step), status, payload, step["status"], step.get("want", "")))
         sys.exit(1)
@@ -2268,20 +2331,25 @@ print("ok")
 `
 
 // TestHPAMetricServerScript runs the probe's metric server script under
-// python3 (skipped when absent): the gauge follows the mounted file; a pushed
-// value overrides it only until the file changes, so a pod that missed a later
-// push converges on the ConfigMap; and malformed pushes get 400, 411 or 413.
+// python3 (skipped when absent). The gauge follows the mounted file; the newer
+// generation wins between the file and a push, so a delayed projection of an
+// older ConfigMap version cannot undo a newer push, a stale push is refused
+// with 409, and a pod that missed a push still converges on the ConfigMap.
+// Writes need the token (401 without it or with a wrong one) while reads stay
+// open, and malformed pushes get 400, 411 or 413.
 func TestHPAMetricServerScript(t *testing.T) {
 	t.Parallel()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not available")
 	}
+	const token = "probe-push-token"
 	type step struct {
 		Op     string  `json:"op"`
 		Path   string  `json:"path,omitempty"`
 		Body   *string `json:"body,omitempty"`
 		Length *int    `json:"length,omitempty"`
+		Token  *string `json:"token,omitempty"`
 		Status int     `json:"status,omitempty"`
 		Want   string  `json:"want,omitempty"`
 	}
@@ -2292,33 +2360,47 @@ func TestHPAMetricServerScript(t *testing.T) {
 		return step{Op: "GET", Path: path, Status: status, Want: want}
 	}
 	post := func(body string, status int, want string) step {
-		return step{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str(body), Status: status, Want: want}
+		return step{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str(body), Token: str(token), Status: status, Want: want}
 	}
 	tests := []struct {
 		name  string
 		steps []step
 	}{
 		{name: "serves the mounted file", steps: []step{
-			file("1"), get("/metrics", 200, gauge("1.0")), get("/healthz", 200, "ok"),
-			file("7"), get("/metrics", 200, gauge("7.0")),
+			file("1 0"), get("/metrics", 200, gauge("1.0")), get("/healthz", 200, "ok"),
+			file("7 1"), get("/metrics", 200, gauge("7.0")),
 		}},
-		{name: "a push overrides the unchanged file", steps: []step{
-			file("1"), post("100", 200, "100.0"), get("/metrics", 200, gauge("100.0")), get("/metrics", 200, gauge("100.0")),
+		{name: "a newer push overrides the file", steps: []step{
+			file("1 0"), post("100 1", 200, "100.0 1"), get("/metrics", 200, gauge("100.0")), get("/metrics", 200, gauge("100.0")),
 		}},
-		{name: "a file change drops the pushed value", steps: []step{
-			file("1"), post("10", 200, "10.0"), file("2"), get("/metrics", 200, gauge("2.0")),
-			file("1"), get("/metrics", 200, gauge("1.0")),
+		{name: "a delayed older projection does not undo a newer push", steps: []step{
+			file("1 0"), post("100 1", 200, "100.0 1"), post("2 2", 200, "2.0 2"),
+			file("100 1"), get("/metrics", 200, gauge("2.0")),
+			file("2 2"), get("/metrics", 200, gauge("2.0")),
+		}},
+		{name: "a stale push is refused and ignored", steps: []step{
+			file("1 0"), post("2 2", 200, "2.0 2"), post("100 1", 409, "stale generation 1"), get("/metrics", 200, gauge("2.0")),
+			file("2 2"), post("100 1", 409, "stale generation 1"), get("/metrics", 200, gauge("2.0")),
 		}},
 		{name: "a missed push converges on the resynced file", steps: []step{
-			file("1"), post("100", 200, "100.0"), file("100"), get("/metrics", 200, gauge("100.0")),
-			file("2"), get("/metrics", 200, gauge("2.0")),
+			file("1 0"), post("100 1", 200, "100.0 1"), file("100 1"), get("/metrics", 200, gauge("100.0")),
+			file("2 2"), get("/metrics", 200, gauge("2.0")),
+		}},
+		{name: "writes need the token and reads do not", steps: []step{
+			file("1 0"),
+			{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str("100 1"), Status: 401, Want: "unauthorized"},
+			{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str("100 1"), Token: str(token + "x"), Status: 401, Want: "unauthorized"},
+			{Op: "POST", Path: "/" + hpaMetricPushPath, Body: str("100 1"), Token: str(""), Status: 401, Want: "unauthorized"},
+			get("/metrics", 200, gauge("1.0")),
+			post("100 1", 200, "100.0 1"), get("/metrics", 200, gauge("100.0")),
 		}},
 		{name: "malformed pushes are refused and change nothing", steps: []step{
-			file("1"),
-			post("nan", 400, "not finite"), post("abc", 400, "could not convert"),
+			file("1 0"),
+			post("nan 1", 400, "not finite"), post("abc 1", 400, "could not convert"),
+			post("5", 400, "want '<value> <generation>'"), post("5 -1", 400, "negative"),
 			post(strings.Repeat("1", 65), 413, "too large"),
-			{Op: "POST", Path: "/" + hpaMetricPushPath, Status: 411, Want: "Content-Length"},
-			{Op: "POST", Path: "/other", Body: str("5"), Status: 404, Want: "not found"},
+			{Op: "POST", Path: "/" + hpaMetricPushPath, Token: str(token), Status: 411, Want: "Content-Length"},
+			{Op: "POST", Path: "/other", Body: str("5 1"), Token: str(token), Status: 404, Want: "not found"},
 			get("/metrics", 200, gauge("1.0")),
 		}},
 	}
@@ -2342,6 +2424,8 @@ func TestHPAMetricServerScript(t *testing.T) {
 				"HPA_METRIC_FILE="+dir+"/value",
 				"HPA_METRIC_SERIES="+hpaMetricSeries,
 				"HPA_METRIC_PORT="+strconv.Itoa(hpaMetricsPort),
+				"HPA_METRIC_TOKEN="+token,
+				"HPA_METRIC_TOKEN_HEADER="+hpaPushTokenHeader,
 				"HPA_TEST_STEPS="+string(steps))
 			out, err := cmd.CombinedOutput()
 			if err != nil || strings.TrimSpace(string(out)) != "ok" {
