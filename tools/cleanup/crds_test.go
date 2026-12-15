@@ -289,7 +289,7 @@ func TestReportStillTerminating(t *testing.T) {
 			nss:  []string{"refused"},
 			want: leftovers{notMarked: []string{"namespace/refused"}},
 			wantOutput: []string{
-				`msg="namespace was not deleted, see the delete failure above" namespace=refused`,
+				`msg="namespace still exists and is not marked for deletion" namespace=refused`,
 			},
 		},
 		{

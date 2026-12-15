@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -658,6 +659,23 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 			wantOutput: []string{
 				`msg="namespace still terminating" namespace=gpu-operator`,
 				`msg="AICR cleanup incomplete, see the warnings above" failedUninstalls=[]`,
+			},
+		},
+		{
+			name: "namespace delete refused",
+			opts: options{assumeYes: true, keepCRDs: true},
+			setup: func(f *fixture) {
+				f.kube.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					if name := action.(k8stesting.DeleteAction).GetName(); name == "gpu-operator" {
+						return true, nil, apierrors.NewForbidden(corev1.Resource("namespaces"), name, stderrors.New("denied"))
+					}
+					return false, nil, nil
+				})
+			},
+			wantErr: []string{"not marked for deletion: namespace/gpu-operator"},
+			wantOutput: []string{
+				`msg="namespace still exists and is not marked for deletion" namespace=gpu-operator`,
+				`notMarkedForDeletion=[namespace/gpu-operator]`,
 			},
 		},
 		{

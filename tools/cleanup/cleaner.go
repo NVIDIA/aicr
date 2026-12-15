@@ -694,9 +694,10 @@ func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) {
 
 // reportStillTerminating waits once more, then warns about each CRD and
 // namespace this run tried to delete that still exists, naming a namespace's
-// deletion failure condition when it has one. A namespace with no deletion
-// timestamp was never deleted, for example because RBAC or admission refused
-// the delete, and is reported as such. It returns the objects that remain.
+// deletion failure condition when it has one. An object with no deletion
+// timestamp still exists and is not marked for deletion: its delete was
+// refused, for example by RBAC or admission, or a controller recreated it. It
+// returns the objects that remain.
 func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces []string) leftovers {
 	if c.opts.dryRun || len(crds)+len(namespaces) == 0 {
 		return leftovers{}
@@ -745,7 +746,7 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 		}
 		if ns.DeletionTimestamp == nil {
 			left.notMarked = append(left.notMarked, "namespace/"+name)
-			c.log.Warn("namespace was not deleted, see the delete failure above", "namespace", name)
+			c.log.Warn("namespace still exists and is not marked for deletion", "namespace", name)
 			continue
 		}
 		args := []any{"namespace", name, "check", "kubectl get ns " + name + " -o yaml"}
