@@ -111,8 +111,8 @@ and update that file. `TestDeclaredImagesAnchored` fails `make test` until
 the file has an entry for the new version, but it checks only that the
 entry exists and parses, not that what it lists matches the new version.
 `make bom-docs` checks which images a `rendered` list names and that each
-pin pins its own image, for each version it surveys. Re-reading the
-launched images and the values paths their `pins` name, and confirming
+rendered pin pins its own image, for each version it surveys. Re-reading
+the launched images and the values paths their `pins` name, and confirming
 that no pin path also sets a workload of another image, are still done by
 hand.
 

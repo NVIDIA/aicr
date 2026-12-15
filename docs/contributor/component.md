@@ -1001,8 +1001,8 @@ when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
 matches the new version. `make bom-docs` checks which images a
-`rendered` list names and that each pin pins its own image, for each
-version it surveys. Re-reading at the new pin the images the operator
+`rendered` list names and that each rendered pin pins its own image, for
+each version it surveys. Re-reading at the new pin the images the operator
 launches and the values paths their `pins` name, and confirming that no
 pin path also sets a workload of another image, are still done by hand.
 The entry for the old pin goes in the same change once nothing pins it.

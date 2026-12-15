@@ -31,7 +31,8 @@ import (
 // item.PinValues(dgst) into values at its dotted path, creating missing
 // intermediate maps. item must come from bom.ParseDeclaredImages, which checks
 // its image and that its paths are well formed and overlap no other path of
-// the same or another item.
+// the same or another item, except where a launched item of the same image
+// has an identical pin, which writes the same value.
 // A path that is absent or holds a string, a number, a bool or null is written
 // whatever it held. It returns an ErrCodeInvalidRequest error naming the image,
 // and leaves values unchanged, when:
