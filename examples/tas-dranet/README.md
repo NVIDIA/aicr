@@ -22,7 +22,7 @@ embedded recipe.
   (one NVLink domain), plus 4 Pods that each reference a
   `ResourceClaimTemplate` on the `mlnx-cx9` DeviceClass. Used by both overlays.
 - `workload/tas-dranet-oversize.yaml` — a gang of 5 that fits no single domain on
-  the Kind overlay; it must stay `Pending`, which shows the constraint is enforced.
+  the Kind overlay; no pod may be bound to a node, which shows the constraint is enforced.
 
 The Kind overlay is separate; see [Local test on Kind](#local-test-on-kind-no-hardware).
 
@@ -206,8 +206,9 @@ place all five. With it, none may be scheduled. `Pending` alone is not proof
 wait for the scheduler to reject the gang, then confirm no pod has a node.
 The block below asserts first that the test can only fail because of the
 constraint: all four workers carry a domain label, the four fake slices exist,
-and no claim is left over. Otherwise a missing label, a deleted slice or a
-leftover claim also leaves the gang unschedulable, and the check would pass
+no claim is left over in any namespace, and the `mlnx-cx9` DeviceClass exists.
+Otherwise a missing label, a deleted slice, a claim held elsewhere or a missing
+DeviceClass also leaves the gang unschedulable, and the check would pass
 without exercising the constraint. It ends in one `PASS` or `FAIL` line:
 
 ```shell
@@ -215,10 +216,10 @@ kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
 kubectl wait --for=delete pod -l app=train --timeout=60s
 # The claim controller deletes the generated claims after their pods go; wait for
 # that, or the claim count below can still see them. (No claims left is fine.)
-kubectl wait --for=delete resourceclaim --all --timeout=60s 2>/dev/null || true
+kubectl wait --for=delete resourceclaim --all -A --timeout=60s 2>/dev/null || true
 
 # Preconditions, asserted: 4 workers with a non-empty domain, 4 dra.net slices
-# (one per worker), and no claims. The gang is applied only if all hold.
+# (one per worker), no claims in any namespace, and the mlnx-cx9 DeviceClass. The gang is applied only if all hold.
 pre=1
 [ "$(kubectl get nodes -l tas-lab=worker \
   -o jsonpath='{range .items[*]}{.metadata.labels.accelerator\.topograph\.run/domain}{"\n"}{end}' \
@@ -226,7 +227,8 @@ pre=1
 [ "$(kubectl get resourceslice \
   -o jsonpath='{range .items[?(@.spec.driver=="dra.net")]}{.spec.nodeName}{"\n"}{end}' \
   | sort -u | grep -c .)" -eq 4 ] || { echo "FAIL: expected a dra.net slice on each of 4 workers (re-apply, see below)"; pre=; }
-[ "$(kubectl get resourceclaim -o name | grep -c .)" -eq 0 ] || { echo "FAIL: leftover ResourceClaim"; pre=; }
+[ "$(kubectl get resourceclaim -A -o name | grep -c .)" -eq 0 ] || { echo "FAIL: leftover ResourceClaim"; pre=; }
+kubectl get deviceclass mlnx-cx9 >/dev/null 2>&1 || { echo "FAIL: DeviceClass mlnx-cx9 missing"; pre=; }
 [ -n "$pre" ] && kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
 
 # Wait up to 60s for a FailedScheduling event for one of THIS run's pods. Matching

@@ -4971,6 +4971,18 @@ aicr bundle --recipe generated-recipe.yaml --output ./bundles
 aicr snapshot --template examples/templates/snapshot-template.md.tmpl --output report.md
 ```
 
+### TAS with DRANET (`examples/tas-dranet/`)
+
+An opt-in external `--data` recipe (Topograph and DRANET with a `PodGroup`
+topology constraint) plus a Kind overlay. See its
+[README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md).
+
+**Usage:**
+```shell
+aicr recipe --data examples/tas-dranet --service kind \
+  --platform tas-dranet-sim --output kind-recipe.yaml
+```
+
 ## See Also
 
 - [Installation Guide](installation.md) - Install aicr
