@@ -28,7 +28,6 @@ For built-in recipe coverage and a feature overview, see the
 | **User** — operator deploying AICR to provision or validate a cluster | [User Guide](https://github.com/NVIDIA/aicr/blob/main/docs/user/index.md) |
 | **Integrator** — engineer embedding AICR in a CI/CD pipeline, GitOps flow, or larger platform | [Integrator Guide](https://github.com/NVIDIA/aicr/blob/main/docs/integrator/index.md) |
 | **Contributor** — developer extending AICR or shipping recipes | [Contributor Guide](contributor/index.md) |
-| **Platform team** running AICR continuously inside a cluster (Preview) | [AICR Operator](operator/index.md) |
 
 ### User Guide
 

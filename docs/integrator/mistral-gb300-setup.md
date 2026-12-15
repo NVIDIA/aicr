@@ -112,10 +112,7 @@ overlay keyed on `service: metal3` for a Mistral cluster no longer matches a
 snapshot of it: rekey that overlay to `service: mistral`.
 
 AICR ships no `metal3` recipe, so this is the first recipe for Mistral
-clusters and no existing plan upgrades to it. An AICR Operator
-`ClusterRuntime` on a Mistral cluster resolved no plan before the `mistral`
-service, because its recipe stage requests the snapshot's service and no
-recipe provides `metal3`; it now resolves `mistral`.
+clusters.
 
 ```bash
 GB300_NODES="mistralcompute.ai/node-pool=<gb300-pool>"

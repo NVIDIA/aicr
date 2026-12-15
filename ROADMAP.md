@@ -138,10 +138,9 @@ release-to-release upgrade and rollback with retained evidence
 release pair, verify a representative GPU workload before the change, after
 the upgrade, and after rollback.
 
-The opt-in [AICR Operator](https://github.com/NVIDIA/aicr/issues/3285) is one
-adoption path. Additional orchestration surfaces need an adopter and a
-maintenance owner. A tested version pair does not qualify a range, and a
-fresh-install result does not establish upgrade safety.
+Additional orchestration surfaces need an adopter and a maintenance owner. A
+tested version pair does not qualify a range, and a fresh-install result does
+not establish upgrade safety.
 
 ## Project governance and release practices
 

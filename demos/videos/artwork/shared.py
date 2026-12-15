@@ -674,9 +674,9 @@ def rollouts(c, t):
     heading(
         c,
         t,
-        'OPTIONAL OPERATOR',
-        ['Coordinate rollouts'],
-        'Manage changes as the cluster evolves.',
+        'UPGRADE CHECK',
+        ['Check before upgrading'],
+        'Compare the cluster with the next recipe.',
         True,
         size=65,
         y=136,
@@ -691,8 +691,8 @@ def rollouts(c, t):
     rr(c, 519, 324, 260, 187, 20, '#222832', alpha=0.55)
     rr(c, 512, 316, 260, 187, 20, WHITE, INK, 3)
     line(c, [(513, 365), (771, 365)], INK, 2)
-    text(c, 641, 333, 'Rollout gates', 22, INK, 8, 'center')
-    for i, label in enumerate(['Approval when required', 'Revision readiness']):
+    text(c, 641, 333, 'Upgrade check', 22, INK, 8, 'center')
+    for i, label in enumerate(['Installed versions', 'Verdict per component']):
         w = reveal(t, 2.35 + i * 1.25, 0.44)
         y = 392 + i * 49
         ellipse(c, 541, y + 10, 12, 12, LIME if w > 0.01 else '#cfdae5', INK, 2)
@@ -707,8 +707,8 @@ def rollouts(c, t):
         p = reveal(t, 5.8, 0.55)
         for x, y in [(945, 346), (1149, 353), (1091, 301)]:
             spark(c, x, y, (11 + 2 * math.sin(t * 3 + x)) * p, '#93d22a')
-    text(c, 252, 554, 'AICR Operator', 22, WHITE, 8, 'center')
-    text(c, 252, 585, 'Coordinates the rollout', 17, '#b9c5d0', 5, 'center')
+    text(c, 252, 554, 'AICR', 22, WHITE, 8, 'center')
+    text(c, 252, 585, 'Checks the upgrade', 17, '#b9c5d0', 5, 'center')
     text(c, 1048, 554, 'Argo CD', 22, WHITE, 8, 'center')
     text(c, 1048, 585, 'Applies the changes', 17, '#b9c5d0', 5, 'center')
 
