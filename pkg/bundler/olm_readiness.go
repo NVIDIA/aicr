@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
 	"aicr.run/pkg/manifest"
@@ -29,34 +30,39 @@ import (
 
 type olmReadinessSubscription struct {
 	Metadata struct {
-		Name      string
-		Namespace string
-	}
+		Name      string `json:"name" yaml:"name"`
+		Namespace string `json:"namespace" yaml:"namespace"`
+	} `json:"metadata" yaml:"metadata"`
 	Spec struct {
-		StartingCSV         string
-		InstallPlanApproval string
-	}
+		StartingCSV         string `json:"startingCSV" yaml:"startingCSV"`
+		InstallPlanApproval string `json:"installPlanApproval" yaml:"installPlanApproval"`
+	} `json:"spec" yaml:"spec"`
 }
 
 // pinOLMReadiness derives the gate target from the same Subscription
 // template and resolved values the bundle uses. An external data override
 // of the test owns its readiness contract.
-func pinOLMReadiness(ref recipe.ComponentRef, gatePath string, gate []byte, values map[string]any, manifests map[string][]byte) ([]byte, error) {
+func pinOLMReadiness(ref recipe.ComponentRef, gatePath string, gate []byte, values map[string]any, manifests map[string][]byte) ([]byte, *gatemanifest.SubscriptionRead, error) {
 	switch ref.Name {
 	case "cert-manager-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm", "nfd-ocp-olm":
 	default:
-		return gate, nil
+		return gate, nil, nil
+	}
+	stockGate, err := recipe.GetEmbeddedFS().ReadFile(gatePath)
+	if err != nil || !bytes.Equal(stockGate, gate) {
+		return gate, nil, nil
+	}
+
+	var subscriptionRead *gatemanifest.SubscriptionRead
+	if ref.Name == "cert-manager-ocp-olm" {
+		// The embedded unpinned cert-manager test reads its stock Subscription.
+		subscriptionRead = &gatemanifest.SubscriptionRead{Name: "openshift-cert-manager-operator", Namespace: "cert-manager-operator"}
 	}
 	subPath := fmt.Sprintf("components/%s/manifests/subscription.yaml", ref.Name)
 	template := manifests[subPath]
 	if len(template) == 0 {
-		return gate, nil
+		return gate, subscriptionRead, nil
 	}
-	stockGate, err := recipe.GetEmbeddedFS().ReadFile(gatePath)
-	if err != nil || !bytes.Equal(stockGate, gate) {
-		return gate, nil
-	}
-
 	rendered, err := manifest.Render(template, manifest.RenderInput{
 		ComponentName: ref.Name,
 		Namespace:     ref.Namespace,
@@ -65,25 +71,29 @@ func pinOLMReadiness(ref recipe.ComponentRef, gatePath string, gate []byte, valu
 		Values:        values,
 	})
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "render Subscription for "+ref.Name+" readiness")
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "render Subscription for "+ref.Name+" readiness")
 	}
 
 	var sub olmReadinessSubscription
 	if err = yaml.Unmarshal(rendered, &sub); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode Subscription for "+ref.Name+" readiness", err)
+		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode Subscription for "+ref.Name+" readiness", err)
 	}
 	// For Automatic approval, startingCSV is an initial version and OLM
 	// can advance past it without changing the bundle.
 	if sub.Spec.InstallPlanApproval != "Manual" || sub.Spec.StartingCSV == "" {
-		return gate, nil
+		return gate, subscriptionRead, nil
+	}
+	if sub.Metadata.Namespace == "" {
+		sub.Metadata.Namespace = ref.Namespace
 	}
 	if len(validation.IsDNS1123Subdomain(sub.Metadata.Name)) > 0 ||
 		len(validation.IsDNS1123Label(sub.Metadata.Namespace)) > 0 ||
 		len(validation.IsDNS1123Subdomain(sub.Spec.StartingCSV)) > 0 {
 
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription name, namespace or startingCSV for "+ref.Name+" readiness")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription name, namespace or startingCSV for "+ref.Name+" readiness")
 	}
-	return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, sub.Metadata.Name, sub.Metadata.Namespace, sub.Spec.StartingCSV), nil
+	target := &gatemanifest.SubscriptionRead{Name: sub.Metadata.Name, Namespace: sub.Metadata.Namespace}
+	return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
 }
 
 const pinnedOLMReadinessTest = `apiVersion: chainsaw.kyverno.io/v1alpha1

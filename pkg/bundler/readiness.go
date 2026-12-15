@@ -226,7 +226,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 				fmt.Sprintf("failed to load readiness gate %s for component %s", gatePath, ref.Name))
 		}
 
-		testYAML, err = pinOLMReadiness(ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
+		testYAML, subscriptionRead, err := pinOLMReadiness(ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
 		if err != nil {
 			return nil, err
 		}
@@ -238,7 +238,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		if err != nil {
 			return nil, err
 		}
-		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement)
+		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement, subscriptionRead)
 		if genErr != nil {
 			return nil, genErr
 		}

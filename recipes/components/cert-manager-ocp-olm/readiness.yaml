@@ -12,25 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# cert-manager OCP OLM readiness gate.
+# Fallback readiness test for Automatic or unpinned Subscriptions.
+# The bundler generates the exact CSV check for Manual pins.
 #
-# The in-process gate engine (cmd/gate) only allows assert/error
-# operations — it rejects `script:` as a side-effecting op — so this
-# cannot bind the Subscription's installedCSV value into a later step
-# the way upstream chainsaw's output-binding would. Two plain asserts
-# instead:
-#   1. status.installedCSV is non-empty on the named Subscription
-#      (confirms OLM has resolved and started installing SOME CSV).
-#   2. Some ClusterServiceVersion in the operator namespace has reached
-#      phase Succeeded (confirms install completion).
-#
-# KNOWN LIMITATION: step 2 is not scoped to the exact CSV named by step
-# 1's installedCSV — it accepts any Succeeded CSV in the namespace. A
-# stale/unrelated CSV left behind from a prior install could in theory
-# satisfy this gate. Tightening this requires either upstream chainsaw
-# (not available here) or a name lookup performed outside the gate
-# engine. Acceptable for now since the OperatorGroup scopes the
-# namespace to a single subscribed operator in practice.
+# Checks that the stock cert-manager Subscription reports an installed CSV
+# and that a CSV in its stock namespace has reached Succeeded.
+# This fallback uses stock names. Supply a matching readiness test through
+# --data for fallback installs that override package or namespace.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:

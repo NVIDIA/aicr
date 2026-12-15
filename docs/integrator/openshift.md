@@ -109,7 +109,7 @@ Without `openshiftVersion` or `subscription.startingCSV`, NFD keeps following it
 
 OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the operator's CRDs can succeed until the plan is approved and the CSV is installed, so deploy in stages:
 
-1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. With NFD pinned, that is `nfd-ocp`, before any other pinned Subscription exists: approve NFD with the steps below and run `deploy.sh` again. In the stock bundle, and in the next run, it is `cert-manager-ocp`: approve cert-manager and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates every pinned Subscription; approve them all, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's gate can pass before approval: it accepts any `Succeeded` CSV in `gpu-operator`, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and `gpu-operator-ocp` fails on its missing CRD until you approve the GPU Operator plan. The Network Operator's and NFD's gates accept only the CSV OLM installed for their own package, so they wait for that operator's own plan.
+1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. With NFD pinned, that is `nfd-ocp`, before any other pinned Subscription exists: approve NFD with the steps below and run `deploy.sh` again. In the stock bundle, and in the next run, it is `cert-manager-ocp`: approve cert-manager and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates every pinned Subscription; approve them all, then run `deploy.sh` again. With `--readiness-hooks`, each Manual pinned gate waits for its own pinned CSV. Approve each matching InstallPlan before its gate times out so deployment can continue to the operand.
 2. Inspect the InstallPlan the Subscription references. Approve it only if it installs the pinned CSV, plus any dependency you expect:
 
    ```bash
@@ -181,11 +181,18 @@ CSV that is still `Succeeded` cannot unblock the operand.
 With Automatic approval or no pin, the gate checks CSV phase without binding
 it to a version. The Network Operator and NFD gates match their package labels
 in their stock namespaces. The GPU Operator and cert-manager gates accept a
-`Succeeded` CSV in their stock namespaces. The cert-manager gate also checks
+`Succeeded` CSV in their stock namespaces, including an OLM copy of an
+all-namespaces operator such as cert-manager. The cert-manager gate also checks
 that its stock Subscription reports an installed CSV. For unpinned installs
 with a different package or namespace, provide a matching gate at
 `components/<component>/readiness.yaml` through [`aicr bundle --data`](data-extension.md#registryyaml-is-required).
 A gate supplied this way is used as written.
+
+A cluster already running a different CSV waits at a Manual pinned gate.
+Check the installed version and pending InstallPlans as [Existing installs](#existing-installs)
+describes. The local OLM charts render their Subscriptions at bundle time.
+Set the Subscription values, operator namespace and NFD's `openshiftVersion`
+with `aicr bundle --set` so the chart and its gate use the same inputs.
 
 With `--readiness-hooks`, the bundler emits a `-readiness` folder between the OLM
 and CR folders. Helm waits for its Job to pass or time out. When running without
