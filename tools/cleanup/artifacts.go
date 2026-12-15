@@ -64,11 +64,13 @@ var validationRunSweeps = []sweep{
 	{gvr: roleBindingGVR, namespace: defaults.ValidationNamespace, match: isSnapshotAgentRunObject},
 }
 
-func (c *cleaner) removeValidatorArtifacts(ctx context.Context) {
+// removeValidatorArtifacts returns the namespace it deleted, or nil when it
+// kept defaults.ValidationNamespace or ran under --dry-run.
+func (c *cleaner) removeValidatorArtifacts(ctx context.Context) []string {
 	c.log.Info("phase 2: removing AICR validator and snapshot-agent artifacts")
 	for _, s := range artifactSweeps {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		c.runSweep(ctx, s)
 	}
@@ -80,13 +82,17 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context) {
 			"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
 		for _, s := range validationRunSweeps {
 			if ctx.Err() != nil {
-				return
+				return nil
 			}
 			c.runSweep(ctx, s)
 		}
 	default:
 		c.deleteNamespace(ctx, defaults.ValidationNamespace)
+		if !c.opts.dryRun {
+			return []string{defaults.ValidationNamespace}
+		}
 	}
+	return nil
 }
 
 func (c *cleaner) runSweep(ctx context.Context, s sweep) {

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -255,7 +256,9 @@ func TestReportStillTerminating(t *testing.T) {
 		{Type: corev1.NamespaceDeletionContentFailure, Status: corev1.ConditionTrue, Message: "failed to list nvidia.com/v1beta1"},
 		{Type: corev1.NamespaceContentRemaining, Status: corev1.ConditionFalse},
 	}
-	f := crdFixture(webhookCRD("podcliques.grove.io", "grove.io", "podcliques"))
+	terminatingCRD := webhookCRD("podcliques.grove.io", "grove.io", "podcliques")
+	terminatingCRD.SetDeletionTimestamp(&metav1.Time{Time: time.Now()})
+	f := crdFixture(terminatingCRD, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	for _, ns := range []*corev1.Namespace{stuckNS, {ObjectMeta: metav1.ObjectMeta{Name: "refused"}}} {
 		if _, err := f.kube.CoreV1().Namespaces().Create(context.Background(), ns, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create namespace %s: %v", ns.Name, err)
@@ -266,27 +269,36 @@ func TestReportStillTerminating(t *testing.T) {
 		name       string
 		opts       options
 		crds, nss  []string
-		wantStuck  []string
+		want       leftovers
 		wantOutput []string
 	}{
 		{
-			name:      "CRD and namespace still present",
-			opts:      options{assumeYes: true},
-			crds:      []string{"podcliques.grove.io", "gone.nvidia.com"},
-			nss:       []string{"monitoring", "gone"},
-			wantStuck: []string{"customresourcedefinitions/podcliques.grove.io", "namespace/monitoring"},
+			name: "CRD and namespace still present",
+			opts: options{assumeYes: true},
+			crds: []string{"podcliques.grove.io", "gone.nvidia.com"},
+			nss:  []string{"monitoring", "gone"},
+			want: leftovers{terminating: []string{"customresourcedefinitions/podcliques.grove.io", "namespace/monitoring"}},
 			wantOutput: []string{
 				`msg="CRD still terminating, so reinstalling its operator fails until it is gone. Check its instances for finalizers" name=podcliques.grove.io`,
 				`msg="namespace still terminating" namespace=monitoring check="kubectl get ns monitoring -o yaml" condition=NamespaceDeletionContentFailure message="failed to list nvidia.com/v1beta1"`,
 			},
 		},
 		{
-			name:      "namespace whose delete was refused",
-			opts:      options{assumeYes: true},
-			nss:       []string{"refused"},
-			wantStuck: []string{"namespace/refused"},
+			name: "namespace whose delete was refused",
+			opts: options{assumeYes: true},
+			nss:  []string{"refused"},
+			want: leftovers{notDeleted: []string{"namespace/refused"}},
 			wantOutput: []string{
 				`msg="namespace was not deleted, see the delete failure above" namespace=refused`,
+			},
+		},
+		{
+			name: "CRD whose delete failed",
+			opts: options{assumeYes: true},
+			crds: []string{"dynamographdeployments.nvidia.com"},
+			want: leftovers{notDeleted: []string{"customresourcedefinitions/dynamographdeployments.nvidia.com"}},
+			wantOutput: []string{
+				`msg="CRD was not deleted, see the delete failure above" name=dynamographdeployments.nvidia.com`,
 			},
 		},
 		{
@@ -305,25 +317,26 @@ func TestReportStillTerminating(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f.out.Reset()
-			if got := f.cleaner(tt.opts).reportStillTerminating(context.Background(), tt.crds, tt.nss); !slices.Equal(got, tt.wantStuck) {
-				t.Errorf("reportStillTerminating() = %q, want %q", got, tt.wantStuck)
+			if got := f.cleaner(tt.opts).reportStillTerminating(context.Background(), tt.crds, tt.nss); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("reportStillTerminating() = %+v, want %+v", got, tt.want)
 			}
 			f.wantOutput(t, tt.wantOutput...)
-			if len(tt.wantStuck) == 0 && strings.Contains(f.out.String(), "still terminating") {
+			if tt.want.empty() && strings.Contains(f.out.String(), "still terminating") {
 				t.Errorf("reported a stuck resource\noutput:\n%s", f.out.String())
 			}
 		})
 	}
 }
 
-func TestDeleteCRDsFailedDeleteIsNotReported(t *testing.T) {
+func TestDeleteCRDsFailedDeleteIsCheckedButNotRescued(t *testing.T) {
 	f := crdFixture(webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	f.dyn.PrependReactor("delete", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("etcd unavailable"))
 	})
 
-	if got := f.cleaner(options{assumeYes: true}).deleteCRDs(context.Background()); len(got) != 0 {
-		t.Errorf("deleteCRDs() = %q, want no CRDs reported deleted", got)
+	want := []string{"dynamographdeployments.nvidia.com"}
+	if got := f.cleaner(options{assumeYes: true}).deleteCRDs(context.Background()); !slices.Equal(got, want) {
+		t.Errorf("deleteCRDs() = %q, want %q, the CRD whose delete it tried", got, want)
 	}
 	f.wantOutput(t, `msg="CRD left with its conversion webhook disabled after its delete failed. `+
 		`Re-run cleanup, or reinstall its operator with the CRD replaced" name=dynamographdeployments.nvidia.com`)
@@ -338,8 +351,43 @@ func TestReportStillTerminatingGetErrorIsNotGone(t *testing.T) {
 		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 	})
 
-	if got := f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), nil, []string{"monitoring"}); !slices.Equal(got, []string{"namespace/monitoring"}) {
+	want := leftovers{unconfirmed: []string{"namespace/monitoring"}}
+	if got := f.cleaner(options{assumeYes: true}).reportStillTerminating(context.Background(), nil, []string{"monitoring"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("reportStillTerminating() = %q, want a Get error counted as not confirmed gone", got)
 	}
 	f.wantOutput(t, `msg="could not confirm the namespace is gone" namespace=monitoring`)
+}
+
+func TestRunChecksCRDWhoseDeleteTimedOut(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	f.helm.releases = clusterReleases()
+	// The API server accepts the delete, but the response times out, so the
+	// CRD is left Terminating.
+	f.dyn.PrependReactor("delete", crdGVR.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		name := action.(k8stesting.DeleteAction).GetName()
+		if name != "clusterpolicies.nvidia.com" {
+			return false, nil, nil
+		}
+		obj, err := f.dyn.Tracker().Get(crdGVR, "", name)
+		if err != nil {
+			return true, nil, err
+		}
+		u := obj.(*unstructured.Unstructured)
+		u.SetDeletionTimestamp(&metav1.Time{Time: time.Now()})
+		if err := f.dyn.Tracker().Update(crdGVR, u, ""); err != nil {
+			return true, nil, err
+		}
+		return true, nil, apierrors.NewTimeoutError("request timed out", 1)
+	})
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	if err == nil || !strings.Contains(err.Error(), "still terminating: customresourcedefinitions/clusterpolicies.nvidia.com") {
+		t.Errorf("run() error = %v, want it to name the CRD still terminating", err)
+	}
+	for _, line := range strings.Split(f.out.String(), "\n") {
+		if strings.Contains(line, "CRD stuck terminating") && strings.Contains(line, "name=clusterpolicies.nvidia.com") {
+			t.Errorf("tried to rescue the instances of a CRD whose delete failed: %s", line)
+		}
+	}
 }

@@ -38,6 +38,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/inventory"
 	k8slabels "aicr.run/pkg/k8s/labels"
 	vlabels "aicr.run/pkg/validator/labels"
 )
@@ -54,14 +55,21 @@ type fakeHelm struct {
 	// every call.
 	listFailures  int
 	listCalls     int
+	onList        func() // called on each list, before it answers
 	vals          map[string]any
 	valsErr       error
 	uninstallErrs map[string]error // by namespace/name
-	uninstalled   []string
+	// purgeOnFailure drops a release from later lists when its uninstall
+	// fails, as helm does when it fails after deleting the record.
+	purgeOnFailure bool
+	uninstalled    []string
 }
 
 func (f *fakeHelm) list(context.Context) ([]helmRelease, error) {
 	f.listCalls++
+	if f.onList != nil {
+		f.onList()
+	}
 	if f.listErr != nil && (f.listFailures == 0 || f.listCalls <= f.listFailures) {
 		return nil, f.listErr
 	}
@@ -71,6 +79,9 @@ func (f *fakeHelm) list(context.Context) ([]helmRelease, error) {
 func (f *fakeHelm) uninstall(_ context.Context, rel helmRelease) error {
 	key := rel.Namespace + "/" + rel.Name
 	if err := f.uninstallErrs[key]; err != nil {
+		if f.purgeOnFailure {
+			f.releases = slices.DeleteFunc(slices.Clone(f.releases), func(r helmRelease) bool { return r == rel })
+		}
 		return err
 	}
 	f.uninstalled = append(f.uninstalled, key)
@@ -354,52 +365,178 @@ func TestRunKeepFlags(t *testing.T) {
 }
 
 func TestRunWithoutHelm(t *testing.T) {
-	f := newFixture(clusterObjects())
-	c := f.cleaner(options{assumeYes: true})
-	c.helm = nil
+	const helmMissing = `level=WARN msg="helm is not installed, skipping helm uninstall"`
+	records := func(recs ...inventory.Record) *fakeInventory {
+		return &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": recs}},
+		}}
+	}
+	many := records()
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		rec := helmRecord(name, "gpu-operator")
+		many.results[inventory.DeployerHelm].Components["gpu-operator"] = append(
+			many.results[inventory.DeployerHelm].Components["gpu-operator"], rec)
+	}
+	tests := []struct {
+		name       string
+		opts       options
+		inv        *fakeInventory // nil leaves the reader unset, as --bundle does
+		wantCode   errors.ErrorCode
+		wantErr    string
+		wantOutput []string
+	}{
+		{
+			name:       "no release records proceeds",
+			opts:       options{assumeYes: true},
+			inv:        records(),
+			wantOutput: []string{helmMissing, skipNamespacesNoReleases, `msg="AICR cleanup complete"`},
+		},
+		{
+			name: "records phase 1 would skip proceed",
+			opts: options{assumeYes: true, excludeNS: []string{"skyhook"}},
+			inv: records(
+				helmRecord("nodewright", "skyhook"),        // excluded namespace
+				helmRecord("gpu-operator", "default"),      // namespace AICR does not own
+				fluxRecord("gpu-operator", "gpu-operator"), // left to Flux
+			),
+			wantOutput: []string{helmMissing, `msg="AICR cleanup complete"`},
+		},
+		{
+			name:     "a component's release record stops cleanup",
+			opts:     options{assumeYes: true},
+			inv:      records(helmRecord("gpu-operator", "gpu-operator")),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "holds 1 AICR helm releases (gpu-operator/gpu-operator)",
+		},
+		{
+			name: "a stamped release record stops cleanup",
+			opts: options{assumeYes: true},
+			inv: &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {Stamped: []inventory.Record{helmRecord("extras", "nodewright")}},
+			}},
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(nodewright/extras)",
+		},
+		{
+			name:     "many release records are summarized",
+			opts:     options{assumeYes: true},
+			inv:      many,
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "holds 7 AICR helm releases (gpu-operator/a, gpu-operator/b, gpu-operator/c, gpu-operator/d, gpu-operator/e, and 2 more)",
+		},
+		{
+			name:     "a failed read stops cleanup with its code",
+			opts:     options{assumeYes: true},
+			inv:      &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: errors.New(errors.ErrCodeTimeout, "list secrets timed out")}},
+			wantCode: errors.ErrCodeTimeout,
+			wantErr:  "could not be checked for AICR helm releases",
+		},
+		{
+			name:     "no reader stops cleanup",
+			opts:     options{assumeYes: true},
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "could not be checked for AICR helm releases",
+		},
+		{
+			name:       "dry run reports release records",
+			opts:       options{dryRun: true},
+			inv:        records(helmRecord("gpu-operator", "gpu-operator")),
+			wantOutput: []string{`msg="helm is not installed, so these AICR helm releases would stay installed" dryRun=true releases=[gpu-operator/gpu-operator]`},
+		},
+		{
+			name:       "dry run reports a failed read",
+			opts:       options{dryRun: true},
+			wantOutput: []string{`msg="could not check the cluster for AICR helm releases" dryRun=true`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			c := f.cleaner(tt.opts)
+			c.helm = nil
+			if tt.inv != nil {
+				c.readReleases = tt.inv.read
+			}
 
-	if err := c.run(context.Background(), nil); err != nil {
-		t.Fatalf("run() error = %v", err)
+			err := c.run(context.Background(), confirmed)
+
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v", err)
+				}
+				if !f.namespaceExists(t, "gpu-operator") {
+					t.Error("namespace deletion ran without helm")
+				}
+			} else {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("run() error = %q, want it to contain %q", err, tt.wantErr)
+				}
+				if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+					t.Errorf("run mutated the cluster: %q", got)
+				}
+			}
+			f.wantOutput(t, tt.wantOutput...)
+		})
 	}
-	if !f.namespaceExists(t, "gpu-operator") {
-		t.Error("namespace deletion ran without helm")
-	}
-	f.wantOutput(t, `level=WARN msg="helm is not installed, skipping helm uninstall"`, skipNamespacesNoReleases)
 }
 
 const skipNamespacesNoReleases = `level=WARN msg="skipping namespace deletion, since deleting a namespace with no helm release list could orphan releases in it"`
 
 func TestRunHelmListFailure(t *testing.T) {
-	listErr := errors.New(errors.ErrCodeTimeout, "helm list did not finish")
 	tests := []struct {
 		name         string
 		opts         options
+		listErr      error
 		listFailures int
-		wantErr      bool
+		wantCalls    int
+		wantCode     errors.ErrorCode // empty for success
 		wantCRDs     int
 		wantOutput   []string
 	}{
 		{
-			name:     "fails closed before deleting CRDs",
-			opts:     options{assumeYes: true},
-			wantErr:  true,
-			wantCRDs: len(clusterCRDs()),
+			name:      "a timeout fails closed with its code",
+			opts:      options{assumeYes: true},
+			listErr:   errors.New(errors.ErrCodeTimeout, "helm list did not finish"),
+			wantCalls: defaults.ClusterCleanupHelmListAttempts,
+			wantCode:  errors.ErrCodeTimeout,
+			wantCRDs:  len(clusterCRDs()),
 		},
 		{
-			name:       "--keep-crds skips uninstall and namespace deletion",
-			opts:       options{assumeYes: true, keepCRDs: true},
-			wantCRDs:   len(clusterCRDs()),
-			wantOutput: []string{`level=WARN msg="could not list helm releases, skipping helm uninstall"`, skipNamespacesNoReleases},
+			name:      "an unavailable API server fails closed with its code",
+			opts:      options{assumeYes: true},
+			listErr:   errors.New(errors.ErrCodeUnavailable, "apiserver unavailable"),
+			wantCalls: defaults.ClusterCleanupHelmListAttempts,
+			wantCode:  errors.ErrCodeUnavailable,
+			wantCRDs:  len(clusterCRDs()),
+		},
+		{
+			name:      "a non-transient failure is not retried and fails closed as internal",
+			opts:      options{assumeYes: true},
+			listErr:   errors.New(errors.ErrCodeUnauthorized, "forbidden"),
+			wantCalls: 1,
+			wantCode:  errors.ErrCodeInternal,
+			wantCRDs:  len(clusterCRDs()),
+		},
+		{
+			name:      "--keep-crds fails closed too",
+			opts:      options{assumeYes: true, keepCRDs: true},
+			listErr:   errors.New(errors.ErrCodeTimeout, "helm list did not finish"),
+			wantCalls: defaults.ClusterCleanupHelmListAttempts,
+			wantCode:  errors.ErrCodeTimeout,
+			wantCRDs:  len(clusterCRDs()),
 		},
 		{
 			name:       "--dry-run reports what it would delete",
 			opts:       options{dryRun: true},
+			listErr:    errors.New(errors.ErrCodeTimeout, "helm list did not finish"),
 			wantCRDs:   len(clusterCRDs()),
 			wantOutput: []string{`level=WARN msg="could not list helm releases, skipping helm uninstall"`, skipNamespacesNoReleases},
 		},
 		{
 			name:         "a transient failure is retried",
 			opts:         options{assumeYes: true},
+			listErr:      errors.New(errors.ErrCodeTimeout, "helm list did not finish"),
 			listFailures: 1,
 			wantCRDs:     2, // the two outside aicrCRDGroups
 			wantOutput:   []string{`level=WARN msg="could not list helm releases, retrying" attempt=1`, `msg="AICR cleanup complete"`},
@@ -409,18 +546,18 @@ func TestRunHelmListFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(clusterObjects(), clusterCRDs()...)
 			f.helm.releases = clusterReleases()
-			f.helm.listErr = listErr
+			f.helm.listErr = tt.listErr
 			f.helm.listFailures = tt.listFailures
 
 			err := f.cleaner(tt.opts).run(context.Background(), confirmed)
 
-			if tt.wantErr {
-				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
 				if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
 					t.Errorf("run mutated the cluster without a release list: %q", got)
 				}
-				if f.helm.listCalls != defaults.ClusterCleanupHelmListAttempts {
-					t.Errorf("helm list calls = %d, want %d", f.helm.listCalls, defaults.ClusterCleanupHelmListAttempts)
+				if f.helm.listCalls != tt.wantCalls {
+					t.Errorf("helm list calls = %d, want %d", f.helm.listCalls, tt.wantCalls)
 				}
 			} else if err != nil {
 				t.Fatalf("run() error = %v", err)
@@ -433,6 +570,24 @@ func TestRunHelmListFailure(t *testing.T) {
 			}
 			f.wantOutput(t, tt.wantOutput...)
 		})
+	}
+}
+
+func TestRunCanceledDuringHelmListRetries(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.helm.listErr = errors.New(errors.ErrCodeTimeout, "helm list did not finish")
+	f.helm.onList = cancel
+
+	err := f.cleaner(options{assumeYes: true}).run(ctx, confirmed)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	if f.helm.listCalls != 1 {
+		t.Errorf("helm list calls = %d, want 1", f.helm.listCalls)
+	}
+	if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+		t.Errorf("canceled run mutated the cluster: %q", got)
 	}
 }
 
@@ -478,8 +633,6 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 			wantOutput: []string{
 				`msg="helm uninstall failed" release=gpu-operator namespace=gpu-operator`,
 				`stderr="uninstall: Failed to purge the release\nno matches for kind \"ClusterPolicy\" in version \"nvidia.com/v1\""`,
-				// Cleanup goes on past the failure.
-				`msg=deleting resource=customresourcedefinitions name=clusterpolicies.nvidia.com`,
 				`msg="AICR cleanup incomplete, see the warnings above" failedUninstalls=[gpu-operator/gpu-operator] stillTerminating=[]`,
 			},
 		},
@@ -530,6 +683,119 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 	}
 }
 
+func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
+	uninstallErr := errors.New(errors.ErrCodeInternal, "helm uninstall failed: pre-delete hook failed")
+	tests := []struct {
+		name       string
+		purged     bool
+		listErr    error // makes every list after the first fail
+		wantCRDs   int
+		wantErr    string
+		wantOutput string
+	}{
+		{
+			name:       "release record remains",
+			wantCRDs:   len(clusterCRDs()),
+			wantErr:    "CRDs kept",
+			wantOutput: `msg="skipping CRD deletion, since releases whose uninstall failed are still installed. Fix the uninstall failure and re-run cleanup" releases=[gpu-operator/gpu-operator]`,
+		},
+		{
+			name:       "helm purged the record",
+			purged:     true,
+			wantCRDs:   2, // the two outside aicrCRDGroups
+			wantOutput: `msg=deleting resource=customresourcedefinitions name=clusterpolicies.nvidia.com`,
+		},
+		{
+			name:       "the check fails",
+			listErr:    errors.New(errors.ErrCodeUnauthorized, "forbidden"),
+			wantCRDs:   len(clusterCRDs()),
+			wantErr:    "CRDs kept",
+			wantOutput: `msg="skipping CRD deletion, since cleanup could not check whether the releases whose uninstall failed are gone" releases=[gpu-operator/gpu-operator]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = clusterReleases()
+			f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": uninstallErr}
+			f.helm.purgeOnFailure = tt.purged
+			f.helm.onList = func() {
+				if f.helm.listCalls > 1 {
+					f.helm.listErr = tt.listErr
+				}
+			}
+
+			err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+			if err == nil || !strings.Contains(err.Error(), "helm uninstall failed for gpu-operator/gpu-operator") {
+				t.Errorf("run() error = %v, want it to name the failed release", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Errorf("run() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if got := f.crdNames(t); len(got) != tt.wantCRDs {
+				t.Errorf("remaining CRDs = %q, want %d", got, tt.wantCRDs)
+			}
+			f.wantOutput(t, tt.wantOutput)
+		})
+	}
+}
+
+func TestRunReportsStuckValidationNamespace(t *testing.T) {
+	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace)})
+	f.kube.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		obj, err := f.kube.Tracker().Get(corev1.SchemeGroupVersion.WithResource("namespaces"), "", action.(k8stesting.DeleteAction).GetName())
+		if err != nil {
+			return true, nil, err
+		}
+		ns := obj.(*corev1.Namespace)
+		ns.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		return true, nil, f.kube.Tracker().Update(corev1.SchemeGroupVersion.WithResource("namespaces"), ns, "")
+	})
+
+	// --keep-crds and no releases leave phase 2's namespace as the only one deleted.
+	err := f.cleaner(options{assumeYes: true, keepCRDs: true}).run(context.Background(), confirmed)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+	if want := "still terminating: namespace/" + defaults.ValidationNamespace; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("run() error = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestIncompleteSummary(t *testing.T) {
+	tests := []struct {
+		name        string
+		failed      []string
+		left        leftovers
+		crdsBlocked bool
+		want        string
+	}{
+		{
+			name:        "failed uninstall that blocks CRD deletion",
+			failed:      []string{"gpu-operator/gpu-operator"},
+			crdsBlocked: true,
+			want:        "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; CRDs kept, since those releases may still be installed",
+		},
+		{
+			name: "each leftover state has its own label",
+			left: leftovers{
+				terminating: []string{"namespace/a"},
+				notDeleted:  []string{"namespace/b"},
+				unconfirmed: []string{"customresourcedefinitions/c"},
+			},
+			want: "cleanup incomplete: still terminating: namespace/a; not deleted: namespace/b; not confirmed gone: customresourcedefinitions/c",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := incompleteSummary(tt.failed, tt.left, tt.crdsBlocked); got != tt.want {
+				t.Errorf("incompleteSummary() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHelmFailureCause(t *testing.T) {
 	long := strings.Repeat("x", defaults.ClusterCleanupHelmStderrLogLimit)
 	tests := []struct {
@@ -542,6 +808,7 @@ func TestHelmFailureCause(t *testing.T) {
 		{"only the Error block", withStderr("Error: failed to delete release: x\nmore"), ""},
 		{"lines before Error", withStderr("  cause one\ncause two\nError: failed"), "cause one\ncause two"},
 		{"no Error line", withStderr("cause"), "cause"},
+		{"bounded on a rune boundary", withStderr("é" + long[1:]), long[1:]},
 		{"bounded on a line boundary", withStderr("first\n" + long + "\nlast\nError: failed"), "last"},
 	}
 	for _, tt := range tests {

@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
 )
 
@@ -228,18 +229,24 @@ func TestRunUninstallsLegacyReleaseBothNamingsClaim(t *testing.T) {
 	}
 }
 
-func TestRunSkipsInventoryWithoutReleaseList(t *testing.T) {
+// Without helm, run reads only the Helm naming's records, to check for
+// releases phase 1 would uninstall, and never builds ownership from them.
+func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 	f := newFixture([]runtime.Object{namespace("gpu-operator")})
 	inv := clusterInventory()
 	c := f.cleaner(options{assumeYes: true})
 	c.helm = nil
 	c.readReleases = inv.read
 
-	if err := c.run(context.Background(), nil); err != nil {
-		t.Fatalf("run() error = %v", err)
+	err := c.run(context.Background(), nil)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+	want := "(gpu-operator/gpu-operator, gpu-operator/gpu-operator-pre, nodewright/rdma-netns-exclusive)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("run() error = %v, want it to name %s and not the Flux release", err, want)
 	}
-	if len(inv.asked) > 0 {
-		t.Errorf("read the inventory under %q with no release list to apply it to", inv.asked)
+	if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(inv.asked, want) {
+		t.Errorf("read the inventory under %q, want %q", inv.asked, want)
 	}
 }
 
