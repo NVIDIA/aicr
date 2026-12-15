@@ -371,7 +371,8 @@ func TestValidationSweepMinAgeInvariant(t *testing.T) {
 
 // TestValidationSweepSettleWindowInvariant pins the floor of the `aicr
 // sweep` settle observation — at least one pod-termination wait, the
-// workload-namespace cleanup after a failed wait, and one bounded API call.
+// workload-namespace cleanup after a failed wait or a killed check pod, and
+// one bounded API call.
 // The real between-checks gap adds unbudgeted work (the phase-boundary result
 // write, the dependency-affinity scan, the Job apply), so the window is a
 // conservative margin and this test pins a floor, not a derivation.

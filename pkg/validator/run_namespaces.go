@@ -56,8 +56,8 @@ type runNamespaceCleanup struct {
 
 // cleanupAbandonedCheck runs cleanupRunNamespaces, within
 // defaults.ValidatorWorkloadNamespaceCleanupTimeout, after result's wait
-// failed, and appends to result's CTRF message what it could not remove. The
-// result's status never changes.
+// failed or its pod was killed, and appends to result's CTRF message what it
+// could not remove. The result's status never changes.
 func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kubernetes.Interface, builder *ctrf.Builder, result *ctrf.ValidatorResult) {
 	nsCtx, cancel := context.WithTimeout(ctx, defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 	defer cancel()
@@ -69,11 +69,11 @@ func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kuberne
 	}
 	switch {
 	case err != nil:
-		slog.Warn("failed to clean up workload namespaces of abandoned validator",
+		slog.Warn("failed to clean up workload namespaces of abandoned or killed validator",
 			"name", result.Name, "runID", v.RunID, "error", err)
 		builder.AppendMessage(result.Name, result.Phase, fmt.Sprintf("workload namespace cleanup failed: %v", err))
 	case len(res.Terminating) > 0:
-		slog.Warn("workload namespaces of abandoned validator still terminating",
+		slog.Warn("workload namespaces of abandoned or killed validator still terminating",
 			"name", result.Name, "runID", v.RunID, "namespaces", res.Terminating,
 			"timeout", defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 		builder.AppendMessage(result.Name, result.Phase, fmt.Sprintf(
@@ -95,7 +95,8 @@ func runNamespaceSelector(runID string) string {
 // cleanupRunNamespaces deletes the workload namespaces this run's performance
 // checks created and waits until each is gone. A check deletes its own
 // namespace; the orchestrator calls this only after abandoning a check, whose
-// pod was killed with its Job before that cleanup could run.
+// pod was killed with its Job before that cleanup could run, or after a
+// check's Job ended Failed because its pod was killed.
 //
 // A namespace is deleted only when it carries the run ID and the checks'
 // ownership labels and its name is one the checks derive for the run
@@ -156,7 +157,7 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 			stopped = true
 			break
 		}
-		slog.Info("deleting workload namespace of abandoned check", "namespace", ns.Name, "runID", v.RunID)
+		slog.Info("deleting workload namespace of abandoned or killed check", "namespace", ns.Name, "runID", v.RunID)
 		delErr := deleteRunNamespace(ctx, client, ns)
 		switch {
 		case delErr == nil:
