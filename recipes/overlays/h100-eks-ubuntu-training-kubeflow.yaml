@@ -41,7 +41,7 @@ spec:
 
   componentRefs:
     # Drives the performance checks below. Kubeflow Trainer stays on the
-    # registry pin rather than the 2.2.1 CRE v0.12.0 documents (#3949): 2.2.1
+    # registry pin rather than the 2.2.1 CRE documents (#3949): 2.2.1
     # brings back the Argo CD webhook-certificate loop (#3425), and both checks
     # passed on the registry pin on AKS. This leaf's measurements below were
     # taken on Trainer 2.2.0 and 2.2.1.
