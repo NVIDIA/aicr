@@ -5121,8 +5121,8 @@ To roll back, uninstall `nktp` (`helm uninstall nktp -n nktp`, with
 `privileged-nktp` as the namespace under the `os-talos` mixin, or remove it
 through your deployer) before redeploying the previous bundle: its
 `node-exporter` and the previous `kube-prometheus-stack`'s both bind host port
-9100. The uninstall keeps that namespace with its TLS Secrets, and the
-`opentelemetry.io` CRDs. If it hangs on a Pending cleanup Job, see
+9100. The uninstall keeps the namespace and the `opentelemetry.io` CRDs.
+If it hangs on a Pending cleanup Job, see
 [NKTP Telemetry Pipeline](#nktp-telemetry-pipeline).
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
