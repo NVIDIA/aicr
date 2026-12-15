@@ -587,3 +587,52 @@ func TestPreflightScaleRejectsScenariosTooLargeInAggregate(t *testing.T) {
 	err := v.PreflightScale(t.Context(), scaleRecipeInput("config-ref", "config-ref-b"))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "ConfigMap limit")
 }
+
+// TestPreflightScaleWarnsThatALiveRunExecutesNothing pins the banner that
+// precedes the plan on the live path. Without it the resolved namespaces and
+// workloads below read as writes about to happen, when the run fails closed
+// on ScaleRunnerAbsent instead.
+func TestPreflightScaleWarnsThatALiveRunExecutesNothing(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		if err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
+			t.Fatalf("PreflightScale() = %v", err)
+		}
+	})
+	if !strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("live preflight lacks the runner-absent banner; log:\n%s", logs)
+	}
+	if banner, plan := strings.Index(logs, "no scale runner ships in this build"),
+		strings.Index(logs, "scale scenario selected"); banner > plan {
+		t.Errorf("banner printed after the plan (banner at %d, plan at %d); log:\n%s", banner, plan, logs)
+	}
+}
+
+// TestPreflightScaleNoClusterOmitsTheRunnerBanner keeps the banner off the
+// path it does not describe: --no-cluster already reports every scenario
+// skipped, so warning that nothing executes would be noise.
+func TestPreflightScaleNoClusterOmitsTheRunnerBanner(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		v := scaleValidator(t, WithNoCluster(true))
+		if err := v.PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
+			t.Fatalf("PreflightScale() = %v", err)
+		}
+	})
+	if strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("--no-cluster preflight printed the runner-absent banner; log:\n%s", logs)
+	}
+	if !strings.Contains(logs, "scale scenario selected") {
+		t.Errorf("--no-cluster preflight did not print the plan; log:\n%s", logs)
+	}
+}
+
+// TestPreflightScaleOmitsTheBannerForARejectedScenario keeps the banner with
+// the plan it introduces: a rejected contract prints neither.
+func TestPreflightScaleOmitsTheBannerForARejectedScenario(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha", "restarts-absent"))
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "restarts-absent")
+	})
+	if strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("rejected preflight announced a plan banner; log:\n%s", logs)
+	}
+}
