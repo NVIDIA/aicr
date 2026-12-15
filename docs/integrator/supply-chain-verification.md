@@ -744,23 +744,19 @@ reports no matching attestation by design.
 | `image-malware-scan` | ClamAV over every non-empty file in every layer |
 | `image-secret-scan` | Gitleaks over the layers, the image config and history, and the strings of AICR executables, within the path scope [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#release-checks) describes and `checks.json` records |
 
-For the seven AICR images the signer is
+The signer is
 [`check-images.yaml`](https://github.com/NVIDIA/aicr/blob/main/.github/workflows/check-images.yaml),
 which ran all five checks, and the attestation is also pushed to the registry
-beside the image. For `aicr-operator` and `aicr-registry` the signer is
-[`check-operator.yaml`](https://github.com/NVIDIA/aicr/blob/main/.github/workflows/check-operator.yaml),
-which ran the three image checks and embeds the source checks summary that
-`check-images.yaml` produced in the same release run, bound by digest. An
-attestation exists only when all five checks passed, and the release refuses
-to promote an image or publish the operator without one. The predicate embeds
+beside the image. An attestation exists only when all five checks passed, and
+the release refuses to promote an image without one. The predicate embeds
 each check's summary (scanner and version, policy, start time, coverage and
 result, plus the vulnerability database for the image vulnerability scan and
 the code scanning analysis for CodeQL) and binds every policy file by digest,
 so it stays complete after the run's own artifacts expire.
 
 Verify it on a per-platform manifest digest, resolved from the pinned index as
-above. This is the API-based path; for the seven AICR images, add
-`--bundle-from-oci` to verify the registry copy instead.
+above. This is the API-based path; add `--bundle-from-oci` to verify the
+registry copy instead.
 
 ```shell
 set -o pipefail
@@ -784,20 +780,6 @@ else
   echo "check results for ${IMAGE}@${DIGEST_AMD64} did not verify or could not be saved" >&2
   false
 fi
-```
-
-For the operator images, use
-`--signer-workflow NVIDIA/aicr/.github/workflows/check-operator.yaml`. Their
-attestations are in GitHub's attestations API only, because the checks run
-before the images are pushed, so `--bundle-from-oci` does not find them. Their
-source results were not produced under `check-operator.yaml`'s identity; to
-confirm where they came from, compare the `source-checks.json` digest in the
-operator attestation with the one in any AICR image's attestation for the
-same tag:
-
-```shell
-jq -r '.[0].verificationResult.statement.predicate.configuration[]
-  | select(.name == "source-checks.json") | .digest.sha256' aicr-check-results.json
 ```
 
 ### CLI binary attestation
@@ -888,8 +870,8 @@ Pin every policy to AICR's release identity:
   `^https://github\.com/NVIDIA/aicr/\.github/workflows/attest-images\.yaml@refs/tags/v.*$`,
   rather than trusting every workflow or ref. A field that takes an exact
   subject compares it literally, so a `*` in it never matches. The pattern
-  also matches release-candidate tags such as `v1.2.0-rc1`, which go through
-  the same release workflow; end it in `v[0-9]+\.[0-9]+\.[0-9]+$` instead to
+  also matches every SemVer pre-release tag, such as `v1.2.0-rc1`, which goes
+  through the same release workflow; end it in `v[0-9]+\.[0-9]+\.[0-9]+$` instead to
   trust final releases only.
 - **repository:** `NVIDIA/aicr`, the repository whose workflow run requested
   the signing certificate. `attest-images.yaml` is a reusable workflow that any
@@ -899,9 +881,7 @@ Pin every policy to AICR's release identity:
   cannot check that extension cannot tell AICR's attestations from another
   repository's.
 
-Releases before v0.17.0 were signed by `on-tag.yaml` instead. The AICR Operator
-preview's images are signed by their own reusable workflow,
-`attest-operator.yaml`; for v1.2.0 and its release candidates they were signed by `on-tag.yaml`.
+Releases before v0.17.0 were signed by `on-tag.yaml` instead.
 
 ### Kyverno
 
@@ -1008,11 +988,9 @@ spec:
 ```
 
 * **The images.** `matchImageReferences` lists the images `attest-images.yaml`
-  attests. A glob's `*` also matches `/`, so `ghcr.io/nvidia/aicr*` would take
-  in the AICR Operator preview images as well, `aicr-operator` and
-  `aicr-registry`, which `attest-operator.yaml` signs (`on-tag.yaml` through
-  v1.2.0). The
-  globs match the reference as the Pod spec writes it:
+  attests. A glob's `*` also matches `/`, so `ghcr.io/nvidia/aicr*` would also
+  take in packages under that prefix that `attest-images.yaml` does not attest.
+  The globs match the reference as the Pod spec writes it:
   `ghcr.io:443/nvidia/aicr:v0.16.0` names the same image as the denied
   `ghcr.io/nvidia/aicr:v0.16.0`, but it matched no glob and was admitted
   unchecked. A reference with no tag is not one of those spellings: Kyverno
@@ -1169,14 +1147,10 @@ calls `attest-images.yaml` would pass this policy. Use the
 [Kyverno](#kyverno) policies, or check the repository before you deploy with
 `gh attestation verify --repo NVIDIA/aicr`.
 
-The `ghcr.io/nvidia/aicr**` glob also matches the AICR Operator preview images,
-`ghcr.io/nvidia/aicr-operator` and its in-cluster registry
-`ghcr.io/nvidia/aicr-registry`, whose provenance is signed by
-`attest-operator.yaml` (`on-tag.yaml` for v1.2.0 and its release candidates), not
-`attest-images.yaml`, so this policy rejects the operator's and the registry's
-pods. Label only
-workload namespaces for enforcement and leave the operator's namespace
-(`aicr-system`) unlabeled, or narrow the glob to the images you run.
+The `ghcr.io/nvidia/aicr**` glob also matches packages under that prefix that
+`attest-images.yaml` does not attest, so this policy rejects their pods. Label
+only workload namespaces for enforcement, or narrow the glob to the images you
+run.
 
 Save the `ClusterImagePolicy` above as `clusterimagepolicy.yaml`, apply it,
 create and label a target namespace, then confirm enforcement (`DIGEST` is
@@ -1628,7 +1602,7 @@ maintenance, and alert on the policy's webhook in
 **The mirror policies deny some of AICR's own Pods.** Their images cannot be
 pointed at your mirror yet:
 
-* With `--readiness-hooks`, which the AICR Operator always sets, each
+* With `--readiness-hooks`, each
   component's readiness-gate Job runs `ghcr.io/nvidia/aicr-gate` in that
   component's namespace.
 * Some `aicr validate` checks start Pods from fixed images, for example

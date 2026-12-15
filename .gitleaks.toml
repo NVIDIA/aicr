@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # Secret scan ruleset for release images, run by .github/actions/image-checks
-# (from check-images.yaml and check-operator.yaml) over the tree
+# (from check-images.yaml) over the tree
 # tools/image-unpack writes: every layer, the image config and history, and
 # the printable strings of each AICR executable. Gitleaks runs from the tree
 # root, so the paths below are relative to it.
