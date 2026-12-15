@@ -92,15 +92,17 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // credentials the Docker configuration holds for each registry, or, when
 // there is no Docker configuration, the Podman auth file (REGISTRY_AUTH_FILE
 // or containers/auth.json). When a configuration is found, DOCKER_AUTH_CONFIG
-// takes precedence over its credentials for the same key. A credential held
-// for the image's repository, such as registry.example.com/team/app, takes
-// precedence over one held for its registry, including one in
-// DOCKER_AUTH_CONFIG, and is never used for another repository. In the
-// Podman auth file, as in Podman, a credential held for a namespace, such as
+// takes precedence over its credentials for the image's repository and
+// registry keys. A credential held for the image's repository, such as
+// registry.example.com/team/app, takes precedence over one held for its
+// registry, including one in DOCKER_AUTH_CONFIG. In the Podman auth file, as
+// in Podman, a credential held for a namespace, such as
 // registry.example.com/team, is used for the repositories under it, after the
-// repository's own. When a registry's credentials cannot be read, because the
-// credential configuration cannot be read or parsed or a credential helper
-// fails, it logs a warning and looks up that registry anonymously.
+// repository's own, and is read from the file alone. A repository credential
+// in a Docker configuration is never used for another repository. When a
+// registry's credentials cannot be read, because the credential
+// configuration cannot be read or parsed or a credential helper fails, it
+// logs a warning and looks up that registry anonymously.
 //
 // Credentials are read for one lookup at a time across the process. A lookup
 // stops waiting for a credential helper when its timeout or ctx ends, and the
@@ -236,9 +238,8 @@ func loadCredentialConfig() (cf *credentialConfig, found bool, err error) {
 
 // credentialConfig is a credential configuration. podman reports a Podman
 // auth file, whose credHelpers podmanHelpers holds under the keys the file
-// gives them, because Podman asks a helper only for a registry, by docker.io
-// for Docker Hub. Its Docker configuration holds only the file's auths, with
-// an entry that holds no credential for each one that failed to decode, and
+// gives them. Its Docker configuration holds only the file's auths, with an
+// entry that holds no credential for each one that failed to decode, and
 // undecodable holds each such entry's error under the key the file gives it.
 type credentialConfig struct {
 	*configfile.ConfigFile
@@ -248,8 +249,7 @@ type credentialConfig struct {
 }
 
 // podmanAuthFile holds the fields Podman reads from an auth file. Any other
-// field, such as credsStore, is ignored whatever its type, as Podman ignores
-// it.
+// field, such as credsStore, is ignored whatever its type.
 type podmanAuthFile struct {
 	Auths map[string]struct {
 		Auth          string `json:"auth"`
@@ -361,12 +361,13 @@ func isFile(path string) (bool, error) {
 // credentials keyed by a registry, so one repository's credential is never
 // used for another. A read fails for a key whose entry did not decode. A
 // failed read of a repository or namespace key goes on to the next key, and
-// its error is returned when the registry key holds no credential. A target
+// its error is returned when the registry key holds no credential. A
+// credential helper that fails for the repository key is taken to fail for
+// the registry key too, which then reads only DOCKER_AUTH_CONFIG. A target
 // that is a registry has only its registry key. A Podman auth file's helper
 // for the registry is read by readPodmanHelper in place of the file's
-// registry credentials, but not of its repository and namespace credentials,
-// which Podman would not read beside the helper. No key is read once ended
-// reports that the lookup has stopped waiting.
+// registry credentials, after its repository and namespace credentials. No
+// key is read once ended reports that the lookup has stopped waiting.
 func readAuthConfig(cf *credentialConfig, target authn.Resource, ended func() error) (dockertypes.AuthConfig, error) {
 	keys := []string{target.String()}
 	if repository, ok := strings.CutPrefix(target.String(), target.RegistryStr()+"/"); ok && cf.podman {
@@ -378,6 +379,7 @@ func readAuthConfig(cf *credentialConfig, target authn.Resource, ended func() er
 		keys = append(keys, target.RegistryStr())
 	}
 	var repositoryErr error
+	var failedHelper string
 	for i, key := range keys {
 		registryKey := i == len(keys)-1
 		if err := ended(); err != nil {
@@ -397,11 +399,18 @@ func readAuthConfig(cf *credentialConfig, target authn.Resource, ended func() er
 		var err error
 		switch helper, ok := cf.podmanHelpers[podmanKey]; {
 		case ok && registryKey:
+			// Podman asks a helper only for a registry, by docker.io for Docker
+			// Hub.
 			cfg, err = readPodmanHelper(helper, key, podmanKey)
 		case i > 0 && !registryKey:
 			cfg = cf.AuthConfigs[key]
+		case registryKey && failedHelper != "" && credentialHelper(cf.ConfigFile, key) == failedHelper:
+			cfg, err = envAuthConfig(key)
 		default:
 			cfg, err = cf.GetAuthConfig(key)
+			if err != nil {
+				failedHelper = credentialHelper(cf.ConfigFile, key)
+			}
 		}
 		// docker/cli returns no server address when it finds no entry, and
 		// Podman never reads an entry under the empty key.
@@ -431,25 +440,49 @@ func readAuthConfig(cf *credentialConfig, target authn.Resource, ended func() er
 // or, failing that, the one helper holds for podmanKey, asked by that key as
 // Podman asks it.
 func readPodmanHelper(helper, key, podmanKey string) (dockertypes.AuthConfig, error) {
-	var none configfile.ConfigFile
-	cfg, err := none.GetAuthConfig(key)
+	cfg, err := envAuthConfig(key)
 	if err != nil || holdsCredential(cfg) {
 		return cfg, err
 	}
-	return credentials.NewNativeStore(&none, helper).Get(podmanKey)
+	var none configfile.ConfigFile
+	cfg, err = credentials.NewNativeStore(&none, helper).Get(podmanKey)
+	if err != nil {
+		return dockertypes.AuthConfig{}, apperrors.Wrap(apperrors.ErrCodeUnavailable,
+			"ask credential helper "+helper+" for "+podmanKey, err)
+	}
+	return cfg, nil
+}
+
+// envAuthConfig returns the credential DOCKER_AUTH_CONFIG holds for key.
+func envAuthConfig(key string) (dockertypes.AuthConfig, error) {
+	var none configfile.ConfigFile
+	cfg, err := none.GetAuthConfig(key)
+	if err != nil {
+		return dockertypes.AuthConfig{}, apperrors.Wrap(apperrors.ErrCodeUnavailable,
+			"read DOCKER_AUTH_CONFIG for "+key, err)
+	}
+	return cfg, nil
+}
+
+// credentialHelper returns the credential helper cf asks for key, or "" when
+// cf reads key from its own file.
+func credentialHelper(cf *configfile.ConfigFile, key string) string {
+	if helper, ok := cf.CredentialHelpers[key]; ok {
+		return helper
+	}
+	return cf.CredentialsStore
 }
 
 // withoutRepositoryKeys returns a copy of cf with only the credentials keyed
 // by a registry, which a read of a registry matches by host alone. A key with
 // a leading scheme, such as https://index.docker.io/v1/, names its registry
-// whatever its path, as Docker reads it and as Podman reads an http or https
-// key. A key without one names a registry when it has no path, or only an API
-// version with a trailing slash, such as registry.example.com/v1/. Any other
-// path, such as registry.example.com/team/app or registry.example.com/v1, can
-// scope the key to a repository, so it is kept out. Docker matches a host's
-// keys in map order, so only the key for each host that comes first by
-// keyPrecedes is kept. Docker Hub's https://index.docker.io/v1/ is always
-// kept, because Docker Hub's credential is read by that exact key.
+// whatever its path. A key without one names a registry when it has no path,
+// or only an API version with a trailing slash, such as
+// registry.example.com/v1/. Any other path, such as
+// registry.example.com/team/app or registry.example.com/v1, can scope the key
+// to a repository, so it is kept out. Of each host's keys, only the one that
+// comes first by keyPrecedes is kept, and Docker Hub's
+// https://index.docker.io/v1/ is always kept.
 func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 	scoped := *cf
 	scoped.AuthConfigs = make(map[string]dockertypes.AuthConfig, len(cf.AuthConfigs))
@@ -458,10 +491,13 @@ func withoutRepositoryKeys(cf *configfile.ConfigFile) *configfile.ConfigFile {
 		if !namesRegistry(key) {
 			continue
 		}
+		// Docker Hub's credential is read by this exact key.
 		if key == authn.DefaultAuthKey {
 			scoped.AuthConfigs[key] = auth
 			continue
 		}
+		// Docker matches a host's keys in map order, so one key per host is
+		// kept to give the same credential on every read.
 		host := credentials.ConvertToHostname(key)
 		if held, ok := chosen[host]; ok && !keyPrecedes(key, held, host, cf.AuthConfigs) {
 			continue
@@ -497,6 +533,8 @@ func holdsCredential(auth dockertypes.AuthConfig) bool {
 // namesRegistry reports whether key is a registry key as withoutRepositoryKeys
 // defines one.
 func namesRegistry(key string) bool {
+	// Docker reads a key with a scheme by its host, and Podman reads an http
+	// or https key the same way.
 	if scheme, _, hasScheme := strings.Cut(key, "://"); hasScheme && !strings.Contains(scheme, "/") {
 		return true
 	}
@@ -801,8 +839,7 @@ func checkManifestBody(got *remote.Descriptor) error {
 	case err != nil:
 		return apperrors.New(apperrors.ErrCodeUnavailable, notThat+": it does not parse as one")
 	case schemaVersion != 2:
-		return apperrors.New(apperrors.ErrCodeUnavailable,
-			fmt.Sprintf("%s: schemaVersion %d, not 2", notThat, schemaVersion))
+		return apperrors.New(apperrors.ErrCodeUnavailable, notThat+": its schemaVersion is not 2")
 	case declared != "" && declared != mediaType && isImageManifestMediaType(string(declared)):
 		return apperrors.New(apperrors.ErrCodeUnavailable, fmt.Sprintf("%s: it declares %s", notThat, declared))
 	case declared != "" && declared != mediaType:
@@ -1109,11 +1146,13 @@ func safeLookupCause(tag name.Tag, err error) error {
 		}
 		// The text is scrubbed as well as the chain, because
 		// go-containerregistry's ping error joins its HTTPS and plain HTTP
-		// failures in a type that has no Unwrap. Quoted strings are scrubbed
-		// before absoluteURL runs, because a quoted query can hold a space or
-		// a quote, which ends absoluteURL's match. Response quotes are cut
-		// last, because a marker inside a URL's query would otherwise cut off
-		// the URL's closing quote, and the query with it would go unscrubbed.
+		// failures in a type that has no Unwrap. The url.Error that net/http
+		// returns and go-containerregistry's errors quote a URL, relative ones
+		// included, as a Go string. Quoted strings are scrubbed before
+		// absoluteURL runs, because a quoted query can hold a space or a
+		// quote, which ends absoluteURL's match. Response quotes are cut last,
+		// because a marker inside a URL's query would otherwise cut off the
+		// URL's closing quote, and the query with it would go unscrubbed.
 		text = quotedString.ReplaceAllStringFunc(text, withoutQuotedURLQuery)
 		text = absoluteURL.ReplaceAllString(text, "$1$2")
 		return stderrors.New(withoutResponseQuotes(relativeURLQuery.ReplaceAllString(text, "$1")))
@@ -1152,9 +1191,7 @@ var registryErrorCodes = []transport.ErrorCode{
 // fragment.
 var absoluteURL = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^\s"'/?#]*@)?([^\s"'?#]*)(?:[?#][^\s"']*)?`)
 
-// quotedString matches a Go-quoted string, the form in which the url.Error
-// that net/http returns and go-containerregistry's errors quote a URL,
-// relative ones included.
+// quotedString matches a Go-quoted string.
 var quotedString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 // relativeURLQuery matches the query and fragment of a URL that begins with a
