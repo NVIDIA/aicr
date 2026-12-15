@@ -1589,13 +1589,13 @@ Raising either is a deliberate change to that page.
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
 while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is
 `c < 65m55s`: the envelope (`c` + 4m05s) plus the 30s result capture, the 90s
-pod termination wait and, when the wait failed, the 3m workload-namespace
-cleanup described below. The embedded catalog's longest check (65m) fits. The
+pod termination wait and, when the wait failed or the check's pod was killed,
+the 3m workload-namespace cleanup described below. The embedded catalog's longest check (65m) fits. The
 75m is a total budget shared with snapshot and setup work and any earlier
 checks in the same run, so `c < 65m55s` is a necessary per-check condition, not
 a guarantee the check fits in the remaining budget. A `--data` catalog override
 above that ceiling, run through the facade without its own deadline, can reach
-the facade cap during the workload-namespace cleanup of an abandoned check: the
+the facade cap during the workload-namespace cleanup of an abandoned or killed check: the
 check's verdict is already recorded, but the cleanup is cut short and the run
 ends with a deadline error. With `c` of 68m55s or more, the cap can expire
 before the check's verdict is recorded at all.
@@ -1646,7 +1646,7 @@ lookup failed, so the pod's fate is unknown, nothing is deleted: the run logs
 a warning naming the check and leaves the namespaces in place. When
 `AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
 inspection, its namespace is created without the run-ID label, so no abandoned
-check in the same run deletes it.
+or killed check in the same run deletes it.
 
 The outcome is appended to the check's CTRF message, whatever its status, and
 never changes the status. A refused List, Delete or Watch appends
@@ -1660,8 +1660,8 @@ The identity running `aicr validate` needs `list`, `watch` and `delete` on
 namespaces for this step. A caller holding only the Role documented for
 `--validator-service-account-name` does not have them. There the List is
 refused first with `Forbidden`, so nothing is deleted and no namespace can be
-named: the namespaces stay until someone deletes them, and the abandoned
-check's message ends with
+named: the namespaces stay until someone deletes them, and the abandoned or
+killed check's message ends with
 `workload namespace cleanup failed: <cause>`. When even the pod lookup fails
 after a failed wait, the message says
 `validator pod could not be read: <cause>` rather than claiming the pod never
@@ -1771,7 +1771,8 @@ point-in-time signal: with cleanup on, the validator deletes each Job right
 after its check — a foreground delete, so the Job stays visible, with a
 deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
-workload-namespace cleanup that follows a check whose wait failed and,
+workload-namespace cleanup that follows a check whose wait failed or whose
+pod was killed and,
 between phases, the result ConfigMap write, the dependency-affinity scan and
 the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped

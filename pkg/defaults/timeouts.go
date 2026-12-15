@@ -188,7 +188,8 @@ const (
 	// (65m, which covers the model-cache populate + cold-start benchmark
 	// phases): 65m + 3m headroom + 60s grace + 5s margin + 30s capture + 90s
 	// termination wait = 71m05s, plus 3m of workload-namespace cleanup
-	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed =
+	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed or the
+	// check's pod was killed =
 	// 74m05s — not CheckExecutionTimeout (55m, the fallback when no catalog
 	// timeout is set). 75m keeps margin above that for orchestration overhead
 	// (snapshot agent, RBAC, namespace setup). The catalog-vs-facade
@@ -248,7 +249,7 @@ const (
 	// timestamp, while its pods terminate — and the next check's Job appears
 	// only after the remaining pod-termination wait
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
-	// follows a check whose wait failed
+	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
 	// result ConfigMap write, the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
@@ -1600,8 +1601,9 @@ const (
 
 	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
 	// deletion of, and wait for, the namespaces labeled with a run's ID after
-	// it abandons a check whose wait failed: the check's pod is killed with
-	// its Job, so its own namespace cleanup never runs. It covers the 2-3
+	// it abandons a check whose wait failed, or finds a check's Job failed
+	// because its pod was killed: either way the pod died before its own
+	// namespace cleanup ran. It covers the 2-3
 	// minute Dynamo finalizer cascade InferenceNamespaceTerminationWait
 	// allows for, but stays shorter so the longest embedded check's
 	// abandon-path envelope fits under ValidationOperationTimeout (asserted

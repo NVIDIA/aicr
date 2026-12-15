@@ -744,6 +744,10 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 			wantGone: true,
 		},
 		{
+			name: "succeeded check with no pod termination record leaves cleanup to the check",
+			cond: batchv1.JobComplete,
+		},
+		{
 			name: "succeeded check leaves cleanup to the check",
 			cond: batchv1.JobComplete,
 			pod:  &corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: terminated(0, "Completed")},
@@ -893,7 +897,7 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 				t.Errorf("message=%q, cleanup failure recorded = %v, want %v", result.Message, has, tt.wantCleanupMsg)
 			}
 			if tt.wantCleanupMsg {
-				rec := loggingtest.FindRecord(t, logs.Bytes(), "failed to clean up workload namespaces of abandoned validator")
+				rec := loggingtest.FindRecord(t, logs.Bytes(), "failed to clean up workload namespaces of abandoned or killed validator")
 				if rec["runID"] != testRunID {
 					t.Errorf("cleanup failure log = %v, want runID %s", rec, testRunID)
 				}

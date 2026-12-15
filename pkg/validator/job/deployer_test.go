@@ -1568,6 +1568,7 @@ func TestKilledBeforeTeardown(t *testing.T) {
 		{name: "pod List fails with nothing observed", jobFailed: true, pod: killedTestPod(exited), failFrom: 1, wantErr: true},
 		{name: "pod List fails, observed pod OOMKilled", jobFailed: true, failFrom: 1, observed: killedTestPod(oom), want: true},
 		{name: "terminated-pod List fails with nothing observed", jobFailed: true, failFrom: 2, wantErr: true},
+		{name: "terminated-pod List fails, observed pod OOMKilled", jobFailed: true, failFrom: 2, observed: killedTestPod(oom), want: true},
 		{name: "completed Job whose pod List fails", failFrom: 1},
 	}
 	for _, tt := range tests {

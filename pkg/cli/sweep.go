@@ -116,7 +116,8 @@ but lives in a shared namespace this command never enters; the next
 pod-autoscaling run prunes it. The benchmark namespaces carry the run-id
 label, but this command selects namespaces only by aicr.run/gpu-test-run:
 their run-id label is used only by aicr validate itself, to delete them
-after giving up on the check that created them. None of the others carry the
+after giving up on the check that created them or finding its pod killed.
+None of the others carry the
 labels this command trusts.
 
 Safety: the kube context, the API server and the exact candidate list are

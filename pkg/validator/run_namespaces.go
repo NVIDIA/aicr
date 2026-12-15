@@ -69,11 +69,11 @@ func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kuberne
 	}
 	switch {
 	case err != nil:
-		slog.Warn("failed to clean up workload namespaces of abandoned validator",
+		slog.Warn("failed to clean up workload namespaces of abandoned or killed validator",
 			"name", result.Name, "runID", v.RunID, "error", err)
 		builder.AppendMessage(result.Name, result.Phase, fmt.Sprintf("workload namespace cleanup failed: %v", err))
 	case len(res.Terminating) > 0:
-		slog.Warn("workload namespaces of abandoned validator still terminating",
+		slog.Warn("workload namespaces of abandoned or killed validator still terminating",
 			"name", result.Name, "runID", v.RunID, "namespaces", res.Terminating,
 			"timeout", defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 		builder.AppendMessage(result.Name, result.Phase, fmt.Sprintf(
@@ -157,7 +157,7 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 			stopped = true
 			break
 		}
-		slog.Info("deleting workload namespace of abandoned check", "namespace", ns.Name, "runID", v.RunID)
+		slog.Info("deleting workload namespace of abandoned or killed check", "namespace", ns.Name, "runID", v.RunID)
 		delErr := deleteRunNamespace(ctx, client, ns)
 		switch {
 		case delErr == nil:
