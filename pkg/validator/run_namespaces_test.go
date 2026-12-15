@@ -709,12 +709,32 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 			wantGone: true,
 		},
 		{
-			name: "disrupted check that exited on its own is deleted",
+			// A lingering DisruptionTarget must not turn a same-run retry's
+			// own exit into a reap of the live worker's namespace.
+			name: "disrupted check that exited non-zero on its own leaves the live namespace",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(1, "Error"),
+			},
+		},
+		{
+			name: "disrupted check that caught SIGTERM leaves cleanup to the check",
 			cond: batchv1.JobFailed,
 			pod: &corev1.PodStatus{
 				Phase:             corev1.PodFailed,
 				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
 				ContainerStatuses: terminated(3, "Error"),
+			},
+		},
+		{
+			name: "disrupted check that was SIGKILLed is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(137, "Error"),
 			},
 			wantGone: true,
 		},

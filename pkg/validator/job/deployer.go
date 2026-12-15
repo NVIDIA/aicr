@@ -477,10 +477,10 @@ func (d *Deployer) WaitForPodTermination(ctx context.Context) error {
 // on its own, so the check's own teardown cannot be assumed to have run. It
 // classifies the pod ExtractResult last read and makes no API call. The pod
 // counts as killed when it is confirmed that no terminated validator
-// container is recorded, when it was evicted or carries a DisruptionTarget
-// condition, or when the validator container was OOMKilled or exited with
-// code 137 (SIGKILL). It is false for a Complete Job, for a wait that
-// returned an error, and for a check that exited non-zero on its own. When
+// container is recorded, when the validator container was OOMKilled or
+// exited with code 137 (SIGKILL), or when the pod was evicted. It is false for
+// a Complete Job, for a wait that returned an error, and for a check that
+// exited on its own, even on a pod marked as a disruption target. When
 // ExtractResult's pod lookup failed, it returns false and that error, since
 // the pod's fate is unknown.
 func (d *Deployer) KilledBeforeTeardown() (bool, error) {
@@ -500,24 +500,19 @@ const exitCodeSIGKILL int32 = 137
 // of exiting on its own. p is nil only when no pod is recorded at all (its
 // node was lost, or the pod was removed before the kubelet reported an exit).
 // It was killed when p is nil or has no terminated validator container, when
-// p was evicted or carries a DisruptionTarget condition, or when the
-// container was OOMKilled or exited with SIGKILL's code. Any other exit, a
-// caught or uncaught SIGTERM included, ended on its own.
+// the container was OOMKilled or exited with SIGKILL's code, or when p was
+// evicted. Any other exit, a caught or uncaught SIGTERM included, ended on
+// its own. A DisruptionTarget condition is not consulted: it can linger on a
+// pod whose disruption never happened, and a recorded exit is the stronger
+// evidence; a disrupted pod that never reported an exit has no record.
 func validatorKilled(p *corev1.Pod) bool {
 	cs, found := pod.ContainerStatus(p, ValidatorContainerName)
 	if !found || cs.State.Terminated == nil {
 		return true
 	}
-	if p.Status.Reason == podReasonEvicted {
-		return true
-	}
-	for _, c := range p.Status.Conditions {
-		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
-			return true
-		}
-	}
 	t := cs.State.Terminated
-	return t.Reason == containerReasonOOMKilled || t.ExitCode == exitCodeSIGKILL
+	return t.Reason == containerReasonOOMKilled || t.ExitCode == exitCodeSIGKILL ||
+		p.Status.Reason == podReasonEvicted
 }
 
 // jobConditionTrue reports whether job carries condType with status True.

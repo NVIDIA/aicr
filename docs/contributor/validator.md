@@ -1635,11 +1635,13 @@ It treats the pod as killed when any of these hold:
 
 - it is confirmed that no terminated validator container is recorded (no pod
   remains, or its node was lost before the kubelet reported an exit);
-- the pod was `Evicted` or carries a `DisruptionTarget=True` condition;
-- the validator container was `OOMKilled` or exited with code 137 (SIGKILL).
+- the validator container was `OOMKilled` or exited with code 137 (SIGKILL);
+- the pod was `Evicted`.
 
 A check that exited non-zero on its own, a SIGTERM included, is left to clean
-up after itself, and a `Complete` Job never triggers the step. When the pod
+up after itself, and a `Complete` Job never triggers the step. A
+`DisruptionTarget=True` condition is not a kill signal: it can linger on a pod
+whose disruption never happened, so the recorded exit decides. When the pod
 lookup failed, so the pod's fate is unknown, nothing is deleted: the run logs
 a warning naming the check and leaves the namespaces in place. When
 `AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
