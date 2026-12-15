@@ -8,16 +8,20 @@
 ## Introduction
 
 NVKE needs to support clusters containing multiple GPU node pools, each with
-its own hardware and software settings. A cluster might have H100 nodes for
-training and L40S nodes for inference, or separate pools using the same GPU
-model with different drivers or tuning. Each pool needs its own identity and
-configuration, alongside settings shared by the cluster.
+its own hardware and software configuration. For example, one cluster may
+contain GB200 and GB300 pools, or separate pools of the same GPU model with
+different drivers or tuning. AICR currently accepts one set of recipe-selection
+criteria; this proposal allows criteria to be specified for each pool and uses
+them to generate the required shared and pool-specific configuration.
 
 This ADR proposes one recipe-time input file describing those pools. AICR uses
 it to generate Helm values and Kubernetes resources, including networking:
 shared operator configuration once, and resources targeted to each pool.
 Deployment and qualification belong to the
 [broader multi-GPU roadmap](https://docs.google.com/document/d/1r87bL6gmDFSfDdMij_bAB7dsczzzbU0DAhpkXYkAXdc/edit).
+
+Intent may be one of a pool's selection criteria. This ADR does not define
+cluster-wide intent or establish support for combining workload platforms.
 
 ## Background and Existing Support
 
