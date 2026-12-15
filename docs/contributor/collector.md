@@ -31,8 +31,8 @@ collector.
 > running daemon it returns `NOT_FOUND` and the measurement is skipped with
 > a deprecation warning. A run with `--bootstrap-nic-daemon` sets
 > `AICR_REQUIRE_NETWORK_TOPOLOGY` on the agent Job, whether or not it
-> installed a daemon, which makes a network collector error fail the
-> snapshot. The
+> installed a daemon, which makes a network collector error, or a
+> discovery that yields no topology, fail the snapshot. The
 > two l8k entry points are package-level seams (`newL8kClient`,
 > `discoverReadOnly`) so the error mapping is unit-tested without a cluster.
 
@@ -57,7 +57,7 @@ Each subdirectory is one collector; one collector emits one
 | OS | `pkg/collector/os` | `TypeOS` | Subtypes for `release` (`/etc/os-release`), `grub`, `kmod`, `kmod-param` (allowlisted `/sys/module` parameters), `sysctl`. |
 | SystemD | `pkg/collector/systemd` | `TypeSystemD` | D-Bus probe of configured services. Routes to Talos via factory when `os: talos`. |
 | Topology | `pkg/collector/topology` | `TypeNodeTopology` | Cluster-wide taints and labels across all nodes, in two encodings — lossless `Items` plus the legacy folded `Data` map — see [Cross-cutting topology collector](#cross-cutting-topology-collector). |
-| Network | `pkg/collector/network` | `TypeNetworkTopology` | Ingests an l8k cluster-config (from disk via `ClusterConfigPath`, or live via `DiscoverNetwork`). **Inactive by default** — emits no measurement unless one option is set. `DiscoverNetwork` is read-only and requires a running Network Operator daemon (see note above). |
+| Network | `pkg/collector/network` | `TypeNetworkTopology` | Ingests an l8k cluster-config (from disk via `ClusterConfigPath`, or live via `DiscoverNetwork`). **Inactive by default** — emits no measurement unless one option is set. `DiscoverNetwork` is read-only and requires a running `nic-configuration-daemon`, the Network Operator's or a bootstrapped one (see note above). |
 | Talos | `pkg/collector/talos` | `TypeSystemD`, `TypeOS` | OS-specific override pair: a single shared config so one Node API fetch serves both collectors. |
 | File (helper) | `pkg/collector/file` | — | Not a registered collector. A reusable parser for delimited key=value config files (used by the OS subcollectors). |
 
@@ -301,9 +301,9 @@ caller's credentials before the agent Job; the collector is unchanged.
 - The snapshotter's `errgroup` cancels siblings on a hard error.
   `collectSafe` swallows a collector's error and logs it, so only the
   network collector can cause one. It is registered with `collectNetwork`,
-  which returns its error when `AICR_REQUIRE_NETWORK_TOPOLOGY` is set (a run
-  with `--bootstrap-nic-daemon`) and otherwise logs it with a deprecation
-  warning. Flag a discussion before making another collector's error fatal.
+  which returns its error, or one for a nil measurement, when
+  `AICR_REQUIRE_NETWORK_TOPOLOGY` is set (a run with `--bootstrap-nic-daemon`)
+  and otherwise logs it with a deprecation warning. Flag a discussion before making another collector's error fatal.
 
 ## Error Wrapping
 

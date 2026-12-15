@@ -157,7 +157,7 @@ aicr snapshot \
 - `--runtime-class`: Set `runtimeClassName` on the agent pod (for example `nvidia`) and `NVIDIA_VISIBLE_DEVICES=all` on the agent container. It does not itself request a GPU allocation (an explicit `--limits nvidia.com/gpu=N` still does). Setting it disables [GPU node auto-targeting](#gpu-node-auto-targeting), so pass `--node-selector` to place the agent on GPU nodes. Mutually exclusive with `--require-gpu`.
 - `--os`: Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and service collector backend.
 - `--requests` / `--limits`: Override agent container resource requests/limits (comma-separated `name=quantity` pairs).
-- `--cluster-config`: Path to a pre-existing k8s-launch-kit cluster-config.yaml to ingest network topology (local agent mode only).
+- `--cluster-config`: Path to a pre-existing k8s-launch-kit cluster-config.yaml to ingest network topology (local agent mode only). A file that cannot be read or parsed skips the measurement with a warning; that is [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails) and fails the snapshot from v2.0.0.
 - `--oke-addons`: Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump, projected into the `K8s.oke-addons.nvidia-gpu-plugin` and `K8s.oke-addons.nvidia-network-operator` readings. It runs controller-side, so it works in agent Job mode too. The file never enters the pod, and the CLI merges the projection into the returned snapshot.
 - `--aks-gpu-pools`: Path to an `az aks nodepool list -o json` dump, projected into the `K8s.aks-gpu-pools.gpu-driver` reading. Controller-side: works in agent Job mode too — the file never enters the pod; the CLI merges the projection into the returned snapshot.
 - `--gke-gpu-pools`: Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading (required only to resolve the GKE `bundle-installer` and `dra` gpuStack values from a snapshot). Controller-side: works in agent Job mode too. The file never enters the pod. The CLI merges the projection into the returned snapshot.
@@ -734,7 +734,8 @@ being probed. A failed discovery, including one on a cluster that has no
 warning and the snapshot is still written. That result is
 [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails)
 and fails the snapshot from v2.0.0. With `--bootstrap-nic-daemon` a failed
-discovery fails the snapshot now, and nothing is written. An agent `--image`
+discovery fails the snapshot now, as does one that finds no east-west NIC
+group on the selected nodes, and nothing is written. An agent `--image`
 older than the flag skips the measurement instead, and the CLI fails the run
 when the snapshot it returns has no `NetworkTopology`. Nothing is written to a
 file or stdout output then either, but with a `cm://` output the agent has
@@ -759,8 +760,8 @@ matches, which should be the GPU nodes: the fabric of interest is theirs, and
 a node without an NVIDIA NIC would fail discovery. When `--node-selector` is
 unset, the daemon goes to the Ready, schedulable nodes labeled
 `nvidia.com/gpu.present=true`. On a cluster with no such node, which is the
-usual state before the GPU Operator is installed, the flag is required and
-the snapshot fails before writing anything without it.
+usual state before the GPU Operator is installed, `--node-selector` is
+required and the snapshot fails before writing anything without it.
 
 The bootstrap runs from the CLI with **your** credentials, after the agent's
 [pre-flight permission gate](#pre-flight-permission-gate) passes and before
@@ -818,8 +819,9 @@ What it creates, and removes when the snapshot ends:
   CRD that predates the bootstrap, was replaced during it, or still has
   objects of its kind when the snapshot ends is left in place;
 - the node label `network.nvidia.com/operator.nic-configuration.wait`, which
-  the daemon sets to `true` on its node when it starts. It is removed from the
-  selected nodes that did not carry it before the bootstrap.
+  the daemon sets to `true` on its node when it starts. Each selected node
+  gets back the value it carried before the bootstrap, and loses the label
+  if it carried none.
 
 The daemon image cannot be redirected: `--image` and `--image-pull-secret`
 apply to the agent Job only. On a cluster that pulls from a mirror alone, see
@@ -849,10 +851,11 @@ uses exists: a `NicDevice`, a `NicConfigurationTemplate`, a
 `NicFirmwareTemplate`, a `NicFirmwareSource` or a `NicInterfaceNameTemplate`.
 
 The bootstrap waits up to 5 minutes for the daemon to be Ready on every
-selected node, then up to 3 minutes for each node to publish. If a daemon pod
-is not Ready in time, the snapshot fails with `TIMEOUT`, reports the
-DaemonSet's pod counts and latest warning events, and removes what it
-installed.
+selected node, then up to 3 minutes in total for every node to publish. If a
+daemon pod is not Ready in time, the snapshot fails with `TIMEOUT`, reports
+the DaemonSet's pod counts and latest warning events, and removes what it
+installed. If a node has not published when the 3 minutes end, a warning names
+it and the agent runs anyway.
 
 A node that publishes no `NicDevice`, because it has no NVIDIA NIC or only a
 host-restricted BlueField, fails the read-only discovery and so the snapshot.
@@ -864,8 +867,8 @@ When the bootstrap does not install:
   `nvidia-network-operator`, `network-operator` or `nvidia-k8s-launch-kit`.
   Nothing is installed or removed and discovery uses the existing daemon. A
   daemon found in `nvidia-k8s-launch-kit` was left by an earlier
-  `--no-cleanup` run or an interrupted one; it runs only on the nodes that
-  were Ready then, and a warning says so.
+  `--no-cleanup` run or by one whose process was killed; it runs only on the
+  nodes that were Ready then, and a warning says so.
 - The `nvidia-k8s-launch-kit` namespace or the
   `k8s-launch-kit-nic-config-daemon` ClusterRole or ClusterRoleBinding exists
   without the DaemonSet. The snapshot fails with `CONFLICT` and changes
@@ -881,9 +884,14 @@ When the bootstrap does not install:
 agent resources, and the node label with it. Remove that daemon, with the
 steps below, before you install the Network Operator: the operator installs
 its own daemon in its own namespace, a later bootstrap then no longer reports
-the leftover one, and the two act on the same nodes. A bootstrap that fails or is interrupted is rolled back
-regardless. If that removal itself fails, a warning names what may remain,
-including every node the label could not be removed from; remove it with the
+the leftover one, and the two act on the same nodes. A bootstrap that fails
+or is interrupted once (Ctrl-C or SIGTERM) is rolled back regardless. The
+removal can take a few minutes, most of it waiting for the namespace to
+finish deleting. A second interrupt, or killing the process, ends it at once
+and leaves the privileged daemon in the cluster. The removal also puts the
+node label back to the value each node carried before the run. If the removal
+itself fails, a warning names what may remain, including every node whose
+label could not be restored; remove it with the
 steps below. Do not run two bootstrapping snapshots
 against one cluster at the same time: the second uses the first's daemon and
 fails when the first removes it. Do not install the Network Operator while

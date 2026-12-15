@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 var nicTestSelector = map[string]string{"pool": "gpu"}
@@ -358,13 +360,14 @@ func TestBootstrapNICDaemon_InstallsAndRemovesOnlyWhatItCreated(t *testing.T) {
 	if h.cleanups != 1 {
 		t.Errorf("cleanup calls = %d, want 1", h.cleanups)
 	}
-	for node, wantLabeled := range map[string]bool{"ready-a": false, "ready-b": true} {
+	for node, want := range map[string]string{"ready-a": "", "ready-b": "false"} {
 		got, getErr := h.clientset.CoreV1().Nodes().Get(context.Background(), node, metav1.GetOptions{})
 		if getErr != nil {
 			t.Fatalf("get node %s: %v", node, getErr)
 		}
-		if _, isLabeled := got.Labels[nicDaemonWaitLabel]; isLabeled != wantLabeled {
-			t.Errorf("node %s carries %s = %v, want %v", node, nicDaemonWaitLabel, isLabeled, wantLabeled)
+		value, isLabeled := got.Labels[nicDaemonWaitLabel]
+		if value != want || isLabeled != (want != "") {
+			t.Errorf("node %s carries %s = %q (present %v), want %q", node, nicDaemonWaitLabel, value, isLabeled, want)
 		}
 	}
 	if got := h.crdNames(t); !slices.Equal(got, []string{preexisting}) {
@@ -488,6 +491,26 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 				h.clientset.Resources = []*metav1.APIResourceList{{GroupVersion: openShiftConfigGroup + "/v1"}}
 			},
 			wantCode: errors.ErrCodeInvalidRequest,
+		},
+		{
+			name:  "API groups that cannot be listed do not pass for a cluster that is not OpenShift",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("get", "group", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+				})
+			},
+			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:  "a permission review that fails is not a grant",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+				})
+			},
+			wantCode: errors.ErrCodeInternal,
 		},
 		{
 			name: "a ClusterRoleBinding alone is not adopted",
@@ -929,14 +952,20 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 func TestTearDownNICDaemon_FailedStepDoesNotStopTheRest(t *testing.T) {
 	stepErr := stderrors.New("step failed")
 	tests := []struct {
-		name string
-		fail func()
+		name       string
+		fail       func(h *nicDaemonHarness)
+		keepsLabel bool
 	}{
-		{"the daemon cleanup fails", func() {
+		{name: "the daemon cleanup fails", fail: func(*nicDaemonHarness) {
 			cleanupNICDaemon = func(context.Context, ctrlclient.Client) error { return stepErr }
 		}},
-		{"the namespace wait fails", func() {
+		{name: "the namespace wait fails", fail: func(*nicDaemonHarness) {
 			waitNICDaemonNamespaceDeleted = func(context.Context, ctrlclient.Client, time.Duration) error { return stepErr }
+		}},
+		{name: "the label restore fails", keepsLabel: true, fail: func(h *nicDaemonHarness) {
+			h.clientset.PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, stepErr
+			})
 		}},
 	}
 	for _, tt := range tests {
@@ -953,9 +982,9 @@ func TestTearDownNICDaemon_FailedStepDoesNotStopTheRest(t *testing.T) {
 			if len(created) == 0 {
 				t.Fatal("the bootstrap created no CRDs")
 			}
-			tt.fail()
+			tt.fail(h)
 
-			err := tearDownNICDaemon(h.crClient, h.clientset, h.devices, created, []string{"n1"})
+			err := tearDownNICDaemon(h.crClient, h.clientset, h.devices, created, map[string]*string{"n1": nil})
 
 			if !stderrors.Is(err, stepErr) {
 				t.Errorf("tearDownNICDaemon() = %v, want the failed step's error", err)
@@ -964,8 +993,8 @@ func TestTearDownNICDaemon_FailedStepDoesNotStopTheRest(t *testing.T) {
 			if getErr != nil {
 				t.Fatalf("get node: %v", getErr)
 			}
-			if _, labeled := node.Labels[nicDaemonWaitLabel]; labeled {
-				t.Errorf("node n1 still carries %s", nicDaemonWaitLabel)
+			if _, labeled := node.Labels[nicDaemonWaitLabel]; labeled != tt.keepsLabel {
+				t.Errorf("node n1 carries %s = %v, want %v", nicDaemonWaitLabel, labeled, tt.keepsLabel)
 			}
 			if got := h.crdNames(t); len(got) != 0 {
 				t.Errorf("CRDs after teardown = %v, want none", got)
@@ -1027,7 +1056,7 @@ func TestTearDownNICDaemon_StepOrderAndDeadlines(t *testing.T) {
 		return false, nil, nil
 	})
 
-	if err := tearDownNICDaemon(crClient, h.clientset, devices, map[string]types.UID{crd.Name: crd.UID}, []string{"n1"}); err != nil {
+	if err := tearDownNICDaemon(crClient, h.clientset, devices, map[string]types.UID{crd.Name: crd.UID}, map[string]*string{"n1": nil}); err != nil {
 		t.Fatalf("tearDownNICDaemon() = %v", err)
 	}
 
@@ -1064,7 +1093,7 @@ func TestNICDaemonLabelRemovalTimeout(t *testing.T) {
 
 // More nodes than the rate limiter's burst, through a rate-limited client
 // and within the per-node part of the deadline alone.
-func TestRemoveNICDaemonWaitLabel_MoreNodesThanTheClientBurst(t *testing.T) {
+func TestRestoreNICDaemonWaitLabel_MoreNodesThanTheClientBurst(t *testing.T) {
 	const nodeCount = rest.DefaultBurst + 15
 	var patched atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1079,27 +1108,27 @@ func TestRemoveNICDaemonWaitLabel_MoreNodesThanTheClientBurst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewForConfig: %v", err)
 	}
-	nodes := make([]string, nodeCount)
-	for i := range nodes {
-		nodes[i] = fmt.Sprintf("n%d", i)
+	nodes := make(map[string]*string, nodeCount)
+	for i := range nodeCount {
+		nodes[fmt.Sprintf("n%d", i)] = nil
 	}
 
 	perNode := nicDaemonLabelRemovalTimeout(nodeCount) - nicDaemonLabelRemovalTimeout(0)
 	ctx, cancel := context.WithTimeout(context.Background(), perNode)
 	defer cancel()
-	if err = removeNICDaemonWaitLabel(ctx, clientset, nodes); err != nil {
-		t.Fatalf("removeNICDaemonWaitLabel() = %v", err)
+	if err = restoreNICDaemonWaitLabel(ctx, clientset, nodes); err != nil {
+		t.Fatalf("restoreNICDaemonWaitLabel() = %v", err)
 	}
 	if got := int(patched.Load()); got != nodeCount {
 		t.Errorf("patched %d nodes, want %d", got, nodeCount)
 	}
 }
 
-func TestRemoveNICDaemonWaitLabel(t *testing.T) {
+func TestRestoreNICDaemonWaitLabel(t *testing.T) {
 	labeled := func(name string) *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nicDaemonWaitLabel: "true"}}}
 	}
-	clientset := fake.NewClientset(labeled("a"), labeled("b"), labeled("c"), labeled("d"))
+	clientset := fake.NewClientset(labeled("a"), labeled("b"), labeled("c"), labeled("d"), labeled("was-false"))
 	clientset.PrependReactor("patch", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		if name := action.(k8stesting.PatchAction).GetName(); name == "b" || name == "d" {
 			return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
@@ -1107,9 +1136,11 @@ func TestRemoveNICDaemonWaitLabel(t *testing.T) {
 		return false, nil, nil
 	})
 
-	err := removeNICDaemonWaitLabel(context.Background(), clientset, []string{"a", "b", "gone", "c", "d"})
+	wasFalse := "false"
+	err := restoreNICDaemonWaitLabel(context.Background(), clientset,
+		map[string]*string{"a": nil, "b": nil, "gone": nil, "c": nil, "d": nil, "was-false": &wasFalse})
 	if err == nil {
-		t.Fatal("removeNICDaemonWaitLabel() = nil, want the failed patches")
+		t.Fatal("restoreNICDaemonWaitLabel() = nil, want the failed patches")
 	}
 	for _, node := range []string{"node b", "node d"} {
 		if !strings.Contains(err.Error(), node) {
@@ -1119,14 +1150,45 @@ func TestRemoveNICDaemonWaitLabel(t *testing.T) {
 	if strings.Contains(err.Error(), "gone") {
 		t.Errorf("error %q reports the node that no longer exists", err)
 	}
-	for node, wantLabeled := range map[string]bool{"a": false, "b": true, "c": false, "d": true} {
+	for node, want := range map[string]string{"a": "", "b": "true", "c": "", "d": "true", "was-false": "false"} {
 		got, getErr := clientset.CoreV1().Nodes().Get(context.Background(), node, metav1.GetOptions{})
 		if getErr != nil {
 			t.Fatalf("get node %s: %v", node, getErr)
 		}
-		if _, isLabeled := got.Labels[nicDaemonWaitLabel]; isLabeled != wantLabeled {
-			t.Errorf("node %s carries %s = %v, want %v", node, nicDaemonWaitLabel, isLabeled, wantLabeled)
+		value, isLabeled := got.Labels[nicDaemonWaitLabel]
+		if value != want || isLabeled != (want != "") {
+			t.Errorf("node %s carries %s = %q (present %v), want %q", node, nicDaemonWaitLabel, value, isLabeled, want)
 		}
+	}
+}
+
+// Only a node the daemon's start changes is restored: one already at the
+// daemon's value is left alone, and any other value is kept to put back.
+func TestReadySchedulableNodeNames_RecordsWaitLabels(t *testing.T) {
+	node := func(name, value string) *corev1.Node {
+		n := nicTestNode(name, true, false)
+		if value != "" {
+			n.Labels = map[string]string{"pool": "gpu", nicDaemonWaitLabel: value}
+		}
+		return n
+	}
+	clientset := fake.NewClientset(node("none", ""), node("was-false", "false"), node("was-true", "true"))
+
+	names, waitLabels, err := readySchedulableNodeNames(context.Background(), clientset, "pool=gpu")
+	if err != nil {
+		t.Fatalf("readySchedulableNodeNames() = %v", err)
+	}
+	if want := []string{"none", "was-false", "was-true"}; !slices.Equal(names, want) {
+		t.Errorf("names = %v, want %v", names, want)
+	}
+	if len(waitLabels) != 2 {
+		t.Fatalf("waitLabels = %v, want entries for none and was-false only", waitLabels)
+	}
+	if value, ok := waitLabels["none"]; !ok || value != nil {
+		t.Errorf("waitLabels[none] = %v (present %v), want nil", value, ok)
+	}
+	if value := waitLabels["was-false"]; value == nil || *value != "false" {
+		t.Errorf("waitLabels[was-false] = %v, want false", value)
 	}
 }
 
@@ -1166,19 +1228,20 @@ func TestWaitNICDaemonReady_Timeout(t *testing.T) {
 			events: func() []runtime.Object {
 				events := make([]runtime.Object, 0, defaults.NICDaemonFailureEventLimit+2)
 				for i := range defaults.NICDaemonFailureEventLimit + 2 {
+					// The fake lists by name, so the newest come last.
 					events = append(events, warning("w"+strconv.Itoa(i), "FailedCreate", "rejection "+strconv.Itoa(i),
-						now.Add(-time.Duration(i)*time.Minute)))
+						now.Add(time.Duration(i)*time.Minute)))
 				}
 				return events
 			}(),
-			want:    []string{"rejection 0", "rejection " + strconv.Itoa(defaults.NICDaemonFailureEventLimit-1)},
-			notWant: "rejection " + strconv.Itoa(defaults.NICDaemonFailureEventLimit),
+			want:    []string{"rejection " + strconv.Itoa(defaults.NICDaemonFailureEventLimit+1), "rejection 2"},
+			notWant: "rejection 1",
 		},
 		{
 			name: "no pod was created",
 			events: []runtime.Object{
-				warning("old", "FailedCreate", "older rejection", now.Add(-time.Minute)),
-				warning("new", "FailedCreate", "pods are forbidden", now),
+				warning("a-old", "FailedCreate", "older rejection", now.Add(-time.Minute)),
+				warning("b-new", "FailedCreate", "pods are forbidden", now),
 				&corev1.Event{
 					ObjectMeta: metav1.ObjectMeta{Name: "normal", Namespace: nicconfigdaemon.Namespace},
 					Type:       corev1.EventTypeNormal,
@@ -1244,6 +1307,73 @@ func TestWaitNICDaemonReady_DeletedDaemonSetIsNotRolledOut(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
 }
 
+// The rollout usually completes while the wait is watching.
+func TestWaitNICDaemonReady_RolloutSeenByTheWatch(t *testing.T) {
+	clientset := fake.NewClientset(nicTestDaemonSet(nicconfigdaemon.Namespace, 1, 0))
+	clientset.PrependWatchReactor("daemonsets", func(k8stesting.Action) (bool, watch.Interface, error) {
+		watcher := watch.NewFakeWithChanSize(1, false)
+		watcher.Modify(nicTestDaemonSet(nicconfigdaemon.Namespace, 1, 1))
+		return true, watcher, nil
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := waitNICDaemonReady(ctx, clientset); err != nil {
+		t.Errorf("waitNICDaemonReady() = %v, want nil", err)
+	}
+}
+
+// A list after the watch ended replaces what the earlier one recorded: a
+// device deleted in between must not keep covering its node.
+func TestWaitNICDevices_RelistForgetsDeletedDevices(t *testing.T) {
+	orig := nicDeviceWaitTimeout
+	nicDeviceWaitTimeout = defaults.NICDaemonWatchRetryDelay + 500*time.Millisecond
+	t.Cleanup(func() { nicDeviceWaitTimeout = orig })
+
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"})
+	lists := 0
+	client.PrependReactor("list", nicDeviceGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		lists++
+		device := nicTestDevice("a", "n1")
+		if lists > 1 {
+			device = nicTestDevice("b", "n2")
+		}
+		return true, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*device}}, nil
+	})
+	client.PrependWatchReactor(nicDeviceGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
+		watcher := watch.NewFake()
+		watcher.Stop()
+		return true, watcher, nil
+	})
+
+	start := time.Now()
+	waitNICDevices(context.Background(), client, []string{"n1", "n2"})
+	if elapsed := time.Since(start); elapsed < nicDeviceWaitTimeout {
+		t.Errorf("waitNICDevices returned after %v with n1 unpublished at the second list, want the %v timeout",
+			elapsed, nicDeviceWaitTimeout)
+	}
+	if lists < 2 {
+		t.Errorf("lists = %d, want at least 2", lists)
+	}
+}
+
+// nicconfigdaemon logs through controller-runtime, which discards everything
+// until a logger is installed.
+func TestBootstrapNICDaemon_InstallsControllerRuntimeLogger(t *testing.T) {
+	h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+	teardown, err := bootstrapNICDaemon(context.Background(), h.clientset, &rest.Config{},
+		&AgentConfig{Cleanup: true, NodeSelector: nicTestSelector})
+	if err != nil {
+		t.Fatalf("bootstrapNICDaemon: %v", err)
+	}
+	teardown()
+
+	if !ctrllog.Log.Enabled() {
+		t.Error("controller-runtime has no logger after the bootstrap")
+	}
+}
+
 func TestWaitNICDevices(t *testing.T) {
 	cleared := nicTestDevice("a", "n1")
 	unstructured.RemoveNestedField(cleared.Object, "status", "node")
@@ -1252,14 +1382,24 @@ func TestWaitNICDevices(t *testing.T) {
 		name string
 		// devices is what the first List returns.
 		devices []runtime.Object
-		// update and late are applied, in that order, once the watch is
+		// update, remove and late are applied, in that order, once the watch is
 		// registered, so neither event can fall between the list and it.
 		update      *unstructured.Unstructured
+		remove      *unstructured.Unstructured
 		late        *unstructured.Unstructured
 		timeout     time.Duration
 		wantWaits   bool
 		wantWatches int
 	}{
+		{
+			name:        "a deleted device no longer covers its node",
+			devices:     []runtime.Object{nicTestDevice("a", "n1")},
+			remove:      nicTestDevice("a", "n1"),
+			late:        nicTestDevice("b", "n2"),
+			timeout:     300 * time.Millisecond,
+			wantWaits:   true,
+			wantWatches: 1,
+		},
 		{
 			name:    "every node published returns at once",
 			devices: []runtime.Object{nicTestDevice("a", "n1"), nicTestDevice("b", "n2"), nicTestDevice("c", "n1")},
@@ -1313,6 +1453,11 @@ func TestWaitNICDevices(t *testing.T) {
 				if tt.update != nil {
 					if updateErr := client.Tracker().Update(nicDeviceGVR, tt.update, tt.update.GetNamespace()); updateErr != nil {
 						return true, nil, updateErr
+					}
+				}
+				if tt.remove != nil {
+					if deleteErr := client.Tracker().Delete(nicDeviceGVR, tt.remove.GetNamespace(), tt.remove.GetName()); deleteErr != nil {
+						return true, nil, deleteErr
 					}
 				}
 				if tt.late != nil {
@@ -1647,6 +1792,9 @@ func TestAwaitCluster_RelistsAfterWatchEnds(t *testing.T) {
 				Status: metav1.StatusFailure, Reason: metav1.StatusReasonGone, Code: 410,
 			}}
 		}},
+		{"the watch could not start", func() (watch.Interface, error) {
+			return nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+		}},
 		{"the apiserver closed the watch", func() (watch.Interface, error) {
 			watcher := watch.NewFake()
 			watcher.Stop()
@@ -1683,6 +1831,46 @@ func TestAwaitCluster_RelistsAfterWatchEnds(t *testing.T) {
 	}
 }
 
+// One failed list does not end a wait that has time left.
+func TestAwaitCluster_RetriesAFailedList(t *testing.T) {
+	t.Parallel()
+	lists := 0
+	err := awaitCluster(context.Background(),
+		func(context.Context) (string, bool, error) {
+			lists++
+			if lists == 1 {
+				return "", false, apierrors.NewServiceUnavailable("apiserver unavailable")
+			}
+			return "1", true, nil
+		},
+		func(context.Context, string) (watch.Interface, error) {
+			t.Error("a watch was started after a failed list")
+			return nil, stderrors.New("unexpected watch")
+		},
+		func(watch.Event) bool { return false },
+	)
+	if err != nil || lists != 2 {
+		t.Errorf("awaitCluster() = %v after %d lists, want nil after 2", err, lists)
+	}
+}
+
+// Requests that keep failing end with the wait's deadline, not sooner.
+func TestAwaitCluster_FailingListEndsAtTheDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := awaitCluster(ctx,
+		func(context.Context) (string, bool, error) {
+			return "", false, apierrors.NewServiceUnavailable("apiserver unavailable")
+		},
+		func(context.Context, string) (watch.Interface, error) { return nil, stderrors.New("unexpected watch") },
+		func(watch.Event) bool { return false },
+	)
+	if !stderrors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("awaitCluster() = %v, want the deadline", err)
+	}
+}
+
 func TestAwaitCluster_WatchErrorIsReturned(t *testing.T) {
 	denied := apierrors.NewForbidden(nicDeviceGVR.GroupResource(), "", stderrors.New("denied"))
 	err := awaitCluster(context.Background(),
@@ -1701,7 +1889,10 @@ func TestAwaitCluster_WatchErrorIsReturned(t *testing.T) {
 // air-gap guide quotes the reference operators mirror.
 func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
 	const root = "../../recipes"
-	marker := "depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=" + defaults.NICDaemonImageVersion + "\n"
+	// The annotation as .github/renovate.json5 matches it, which allows
+	// trailing whitespace; the line after it is the pin.
+	pin := regexp.MustCompile(`# renovate: datasource=docker depName=nvcr\.io/nvidia/mellanox/nic-configuration-operator-daemon tag=` +
+		regexp.QuoteMeta(defaults.NICDaemonImageVersion) + `\s*\n([^\n]*)`)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
 			return walkErr
@@ -1710,20 +1901,14 @@ func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
 		if readErr != nil {
 			return readErr
 		}
-		rest := string(data)
-		for {
-			_, after, found := strings.Cut(rest, marker)
-			if !found {
-				return nil
-			}
-			line, tail, _ := strings.Cut(after, "\n")
-			rest = tail
-			got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "version:"))
+		for _, match := range pin.FindAllStringSubmatch(string(data), -1) {
+			got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(match[1]), "version:"))
 			if got != defaults.NICDaemonImageDigest {
 				t.Errorf("%s pins %s at %s, defaults.NICDaemonImageDigest is %s",
 					path, defaults.NICDaemonImageVersion, got, defaults.NICDaemonImageDigest)
 			}
 		}
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk %s: %v", root, err)

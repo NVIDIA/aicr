@@ -618,7 +618,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:     "cluster-config",
-			Usage:    "Path to a pre-existing k8s-launch-kit (l8k) cluster-config.yaml. Ingests the file's network topology into the snapshot as a NetworkTopology Measurement. Local agent mode only (AICR_AGENT_MODE=true) — Job mode rejects this flag with INVALID_REQUEST until ConfigMap mounting is implemented; use --discover-network for live cluster discovery in Job mode. Mutually exclusive with --discover-network at the collector level — file path wins when both are set.",
+			Usage:    "Path to a pre-existing k8s-launch-kit (l8k) cluster-config.yaml. Ingests the file's network topology into the snapshot as a NetworkTopology Measurement. Local agent mode only (AICR_AGENT_MODE=true) — Job mode rejects this flag with INVALID_REQUEST until ConfigMap mounting is implemented; use --discover-network for live cluster discovery in Job mode. Mutually exclusive with --discover-network at the collector level — file path wins when both are set. A file that cannot be read or parsed skips the measurement with a warning; that is deprecated and fails the snapshot from v2.0.0.",
 			Sources:  cli.EnvVars("AICR_CLUSTER_CONFIG_PATH"),
 			Category: catAgentDeployment,
 		},

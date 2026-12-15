@@ -200,6 +200,38 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 			t.Errorf("deprecation notices = %v, want none", *notices)
 		}
 	})
+
+	t.Run("fails when a required network collector reports no topology", func(t *testing.T) {
+		t.Setenv("AICR_REQUIRE_NETWORK_TOPOLOGY", "true")
+		ser := &mockSerializer{}
+		snapshotter := &NodeSnapshotter{
+			Version:    "1.0.0",
+			Factory:    &mockFactory{networkInactive: true},
+			Serializer: ser,
+		}
+
+		err := snapshotter.Measure(context.Background())
+		errorstest.WantError(t, err, errors.ErrCodeNotFound, "no east-west NIC group")
+		if ser.data != nil {
+			t.Error("a snapshot was serialized without the required network topology")
+		}
+	})
+
+	t.Run("a network collector that reports no topology is skipped when not required", func(t *testing.T) {
+		ser := &mockSerializer{}
+		snapshotter := &NodeSnapshotter{
+			Version:    "1.0.0",
+			Factory:    &mockFactory{networkInactive: true},
+			Serializer: ser,
+		}
+
+		if err := snapshotter.Measure(context.Background()); err != nil {
+			t.Fatalf("Measure() = %v, want nil", err)
+		}
+		if ser.data == nil {
+			t.Error("no snapshot was serialized")
+		}
+	})
 }
 
 // captureDeprecations records the notices passed to warnDeprecated until t
