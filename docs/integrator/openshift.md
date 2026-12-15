@@ -126,9 +126,10 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
    oc patch installplan "${PLAN}" -n "${NAMESPACE}" --type merge -p '{"spec":{"approved":true}}'
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=create --timeout=5m
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
+   oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
    ```
 
-   Check the Subscription's `status.installedCSV` as well when proceeding manually. With readiness hooks, the built-in gate waits for the pinned CSV to be installed by that Subscription and reach `Succeeded`.
+   Confirm the Subscription reports `status.installedCSV` equal to `${PIN}`. With readiness hooks, the built-in gate waits for the pinned CSV to be installed by that Subscription and reach `Succeeded`.
 
 4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp`, `network-operator-ocp` and `gpu-operator-ocp`, and `nfd-ocp` when NFD is pinned, fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). Reconcile `nfd-ocp` first and `network-operator-ocp` before `gpu-operator-ocp`: the later releases depend on them, and `--force` does not bypass that dependency.
 
@@ -180,16 +181,21 @@ CSV that is still `Succeeded` cannot unblock the operand.
 
 With Automatic approval or no pin, the gate checks CSV phase without binding
 it to a version. The Network Operator and NFD gates match their package labels
-in their stock namespaces. The GPU Operator and cert-manager gates accept a
-`Succeeded` CSV in their stock namespaces, including an OLM copy of an
-all-namespaces operator such as cert-manager. The cert-manager gate also checks
-that its stock Subscription reports an installed CSV. For unpinned installs
-with a different package or namespace, provide a matching gate at
-`components/<component>/readiness.yaml` through [`aicr bundle --data`](data-extension.md#registryyaml-is-required).
-A gate supplied this way is used as written.
+in their stock namespaces. The GPU Operator and cert-manager gates can pass on
+a `Succeeded` CSV copied into the namespace they check. The cert-manager gate
+also checks that its rendered Subscription reports an installed CSV.
 
-A cluster already running a different CSV waits at a Manual pinned gate.
-Check the installed version and pending InstallPlans as [Existing installs](#existing-installs)
+For unpinned installs of GPU Operator, Network Operator or NFD with a different
+package or namespace, provide a matching gate at
+`components/<component>/readiness.yaml` through [`aicr bundle --data`](data-extension.md#registryyaml-is-required).
+A custom gate replaces the generated exact-CSV check, including for a Manual
+pin. Remove an older override when switching to a Manual pin to use the
+built-in check. To read a Subscription from a custom gate, assert the rendered
+Subscription by name and namespace. The gate can get that one object.
+
+If an existing cluster stays on a CSV different from the Manual pin, the gate
+fails after up to 90 minutes and the deployment stops. Check the installed
+version and pending InstallPlans as [Existing installs](#existing-installs)
 describes. The local OLM charts render their Subscriptions at bundle time.
 Set the Subscription values, operator namespace and NFD's `openshiftVersion`
 with `aicr bundle --set` so the chart and its gate use the same inputs.
@@ -198,6 +204,23 @@ With `--readiness-hooks`, the bundler emits a `-readiness` folder between the OL
 and CR folders. Helm waits for its Job to pass or time out. When running without
 readiness hooks, verify the installed CSV as [Approving the install](#approving-the-install)
 describes before applying the CRs.
+
+With Argo CD, a selective sync back to an earlier pin can reuse the successful
+Job for that pin if the Job was never replaced during the intervening sync.
+Before resuming operand reconciliation, confirm the Subscription and its
+installed CSV as [Approving the install](#approving-the-install) describes.
+If the old Job remains, delete it and sync the readiness Application again
+so the gate evaluates current state:
+
+```bash
+oc delete job "<olm-component>-readiness-gate" -n "<operator-namespace>"
+argocd app sync "<readiness-application>"
+```
+
+Reverting the bundle does not downgrade the installed operator. See
+[Existing installs](#existing-installs) for an installed CSV newer than the pin
+and [#4433](https://github.com/NVIDIA/aicr/issues/4433) for related readiness
+Job lifecycle work.
 
 ### Naming Convention
 

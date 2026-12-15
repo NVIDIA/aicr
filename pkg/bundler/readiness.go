@@ -158,7 +158,11 @@ func wrapCtxErr(ctx context.Context, activity string) error {
 // gate manifests (ServiceAccount, read-only ClusterRole + binding, a ConfigMap
 // carrying the chainsaw Test, and the gate Job) are synthesized with the
 // resolved namespace templated via {{ .Release.Namespace }} — the same
-// mechanism the pre/post manifests use — and the gate image baked in.
+// mechanism the pre/post manifests use — and the gate image baked in. The
+// built-in test for a Manual-pinned OLM Subscription uses the rendered post
+// manifest to bind the test to its exact CSV. For gates with a named
+// Subscription read, Render adds a namespaced Role and, for Argo CD, a
+// digest of the test to the Job's pod template.
 func (b *DefaultBundler) collectComponentReadiness(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
@@ -226,7 +230,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 				fmt.Sprintf("failed to load readiness gate %s for component %s", gatePath, ref.Name))
 		}
 
-		testYAML, subscriptionRead, err := pinOLMReadiness(ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
+		testYAML, subscriptionRead, err := pinOLMReadiness(ctx, ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
 		if err != nil {
 			return nil, err
 		}

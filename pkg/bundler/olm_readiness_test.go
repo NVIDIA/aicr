@@ -16,7 +16,9 @@ package bundler
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -119,7 +122,7 @@ func renderNFDReadiness(t *testing.T, approval string, pin bool, gate []byte) st
 	if pin {
 		values["openshiftVersion"] = "4.20"
 	}
-	got, _, err := pinOLMReadiness(recipe.ComponentRef{Name: component, Namespace: "custom-nfd"}, gatePath, gate, values,
+	got, _, err := pinOLMReadiness(t.Context(), recipe.ComponentRef{Name: component, Namespace: "custom-nfd"}, gatePath, gate, values,
 		map[string][]byte{subscriptionPath: subscription})
 	require.NoError(t, err)
 	return string(got)
@@ -152,26 +155,137 @@ func assertStockOLMReadiness(t *testing.T, outDir, component, subscriptionYAML s
 	return gate
 }
 
-func TestMake_OCPReadinessWithArgoCD(t *testing.T) {
-	criteria := &recipe.Criteria{Service: recipe.CriteriaServiceOCP, Intent: recipe.CriteriaIntentInference}
-	result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), criteria)
-	require.NoError(t, err)
-	b, err := New(WithConfig(config.NewConfig(
-		config.WithDeployer(config.DeployerArgoCD),
-		config.WithRepoURL("https://example.com/bundles.git"),
-		config.WithReadinessHooks(true),
-	)))
-	require.NoError(t, err)
+func TestMake_OCPReadinessWithDeployers(t *testing.T) {
+	for _, deployer := range []config.DeployerType{config.DeployerArgoCD, config.DeployerArgoCDHelm, config.DeployerTerraform} {
+		t.Run(string(deployer), func(t *testing.T) {
+			criteria := &recipe.Criteria{Service: recipe.CriteriaServiceOCP, Intent: recipe.CriteriaIntentInference}
+			result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), criteria)
+			require.NoError(t, err)
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithDeployer(deployer),
+				config.WithRepoURL("https://example.com/bundles.git"),
+				config.WithReadinessHooks(true),
+			)))
+			require.NoError(t, err)
 
-	dir := t.TempDir()
-	_, err = b.Make(t.Context(), result, dir)
-	require.NoError(t, err)
-	for _, component := range pinnedOLMComponents {
-		chart := findNumberedDir(t, dir, component)
-		require.NotEmpty(t, chart)
-		gate := assertStockOLMReadiness(t, dir, component, readTemplateFiles(t, chart)["subscription.yaml"])
-		require.Contains(t, gate, "aicr.run/readiness-test-sha256:")
-		require.Contains(t, gate, "argocd.argoproj.io/sync-options: Replace=true,Force=true")
+			dir := t.TempDir()
+			_, err = b.Make(t.Context(), result, dir)
+			require.NoError(t, err)
+			for _, component := range pinnedOLMComponents {
+				chart := findNumberedDir(t, dir, component)
+				require.NotEmpty(t, chart)
+				gate := assertStockOLMReadiness(t, dir, component, readTemplateFiles(t, chart)["subscription.yaml"])
+				if deployer == config.DeployerArgoCD || deployer == config.DeployerArgoCDHelm {
+					require.Contains(t, gate, "aicr.run/readiness-test-sha256:")
+					require.Contains(t, gate, "argocd.argoproj.io/sync-options: Replace=true,Force=true")
+				}
+			}
+		})
+	}
+}
+
+func TestMake_OCPCertManagerReadiness(t *testing.T) {
+	const component = certManagerOLMComponent
+	for _, tc := range []struct {
+		name, approval  string
+		renamed, custom bool
+	}{
+		{name: "built-in Automatic gate", approval: "Automatic"},
+		{name: "built-in Automatic gate with renamed Subscription", approval: "Automatic", renamed: true},
+		{name: "custom gate with Manual pin", approval: "Manual", renamed: true, custom: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+				Service: recipe.CriteriaServiceOCP,
+				Intent:  recipe.CriteriaIntentInference,
+			})
+			require.NoError(t, err)
+			name, namespace := "openshift-cert-manager-operator", "cert-manager-operator"
+			if tc.renamed {
+				name, namespace = "custom-cert-manager", "custom-operator-ns"
+				files := map[string][]byte{
+					recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML),
+					"components/" + component + "/manifests/subscription.yaml": fmt.Appendf(nil, `apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  installPlanApproval: %s
+  startingCSV: cert-manager-operator.v1.20.1
+`, name, namespace, tc.approval),
+				}
+				if tc.custom {
+					files["components/"+component+"/readiness.yaml"] = fmt.Appendf(nil, `apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: custom-cert-manager
+spec:
+  steps:
+    - try:
+        - assert:
+            resource:
+              apiVersion: operators.coreos.com/v1alpha1
+              kind: Subscription
+              metadata:
+                name: %s
+                namespace: %s
+              status:
+                (installedCSV != ''): true
+`, name, namespace)
+				}
+				result.BindDataProvider(dataDirProvider(t, providertest.WriteDir(t, files)))
+			}
+
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithReadinessHooks(true),
+				config.WithValueOverrides(map[string]map[string]string{component: {"subscription.installPlanApproval": tc.approval}}),
+			)))
+			require.NoError(t, err)
+			dir := t.TempDir()
+			_, err = b.Make(t.Context(), result, dir)
+			require.NoError(t, err)
+
+			chart := findNumberedDir(t, dir, component)
+			subscription := readTemplateFiles(t, chart)["subscription.yaml"]
+			var sub olmReadinessSubscription
+			require.NoError(t, yaml.Unmarshal([]byte(subscription), &sub))
+			require.Equal(t, tc.approval, sub.Spec.InstallPlanApproval)
+			require.Equal(t, name, sub.Metadata.Name)
+			require.Equal(t, namespace, sub.Metadata.Namespace)
+
+			gateDir := findNumberedDir(t, dir, component+"-readiness")
+			gate := readTemplateFiles(t, gateDir)[readinessManifestKey]
+			require.Contains(t, gate, fmt.Sprintf("kind: Role\nmetadata:\n  name: %s-readiness-gate-%s\n  namespace: %q", component, "cert-manager-operator", namespace))
+			require.Contains(t, gate, fmt.Sprintf("resourceNames: [%q]\n    verbs: [\"get\"]", name))
+			var testYAML string
+			decoder := yaml.NewDecoder(strings.NewReader(gate))
+			for {
+				var doc struct {
+					Kind string            `yaml:"kind"`
+					Data map[string]string `yaml:"data"`
+				}
+				err := decoder.Decode(&doc)
+				if stderrors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				if doc.Kind == "ConfigMap" {
+					testYAML = doc.Data[component+".yaml"]
+					break
+				}
+			}
+			require.NotEmpty(t, testYAML)
+			require.Contains(t, testYAML, "(installedCSV != ''): true")
+			require.NotContains(t, testYAML, "installedCSV: ")
+			fetcher := olmReadinessFetcher{
+				"Subscription/" + namespace + "/" + name:                                olmResource("Subscription", namespace, name, map[string]any{"installedCSV": "cert-manager-operator.v1.20.1"}),
+				"ClusterServiceVersion/" + namespace + "/cert-manager-operator.v1.20.1": olmResource("ClusterServiceVersion", namespace, "cert-manager-operator.v1.20.1", map[string]any{"phase": "Succeeded"}),
+			}
+			results := chainsaw.Run(t.Context(), []chainsaw.ComponentAssert{{Name: name, AssertYAML: testYAML}}, time.Second, olmFallbackFetcher{fetcher})
+			require.Len(t, results, 1)
+			require.True(t, results[0].Passed, results[0].Output)
+		})
 	}
 }
 
@@ -238,7 +352,7 @@ spec:
 	require.NoError(t, err)
 	render := func(yaml string, values map[string]any) (string, error) {
 		t.Helper()
-		test, _, renderErr := pinOLMReadiness(recipe.ComponentRef{Name: component, Namespace: "release-ns"},
+		test, _, renderErr := pinOLMReadiness(t.Context(), recipe.ComponentRef{Name: component, Namespace: "release-ns"},
 			gatePath, gate, values, map[string][]byte{subPath: []byte(yaml)})
 		return string(test), renderErr
 	}
@@ -248,10 +362,37 @@ spec:
 		require.NoError(t, err)
 		require.Equal(t, 2, strings.Count(test, `namespace: "release-ns"`))
 	})
-	t.Run("invalid CSV", func(t *testing.T) {
-		_, err := render(strings.ReplaceAll(subscription, "nfd.4.20.0-2", "Not a CSV"), nil)
-		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	t.Run("Subscription follows a different kind at another path", func(t *testing.T) {
+		const other = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: relevant-config\n"
+		test, target, err := pinOLMReadiness(t.Context(), recipe.ComponentRef{Name: component, Namespace: "release-ns"},
+			gatePath, gate, nil, map[string][]byte{
+				subPath: []byte(other),
+				"components/" + component + "/manifests/olm.yaml": []byte(other + "---\n" + subscription),
+			})
+		require.NoError(t, err)
+		require.Contains(t, string(test), `installedCSV: "nfd.4.20.0-2"`)
+		require.Equal(t, "nfd", target.Name)
+		require.Equal(t, "release-ns", target.Namespace)
 	})
+	t.Run("multiple Subscriptions are ambiguous", func(t *testing.T) {
+		_, err := render(subscription+"---\n"+subscription, nil)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		require.ErrorContains(t, err, "multiple Subscriptions")
+	})
+	for _, tc := range []struct {
+		name, definition, want string
+	}{
+		{"invalid CSV", strings.ReplaceAll(subscription, "nfd.4.20.0-2", "Not a CSV"), "invalid Subscription startingCSV"},
+		{"invalid name", strings.ReplaceAll(subscription, "name: nfd", "name: Invalid"), "invalid Subscription name or namespace"},
+		{"invalid namespace", strings.ReplaceAll(subscription, "name: nfd", "name: nfd\n  namespace: bad.namespace"), "invalid Subscription name or namespace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := render(tc.definition, nil)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
 	t.Run("invalid YAML", func(t *testing.T) {
 		_, err := render("metadata: [", nil)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
@@ -280,6 +421,20 @@ func (f olmReadinessFetcher) Fetch(_ context.Context, _, kind, namespace, name s
 
 func (olmReadinessFetcher) List(context.Context, string, string, string, map[string]string) ([]map[string]any, error) {
 	return nil, errors.New(errors.ErrCodeInvalidRequest, "expected a named fetch")
+}
+
+type olmFallbackFetcher struct {
+	olmReadinessFetcher
+}
+
+func (f olmFallbackFetcher) List(_ context.Context, _, kind, namespace string, _ map[string]string) ([]map[string]any, error) {
+	var result []map[string]any
+	for key, resource := range f.olmReadinessFetcher {
+		if strings.HasPrefix(key, kind+"/"+namespace+"/") {
+			result = append(result, resource)
+		}
+	}
+	return result, nil
 }
 
 func olmResource(kind, namespace, name string, status map[string]any) map[string]any {

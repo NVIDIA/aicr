@@ -15,10 +15,8 @@
 # Fallback readiness test for Automatic or unpinned Subscriptions.
 # The bundler generates the exact CSV check for Manual pins.
 #
-# Checks that the stock cert-manager Subscription reports an installed CSV
-# and that a CSV in its stock namespace has reached Succeeded.
-# This fallback uses stock names. Supply a matching readiness test through
-# --data for fallback installs that override package or namespace.
+# Checks that the rendered Subscription reports an installed CSV and that
+# a CSV in the Subscription namespace has reached Succeeded.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -34,8 +32,8 @@ spec:
               apiVersion: operators.coreos.com/v1alpha1
               kind: Subscription
               metadata:
-                name: openshift-cert-manager-operator
-                namespace: cert-manager-operator
+                name: '{{ (index .Values "cert-manager-ocp-olm").subscriptionName }}'
+                namespace: '{{ (index .Values "cert-manager-ocp-olm").subscriptionNamespace }}'
               status:
                 (installedCSV != ''): true
 
@@ -46,6 +44,6 @@ spec:
               apiVersion: operators.coreos.com/v1alpha1
               kind: ClusterServiceVersion
               metadata:
-                namespace: cert-manager-operator
+                namespace: '{{ (index .Values "cert-manager-ocp-olm").subscriptionNamespace }}'
               status:
                 phase: Succeeded

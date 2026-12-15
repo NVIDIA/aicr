@@ -16,7 +16,13 @@ package bundler
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	stderrors "errors"
 	"fmt"
+	"io"
+	"maps"
+	"slices"
 
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/gatemanifest"
@@ -24,9 +30,12 @@ import (
 	helmutil "aicr.run/pkg/helm"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"sigs.k8s.io/yaml"
+	"k8s.io/apimachinery/pkg/util/yaml"
 )
+
+const certManagerOLMComponent = "cert-manager-ocp-olm"
 
 type olmReadinessSubscription struct {
 	Metadata struct {
@@ -39,61 +48,109 @@ type olmReadinessSubscription struct {
 	} `json:"spec" yaml:"spec"`
 }
 
-// pinOLMReadiness derives the gate target from the same Subscription
-// template and resolved values the bundle uses. An external data override
-// of the test owns its readiness contract.
-func pinOLMReadiness(ref recipe.ComponentRef, gatePath string, gate []byte, values map[string]any, manifests map[string][]byte) ([]byte, *gatemanifest.SubscriptionRead, error) {
+// pinOLMReadiness binds built-in Manual-pinned gates to their rendered
+// Subscription. A custom gate retains its assertions and receives only a
+// named read of the component's Subscription.
+func pinOLMReadiness(ctx context.Context, ref recipe.ComponentRef, gatePath string, gate []byte, values map[string]any, manifests map[string][]byte) ([]byte, *gatemanifest.SubscriptionRead, error) {
 	switch ref.Name {
-	case "cert-manager-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm", "nfd-ocp-olm":
+	case certManagerOLMComponent, "gpu-operator-ocp-olm", "network-operator-ocp-olm", "nfd-ocp-olm":
 	default:
 		return gate, nil, nil
 	}
+	sub, err := findOLMReadinessSubscription(ctx, ref, values, manifests)
+	if err != nil {
+		return nil, nil, err
+	}
 	stockGate, err := recipe.GetEmbeddedFS().ReadFile(gatePath)
-	if err != nil || !bytes.Equal(stockGate, gate) {
+	customGate := err != nil || !bytes.Equal(stockGate, gate)
+	if sub == nil {
+		if !customGate && ref.Name == certManagerOLMComponent {
+			return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "cert-manager-ocp-olm readiness requires a Subscription")
+		}
 		return gate, nil, nil
 	}
 
-	var subscriptionRead *gatemanifest.SubscriptionRead
-	if ref.Name == "cert-manager-ocp-olm" {
-		// The embedded unpinned cert-manager test reads its stock Subscription.
-		subscriptionRead = &gatemanifest.SubscriptionRead{Name: "openshift-cert-manager-operator", Namespace: "cert-manager-operator"}
+	if sub.Metadata.Namespace == "" {
+		sub.Metadata.Namespace = ref.Namespace
 	}
-	subPath := fmt.Sprintf("components/%s/manifests/subscription.yaml", ref.Name)
-	template := manifests[subPath]
-	if len(template) == 0 {
-		return gate, subscriptionRead, nil
+	if len(validation.IsDNS1123Subdomain(sub.Metadata.Name)) > 0 ||
+		len(validation.IsDNS1123Label(sub.Metadata.Namespace)) > 0 {
+
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription name or namespace for "+ref.Name+" readiness")
 	}
-	rendered, err := manifest.Render(template, manifest.RenderInput{
+	target := &gatemanifest.SubscriptionRead{Name: sub.Metadata.Name, Namespace: sub.Metadata.Namespace}
+	if customGate {
+		return gate, target, nil
+	}
+	// Under Automatic approval, OLM can advance past startingCSV without a
+	// new bundle. The built-in fallback cannot require that initial CSV.
+	if sub.Spec.InstallPlanApproval != "Manual" || sub.Spec.StartingCSV == "" {
+		if ref.Name != certManagerOLMComponent {
+			return gate, nil, nil
+		}
+		rendered, renderErr := manifest.Render(gate, manifest.RenderInput{
+			ComponentName: ref.Name,
+			Values: map[string]any{
+				"subscriptionName":      target.Name,
+				"subscriptionNamespace": target.Namespace,
+			},
+		})
+		if renderErr != nil {
+			return nil, nil, errors.PropagateOrWrap(renderErr, errors.ErrCodeInvalidRequest, "render cert-manager fallback gate")
+		}
+		return rendered, target, nil
+	}
+	if len(validation.IsDNS1123Subdomain(sub.Spec.StartingCSV)) > 0 {
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription startingCSV for "+ref.Name+" readiness")
+	}
+	return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
+}
+
+// findOLMReadinessSubscription looks at each document of the same post
+// manifests that the local chart writer renders.
+func findOLMReadinessSubscription(ctx context.Context, ref recipe.ComponentRef, values map[string]any, manifests map[string][]byte) (*olmReadinessSubscription, error) {
+	input := manifest.RenderInput{
 		ComponentName: ref.Name,
 		Namespace:     ref.Namespace,
 		ChartName:     ref.EffectiveChart(),
 		ChartVersion:  deployer.NormalizeVersionWithDefault(helmutil.ChartVersion(ref.Source, ref.Version)),
 		Values:        values,
-	})
-	if err != nil {
-		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "render Subscription for "+ref.Name+" readiness")
 	}
-
-	var sub olmReadinessSubscription
-	if err = yaml.Unmarshal(rendered, &sub); err != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode Subscription for "+ref.Name+" readiness", err)
+	var subscription *olmReadinessSubscription
+	for _, path := range slices.Sorted(maps.Keys(manifests)) {
+		if ctx.Err() != nil {
+			return nil, wrapCtxErr(ctx, "finding Subscription for "+ref.Name+" readiness")
+		}
+		rendered, err := manifest.Render(manifests[path], input)
+		if err != nil {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "render Subscription manifest "+path+" for "+ref.Name+" readiness")
+		}
+		decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(rendered), 4096)
+		for {
+			var doc json.RawMessage
+			if err = decoder.Decode(&doc); stderrors.Is(err, io.EOF) {
+				break
+			}
+			var kind metav1.TypeMeta
+			if err == nil && len(doc) > 0 {
+				err = json.Unmarshal(doc, &kind)
+			}
+			if err != nil {
+				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode Subscription manifest "+path+" for "+ref.Name+" readiness", err)
+			}
+			if kind.Kind != "Subscription" || kind.APIVersion != "operators.coreos.com/v1alpha1" {
+				continue
+			}
+			if subscription != nil {
+				return nil, errors.New(errors.ErrCodeInvalidRequest, "multiple Subscriptions for "+ref.Name+" readiness")
+			}
+			subscription = &olmReadinessSubscription{}
+			if err = json.Unmarshal(doc, subscription); err != nil {
+				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode Subscription manifest "+path+" for "+ref.Name+" readiness", err)
+			}
+		}
 	}
-	// For Automatic approval, startingCSV is an initial version and OLM
-	// can advance past it without changing the bundle.
-	if sub.Spec.InstallPlanApproval != "Manual" || sub.Spec.StartingCSV == "" {
-		return gate, subscriptionRead, nil
-	}
-	if sub.Metadata.Namespace == "" {
-		sub.Metadata.Namespace = ref.Namespace
-	}
-	if len(validation.IsDNS1123Subdomain(sub.Metadata.Name)) > 0 ||
-		len(validation.IsDNS1123Label(sub.Metadata.Namespace)) > 0 ||
-		len(validation.IsDNS1123Subdomain(sub.Spec.StartingCSV)) > 0 {
-
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription name, namespace or startingCSV for "+ref.Name+" readiness")
-	}
-	target := &gatemanifest.SubscriptionRead{Name: sub.Metadata.Name, Namespace: sub.Metadata.Namespace}
-	return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
+	return subscription, nil
 }
 
 const pinnedOLMReadinessTest = `apiVersion: chainsaw.kyverno.io/v1alpha1

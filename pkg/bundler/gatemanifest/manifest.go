@@ -175,8 +175,7 @@ func (s Scheduling) validate() error {
 	return nil
 }
 
-// SubscriptionRead identifies the single Subscription a generated gate or
-// the stock cert-manager gate reads.
+// SubscriptionRead identifies the single Subscription an OLM gate can read.
 type SubscriptionRead struct {
 	Name      string
 	Namespace string
@@ -194,6 +193,10 @@ type SubscriptionRead struct {
 // do not overwrite each other's cluster-scoped objects. The namespaced
 // ServiceAccount, ConfigMap, and Job keep the bare component name — identical
 // names in distinct namespaces never collide.
+//
+// A named Subscription read adds a Role and RoleBinding in the Subscription's
+// namespace. For Argo CD deployers it also puts the test digest in the Pod
+// template, so a changed test causes selective sync to replace the Job.
 //
 // placement sets the gate pod's node selector and tolerations.
 func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement, subscription *SubscriptionRead) ([]byte, error) {
@@ -346,8 +349,8 @@ roleRef:
 `
 
 // componentClusterRoleRules adds the NicClusterPolicy read used by Network
-// Operator gates. Subscription reads for the named pin and stock cert-manager
-// tests are granted separately by subscriptionReadRBAC.
+// Operator gates. Any named Subscription read is granted separately by
+// subscriptionReadRBAC.
 func componentClusterRoleRules(componentName string) string {
 	switch componentName { //nolint:gocritic // Keep component-specific permissions explicitly allowlisted here.
 	case "network-operator", "network-operator-ocp":
