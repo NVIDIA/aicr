@@ -686,6 +686,7 @@ func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
 	uninstallErr := errors.New(errors.ErrCodeInternal, "helm uninstall failed: pre-delete hook failed")
 	tests := []struct {
 		name       string
+		opts       options
 		purged     bool
 		listErr    error // makes every list after the first fail
 		wantCRDs   int
@@ -697,6 +698,13 @@ func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
 			wantCRDs:   len(clusterCRDs()),
 			wantErr:    "CRDs and the namespaces of gpu-operator/gpu-operator kept",
 			wantOutput: `msg="keeping CRDs and the namespaces of releases whose uninstall failed, since they are still installed. Fix the uninstall failure and re-run cleanup" releases=[gpu-operator/gpu-operator]`,
+		},
+		{
+			name:       "--keep-crds still keeps the namespace",
+			opts:       options{keepCRDs: true},
+			wantCRDs:   len(clusterCRDs()),
+			wantErr:    "CRDs and the namespaces of gpu-operator/gpu-operator kept",
+			wantOutput: `msg="keeping namespace that holds helm releases whose uninstall failed" namespace=gpu-operator`,
 		},
 		{
 			name:       "helm purged the record",
@@ -724,7 +732,9 @@ func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
 				}
 			}
 
-			err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+			opts := tt.opts
+			opts.assumeYes = true
+			err := f.cleaner(opts).run(context.Background(), confirmed)
 
 			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 			if err == nil || !strings.Contains(err.Error(), "helm uninstall failed for gpu-operator/gpu-operator") {

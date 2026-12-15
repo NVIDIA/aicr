@@ -174,10 +174,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 
 	failed := c.uninstallReleases(ctx, releases)
 	deletedNamespaces := c.removeValidatorArtifacts(ctx)
-	var remaining []string
-	if !c.opts.keepCRDs {
-		remaining = c.remainingFailedReleases(ctx, failed)
-	}
+	remaining := c.remainingFailedReleases(ctx, failed)
 	var deletedCRDs []string
 	switch {
 	case c.opts.keepCRDs:

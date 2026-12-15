@@ -967,7 +967,8 @@ prefixed with `helm|` so it is not mistaken for cleanup's own output.
 Before phase 3, cleanup lists the releases again. If a release whose
 uninstall failed still has its record, as after a failed pre-delete hook, or
 the list fails, cleanup keeps every CRD and the namespace holding that
-release, and names the releases. Deleting the namespace would delete the
+release, and names the releases. The namespace is kept under `--keep-crds`
+too. Deleting the namespace would delete the
 release record, so the next run would no longer see the release and would
 delete the CRDs. A release whose record helm removed despite the failure
 blocks neither.
