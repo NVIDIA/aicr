@@ -31,14 +31,40 @@ func digestOf(t *testing.T, def ScaleDefinition) string {
 	return got
 }
 
+// digestEntry populates every field of ScaleEntry the digest is meant to
+// cover, including the three carrying `omitempty` yaml tags (Workload,
+// Prerequisites, Measurements): left at their zero values they vanish from the
+// hashed bytes, so a tag change that dropped them from the serialization would
+// go unnoticed by the coverage table below.
 func digestEntry() ScaleEntry {
 	e := validScaleEntry()
 	e.Load = map[string]any{"iterations": 10, "qps": 20, "burst": 20, "objects": map[string]any{"pods": 5, "cms": 7}}
 	e.Runner.Config = map[string]any{"a": 1, "b": 2, "c": map[string]any{"d": 3, "e": 4}}
+	e.Workload = ScaleWorkload{
+		Components: []string{"nfd"},
+		Config:     map[string]any{"replicas": 3},
+	}
+	e.Prerequisites = []ScalePrerequisite{
+		{Kind: ScalePrerequisiteComponentReady, ComponentRef: "nfd"},
+		{Kind: ScalePrerequisiteAPIGroupServed, APIGroup: "nfd.k8s-sigs.io"},
+	}
+	e.Measurements = []ScaleMeasurement{
+		{Name: "nodes", Unit: "count", Source: ScaleMeasurementFromObservation},
+		{Name: "podLatencyP99", Unit: "ms", Source: ScaleMeasurementFromRunner},
+	}
 	e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
 	e.PassConditions = []ScaleCondition{{Observation: "o", Field: "oomKills", Value: "== 0"}}
 	e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
 	return e
+}
+
+// TestDigestEntryIsItselfAValidEntry keeps the digest fixture a scenario the
+// catalog would actually accept, so the coverage table below hashes fields in
+// the shape a real run carries rather than a combination Validate rejects.
+func TestDigestEntryIsItselfAValidEntry(t *testing.T) {
+	if err := digestEntry().Validate(); err != nil {
+		t.Fatalf("digestEntry().Validate() = %v", err)
+	}
 }
 
 func digestTargets() []ResolvedScaleTarget {
@@ -85,6 +111,13 @@ func TestScaleDefinitionDigestCoversEveryInput(t *testing.T) {
 		{"inlined runner config content", func(d *ScaleDefinition) { d.RunnerConfig = "qps: 21\n" }},
 		{"inline runner config value", func(d *ScaleDefinition) { d.Entry.Runner.Config["a"] = 9 }},
 		{"load", func(d *ScaleDefinition) { d.Entry.Load["qps"] = 21 }},
+		{"workload component", func(d *ScaleDefinition) { d.Entry.Workload.Components[0] = "gpu-operator" }},
+		{"workload config value", func(d *ScaleDefinition) { d.Entry.Workload.Config["replicas"] = 4 }},
+		{"prerequisite", func(d *ScaleDefinition) { d.Entry.Prerequisites[1].APIGroup = "other.k8s-sigs.io" }},
+		{"measurement unit", func(d *ScaleDefinition) { d.Entry.Measurements[1].Unit = "s" }},
+		// The referenced path, not its content: the content travels in
+		// RunnerConfig, and the path is a field of the entry.
+		{"runner configRef path", func(d *ScaleDefinition) { d.Entry.Runner.ConfigRef = "scale/kube-burner.yaml" }},
 		{"timeout", func(d *ScaleDefinition) { d.Entry.Timeout *= 2 }},
 		{"name", func(d *ScaleDefinition) { d.Entry.Name = "other" }},
 		{"description", func(d *ScaleDefinition) { d.Entry.Description = "changed" }},

@@ -22,6 +22,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
 	"k8s.io/client-go/kubernetes/fake"
 
 	"aicr.run/pkg/validator/ctrf"
@@ -58,5 +59,17 @@ func TestCleanupDataConfigMapsRemovesTheScaleReport(t *testing.T) {
 	}
 	if !slices.Contains(names, ctrf.ConfigMapName(runID, string(PhaseScale))) {
 		t.Error("the scale CTRF ConfigMap is not among the ones cleanup covers")
+	}
+}
+
+// TestEveryOrderedPhaseReports keeps the superset claim on v1.ReportingPhases
+// honest. v1 cannot import this package, so nothing on that side can check it:
+// add a phase to PhaseOrder and forget ReportingPhases, and its report
+// ConfigMap is written by the run and reclaimed by nobody.
+func TestEveryOrderedPhaseReports(t *testing.T) {
+	for _, p := range PhaseOrder {
+		if !slices.Contains(v1.ReportingPhases, p) {
+			t.Errorf("phase %q is in PhaseOrder but not in v1.ReportingPhases; its report ConfigMap would leak", p)
+		}
 	}
 }

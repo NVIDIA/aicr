@@ -47,15 +47,18 @@ scale:
     runner:
       type: kube-burner             # Required; must be a runner this build ships
       config: {}                    # Inline runner config, or configRef — never both
-      # configRef: scale/runner.yaml  # Clean relative path inside --data; its content is read and digested
+      # configRef: scale/runner.yaml  # Clean relative path, read from --data or the embedded data; its content is digested
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
-    disruptiveActions: []           # Required; [] declares none
-      # - operation: restart        # One of: restart
-      #   target: component:node-feature-discovery/Deployment/nfd-master
+      # config: {}                  # Workload's own surface; free-form
+    disruptiveActions:              # Required; write `disruptiveActions: []` to declare none
+      - operation: restart          # One of: restart
+        target: component:node-feature-discovery/Deployment/nfd-master
     prerequisites:
-      - kind: componentReady        # One of: apiGroupServed, componentReady, snapshot
+      - kind: componentReady        # One of: apiGroupServed, componentReady (snapshot parses but is always rejected — see below)
         componentRef: node-feature-discovery
+      # - kind: apiGroupServed
+      #   apiGroup: nfd.k8s-sigs.io   # The core group is written as ""
     load: {}                        # Runner-specific
     measurements:
       - name: nodes
@@ -66,6 +69,9 @@ scale:
         kind: podLifecycle          # One of: podLifecycle, readyTransition, runnerMeasurement
         componentRef: node-feature-discovery
         podSelector: {app: nfd-master}
+      # - name: churn-latency
+      #   kind: runnerMeasurement
+      #   measurement: podLatencyQuantiles   # The runner's own vocabulary
     passConditions:
       - observation: nfd-pods       # Must name a declared observation
         field: oomKills
@@ -79,11 +85,14 @@ build ships code that can interpret the runner's results, so the type is
 looked up in a Go dispatch table (`pkg/validator/v1/scale_runners.go`), which
 also fixes the validator image and the result-interpretation version recorded
 with every result. A type outside the table fails the scale preflight with
-`ErrCodeInvalidRequest`, offline, before any Job exists.
+`INVALID_REQUEST`, offline, before any Job exists.
+
+The image is shown as the table records it, before image tag resolution
+rewrites `:latest` (see [Image Tag Resolution](#image-tag-resolution)).
 
 | Type | Image | Interpretation version |
 |------|-------|------------------------|
-| `kube-burner` | `ghcr.io/nvidia/aicr-validators/scale` | 1 |
+| `kube-burner` | `ghcr.io/nvidia/aicr-validators/scale:latest` | 1 |
 
 The scale validator image is not published yet.
 
@@ -96,16 +105,20 @@ cannot name a namespace the recipe does not deploy into. The preflight
 resolves every target offline and rejects a component that is missing,
 disabled, or has no resolved namespace.
 
-Before any Job exists, the run logs one block per selected scenario: the
-scenario name, its definition digest, the runner and interpretation version,
-and each operation with the namespace, kind and name it resolved to. A
-scenario that declares none says so rather than printing nothing.
+When every selected scenario passes, the run logs one block per scenario
+before any Job exists: the scenario name, its definition digest, the runner and
+interpretation version, and each operation with the namespace, kind and name it
+resolved to. A scenario that declares none says so rather than printing
+nothing. If any scenario is rejected, no block is printed for any of them — the
+preflight aggregates every problem and returns before it logs.
 
 ### Definition digest
 
-Each scenario has an effective-definition digest, `sha256:<hex>` over the
-deterministic serialization of the catalog entry, the content of
-`runner.configRef` (the bytes, never the path), and the resolved targets. It
+Each scenario has an effective-definition digest, `sha256:<hex>` over a
+versioned deterministic serialization of the catalog entry, the content of
+`runner.configRef` (the bytes, never the path), and the resolved targets. The
+version stamp is hashed with them, so a later change to what a definition
+contains cannot produce the old digest for new content. It
 is stable across runs and processes, and it changes whenever any of those
 change — an edited threshold, operation or target included. `--no-cluster`
 reports it with each skipped scenario.

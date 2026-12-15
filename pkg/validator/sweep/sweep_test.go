@@ -2276,6 +2276,46 @@ func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
 	wantStatus(t, report, kindNamespace, copied.Name, StatusSkipped, reasonForeignNamespace)
 }
 
+// TestScaleLoadNamespaceOfALiveRunIsNeverDeleted pins the guard that the pod
+// check cannot supply. A scale scenario's load is typically API objects, not
+// pods, so namespaceHasLivePods reports false for a namespace a run is at that
+// moment measuring; without the run-liveness check the sweeper would delete
+// the load out from under it.
+func TestScaleLoadNamespaceOfALiveRunIsNeverDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	// No pods at all: the namespace holds generated API objects, which is
+	// exactly the case the pod guard cannot see.
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", scaleRunID)})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusSkipped, "run "+scaleRunID+" still has a validator Job")
+}
+
+// TestScaleLoadNamespaceOfADeadRunIsDeleted is the other half: the liveness
+// guard must not become a leak of its own once the run is gone.
+func TestScaleLoadNamespaceOfADeadRunIsDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", "some-other-run")})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+}
+
+// TestScaleCheckHashIsComparedCaseSensitively covers the predicate from the
+// sweep side with a label the producer would never write. An uppercased
+// namespace name cannot reach the scale predicate at all, because the prefix
+// match is case-sensitive too, so the label is what has to carry the case.
+func TestScaleCheckHashIsComparedCaseSensitively(t *testing.T) {
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+	ns.Labels[labels.ScaleCheck] = strings.ToUpper(v1.ScaleCheckHash(scaleCheck))
+	if acceptTestNamespace(ns.Name, ns.Labels) {
+		t.Error("a namespace whose check-hash label differs in case was accepted as owned")
+	}
+}
+
 // TestDataConfigMapOwnsScaleReport keeps the scale CTRF ConfigMap from
 // leaking: the scale phase is explicit-only, so it is absent from every
 // default-run phase list and easy to leave out of a recovery path.
@@ -2286,8 +2326,10 @@ func TestDataConfigMapOwnsScaleReport(t *testing.T) {
 			t.Errorf("the %s CTRF ConfigMap is not recognized as owned", phase)
 		}
 	}
-	if !dataConfigMapOwnsName(ctrf.ConfigMapName(runID, string(v1.PhaseScale)), runID) {
-		t.Error("the scale CTRF ConfigMap is not recognized as owned")
+	// A phase that writes no report must not be claimed: ownership is what
+	// licenses the delete.
+	if dataConfigMapOwnsName(ctrf.ConfigMapName(runID, "readiness"), runID) {
+		t.Error("a ConfigMap of a phase that writes no report is recognized as owned")
 	}
 	if dataConfigMapOwnsName(ctrf.ConfigMapName("another-run", string(v1.PhaseScale)), runID) {
 		t.Error("another run's scale CTRF ConfigMap is recognized as owned")

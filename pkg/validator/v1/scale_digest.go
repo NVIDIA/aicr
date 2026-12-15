@@ -27,11 +27,11 @@ import (
 // prints before the first Job and what the digest binds, so an operator reads
 // the same triple the action will be performed on.
 type ResolvedScaleTarget struct {
-	Operation    ScaleOperation  `yaml:"operation"`
-	ComponentRef string          `yaml:"componentRef"`
-	Namespace    string          `yaml:"namespace"`
-	Kind         ScaleTargetKind `yaml:"kind"`
-	Name         string          `yaml:"name"`
+	Operation    ScaleOperation  `json:"operation" yaml:"operation"`
+	ComponentRef string          `json:"componentRef" yaml:"componentRef"`
+	Namespace    string          `json:"namespace" yaml:"namespace"`
+	Kind         ScaleTargetKind `json:"kind" yaml:"kind"`
+	Name         string          `json:"name" yaml:"name"`
 }
 
 // ScaleDefinition is the effective definition of one scale scenario: the
@@ -40,21 +40,26 @@ type ResolvedScaleTarget struct {
 // against the recipe. These three together are what a reader would have to
 // inspect to know what the scenario does, so they are exactly what the digest
 // covers.
+//
+// Namespace resolution is bound only for disruptive targets. A workload or
+// observed component is carried by its componentRef, so the same definition
+// digest can describe runs that watch different namespaces: the digest
+// identifies the scenario, and the recipe says where it lands.
 type ScaleDefinition struct {
 	// Version is the digest input's own schema version. It is part of the
 	// hashed material so that a later change to what a definition contains
 	// cannot silently produce the old digest for new content.
-	Version int `yaml:"version"`
+	Version int `json:"version" yaml:"version"`
 
 	// Entry is the selected catalog entry.
-	Entry ScaleEntry `yaml:"entry"`
+	Entry ScaleEntry `json:"entry" yaml:"entry"`
 
 	// RunnerConfig is the content of Entry.Runner.ConfigRef, empty when the
 	// scenario carries its runner configuration inline or none at all.
-	RunnerConfig string `yaml:"runnerConfig,omitempty"`
+	RunnerConfig string `json:"runnerConfig,omitempty" yaml:"runnerConfig,omitempty"`
 
 	// Targets are the resolved disruptive targets, in declaration order.
-	Targets []ResolvedScaleTarget `yaml:"targets,omitempty"`
+	Targets []ResolvedScaleTarget `json:"targets,omitempty" yaml:"targets,omitempty"`
 }
 
 // ScaleDefinitionVersion is the current ScaleDefinition.Version. Bump it
