@@ -100,7 +100,7 @@ func TestGenericGB300DevicePluginMOFEDStaysOff(t *testing.T) {
 
 // TestGenericGB300MaintenanceOperatorSizing pins the network-operator values
 // that the generic GB300 recipe owns for the maintenance operator: the
-// subchart deployment is sized above its 128Mi default, and the network
+// subchart deployment is sized above its default, and the network
 // operator keeps its own node-drain path (operator.maintenanceOperator stays
 // at chart defaults). The operator is enabled for nicConfigurationOperator,
 // not to take over OFED upgrades from ofedDriver.upgradePolicy.
@@ -139,7 +139,7 @@ func TestGenericGB300MaintenanceOperatorSizing(t *testing.T) {
 		limits, _ := res["limits"].(map[string]any)
 		if limits["memory"] != "12Gi" {
 			t.Fatalf("maintenance-operator-chart.operator.resources.limits.memory = %v, want 12Gi "+
-				"(the subchart default 128Mi is below the operator's working set, about 5.1Gi at 2500 nodes)", limits["memory"])
+				"(the subchart default is below the working set of this leaf's 26.7.1 controllers, about 5.1Gi at 2500 nodes)", limits["memory"])
 		}
 
 		op, _ := values["operator"].(map[string]any)

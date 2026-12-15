@@ -45,8 +45,8 @@ spec:
   rdmaSharedDevicePlugin:
     image: k8s-rdma-shared-dev-plugin
     repository: nvcr.io/nvidia/mellanox
-    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin tag=network-operator-v26.7.1
-    version: sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e
+    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin tag=network-operator-v26.10.1
+    version: sha256:7a7be1a7a3ad4a57eaa2397ddeec23f9746a0d069fbb4b42772575104b786e11
     # periodicUpdateInterval rescans if DGX OS hotplug power saving removed
     # and later restored the CX-7.
     config: |

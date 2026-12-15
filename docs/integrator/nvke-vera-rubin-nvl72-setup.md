@@ -267,7 +267,7 @@ RBAC but leaves `/etc/cni/net.d/00-multus.conflist` on every node, which sorts
 ahead of OVN-Kubernetes and fails every subsequent pod creation cluster-wide
 with `Unauthorized`. This was observed on this cluster.
 
-**It pins network-operator 26.10.0, for thick multus.** NVKE's API server runs
+**It needs network-operator 26.10.0 or later, for thick multus.** NVKE's API server runs
 `--service-account-extend-token-expiration=false`. Thin multus copies the
 service-account token into `multus.kubeconfig` once, so after an hour every
 new pod on the node fails sandbox creation with `Unauthorized`. The thick
@@ -282,7 +282,7 @@ falling back to sysfs` and discovers every port. The fix is Mellanox
 [c27f7ae](https://github.com/Mellanox/nic-configuration-operator/commit/c27f7ae71bb65caa93a7142e06e0343156648684)
 (#499/#533), which is absent from the `ghcr.io/mellanox` `v1.3.1` images the
 other in-tree policies pin, so this leaf pins the `nvcr.io/nvidia/mellanox`
-`network-operator` release images instead (now `network-operator-v26.10.0`,
+`network-operator` release images instead (now `network-operator-v26.10.1`,
 whose release branch carries the same fallback; it has not been measured on
 this cluster). ConnectX-7 and ConnectX-8 platforms never hit this, because
 `flint` works there.
@@ -326,9 +326,9 @@ does a signed recipe attestation (`--emit-attestation`), which carries the
 - ConnectX-9 qualification and an SR-IOV/RDMA east-west fabric for
   multi-domain training.
 - A kernel-flavour measurement so `nvidia-bos-64k` can be a constraint.
-- A run of thick multus (network-operator 26.10.0) on this cluster: no
+- A run of thick multus (network-operator 26.10.1) on this cluster: no
   measurement yet shows pods still starting more than an hour after multus
-  starts, or the 26.10.0 nic-configuration-daemon discovering ConnectX-9.
+  starts, or the 26.10.1 nic-configuration-daemon discovering ConnectX-9.
 - A stable Vera Rubin NVL72 product matcher; until then, mixed GPU pools need
   `--node-selector`.
 
