@@ -102,9 +102,9 @@ ENI under default networking, or of the node's `ENIConfig` under custom
 networking.
 
 The instance security groups, found as in the [example](#example) below, are
-the right ones only when pods share the node's ENI security groups. That is the
-case without custom networking, or when an `ENIConfig` lists no
-`securityGroups`.
+the right ones only when pods share the node's ENI security groups. For pods
+without a `SecurityGroupPolicy`, that is the case without custom networking, or
+when an `ENIConfig` lists no `securityGroups`.
 
 ### Symptom and diagnosis
 
