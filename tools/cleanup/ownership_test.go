@@ -245,11 +245,9 @@ func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 
 	err := c.run(context.Background(), nil)
 
-	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-	want := "(gpu-operator/gpu-operator, gpu-operator/gpu-operator-pre, nodewright/rdma-netns-exclusive)"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("run() error = %v, want it to name %s and not the Flux release", err, want)
-	}
+	// The Flux release is not named.
+	errorstest.WantError(t, err, errors.ErrCodeUnavailable,
+		"(gpu-operator/gpu-operator, gpu-operator/gpu-operator-pre, nodewright/rdma-netns-exclusive)")
 	if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(inv.asked, want) {
 		t.Errorf("read the inventory under %q, want %q", inv.asked, want)
 	}

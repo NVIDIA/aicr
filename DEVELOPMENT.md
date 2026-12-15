@@ -1003,11 +1003,17 @@ namespace would delete the release record, so the next run would no longer see
 the release and would delete the CRDs. A release whose record helm removed
 despite the failure blocks neither.
 
-When any uninstall failed or any object is left, cleanup finishes with "AICR
-cleanup incomplete" instead of "AICR cleanup complete". It then exits
-non-zero, with an error naming the failed releases, those whose CRDs and
-namespaces were kept, and the objects left in each state. `--dry-run` changes
-nothing, so it never fails this way.
+A list that fails skips its step but does not stop cleanup, which goes on
+through the later phases. This covers listing CRDs (phase 3 deletes none),
+each validator artifact sweep, and listing namespaces for the per-run check
+namespaces. A validator artifact whose delete fails counts the same way.
+
+When any uninstall failed, any object is left, or any step was skipped,
+cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup
+complete". It then exits non-zero, with an error naming the failed releases,
+those whose CRDs and namespaces were kept, the objects left in each state,
+and each skipped step with its reason. `--dry-run` changes nothing, so it
+never fails this way.
 
 ### Debugging Tests
 

@@ -603,6 +603,28 @@ func TestRunCanceledDuringHelmListRetries(t *testing.T) {
 	}
 }
 
+// A cancel during the wait between helm list attempts ends the wait at once.
+func TestRunCanceledDuringHelmListRetryWait(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.helm.listErr = errors.New(errors.ErrCodeTimeout, "helm list did not finish")
+	f.helm.onList = func() { time.AfterFunc(20*time.Millisecond, cancel) }
+	c := f.cleaner(options{assumeYes: true})
+	c.helmListRetryWait = time.Minute
+
+	start := time.Now()
+	err := c.run(ctx, confirmed)
+
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("run() returned after %v, want it to stop waiting when canceled", elapsed)
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	if f.helm.listCalls != 1 {
+		t.Errorf("helm list calls = %d, want 1", f.helm.listCalls)
+	}
+}
+
 func TestRunReportsIncompleteCleanup(t *testing.T) {
 	uninstallErr := errors.WrapWithContext(errors.ErrCodeInternal,
 		"helm uninstall failed: failed to delete release: gpu-operator", errors.New(errors.ErrCodeInternal, "exit status 1"),
@@ -674,6 +696,65 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 				`msg="namespace still exists and is not marked for deletion" namespace=gpu-operator`,
 				`notMarkedForDeletion=[namespace/gpu-operator]`,
 			},
+		},
+		{
+			name: "namespace read-back fails",
+			opts: options{assumeYes: true, keepCRDs: true},
+			setup: func(f *fixture) {
+				f.kube.PrependReactor("get", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					if action.(k8stesting.GetAction).GetName() == "gpu-operator" {
+						return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+					}
+					return false, nil, nil
+				})
+			},
+			wantErr: []string{"not confirmed gone: namespace/gpu-operator"},
+			wantOutput: []string{
+				`stillTerminating=[] notMarkedForDeletion=[] notConfirmedGone=[namespace/gpu-operator]`,
+			},
+		},
+		{
+			name: "CRD list fails",
+			opts: options{assumeYes: true},
+			setup: func(f *fixture) {
+				f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+				})
+			},
+			wantErr: []string{"skipped: CRD deletion: listing CRDs failed"},
+			wantOutput: []string{
+				`skipped="[CRD deletion: listing CRDs failed (`,
+			},
+		},
+		{
+			name: "artifact sweep list fails",
+			opts: options{assumeYes: true},
+			setup: func(f *fixture) {
+				f.dyn.PrependReactor("list", clusterRoleBindingGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+				})
+			},
+			wantErr: []string{"skipped: validator artifact sweep of clusterrolebindings: listing failed"},
+		},
+		{
+			name: "check namespace list fails",
+			opts: options{assumeYes: true},
+			setup: func(f *fixture) {
+				f.kube.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+				})
+			},
+			wantErr: []string{"skipped: check namespace sweep: listing namespaces failed"},
+		},
+		{
+			name: "dry run never fails on a skipped list",
+			opts: options{dryRun: true},
+			setup: func(f *fixture) {
+				f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+				})
+			},
+			wantOutput: []string{`msg="AICR cleanup complete" dryRun=true`},
 		},
 		{
 			name:       "dry run never fails on what it would leave",
@@ -763,12 +844,9 @@ func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
 			opts.assumeYes = true
 			err := f.cleaner(opts).run(context.Background(), confirmed)
 
-			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
-			if err == nil || !strings.Contains(err.Error(), "helm uninstall failed for gpu-operator/gpu-operator") {
-				t.Errorf("run() error = %v, want it to name the failed release", err)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Errorf("run() error = %v, want it to contain %q", err, tt.wantErr)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, "helm uninstall failed for gpu-operator/gpu-operator")
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
 			}
 			if got := f.crdNames(t); len(got) != tt.wantCRDs {
 				t.Errorf("remaining CRDs = %q, want %d", got, tt.wantCRDs)
@@ -804,10 +882,7 @@ func TestRunReportsStuckValidationNamespace(t *testing.T) {
 	// --keep-crds and no releases leave phase 2's namespace as the only one deleted.
 	err := f.cleaner(options{assumeYes: true, keepCRDs: true}).run(context.Background(), confirmed)
 
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
-	if want := "still terminating: namespace/" + defaults.ValidationNamespace; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("run() error = %v, want it to contain %q", err, want)
-	}
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "still terminating: namespace/"+defaults.ValidationNamespace)
 }
 
 // Without helm, a release record in defaults.ValidationNamespace, which a
@@ -828,10 +903,7 @@ func TestRunWithoutHelmChecksValidationNamespace(t *testing.T) {
 
 			err := c.run(context.Background(), confirmed)
 
-			errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-			if want := "(" + defaults.ValidationNamespace + "/gpu-operator)"; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("run() error = %v, want it to name %s", err, want)
-			}
+			errorstest.WantError(t, err, errors.ErrCodeUnavailable, "("+defaults.ValidationNamespace+"/gpu-operator)")
 			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
 				t.Errorf("run mutated the cluster: %q", got)
 			}
@@ -864,10 +936,7 @@ func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
 
 			err := c.run(context.Background(), confirmed)
 
-			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
-			if want := "CRDs and the namespaces of " + key + " kept"; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("run() error = %v, want it to contain %q", err, want)
-			}
+			errorstest.WantError(t, err, errors.ErrCodeInternal, "CRDs and the namespaces of "+key+" kept")
 			if !f.namespaceExists(t, defaults.ValidationNamespace) {
 				t.Errorf("namespace %s, which holds the failed release, was deleted", defaults.ValidationNamespace)
 			}
@@ -903,6 +972,7 @@ func TestIncompleteSummary(t *testing.T) {
 		failed    []string
 		left      leftovers
 		remaining []string
+		skipped   []string
 		want      string
 	}{
 		{
@@ -921,10 +991,15 @@ func TestIncompleteSummary(t *testing.T) {
 			},
 			want: "cleanup incomplete: still terminating: namespace/a; not marked for deletion: namespace/b; not confirmed gone: customresourcedefinitions/c",
 		},
+		{
+			name:    "skipped work",
+			skipped: []string{"CRD deletion: listing CRDs failed (timeout)", "check namespace sweep: listing namespaces failed (timeout)"},
+			want:    "cleanup incomplete: skipped: CRD deletion: listing CRDs failed (timeout), check namespace sweep: listing namespaces failed (timeout)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := incompleteSummary(tt.failed, tt.left, tt.remaining); got != tt.want {
+			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.skipped); got != tt.want {
 				t.Errorf("incompleteSummary() = %q, want %q", got, tt.want)
 			}
 		})
@@ -1194,6 +1269,25 @@ func TestDeleteObjectReportsFailures(t *testing.T) {
 	f.wantOutput(t, `level=WARN msg="delete failed" resource=customresourcedefinitions name=jobsets.jobset.x-k8s.io`)
 	if strings.Contains(f.out.String(), `msg="delete failed" resource=customresourcedefinitions name=ippools`) {
 		t.Errorf("NotFound was reported as a failure\noutput:\n%s", f.out.String())
+	}
+}
+
+func TestRemoveValidatorArtifactsRecordsFailedDelete(t *testing.T) {
+	role := &unstructured.Unstructured{}
+	role.SetAPIVersion("rbac.authorization.k8s.io/v1")
+	role.SetKind("ClusterRole")
+	role.SetName("aicr-validator-run1")
+	f := newFixture(nil, role)
+	f.dyn.PrependReactor("delete", clusterRoleGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+	})
+	c := f.cleaner(options{assumeYes: true})
+
+	c.removeValidatorArtifacts(context.Background(), nil)
+
+	want := []string{"validator artifact sweep: deleting clusterroles aicr-validator-run1 failed"}
+	if !slices.Equal(c.skipped, want) {
+		t.Errorf("skipped = %q, want %q", c.skipped, want)
 	}
 }
 

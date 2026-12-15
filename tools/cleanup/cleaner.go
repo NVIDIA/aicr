@@ -129,6 +129,10 @@ type cleaner struct {
 	bundle            *bundleScope // nil without --bundle
 	namespaceWait     time.Duration
 	helmListRetryWait time.Duration
+	// skipped names the work a run left undone because a list or delete
+	// failed, each with its reason. A run that skipped anything ends
+	// incomplete.
+	skipped []string
 }
 
 func (c *cleaner) run(ctx context.Context, confirm prompt) error {
@@ -199,10 +203,11 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "cleanup interrupted")
 	}
 
-	incomplete := len(failed) > 0 || !left.empty()
+	incomplete := len(failed) > 0 || !left.empty() || len(c.skipped) > 0
 	if incomplete {
 		c.log.Warn("AICR cleanup incomplete, see the warnings above", "failedUninstalls", failed,
-			"stillTerminating", left.terminating, "notMarkedForDeletion", left.notMarked, "notConfirmedGone", left.unconfirmed)
+			"stillTerminating", left.terminating, "notMarkedForDeletion", left.notMarked, "notConfirmedGone", left.unconfirmed,
+			"skipped", c.skipped)
 	} else {
 		c.log.Info("AICR cleanup complete")
 	}
@@ -213,15 +218,15 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		c.driverGuidance()
 	}
 	if incomplete {
-		return errors.New(errors.ErrCodeInternal, incompleteSummary(failed, left, remaining))
+		return errors.New(errors.ErrCodeInternal, incompleteSummary(failed, left, remaining, c.skipped))
 	}
 	return nil
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the
-// objects not confirmed gone, and names the failed releases whose CRDs and
-// namespaces were kept.
-func incompleteSummary(failed []string, left leftovers, remaining []string) string {
+// objects not confirmed gone, names the failed releases whose CRDs and
+// namespaces were kept, and the work skipped.
+func incompleteSummary(failed []string, left leftovers, remaining, skipped []string) string {
 	var parts []string
 	if len(failed) > 0 {
 		parts = append(parts, "helm uninstall failed for "+strings.Join(failed, ", "))
@@ -241,6 +246,9 @@ func incompleteSummary(failed []string, left leftovers, remaining []string) stri
 		if len(l.objects) > 0 {
 			parts = append(parts, l.label+": "+strings.Join(l.objects, ", "))
 		}
+	}
+	if len(skipped) > 0 {
+		parts = append(parts, "skipped: "+strings.Join(skipped, ", "))
 	}
 	return "cleanup incomplete: " + strings.Join(parts, "; ")
 }
@@ -291,6 +299,19 @@ func reportedCode(err error) errors.ErrorCode {
 		return se.Code
 	}
 	return errors.ErrCodeInternal
+}
+
+// skip records work left undone, which makes the run incomplete. It records
+// nothing under --dry-run, which changes nothing and so never fails this way.
+func (c *cleaner) skip(what string, err error) {
+	if c.opts.dryRun {
+		return
+	}
+	reason := what
+	if err != nil {
+		reason += " (" + err.Error() + ")"
+	}
+	c.skipped = append(c.skipped, reason)
 }
 
 // transientCode returns the code err reports when it is ErrCodeTimeout or
@@ -592,6 +613,7 @@ func (c *cleaner) deleteCRDs(ctx context.Context) []string {
 	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Warn("could not list CRDs, skipping CRD deletion", "error", err)
+		c.skip("CRD deletion: listing CRDs failed", err)
 		return nil
 	}
 	var attempted, deleted []string
@@ -979,6 +1001,7 @@ func (c *cleaner) checkNamespaces(ctx context.Context) []string {
 	if err != nil {
 		c.log.Warn("could not list namespaces, so per-run check namespaces were not swept. Re-run cleanup once the API server is reachable",
 			"prefix", defaults.GangSchedulingTestNamespacePrefix, "error", err)
+		c.skip("check namespace sweep: listing namespaces failed", err)
 		return nil
 	}
 	var found []string

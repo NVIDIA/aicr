@@ -31,6 +31,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 var dgdGVR = schema.GroupVersionResource{Group: "nvidia.com", Version: "v1beta1", Resource: "dynamographdeployments"}
@@ -387,9 +390,7 @@ func TestRunChecksCRDWhoseDeleteTimedOut(t *testing.T) {
 
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
-	if err == nil || !strings.Contains(err.Error(), "still terminating: customresourcedefinitions/clusterpolicies.nvidia.com") {
-		t.Errorf("run() error = %v, want it to name the CRD still terminating", err)
-	}
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInternal, "still terminating: customresourcedefinitions/clusterpolicies.nvidia.com")
 	for _, line := range strings.Split(f.out.String(), "\n") {
 		if strings.Contains(line, "CRD stuck terminating") && strings.Contains(line, "name=clusterpolicies.nvidia.com") {
 			t.Errorf("tried to rescue the instances of a CRD whose delete failed: %s", line)

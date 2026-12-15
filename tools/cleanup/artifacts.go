@@ -111,6 +111,7 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 	cancel()
 	if err != nil {
 		c.log.Warn("could not list objects, skipping", "resource", s.gvr.Resource, "error", err)
+		c.skip("validator artifact sweep of "+s.gvr.Resource+": listing failed", err)
 		return
 	}
 	background := metav1.DeletePropagationBackground
@@ -122,8 +123,11 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 		if !s.match(obj) {
 			continue
 		}
-		c.deleteObject(ctx, s.gvr.Resource, s.namespace, obj.GetName(), func(ctx context.Context) error {
+		deleted := c.deleteObject(ctx, s.gvr.Resource, s.namespace, obj.GetName(), func(ctx context.Context) error {
 			return res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
 		})
+		if !deleted {
+			c.skip("validator artifact sweep: deleting "+s.gvr.Resource+" "+obj.GetName()+" failed", nil)
+		}
 	}
 }
