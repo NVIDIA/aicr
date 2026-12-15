@@ -3,8 +3,10 @@
 The `gb300-mistral-ubuntu-training` recipe targets GB300 NVL72 on Mistral
 Compute with Ubuntu. It carries the generic GB300 recipe's GPU Operator,
 node tuning, DRA driver and NVLS benchmark settings, without the Network
-Operator and NFD. This is a Preview recipe; signed validation evidence is
-pending.
+Operator and NFD. This is a Preview recipe. Signed validation evidence covers
+`gpuStack=mistral-managed`; `operator-managed` has not been validated yet (see
+the recipe's row in
+[Current Preview coordinates](recipe-development.md#current-preview-coordinates)).
 
 ## Provider-owned components
 
