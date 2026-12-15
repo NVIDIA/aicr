@@ -26,30 +26,39 @@ namespace. Its node collectors talk to receivers on other nodes:
 
 ### NKTP ports
 
-Allow these TCP ports into the pod security group of each receiver:
+Allow these TCP ports into the security group of each receiver. The node
+security group applies to a receiver on the host network; for any other
+receiver, it is the pod security group.
 
-- `4317`: OTLP gRPC (mTLS), received by the gateways and the watchdog. The node
-  collectors and their sidecars send it from every node.
-- `8443`: the daemonset target allocator (mTLS). Its Service maps port `443` to
-  pod port `8443`, so the rule needs `8443`. Each node collector fetches its
-  initial scrape config here before its Prometheus receiver finishes starting,
-  so a blocked `8443` holds up collector startup.
-- `4320`: the watchdog's receiver for the target allocators' own telemetry.
-  With `--system-node-selector`, the senders and the watchdog all run on the
-  system node group.
+| Port | Receiver | Sender | Notes |
+|------|----------|--------|-------|
+| `4317` | Gateways and watchdog | Daemonset collectors on every node, and collector sidecars | OTLP gRPC with mTLS |
+| `4317` | `lgtm` | Gateways and watchdog | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
+| `8443` | `nktp-daemonset-targetallocator` | Daemonset collectors | mTLS. Service port `443` maps to pod port `8443`. Collector startup waits for the first sync |
+| `8443` | `nktp-watchdog-targetallocator`, `nktp-large-target-metrics-targetallocator` | Watchdog and large-target collectors | mTLS, as above |
+| `4320` | Watchdog | Target allocators | Plaintext: the `otlp/insecure` receiver, with no TLS or client authentication |
+| `8080`-`8081` | Central kube-state-metrics shards (`nktp-ksm-*` Deployments) | Large-target collectors | Metrics only |
+| `9153` | CoreDNS pods | Large-target collectors | Metrics only. CoreDNS can run on any node |
+| `10249` | kube-proxy on every node | Large-target collectors | Metrics only. kube-proxy runs on the host network, so the receiver is the node security group |
 
-**Direction.** With `--system-node-selector` set, every receiver runs on the
-system node group. You need only:
+A blocked metrics-only path leaves every collector healthy, but those metrics
+silently stop.
+
+**Direction.** With `--system-node-selector` set, every NKTP receiver runs on
+the system node group, and so do the large-target collectors. You need:
 
 - every pod security group in the cluster into each pod security group that
   system nodes use, on `4317` and `8443`;
 - the pod security groups of system nodes into each other and into
-  themselves, on `4317`, `4320`, and `8443`, where they do not already admit
-  that traffic.
+  themselves, on `4317`, `4320`, `8443`, and `8080`-`8081`, where they do not
+  already admit that traffic;
+- those system pod security groups into the pod security groups of CoreDNS on
+  `9153`, and into every node security group on `10249`.
 
 Without that selector, receivers can land on any node. Then open `4317`,
-`4320`, and `8443` between every pair of pod security groups, in both
-directions, and within each.
+`4320`, `8443`, and `8080`-`8081` between every pair of pod security groups, in
+both directions, and within each. The CoreDNS and kube-proxy paths still apply.
+`4320` is plaintext, so this exposes it across every group.
 
 **Outbound rules.** These rules, like the [example](#example-nktp-rules) below,
 grant ingress to the receiver only. If a sender's pod security group restricts
@@ -139,7 +148,9 @@ real backend for that Service's ports:
 
 ```shell
 for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
-  nktp-gateway-traces-collector nktp-watchdog-collector nktp-daemonset-targetallocator; do
+  nktp-gateway-traces-collector nktp-watchdog-collector lgtm \
+  nktp-daemonset-targetallocator nktp-watchdog-targetallocator \
+  nktp-large-target-metrics-targetallocator; do
   echo "${SVC}:"
   kubectl get endpointslices -n nktp -l "kubernetes.io/service-name=${SVC}" \
     -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{"\n"}{end}'
@@ -154,20 +165,26 @@ Probe each address from a real NKTP sender pod, with an ephemeral debug
 container. It shares the pod's network namespace, so it uses that pod's ENI and
 security groups exactly, whatever selects them. Pick the sender per port:
 
-- `4317` to the gateway and watchdog addresses, and `8443` to the target
-  allocator address: from a `nktp-daemonset-collector` pod on a node outside
-  the system node group, such as a GPU node, and on a node in each other pod
-  security group.
+- `4317` to the gateway and watchdog addresses, and `8443` to
+  `nktp-daemonset-targetallocator`: from a `nktp-daemonset-collector` pod on a
+  node outside the system node group, such as a GPU node, and on a node in each
+  other pod security group.
+- `8443` to `nktp-watchdog-targetallocator` and
+  `nktp-large-target-metrics-targetallocator`: from each watchdog and
+  large-target collector pod, respectively.
+- `4317` to the `lgtm` address: from each gateway and watchdog pod.
 - `4320` to the watchdog addresses: from each target allocator pod
   (`nktp-*-targetallocator-*`). This holds with or without
   `--system-node-selector`.
+- `8080`, `9153`, and `10249` to the kube-state-metrics, CoreDNS, and node
+  addresses: from each large-target collector pod.
 
 The target allocators set `runAsNonRoot` without a numeric user, so the
 debugger must run as a non-root UID. Pass it in a partial container spec with
 `--custom`, which needs kubectl 1.31 or later:
 
 ```shell
-kubectl get pods -n nktp -o wide | grep -E 'daemonset-collector|targetallocator'  # pick a sender pod
+kubectl get pods -n nktp -o wide | grep -E 'collector|targetallocator'  # pick a sender pod
 
 cat > nktp-probe-debugger.yaml <<'YAML'
 securityContext:
@@ -188,9 +205,15 @@ command exits before its output is shown, read it with
 `kubectl logs -n nktp "${SENDER_POD}" -c <debugger container>`, using the name
 `kubectl debug` printed.
 
-Ephemeral containers are stable since Kubernetes 1.25, and `kubectl debug`
-needs `patch` on `pods/ephemeralcontainers` in `nktp`. An ephemeral container
+Ephemeral containers are stable since Kubernetes 1.25. An ephemeral container
 cannot be removed, so it stays in the pod spec until the pod is recreated.
+
+In `nktp`, `kubectl debug -i` needs `patch` on `pods/ephemeralcontainers` and
+`create` on `pods/attach`, and reading the output from the logs needs `get` on
+`pods/log`. Without `pods/attach`, the container is added but the attach is
+Forbidden. `patch` on `pods/ephemeralcontainers` in `nktp` lets its holder add a
+privileged container to the root `nktp-daemonset-collector` pod on every node.
+That is node-level access, so grant it to cluster operators only.
 
 ### Example NKTP rules
 
@@ -208,7 +231,7 @@ done
 
 # Within a system pod SG, only if it does not already admit itself. When
 # system nodes use several pod SGs, also open these ports between them.
-for PORT in 4317 4320 8443; do
+for PORT in 4317 4320 8443 8080-8081; do
   aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
     --protocol tcp --port "${PORT}" --source-group "${SYSTEM_POD_SG_ID}"
 done
