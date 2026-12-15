@@ -683,12 +683,12 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 			cond: batchv1.JobFailed,
 			pod: &corev1.PodStatus{
 				Phase: corev1.PodFailed, Reason: "Evicted",
-				ContainerStatuses: terminated(143, "Error"),
+				ContainerStatuses: terminated(3, "Error"),
 			},
 			wantGone: true,
 		},
 		{
-			name: "check on a lost node is deleted",
+			name: "lost node with no terminated record is deleted",
 			cond: batchv1.JobFailed,
 			pod: &corev1.PodStatus{
 				Phase:      corev1.PodFailed,
@@ -696,6 +696,16 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 				ContainerStatuses: []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
 					Running: &corev1.ContainerStateRunning{},
 				}}},
+			},
+			wantGone: true,
+		},
+		{
+			name: "disrupted check that exited on its own is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(3, "Error"),
 			},
 			wantGone: true,
 		},

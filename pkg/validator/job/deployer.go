@@ -469,11 +469,12 @@ func (d *Deployer) WaitForPodTermination(ctx context.Context) error {
 
 // KilledBeforeTeardown reports whether the Job WaitForCompletion last waited
 // for ended Failed because its validator pod was killed rather than exiting
-// on its own (see validatorKilled), so the check's own teardown cannot be
-// assumed to have run. It is false for a Complete Job, for a wait that
-// returned an error, and for a check that exited non-zero on its own. Call it
-// before CleanupJob deletes the pod; the pod is read as terminatedPod reads
-// it.
+// on its own, so the check's own teardown cannot be assumed to have run. The
+// pod counts as killed when no terminated validator container is recorded for
+// it, when it was evicted or carries a DisruptionTarget condition, or when the
+// validator container was OOMKilled or exited with code 137 (SIGKILL). It is
+// false for a Complete Job, for a wait that returned an error, and for a check
+// that exited non-zero on its own. Call it before CleanupJob deletes the pod.
 func (d *Deployer) KilledBeforeTeardown(ctx context.Context) bool {
 	return d.jobFailed && validatorKilled(d.terminatedPod(ctx))
 }
@@ -482,11 +483,13 @@ func (d *Deployer) KilledBeforeTeardown(ctx context.Context) bool {
 const exitCodeSIGKILL int32 = 137
 
 // validatorKilled reports whether p's validator container was killed instead
-// of exiting on its own. It was killed when p is nil or records no terminated
-// validator container (its node was lost, or the pod was removed before the
-// kubelet reported an exit), when p was evicted or carries a DisruptionTarget
-// condition, or when the container was OOMKilled or exited with SIGKILL's
-// code. Any other exit, a handled SIGTERM included, ended on its own.
+// of exiting on its own. Callers pass the pod terminatedPod returns: one whose
+// validator container terminated, or nil when none is recorded (its node was
+// lost, or the pod was removed before the kubelet reported an exit). It was
+// killed when p is nil or has no terminated validator container, when p was
+// evicted or carries a DisruptionTarget condition, or when the container was
+// OOMKilled or exited with SIGKILL's code. Any other exit, a caught or
+// uncaught SIGTERM included, ended on its own.
 func validatorKilled(p *corev1.Pod) bool {
 	cs, found := pod.ContainerStatus(p, ValidatorContainerName)
 	if !found || cs.State.Terminated == nil {

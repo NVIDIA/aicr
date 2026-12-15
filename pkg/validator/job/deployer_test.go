@@ -1474,17 +1474,18 @@ func TestValidatorKilled(t *testing.T) {
 	}{
 		{name: "no pod", pod: nil, want: true},
 		{name: "exited non-zero on its own", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, "Error")})},
-		{name: "handled SIGTERM", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(143, "Error")})},
+		{name: "handled SIGTERM", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(3, "Error")})},
+		{name: "unhandled SIGTERM (143)", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(143, "Error")})},
 		{name: "exited zero", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(0, "Completed")})},
 		{name: "OOMKilled", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}), want: true},
 		{name: "OOMKilled with another exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, containerReasonOOMKilled)}), want: true},
 		{name: "SIGKILL exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, "Error")}), want: true},
-		{name: "evicted", pod: killedTestPod(corev1.PodStatus{Reason: podReasonEvicted, ContainerStatuses: terminatedValidator(143, "Error")}), want: true},
+		{name: "evicted", pod: killedTestPod(corev1.PodStatus{Reason: podReasonEvicted, ContainerStatuses: terminatedValidator(3, "Error")}), want: true},
 		{
 			name: "disruption target",
 			pod: killedTestPod(corev1.PodStatus{
 				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
-				ContainerStatuses: terminatedValidator(143, "Error"),
+				ContainerStatuses: terminatedValidator(3, "Error"),
 			}),
 			want: true,
 		},
