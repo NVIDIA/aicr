@@ -140,7 +140,8 @@ const (
 // metric change carries a generation the validator increments; the mounted
 // ConfigMap file and a POST to /value both hold "<value> <generation>", and
 // the server serves the newer of the two, re-reading the file on every
-// request. A file update replaces a pushed value only when its generation is
+// request and deciding under the same lock that guards pushes, so a
+// concurrent projection cannot make a read serve a value it no longer holds. A file update replaces a pushed value only when its generation is
 // at least the pushed one, so a delayed projection of an older ConfigMap
 // version cannot undo a newer push, while a pod that missed a push still
 // converges on the ConfigMap. A push older than what the pod holds gets 409.
@@ -180,13 +181,15 @@ def read_file():
     with open(VALUE_FILE) as f:
         return parse_update(f.read())
 
-def current():
+# Call with lock held: the file read and the choice against pushed are one
+# critical section, so no value read before a concurrent update is served
+# after it.
+def current_locked():
     global pushed
     from_file = read_file()
-    with lock:
-        if pushed is not None and pushed[1] > from_file[1]:
-            return pushed
-        pushed = None
+    if pushed is not None and pushed[1] > from_file[1]:
+        return pushed
+    pushed = None
     return from_file
 
 class Handler(BaseHTTPRequestHandler):
@@ -207,23 +210,25 @@ class Handler(BaseHTTPRequestHandler):
             update = parse_update(self.rfile.read(length).decode("ascii"))
         except (UnicodeDecodeError, ValueError) as e:
             return self.reply(400, "text/plain", (str(e) + "\n").encode())
-        try:
-            held = current()
-        except (OSError, ValueError) as e:
-            return self.reply(503, "text/plain", (str(e) + "\n").encode())
         with lock:
-            if pushed is not None and pushed[1] > held[1]:
-                held = pushed
-            if update[1] < held[1]:
-                return self.reply(409, "text/plain", ("stale generation %d, holding %d\n" % (update[1], held[1])).encode())
-            pushed = update
-        self.reply(200, "text/plain", ("%r %d\n" % update).encode())
+            try:
+                held = current_locked()
+            except (OSError, ValueError) as e:
+                code, body = 503, (str(e) + "\n").encode()
+            else:
+                if update[1] < held[1]:
+                    code, body = 409, ("stale generation %d, holding %d\n" % (update[1], held[1])).encode()
+                else:
+                    pushed = update
+                    code, body = 200, ("%r %d\n" % update).encode()
+        self.reply(code, "text/plain", body)
 
     def do_GET(self):
         if self.path not in ("/healthz", "/metrics"):
             return self.reply(404, "text/plain", b"not found\n")
         try:
-            value = current()[0]
+            with lock:
+                value = current_locked()[0]
         except (OSError, ValueError) as e:
             return self.reply(503, "text/plain", (str(e) + "\n").encode())
         if self.path == "/healthz":

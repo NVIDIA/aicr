@@ -2291,10 +2291,13 @@ func TestProxyHPAMetricPusher(t *testing.T) {
 
 // hpaProbeHarness loads hpaMetricServerScript without starting its server and
 // drives its handler through the steps in HPA_TEST_STEPS (JSON), with no
-// socket: each request is a handler instance over in-memory streams. It exits
-// non-zero on the first step whose status or body differs.
+// socket: each request is a handler instance over in-memory streams. A "race"
+// step serves a GET whose first file read is hooked: right after it, the file
+// takes the step's body (a kubelet projection) and a concurrent /healthz
+// runs, given up to half a second before the GET decides. It exits non-zero
+// on the first step whose status or body differs.
 const hpaProbeHarness = `
-import email.message, io, json, os, sys
+import email.message, io, json, os, sys, threading
 g = {"__name__": "hpa_probe_harness"}
 exec(compile(os.environ["HPA_METRIC_SERVER"], "hpa-metric-server", "exec"), g)
 Handler = g["Handler"]
@@ -2316,7 +2319,32 @@ def call(method, path, body, length, token):
     head, _, payload = h.wfile.getvalue().partition(b"\r\n\r\n")
     return int(head.split(b" ", 2)[1]), payload.decode()
 
+def race(path, projection):
+    original, state = g["read_file"], {"hooked": False}
+    def hooked():
+        result = original()
+        if not state["hooked"]:
+            state["hooked"] = True
+            with open(os.environ["HPA_METRIC_FILE"], "w") as f:
+                f.write(projection)
+            state["thread"] = threading.Thread(target=call, args=("GET", "/healthz", None, None, None))
+            state["thread"].start()
+            state["thread"].join(0.5)
+        return result
+    g["read_file"] = hooked
+    try:
+        return call("GET", path, None, None, None)
+    finally:
+        g["read_file"] = original
+        state["thread"].join(5)
+
 for i, step in enumerate(json.loads(os.environ["HPA_TEST_STEPS"])):
+    if step["op"] == "race":
+        status, payload = race(step["path"], step["body"])
+        if status != step["status"] or step.get("want", "") not in payload:
+            print("step %d %s: got %d %r, want %d containing %r" % (i, json.dumps(step), status, payload, step["status"], step.get("want", "")))
+            sys.exit(1)
+        continue
     if step["op"] == "file":
         with open(os.environ["HPA_METRIC_FILE"], "w") as f:
             f.write(step["body"])
@@ -2334,7 +2362,10 @@ print("ok")
 // python3 (skipped when absent). The gauge follows the mounted file; the newer
 // generation wins between the file and a push, so a delayed projection of an
 // older ConfigMap version cannot undo a newer push, a stale push is refused
-// with 409, and a pod that missed a push still converges on the ConfigMap.
+// with 409, and a pod that missed a push still converges on the ConfigMap. A
+// scrape decides against the file it read and the pushed value in one
+// critical section, so a projection and a concurrent read landing between
+// its read and its decision cannot make it serve the older value.
 // Writes need the token (401 without it or with a wrong one) while reads stay
 // open, and malformed pushes get 400, 411 or 413.
 func TestHPAMetricServerScript(t *testing.T) {
@@ -2377,6 +2408,11 @@ func TestHPAMetricServerScript(t *testing.T) {
 			file("1 0"), post("100 1", 200, "100.0 1"), post("2 2", 200, "2.0 2"),
 			file("100 1"), get("/metrics", 200, gauge("2.0")),
 			file("2 2"), get("/metrics", 200, gauge("2.0")),
+		}},
+		{name: "a projection racing a scrape cannot make it serve the older value", steps: []step{
+			file("1 0"), post("100 1", 200, "100.0 1"), post("2 2", 200, "2.0 2"), file("100 1"),
+			{Op: "race", Path: "/metrics", Body: str("2 2\n"), Status: 200, Want: gauge("2.0")},
+			get("/metrics", 200, gauge("2.0")),
 		}},
 		{name: "a stale push is refused and ignored", steps: []step{
 			file("1 0"), post("2 2", 200, "2.0 2"), post("100 1", 409, "stale generation 1"), get("/metrics", 200, gauge("2.0")),
