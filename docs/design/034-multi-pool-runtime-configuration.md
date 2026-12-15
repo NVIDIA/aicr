@@ -78,19 +78,27 @@ remain available.
 
 ## Proposed Decision
 
-Add one recipe-time input, `--pool-config pools.yaml`, describing named pools.
-Shared preparation code distributes its settings to the consuming components'
-existing overrides and saves the effective configuration in the recipe. Catalog
-templates generate shared configuration once and pool-selected resources where
-the component supports them, including one non-default `NVIDIADriver` resource
-per pool and the required network and node-module resources.
+Add one recipe-time input, `--pool-config pools.yaml`, describing named pools
+and their criteria. AICR selects catalog configuration for each pool, combines
+the results into one recipe, and generates shared components once alongside
+pool-targeted resources. Hardware-specific driver, kernel, fabric and tuning
+defaults come from the catalog; the input supplies pool identity, placement,
+site-specific settings and supported overrides.
 
-The pool input preserves the hardware, OS, kernel and software settings supplied
-or resolved through existing AICR configuration. This ADR does not redefine OS
-selection or add a matcher. Catalog entries define which pool settings each
-component accepts and how they map to chart values and Kubernetes resources.
-Preparation applies those mappings and selectors across the affected components;
-it does not independently resolve and compose a recipe for each pool.
+Reuse AICR's existing criteria selection and overlay resolution for each pool,
+with the service selected on the recipe request. New composition code must
+preserve pool-specific settings and dependencies, reconcile shared components,
+and reject conflicting shared settings rather than choosing by pool order.
+Catalog mappings translate the selected configuration into chart values and
+Kubernetes resources. This requires per-pool resolution and composition, not
+just a file-loading option; it does not replace the existing matcher or redefine
+OS selection.
+
+Each pool can specify its own intent to select catalog configuration. Broader
+support for mixed-intent workload platforms, including changes to their shared
+services and cluster-wide policies, is a separate effort. This proposal reports
+conflicting shared settings; it does not establish that arbitrary platform
+combinations can coexist.
 
 ### User workflow
 
@@ -103,8 +111,8 @@ aicr bundle --recipe recipe.yaml --deployer helm --output ./legacy-bundle
 
 For multiple independently configured pools, create `pools.yaml` and use the
 proposed interface below. The `--pool-config` option requires implementation;
-its file-loading behavior belongs in the shared library used by the CLI, SDK
-and API.
+pool-file loading, per-pool catalog selection and composition belong in the
+shared library used by the CLI, SDK and API.
 
 ```bash
 aicr recipe --service nvke --pool-config pools.yaml --output recipe.yaml
@@ -133,9 +141,10 @@ for each cluster.
 
 ### Proposed pool input contract
 
-Keep service selection on the recipe request (`--service nvke`). Record each
-pool's hardware/software context using existing AICR criteria field names and
-values, alongside its explicit component settings.
+Keep service selection on the recipe request (`--service nvke`). Each pool's
+criteria select catalog configuration using existing field names and
+values. Keep reusable hardware/software defaults in the catalog, with
+cluster-specific settings and supported overrides in the pool input.
 
 | Field | Requirement and meaning |
 |---|---|
@@ -143,16 +152,17 @@ values, alongside its explicit component settings.
 | `shared` | Optional map keyed by catalog component name. Supported shared settings, such as toolkit or Multus settings, otherwise use catalog defaults. |
 | `pools` | Nonempty list of independently configured pools; order has no meaning. |
 | `pools[].name` | Required, unique DNS label. Stable identity for generated driver, tuning and network resources. |
-| `pools[].criteria` | Required `accelerator`, `os` and `intent`; optional `platform`. Preserve the existing hardware/software context for component configuration and image targets, without introducing new matching or OS-selection behavior. |
+| `pools[].criteria` | Required `accelerator`, `os` and `intent`; optional `platform`. Together with the request-level service, select each pool’s catalog overlays and effective settings using existing resolution rules. |
 | `pools[].nodeSelector` | Required string map containing `poolLabelKey`. Placement for driver resources, tuning, network policies and supported workload templates. |
 | `pools[].tolerations` | Optional; use mapped catalog defaults when absent and preserve an explicit empty list. Shared controller placement remains separate. |
-| `pools[].driver` | Explicit string `version` required; other supported `NVIDIADriver.spec` fields use independent catalog defaults. AICR owns `default: false` and `nodeSelector`. |
-| `pools[].rdma` | Optional fabric settings; absent means no pool-specific RDMA resources. IB rails use `name`, `rootDevices`, `subnet` and `gateway`, with optional `numVfs`, `mtu` and `perNodeBlockSize`. `networkNamespace` selects the attachment namespace. Other fabric modes need explicit mappings. |
+| `pools[].driver` | Optional supported overrides of catalog-derived driver settings; the effective configuration must include a driver version. AICR owns `default: false` and `nodeSelector`. |
+| `pools[].rdma` | Cluster-specific fabric inputs and supported overrides of catalog-derived fabric settings. Omission does not disable a catalog-selected fabric; missing required site inputs are errors. IB rails use `name`, `rootDevices`, `subnet` and `gateway`, with optional `numVfs`, `mtu` and `perNodeBlockSize`. `networkNamespace` selects the attachment namespace. Other fabric modes need explicit mappings. |
 | `pools[].components` | Optional map keyed by catalog component name for additional pool-specific tuning, health, DRA or workload settings. Only fields with defined mappings and type checks are accepted. |
-| `pools[].objects` | Optional pool-owned ConfigMaps supplying referenced driver kernel/configuration data, with explicit names and namespaces. |
+| `pools[].objects` | Optional additional pool-owned ConfigMaps with explicit names and namespaces. Reusable kernel/configuration data comes from the selected catalog configuration. |
 
 For example, pool identity need not encode the GPU model. This proposed input
-illustrates two pools and one IB rail; existing catalog requirements still apply:
+illustrates two catalog selections and site inputs for one IB rail; it is a
+fragment, not a complete deployment configuration:
 
 ```yaml
 poolLabelKey: example.com/gpu-pool
@@ -160,7 +170,6 @@ pools:
   - name: training-a
     criteria: {accelerator: gb200, os: ubuntu, intent: training}
     nodeSelector: {example.com/gpu-pool: training-a}
-    driver: {version: "580.173.02"}
     rdma:
       rails:
         - name: rail-0
@@ -171,13 +180,17 @@ pools:
   - name: training-b
     criteria: {accelerator: gb300, os: ubuntu, intent: training}
     nodeSelector: {example.com/gpu-pool: training-b}
-    driver: {version: "595.91.07"}
 ```
+
+The catalog supplies each pool's driver version, kernel settings and fabric
+requirements. Supply any additional devices and addressing required by the
+selected configurations; supported overrides can change catalog defaults.
 
 Input processing follows these rules:
 
-- Default each pool independently, then apply its explicit values. Within a
-  pool, nested objects and lists replace their default counterparts; nothing
+- Resolve each pool independently from the catalog, then apply its supported
+  explicit overrides. Within a pool, nested objects and lists replace their
+  default counterparts; nothing
   is inherited from another pool. This is separate from AICR's existing deep
   merging of component override maps, which remains unchanged.
 - Retain explicit false and empty values. Require complete structured
@@ -212,7 +225,9 @@ contains the GB200 kernel ConfigMap and four IB rails. It generates:
 The [experiment's README](https://github.com/marklee77/aicr/blob/13ee8ae953e44f099f4150901bd81e38b37b538b/examples/nvke-multi-pool/README.md)
 provides runnable commands using a candidate binary, an opt-in catalog and
 bundle-time `--set-file` arguments. Its input format does not implement the
-proposed criteria/shared/component model or the recipe-time flag.
+proposed per-pool catalog selection, shared/component model or recipe-time
+flag. It supplies hardware settings explicitly and is not evidence that the
+proposed selection and composition are implemented.
 Local rendering, independence and persistence checks support the generation
 approach. Their detailed results and limitations belong with the implementation
 PR; deployment and hardware qualification remain separate.
@@ -220,12 +235,14 @@ PR; deployment and hardware qualification remain separate.
 ### Required AICR changes
 
 Reuse existing component overrides, manifest rendering and recipe serialization.
-Pool preparation and field mappings must cover the following areas:
+Per-pool catalog resolution, composition and field mappings must cover the
+following areas:
 
 | Area / code | Required change |
 |---|---|
 | Catalog: `recipes/overlays/`, `recipes/components/` | Add pool-capable templates/defaults for driver, network and node-software resources. Generate shared components once; include components according to requested capabilities. |
-| Recipe input: [CLI](../../pkg/cli/recipe.go), [configuration](../../pkg/config/config.go), [shared client](../../pkg/client/v1/) | Read/check one pool file, distribute settings to consuming component overrides and retain them in the recipe. |
+| Recipe input: [CLI](../../pkg/cli/recipe.go), [configuration](../../pkg/config/config.go), [shared client](../../pkg/client/v1/) | Read/check one pool file and invoke shared per-pool resolution/composition; retain inputs and effective settings in the recipe. |
+| Resolution and composition: [recipe engine](../../pkg/recipe/), [shared client](../../pkg/client/v1/) | Select catalog configuration for each pool with existing criteria resolution. Preserve pool-specific settings and dependencies; combine shared components once and reject conflicts. |
 | Preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Apply the pool defaulting rules separately from component override merging. Check names/resource identities, selectors, types, auxiliary-reference ownership and known API constraints. Configure driver-CR mode without a default resource. |
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Preserve caller-owned inputs and effective settings. Rebundling must reproduce configuration without the pool file; enforce the reader compatibility requirements below. |
 | Placement: catalog and [component helpers](../../pkg/component/overrides.go) | Extend generation beyond the cluster-wide `acceleratedNodeSelector` and tolerations. Retain supplied or resolved hardware/software settings and target the appropriate pool without duplicating shared controllers. |
@@ -298,7 +315,7 @@ gate acceptance of this generation design.
 | Strategy | Assessment |
 |---|---|
 | GPU Operator `extraObjects` with an internal template include | Demonstrated generation, but couples maintained configuration to a private chart template and defers checks to Helm. |
-| Resolve each pool and compose the results | Retain if independently selected recipes/stacks exceed component configuration. It requires reconciling shared settings/dependencies and recording which resources belong to each pool, with result-format changes across CLI, SDK, API, bundler and readers under [ADR-022](022-artifact-maturity-and-deprecation.md) and [ADR-018](018-class-partitioned-bundles.md). |
+| Treat criteria as metadata and hand-write pool settings | Avoids per-pool selection but duplicates catalog-owned hardware/software configuration in each cluster input. Criteria must instead select the catalog configuration. |
 | Independent complete bundles per pool | Duplicates ownership of shared operators and other cluster-wide resources. |
 | Pool-aware replacement matcher | Changes matching and overlay behavior without a demonstrated need. |
 
