@@ -3040,14 +3040,15 @@ Every stock recipe installs it except `ocp` and
   which their kubelet certificates cannot pass. On EKS it runs on the host network, so it can reach
   kubelets when VPC CNI custom networking puts pods in a different security
   group from their nodes.
-  Where node groups sit in separate, allowlisted security groups, open NKTP's
-  collector ports between them, or `nktp-daemonset-collector` crash-loops. See
-  [NKTP Collector Traffic](../integrator/eks-dynamo-networking.md#nktp-collector-traffic).
   Where a cluster already serves the resource metrics API, such as an OKE or
   EKS cluster with the metrics-server add-on, turn the bundled one off with
   `--set nktp:metrics-server.enabled=false`. Both register the same
   `v1beta1.metrics.k8s.io` APIService, and Helm fails the `nktp` release on one
   it does not own.
+- On EKS, where node groups sit in separate, allowlisted security groups, open
+  NKTP's collector ports between their pod security groups, or
+  `nktp-daemonset-collector` crash-loops. See
+  [NKTP Collector Traffic](../integrator/eks-dynamo-networking.md#nktp-collector-traffic).
 - On Kind, each central collector runs one replica.
 - On RKE2 and CKS, its `node-exporter` listens on port 9110, since some RKE2
   hosts and CoreWeave's own exporter use 9100.

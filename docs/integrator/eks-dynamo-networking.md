@@ -13,82 +13,147 @@ networking with an allowlist per group. It covers:
 ## NKTP Collector Traffic
 
 Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
-namespace. Its collectors talk to each other across node groups:
+namespace. Its node collectors talk to receivers across node groups:
 
 - `nktp-daemonset-collector` runs on every node. It exports OTLP to the
-  `nktp-gateway-{metrics,logs,traces}-collector` gateways and to
-  `nktp-watchdog-collector`.
-- The gateways and the watchdog run on the system node group, through
-  `--system-node-selector`.
-- Each collector's sidecar forwards the collector's own telemetry to the
-  watchdog, and the target allocators send theirs there too.
+  `nktp-gateway-{metrics,logs,traces}-collector` gateways, and its sidecar
+  exports the collector's own telemetry to `nktp-watchdog-collector`.
+- Each node collector fetches its scrape targets from
+  `nktp-daemonset-targetallocator`.
+- The target allocators send their own telemetry to the watchdog.
+- With `--system-node-selector`, the gateways, the watchdog, and every target
+  allocator run on the system node group.
 
-Allow these TCP ports between the security groups of every node group, in both
-directions, and from each group to itself:
+### NKTP ports
 
-- `4317` and `4318`: OTLP gRPC and HTTP, received by the daemonset collector.
-  The gateways and the watchdog receive OTLP gRPC on `4317`.
+Allow these TCP ports into the security group of the group that hosts the
+receiver:
+
+- `4317`: OTLP gRPC (mTLS), received by the gateways and the watchdog. The node
+  collectors and their sidecars send it from every node.
+- `8443`: the daemonset target allocator (mTLS). Its Service maps port `443` to
+  pod port `8443`, so the rule needs `8443`. Each node collector fetches its
+  initial scrape config here before its Prometheus receiver finishes starting,
+  so a blocked `8443` fails collector startup on GPU nodes.
 - `4320`: the watchdog's receiver for the target allocators' own telemetry.
-- `8888`: collector self-monitoring.
-- `13133`: the collectors' `health_check` extension, which their probes call.
+  With `--system-node-selector`, the senders and the watchdog share the system
+  group, so this is traffic within one group.
 
-**Symptom when a port is blocked.** `nktp-daemonset-collector` crash-loops on
-some or all nodes:
+**Direction.** With `--system-node-selector` set, every receiver is on the
+system group. You need only:
+
+- every other node group into the system group, on `4317` and `8443`;
+- the system group into itself, on `4317`, `4320`, and `8443`, if it does not
+  already admit traffic from itself.
+
+Without that selector, receivers can land on any node group. Then open `4317`,
+`4320`, and `8443` in both directions between every pair of node groups, and
+within each group.
+
+**Kubelet probes.** The kubelet probes each collector's `health_check`
+extension on `13133` and its sidecar's on `13134`, from the node that hosts the
+pod. This is not traffic between node groups. It matters only when pod security
+groups differ from node security groups: then allow `13133`-`13134` from the
+node security group into the pod security group.
+
+### Use the pod security groups
+
+With VPC CNI custom networking, pods sit on secondary ENIs whose security
+groups come from the `ENIConfig`, not from the instance. A rule on the instance
+security group can succeed while the connection to the pod still times out.
+
+Find the security groups on the pod ENIs at both ends, and use those as both
+`--group-id` and `--source-group`:
+
+```shell
+# Security groups per ENIConfig
+kubectl get eniconfigs -o custom-columns=NAME:.metadata.name,SG:.spec.securityGroups
+
+# Or the security groups on the ENI that carries a given pod IP
+POD_IP="10.0.12.34"  # replace with the IP of a pod in the node group
+aws ec2 describe-network-interfaces \
+  --filters "Name=addresses.private-ip-address,Values=${POD_IP}" \
+  --query "NetworkInterfaces[*].Groups[*].GroupId" --output text
+```
+
+The instance security groups, found as in the [example](#example) below, are
+the right ones only when pods share the node's ENI security groups. That is the
+case without custom networking, or when an `ENIConfig` lists no
+`securityGroups`.
+
+### Symptom and diagnosis
+
+`nktp-daemonset-collector` crash-loops on some or all nodes:
 
 ```text
 Startup probe failed: HTTP probe failed with statuscode: 503
 ```
 
-Its log shows OTLP exports to a gateway or watchdog Service timing out:
+Its log may show OTLP exports to a gateway or watchdog Service timing out:
 
 ```text
 dial tcp <gateway ClusterIP>:4317: i/o timeout
 ```
 
-Each gateway and the watchdog keep a replica wherever it was scheduled. The
-ClusterIP sends a share of connections to a replica behind a security group
-that does not admit the port. Those exports time out, the `health_check`
-extension returns 503, and the startup probe restarts the collector.
+A timeout like this shows that the export path to at least one replica is
+blocked. The ClusterIP spreads connections across replicas, so only those to a
+replica behind a restrictive security group fail. Whether a cluster hits it
+depends on where replicas are scheduled, so a passing install does not prove
+the rules are in place.
 
-Whether a cluster hits this depends on scheduling. A run where no replica lands
-behind the restrictive group passes, so a passing install does not prove the
-rules are in place.
+For a startup 503, also check whether the collector finished its initial sync
+with the target allocator on `8443`. The pinned collector's `health_check`
+reports pipeline readiness, so a receiver that has not started keeps it at 503.
 
-**Check reachability.** Probe each gateway and watchdog pod IP from a pod
-pinned to a node in each other node group. Target the pod IP, not the Service,
-so every replica is tested:
+### Check reachability
 
-```shell
-kubectl get pods -n nktp -o wide | grep -E 'gateway|watchdog'  # note each pod IP
-
-TARGET_POD_IP="10.0.12.34"                # replace with a pod IP from the output above
-SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with a node in another node group
-kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
-  --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
-  -- nc -zv -w 5 "${TARGET_POD_IP}" 4317
-```
-
-Repeat for `4320` against the watchdog pod IPs. A timeout on one replica, with
-others reachable, is this failure.
-
-**Example rule.** Find each node group's security group as in the
-[example](#example) below, then open the ports in both directions for every
-pair of node groups:
+List the backends of each receiver Service. Every address listed is a real
+backend for that Service's ports:
 
 ```shell
-SYSTEM_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with the SG of the system node group
-WORKER_SG_ID="sg-0fedcba9876543210"   # replace with the SG of another node group
-
-for PORT in 4317-4318 4320 8888 13133; do
-  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_SG_ID}" \
-    --protocol tcp --port "${PORT}" --source-group "${WORKER_SG_ID}"
-  aws ec2 authorize-security-group-ingress --group-id "${WORKER_SG_ID}" \
-    --protocol tcp --port "${PORT}" --source-group "${SYSTEM_SG_ID}"
+for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
+  nktp-gateway-traces-collector nktp-watchdog-collector nktp-daemonset-targetallocator; do
+  echo "${SVC}:"
+  kubectl get endpointslices -n nktp -l "kubernetes.io/service-name=${SVC}" \
+    -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
 done
 ```
 
-If a security group does not already admit traffic from itself, add the same
-ports with `--source-group` set to its own ID.
+Probe each address from a pod pinned to a node in each other node group. Use
+`4317` for the gateway and watchdog addresses, `4320` for the watchdog
+addresses, and `8443` for the target allocator addresses:
+
+```shell
+TARGET_POD_IP="10.0.12.34"                # replace with an address from the output above
+PORT="4317"                               # replace with the port under test
+SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with a node in another node group
+kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
+  --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
+  -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
+```
+
+A timeout on one address, with others reachable, is this failure.
+
+### Example NKTP rules
+
+With `--system-node-selector` set, using pod security group IDs:
+
+```shell
+SYSTEM_POD_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with the pod SG of the system node group
+WORKER_POD_SG_ID="sg-0fedcba9876543210"   # replace with the pod SG of another node group
+
+# Every other node group into the system group; repeat for each worker pod SG.
+for PORT in 4317 8443; do
+  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${WORKER_POD_SG_ID}"
+done
+
+# Within the system group, only if its pod SG does not already admit itself.
+for PORT in 4317 4320 8443; do
+  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${SYSTEM_POD_SG_ID}"
+done
+```
 
 ## Dynamo and Conformance Check Traffic
 
