@@ -639,8 +639,7 @@ own failures. A security finding opens an issue and posts to Slack at once, and
 an operational one opens an issue after three failed runs in a row. That count
 reads the workflow's own run history, and a failed read counts nothing, so a
 GitHub API outage that fails both the run and that read reports nowhere, and the
-notifier does not post it either. The operator nightly's failure posts through
-`main-red-notify.yaml`, which ignores a timeout and a run that never started.
+notifier does not post it either.
 
 A run that would post stays quiet when the previous run would also have posted
 by the rules above, completed on the same UTC date, and the notifier's run for
@@ -708,9 +707,8 @@ watched, saying which of its failures reach someone and how. A workflow that
 posts only when it succeeds is not exempt. The test also fails on an exemption
 that names no scheduled workflow, so when you rename an exempt workflow, rename
 its `scheduledRunNotifyExempt` entry too, or remove the entry if you add the new
-name to the `workflows:` list instead. A watched workflow that
-`main-red-notify.yaml` also watches must be listed in `POSTED_BY_MAIN_RED` in
-the notifier's decide step, so its failure posts once.
+name to the `workflows:` list instead. The test also fails on a workflow that
+`main-red-notify.yaml` watches too, since its failure would post twice.
 
 UAT Nightly Batch is exempt. One failing cell fails the whole batch, so it often
 fails, and a message for each failure would repeat the UAT Status Dashboard's
