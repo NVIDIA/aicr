@@ -27,8 +27,10 @@ import (
 )
 
 // validatorJobHooks lets a caller of runValidatorJob stamp and clean up around
-// the shared Job lifecycle without restating it. Every field is optional; a
-// nil hook is simply not called.
+// the shared Job lifecycle without restating it. afterCapture and
+// afterTermination are optional, and a nil one is not called. onInterrupt is
+// required: it is the only path that finalizes a canceled phase, so a nil one
+// panics rather than drop the partial result on the floor.
 type validatorJobHooks struct {
 	// afterCapture runs on the captured result before it is recorded, within
 	// the capture budget. It must not block on cluster work.
@@ -37,7 +39,8 @@ type validatorJobHooks struct {
 	// afterTermination runs once the pod is terminal on the uninterrupted
 	// path, after the verdict is recorded. waitErr is the completion wait's
 	// error, nil when the Job finished on its own. It is not called on the
-	// interrupted paths, which have no budget for it.
+	// interrupted paths, which have no budget for it, nor when cleanup is
+	// disabled, which leaves the Job and its workload standing on purpose.
 	afterTermination func(ctx context.Context, waitErr error, result *ctrf.ValidatorResult)
 
 	// onInterrupt finalizes the phase once cancellation is observed, within
