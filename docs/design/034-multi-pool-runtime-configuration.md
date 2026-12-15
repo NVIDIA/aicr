@@ -129,7 +129,10 @@ Changes needed for coexistence remain a separate effort.
 
 - Require stable pool names and a common membership label with a distinct value
   per pool, making selectors disjoint. Additional selector labels narrow
-  placement; empty or ambiguous definitions are errors.
+  placement; empty or ambiguous definitions are errors. NVKE provisioning must
+  apply the pool membership label at node creation and preserve the same pool
+  identity on replacement nodes. AICR consumes these labels; it does not assign
+  or repair them.
 - Emit shared GPU Operator and NFD configuration once and separate pool resources.
   NVKE's deployment executor applies those artifacts; AICR generation does not
   choose or add another installer.
@@ -281,7 +284,11 @@ following areas:
 ### Configuration generation for affected software
 
 Compare generated output with existing single-configuration references to check
-that the pool path preserves supplied settings.
+that the pool path preserves supplied settings. The component-sharing boundaries
+below remain provisional pending the narrow GB200/GB300 runtime experiment in
+the broader roadmap. That experiment qualifies the proposed sharing assumptions;
+it does not gate the core pool-input/catalog-resolution contract or local
+generation checks.
 
 | Component | Required generation behavior |
 |---|---|
