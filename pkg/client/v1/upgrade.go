@@ -479,8 +479,9 @@ const reasonStampedPassedOver = "stamped-passed-over"
 
 // warnUnattributedRemovals warns about ordinary removed rows whose
 // ownership a Helm-sourced cluster read cannot establish. It changes no
-// row: attribution is by release name (namespace-composed under flux,
-// namespace only a tiebreak among same-named installs elsewhere), and an
+// row: attribution is by release name (namespace-composed under flux;
+// namespace only a tiebreak among same-named installs under helm,
+// helmfile, terraform, and fleet), and an
 // absent stamp proves
 // nothing either way, because AICR's default bundles install upstream
 // charts directly with no wrapper stamp (as do pre-stamp installs), so
