@@ -104,7 +104,18 @@ func listRunJobs(ctx context.Context, kube kubernetes.Interface) (*batchv1.JobLi
 // old enough to delete), which the Run:ai residue pass needs: objects inside
 // an accepted namespace are the namespace delete's business, not the object
 // pass's.
-func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Options) ([]Object, map[string]bool, error) {
+//
+// live is the set of run IDs that still have a validator Job. A namespace
+// carrying one is never deleted: the pod guard below it cannot stand in for a
+// run whose load is API objects rather than pods, which a scale scenario's
+// namespace typically holds.
+func planCheckNamespaces(
+	ctx context.Context,
+	kube kubernetes.Interface,
+	o Options,
+	live map[string]bool,
+) ([]Object, map[string]bool, error) {
+
 	callCtx, cancel := apiCallCtx(ctx)
 	defer cancel()
 	list, err := kube.CoreV1().Namespaces().List(callCtx, metav1.ListOptions{LabelSelector: testNamespaceSelector})
@@ -135,6 +146,15 @@ func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Optio
 			obj.Reason = reasonForeignNamespace
 		default:
 			accepted[ns.Name] = true
+			if runID := ns.Labels[labels.RunID]; live[runID] {
+				// Age says nothing while the run is still going, and the pod
+				// guard below is vacuous for a namespace holding no pods, so
+				// this is the only thing standing between a running scale
+				// scenario and the deletion of the load it is measuring.
+				obj.Status = StatusSkipped
+				obj.Reason = "run " + runID + " still has a validator Job"
+				break
+			}
 			if ageGate(&obj, ns.CreationTimestamp, o.OlderThan) {
 				break
 			}

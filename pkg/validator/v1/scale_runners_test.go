@@ -18,6 +18,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestScaleRunnerFor(t *testing.T) {
@@ -137,12 +140,10 @@ func TestParseScaleTarget(t *testing.T) {
 				}
 				return
 			}
-			if err == nil {
-				t.Fatalf("ParseScaleTarget(%q) = %+v, want an error", tt.target, got)
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("ParseScaleTarget(%q) = %v, want it to mention %q", tt.target, err, tt.wantErr)
-			}
+			// The reported code decides the CLI exit code once the scale
+			// preflight surfaces a bad target, so it is asserted alongside
+			// the message rather than left to a bare non-nil check.
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 			if got != (ScaleTarget{}) {
 				t.Errorf("ParseScaleTarget(%q) returned %+v with an error, want the zero target", tt.target, got)
 			}

@@ -16,13 +16,20 @@ package v1
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"aicr.run/pkg/constraints/expr"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/serializer"
 )
 
 // ScaleEntry defines one scale scenario in the validator catalog (ADR-033).
@@ -87,9 +94,10 @@ type ScaleRunner struct {
 	// ConfigRef is a path to runner configuration inside the data directory
 	// (`--data`), relative and without parent-directory segments. It is an
 	// alternative to Config, never a companion: a scenario that set both would
-	// leave which one the runner used unstated, and the digest binds the
-	// content actually read, not the path (ADR-033, "Scale evidence and
-	// signing").
+	// leave which one the runner used unstated. The digest binds the content
+	// actually read, so editing the file changes the scenario's identity
+	// without touching the catalog; it binds this path too, because the path
+	// is a field of the entry (ADR-033, "Scale evidence and signing").
 	ConfigRef string `json:"configRef,omitempty" yaml:"configRef,omitempty"`
 }
 
@@ -272,8 +280,18 @@ const scaleTargetPrefix = "component:"
 
 // scaleNamePattern matches a Kubernetes object name and a recipe componentRef:
 // a lowercase RFC 1123 subdomain. Both are compared literally against recipe
-// and cluster data, so anything else could never resolve.
-var scaleNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+// and cluster data, so anything else could never resolve. Consecutive dots
+// are excluded because the API server rejects them, and scaleName applies the
+// length bound the pattern cannot express.
+var scaleNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*\.?[a-z0-9]+)*$`)
+
+// scaleName reports whether name is usable as a componentRef or object name:
+// the pattern above, within the length the API server accepts. Rejecting an
+// over-long name offline keeps it from failing at the first cluster call,
+// after the preflight has already announced the scenario.
+func scaleName(name string) bool {
+	return len(name) <= defaults.ScaleMaxNameLength && scaleNamePattern.MatchString(name)
+}
 
 // scaleTargetKinds is the closed set of targetable workload kinds.
 var scaleTargetKinds = map[ScaleTargetKind]bool{
@@ -312,7 +330,7 @@ func ParseScaleTarget(target string) (ScaleTarget, error) {
 			"target %q must be %s<componentRef>/<Kind>/<name>", target, scaleTargetPrefix))
 	}
 	t := ScaleTarget{ComponentRef: parts[0], Kind: ScaleTargetKind(parts[1]), Name: parts[2]}
-	if !scaleNamePattern.MatchString(t.ComponentRef) {
+	if !scaleName(t.ComponentRef) {
 		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"target %q: componentRef %q is not a lowercase RFC 1123 subdomain", target, t.ComponentRef))
 	}
@@ -320,7 +338,7 @@ func ParseScaleTarget(target string) (ScaleTarget, error) {
 		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"target %q: kind %q must be one of: %s", target, t.Kind, strings.Join(ScaleTargetKinds(), ", ")))
 	}
-	if !scaleNamePattern.MatchString(t.Name) {
+	if !scaleName(t.Name) {
 		return ScaleTarget{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"target %q: name %q is not a lowercase RFC 1123 subdomain", target, t.Name))
 	}
@@ -351,7 +369,7 @@ func (e ScaleEntry) Validate() error {
 	problems = append(problems, e.runnerProblems()...)
 	problems = append(problems, e.actionProblems()...)
 	problems = append(problems, e.prerequisiteProblems()...)
-	observations := e.observationNames()
+	observations := e.observationKinds()
 	problems = append(problems, e.observationProblems()...)
 	problems = append(problems, e.conditionProblems(observations)...)
 	problems = append(problems, e.measurementProblems()...)
@@ -376,6 +394,12 @@ func (e ScaleEntry) runnerProblems() []string {
 		problems = append(problems, "runner.config and runner.configRef are mutually exclusive")
 	}
 	ref := e.Runner.ConfigRef
+	if strings.TrimSpace(ref) != ref {
+		// Same rule as Name: one spelling only. A padded path reads as the
+		// unpadded one and resolves as neither.
+		problems = append(problems, "runner.configRef must not have surrounding whitespace")
+		return problems
+	}
 	// filepath.IsLocal rejects absolute paths, parent-directory escapes and
 	// (on Windows) reserved names; requiring the cleaned form in addition
 	// keeps one path spelling per file, so the digest cannot differ between
@@ -392,7 +416,23 @@ func (e ScaleEntry) actionProblems() []string {
 	if e.DisruptiveActions == nil {
 		problems = append(problems, "disruptiveActions is required (use [] for none)")
 	}
+	if len(e.DisruptiveActions) > defaults.ScaleMaxDisruptiveActions {
+		problems = append(problems, fmt.Sprintf(
+			"disruptiveActions declares %d actions, above the limit of %d",
+			len(e.DisruptiveActions), defaults.ScaleMaxDisruptiveActions))
+	}
+	// A repeated action is rejected rather than performed twice: repetition
+	// is not how a scenario asks for N disruptions, and two identical entries
+	// are far more often a copy-paste defect than an intent.
+	seenAction := make(map[string]int, len(e.DisruptiveActions))
 	for i, a := range e.DisruptiveActions {
+		key := string(a.Operation) + "\x00" + a.Target
+		if first, dup := seenAction[key]; dup {
+			problems = append(problems, fmt.Sprintf(
+				"disruptiveActions[%d] repeats disruptiveActions[%d]: %s on %q", i, first, a.Operation, a.Target))
+		} else {
+			seenAction[key] = i
+		}
 		switch {
 		case strings.TrimSpace(string(a.Operation)) == "":
 			problems = append(problems, fmt.Sprintf("disruptiveActions[%d]: operation is required", i))
@@ -417,7 +457,7 @@ func (e ScaleEntry) prerequisiteProblems() []string {
 	for i, p := range e.Prerequisites {
 		switch p.Kind {
 		case ScalePrerequisiteComponentReady:
-			if !scaleNamePattern.MatchString(p.ComponentRef) {
+			if !scaleName(p.ComponentRef) {
 				problems = append(problems, fmt.Sprintf(
 					"prerequisites[%d]: kind %s requires a componentRef that is a lowercase RFC 1123 subdomain", i, p.Kind))
 			}
@@ -442,17 +482,44 @@ func (e ScaleEntry) prerequisiteProblems() []string {
 	return problems
 }
 
-// observationNames returns the set of declared observation names, including
-// ones whose declaration is otherwise defective, so a condition is reported
-// against the observation it actually names rather than twice.
-func (e ScaleEntry) observationNames() map[string]bool {
-	names := make(map[string]bool, len(e.Observations))
+// observationKinds maps each declared observation name to its kind,
+// including observations whose declaration is otherwise defective, so a
+// condition is reported against the observation it actually names rather
+// than twice.
+func (e ScaleEntry) observationKinds() map[string]ScaleObservationKind {
+	kinds := make(map[string]ScaleObservationKind, len(e.Observations))
 	for _, o := range e.Observations {
 		if o.Name != "" {
-			names[o.Name] = true
+			kinds[o.Name] = o.Kind
 		}
 	}
-	return names
+	return kinds
+}
+
+// scaleConditionFields is the field each observation kind reports, and so the
+// closed set a pass condition may read from it. A field outside the set can
+// never carry data, and ADR-033 holds that missing data never satisfies a
+// condition: without this check a typo makes a scenario silently unpassable
+// rather than rejected.
+//
+// PROVISIONAL: the field names are the ones the runner is specified to report
+// and have no in-tree producer yet. The runner PR owns reconciling the two,
+// and either side moving is a catalog-visible change.
+var scaleConditionFields = map[ScaleObservationKind]map[string]bool{
+	ScaleObservationPodLifecycle:      {"restarts": true, "oomKills": true, "evictions": true, "failures": true},
+	ScaleObservationReadyTransition:   {"readySeconds": true, "unreadySeconds": true, "transitions": true},
+	ScaleObservationRunnerMeasurement: {"value": true},
+}
+
+// ScaleConditionFields returns the fields a condition may read from an
+// observation of the given kind, sorted, for error messages and documentation.
+func ScaleConditionFields(kind ScaleObservationKind) []string {
+	fields := make([]string, 0, len(scaleConditionFields[kind]))
+	for f := range scaleConditionFields[kind] {
+		fields = append(fields, f)
+	}
+	sort.Strings(fields)
+	return fields
 }
 
 func (e ScaleEntry) observationProblems() []string {
@@ -469,7 +536,7 @@ func (e ScaleEntry) observationProblems() []string {
 
 		switch o.Kind {
 		case ScaleObservationPodLifecycle, ScaleObservationReadyTransition:
-			if !scaleNamePattern.MatchString(o.ComponentRef) {
+			if !scaleName(o.ComponentRef) {
 				problems = append(problems, fmt.Sprintf(
 					"observations[%d]: kind %s requires a componentRef that is a lowercase RFC 1123 subdomain", i, o.Kind))
 			}
@@ -489,29 +556,53 @@ func (e ScaleEntry) observationProblems() []string {
 				"observations[%d]: kind %q must be one of: %s",
 				i, o.Kind, strings.Join(ScaleObservationKinds(), ", ")))
 		}
-		for k, v := range o.PodSelector {
-			if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+		for _, k := range slices.Sorted(maps.Keys(o.PodSelector)) {
+			// An empty value is legal to Kubernetes but never intended here,
+			// and it is the shape a half-written selector takes; keep
+			// rejecting it before the syntax checks below.
+			if strings.TrimSpace(k) == "" || strings.TrimSpace(o.PodSelector[k]) == "" {
 				problems = append(problems, fmt.Sprintf(
 					"observations[%d]: podSelector has a blank key or value", i))
-				break
+				continue
+			}
+			// The selector is handed to a List call; an illegal key or value
+			// is rejected by the API server at run time, after prerequisites
+			// and possibly after the disruption has already happened.
+			if errs := validation.IsQualifiedName(k); len(errs) > 0 {
+				problems = append(problems, fmt.Sprintf(
+					"observations[%d]: podSelector key %q is not a valid label key: %s", i, k, strings.Join(errs, "; ")))
+			}
+			if errs := validation.IsValidLabelValue(o.PodSelector[k]); len(errs) > 0 {
+				problems = append(problems, fmt.Sprintf(
+					"observations[%d]: podSelector value for %q is not a valid label value: %s",
+					i, k, strings.Join(errs, "; ")))
 			}
 		}
 	}
 	return problems
 }
 
-func (e ScaleEntry) conditionProblems(observations map[string]bool) []string {
+func (e ScaleEntry) conditionProblems(observations map[string]ScaleObservationKind) []string {
 	var problems []string
 	for i, c := range e.PassConditions {
+		kind, declared := observations[c.Observation]
 		switch {
 		case strings.TrimSpace(c.Observation) == "":
 			problems = append(problems, fmt.Sprintf("passConditions[%d]: observation is required", i))
-		case !observations[c.Observation]:
+		case !declared:
 			problems = append(problems, fmt.Sprintf(
 				"passConditions[%d]: observation %q is not declared in observations", i, c.Observation))
 		}
-		if strings.TrimSpace(c.Field) == "" {
+		switch {
+		case strings.TrimSpace(c.Field) == "":
 			problems = append(problems, fmt.Sprintf("passConditions[%d]: field is required", i))
+		case declared && scaleConditionFields[kind] != nil && !scaleConditionFields[kind][c.Field]:
+			// Only checked once the observation resolves to a known kind: an
+			// undeclared observation or an unknown kind is already reported,
+			// and guessing a vocabulary for it would report it twice.
+			problems = append(problems, fmt.Sprintf(
+				"passConditions[%d]: field %q is not reported by observation %q of kind %s (one of: %s)",
+				i, c.Field, c.Observation, kind, strings.Join(ScaleConditionFields(kind), ", ")))
 		}
 		if strings.TrimSpace(c.Value) == "" {
 			problems = append(problems, fmt.Sprintf("passConditions[%d]: value is required", i))
@@ -554,6 +645,9 @@ func (e ScaleEntry) componentProblems() []string {
 		switch {
 		case strings.TrimSpace(c) == "":
 			problems = append(problems, fmt.Sprintf("workload.components[%d] must be non-empty", i))
+		case !scaleName(c):
+			problems = append(problems, fmt.Sprintf(
+				"workload.components[%d] %q must be a lowercase RFC 1123 subdomain", i, c))
 		case seen[c]:
 			problems = append(problems, fmt.Sprintf("workload.components lists %q more than once", c))
 		}
@@ -601,10 +695,41 @@ func (c *ValidatorCatalog) ScaleChecks(validationInput *ValidationInput) []Scale
 	for _, name := range checksForPhase(PhaseScale, validationInput) {
 		if e, ok := byName[name]; ok && !seen[name] {
 			seen[name] = true
-			selected = append(selected, e)
+			selected = append(selected, e.clone())
 		}
 	}
 	return selected
+}
+
+// clone returns a copy that shares no mutable state with the loaded catalog.
+// A selected entry is handed to the preflight and, in time, to a runner; a
+// caller that wrote into one of the free-form maps would otherwise change
+// what a later ScaleChecks returns, and with it the definition digest.
+func (e ScaleEntry) clone() ScaleEntry {
+	out := e
+	out.Load = cloneFreeForm(e.Load)
+	out.Runner.Config = cloneFreeForm(e.Runner.Config)
+	out.Workload.Config = cloneFreeForm(e.Workload.Config)
+	out.Workload.Components = slices.Clone(e.Workload.Components)
+	out.Prerequisites = slices.Clone(e.Prerequisites)
+	out.Measurements = slices.Clone(e.Measurements)
+	out.PassConditions = slices.Clone(e.PassConditions)
+	out.DisruptiveActions = slices.Clone(e.DisruptiveActions)
+	out.Observations = slices.Clone(e.Observations)
+	for i := range out.Observations {
+		out.Observations[i].PodSelector = maps.Clone(e.Observations[i].PodSelector)
+	}
+	return out
+}
+
+// cloneFreeForm deep-copies one of the runner-owned or workload-owned maps,
+// preserving nil: an absent map and an empty one serialize alike today, and
+// keeping them distinct costs nothing.
+func cloneFreeForm(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	return serializer.DeepCopyAnyMap(m)
 }
 
 // UnmatchedScaleChecks returns the scale checks a recipe declares that match

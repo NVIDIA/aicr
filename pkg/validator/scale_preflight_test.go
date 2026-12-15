@@ -16,6 +16,8 @@ package validator
 
 import (
 	"bytes"
+	"context"
+	stderrors "errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -45,6 +47,48 @@ const scaleCatalogYAML = `validators:
     timeout: 1m
 scale:
   - name: ok
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+  - name: observes-ghost
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: ghost-pods
+        kind: podLifecycle
+        componentRef: ghost
+  - name: observes-nons
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: nons-pods
+        kind: podLifecycle
+        componentRef: nons
+  - name: observes-alpha
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: alpha-pods
+        kind: podLifecycle
+        componentRef: alpha
+  - name: c-174
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+  - name: c-326
     timeout: 30m
     runner: {type: kube-burner}
     workload:
@@ -144,9 +188,25 @@ scale:
 // it, not the path.
 const scaleRunnerConfig = "qps: 20\nburst: 20\n"
 
+// scaleOversizedLoadEntryYAML is a scale entry made oversized by its own
+// inline load rather than by a referenced file. It is the only way into the
+// per-scenario definition-size bound in resolveScaleScenario: a configRef
+// large enough trips readRunnerConfig's own bound first, and several
+// individually-fitting scenarios trip the aggregate bound instead. The blob is
+// generated here because a megabyte of literal YAML does not belong in the
+// fixture above.
+func scaleOversizedLoadEntryYAML() string {
+	return "  - name: load-oversized\n" +
+		"    timeout: 30m\n" +
+		"    runner: {type: kube-burner}\n" +
+		"    disruptiveActions: []\n" +
+		"    load:\n" +
+		"      blob: " + strings.Repeat("x", defaults.ConfigMapMaxBytes+1) + "\n"
+}
+
 func scaleDataFiles() map[string][]byte {
 	return map[string][]byte{
-		"validators/catalog.yaml": []byte(scaleCatalogYAML),
+		"validators/catalog.yaml": []byte(scaleCatalogYAML + scaleOversizedLoadEntryYAML()),
 		"scale/runner.yaml":       []byte(scaleRunnerConfig),
 		"scale/huge.yaml":         bytes.Repeat([]byte("y"), defaults.ConfigMapMaxBytes+1),
 	}
@@ -185,6 +245,17 @@ func TestPreflightScale(t *testing.T) {
 		{"unknown check", scaleRecipeInput("typo"), nil, `"typo" matches no scale entry`},
 		{"check of another phase", scaleRecipeInput("dep-check"), nil, "found under phase: deployment"},
 		{"duplicate check", scaleRecipeInput("ok", "ok"), nil, "declared more than once"},
+		{"observation on a component the recipe lacks", scaleRecipeInput("observes-ghost"), nil,
+			`observations[0] observes component "ghost" which is not in the recipe's componentRefs`},
+		{"observation on a component with no namespace", scaleRecipeInput("observes-nons"), nil,
+			`observations[0] observes component "nons" which has no resolved namespace`},
+		{"observation on a resolved component", scaleRecipeInput("observes-alpha"), nil, ""},
+		// c-174 and c-326 are a real sha256 4-hex collision: selected
+		// together they derive one load namespace, so one scenario's load
+		// would be created into the other's and deleted under it mid-run.
+		{"checks whose load namespaces collide", scaleRecipeInput("c-174", "c-326"), nil,
+			"derive the same load namespace"},
+		{"either colliding check alone", scaleRecipeInput("c-174"), nil, ""},
 		{"component missing from the recipe", scaleRecipeInput("needs-missing"), nil, `component "absent" which is not in the recipe`},
 		{"component disabled", scaleRecipeInput("needs-disabled"), nil, `component "off" which is disabled`},
 		{"envelope reaches the operation budget", scaleRecipeInput("over-65m55s"), nil, "strictly below the operation budget"},
@@ -208,6 +279,11 @@ func TestPreflightScale(t *testing.T) {
 			`runner.configRef "scale/missing.yaml" could not be read`},
 		{"oversized runner config", scaleRecipeInput("config-ref-oversized"), nil,
 			"above the 1048576-byte ConfigMap limit"},
+		// Distinct from the row above: nothing is read from the data
+		// directory, so only the per-scenario definition-size bound can
+		// reject it.
+		{"scenario made oversized by its inline load", scaleRecipeInput("load-oversized"), nil,
+			"effective definition is"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -622,6 +698,101 @@ func TestPreflightScaleNoClusterOmitsTheRunnerBanner(t *testing.T) {
 	}
 	if !strings.Contains(logs, "scale scenario selected") {
 		t.Errorf("--no-cluster preflight did not print the plan; log:\n%s", logs)
+	}
+}
+
+// scaleConfigRefEntry is a well-formed entry whose runner configuration comes
+// from the data directory, for exercising readRunnerConfig on its own.
+func scaleConfigRefEntry() v1.ScaleEntry {
+	return v1.ScaleEntry{
+		Name:              "config-ref",
+		Timeout:           30 * time.Minute,
+		Runner:            v1.ScaleRunner{Type: "kube-burner", ConfigRef: "scale/runner.yaml"},
+		DisruptiveActions: []v1.DisruptiveAction{},
+	}
+}
+
+// TestReadRunnerConfigSeparatesInfrastructureFromAuthoring pins what the two
+// non-contract paths in readRunnerConfig decide: a dead context and an
+// unreadable mount both produce an error rather than a problem string, so an
+// aborted or broken read is never reported to the operator as a recipe defect
+// to edit, and the codes differ so a caller that retries one does not retry
+// the other. Ctrl-C and an expired deadline reach the same message by the same
+// branch but part on code, because only one of them is worth retrying.
+//
+// The sibling ErrCodeTimeout path — readCtx reaching defaults.FileReadTimeout
+// while the parent is still live — is not covered here: it needs the parent to
+// outlive a 30-second inner deadline, which no test can reach without actually
+// waiting it out.
+func TestReadRunnerConfigSeparatesInfrastructureFromAuthoring(t *testing.T) {
+	tests := []struct {
+		name     string
+		readErr  error
+		deadCtx  func(context.Context) context.Context
+		wantCode errors.ErrorCode
+		wantSub  string
+	}{
+		{
+			name:    "caller aborted the run",
+			readErr: stderrors.New("read aborted"),
+			deadCtx: func(ctx context.Context) context.Context {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				return canceled
+			},
+			wantCode: errors.ErrCodeCanceled,
+			wantSub:  `interrupted while reading runner config "scale/runner.yaml"`,
+		},
+		{
+			name:    "the caller's own deadline had already passed",
+			readErr: stderrors.New("read aborted"),
+			deadCtx: func(ctx context.Context) context.Context {
+				expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return expired
+			},
+			wantCode: errors.ErrCodeTimeout,
+			wantSub:  `interrupted while reading runner config "scale/runner.yaml"`,
+		},
+		{
+			name:     "the data directory is unreadable",
+			readErr:  stderrors.New("input/output error"),
+			wantCode: errors.ErrCodeInternal,
+			wantSub:  `failed to read runner config "scale/runner.yaml"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := New(WithDataProvider(&fakeDataProvider{readErr: tt.readErr}), WithVersion("test"))
+			ctx := t.Context()
+			if tt.deadCtx != nil {
+				ctx = tt.deadCtx(ctx)
+			}
+			content, problems, err := v.readRunnerConfig(ctx, scaleConfigRefEntry())
+			errorstest.WantError(t, err, tt.wantCode, tt.wantSub)
+			if content != "" {
+				t.Errorf("content = %q, want none", content)
+			}
+			if len(problems) != 0 {
+				t.Errorf("problems = %v, want none: this is not a contract defect", problems)
+			}
+		})
+	}
+}
+
+// TestResolveScaleScenarioPropagatesADeadContext keeps the classification from
+// being flattened by the caller: resolveScaleScenario aggregates contract
+// defects, and an expired read must leave that aggregation entirely rather
+// than join it as one more problem string the operator would try to edit away.
+func TestResolveScaleScenarioPropagatesADeadContext(t *testing.T) {
+	v := New(WithDataProvider(&fakeDataProvider{readErr: stderrors.New("read aborted")}), WithVersion("test"))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	_, problems, err := v.resolveScaleScenario(ctx, scaleConfigRefEntry(), map[string]recipe.ComponentRef{})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	if len(problems) != 0 {
+		t.Errorf("problems = %v, want none alongside a propagated error", problems)
 	}
 }
 

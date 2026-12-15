@@ -1202,6 +1202,23 @@ const (
 // it before validator Jobs launch.
 const ConfigMapMaxBytes = 1 << 20
 
+// Scale scenario bounds (ADR-033). A scale scenario deliberately disrupts
+// running workloads, so its destructive surface is capped in the catalog
+// rather than left to the runner: the cap is the offline gate every caller
+// shares, and a scenario rejected here can never reach a cluster.
+const (
+	// ScaleMaxDisruptiveActions is the most disruptive actions one scale
+	// scenario may declare. The ConfigMap limit alone would admit roughly
+	// twenty thousand, which is a workload roll with no rate limit and a
+	// preflight block no operator can read.
+	ScaleMaxDisruptiveActions = 64
+
+	// ScaleMaxNameLength bounds a componentRef or object name in a scale
+	// entry at the RFC 1123 subdomain limit the API server enforces, so an
+	// unusable name is rejected offline rather than at the first call.
+	ScaleMaxNameLength = 253
+)
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies
