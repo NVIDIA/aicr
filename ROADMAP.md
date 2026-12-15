@@ -202,8 +202,8 @@ An integrator can implement the snapshot, recipe, bundle, validate, and
 evidence workflows through `aicr.run/pkg/client/v1` without
 importing another AICR `pkg/*` package. [RELEASE.md](RELEASE.md#deprecation-policy)
 defines breaking changes and the deprecation policy for every surface; breaking
-changes after v1 require a major version bump. Artifact maturity is a separate
-axis, governed by [ADR-022](docs/design/022-artifact-maturity-and-deprecation.md).
+changes after v1 require a major version bump, apart from the exceptions it
+lists. Artifact maturity is a separate axis, governed by [ADR-022](docs/design/022-artifact-maturity-and-deprecation.md).
 
 ### Maturity
 
