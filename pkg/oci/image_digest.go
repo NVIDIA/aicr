@@ -1083,17 +1083,17 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 // *transport.Error is described by its request's method, the request URL
 // without its query, the status and, for tag's manifest request only, the
 // registry's error codes that registryErrorCodes lists, without the
-// registry's messages. Any other error keeps its text, with the userinfo,
-// query and fragment removed from the URL of each url.Error its chain
-// reaches, from each absolute URL, and from each quoted URL, and with
-// anything it quotes from a registry's response that responseQuotes marks
-// cut off.
+// registry's messages. Any other error keeps its text, with a JSON decode
+// error its chain reaches described in fixed text, with the userinfo, query
+// and fragment removed from the URL of each url.Error its chain reaches, from
+// each absolute URL, and from each quoted URL, and with anything it quotes
+// from a registry's response that responseQuotes marks cut off.
 func safeLookupCause(tag name.Tag, err error) error {
 	// A *transport.Error keeps the request, whose header or body can hold a
 	// credential, and quotes the response, which can hold one too.
 	response, ok := stderrors.AsType[*transport.Error](err)
 	if !ok {
-		text := err.Error()
+		text := withoutJSONDecodeError(err, err.Error())
 		for next := err; next != nil; {
 			urlErr, isURLErr := stderrors.AsType[*url.Error](next)
 			if !isURLErr {
@@ -1221,6 +1221,24 @@ var responseQuotes = []struct{ marker, note string }{
 	{"net/http: HTTP/1.x transport connection broken", "(cause withheld because it can quote the response)"},
 	{"http2: server sent GOAWAY and closed the connection", "(details withheld because the server chose them)"},
 }
+
+// withoutJSONDecodeError returns text, the text of err, with the text of the
+// first *json.UnmarshalTypeError and the first *json.SyntaxError err's chain
+// holds replaced by fixed text. go-containerregistry v0.22.1 returns a token
+// response's decode error as encoding/json gives it, and that error can quote
+// a number from the response, such as an expires_in that does not fit an int.
+func withoutJSONDecodeError(err error, text string) string {
+	if typeErr, ok := stderrors.AsType[*json.UnmarshalTypeError](err); ok {
+		text = strings.ReplaceAll(text, typeErr.Error(), jsonDecodeNote)
+	}
+	if syntaxErr, ok := stderrors.AsType[*json.SyntaxError](err); ok {
+		text = strings.ReplaceAll(text, syntaxErr.Error(), jsonDecodeNote)
+	}
+	return text
+}
+
+// jsonDecodeNote replaces the text of a JSON decode error.
+const jsonDecodeNote = "registry response does not decode (details withheld because the registry chose them)"
 
 // withoutResponseQuotes returns text cut off after each responseQuotes
 // marker it holds, keeping the text before it, such as the request's URL.

@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -2460,6 +2461,44 @@ func TestImageResolverMalformedTokenResponseMakesNoGet(t *testing.T) {
 	}
 }
 
+func TestImageResolverWithholdsUndecodableTokenResponse(t *testing.T) {
+	const secret = "4242424242"
+	bodies := map[string]string{
+		"fractional expires_in":    `{"token":"t","expires_in":` + secret + `.5}`,
+		"out of range expires_in":  `{"token":"t","expires_in":` + secret + `e99}`,
+		"string expires_in":        `{"token":"t","expires_in":"` + secret + `"}`,
+		"number token":             `{"token":` + secret + `}`,
+		"syntax error after value": `{"token":"t","expires_in":` + secret + `x}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/v2/":
+						w.Header().Set("WWW-Authenticate",
+							fmt.Sprintf(`Bearer realm="http://%s/token",service="test"`, r.Host))
+						w.WriteHeader(http.StatusUnauthorized)
+					case "/token":
+						_, _ = io.WriteString(w, body)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			ref := host + "/team/app:v1"
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "registry response does not decode (details withheld")
+			if err != nil && strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q contains the token response's value", err)
+			}
+			if n := requests.total(); n != 0 {
+				t.Errorf("manifest requests = %d, want 0", n)
+			}
+		})
+	}
+}
+
 func TestImageResolverWithholdsTokenResponseWithoutToken(t *testing.T) {
 	const refreshToken = "aicr-test-refresh-secret"
 	host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
@@ -2736,6 +2775,12 @@ func TestSafeLookupCause(t *testing.T) {
 			err: stderrors.New(`net/http: HTTP/1.x transport connection broken: bad "aicr-test-secret"; ` +
 				`no token in bearer response: {"refresh_token":"aicr-test-secret"}`),
 			want: "net/http: HTTP/1.x transport connection broken (cause withheld because it can quote the response)"},
+		{name: "JSON decode error in a token refresh during the HEAD is replaced, keeping the request",
+			err: &url.Error{Op: "Head", URL: "https://registry.example.com/v2/team/app/manifests/v1",
+				Err: &json.UnmarshalTypeError{Value: "number 4242424242.5", Type: reflect.TypeFor[int](),
+					Struct: "Token", Field: "expires_in"}},
+			want: `Head "https://registry.example.com/v2/team/app/manifests/v1": ` +
+				"registry response does not decode (details withheld because the registry chose them)"},
 		{name: "other errors keep their text", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
 	}
 	for _, tt := range tests {
