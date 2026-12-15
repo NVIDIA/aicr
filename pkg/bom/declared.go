@@ -32,12 +32,12 @@ import (
 
 // DeclaredImagesFile is the name of the file, beside a component's values in
 // recipes/components/<name>/, that declares the images it deploys that no
-// default render shows, and the values paths that pin the images its chart
-// renders.
+// default render shows, and how to pin them and the images its chart renders
+// by digest.
 const DeclaredImagesFile = "images.yaml"
 
-const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
-	"and update any rendered list for that version"
+const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches and " +
+	"the values paths their pins name, and update any rendered list for that version"
 
 const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is the operator image its " +
 	"manifests deploy, and re-read the images that operator launches"
@@ -57,7 +57,7 @@ func LaunchingComponents() []string {
 
 // DeclaredImages lists the images a component's operator launches at run
 // time, which rendering its chart or manifests does not show, and how to pin
-// the images its chart renders.
+// them and the images its chart renders.
 //
 // Each entry is recorded against the chart version or the vendored operator
 // image it was read for, so a pin bump or a new operator image has no entry
@@ -71,9 +71,10 @@ type DeclaredImages struct {
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
-// holds the images the chart's operator launches at run time. Rendered holds
-// the images the chart renders by tag, each with how to pin it. An empty
-// Rendered means they are not recorded.
+// holds the images the chart's operator launches at run time, each with how
+// to pin it when that is recorded. Rendered holds the images the chart
+// renders by tag, each with how to pin it. An empty Rendered means they are
+// not recorded.
 type DeclaredChart struct {
 	Repository    string          `yaml:"repository"`
 	Chart         string          `yaml:"chart"`
@@ -102,32 +103,77 @@ type DeclaredManifest struct {
 // is then the reference at the component's default values with that value
 // on, and Template resolves against the chart rendered with them. Only an
 // item of a charts entry takes it.
+//
+// Pins and BlockedBy say how to pin Image by digest, as on a RenderedImage.
+// An item takes at most one, neither when Image has a digest, and Pins only
+// on a charts entry. Both are optional, so an item with neither has not
+// recorded its pin.
 type DeclaredImage struct {
-	Image     string  `yaml:"image"`
-	Template  string  `yaml:"template,omitempty"`
-	Source    string  `yaml:"source"`
-	EnabledBy *string `yaml:"enabledBy,omitempty"`
+	Image     string      `yaml:"image"`
+	Template  string      `yaml:"template,omitempty"`
+	Source    string      `yaml:"source"`
+	EnabledBy *string     `yaml:"enabledBy,omitempty"`
+	Pins      []*ImagePin `yaml:"pins,omitempty"`
+	BlockedBy *string     `yaml:"blockedBy,omitempty"`
+}
+
+// PinValues returns the values that pin i.Image to dgst through all of its
+// pins, keyed by path. It returns nil when i has no pins, and skips a nil pin
+// and a pin that names no form.
+func (i DeclaredImage) PinValues(dgst string) map[string]string {
+	return pinValues(i.Image, i.Pins, dgst)
+}
+
+// checkPinsOrBlocker returns the paths i's pins write, each with its pin. It
+// fails when i has pins or a blocker and its image is already pinned by
+// digest, has both, has an empty pins, has a pin with no form or several or
+// that uses clearTag without digest, or has a blocker that is not an https
+// URL with a hostname and no credentials. i.Image must already have passed
+// validImageRef.
+func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
+	if i.Pins == nil && i.BlockedBy == nil {
+		return nil, nil
+	}
+	// A valid reference has no other @, so a digest is the only part of it
+	// ParseImageRef splits there.
+	if ParseImageRef(i.Image).Digest != "" {
+		return nil, stderrors.New("is already pinned by digest, so it takes neither pins nor blockedBy")
+	}
+	return pinPaths(i.Pins, i.BlockedBy,
+		"Give a pin for every chart value that sets the image, or a blockedBy URL when no chart value can pin it")
 }
 
 // ParseDeclaredImages decodes and validates the images.yaml document of the
-// named component. It returns an ErrCodeInvalidRequest error for an empty
-// document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, both charts and manifests
-// entries, a duplicate entry or image, a charts entry with no launched or
-// rendered image, a manifests entry with no launched image, a charts entry
-// with no launched image when component is in LaunchingComponents, a
-// manifests entry with no operatorImage or one that is not a valid reference
-// with a tag or digest, a launched image that is not a valid reference with a
-// tag or digest, or a template that does not parse. A
-// rendered image is also rejected when it has no tag or has a digest, has both
-// or neither of pins and a blockedBy, has an empty pins, has a pin with no form
-// or several or that sets clearTag without digest, names an empty, malformed
-// or overlapping path, or has a blockedBy that is not an https URL with a
-// hostname and no credentials. A launched or rendered image is also rejected
-// when its enabledBy is an empty string, is not a well-formed dotted path, or
-// equals, contains or lies under a path a rendered image of its entry pins,
-// and a launched image of a manifests entry when its enabledBy has a value.
-// An enabledBy with no value decodes as absent.
+// named component. An enabledBy, pins or blockedBy with no value decodes as
+// absent. It returns an ErrCodeInvalidRequest error for:
+//
+//   - an empty document, an unknown field, a missing required field, or a
+//     second YAML document
+//   - a component other than component, both charts and manifests entries, or
+//     a duplicate entry or image
+//   - a charts entry with no launched or rendered image, a manifests entry
+//     with no launched image, or a charts entry with no launched image when
+//     component is in LaunchingComponents
+//   - a manifests entry with no operatorImage or one that is not a valid
+//     reference with a tag or digest
+//   - a launched image that is not a valid reference with a tag or digest, or
+//     a template that does not parse
+//   - a rendered image with no tag or with a digest, with both or neither of
+//     pins and a blockedBy, with an empty pins, with a pin that has no form or
+//     several or sets clearTag without digest, that names an empty, malformed
+//     or overlapping path, or with a blockedBy that is not an https URL with a
+//     hostname and no credentials
+//   - a launched image with both pins and a blockedBy, with either one and a
+//     digest, with pins on a manifests entry, or whose pins or blockedBy break
+//     a rule for a rendered image other than needing one of them or sharing an
+//     identical pin
+//   - a launched pin path that overlaps any other pin path of its entry,
+//     except a pin identical to one of a rendered item of the same image,
+//     written the same way
+//   - an enabledBy of a launched or rendered image that is an empty string,
+//     is not a well-formed dotted path, or equals, contains or lies under a
+//     path a launched or rendered image of its entry pins
+//   - an enabledBy with a value on a launched image of a manifests entry
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -185,13 +231,16 @@ func (d *DeclaredImages) validate() error {
 		if err != nil {
 			return err
 		}
+		if written, err = d.checkLaunchedPins(key, c.Launched, written); err != nil {
+			return err
+		}
 		for _, i := range c.Launched {
-			if err := d.checkEnabledBy(key, "image", i.Image, i.EnabledBy, written); err != nil {
+			if err := d.checkEnabledBy(key, launchedLabel, i.Image, i.EnabledBy, written); err != nil {
 				return err
 			}
 		}
 		for _, i := range c.Rendered {
-			if err := d.checkEnabledBy(key, "rendered image", i.Image, i.EnabledBy, written); err != nil {
+			if err := d.checkEnabledBy(key, renderedLabel, i.Image, i.EnabledBy, written); err != nil {
 				return err
 			}
 		}
@@ -209,8 +258,17 @@ func (d *DeclaredImages) validate() error {
 		}
 		for _, i := range m.Launched {
 			if i.EnabledBy != nil {
-				return d.invalid(fmt.Sprintf("%s: image %q has enabledBy, which a manifests entry does not take. "+
+				return d.invalid(fmt.Sprintf("%s: launched image %q has enabledBy, which a manifests entry does not take. "+
 					"No chart value turns on an image the operator of vendored manifests launches", key, i.Image))
+			}
+			if i.Pins != nil && ParseImageRef(i.Image).Digest == "" {
+				return d.invalid(fmt.Sprintf("%s: launched image %q has pins, which a manifests entry does not take. "+
+					"Set the reference by digest in the vendored manifest, after which the item is declared by digest "+
+					"and takes neither pins nor blockedBy, or give a blockedBy URL when the manifest cannot set the "+
+					"reference", key, i.Image))
+			}
+			if _, err := i.checkPinsOrBlocker(); err != nil {
+				return d.invalid(fmt.Sprintf("%s: launched image %q %v", key, i.Image, err))
 			}
 		}
 		if len(m.Launched) == 0 {
@@ -247,9 +305,39 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 	return nil
 }
 
+// checkLaunchedPins validates the pins and blockedBy of the launched images of
+// the charts entry named key. written holds the paths the pins of the entry's
+// rendered images write. It returns written with the paths the launched pins
+// write appended, and fails when any two of those paths overlap as
+// overlappingPaths reports.
+func (d *DeclaredImages) checkLaunchedPins(key string, items []DeclaredImage, written []writtenPath) ([]writtenPath, error) {
+	for _, i := range items {
+		paths, err := i.checkPinsOrBlocker()
+		if err != nil {
+			return nil, d.invalid(fmt.Sprintf("%s: launched image %q %v", key, i.Image, err))
+		}
+		for _, w := range paths {
+			if !wellFormedValuePath(w.path) {
+				return nil, d.invalid(fmt.Sprintf("%s: launched image %q: path %q is not a well-formed dotted path. %s",
+					key, i.Image, w.path, valuePathRule))
+			}
+			w.label, w.image, w.order = launchedLabel, i.Image, len(written)
+			written = append(written, w)
+		}
+	}
+	// The rendered paths do not overlap one another and come first, so the
+	// later path of an overlap is a launched one.
+	if later, earlier, found := overlappingPaths(written); found {
+		return nil, d.invalid(fmt.Sprintf("%s: %s %q: path %q overlaps path %q, which %s %q already writes",
+			key, later.label, later.image, later.path, earlier.path, earlier.label, earlier.image))
+	}
+	return written, nil
+}
+
 // checkEnabledBy validates the enabledBy of one item of the entry named key.
-// Its errors call the item label, such as "image" or "rendered image",
-// followed by image. written holds the paths the entry's rendered images pin.
+// Its errors call the item label, such as "launched image" or "rendered image",
+// followed by image. written holds the paths the pins of the entry's launched
+// and rendered images write.
 func (d *DeclaredImages) checkEnabledBy(key, label, image string, enabledBy *string, written []writtenPath) error {
 	if enabledBy == nil {
 		return nil
@@ -265,8 +353,9 @@ func (d *DeclaredImages) checkEnabledBy(key, label, image string, enabledBy *str
 	}
 	for _, w := range written {
 		if atOrBelow(p, w.path) || atOrBelow(w.path, p) {
-			return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps path %q, which rendered image %q pins, "+
-				"so the pin would overwrite the value that turns the image on", key, label, image, p, w.path, w.image))
+			return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps path %q, which %s %q pins, "+
+				"so the pin would overwrite the value that turns the image on", key, label, image, p, w.path, w.label,
+				w.image))
 		}
 	}
 	return nil

@@ -20,7 +20,8 @@ import (
 )
 
 // Workload namespace names shared by the performance checks that create them
-// and the orchestrator that deletes them after abandoning a check. Each run
+// and the orchestrator that deletes them after abandoning a check or finding
+// its pod killed. Each run
 // gets its own namespace, suffixed with WorkloadNamespaceSuffix, so concurrent
 // validate invocations never share one and fixed resource names inside it
 // never collide; NCCL folds its variant into the name so its checks stay apart
