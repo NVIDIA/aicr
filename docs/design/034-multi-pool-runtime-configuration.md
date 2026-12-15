@@ -41,6 +41,11 @@ remain shared through the ClusterPolicy.
 
 ## Requirements and Scope
 
+This ADR covers per-pool inputs and generation of configuration for upstream
+Helm charts and associated Kubernetes resources. Agreement on the interface and
+implementation of generation do not depend on completing deployment integration
+or runtime qualification; those follow-on activities consume generated artifacts.
+
 ### Goals
 
 AICR should:
@@ -60,22 +65,6 @@ AICR should:
   clusters.
 - Report invalid, conflicting or unsupported configuration clearly, rather than
   silently discarding a pool setting or substituting a cluster-wide value.
-
-### Initial scope
-
-Initial fixtures use fresh pools, whole GPUs, one GPU model per node and
-GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool;
-GPU requests and worker placement are distinct from driver-resource selection.
-No fixed node count is required. Existing optional cluster-level sizing remains
-unchanged; this proposal adds no per-pool node-count input.
-
-This ADR defines how operators express per-pool criteria and how AICR generates
-configuration for upstream Helm charts and associated Kubernetes resources.
-Acceptance concerns the interface and generated configuration. Upstream software
-changes, deployment testing and qualification of recipe combinations belong to
-the broader multi-pool roadmap and are not prerequisites for agreeing this
-interface. Integration and runtime-validation work consume the generated
-artifacts; they are not prerequisites for implementing configuration generation.
 
 ### Non-goals
 
@@ -195,6 +184,9 @@ is unchanged; an explicitly empty pool list is an error.
 | `pools[].rdma` | Cluster-specific fabric inputs and supported overrides of catalog-derived fabric settings. Omission does not disable a catalog-selected fabric; missing required site inputs are errors. IB rails use `name`, `rootDevices`, `subnet` and `gateway`, with optional `numVfs`, `mtu` and `perNodeBlockSize`. `networkNamespace` selects the attachment namespace. Other fabric modes need explicit mappings. |
 | `pools[].components` | Optional map keyed by catalog component name for additional pool-specific tuning, health, DRA or workload settings. Only fields with defined mappings and type checks are accepted. |
 | `pools[].objects` | Optional additional pool-owned ConfigMaps with explicit names and namespaces. Reusable kernel/configuration data comes from the selected catalog configuration. |
+
+The initial generation examples assume fresh pools, whole GPUs, one GPU model
+per node and GPU Operator-managed drivers.
 
 For example, pool identity need not encode the GPU model. This proposed input
 illustrates two catalog selections and site inputs for one IB rail; it is a
@@ -333,7 +325,7 @@ needed upstream capability separately. A missing upstream capability blocks
 that configuration, not generation work for configurations the APIs can express.
 
 Workload authors explicitly select the intended GPU type or pool during this
-phase. AICR must generate the pool configuration needed to support that
+phase; workload placement is distinct from driver-resource selection. AICR must generate the pool configuration needed to support that
 placement, but this proposal does not automatically assign workloads to pools
 or generate a workload runtime for every pool. Any included workload templates
 must preserve explicit GPU requests, selectors, tolerations and network
@@ -361,7 +353,7 @@ They do not establish successful operator reconciliation or workload execution.
 
 | Area | Required checks |
 |---|---|
-| Legacy behavior | Without pool input, preserve values/resources, ownership, validation and evidence semantics across existing overrides and all seven deployment formats. No implicit migration or fallback from invalid pool input. Existing optional cluster-level sizing under [ADR-030](030-node-count-sizing.md) remains unchanged. |
+| Legacy behavior | Without pool input, preserve values/resources, ownership, validation and evidence semantics across existing overrides and all seven deployment formats. No implicit migration or fallback from invalid pool input. Existing optional cluster-level sizing under [ADR-030](030-node-count-sizing.md) remains unchanged. No fixed node count is required; this proposal adds no per-pool node-count input. |
 | Saved artifacts | Follow [ADR-022](022-artifact-maturity-and-deprecation.md). Recipes containing pool settings need a schema version accepted only by readers that understand the pool model and enforce the runtime guard; a producer version or extra override key is insufficient. Test rejection by unsupported readers. Retain the legacy version without pool input. Snapshot, runtime-validation result and evidence formats do not change here. |
 | Input and replay | Reject missing/malformed files, unsupported fields and incompatible shared settings. Test inherited criteria, explicit pool overrides and existing map/list/null semantics. Check each consumer's effective settings against the selected catalog configuration, retain pool-specific constraints, and reproduce output after save/reload without the source file. Compare with equivalent explicit overrides. |
 | Pool independence | Compare mixed output with single-configuration references. Cover same-model pools, inherited defaults, independent pool overrides, reorder/edit/removal, namespaces/references, selectors, tolerations and image targets. Keep unrelated pool output stable while permitting intended shared membership, capability or explicit cluster-sizing changes. |
