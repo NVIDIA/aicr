@@ -13,7 +13,7 @@ networking with an allowlist per group. It covers:
 ## NKTP Collector Traffic
 
 Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
-namespace. Its node collectors talk to receivers across node groups:
+namespace. Its node collectors talk to receivers on other nodes:
 
 - `nktp-daemonset-collector` runs on every node. It exports OTLP to the
   `nktp-gateway-{metrics,logs,traces}-collector` gateways, and its sidecar
@@ -26,41 +26,48 @@ namespace. Its node collectors talk to receivers across node groups:
 
 ### NKTP ports
 
-Allow these TCP ports into the security group of the group that hosts the
-receiver:
+Allow these TCP ports into the pod security group of each receiver:
 
 - `4317`: OTLP gRPC (mTLS), received by the gateways and the watchdog. The node
   collectors and their sidecars send it from every node.
 - `8443`: the daemonset target allocator (mTLS). Its Service maps port `443` to
   pod port `8443`, so the rule needs `8443`. Each node collector fetches its
   initial scrape config here before its Prometheus receiver finishes starting,
-  so a blocked `8443` fails collector startup on GPU nodes.
+  so a blocked `8443` holds up collector startup.
 - `4320`: the watchdog's receiver for the target allocators' own telemetry.
-  With `--system-node-selector`, the senders and the watchdog share the system
-  group, so this is traffic within one group.
+  With `--system-node-selector`, the senders and the watchdog all run on the
+  system node group.
 
-**Direction.** With `--system-node-selector` set, every receiver is on the
-system group. You need only:
+**Direction.** With `--system-node-selector` set, every receiver runs on the
+system node group. You need only:
 
-- every other node group into the system group, on `4317` and `8443`;
-- the system group into itself, on `4317`, `4320`, and `8443`, if it does not
-  already admit traffic from itself.
+- every pod security group in the cluster into each pod security group that
+  system nodes use, on `4317` and `8443`;
+- the pod security groups of system nodes into each other and into
+  themselves, on `4317`, `4320`, and `8443`, where they do not already admit
+  that traffic.
 
-Without that selector, receivers can land on any node group. Then open `4317`,
-`4320`, and `8443` in both directions between every pair of node groups, and
-within each group.
+Without that selector, receivers can land on any node. Then open `4317`,
+`4320`, and `8443` between every pair of pod security groups, in both
+directions, and within each.
 
 **Kubelet probes.** The kubelet probes each collector's `health_check`
 extension on `13133` and its sidecar's on `13134`, from the node that hosts the
-pod. This is not traffic between node groups. It matters only when pod security
-groups differ from node security groups: then allow `13133`-`13134` from the
-node security group into the pod security group.
+pod. This is not traffic between pods. It matters only when pod security groups
+differ from node security groups: then allow `13133`-`13134` from the node
+security group into the pod security group.
 
 ### Use the pod security groups
 
 With VPC CNI custom networking, pods sit on secondary ENIs whose security
-groups come from the `ENIConfig`, not from the instance. A rule on the instance
-security group can succeed while the connection to the pod still times out.
+groups come from the node's `ENIConfig`, not from the instance. A rule on the
+instance security group can succeed while the connection to the pod still
+times out.
+
+The `ENIConfig` is chosen per node, often per availability zone, not per node
+group. So one node group can put its pods in more than one security group, and
+the receivers' security group depends on which nodes they land on. Check every
+`ENIConfig` that a system node uses.
 
 Find the security groups on the pod ENIs at both ends, and use those as both
 `--group-id` and `--source-group`:
@@ -70,11 +77,16 @@ Find the security groups on the pod ENIs at both ends, and use those as both
 kubectl get eniconfigs -o custom-columns=NAME:.metadata.name,SG:.spec.securityGroups
 
 # Or the security groups on the ENI that carries a given pod IP
-POD_IP="10.0.12.34"  # replace with the IP of a pod in the node group
+POD_IP="10.0.12.34"  # replace with the IP of a pod on the node
 aws ec2 describe-network-interfaces \
   --filters "Name=addresses.private-ip-address,Values=${POD_IP}" \
   --query "NetworkInterfaces[*].Groups[*].GroupId" --output text
 ```
+
+The pod IP lookup finds the ENI only when pod IPs are assigned as individual
+secondary addresses. With prefix delegation (`ENABLE_PREFIX_DELEGATION=true` on
+the `aws-node` DaemonSet), it can return nothing. Use the node's `ENIConfig`
+instead.
 
 The instance security groups, found as in the [example](#example) below, are
 the right ones only when pods share the node's ENI security groups. That is the
@@ -104,29 +116,39 @@ the rules are in place.
 For a startup 503, also check whether the collector finished its initial sync
 with the target allocator on `8443`. The pinned collector's `health_check`
 reports pipeline readiness, so a receiver that has not started keeps it at 503.
+A collector that synced logs `Starting target allocator discovery` followed by
+`Scrape job added` lines and `Everything is ready`.
 
 ### Check reachability
 
-List the backends of each receiver Service. Every address listed is a real
-backend for that Service's ports:
+List the ready backends of each receiver Service. Every address listed is a
+real backend for that Service's ports:
 
 ```shell
 for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
   nktp-gateway-traces-collector nktp-watchdog-collector nktp-daemonset-targetallocator; do
   echo "${SVC}:"
   kubectl get endpointslices -n nktp -l "kubernetes.io/service-name=${SVC}" \
-    -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}'
+    -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{"\n"}{end}'
 done
 ```
 
-Probe each address from a pod pinned to a node in each other node group. Use
-`4317` for the gateway and watchdog addresses, `4320` for the watchdog
-addresses, and `8443` for the target allocator addresses:
+If a Service lists no ready address, check why its pods are not ready
+(`kubectl get pods -n nktp -o wide`, then `kubectl describe pod`) before
+looking at security groups.
+
+Probe each address from a pod pinned to a source node chosen per port:
+
+- `4317` to the gateway and watchdog addresses, and `8443` to the target
+  allocator address: from a node outside the system node group, such as a GPU
+  node, and from a node in each other pod security group.
+- `4320` to the watchdog addresses: from a system node other than the one the
+  target runs on, preferably one whose pods use a different security group.
 
 ```shell
 TARGET_POD_IP="10.0.12.34"                # replace with an address from the output above
 PORT="4317"                               # replace with the port under test
-SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with a node in another node group
+SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with the source node for that port
 kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
   --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
   -- nc -zv -w 5 "${TARGET_POD_IP}" "${PORT}"
@@ -139,16 +161,17 @@ A timeout on one address, with others reachable, is this failure.
 With `--system-node-selector` set, using pod security group IDs:
 
 ```shell
-SYSTEM_POD_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with the pod SG of the system node group
-WORKER_POD_SG_ID="sg-0fedcba9876543210"   # replace with the pod SG of another node group
+SYSTEM_POD_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with a pod SG that system nodes use
+WORKER_POD_SG_ID="sg-0fedcba9876543210"   # replace with another pod SG in the cluster
 
-# Every other node group into the system group; repeat for each worker pod SG.
+# Every other pod SG into each pod SG that system nodes use.
 for PORT in 4317 8443; do
   aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
     --protocol tcp --port "${PORT}" --source-group "${WORKER_POD_SG_ID}"
 done
 
-# Within the system group, only if its pod SG does not already admit itself.
+# Within a system pod SG, only if it does not already admit itself. When
+# system nodes use several pod SGs, also open these ports between them.
 for PORT in 4317 4320 8443; do
   aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_POD_SG_ID}" \
     --protocol tcp --port "${PORT}" --source-group "${SYSTEM_POD_SG_ID}"

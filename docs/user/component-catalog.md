@@ -3046,8 +3046,8 @@ Every stock recipe installs it except `ocp` and
   `v1beta1.metrics.k8s.io` APIService, and Helm fails the `nktp` release on one
   it does not own.
 - On EKS, where node groups sit in separate, allowlisted security groups, open
-  NKTP's collector ports between their pod security groups, or
-  `nktp-daemonset-collector` crash-loops. See
+  NKTP's collector ports between their pod security groups. Blocked traffic
+  can interrupt telemetry or prevent collector startup. See
   [NKTP Collector Traffic](../integrator/eks-dynamo-networking.md#nktp-collector-traffic).
 - On Kind, each central collector runs one replica.
 - On RKE2 and CKS, its `node-exporter` listens on port 9110, since some RKE2
