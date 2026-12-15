@@ -36,6 +36,7 @@ import (
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -1520,23 +1521,30 @@ func TestValidatorKilled(t *testing.T) {
 	}
 }
 
-// TestKilledBeforeTeardown checks that only a Failed Job's killed pod counts.
+// TestKilledBeforeTeardown checks that only a Failed Job's killed pod counts,
+// that the pod is the one ExtractResult read, with no further API call, and
+// that a failed lookup is reported rather than read as a killed pod.
 func TestKilledBeforeTeardown(t *testing.T) {
 	oom := corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}
+	exited := corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(1, "Error")}
 	tests := []struct {
 		name      string
 		jobFailed bool
 		pod       *corev1.Pod
+		observed  *corev1.Pod // lastTerminated
+		failFrom  int         // pod Lists from this one on fail; 0 never
 		want      bool
+		wantErr   bool
 	}{
 		{name: "completed Job with a killed pod", pod: killedTestPod(oom)},
 		{name: "failed Job with an OOMKilled pod", jobFailed: true, pod: killedTestPod(oom), want: true},
-		{
-			name:      "failed Job whose check exited on its own",
-			jobFailed: true,
-			pod:       killedTestPod(corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(1, "Error")}),
-		},
-		{name: "failed Job with no pod", jobFailed: true, want: true},
+		{name: "failed Job whose check exited on its own", jobFailed: true, pod: killedTestPod(exited)},
+		{name: "exited pod captured before later Lists fail", jobFailed: true, pod: killedTestPod(exited), failFrom: 2},
+		{name: "failed Job with no pod confirmed", jobFailed: true, want: true},
+		{name: "pod List fails with nothing observed", jobFailed: true, pod: killedTestPod(exited), failFrom: 1, wantErr: true},
+		{name: "pod List fails, observed pod OOMKilled", jobFailed: true, failFrom: 1, observed: killedTestPod(oom), want: true},
+		{name: "terminated-pod List fails with nothing observed", jobFailed: true, failFrom: 2, wantErr: true},
+		{name: "completed Job whose pod List fails", failFrom: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1546,15 +1554,66 @@ func TestKilledBeforeTeardown(t *testing.T) {
 			}
 			//nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
 			client := fake.NewSimpleClientset(objs...)
+			lists := 0
+			client.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				lists++
+				if tt.failFrom > 0 && lists >= tt.failFrom {
+					return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+				}
+				return false, nil, nil
+			})
 			d := &Deployer{
-				config:    Config{Clientset: client, Namespace: "aicr-validation"},
-				jobName:   "check-job",
-				jobFailed: tt.jobFailed,
+				config: Config{
+					Clientset: client, Namespace: "aicr-validation",
+					LogReader: func(context.Context, kubernetes.Interface, string, string, string) (string, error) { return "", nil },
+				},
+				jobName:        "check-job",
+				jobFailed:      tt.jobFailed,
+				lastTerminated: tt.observed,
 			}
-			if got := d.KilledBeforeTeardown(t.Context()); got != tt.want {
-				t.Errorf("KilledBeforeTeardown() = %v, want %v", got, tt.want)
+			d.ExtractResult(t.Context())
+			client.ClearActions()
+
+			got, err := d.KilledBeforeTeardown()
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("KilledBeforeTeardown() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
+			}
+			if n := len(client.Actions()); n != 0 {
+				t.Errorf("KilledBeforeTeardown made %d API calls, want 0", n)
 			}
 		})
+	}
+}
+
+// TestKilledBeforeTeardownUsesLatestExtraction checks that a repeated
+// ExtractResult replaces an earlier failed lookup.
+func TestKilledBeforeTeardownUsesLatestExtraction(t *testing.T) {
+	oom := killedTestPod(corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)})
+	//nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
+	client := fake.NewSimpleClientset(oom)
+	failing := true
+	client.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+		}
+		return false, nil, nil
+	})
+	d := &Deployer{
+		config: Config{
+			Clientset: client, Namespace: "aicr-validation",
+			LogReader: func(context.Context, kubernetes.Interface, string, string, string) (string, error) { return "", nil },
+		},
+		jobName:   "check-job",
+		jobFailed: true,
+	}
+	d.ExtractResult(t.Context())
+	if _, err := d.KilledBeforeTeardown(); err == nil {
+		t.Fatal("KilledBeforeTeardown after a failed lookup returned no error")
+	}
+	failing = false
+	d.ExtractResult(t.Context())
+	if got, err := d.KilledBeforeTeardown(); !got || err != nil {
+		t.Errorf("KilledBeforeTeardown() = %v, %v; want true, nil", got, err)
 	}
 }
 

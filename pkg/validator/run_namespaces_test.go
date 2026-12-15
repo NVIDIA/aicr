@@ -654,12 +654,18 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 			Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
 		}}}
 	}
+	const unknownFateLog = "leaving workload namespaces of failed validator: could not tell whether its pod was killed"
+	oomKilled := &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")}
 	tests := []struct {
 		name      string
+		check     string
 		cond      batchv1.JobConditionType
 		pod       *corev1.PodStatus
+		podLists  podListFailure
 		noCleanup bool
+		retain    string // AICR_INFERENCE_PERF_NO_CLEANUP
 		wantGone  bool
+		wantWarn  bool
 	}{
 		{
 			name: "check that exited non-zero on its own leaves cleanup to the check",
@@ -722,24 +728,69 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 		{
 			name:      "no-cleanup keeps the killed check's namespace",
 			cond:      batchv1.JobFailed,
-			pod:       &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")},
+			pod:       oomKilled,
 			noCleanup: true,
+		},
+		{
+			// A same-run retry that exits on a conflict protects a live
+			// worker's namespace; a later failed pod List must not reap it.
+			name:     "exited check is classified from the pod already read",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(1, "Error")},
+			podLists: failSecondPodLookup,
+		},
+		{
+			name:     "unknown pod fate is not reaped and is logged",
+			cond:     batchv1.JobFailed,
+			pod:      oomKilled,
+			podLists: failEveryPodList,
+			wantWarn: true,
+		},
+		{
+			name:      "no-cleanup skips the classification",
+			cond:      batchv1.JobFailed,
+			pod:       oomKilled,
+			podLists:  failEveryPodList,
+			noCleanup: true,
+		},
+		{
+			name:     "retained namespace skips the classification",
+			check:    v1.InferencePerfCheckName,
+			cond:     batchv1.JobFailed,
+			pod:      oomKilled,
+			podLists: failEveryPodList,
+			retain:   "1",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+			t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", tt.retain)
+			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+			check := tt.check
+			if check == "" {
+				check = ncclCheck
+			}
 			ours := ncclNS(testRunID)
 			otherRun := ncclNS("another-run")
 			cs := jobOutcomeClient(t, tt.cond, tt.pod, ours, otherRun)
+			failPodLists(cs, tt.podLists)
 			cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
-				{Name: ncclCheck, Phase: "performance", Image: "example.com/check:v1"},
+				{Name: check, Phase: "performance", Image: "example.com/check:v1"},
 			}}
 			v := New(WithRunID(testRunID), WithCleanup(!tt.noCleanup))
 
 			if _, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
-				validationWithChecks(map[Phase][]string{PhasePerformance: {ncclCheck}})); err != nil {
+				validationWithChecks(map[Phase][]string{PhasePerformance: {check}})); err != nil {
 				t.Fatalf("runPhase: %v", err)
+			}
+
+			if warned := strings.Contains(logs.String(), unknownFateLog); warned != tt.wantWarn {
+				t.Errorf("logged unknown pod fate = %v, want %v", warned, tt.wantWarn)
+			}
+			if tt.wantWarn {
+				if rec := loggingtest.FindRecord(t, logs.Bytes(), unknownFateLog); rec["name"] != check || rec["runID"] != testRunID {
+					t.Errorf("unknown pod fate log = %v, want name %s and runID %s", rec, check, testRunID)
+				}
 			}
 
 			if exists := namespaceExists(t, cs, ours.Name); exists == tt.wantGone {
@@ -837,4 +888,36 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			}
 		})
 	}
+}
+
+// podListFailure selects which pod Lists failPodLists fails.
+type podListFailure int
+
+const (
+	podListsSucceed podListFailure = iota
+	// failSecondPodLookup fails, once, the second pod List made without a
+	// field selector (the first is the result capture's), and every List the
+	// Job pod observer makes, so the observer records nothing.
+	failSecondPodLookup
+	// failEveryPodList fails every pod List with a non-transient error.
+	failEveryPodList
+)
+
+func failPodLists(cs *fake.Clientset, mode podListFailure) {
+	if mode == podListsSucceed {
+		return
+	}
+	var lookups atomic.Int32
+	cs.PrependReactor("list", "pods", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if mode == failEveryPodList {
+			return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", nil)
+		}
+		if !a.(clienttesting.ListAction).GetListRestrictions().Fields.Empty() {
+			return true, nil, apierrors.NewServiceUnavailable("injected observer List failure")
+		}
+		if lookups.Add(1) == 2 {
+			return true, nil, apierrors.NewServiceUnavailable("injected pod lookup failure")
+		}
+		return false, nil, nil
+	})
 }

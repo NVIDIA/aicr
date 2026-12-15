@@ -80,19 +80,28 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 		// activeDeadlineSeconds expiry. The Job object still records why,
 		// so classify from its Failed condition instead of reporting a bare
 		// "pod not found" (see issue #2186).
-		termPod := sync.OnceValue(func() *corev1.Pod {
+		lookup := sync.OnceValues(func() (*corev1.Pod, error) {
 			// A failed List says nothing about the pod, so skip a second one.
 			if !stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
-				return d.lastTerminated
+				if d.lastTerminated != nil {
+					return d.lastTerminated, nil
+				}
+				return nil, err
 			}
-			return d.terminatedPod(ctx)
+			return d.terminatedPodLookup(ctx)
 		})
+		termPod := func() *corev1.Pod {
+			p, _ := lookup()
+			return p
+		}
 		result.ExitCode, result.TerminationMsg = d.missingPodOutcome(ctx, err, termPod)
-		if p := termPod(); p != nil {
-			d.recordValidatorImage(p, result)
+		d.extractedPod, d.extractedPodErr = lookup()
+		if d.extractedPod != nil {
+			d.recordValidatorImage(d.extractedPod, result)
 		}
 		return result
 	}
+	d.extractedPod, d.extractedPodErr = jobPod, nil
 
 	d.recordValidatorImage(jobPod, result)
 
@@ -366,17 +375,26 @@ func reportedTermination(termPod *corev1.Pod) (string, bool) {
 // jobFailedCondition: the inherited context may carry no deadline, and a
 // stalled apiserver must not hang the diagnosis this call exists to improve.
 func (d *Deployer) terminatedPod(ctx context.Context) *corev1.Pod {
+	p, _ := d.terminatedPodLookup(ctx)
+	return p
+}
+
+// terminatedPodLookup is terminatedPod, and also returns the List error when
+// the List failed and no pod was observed while waiting, so the absence of a
+// pod is not established. A nil pod with a nil error is a confirmed absence.
+func (d *Deployer) terminatedPodLookup(ctx context.Context) (*corev1.Pod, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 	defer cancel()
 
 	listed, err := pod.GetTerminatedPodForJob(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName)
 	if err == nil {
-		return listed
+		return listed, nil
 	}
-	if !stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
-		slog.Debug("failed to list terminated pods for Job", "job", d.jobName, "error", err)
+	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) || d.lastTerminated != nil {
+		return d.lastTerminated, nil
 	}
-	return d.lastTerminated
+	slog.Debug("failed to list terminated pods for Job", "job", d.jobName, "error", err)
+	return nil, err
 }
 
 // jobFailedCondition returns the validator Job and its terminal Failed

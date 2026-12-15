@@ -104,6 +104,11 @@ type Deployer struct {
 	// jobFailed records whether the Job ended with Failed=True when
 	// WaitForCompletion last returned without error.
 	jobFailed bool
+	// extractedPod is the pod ExtractResult last read the check's outcome
+	// from, nil when no pod was found. extractedPodErr is set instead when
+	// the lookup failed, so the pod's absence is not established.
+	extractedPod    *corev1.Pod
+	extractedPodErr error
 	// resultNonce is the v1.ResultNonceEnv value DeployJob gave the Job's
 	// validator container. Image and platform lines are recorded only from
 	// logs whose stamp carries it. Empty until DeployJob runs. While empty, no
@@ -469,26 +474,34 @@ func (d *Deployer) WaitForPodTermination(ctx context.Context) error {
 
 // KilledBeforeTeardown reports whether the Job WaitForCompletion last waited
 // for ended Failed because its validator pod was killed rather than exiting
-// on its own, so the check's own teardown cannot be assumed to have run. The
-// pod counts as killed when no terminated validator container is recorded for
-// it, when it was evicted or carries a DisruptionTarget condition, or when the
-// validator container was OOMKilled or exited with code 137 (SIGKILL). It is
-// false for a Complete Job, for a wait that returned an error, and for a check
-// that exited non-zero on its own. Call it before CleanupJob deletes the pod.
-func (d *Deployer) KilledBeforeTeardown(ctx context.Context) bool {
-	return d.jobFailed && validatorKilled(d.terminatedPod(ctx))
+// on its own, so the check's own teardown cannot be assumed to have run. It
+// classifies the pod ExtractResult last read and makes no API call. The pod
+// counts as killed when it is confirmed that no terminated validator
+// container is recorded, when it was evicted or carries a DisruptionTarget
+// condition, or when the validator container was OOMKilled or exited with
+// code 137 (SIGKILL). It is false for a Complete Job, for a wait that
+// returned an error, and for a check that exited non-zero on its own. When
+// ExtractResult's pod lookup failed, it returns false and that error, since
+// the pod's fate is unknown.
+func (d *Deployer) KilledBeforeTeardown() (bool, error) {
+	if !d.jobFailed {
+		return false, nil
+	}
+	if d.extractedPodErr != nil {
+		return false, errors.Wrap(errors.ErrCodeInternal, "failed to read the validator pod's termination record", d.extractedPodErr)
+	}
+	return validatorKilled(d.extractedPod), nil
 }
 
 // exitCodeSIGKILL is a container's exit code after SIGKILL (128+9).
 const exitCodeSIGKILL int32 = 137
 
 // validatorKilled reports whether p's validator container was killed instead
-// of exiting on its own. Callers pass the pod terminatedPod returns: one whose
-// validator container terminated, or nil when none is recorded (its node was
-// lost, or the pod was removed before the kubelet reported an exit). It was
-// killed when p is nil or has no terminated validator container, when p was
-// evicted or carries a DisruptionTarget condition, or when the container was
-// OOMKilled or exited with SIGKILL's code. Any other exit, a caught or
+// of exiting on its own. p is nil only when no pod is recorded at all (its
+// node was lost, or the pod was removed before the kubelet reported an exit).
+// It was killed when p is nil or has no terminated validator container, when
+// p was evicted or carries a DisruptionTarget condition, or when the
+// container was OOMKilled or exited with SIGKILL's code. Any other exit, a caught or
 // uncaught SIGTERM included, ended on its own.
 func validatorKilled(p *corev1.Pod) bool {
 	cs, found := pod.ContainerStatus(p, ValidatorContainerName)

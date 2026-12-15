@@ -1628,16 +1628,20 @@ and the check's message says nothing about them.
 
 The same cleanup runs when the wait succeeds but the Job ended `Failed`
 because its pod was killed rather than exiting on its own, since the check's
-teardown never ran then either. The orchestrator reads the pod before deleting
-the Job and treats it as killed when any of these hold:
+teardown never ran then either. The orchestrator classifies the pod it already
+read to record the check's result, with no further API call, and only when the
+cleanup could run (no `--no-cleanup`, no cancellation, namespace not retained).
+It treats the pod as killed when any of these hold:
 
-- no terminated validator container is recorded (no pod remains, or its node
-  was lost before the kubelet reported an exit);
+- it is confirmed that no terminated validator container is recorded (no pod
+  remains, or its node was lost before the kubelet reported an exit);
 - the pod was `Evicted` or carries a `DisruptionTarget=True` condition;
 - the validator container was `OOMKilled` or exited with code 137 (SIGKILL).
 
-A check that exited non-zero on its own, a handled SIGTERM included, is left to
-clean up after itself, and a `Complete` Job never triggers the step. When
+A check that exited non-zero on its own, a SIGTERM included, is left to clean
+up after itself, and a `Complete` Job never triggers the step. When the pod
+lookup failed, so the pod's fate is unknown, nothing is deleted: the run logs
+a warning naming the check and leaves the namespaces in place. When
 `AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
 inspection, its namespace is created without the run-ID label, so no abandoned
 check in the same run deletes it.

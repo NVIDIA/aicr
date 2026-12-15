@@ -875,8 +875,16 @@ func (v *Validator) runPhase(
 		}
 		// A Job that ended Failed because its pod was killed (OOM, lost
 		// node, eviction) skipped the check's own teardown just as an
-		// abandoned one did. Read before CleanupJob deletes the pod.
-		killed := waitErr == nil && deployer.KilledBeforeTeardown(captureCtx)
+		// abandoned one did. Classified only when the reap below could run;
+		// a pod whose fate is unknown is not reaped, since the reap deletes.
+		var killed bool
+		if waitErr == nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+			var killedErr error
+			if killed, killedErr = deployer.KilledBeforeTeardown(); killedErr != nil {
+				slog.Warn("leaving workload namespaces of failed validator: could not tell whether its pod was killed",
+					"name", entry.Name, "runID", v.RunID, "error", killedErr)
+			}
+		}
 		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
