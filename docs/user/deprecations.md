@@ -818,6 +818,37 @@ carries the CRD under one of them. See
 [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)
 for what the check reads and what it cannot see.
 
+### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** none (preview-component exception) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+Both named the namespace where `aicr upgrade-check --from cluster` read the plan
+ConfigMaps of the preview AICR Operator, which versioned the Argo CD
+`Application`s it wrote. They acted on nothing else, so they go in the release
+that removes that preview, under the preview-component exception in
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal),
+with no runtime warning first.
+
+From v1.6.0:
+
+- A command that passes `--operator-namespace` fails with an unknown-flag
+  error before it reads anything. Go code that sets `OperatorNamespace` no
+  longer compiles.
+- On a cluster that still holds `Application`s the Operator wrote, which its
+  default uninstall left in place, `--from cluster` reads each one as installed
+  with no version: `unversioned`, which needs attention and, by default, exits
+  non-zero.
+
+**What to do.** Drop the flag or the field. Where such `Application`s remain,
+compare from the bundle they were rendered from, with `--from <bundle>`. That
+reads the bundle, not the cluster, so it holds only once every one of those
+`Application`s has finished syncing that bundle. Do not delete them to make
+`--from cluster` pass: a plain delete leaves their workloads running with
+nothing managing them, which `--from cluster` then reports as `added` rather
+than installed, and an Argo CD cascading delete removes the workloads too.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
