@@ -53,8 +53,8 @@ spec:
   # tiers, needs a credentials Secret), "infiniband-k8s" (no credentials; needs
   # a privileged node-data-broker and makes the chart grant Topograph's
   # ServiceAccount cluster-wide pods/exec create), or on EKS/GKE
-  # "k8s-node-labels". Not "infiniband-bm": it is bare-metal only and needs SSH
-  # keys with passwordless sudo on every node plus pdsh, which the image lacks.
+  # "k8s-node-labels". Not "infiniband-bm": it needs SSH keys with passwordless
+  # sudo on every node plus pdsh, which the image lacks.
   # Any provider that calls a cloud or NetQ API needs a Secret or workload
   # identity; never commit one. DRANET, inherited from the base, allocates one
   # RDMA NIC per pod through ResourceClaims.

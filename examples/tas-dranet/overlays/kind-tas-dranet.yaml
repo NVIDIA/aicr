@@ -21,7 +21,8 @@ spec:
   # EXTERNAL, LOCAL-TESTING leaf (--data). Runs Topograph's `test` provider on
   # the upstream TAS-lab Kind cluster so the fabric labels and the PodGroup
   # topology constraint can be exercised with no hardware or credentials. The
-  # model tas-lab-multitier.yaml ships in the Topograph image and names the
+  # model tas-lab-multitier.yaml is in the Topograph 1.2.0 source tree (not
+  # checked against the published image) and names the
   # nodes tas-lab-worker .. tas-lab-worker4 (Kind cluster "tas-lab", 4
   # workers): four leaves (tier-0) under two spines (tier-1), and three NVLink
   # domains (accelerator.topograph.run/domain): nvl-a on workers 1-2, nvl-b on
@@ -54,6 +55,8 @@ spec:
         # No Prometheus Operator CRDs in this lab.
         serviceMonitor:
           enabled: false
+        # Makes the node observer regenerate when a lab worker is added or
+        # removed; domain labels are written at install regardless.
         nodeObserver:
           topograph:
             trigger:

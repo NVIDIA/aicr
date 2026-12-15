@@ -108,7 +108,7 @@ Only after the label checks above pass:
 ```shell
 kubectl get deviceclass mlnx-cx9
 kubectl apply -f examples/tas-dranet/workload/tas-dranet-demo.yaml
-kubectl get pods -l app=train -o wide   # all on nodes with one domain value
+kubectl get pods -l app=train -o wide   # pods on 2+ nodes, one domain (see the note below)
 kubectl get podgroup train -o jsonpath='{.status.conditions[0].message}{"\n"}'
 kubectl get resourceclaim               # one allocated claim per pod
 ```
@@ -118,6 +118,10 @@ This check shows enforcement only if the cluster has two or more
 node. On a single-domain NVL72 every node carries the same value, so the gang
 passes with or without the constraint, and there is no negative control on
 hardware. The Kind test below is the one that shows the constraint is enforced.
+To build one on hardware, the cluster needs two or more domains and a gang
+larger than the biggest domain but no larger than all domains together (raise
+`minCount` and add pods in a copy of `workload/tas-dranet-oversize.yaml`); it
+must then stay unscheduled.
 
 ## Local test on Kind (no hardware)
 
@@ -171,44 +175,53 @@ holds eight in total, so without the topology constraint the scheduler could
 place all five. With it, none may be scheduled. `Pending` alone is not proof
 (a pod can be scheduled and still be `Pending` while its containers start), so
 wait for the scheduler to reject the gang, then confirm no pod has a node.
-First confirm the test can only fail because of the constraint: all four workers
-carry a domain label, the four fake slices exist, and no claim is left over.
-Otherwise a missing label, a deleted slice or a leftover claim also leaves the
-gang unschedulable, and the check would pass without exercising the constraint:
+The block below asserts first that the test can only fail because of the
+constraint: all four workers carry a domain label, the four fake slices exist,
+and no claim is left over. Otherwise a missing label, a deleted slice or a
+leftover claim also leaves the gang unschedulable, and the check would pass
+without exercising the constraint. It ends in one `PASS` or `FAIL` line:
 
 ```shell
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
 kubectl wait --for=delete pod -l app=train --timeout=60s
 
-# Preconditions: 4 workers with a non-empty DOMAIN, 4 dra.net slices (one per
-# worker), and no claims.
-kubectl get nodes -L accelerator.topograph.run/domain -l tas-lab=worker
-kubectl get resourceslice \
-  -o custom-columns=NAME:.metadata.name,DRIVER:.spec.driver,NODE:.spec.nodeName
-kubectl get resourceclaim
+# Preconditions, asserted: 4 workers with a non-empty domain, 4 dra.net slices
+# (one per worker), and no claims. The gang is applied only if all hold.
+pre=1
+[ "$(kubectl get nodes -l tas-lab=worker \
+  -o jsonpath='{range .items[*]}{.metadata.labels.accelerator\.topograph\.run/domain}{"\n"}{end}' \
+  | grep -c .)" -eq 4 ] || { echo "FAIL: not all 4 workers have a domain label"; pre=; }
+[ "$(kubectl get resourceslice \
+  -o jsonpath='{range .items[?(@.spec.driver=="dra.net")]}{.spec.nodeName}{"\n"}{end}' \
+  | sort -u | grep -c .)" -eq 4 ] || { echo "FAIL: expected a dra.net slice on each of 4 workers (re-apply, see below)"; pre=; }
+[ "$(kubectl get resourceclaim -o name | grep -c .)" -eq 0 ] || { echo "FAIL: leftover ResourceClaim"; pre=; }
+[ -n "$pre" ] && kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
 
-kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
-
-# Wait up to 60s for a scheduling rejection that names the gang. No event means
-# the gang was never evaluated (gates off or API not served): stop, do not
-# read the result below as a pass.
+# Wait up to 60s for a FailedScheduling event for one of THIS run's pods. Matching
+# on pod UID ignores events left over from an earlier run of the same pod names.
+uids=$(kubectl get pods -l app=train-big -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}')
 seen=
 for i in $(seq 30); do
-  if kubectl get events --field-selector reason=FailedScheduling | grep -q train-big; then
+  if [ -n "$uids" ] && kubectl get events --field-selector reason=FailedScheduling \
+       -o jsonpath='{range .items[*]}{.involvedObject.uid}{"\n"}{end}' | grep -qxFf <(echo "$uids"); then
     seen=1; break
   fi
   sleep 2
 done
-[ -n "$seen" ] && echo "rejected: OK" || echo "FAIL: no FailedScheduling event for train-big"
 
 # Hold for a bounded period, then check that no pod was bound to a node.
 sleep 20
 kubectl get pods -l app=train-big \
   -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
-# Pass: NODE is <none> for all five pods; this prints nothing when none is bound.
-kubectl get pods -l app=train-big -o jsonpath='{.items[*].spec.nodeName}'
+pods=$(kubectl get pods -l app=train-big --no-headers | grep -c .)
+bound=$(kubectl get pods -l app=train-big -o jsonpath='{.items[*].spec.nodeName}')
 
-kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
+# Single verdict; anything missing is a FAIL, never a silent pass.
+[ -n "$pre" ] && [ "$pods" -eq 5 ] && [ -n "$seen" ] && [ -z "$bound" ] \
+  && echo "PASS: gang rejected, no pod scheduled" \
+  || echo "FAIL: pre=$pre pods=$pods rejection_event=${seen:-none} bound='$bound'"
+
+kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml --ignore-not-found
 ```
 
 What this does and does not show:
@@ -250,9 +263,9 @@ or Workload Identity); for InfiniBand on Kubernetes, `infiniband-k8s` needs no
 credentials but needs a privileged node-data-broker and makes the chart grant
 the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create`, so
 a compromised Topograph pod could exec into any pod. `infiniband-bm` is not an
-option for this leaf: it is bare-metal only and runs `pdsh -R ssh ... sudo
-ibnetdiscover` from the Topograph pod, so it needs SSH keys with passwordless
-sudo on every node, and the stock image has no `pdsh`. Topograph 1.2.0 has no
+option for this leaf: it runs `pdsh -R ssh ... sudo ibnetdiscover` from the
+Topograph pod, so it needs SSH keys with passwordless sudo on every node, and
+the stock image has no `pdsh`. Topograph 1.2.0 has no
 UFM provider. On EKS/GKE `k8s-node-labels` needs no credentials. Supply
 credentials from a Secret or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.
@@ -269,9 +282,11 @@ tier 0 is a leaf group before using it as the topology key.
 - The overlay requires Kubernetes `>= 1.37.0`. The `PodGroup` topology
   constraint is alpha (KEP-5732) and needs the `GenericWorkload` and
   `TopologyAwareWorkloadScheduling` feature gates and
-  `scheduling.k8s.io/v1beta1`; the recipe does not verify the gates. A
-  `PodGroup` has one constraint, and it is a requirement, not a preference.
-- The labels describe the node's fabric position, not each NIC's rail.
+  `scheduling.k8s.io/v1beta1`; the recipe does not verify the gates. Which
+  components need which gate, and what each missing one does, is under
+  [Use](#use). A `PodGroup` has one constraint, and it is a requirement, not a
+  preference.
+- The domain label describes the node's NVLink domain, not its switch position or each NIC's rail.
 - `provider: dra` is untested against this base. Whether the pre-release Vera
   Rubin driver exposes `nvidia.com/gpu.clique` to GPU Feature Discovery is
   unchecked; confirm the labels as described above.

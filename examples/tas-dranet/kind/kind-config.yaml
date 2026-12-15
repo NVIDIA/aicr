@@ -14,8 +14,10 @@
 
 # Kind cluster for the kind-tas-dranet overlay; mirrors the upstream Topograph
 # TAS lab. The name and the four workers must match the node names in the
-# tas-lab model. The gates are set both through Kind and kubeadm so the
-# scheduler and API server see them. Create with:
+# tas-lab-multitier model. Kind's top-level featureGates reach every component,
+# including kube-controller-manager, whose ResourceClaim controller also needs
+# GenericWorkload; the kubeadm patch repeats them for the scheduler and API
+# server. Create with:
 #   kind create cluster --config kind-config.yaml --image kindest/node:v1.37.0
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4

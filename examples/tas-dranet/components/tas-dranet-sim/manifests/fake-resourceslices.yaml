@@ -24,7 +24,7 @@
 # node, Docker or the host removes these slices while the Helm release still
 # shows installed. Re-apply this file to restore them (see the README, Kind
 # section).
-# Node names must match the tas-lab model in Topograph (kind cluster "tas-lab").
+# Node names must match the tas-lab-multitier model in Topograph (kind cluster "tas-lab").
 apiVersion: resource.k8s.io/v1
 kind: DeviceClass
 metadata:
