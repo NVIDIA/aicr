@@ -1760,10 +1760,13 @@ aicr validate \
   `list pods` there, the run logs a lookup-failure warning and continues.
 - When the run gives up waiting on a check (a timeout, or a lost API
   connection), it records the check as `other`, or with its own verdict if the
-  validator container had already exited, and then tries to delete the
+  validator container had already exited. It then tries to delete the
   workload namespaces the run's performance checks created: those labeled with
   the run ID and the checks' ownership labels and named for the run
-  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). That needs
+  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). The same
+  deletion runs when a check's Job fails because its pod was killed
+  (OOMKilled, evicted, or lost with its node) instead of exiting on its own.
+  That needs
   `list`, `watch` and `delete` on `namespaces`. The Role above does not grant
   them, so under it the List is refused (`Forbidden`) before anything is
   deleted, the namespaces stay until you delete them, and

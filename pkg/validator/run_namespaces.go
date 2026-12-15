@@ -56,8 +56,8 @@ type runNamespaceCleanup struct {
 
 // cleanupAbandonedCheck runs cleanupRunNamespaces, within
 // defaults.ValidatorWorkloadNamespaceCleanupTimeout, after result's wait
-// failed, and appends to result's CTRF message what it could not remove. The
-// result's status never changes.
+// failed or its pod was killed, and appends to result's CTRF message what it
+// could not remove. The result's status never changes.
 func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kubernetes.Interface, builder *ctrf.Builder, result *ctrf.ValidatorResult) {
 	nsCtx, cancel := context.WithTimeout(ctx, defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 	defer cancel()
@@ -95,7 +95,8 @@ func runNamespaceSelector(runID string) string {
 // cleanupRunNamespaces deletes the workload namespaces this run's performance
 // checks created and waits until each is gone. A check deletes its own
 // namespace; the orchestrator calls this only after abandoning a check, whose
-// pod was killed with its Job before that cleanup could run.
+// pod was killed with its Job before that cleanup could run, or after a
+// check's Job ended Failed because its pod was killed.
 //
 // A namespace is deleted only when it carries the run ID and the checks'
 // ownership labels and its name is one the checks derive for the run

@@ -591,6 +591,26 @@ func TestCleanupAbandonedCheckMessages(t *testing.T) {
 // abandons them with no pod ever found.
 func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.Clientset {
 	t.Helper()
+	if !waitFails {
+		return jobOutcomeClient(t, batchv1.JobComplete, &corev1.PodStatus{
+			Phase: corev1.PodSucceeded,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "validator", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: "completed"}},
+			}},
+		}, objs...)
+	}
+	cs := jobOutcomeClient(t, "", nil, objs...)
+	cs.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
+		return true, nil, apierrors.NewServiceUnavailable("injected wait failure")
+	})
+	return cs
+}
+
+// jobOutcomeClient is a fake cluster whose validator Jobs are created already
+// carrying cond, when it is not empty, and one pod with podStatus, when it is
+// not nil.
+func jobOutcomeClient(t *testing.T, cond batchv1.JobConditionType, podStatus *corev1.PodStatus, objs ...runtime.Object) *fake.Clientset {
+	t.Helper()
 	cs := fake.NewSimpleClientset(objs...)
 	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
 		var j batchv1.Job
@@ -598,13 +618,13 @@ func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.C
 			t.Error(err)
 			return true, nil, err
 		}
-		if !waitFails {
-			j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		if cond != "" {
+			j.Status.Conditions = []batchv1.JobCondition{{Type: cond, Status: corev1.ConditionTrue}}
+		}
+		if podStatus != nil {
 			p := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: j.Name + "-pod", Namespace: j.Namespace, Labels: map[string]string{"batch.kubernetes.io/job-name": j.Name}},
-				Status: corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{
-					Name: "validator", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: "completed"}},
-				}}},
+				Status:     *podStatus.DeepCopy(),
 			}
 			if err := cs.Tracker().Add(p); err != nil {
 				t.Error(err)
@@ -617,15 +637,112 @@ func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.C
 		}
 		return true, &j, nil
 	})
-	if waitFails {
-		cs.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
-			return true, nil, apierrors.NewServiceUnavailable("injected wait failure")
-		})
-	}
 	cs.PrependReactor("patch", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, &corev1.ConfigMap{}, nil
 	})
 	return cs
+}
+
+// TestRunPhaseKilledCheckCleansRunNamespaces covers issue #4395: a check whose
+// Job ends Failed because its pod was killed, not because the check exited on
+// its own, never ran its own teardown, so the orchestrator deletes the run's
+// workload namespaces as it does for an abandoned check.
+func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
+	const ncclCheck = "nccl-all-reduce-bw"
+	terminated := func(exitCode int32, reason string) []corev1.ContainerStatus {
+		return []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
+		}}}
+	}
+	tests := []struct {
+		name      string
+		cond      batchv1.JobConditionType
+		pod       *corev1.PodStatus
+		noCleanup bool
+		wantGone  bool
+	}{
+		{
+			name: "check that exited non-zero on its own leaves cleanup to the check",
+			cond: batchv1.JobFailed,
+			pod:  &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(1, "Error")},
+		},
+		{
+			name:     "OOMKilled check's namespace is deleted",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")},
+			wantGone: true,
+		},
+		{
+			name:     "SIGKILLed check's namespace is deleted",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "Error")},
+			wantGone: true,
+		},
+		{
+			name: "evicted check's namespace is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase: corev1.PodFailed, Reason: "Evicted",
+				ContainerStatuses: terminated(143, "Error"),
+			},
+			wantGone: true,
+		},
+		{
+			name: "check on a lost node is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:      corev1.PodFailed,
+				Conditions: []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+					Running: &corev1.ContainerStateRunning{},
+				}}},
+			},
+			wantGone: true,
+		},
+		{
+			name:     "check with no pod termination record is deleted",
+			cond:     batchv1.JobFailed,
+			wantGone: true,
+		},
+		{
+			name: "succeeded check leaves cleanup to the check",
+			cond: batchv1.JobComplete,
+			pod:  &corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: terminated(0, "Completed")},
+		},
+		{
+			name:      "no-cleanup keeps the killed check's namespace",
+			cond:      batchv1.JobFailed,
+			pod:       &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")},
+			noCleanup: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+			ours := ncclNS(testRunID)
+			otherRun := ncclNS("another-run")
+			cs := jobOutcomeClient(t, tt.cond, tt.pod, ours, otherRun)
+			cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+				{Name: ncclCheck, Phase: "performance", Image: "example.com/check:v1"},
+			}}
+			v := New(WithRunID(testRunID), WithCleanup(!tt.noCleanup))
+
+			if _, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+				validationWithChecks(map[Phase][]string{PhasePerformance: {ncclCheck}})); err != nil {
+				t.Fatalf("runPhase: %v", err)
+			}
+
+			if exists := namespaceExists(t, cs, ours.Name); exists == tt.wantGone {
+				t.Errorf("run namespace exists = %v, want gone = %v", exists, tt.wantGone)
+			}
+			if !tt.wantGone && namespaceDeleted(cs) {
+				t.Error("issued a namespace delete")
+			}
+			if !namespaceExists(t, cs, otherRun.Name) {
+				t.Errorf("namespace %s of another run was deleted", otherRun.Name)
+			}
+		})
+	}
 }
 
 // TestRunPhaseAbandonCleansRunNamespaces covers issue #3709: a check the

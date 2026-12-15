@@ -1446,3 +1446,144 @@ func TestWaitForCompletionRebasesOntoJobStartTime(t *testing.T) {
 		})
 	}
 }
+
+func killedTestPod(status corev1.PodStatus) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "check-pod", Namespace: "aicr-validation",
+			Labels: map[string]string{"batch.kubernetes.io/job-name": "check-job"},
+		},
+		Status: status,
+	}
+}
+
+func terminatedValidator(exitCode int32, reason string) []corev1.ContainerStatus {
+	return []corev1.ContainerStatus{{Name: ValidatorContainerName, State: corev1.ContainerState{
+		Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
+	}}}
+}
+
+// TestValidatorKilled covers the classification behind issue #4395: only a
+// validator container that exited on its own is assumed to have run its own
+// teardown.
+func TestValidatorKilled(t *testing.T) {
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want bool
+	}{
+		{name: "no pod", pod: nil, want: true},
+		{name: "exited non-zero on its own", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, "Error")})},
+		{name: "handled SIGTERM", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(143, "Error")})},
+		{name: "exited zero", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(0, "Completed")})},
+		{name: "OOMKilled", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}), want: true},
+		{name: "OOMKilled with another exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, containerReasonOOMKilled)}), want: true},
+		{name: "SIGKILL exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, "Error")}), want: true},
+		{name: "evicted", pod: killedTestPod(corev1.PodStatus{Reason: podReasonEvicted, ContainerStatuses: terminatedValidator(143, "Error")}), want: true},
+		{
+			name: "disruption target",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
+				ContainerStatuses: terminatedValidator(143, "Error"),
+			}),
+			want: true,
+		},
+		{
+			name: "disruption target not true",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionFalse}},
+				ContainerStatuses: terminatedValidator(1, "Error"),
+			}),
+		},
+		{
+			name: "validator still running (node lost)",
+			pod: killedTestPod(corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: ValidatorContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+			}}}),
+			want: true,
+		},
+		{
+			name: "only a sidecar status",
+			pod: killedTestPod(corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "sidecar", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
+			}}}),
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validatorKilled(tt.pod); got != tt.want {
+				t.Errorf("validatorKilled() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestKilledBeforeTeardown checks that only a Failed Job's killed pod counts.
+func TestKilledBeforeTeardown(t *testing.T) {
+	oom := corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}
+	tests := []struct {
+		name      string
+		jobFailed bool
+		pod       *corev1.Pod
+		want      bool
+	}{
+		{name: "completed Job with a killed pod", pod: killedTestPod(oom)},
+		{name: "failed Job with an OOMKilled pod", jobFailed: true, pod: killedTestPod(oom), want: true},
+		{
+			name:      "failed Job whose check exited on its own",
+			jobFailed: true,
+			pod:       killedTestPod(corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(1, "Error")}),
+		},
+		{name: "failed Job with no pod", jobFailed: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var objs []runtime.Object
+			if tt.pod != nil {
+				objs = append(objs, tt.pod)
+			}
+			//nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
+			client := fake.NewSimpleClientset(objs...)
+			d := &Deployer{
+				config:    Config{Clientset: client, Namespace: "aicr-validation"},
+				jobName:   "check-job",
+				jobFailed: tt.jobFailed,
+			}
+			if got := d.KilledBeforeTeardown(t.Context()); got != tt.want {
+				t.Errorf("KilledBeforeTeardown() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestJobConditionTrue(t *testing.T) {
+	tests := []struct {
+		name string
+		job  *batchv1.Job
+		want bool
+	}{
+		{name: "nil Job"},
+		{name: "no conditions", job: &batchv1.Job{}},
+		{
+			name: "Failed true",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}},
+			want: true,
+		},
+		{
+			name: "Failed false",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionFalse}}}},
+		},
+		{
+			name: "Complete true",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := jobConditionTrue(tt.job, batchv1.JobFailed); got != tt.want {
+				t.Errorf("jobConditionTrue() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

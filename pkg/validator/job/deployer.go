@@ -101,6 +101,9 @@ type Deployer struct {
 	// deleting the pod on activeDeadlineSeconds expiry, when the pod can no
 	// longer be listed.
 	lastTerminated *corev1.Pod
+	// jobFailed records whether the Job ended with Failed=True when
+	// WaitForCompletion last returned without error.
+	jobFailed bool
 	// resultNonce is the v1.ResultNonceEnv value DeployJob gave the Job's
 	// validator container. Image and platform lines are recorded only from
 	// logs whose stamp carries it. Empty until DeployJob runs. While empty, no
@@ -397,6 +400,7 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 			d.lastTerminated = last
 		}
 	}()
+	d.jobFailed = false
 	jobStart := d.jobStart
 	for {
 		// pod.WaitForJobTerminal already returns structured errors with proper
@@ -405,8 +409,9 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 		// a resync failure retrying cannot fix), ErrCodeCanceled on operator
 		// abort, ErrCodeInternal otherwise. Propagate as-is so callers can tell an outage from a slow check.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
-		_, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
+		terminal, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
 		if err == nil {
+			d.jobFailed = jobConditionTrue(terminal, batchv1.JobFailed)
 			return nil
 		}
 		rebased, ok := d.rebasedJobStart(ctx, err, jobStart, timeout)
@@ -460,4 +465,54 @@ func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart 
 // pod.WaitForJobPodsTermination.
 func (d *Deployer) WaitForPodTermination(ctx context.Context) error {
 	return pod.WaitForJobPodsTermination(ctx, d.config.Clientset, d.config.Namespace, d.jobName)
+}
+
+// KilledBeforeTeardown reports whether the Job WaitForCompletion last waited
+// for ended Failed because its validator pod was killed rather than exiting
+// on its own (see validatorKilled), so the check's own teardown cannot be
+// assumed to have run. It is false for a Complete Job, for a wait that
+// returned an error, and for a check that exited non-zero on its own. Call it
+// before CleanupJob deletes the pod; the pod is read as terminatedPod reads
+// it.
+func (d *Deployer) KilledBeforeTeardown(ctx context.Context) bool {
+	return d.jobFailed && validatorKilled(d.terminatedPod(ctx))
+}
+
+// exitCodeSIGKILL is a container's exit code after SIGKILL (128+9).
+const exitCodeSIGKILL int32 = 137
+
+// validatorKilled reports whether p's validator container was killed instead
+// of exiting on its own. It was killed when p is nil or records no terminated
+// validator container (its node was lost, or the pod was removed before the
+// kubelet reported an exit), when p was evicted or carries a DisruptionTarget
+// condition, or when the container was OOMKilled or exited with SIGKILL's
+// code. Any other exit, a handled SIGTERM included, ended on its own.
+func validatorKilled(p *corev1.Pod) bool {
+	cs, found := pod.ContainerStatus(p, ValidatorContainerName)
+	if !found || cs.State.Terminated == nil {
+		return true
+	}
+	if p.Status.Reason == podReasonEvicted {
+		return true
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	t := cs.State.Terminated
+	return t.Reason == containerReasonOOMKilled || t.ExitCode == exitCodeSIGKILL
+}
+
+// jobConditionTrue reports whether job carries condType with status True.
+func jobConditionTrue(job *batchv1.Job, condType batchv1.JobConditionType) bool {
+	if job == nil {
+		return false
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Type == condType && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
 }

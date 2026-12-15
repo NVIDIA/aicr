@@ -873,6 +873,10 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
+		// A Job that ended Failed because its pod was killed (OOM, lost
+		// node, eviction) skipped the check's own teardown just as an
+		// abandoned one did. Read before CleanupJob deletes the pod.
+		killed := waitErr == nil && deployer.KilledBeforeTeardown(captureCtx)
 		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
@@ -922,11 +926,12 @@ func (v *Validator) runPhase(
 			termCancel()
 		}
 
-		// An abandoned check's pod died with its Job before its own cleanup
-		// ran, so its workload namespace would keep holding GPUs. Runs after
-		// the verdict is recorded, and not on the interrupted paths, which
-		// have no budget for it.
-		if waitErr != nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+		// An abandoned check's pod died with its Job, and a killed one's died
+		// on its own, before the check's cleanup ran, so its workload
+		// namespace would keep holding GPUs. Runs after the verdict is
+		// recorded, and not on the interrupted paths, which have no budget
+		// for it.
+		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
 			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 		}
 

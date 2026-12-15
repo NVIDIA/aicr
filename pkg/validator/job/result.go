@@ -47,6 +47,12 @@ const (
 	// StatusFailed. Used when a Job-level condition is a definitive verdict
 	// even though no container status survives to report it.
 	validatorExitFailed int32 = 1
+
+	// containerReasonOOMKilled and podReasonEvicted are the kubelet's
+	// terminated-container and pod status reasons for an OOM kill and an
+	// eviction.
+	containerReasonOOMKilled = "OOMKilled"
+	podReasonEvicted         = "Evicted"
 )
 
 // ExtractResult reads the exit code, termination message, and stdout from the
@@ -101,7 +107,7 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 	case cs.State.Terminated != nil:
 		result.ExitCode, result.FromContainer = cs.State.Terminated.ExitCode, true
 		result.TerminationMsg = boundTerminationMsg(cs.State.Terminated.Message, defaults.ValidatorMaxTerminationMsgBytes)
-		if cs.State.Terminated.Reason == "OOMKilled" {
+		if cs.State.Terminated.Reason == containerReasonOOMKilled {
 			result.TerminationMsg = "Container OOMKilled"
 		}
 		result.StartTime = cs.State.Terminated.StartedAt.Time
