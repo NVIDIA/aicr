@@ -197,16 +197,17 @@ type Result struct {
 	// stamp. A stamp records that the release came through AICR's wrapper
 	// writer, but it is chart metadata anyone publishing or installing the
 	// chart can set, so it is recorded provenance, not verified ownership.
-	// Provenance follows the
-	// chosen record because the version came from it: a stamped install
-	// in one namespace does not stamp a version another namespace's
-	// unstamped record supplied. Where every attributed record was
+	// Provenance follows the chosen record because the version came from
+	// it: a stamped install in one namespace does not stamp a version
+	// another namespace's unstamped record supplied. Where every attributed record was
 	// unproven and no install could be chosen, at least one attributed
 	// record carrying a stamp names the component instead. An Argo CD
 	// Application carries no stamp and never appears here, and a Helm
 	// release installed before stamping shipped has none either: absence
-	// proves only that this read cannot prove AICR wrote it. Nil when
-	// nothing read was stamped.
+	// proves only that this read cannot prove AICR wrote it. Nil when no
+	// chosen (or, for an all-unproven component, any attributed) record is
+	// stamped; a component whose stamped records were all passed over is
+	// named in PassedOverStamped instead.
 	Stamped map[string]bool
 
 	// PassedOverStamped names, per component, stamped records attributed
@@ -535,25 +536,12 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 			unproven[name] = records
 		}
 	}
-	stamped := helmMapped.stamped
-	for name := range argoMapped.stamped {
-		if stamped == nil {
-			stamped = make(map[string]bool, len(argoMapped.stamped))
-		}
-		stamped[name] = true
-	}
-	passedOver := helmMapped.passedOverStamped
-	for name, records := range argoMapped.passedOverStamped {
-		if passedOver == nil {
-			passedOver = make(map[string][]Record, len(argoMapped.passedOverStamped))
-		}
-		passedOver[name] = append(passedOver[name], records...)
-	}
-
+	// Only Helm records carry a stamp (stamped requires sourceHelm), so
+	// provenance comes from the Helm mapping alone.
 	return Result{
 		Versions:          versions,
-		Stamped:           stamped,
-		PassedOverStamped: passedOver,
+		Stamped:           helmMapped.stamped,
+		PassedOverStamped: helmMapped.passedOverStamped,
 		Unproven:          unproven,
 		Source: SourceInfo{
 			Helm: HelmInfo{
