@@ -17,13 +17,18 @@ package snapshotter
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,6 +56,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
@@ -702,6 +708,28 @@ func TestDeployAndWaitForResult_BootstrapRunsAfterFreeRejections(t *testing.T) {
 	}
 }
 
+// An auto-injected selector is not the caller's: with GPU nodes present and
+// none Ready, the run asks for --node-selector, as it does when nothing is
+// injected.
+func TestDeployAndWaitForResult_BootstrapIgnoresInjectedSelector(t *testing.T) {
+	gpuNode := nicTestNode("gpu", false, false)
+	gpuNode.Labels = map[string]string{"nvidia.com/gpu.present": "true"}
+	h := newNICDaemonHarness(t, nil, gpuNode)
+
+	_, err := deployAndWaitForResult(context.Background(), h.clientset, &rest.Config{}, &AgentConfig{
+		Namespace:          "aicr",
+		Image:              "ghcr.io/nvidia/aicr:test",
+		Cleanup:            true,
+		DiscoverNetwork:    true,
+		BootstrapNICDaemon: true,
+	}, "20260821-142233-9f3a1c0b7e2d4a55", "cm://aicr/aicr-snapshot", false)
+
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "pass --node-selector")
+	if len(h.ensured) != 0 {
+		t.Errorf("ensure calls = %d, want 0", len(h.ensured))
+	}
+}
+
 // Only a bootstrapped run makes a failed discovery fail the in-pod snapshot.
 func TestBuildAgentConfig_RequireNetworkTopologyFollowsBootstrap(t *testing.T) {
 	for _, bootstrap := range []bool{false, true} {
@@ -943,6 +971,127 @@ func TestTearDownNICDaemon_FailedStepDoesNotStopTheRest(t *testing.T) {
 				t.Errorf("CRDs after teardown = %v, want none", got)
 			}
 		})
+	}
+}
+
+// Label removal and CRD deletion follow the namespace wait: a daemon pod
+// would set the label again, and a CRD with NicDevices left is kept. Each
+// step has its own deadline, so the wait cannot use up the later ones.
+func TestTearDownNICDaemon_StepOrderAndDeadlines(t *testing.T) {
+	h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+	crd := nicTestCRD(nicDeviceGVR)
+	crd.UID = "uid-nicdevices"
+	scheme := runtime.NewScheme()
+	if err := apiextv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add apiextensions scheme: %v", err)
+	}
+	devices := nicTestDynamicClient(nicTestDevice("dev-n1", "n1"))
+
+	var (
+		steps                       []string
+		cleanupCtx, waitCtx, crdCtx context.Context
+		liveAtEntry                 = map[string]time.Duration{}
+	)
+	enter := func(ctx context.Context, step string) {
+		steps = append(steps, step)
+		if deadline, ok := ctx.Deadline(); ok {
+			liveAtEntry[step] = time.Until(deadline)
+		}
+	}
+	crClient := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(crd).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c ctrlclient.WithWatch, obj ctrlclient.Object, opts ...ctrlclient.DeleteOption) error {
+			crdCtx = ctx
+			enter(ctx, "crd")
+			if waitCtx == nil || waitCtx.Err() == nil {
+				t.Error("the CRD deletion shares the namespace wait's context")
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}).Build()
+	cleanupNICDaemon = func(ctx context.Context, _ ctrlclient.Client) error {
+		cleanupCtx = ctx
+		enter(ctx, "cleanup")
+		return nil
+	}
+	waitNICDaemonNamespaceDeleted = func(ctx context.Context, _ ctrlclient.Client, _ time.Duration) error {
+		waitCtx = ctx
+		enter(ctx, "wait")
+		if cleanupCtx == nil || cleanupCtx.Err() == nil {
+			t.Error("the namespace wait shares the daemon cleanup's context")
+		}
+		// Deleting the namespace deletes the daemon's NicDevices.
+		return devices.Resource(nicDeviceGVR).Namespace(nicconfigdaemon.Namespace).Delete(ctx, "dev-n1", metav1.DeleteOptions{})
+	}
+	h.clientset.PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		steps = append(steps, "label")
+		return false, nil, nil
+	})
+
+	if err := tearDownNICDaemon(crClient, h.clientset, devices, map[string]types.UID{crd.Name: crd.UID}, []string{"n1"}); err != nil {
+		t.Fatalf("tearDownNICDaemon() = %v", err)
+	}
+
+	if want := []string{"cleanup", "wait", "label", "crd"}; !slices.Equal(steps, want) {
+		t.Errorf("teardown steps = %v, want %v", steps, want)
+	}
+	var left apiextv1.CustomResourceDefinitionList
+	if err := crClient.List(context.Background(), &left); err != nil {
+		t.Fatalf("list CRDs: %v", err)
+	}
+	if len(left.Items) != 0 {
+		t.Errorf("CRDs after teardown = %d, want 0", len(left.Items))
+	}
+	if crdCtx == nil {
+		t.Fatal("no CRD was deleted")
+	}
+	for step, want := range map[string]time.Duration{"cleanup": 30 * time.Second, "wait": 2 * time.Minute, "crd": 30 * time.Second} {
+		if got := liveAtEntry[step]; got > want || got < want-5*time.Second {
+			t.Errorf("%s step started with %v to its deadline, want about %v", step, got, want)
+		}
+	}
+}
+
+// The clientset keeps client-go's default rate limit, so the removal's
+// deadline has to cover every patch at that rate.
+func TestNICDaemonLabelRemovalTimeout(t *testing.T) {
+	for _, nodes := range []int{0, 1, 160, 5000} {
+		atDefaultRate := time.Duration(float64(nodes) / float64(rest.DefaultQPS) * float64(time.Second))
+		if got := nicDaemonLabelRemovalTimeout(nodes); got < 30*time.Second+atDefaultRate {
+			t.Errorf("nicDaemonLabelRemovalTimeout(%d) = %v, want at least 30s + %v", nodes, got, atDefaultRate)
+		}
+	}
+}
+
+// More nodes than the rate limiter's burst, through a rate-limited client
+// and within the per-node part of the deadline alone.
+func TestRemoveNICDaemonWaitLabel_MoreNodesThanTheClientBurst(t *testing.T) {
+	const nodeCount = rest.DefaultBurst + 15
+	var patched atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			patched.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"Node","apiVersion":"v1","metadata":{"name":"n"}}`))
+	}))
+	t.Cleanup(server.Close)
+	clientset, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("NewForConfig: %v", err)
+	}
+	nodes := make([]string, nodeCount)
+	for i := range nodes {
+		nodes[i] = fmt.Sprintf("n%d", i)
+	}
+
+	perNode := nicDaemonLabelRemovalTimeout(nodeCount) - nicDaemonLabelRemovalTimeout(0)
+	ctx, cancel := context.WithTimeout(context.Background(), perNode)
+	defer cancel()
+	if err = removeNICDaemonWaitLabel(ctx, clientset, nodes); err != nil {
+		t.Fatalf("removeNICDaemonWaitLabel() = %v", err)
+	}
+	if got := int(patched.Load()); got != nodeCount {
+		t.Errorf("patched %d nodes, want %d", got, nodeCount)
 	}
 }
 
@@ -1374,6 +1523,28 @@ func TestRejectExistingNICDaemonObjects(t *testing.T) {
 	}
 }
 
+// The values other components define, written out so a typo in the package's
+// own copy fails here: the Pod Security level, the node label the daemon
+// sets, the namespaces k8s-launch-kit searches, and OpenShift's API group.
+func TestNICDaemonExternalNames(t *testing.T) {
+	if want := map[string]string{
+		"pod-security.kubernetes.io/enforce": "privileged",
+		"pod-security.kubernetes.io/audit":   "privileged",
+		"pod-security.kubernetes.io/warn":    "privileged",
+	}; !maps.Equal(nicDaemonPodSecurityLabels, want) {
+		t.Errorf("nicDaemonPodSecurityLabels = %v, want %v", nicDaemonPodSecurityLabels, want)
+	}
+	if want := "network.nvidia.com/operator.nic-configuration.wait"; nicDaemonWaitLabel != want {
+		t.Errorf("nicDaemonWaitLabel = %q, want %q", nicDaemonWaitLabel, want)
+	}
+	if want := []string{"nvidia-network-operator", "network-operator", "nvidia-k8s-launch-kit"}; !slices.Equal(nicDaemonNamespaces, want) {
+		t.Errorf("nicDaemonNamespaces = %v, want %v", nicDaemonNamespaces, want)
+	}
+	if want := "config.openshift.io"; openShiftConfigGroup != want {
+		t.Errorf("openShiftConfigGroup = %q, want %q", openShiftConfigGroup, want)
+	}
+}
+
 // The rows are written out, not read from nicDaemonBootstrapAccess, so a
 // check dropped from it fails here.
 func TestCheckNICDaemonBootstrapPermissions_NamesDeniedVerb(t *testing.T) {
@@ -1579,13 +1750,22 @@ const nicDaemonImageGuide = "docs/user/air-gap-mirror.md"
 // A docs-only pull request skips the tests job, so the merge gate's nicdigest
 // path filter is what runs the pin test when the guide changes.
 func TestMergeGateWatchesNICDaemonImageGuide(t *testing.T) {
+	const (
+		filter  = "nicdigest"
+		pinJob  = "nic-daemon-image-pin"
+		skipJob = "nic-daemon-image-pin-skip"
+		output  = "needs.check-paths.outputs." + filter
+	)
 	data, err := os.ReadFile("../../.github/workflows/merge-gate.yaml")
 	if err != nil {
 		t.Fatalf("read merge gate: %v", err)
 	}
 	var wf struct {
 		Jobs map[string]struct {
-			Steps []struct {
+			If      string            `yaml:"if"`
+			Needs   yaml.Node         `yaml:"needs"`
+			Outputs map[string]string `yaml:"outputs"`
+			Steps   []struct {
 				With struct {
 					Filters string `yaml:"filters"`
 				} `yaml:"with"`
@@ -1595,6 +1775,18 @@ func TestMergeGateWatchesNICDaemonImageGuide(t *testing.T) {
 	if err = yaml.Unmarshal(data, &wf); err != nil {
 		t.Fatalf("parse merge gate: %v", err)
 	}
+	needs := func(job string) []string {
+		node := wf.Jobs[job].Needs
+		var list []string
+		if node.Kind == yaml.ScalarNode {
+			return []string{node.Value}
+		}
+		if decodeErr := node.Decode(&list); decodeErr != nil {
+			t.Fatalf("parse needs of job %s: %v", job, decodeErr)
+		}
+		return list
+	}
+
 	var found [][]string
 	for _, job := range wf.Jobs {
 		for _, step := range job.Steps {
@@ -1605,16 +1797,31 @@ func TestMergeGateWatchesNICDaemonImageGuide(t *testing.T) {
 			if err = yaml.Unmarshal([]byte(step.With.Filters), &filters); err != nil {
 				t.Fatalf("parse paths-filter filters: %v", err)
 			}
-			if paths, ok := filters["nicdigest"]; ok {
+			if paths, ok := filters[filter]; ok {
 				found = append(found, paths)
 			}
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("merge gate defines the nicdigest filter %d times, want 1", len(found))
+		t.Fatalf("merge gate defines the %s filter %d times, want 1", filter, len(found))
 	}
 	if !slices.Contains(found[0], nicDaemonImageGuide) {
-		t.Errorf("nicdigest filter %v does not list %s", found[0], nicDaemonImageGuide)
+		t.Errorf("%s filter %v does not list %s", filter, found[0], nicDaemonImageGuide)
+	}
+
+	if got := wf.Jobs["check-paths"].Outputs[filter]; !strings.Contains(got, "steps.changes.outputs."+filter) {
+		t.Errorf("check-paths output %s = %q, want it to carry the filter result", filter, got)
+	}
+	for job, want := range map[string]string{pinJob: output + " == 'true'", skipJob: output + " != 'true'"} {
+		if got := wf.Jobs[job].If; got != want {
+			t.Errorf("job %s runs if %q, want %q", job, got, want)
+		}
+		if !slices.Contains(needs(job), "check-paths") {
+			t.Errorf("job %s does not need check-paths", job)
+		}
+		if !slices.Contains(needs("gate"), job) {
+			t.Errorf("the gate job does not need %s", job)
+		}
 	}
 }
 

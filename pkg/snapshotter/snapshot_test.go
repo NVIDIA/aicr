@@ -165,7 +165,7 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 	})
 
 	t.Run("an invalid require value does not fail the snapshot", func(t *testing.T) {
-		t.Setenv(requireNetworkTopologyEnv, "maybe")
+		t.Setenv("AICR_REQUIRE_NETWORK_TOPOLOGY", "maybe")
 		ser := &mockSerializer{}
 		snapshotter := &NodeSnapshotter{
 			Version:    "1.0.0",
@@ -182,7 +182,7 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 	})
 
 	t.Run("fails when a required network collector fails", func(t *testing.T) {
-		t.Setenv(requireNetworkTopologyEnv, "true")
+		t.Setenv("AICR_REQUIRE_NETWORK_TOPOLOGY", "true")
 		notices := captureDeprecations(t)
 		ser := &mockSerializer{}
 		snapshotter := &NodeSnapshotter{

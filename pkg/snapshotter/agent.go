@@ -333,7 +333,8 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 		if err := deployer.Preflight(ctx); err != nil {
 			return nil, err
 		}
-		teardown, err := bootstrapNICDaemon(ctx, clientset, restConfig, config)
+		teardown, err := bootstrapNICDaemon(ctx, clientset, restConfig,
+			withoutInjectedSelector(config, autoInjectedGPUSelector))
 		if err != nil {
 			return nil, err
 		}

@@ -74,8 +74,12 @@ data:
   the cluster if anything is missing — see
   [Pre-flight permission gate](#pre-flight-permission-gate). Pointing
   `--service-account-name` at a ServiceAccount you provisioned yourself
-  requires **no** RBAC permissions at all, and no permission on the
+  requires **no** RBAC permissions for the agent, and no permission on the
   Namespace object itself: the run leaves it untouched.
+  `--bootstrap-nic-daemon` is separate: in either mode it creates and removes
+  the daemon's own ServiceAccount, ClusterRole, and ClusterRoleBinding, and
+  needs the permissions listed under
+  [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon).
 
 ## Quick Start
 

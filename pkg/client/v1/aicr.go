@@ -2517,7 +2517,10 @@ func resolveHelmComponentValues(
 // One exception to the prefix rule, because it is the point of the mode: a
 // cfg.ServiceAccountName that names a ServiceAccount already present in
 // cfg.Namespace is used VERBATIM, and this call then creates and deletes no
-// RBAC at all. That is how a caller runs the agent under an IRSA or Workload
+// RBAC for the agent. cfg.BootstrapNICDaemon is separate: in either mode it
+// creates and deletes the daemon's ServiceAccount, ClusterRole and
+// ClusterRoleBinding with the caller's credentials (see "Bootstrapping the
+// NIC configuration daemon" in docs/user/agent-deployment.md). That is how a caller runs the agent under an IRSA or Workload
 // Identity account, whose cloud trust is pinned to the account name and so
 // cannot survive a run-scoped rename. It waives per-run permission isolation:
 // concurrent runs sharing that account share its grants.

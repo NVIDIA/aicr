@@ -646,6 +646,17 @@ func recordNICDaemonCRDUIDs(ctx context.Context, c ctrlclient.Client, created ma
 	return nil
 }
 
+// withoutInjectedSelector returns config with only a NodeSelector the caller
+// chose, because nicDaemonNodes words its error by whether one was given.
+func withoutInjectedSelector(config *AgentConfig, injected bool) *AgentConfig {
+	if !injected {
+		return config
+	}
+	callers := *config
+	callers.NodeSelector = nil
+	return &callers
+}
+
 // nicDaemonNodes returns the nodes the daemon is restricted to: those the
 // run's node selector matches, because a node without an NVIDIA NIC publishes
 // no NicDevice and fails read-only discovery, and the selector is where the
@@ -1007,7 +1018,7 @@ func tearDownNICDaemon(
 	}
 	cancelWait()
 
-	labelCtx, cancelLabels := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
+	labelCtx, cancelLabels := context.WithTimeout(context.Background(), nicDaemonLabelRemovalTimeout(len(unlabeled)))
 	if err := removeNICDaemonWaitLabel(labelCtx, clientset, unlabeled); err != nil {
 		errs = append(errs, err)
 	}
@@ -1025,6 +1036,12 @@ func tearDownNICDaemon(
 		return errors.Wrap(errors.ErrCodeInternal, "failed to remove the bootstrapped nic-configuration-daemon", stderrors.Join(errs...))
 	}
 	return nil
+}
+
+// nicDaemonLabelRemovalTimeout grows with the node count, because the
+// client's rate limiter spaces the patches.
+func nicDaemonLabelRemovalTimeout(nodes int) time.Duration {
+	return defaults.K8sCleanupTimeout + time.Duration(nodes)*defaults.NICDaemonNodePatchInterval
 }
 
 // removeNICDaemonWaitLabel removes nicDaemonWaitLabel from nodes. A node that

@@ -177,10 +177,12 @@
 //
 // Individual collector failures are logged and skipped — the snapshot
 // contains all measurements that could be successfully collected. The
-// network collector is the exception: it runs only on explicit request, so
-// its failure fails Measure. Otherwise Measure only returns an error for
-// setup, context, or serialization failures (and for missing GPU when
-// RequireGPU is set).
+// network collector is the exception when AICR_REQUIRE_NETWORK_TOPOLOGY is
+// set, as it is on the agent of a run that asked for the
+// nic-configuration-daemon bootstrap: its failure then fails Measure. Without
+// the variable its failure is skipped too, with a deprecation warning.
+// Otherwise Measure only returns an error for setup, context, or
+// serialization failures (and for missing GPU when RequireGPU is set).
 //
 // # Node Name Detection
 //
@@ -197,8 +199,9 @@
 //   - Context is canceled or times out
 //   - Serialization fails
 //   - RequireGPU is set and no GPU was detected
+//   - AICR_REQUIRE_NETWORK_TOPOLOGY is set and the network collector fails
 //
-// Individual collector errors do not fail the snapshot; they are logged
+// Other collector errors do not fail the snapshot; they are logged
 // and the affected measurement is omitted, so partial snapshots are the
 // expected outcome on heterogeneous hosts.
 //
