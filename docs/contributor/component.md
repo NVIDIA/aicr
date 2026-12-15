@@ -28,7 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
-| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
+| List images an operator launches at run time, for the BOM and `aicr mirror list`, and the values paths that pin those images and the images a chart renders | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -712,6 +712,38 @@ charts:
   as the env var or flag the operator reads or a default compiled into it.
   Read it from the chart and operator source at that version, and check
   that it pulls, for example with `crane digest`.
+
+  A `launched` item can also record how its image is pinned by digest,
+  with `pins` or `blockedBy` in the forms a `rendered` item uses, described
+  below. List in `pins` each chart value the operator reads that pins this
+  image alone, such as a tag the chart passes it in an env var. Give
+  `blockedBy`, the https URL of the upstream issue, when no chart value
+  can, such as for a reference the operator compiles in or a value that
+  sets several images. An item takes at most one of them, and an image
+  declared by digest takes neither. With a `template`, `pins` still name
+  chart values, and `image` gives the repository and tag their forms write.
+
+  ```yaml
+  launched:
+    - image: registry.example.com/example/init:v1.2.0
+      template: '{{env "INIT_REGISTRY"}}/example/init:{{env "INIT_TAG"}}'
+      source: INIT_REGISTRY and INIT_TAG env, set from init.registry and init.tag.
+      pins:
+        - tag: init.tag  # the value holds <tag>@sha256:<digest>
+    - image: registry.example.com/example/proxy:v1.2.0
+      source: Default compiled into the operator.
+      blockedBy: https://github.com/example/example/issues/2
+  ```
+
+  No pin path of an entry, launched or rendered, may equal or lie under
+  another, since a value holds one pin. The one exception is an image
+  written the same way in both lists, whose launched and rendered items may
+  share a pin identical in form, path and `clearTag`. A launched item of a
+  `manifests` entry takes `blockedBy` but not `pins`. Set its reference by
+  digest in the vendored manifest instead, or give `blockedBy` when that
+  cannot be done. Both keys are optional until every launched image records
+  one. Only the parser reads them today. Probing and writing launched pins
+  follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - `template` rebuilds the reference from the rendered containers. Add one
   whenever the reference comes from the chart render, such as an env var
   or flag on the operator container. An image whose reference only a
@@ -854,12 +886,12 @@ charts:
   component's values with that value on. An item without the key, or with
   `enabledBy:` and no value, describes the chart rendered at the
   component's values. The path cannot equal, contain or lie under a path
-  that a pin of the entry's `rendered` list writes, since the pin would
-  overwrite the value. Several items can name the same value. An item
-  names one value, and a list names an image once, so one list cannot
-  name an image behind two different values. `launched` compares images
-  as written, and `rendered` in fully qualified form. An image in both
-  lists of an entry can name a different value in each.
+  that a pin of the entry's `launched` or `rendered` list writes, since
+  the pin would overwrite the value. Several items can name the same
+  value. An item names one value, and a list names an image once, so one
+  list cannot name an image behind two different values. `launched`
+  compares images as written, and `rendered` in fully qualified form. An
+  image in both lists of an entry can name a different value in each.
 
   ```yaml
   launched:
@@ -886,11 +918,12 @@ charts:
   top-level `manifests` list. Each entry names `operatorImage`, the
   operator's image reference exactly as the vendored manifests name it,
   with its tag or digest, and lists `launched` images with the same rules
-  as a `charts` entry. A `manifests` entry has no `rendered` list, so it
-  needs at least one launched image. A component that deploys an external
-  Helm chart uses `charts` only, a component with neither a chart nor a
-  Kustomize source uses `manifests` only, and the parser rejects a file
-  that has both lists.
+  as a `charts` entry, except that an item takes neither `enabledBy` nor
+  `pins`. A `manifests` entry has no `rendered` list, so it needs at least
+  one launched image. A component that deploys an external Helm chart uses
+  `charts` only, a component with neither a chart nor a Kustomize source
+  uses `manifests` only, and the parser rejects a file that has both
+  lists.
 
   ```yaml
   manifests:
@@ -919,10 +952,14 @@ charts:
   with no form or several or that sets `clearTag` without `digest`, that
   has a path that is empty or malformed or that overlaps another path of
   any pin of the same or another item, or whose `blockedBy` is not an https
-  URL with a hostname and no credentials. So is an `enabledBy` that is an
-  empty string, that is not a well-formed dotted path, or that equals,
-  contains or lies under a path a pin of the same entry writes, and an
-  `enabledBy` with a value on an image of a `manifests` entry.
+  URL with a hostname and no credentials. So is a launched item that has
+  both `pins` and `blockedBy`, either one on an image with a digest, or
+  `pins` on a `manifests` entry, or whose `pins` or `blockedBy` breaks a
+  rule above for a rendered item, apart from having neither or sharing an
+  identical pin. So is an `enabledBy` that is an empty string, that is not a
+  well-formed dotted path, or that equals, contains or lies under a path a
+  pin of the same entry writes, and an `enabledBy` with a value on an
+  image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
   whose operators launch images. Every entry of such a component must list
   `launched` images, so an entry of one that lists only `rendered` images
@@ -964,15 +1001,15 @@ when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
 matches the new version. `make bom-docs` checks which images a
-`rendered` list names and that each pin pins its own image, for each
-version it surveys. Re-reading the images the operator launches at the new
-pin, and confirming that no pin path also sets a workload of another
-image, are still done by hand. The entry for the old pin goes in the same
-change once nothing pins it. The test
-reads the recipes and the registry only, and renders no chart. In CI it
-runs in the `Race + coverage` job of the merge gate's `tests` job, which
-runs for every change outside `docs/`, Markdown and `LICENSE`, so a pin
-bump that touches only `recipes/` runs it.
+`rendered` list names and that each rendered pin pins its own image, for
+each version it surveys. Re-reading at the new pin the images the operator
+launches and the values paths their `pins` name, and confirming that no
+pin path also sets a workload of another image, are still done by hand.
+The entry for the old pin goes in the same change once nothing pins it.
+The test reads the recipes and the registry only, and renders no chart.
+In CI it runs in the `Race + coverage` job of the merge gate's `tests`
+job, which runs for every change outside `docs/`, Markdown and
+`LICENSE`, so a pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
