@@ -141,6 +141,13 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 // recognizes nothing is reported and never failed; the report's Source block
 // is what separates an empty cluster from a kubeconfig on the wrong context.
 //
+// A Helm-sourced cluster read also logs one warning per run through the
+// process logger, naming the removed components whose ownership it cannot
+// establish from a stamp, with `components`, `reason`, and `remedy`
+// attributes. The report carries no field for that set, so a caller that
+// discards or replaces the logger loses it unknowingly; the deployed
+// bundle or recipe remains the record of what AICR installed.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil or closed, ctx is nil, From
 //     is empty, a bundle directory holds no recipe.yaml, To is omitted for an
@@ -349,9 +356,8 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 	return clusterRead{
 		versions: result.Versions,
 		stamped:  result.Stamped,
-		// Matched stays the unfiltered read count: it accounts for what
-		// the read resolved, including records the warning names as
-		// unattributed.
+		// Matched is the read count: it accounts for what the read
+		// resolved, including records the warning names as unattributed.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
 		unproven: unproven,
@@ -473,7 +479,9 @@ const reasonStampedPassedOver = "stamped-passed-over"
 
 // warnUnattributedRemovals warns about ordinary removed rows whose
 // ownership a Helm-sourced cluster read cannot establish. It changes no
-// row: attribution is by name and namespace, and an absent stamp proves
+// row: attribution is by release name (namespace-composed under flux,
+// namespace only a tiebreak among same-named installs elsewhere), and an
+// absent stamp proves
 // nothing either way, because AICR's default bundles install upstream
 // charts directly with no wrapper stamp (as do pre-stamp installs), so
 // the warned set mixes genuine AICR installs with possibly foreign ones
@@ -492,10 +500,12 @@ const reasonStampedPassedOver = "stamped-passed-over"
 // ownership either, so a row whose only diagnostics are passed-over
 // stamps is still warned about by name. Rows carrying any other named
 // unproven reason are not warned about again, since that diagnostic
-// already explains the row. A stamped row
-// drawing no warning is not verified ownership either: annotations are
-// chart metadata anyone publishing or installing the chart can set, so
-// silence must not be read as proof AICR installed it. An Argo CD read
+// already explains the row.
+//
+// A stamped row drawing no warning is not verified ownership either:
+// annotations are chart metadata anyone publishing or installing the
+// chart can set, so silence must not be read as proof AICR installed it.
+// An Argo CD read
 // passes helmSourced false and never warns, since an Application carries
 // no stamp to check.
 func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
