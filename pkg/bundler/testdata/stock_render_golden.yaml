@@ -2483,9 +2483,9 @@ gb300-eks-ubuntu-training-kubeflow:
   019-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   019-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: d3ec620d30b1dd128e3202f27e456baec4b67278f6a9804da9171cb5e4f0c1f1
-  UPGRADING.md: 18e3c6ead6d5fc962cfbb949f2aa17320ce5e0fe6e50d2fa8e986b6f9a5fcbe7
+  UPGRADING.md: 6cd98e95d37f397cb12bbf69200707c1afb9c32a540cdd3ed37589d20cf99179
   bundle-info.yaml: 68f80ff3f9e5daf46d0283d013f6c2bec6b85bd6179192e7c4090ecfc3823474
-  checksums.txt: 55bc063043750aead0105041a1ba9ca50734ce360df065754c037171971b1698
+  checksums.txt: 95ecf9c579db36db0fe25e198569c7173f03238424dde6636c1dfb5dc1d95bd5
   deploy.sh: 8259bd77d39ea14f7db23f8354967f6a22bf3f4a690792a6665a3845d306162b
   recipe.yaml: d2f715beda9a98f602d4f2ba0d7ab15ba6ac2f94921760e61a4712b736478213
 gb300-eks-ubuntu-training-slurm:
@@ -3287,9 +3287,9 @@ h100-aks-ubuntu-training-kubeflow:
   018-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 4cf98e954fc970c359c1ccd73d86518b1676e00b73b4d5c685939ce4031e2166
-  UPGRADING.md: f795b05c4a98f725a6caed8f1fa84e7804928aa16c563844233fcf039900c9a3
+  UPGRADING.md: 5630cd12192ce97863ea6eb31e9c96c11eeefa986899edbd24225e81e5dd9d74
   bundle-info.yaml: 50d78cbf29590ef5ede1f768a33922c3030deb75314aaba3b6abc0b14f984fa7
-  checksums.txt: 9a04da674e70b41e87c1d29396f15b99d73326fa64fd7726302ed77b18fb75d1
+  checksums.txt: 87d985e4c5a4bbabfebb2917387c207f52aea3407c8f1f1c4820d6a0e6d469ec
   deploy.sh: b45a85e04488bf5de48a544d414652abacf2e40245ccca44ae9929f017c21fca
   recipe.yaml: c14301c96e029befd13bc3f7815498abd0379703cc47f92a61be637c619b9be4
 h100-aks-ubuntu-training-slurm:
@@ -4216,9 +4216,9 @@ h100-eks-ubuntu-training-kubeflow:
   018-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: a096855286c9af98f2d6e51f869592b85cb0177205f4b3b624c5b27ea526524c
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: 92040060a0293bbe999e79b411c68d9c11e9346b1e3a6005641ba65f49dac0ff
-  checksums.txt: 808191b01b4ed9a94b700ea1ec2e1867f63488ac4e0a1af4ee4fd42c2cfea511
+  checksums.txt: 51035fddfac4366d0ecd00d2393041e02e15359963a5ff3ce6f6aded5ed0b369
   deploy.sh: 8259bd77d39ea14f7db23f8354967f6a22bf3f4a690792a6665a3845d306162b
   recipe.yaml: d4ab1ad1a1ff8a95abb12607406574566c45fdc50d1e86cd3542af4812b42e0c
 h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
@@ -4305,9 +4305,9 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   019-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   019-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: e571b380572bfb42ecb1f55266418e81d092e7b5f1deb644871b95348555b9f5
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: 263b6687b1c217831e473779f3cbbd50af90a9d3fb69c08fd555cd63a5231881
-  checksums.txt: 830a850b2075455b2b9764b35cff1ca01089ec7555325c9cd38dba1744d283b7
+  checksums.txt: 2a55ba6eee45eedc9653848dc1163701cd88782ac4f17dcebc0112c7a9c38114
   deploy.sh: 403426dbf471048b197cd538e70f1211f2c8e8dc99db45356cb5218b3a77c5df
   recipe.yaml: 0baa59feaa1c9a34284d123e3540c195c6d449b2846ff4f638a64a49ccee9258
 h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
@@ -4395,9 +4395,9 @@ h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
   019-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   019-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 169b87b88dde09ed872aa90a956150c587e97578da0c0d29241933e5965dc4b0
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: 315c8518703a92eddee70a601815d9581ff615636c2366df80f1cb3956b88dc5
-  checksums.txt: d03760f0a8963327caa0784457e6e3570ce1574951ffe6568b01e95ba80463c6
+  checksums.txt: 13c5d8d813df3fce9d522f5f1a23c9e18c6e52c76bdcfce0bc2a1daa126c47e8
   data/overlays/stock-render-opt-in.yaml: f535ed282bac88a7db8b83a67d41298bc8bc80ad1f6c95ec5b1513c82b296da2
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: a116f67781a30e33f60c2cad1ddb95f965c85082fac1bd2afe1f1ec183a4cac2
@@ -4481,9 +4481,9 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   018-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: a096855286c9af98f2d6e51f869592b85cb0177205f4b3b624c5b27ea526524c
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: 7c2bd3dbd5d0781125ae07bf35a1f40f52d3812ab3786b8ca6ab6b185b330d8b
-  checksums.txt: 83834fcd1fa2b1a1dc4b3e9ee7429c2606f27890d62add4ff3ce5838513df8c2
+  checksums.txt: 3b450cf2009ac3aa1cf8d6361993e2b08fb4cd42298774161eb188f8fe320ba1
   data/overlays/stock-render-opt-in.yaml: 28518490ca46ac3ecf1b7cb220cfc55c3c4d3e3f595446b6aab9894f15f80557
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 8259bd77d39ea14f7db23f8354967f6a22bf3f4a690792a6665a3845d306162b
@@ -4567,9 +4567,9 @@ h100-eks-ubuntu-training-kubeflow+size-memory:
   018-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: a096855286c9af98f2d6e51f869592b85cb0177205f4b3b624c5b27ea526524c
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: 92040060a0293bbe999e79b411c68d9c11e9346b1e3a6005641ba65f49dac0ff
-  checksums.txt: 0e03d159640cdc53c153f592a3372dc6060860fb93db59092660c12961f11fd2
+  checksums.txt: f49d777d0f41578a248660483b8ccff4bd91ba5f0c93d73f3d4755254173ce94
   deploy.sh: 8259bd77d39ea14f7db23f8354967f6a22bf3f4a690792a6665a3845d306162b
   recipe.yaml: d4ab1ad1a1ff8a95abb12607406574566c45fdc50d1e86cd3542af4812b42e0c
 h100-eks-ubuntu-training-kubeflow+user-overlay-components:
@@ -4660,9 +4660,9 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   020-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   020-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 21af15bcb963fb8db4c585af6722150cad07d3960439d63e7090d7313af24ccd
-  UPGRADING.md: fdc2d2228fa0a784f35091f268c8dd52122ef2755d0ba62f8725e0bbd1474222
+  UPGRADING.md: f9cddff6f4bae6afe75addefb51746d8bb8f23802f4cecd8cf68f09ac49280f5
   bundle-info.yaml: c4cd3ec81b16ee639cdba19aaef03091507cb4b6c0927a17b4a2a69ae2861265
-  checksums.txt: a0406f6e99d00bc5aed0bdabb0ae48c54d245668c73ee2ed57e3ab7467aa525b
+  checksums.txt: 508607f063ddcdef4081635cc7ba64d329d4bff58c2474b84821cb42fb78e782
   data/overlays/stock-render-opt-in.yaml: 100a230e36a3fe11b9678bb4ad0dcd59fe8ae0a51534814dace25056bb9a2ba3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 2b17839309f2f1e30201ca3f49d8616cb25ace0a91da94316470de11e2d09fc2
