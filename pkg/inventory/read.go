@@ -27,7 +27,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -146,7 +145,7 @@ type Options struct {
 
 	// Client supplies the Helm reader's Kubernetes client. DynamicClient
 	// supplies the Argo CD reader's client, including named-destination Secret
-	// and operator-plan reads. If either is supplied, no ambient client is
+	// reads. If either is supplied, no ambient client is
 	// built; the client required by Deployer must be supplied. Callers own
 	// their clients' transport, credentials and lifetime.
 	Client        kubernetes.Interface
@@ -154,7 +153,7 @@ type Options struct {
 
 	// Namespaces restricts Helm release and Argo CD Application reads to these
 	// storage/Application namespaces. It does not filter a release's install
-	// destination or operator-plan reads. When non-empty, Argo CD cluster Secret
+	// destination. When non-empty, Argo CD cluster Secret
 	// reads use only ArgoNamespaces (default "argocd"). Empty preserves
 	// cluster-wide reads. Entries must be distinct, nonempty namespace names.
 	// Unresolved named destinations fail confident matches and leave loose
@@ -180,22 +179,6 @@ type Options struct {
 
 	// Components is the set the read answers for.
 	Components []Component
-
-	// OperatorNamespace is where the AICR Operator keeps the plans that
-	// version the Argo CD Applications it writes. Empty is
-	// defaults.AICROperatorNamespace. Plans are read nowhere else: only that
-	// namespace is guarded by the operator's admission policy. It need not
-	// appear in Namespaces and does not add Application or Helm reads there.
-	OperatorNamespace string
-}
-
-// operatorNamespace is OperatorNamespace with its default applied.
-func (o Options) operatorNamespace() string {
-	if o.OperatorNamespace == "" {
-		return defaults.AICROperatorNamespace
-	}
-
-	return o.OperatorNamespace
 }
 
 // Result is the installed inventory: the version table an upgrade comparison
@@ -375,7 +358,7 @@ func read(ctx context.Context, typed kubernetes.Interface, dyn dynamic.Interface
 		if helmRead, err = helmReleases(ctx, typed, within); err != nil {
 			return Result{}, err
 		}
-	} else if argoRead, err = argoApplications(ctx, dyn, within, opts.operatorNamespace()); err != nil {
+	} else if argoRead, err = argoApplications(ctx, dyn, within); err != nil {
 		return Result{}, err
 	}
 
@@ -443,12 +426,6 @@ func (o Options) validate() error {
 			}
 			seenNamespaces[namespace] = struct{}{}
 		}
-	}
-
-	if problems := validation.IsDNS1123Label(o.operatorNamespace()); len(problems) > 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("the AICR Operator namespace %q is not a namespace name: %s",
-				o.OperatorNamespace, strings.Join(problems, "; ")))
 	}
 
 	if len(o.Components) == 0 {
