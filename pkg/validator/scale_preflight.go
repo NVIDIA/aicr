@@ -16,6 +16,7 @@ package validator
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -27,6 +28,12 @@ import (
 	"aicr.run/pkg/validator/ctrf"
 	v1 "aicr.run/pkg/validator/v1"
 )
+
+// scaleSnapshotPrerequisiteIssue is the tracking issue for capturing a
+// snapshot at scale. Until it is fixed, a scenario that declares a snapshot
+// prerequisite is rejected rather than run without the snapshot it asked for
+// (ADR-033, "The scale check").
+const scaleSnapshotPrerequisiteIssue = "https://github.com/NVIDIA/aicr/issues/3253"
 
 // ScaleRunnerAbsent is the verdict of a live scale run in this release: the
 // contract is resolved and validated, but no runner executes scenarios.
@@ -41,18 +48,36 @@ func ScaleRunnerAbsent() error {
 		"the scale phase runner is not available in this build: scale checks were resolved and validated but not executed")
 }
 
+// scaleScenario is one selected scale scenario after offline resolution: the
+// catalog entry, the runner this build would execute it with, its effective
+// definition (entry, runner configuration content and resolved targets) and
+// that definition's digest.
+type scaleScenario struct {
+	entry      v1.ScaleEntry
+	runner     v1.ScaleRunnerSpec
+	image      string
+	definition v1.ScaleDefinition
+	digest     string
+	// size is the length of the definition's deterministic serialization, the
+	// bytes a run would have to carry into the cluster for this scenario.
+	size int
+}
+
 // PreflightScale resolves the scale contract against the validator catalog
 // without touching a cluster: the recipe must opt in, every check must name a
-// scale catalog entry, and each selected entry must be well formed, reference
-// enabled recipe components, and fit the operation budget. It is the guard
-// ValidatePhases and ValidatePhase run first for the scale phase, exposed so
-// a caller that does cluster work of its own can reject before it starts.
+// scale catalog entry, and each selected entry must be well formed, name a
+// runner this build ships, reference enabled recipe components, resolve every
+// disruptive target, declare no prerequisite this release cannot satisfy, fit
+// the operation budget and fit the ConfigMap a run transports it in. It is the
+// guard ValidatePhases and ValidatePhase run first for the scale phase, exposed
+// so a caller that does cluster work of its own can reject before it starts.
 func (v *Validator) PreflightScale(ctx context.Context, validationInput *v1.ValidationInput) error {
 	cat, err := catalog.LoadWithDataProvider(ctx, v.dataProvider, v.Version, v.Commit)
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load validator catalog")
 	}
-	return v.preflightScale(cat, validationInput)
+	_, err = v.resolveScaleScenarios(ctx, cat, validationInput)
+	return err
 }
 
 // validateScale runs the scale phase for ValidatePhases and ValidatePhase. It
@@ -64,16 +89,17 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load validator catalog")
 	}
-	if err = v.preflightScale(cat, validationInput); err != nil {
+	scenarios, err := v.resolveScaleScenarios(ctx, cat, validationInput)
+	if err != nil {
 		return nil, err
 	}
 	if !v.NoCluster {
 		return nil, ScaleRunnerAbsent()
 	}
 	builder := ctrf.NewBuilder("aicr", v.Version, string(PhaseScale))
-	for _, entry := range cat.ScaleChecks(validationInput) {
-		slog.Info("scale scenario selected", "check", entry.Name, "disruptiveActions", entry.DisruptiveActions)
-		builder.AddSkipped(entry.Name, string(PhaseScale), "skipped - no-cluster mode")
+	for _, s := range scenarios {
+		builder.AddSkipped(s.entry.Name, string(PhaseScale),
+			"skipped - no-cluster mode (definition digest "+s.digest+")")
 	}
 	return []*PhaseResult{{Phase: PhaseScale, Status: ctrf.StatusSkipped, Report: builder.Build()}}, nil
 }
@@ -86,13 +112,29 @@ func scaleSkipChecksUnsupported() error {
 		"skipChecks is not supported with the scale phase; remove the scenario from validation.scale.checks instead")
 }
 
-// preflightScale aggregates every contract defect into one ErrCodeInvalidRequest.
-func (v *Validator) preflightScale(cat *catalog.ValidatorCatalog, validationInput *v1.ValidationInput) error {
+// resolveScaleScenarios aggregates every contract defect into one
+// ErrCodeInvalidRequest and, when there is none, returns the selected
+// scenarios fully resolved. Everything it does is offline: no cluster call is
+// made, and none may be made before it returns, so an oversized, unresolvable
+// or unrunnable scenario is rejected before a Job could exist.
+//
+// A scenario that resolves is logged before the caller does any cluster work:
+// its name, definition digest, runner and each disruptive operation with the
+// namespace, kind and name it would act on. ADR-033 requires the operator to
+// see the resolved targets before the first Job, and the declaration describes
+// intended writes without restricting them, so printing them is the only
+// warning there is.
+func (v *Validator) resolveScaleScenarios(
+	ctx context.Context,
+	cat *catalog.ValidatorCatalog,
+	validationInput *v1.ValidationInput,
+) ([]scaleScenario, error) {
+
 	if len(v.SkipChecks) > 0 {
-		return scaleSkipChecksUnsupported()
+		return nil, scaleSkipChecksUnsupported()
 	}
 	if len(declaredScaleChecks(validationInput)) == 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"recipe declares no validation.scale.checks; scale checks are an explicit opt-in")
 	}
 
@@ -113,36 +155,260 @@ func (v *Validator) preflightScale(cat *catalog.ValidatorCatalog, validationInpu
 	for _, ref := range validationInput.GetComponentRefs() {
 		refs[ref.Name] = ref
 	}
+
+	var scenarios []scaleScenario
+	total := 0
 	for _, entry := range cat.ScaleChecks(validationInput) {
 		if err := entry.Validate(); err != nil {
 			problems = append(problems, err.Error())
 			continue
 		}
-		if envelope := v1.ScaleCheckEnvelope(entry.Timeout); envelope >= defaults.ValidationOperationTimeout ||
-			envelope >= defaults.ValidationSweepMinAge {
+		scenario, entryProblems, err := v.resolveScaleScenario(ctx, entry, refs)
+		if err != nil {
+			return nil, err
+		}
+		if len(entryProblems) > 0 {
+			problems = append(problems, entryProblems...)
+			continue
+		}
+		total += scenario.size
+		scenarios = append(scenarios, scenario)
+	}
+	if total > defaults.ConfigMapMaxBytes {
+		problems = append(problems, fmt.Sprintf(
+			"selected scale scenarios total %d bytes, above the %d-byte ConfigMap limit a run transports them in; "+
+				"select fewer scenarios or shrink their load, runner config or referenced runner config",
+			total, defaults.ConfigMapMaxBytes))
+	}
 
+	if len(problems) > 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"scale validation does not match the validator catalog:\n  - "+strings.Join(problems, "\n  - "))
+	}
+	for _, s := range scenarios {
+		s.log()
+	}
+	return scenarios, nil
+}
+
+// resolveScaleScenario resolves one well-formed entry. It returns the
+// scenario's contract problems in problems (which the caller aggregates) and
+// reserves err for failures that are not the scenario's fault, such as a
+// serialization failure.
+func (v *Validator) resolveScaleScenario(
+	ctx context.Context,
+	entry v1.ScaleEntry,
+	refs map[string]recipe.ComponentRef,
+) (scaleScenario, []string, error) {
+
+	var problems []string
+	if envelope := v1.ScaleCheckEnvelope(entry.Timeout); envelope >= defaults.ValidationOperationTimeout ||
+		envelope >= defaults.ValidationSweepMinAge {
+
+		problems = append(problems, fmt.Sprintf(
+			"scale check %q: per-check envelope %s (timeout %s) must stay strictly below the operation budget %s and the sweep age floor %s",
+			entry.Name, envelope, entry.Timeout, defaults.ValidationOperationTimeout, defaults.ValidationSweepMinAge))
+	}
+	for _, name := range entry.Workload.Components {
+		problems = append(problems, componentRefProblem(entry.Name, "references component", name, refs, false)...)
+	}
+
+	runner, ok := v1.ScaleRunnerFor(entry.Runner.Type)
+	if !ok {
+		problems = append(problems, fmt.Sprintf(
+			"scale check %q: no runner for type %q in this build (known runners: %s)",
+			entry.Name, entry.Runner.Type, strings.Join(v1.ScaleRunnerTypes(), ", ")))
+	}
+
+	problems = append(problems, scalePrerequisiteProblems(entry, refs)...)
+
+	targets, targetProblems := resolveScaleTargets(entry, refs)
+	problems = append(problems, targetProblems...)
+
+	runnerConfig, configProblems, err := v.readRunnerConfig(ctx, entry)
+	if err != nil {
+		return scaleScenario{}, nil, err
+	}
+	problems = append(problems, configProblems...)
+
+	if len(problems) > 0 {
+		return scaleScenario{}, problems, nil
+	}
+
+	definition := v1.NewScaleDefinition(entry, runnerConfig, targets)
+	raw, err := v1.ScaleDefinitionBytes(definition)
+	if err != nil {
+		return scaleScenario{}, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			fmt.Sprintf("failed to serialize scale check %q", entry.Name))
+	}
+	if len(raw) > defaults.ConfigMapMaxBytes {
+		return scaleScenario{}, []string{fmt.Sprintf(
+			"scale check %q: effective definition is %d bytes, above the %d-byte ConfigMap limit a run transports it in",
+			entry.Name, len(raw), defaults.ConfigMapMaxBytes)}, nil
+	}
+	digest, err := v1.ScaleDefinitionDigest(definition)
+	if err != nil {
+		return scaleScenario{}, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			fmt.Sprintf("failed to digest scale check %q", entry.Name))
+	}
+	return scaleScenario{
+		entry:      entry,
+		runner:     runner,
+		image:      catalog.ResolveImage(runner.Image, v.Version, v.Commit),
+		definition: definition,
+		digest:     digest,
+		size:       len(raw),
+	}, nil, nil
+}
+
+// readRunnerConfig reads the content of entry.Runner.ConfigRef through the
+// run's data provider, so a `--data` overlay supplies it the same way it
+// supplies the catalog. The content, not the path, is what the digest binds
+// and what a run would carry, so it is bounded here: a file above the
+// ConfigMap limit is rejected before anything is created.
+func (v *Validator) readRunnerConfig(ctx context.Context, entry v1.ScaleEntry) (string, []string, error) {
+	ref := entry.Runner.ConfigRef
+	if ref == "" {
+		return "", nil, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	defer cancel()
+
+	dp := v.dataProvider
+	if dp == nil {
+		dp = recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	}
+	data, err := dp.ReadFile(readCtx, ref)
+	if err != nil {
+		// A dead context is not an authoring defect, and must not be reported
+		// as one: a caller that aborted the run, or a data directory too slow
+		// to read inside FileReadTimeout, says nothing about the scenario.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+				fmt.Sprintf("interrupted while reading runner config %q of scale check %q", ref, entry.Name))
+		}
+		if stderrors.Is(readCtx.Err(), context.DeadlineExceeded) {
+			return "", nil, errors.Wrap(errors.ErrCodeTimeout, fmt.Sprintf(
+				"reading runner config %q of scale check %q exceeded %s", ref, entry.Name, defaults.FileReadTimeout), err)
+		}
+		return "", []string{fmt.Sprintf(
+			"scale check %q: runner.configRef %q could not be read from the data directory: %v", entry.Name, ref, err)}, nil
+	}
+	if len(data) > defaults.ConfigMapMaxBytes {
+		return "", []string{fmt.Sprintf(
+			"scale check %q: runner.configRef %q is %d bytes, above the %d-byte ConfigMap limit a run transports it in",
+			entry.Name, ref, len(data), defaults.ConfigMapMaxBytes)}, nil
+	}
+	return string(data), nil, nil
+}
+
+// scalePrerequisiteProblems rejects the prerequisites this release cannot
+// satisfy and checks the ones it can against the recipe.
+func scalePrerequisiteProblems(entry v1.ScaleEntry, refs map[string]recipe.ComponentRef) []string {
+	var problems []string
+	for _, p := range entry.Prerequisites {
+		switch p.Kind {
+		case v1.ScalePrerequisiteSnapshot:
 			problems = append(problems, fmt.Sprintf(
-				"scale check %q: per-check envelope %s (timeout %s) must stay strictly below the operation budget %s and the sweep age floor %s",
-				entry.Name, envelope, entry.Timeout, defaults.ValidationOperationTimeout, defaults.ValidationSweepMinAge))
-		}
-		for _, name := range entry.Workload.Components {
-			ref, found := refs[name]
-			switch {
-			case !found:
-				problems = append(problems, fmt.Sprintf(
-					"scale check %q references component %q which is not in the recipe's componentRefs", entry.Name, name))
-			case !ref.IsEnabled():
-				problems = append(problems, fmt.Sprintf(
-					"scale check %q references component %q which is disabled (overrides.enabled or overrides.install is false)", entry.Name, name))
-			}
+				"scale check %q declares a %s prerequisite, which no release satisfies yet: "+
+					"capture at scale is blocked on %s. A scale scenario must be snapshot-free.",
+				entry.Name, p.Kind, scaleSnapshotPrerequisiteIssue))
+		case v1.ScalePrerequisiteComponentReady:
+			problems = append(problems,
+				componentRefProblem(entry.Name, "declares a componentReady prerequisite on component", p.ComponentRef, refs, false)...)
+		case v1.ScalePrerequisiteAPIGroupServed:
+			// Nothing to resolve offline: whether the API group is served is
+			// the scenario's own runtime prerequisite.
 		}
 	}
+	return problems
+}
 
-	if len(problems) == 0 {
-		return nil
+// resolveScaleTargets resolves every declared disruptive action against the
+// recipe, in declaration order. A target whose component is missing, disabled
+// or has no resolved namespace is a problem, not a target resolved to an empty
+// namespace: an action is printed and performed on a namespace the recipe
+// named, or it is refused.
+func resolveScaleTargets(entry v1.ScaleEntry, refs map[string]recipe.ComponentRef) ([]v1.ResolvedScaleTarget, []string) {
+	var (
+		resolved []v1.ResolvedScaleTarget
+		problems []string
+	)
+	for i, action := range entry.DisruptiveActions {
+		target, err := v1.ParseScaleTarget(action.Target)
+		if err != nil {
+			// Validate already rejected an unparseable target; reaching here
+			// would mean the two disagreed, so report rather than skip.
+			problems = append(problems, fmt.Sprintf("scale check %q: disruptiveActions[%d]: %v", entry.Name, i, err))
+			continue
+		}
+		what := fmt.Sprintf("disruptiveActions[%d] targets component", i)
+		if refProblems := componentRefProblem(entry.Name, what, target.ComponentRef, refs, true); len(refProblems) > 0 {
+			problems = append(problems, refProblems...)
+			continue
+		}
+		resolved = append(resolved, v1.ResolvedScaleTarget{
+			Operation:    action.Operation,
+			ComponentRef: target.ComponentRef,
+			Namespace:    refs[target.ComponentRef].Namespace,
+			Kind:         target.Kind,
+			Name:         target.Name,
+		})
 	}
-	return errors.New(errors.ErrCodeInvalidRequest,
-		"scale validation does not match the validator catalog:\n  - "+strings.Join(problems, "\n  - "))
+	return resolved, problems
+}
+
+// componentRefProblem reports why name is not a component the scenario may
+// rely on. needNamespace additionally requires the recipe to have resolved a
+// namespace for it, which a disruptive target needs and a plain reference
+// does not.
+func componentRefProblem(
+	check, what, name string,
+	refs map[string]recipe.ComponentRef,
+	needNamespace bool,
+) []string {
+
+	ref, found := refs[name]
+	switch {
+	case !found:
+		return []string{fmt.Sprintf(
+			"scale check %q %s %q which is not in the recipe's componentRefs", check, what, name)}
+	case !ref.IsEnabled():
+		return []string{fmt.Sprintf(
+			"scale check %q %s %q which is disabled (overrides.enabled or overrides.install is false)", check, what, name)}
+	case needNamespace && ref.Namespace == "":
+		return []string{fmt.Sprintf(
+			"scale check %q %s %q which has no resolved namespace", check, what, name)}
+	}
+	return nil
+}
+
+// log prints the scenario's resolved identity and every disruptive action it
+// would perform, before any cluster work. An action with no resolved target is
+// impossible by construction, so an empty list is reported as the explicit
+// "declares no disruptive actions" rather than as silence.
+func (s scaleScenario) log() {
+	slog.Info("scale scenario selected",
+		"check", s.entry.Name,
+		"definitionDigest", s.digest,
+		"runner", s.runner.Type,
+		"runnerImage", s.image,
+		"interpretationVersion", s.runner.InterpretationVersion,
+		"timeout", s.entry.Timeout,
+		"disruptiveActions", len(s.definition.Targets))
+	if len(s.definition.Targets) == 0 {
+		slog.Info("scale scenario declares no disruptive actions", "check", s.entry.Name)
+		return
+	}
+	for _, t := range s.definition.Targets {
+		slog.Info("scale scenario disruptive action",
+			"check", s.entry.Name,
+			"operation", t.Operation,
+			"componentRef", t.ComponentRef,
+			"namespace", t.Namespace,
+			"kind", t.Kind,
+			"name", t.Name)
+	}
 }
 
 func declaredScaleChecks(validationInput *v1.ValidationInput) []string {
