@@ -109,12 +109,21 @@ determines which settings win. This requires new composition code alongside
 per-pool resolution; it does not replace the existing matcher or redefine OS
 selection.
 
-Each pool can specify an intent to select its catalog configuration. This
-supports intent-specific node software and fabric settings; it does not
-establish support for combining arbitrary workload platforms. Shared platform
-configuration must be compatible across the selected pools, or generation
-reports the conflict. Changes needed to make those platforms coexist belong
-to a separate effort.
+For example, the GB200 and GB300 selections can supply different
+`gpu-operator` driver versions: map those to separate `NVIDIADriver.spec.version`
+values. Different versions of the shared operator chart are a conflict, not a
+reason to overwrite one pool's selection. Catalog mappings must declare the
+pool-specific fields and supported shared aggregation; fields without a defined
+mapping cannot be silently merged.
+
+Intent selects node software and fabric configuration per pool. If the
+criteria also select training/Kubeflow and inference/Dynamo platforms, generation
+requests both catalog-defined stacks, with each shared controller included once.
+It proceeds only where the mappings can reconcile their configuration. For
+example, conflicting KAI scheduler arguments must produce an error naming the
+pools and shared field; generation must not select one pool's value. This does
+not establish runtime platform coexistence or assign workloads to pools.
+Changes needed for coexistence remain a separate effort.
 
 ### Pool selection, defaults and ownership
 
@@ -134,6 +143,11 @@ to a separate effort.
 ### Proposed pool input contract
 
 Service remains global (`spec.recipe.criteria.service` or `--service`).
+
+The core proposal is named pools, inherited criteria, explicit membership and
+shared-component handling. The `driver`, `rdma`, `components` and `objects`
+layouts below are illustrative, pending generation checks and component review;
+this ADR does not freeze their chart-specific field layout.
 
 The following fields are under `spec.recipe`. Without `pools`, existing behavior
 is unchanged; an explicitly empty pool list is an error.
@@ -240,6 +254,13 @@ explicitly; it does not implement the proposed `AICRConfig` fields, per-pool
 catalog selection or complete component mappings, and is not runtime
 qualification.
 
+Before merging the generation implementation, compare each pool's effective
+settings and generated resources with normal single-pool catalog outputs.
+Cover independent driver versions, kernel references and constraints, shared
+component conflicts, and reorder/edit independence. Record unsupported mappings
+explicitly. These checks assess configuration generation without requiring a
+cluster deployment; the experiment above does not replace them.
+
 ### Required AICR changes
 
 Reuse existing component overrides, manifest rendering and recipe serialization.
@@ -271,6 +292,8 @@ that the pool path preserves supplied settings.
 | NVSentinel | Preserve supplied monitors, selectors and device-count grouping where the chart supports them; reject unsupported per-group differences. |
 | NVIDIA DRA driver | Preserve supplied driver-root/IMEX settings and ComputeDomain participant selection; reject conflicting shared settings. |
 
+Network Operator mappings still require component-owner design review; that
+review assesses API expressiveness separately from deployment qualification.
 The network example uses one shared inbox-driver/IB stack. It does not establish
 IB/RoCE/EFA coexistence or independently versioned NIC stacks. If existing APIs
 cannot express a requested difference, report it as unsupported and record any
