@@ -197,7 +197,10 @@ type Result struct {
 	// stamp. A stamp records that the release came through AICR's wrapper
 	// writer, but it is chart metadata anyone publishing or installing the
 	// chart can set, so it is recorded provenance, not verified ownership.
-	// Provenance follows the chosen record because the version came from
+	// A stamped injected folder in the component's namespace also counts
+	// toward it when a chosen install exists, though it never supplies
+	// the version. Provenance follows the chosen record because the
+	// version came from
 	// it: a stamped install in one namespace does not stamp a version
 	// another namespace's unstamped record supplied. Where every attributed record was
 	// unproven and no install could be chosen, at least one attributed
@@ -600,6 +603,10 @@ type mappingCounts struct {
 func installedVersions(d Deployer, comps []Component, records []installedRelease) (mapping, error) {
 	var counts mappingCounts
 	candidates := make(map[int][]installedRelease, len(comps))
+	// injectedStamped marks components with a stamped injected folder in
+	// one of their namespaces. It records provenance only: an injected
+	// folder never supplies the component version.
+	injectedStamped := make(map[int]bool)
 	for _, record := range records {
 		index, kind := attributeRecord(d, comps, record)
 		switch {
@@ -611,9 +618,14 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 				counts.stampedUnmatched++
 			}
 		case kind == matchInjected:
-			// Absorbed and silent. An injected folder's chart is
+			// Absorbed for versioning: an injected folder's chart is
 			// AICR-authored scaffolding stamped with the AICR release
-			// version, never the component's payload version.
+			// version, never the component's payload version. A stamped
+			// one in the component's namespace still records that AICR
+			// installed the component there.
+			if stamped(record) && slices.Contains(comps[index].namespaces(), record.installNamespace()) {
+				injectedStamped[index] = true
+			}
 		case record.Source == sourceHelm && record.Status == helmStatusUninstalled:
 			counts.uninstalled++
 		case kind == matchUnplaced:
@@ -642,7 +654,7 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// to choose between when none of them establishes one.
 		if allUnproven(found) {
 			out.versions[comps[i].Name] = ""
-			if anyStamped(found) {
+			if anyStamped(found) || injectedStamped[i] {
 				out.markStamped(comps[i].Name)
 			}
 			out.markUnproven(comps[i].Name, found)
@@ -654,11 +666,13 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 			return mapping{}, err
 		}
 		// Provenance follows the chosen record, which supplied the version
-		// below: a stamped install in another namespace must not stamp a
-		// version an unstamped record supplied. Stamped candidates it
-		// passed over are kept beside that denial, as evidence a genuine
-		// install exists somewhere without authenticating this version.
-		if stamped(found[chosen]) {
+		// below, with one addition: a stamped injected folder in the
+		// component's namespace counts with it, without supplying the
+		// version. A stamped install in another namespace must not stamp
+		// a version an unstamped record supplied. Stamped candidates it
+		// passed over are kept beside that denial, naming a stamped
+		// install somewhere without authenticating this version.
+		if stamped(found[chosen]) || injectedStamped[i] {
 			out.markStamped(comps[i].Name)
 		} else {
 			for j, record := range found {

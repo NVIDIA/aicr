@@ -545,6 +545,29 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{},
 		},
 		{
+			// A stamped injected folder in the component's namespace records
+			// that AICR installed the component there, so it counts as
+			// provenance for the unstamped chosen install beside it. It
+			// still never supplies the version.
+			name: "a stamped injected folder in the namespace stamps an unstamped chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// The same injected stamp in another namespace records nothing
+			// about the chosen install in the component's namespace.
+			name: "a stamped injected folder elsewhere does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "tenant-a", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
 			name: "two tenants resolve against the component namespace", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("gpu-operator", "tenant-a", "deployed", "v24.9.0", nil),
@@ -691,6 +714,21 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{"cert-manager": "1.20.2"},
 			wantPassed: map[string][]Record{"cert-manager": {
 				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			}},
+		},
+		{
+			// Two stamped candidates passed over for the same unstamped
+			// chosen install are both kept, in record order.
+			name: "two stamped tenant installs passed over are both named", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+				helmRec("cert-manager", "tenant-b", "deployed", "0.1.0", stamp("1.18.0")),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-b", InstallNamespace: "tenant-b", Status: "deployed"},
 			}},
 		},
 		{

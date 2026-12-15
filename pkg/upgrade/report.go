@@ -53,7 +53,9 @@ type ReportOptions struct {
 
 	// Unproven names, per component, the cluster records that left it
 	// unversioned, plus stamped-passed-over records, which can appear on
-	// a versioned row. NewReport copies each list onto that component's row.
+	// a versioned row. Predecessor records carried onto a replaced row
+	// appear under the arriving component's name. NewReport copies each
+	// list onto that component's row.
 	Unproven map[string][]ReportUnproven
 
 	// ObjectNamesCompared says the object-name axis was assessed, and
@@ -208,6 +210,8 @@ type ReportSourceArgo struct {
 // establishing its version. A "stamped-passed-over" record is the exception:
 // it did not place the component, and names a stamped install (recorded,
 // unverified) that selection passed over for an unstamped chosen record.
+// Records of a superseded predecessor can also appear here on the arriving
+// component's replaced row, carried over from that predecessor.
 type ReportUnproven struct {
 	// Source is "helm" for a Helm release record or "argocd" for an Argo CD
 	// Application.
@@ -253,7 +257,8 @@ type ReportComponent struct {
 
 	// Unproven names the cluster records that left this component
 	// unversioned, plus any stamped-passed-over record, which can appear
-	// on a versioned row.
+	// on a versioned row. Predecessor records carried onto a replaced row
+	// appear here too, under the arriving component's name.
 	Unproven []ReportUnproven `json:"unproven,omitempty" yaml:"unproven,omitempty"`
 
 	// Reason is the stable code for why Verdict is what it is, and Explanation

@@ -1110,6 +1110,59 @@ func TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent(t *testing.T) {
 	}
 }
 
+// TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver pins that
+// merging passed-over stamps into the unproven channel never replaces
+// diagnostics the read already produced for other components: an
+// unreadable record and a passed-over stamped candidate on different
+// components both survive onto their rows.
+func TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta":    "1.0.0",
+			"synthetic-broken":  "",
+			"synthetic-retired": "9.9.9",
+		},
+		Unproven: map[string][]inventory.UnprovenRecord{
+			"synthetic-broken": {
+				{Source: "helm", Name: "synthetic-broken", Namespace: "broken-ns", Reason: inventory.UnprovenUnreadable},
+			},
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-retired": {
+				{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+
+	rows := map[string]upgrade.ReportComponent{}
+	for _, c := range report.Components {
+		rows[c.Component] = c
+	}
+	broken, ok := rows["synthetic-broken"]
+	if !ok || len(broken.Unproven) != 1 || broken.Unproven[0].Reason != "unreadable" {
+		t.Fatalf("synthetic-broken row = %+v (present %v), want its unreadable diagnostic kept beside the passed-over merge", broken, ok)
+	}
+	retired, ok := rows["synthetic-retired"]
+	if !ok || len(retired.Unproven) != 1 || retired.Unproven[0].Reason != "stamped-passed-over" {
+		t.Fatalf("synthetic-retired row = %+v (present %v), want its stamped-passed-over diagnostic kept", retired, ok)
+	}
+}
+
 // TestReportSourceFromKeepsTheReadersSeparate is the unit-level guard on the
 // one adapter with two same-shaped halves. The Helm side counts storage
 // records and the Argo side counts Applications; a crossed assignment reads

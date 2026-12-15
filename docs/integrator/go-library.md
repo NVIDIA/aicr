@@ -1178,12 +1178,12 @@ if report.FailsRun() {
   reported in its section rather than returned as an error, unless the
   caller's own context ended, which returns `ErrCodeCanceled` or
   `ErrCodeTimeout`.
-- A cluster read that reports an unstamped ordinary removal warns once per
-  run through the process `slog` logger, with `components`, `reason`, and
-  `remedy` attributes naming the components whose ownership the read cannot
-  establish from a stamp. There is no report field for that set, so a caller
-  with a discarding or custom logger loses it; treat log output as cluster
-  metadata.
+- A Helm-sourced cluster read that reports an unstamped ordinary removal
+  warns once per run through the process `slog` logger, with `components`,
+  `reason`, and `remedy` attributes naming the components whose ownership
+  the read cannot establish from a stamp; an Argo CD read never warns.
+  There is no report field for that set, so a caller whose default handler
+  drops WARN records loses it; treat log output as cluster metadata.
 
 `aicr.FromCluster`, `ScanAtRisk`, and `ObjectNamesCompared`/`ObjectNamesSkipped`
 are not in v0.22.0 or earlier; pin a later release to use them.
