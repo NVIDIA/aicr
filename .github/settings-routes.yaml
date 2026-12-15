@@ -24,7 +24,7 @@
 #   - A PR that changes .settings.yaml and also edits this file,
 #     tools/settings-routes or .github/actions/settings-route selects every
 #     group. An edit to this file or the tool alone triggers none of the
-#     routed workflows. An edit to the action alone triggers the six whose
+#     routed workflows. An edit to the action alone triggers the five whose
 #     pull_request paths list it; they run in full, which exercises only the
 #     action's unchanged-settings branch, not pin selection.
 #   - `groups: []` marks keys none of the routed workflows read. The merge
@@ -37,7 +37,6 @@
 #
 # Groups and the workflows they stand for:
 #   nvsentinel   the 14 nvsentinel-*-e2e and npd-nvsentinel-* workflows
-#   operator     operator-e2e, operator-e2e-commit, operator-main-aicr
 #   signing      kms-ministack-e2e, vault-kms-e2e, server-kms-e2e,
 #                sigstore-scaffolding-e2e
 #   mirror       mirror-e2e
@@ -52,32 +51,30 @@
 # `go run ./tools/settings-routes -replay <range>` to see what past changes
 # would have selected.
 
-groups: [nvsentinel, operator, signing, mirror, kwok, kwok-git, kwok-argocd, kwok-flux]
+groups: [nvsentinel, signing, mirror, kwok, kwok-git, kwok-argocd, kwok-flux]
 
 routes:
   # load-versions validates the mirror URL and fails the step on a bad value;
   # every routed workflow calls it.
   - keys: [build.dockerhub_mirror]
-    groups: [nvsentinel, operator, signing, mirror, kwok]
+    groups: [nvsentinel, signing, mirror, kwok]
 
   # Cluster tools installed by nearly every group.
   - keys: [testing_tools.kind, testing_tools.kubectl, testing_tools.helm]
-    groups: [nvsentinel, operator, signing, mirror, kwok]
+    groups: [nvsentinel, signing, mirror, kwok]
   - keys: [testing_tools.yq]
-    groups: [nvsentinel, operator, mirror, kwok]
+    groups: [nvsentinel, mirror, kwok]
 
   - keys: [build_tools.goreleaser]
     groups: [mirror, signing]
   - keys: [build_tools.crane]
-    groups: [mirror, operator]
-  - keys: [build_tools.ko]
-    groups: [operator]
+    groups: [mirror]
   - keys: [testing_tools.ctlptl, testing_tools.hauler, testing_tools.zarf]
     groups: [mirror]
 
   # KWOK. Each cell validates all four image-cache pins (kwok/scripts/lib/
-  # image-cache.sh), so a malformed Gitea or Redis ref still fails the cells
-  # routed here even though operator-kind checks the same pins.
+  # image-cache.sh), so a malformed Gitea or Redis ref fails the cells routed
+  # here.
   - keys:
       - testing_tools.registry_image
       - testing_tools.chainsaw
@@ -88,13 +85,11 @@ routes:
   - keys: [testing_tools.flux_version]
     groups: [kwok-flux]
   - keys: [testing_tools.argocd_chart]
-    groups: [kwok-argocd, operator]
+    groups: [kwok-argocd]
   - keys: [testing_tools.argocd_redis_image]
-    groups: [kwok-argocd, operator]
-  - keys: [testing_tools.registry_image]
-    groups: [operator]
+    groups: [kwok-argocd]
   - keys: [testing.kind_node_image]
-    groups: [kwok, operator, signing]
+    groups: [kwok, signing]
 
   # Signing.
   - keys: [security_tools.cosign]
@@ -110,28 +105,16 @@ routes:
       - testing_tools.scaffold_chart
     groups: [signing]
 
-  # Operator.
-  - keys:
-      - operator.aicr_version
-      - operator.aicr_image
-      - operator.aicr_validator_images.deployment
-      - operator.aicr_validator_images.performance
-      - operator.aicr_validator_images.conformance
-      - operator.aicr_e2e.*.version
-      - operator.aicr_e2e.*.image
-      - operator.aicr_e2e.*.validator_images
-      - operator.kind_node_image_floor
-    groups: [operator]
-
   # Read when the Makefile loads, by every make call; only emptiness matters
   # there. Routed to the groups that run make, to stay conservative.
   - keys: [build.image_registry, quality.lint_timeout, quality.test_timeout]
-    groups: [nvsentinel, operator, mirror]
+    groups: [nvsentinel, mirror]
 
   # Read by none of the routed workflows: the merge gate, release, scans,
   # UAT and the GPU lanes use them.
   - keys:
       - build_tools.git_cliff
+      - build_tools.ko
       # Passed to the kwok-test action as kwok_version but never used: the
       # KWOK charts install without --version, so a bump tests nothing.
       - testing_tools.kwok
@@ -185,7 +168,16 @@ routes:
       - testing.component_test.nvml_mock_image
       - testing.component_test.nvml_mock_image_digest
       - testing.component_test.nvml_mock_version
+      - operator.aicr_version
       - operator.aicr_version_range
+      - operator.aicr_image
+      - operator.aicr_validator_images.deployment
+      - operator.aicr_validator_images.performance
+      - operator.aicr_validator_images.conformance
+      - operator.aicr_e2e.*.version
+      - operator.aicr_e2e.*.image
+      - operator.aicr_e2e.*.validator_images
+      - operator.kind_node_image_floor
       - operator.controller_gen
       - operator.envtest_kubernetes_floor
     groups: []

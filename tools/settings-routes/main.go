@@ -21,7 +21,7 @@
 //	settings-routes -check
 //	settings-routes -replay <git-revision-range>
 //	settings-routes -decide -base old.yaml -head new.yaml -changed-files list.txt \
-//	    -workflow-paths paths.txt -workflow-groups operator [-github-output $GITHUB_OUTPUT]
+//	    -workflow-paths paths.txt -workflow-groups mirror [-github-output $GITHUB_OUTPUT]
 //
 // Classification prints the selected groups and the reason for each changed
 // key. With -github-output it also appends `all=<bool>` and `groups=<JSON

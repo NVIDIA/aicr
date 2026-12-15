@@ -61,9 +61,9 @@ func TestGlobRegexp(t *testing.T) {
 
 func TestDecide(t *testing.T) {
 	tbl := mustTable(t)
-	const base = "testing_tools:\n  gitea_image: g1\n  kind: k1\noperator:\n  aicr_e2e:\n    - image: i1\n"
+	const base = "testing_tools:\n  gitea_image: g1\n  kind: k1\nmirror:\n  images:\n    - image: i1\n"
 	gitea := strings.Replace(base, "g1", "g2", 1)
-	paths := []string{"pkg/operator/**", "!**.md", ".settings.yaml"}
+	paths := []string{"pkg/mirror/**", "!**.md", ".settings.yaml"}
 
 	tests := []struct {
 		name     string
@@ -74,18 +74,18 @@ func TestDecide(t *testing.T) {
 		wantFull bool
 		want     []string
 	}{
-		{"settings unchanged", []string{"pkg/operator/a.go"}, []string{"operator"}, base, true, true, nil},
-		{"another path triggers", []string{settingsPath, "pkg/operator/a.go"}, []string{"operator"}, gitea, true, true, nil},
-		{"negated path does not trigger", []string{settingsPath, "pkg/operator/README.md"}, []string{"operator"}, gitea, false, false, nil},
-		{"unmatched other file", []string{settingsPath, "pkg/recipe/a.go"}, []string{"operator"}, gitea, false, false, nil},
+		{"settings unchanged", []string{"pkg/mirror/a.go"}, []string{"mirror"}, base, true, true, nil},
+		{"another path triggers", []string{settingsPath, "pkg/mirror/a.go"}, []string{"mirror"}, gitea, true, true, nil},
+		{"negated path does not trigger", []string{settingsPath, "pkg/mirror/README.md"}, []string{"mirror"}, gitea, false, false, nil},
+		{"unmatched other file", []string{settingsPath, "pkg/recipe/a.go"}, []string{"mirror"}, gitea, false, false, nil},
 		{"pin read by the workflow", []string{settingsPath}, []string{"kwok-git"}, gitea, true, false, []string{"kwok-git"}},
-		{"pin read by another group", []string{settingsPath}, []string{"operator"}, gitea, false, false, nil},
-		{"only the workflow's groups are reported", []string{settingsPath}, []string{"operator", "signing"},
-			strings.Replace(base, "i1", "i2", 1), true, false, []string{"operator", "signing"}},
-		{"unrouted pin runs all", []string{settingsPath}, []string{"operator"}, strings.Replace(base, "k1", "k2", 1), true, true, nil},
-		{"routing table edit runs all", []string{settingsPath, tablePath}, []string{"operator"}, gitea, true, true, nil},
-		{"route action edit runs all", []string{settingsPath, actionDir + "action.yml"}, []string{"operator"}, gitea, true, true, nil},
-		{"no pin changed", []string{settingsPath}, []string{"operator"}, base + "# comment\n", false, false, nil},
+		{"pin read by another group", []string{settingsPath}, []string{"mirror"}, gitea, false, false, nil},
+		{"only the workflow's groups are reported", []string{settingsPath}, []string{"mirror", "signing"},
+			strings.Replace(base, "i1", "i2", 1), true, false, []string{"mirror", "signing"}},
+		{"unrouted pin runs all", []string{settingsPath}, []string{"mirror"}, strings.Replace(base, "k1", "k2", 1), true, true, nil},
+		{"routing table edit runs all", []string{settingsPath, tablePath}, []string{"mirror"}, gitea, true, true, nil},
+		{"route action edit runs all", []string{settingsPath, actionDir + "action.yml"}, []string{"mirror"}, gitea, true, true, nil},
+		{"no pin changed", []string{settingsPath}, []string{"mirror"}, base + "# comment\n", false, false, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,13 +118,13 @@ func TestDecideRejects(t *testing.T) {
 	if _, err := Decide(tbl, changed, nil, []string{"nope"}, y, y); err == nil {
 		t.Error("accepted an undeclared group")
 	}
-	if _, err := Decide(tbl, []string{settingsPath, "x"}, []string{"a?"}, []string{"operator"}, y, y); err == nil {
+	if _, err := Decide(tbl, []string{settingsPath, "x"}, []string{"a?"}, []string{"mirror"}, y, y); err == nil {
 		t.Error("accepted an unsupported path pattern")
 	}
 }
 
 // TestDecideMixedChange is acceptance test 3 of #4281: a PR that moves the
-// Gitea pin and changes operator code runs Operator E2E (its paths match)
+// Gitea pin and changes mirror code runs Mirror E2E in full (its paths match)
 // and the Git-backed KWOK cells (the pin), and nothing else in KWOK.
 func TestDecideMixedChange(t *testing.T) {
 	tbl, err := ParseTable(readRepoFile(t, tablePath))
@@ -139,14 +139,14 @@ func TestDecideMixedChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := []string{settingsPath, "pkg/operator/engine/argocd/application.go"}
+	changed := []string{settingsPath, "pkg/mirror/mirror.go"}
 
-	op, err := Decide(tbl, changed, []string{"pkg/operator/**", settingsPath}, []string{"operator"}, base, head)
+	mr, err := Decide(tbl, changed, []string{"pkg/mirror/**", settingsPath}, []string{"mirror"}, base, head)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !op.Run || !op.Full {
-		t.Errorf("operator: run=%v full=%v (%s), want a full run", op.Run, op.Full, op.Reason)
+	if !mr.Run || !mr.Full {
+		t.Errorf("mirror: run=%v full=%v (%s), want a full run", mr.Run, mr.Full, mr.Reason)
 	}
 
 	kwokGroups := []string{"kwok", "kwok-git", "kwok-argocd", "kwok-flux"}
@@ -180,12 +180,12 @@ func TestRunDecide(t *testing.T) {
 	base := write("base.yaml", "testing_tools:\n  gitea_image: g1\n")
 	head := write("head.yaml", "testing_tools:\n  gitea_image: g2\n")
 	changed := write("changed.txt", settingsPath+"\n")
-	paths := write("paths.txt", "pkg/operator/**\n"+settingsPath+"\n")
+	paths := write("paths.txt", "pkg/mirror/**\n"+settingsPath+"\n")
 	out := filepath.Join(dir, "gh")
 
 	var w strings.Builder
 	o := options{table: table, base: base, head: head, changedFiles: changed, ghOutput: out,
-		decide: true, workflowPaths: paths, workflowGroups: "operator, kwok-git"}
+		decide: true, workflowPaths: paths, workflowGroups: "mirror, kwok-git"}
 	if err := run(&w, o); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestRunDecideKeepsNameBytes(t *testing.T) {
 		head:           write("head.yaml", "testing_tools:\n  gitea_image: g2\n"),
 		changedFiles:   write("changed.txt", settingsPath+"\nkwok/notes.md \n"),
 		workflowPaths:  write("paths.txt", "kwok/**\n!**.md\n"+settingsPath+"\n"),
-		workflowGroups: "operator",
+		workflowGroups: "mirror",
 		ghOutput:       filepath.Join(dir, "gh"),
 		decide:         true,
 	}

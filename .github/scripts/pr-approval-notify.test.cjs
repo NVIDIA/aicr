@@ -410,7 +410,7 @@ test('flags edits to .github/workflows', async t => {
     ['as many files as the compare API lists', many, ' :warning: too many files to check for workflow edits'],
     [
       'a workflow edit in a capped list',
-      [...many.slice(1), '.github/workflows/operator-e2e.yaml'],
+      [...many.slice(1), '.github/workflows/merge-gate.yaml'],
       ' :warning: edits .github/workflows, read them in full',
     ],
     [
@@ -936,9 +936,9 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `quay.io/unlisted`: `recipes/components/x/values.yaml`',
     ],
     [
-      'a new publisher in the operator chart',
-      'charts/aicr-operator/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
-      'flags: image or chart source not used on main `registry.attacker.dev`: `charts/aicr-operator/templates/registry.yaml`',
+      'a new publisher in a chart',
+      'charts/example/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
+      'flags: image or chart source not used on main `registry.attacker.dev`: `charts/example/templates/registry.yaml`',
     ],
     [
       'an image under a key that names no source',
