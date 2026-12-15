@@ -2087,6 +2087,33 @@ const (
 	MaxOCIRecipeFiles = 4096
 )
 
+// Image digest lookup bounds.
+const (
+	// ImageDigestLookupTimeout bounds one tag-to-digest lookup against a
+	// registry, from the credential read to the manifest requests, retries
+	// included. A lookup in a retry wait ends when that wait does.
+	ImageDigestLookupTimeout = 30 * time.Second
+
+	// ImageDigestLookupConcurrency caps the lookups one list resolves at
+	// once, so a long list of images neither sends a registry a burst of
+	// requests nor holds many connections open.
+	ImageDigestLookupConcurrency = 8
+
+	// ImageManifestMaxBytes caps each registry response body read while
+	// looking up a digest, the manifest included. The OCI distribution
+	// specification asks registries to accept manifests of at least 4 MiB.
+	ImageManifestMaxBytes int64 = 4 << 20
+
+	// ImageLookupErrorBodyMaxBytes is where a lookup cuts off an error
+	// response's body. It must not exceed go-containerregistry's own 64 KiB
+	// cap on error bodies, past which the response's status is lost.
+	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
+
+	// ImageLookupMaxRedirects is the most redirects one registry request
+	// follows.
+	ImageLookupMaxRedirects = 10
+)
+
 // Secondary-network attachment probe budget (the deployment-phase
 // secondary-network-attachment check). Both sit inside the check's catalog
 // timeout, which TestSecondaryNetworkAttachmentCatalogEnvelope in
