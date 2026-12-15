@@ -16,6 +16,7 @@ package oci
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -40,6 +41,7 @@ import (
 	"testing"
 	"time"
 
+	dockertypes "github.com/docker/cli/cli/config/types"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -804,46 +806,61 @@ func TestCredentialReadSkippedForEndedContext(t *testing.T) {
 	}
 }
 
-// endingContext is a context whose Err reports nil on its first call and
-// context.Canceled on every later one, and whose Done closes at its second
-// call, so a read admitted while it was live finishes before it ends.
+// endingContext is a context that ends once the file at ranFile exists. Its
+// Err reports nil until then and context.Canceled after, and its Done closes
+// when Err first sees the file, so a read that has already checked it finishes
+// as though the context ended while it ran.
 type endingContext struct {
 	context.Context
-	calls atomic.Int32
-	done  chan struct{}
-	once  sync.Once
+	ranFile string
+	done    chan struct{}
+	once    sync.Once
 }
 
 func (c *endingContext) Done() <-chan struct{} { return c.done }
 
 func (c *endingContext) Err() error {
-	if c.calls.Add(1) == 1 {
+	if _, err := os.Stat(c.ranFile); err != nil {
 		return nil
 	}
 	c.once.Do(func() { close(c.done) })
 	return context.Canceled
 }
 
-// TestCredentialReadFinishedAfterContextEnds checks that a read which finds no
-// configuration, and so never checks ctx again, is not returned as a success
-// once ctx has ended.
+// TestCredentialReadFinishedAfterContextEnds checks that a credential read
+// that succeeds after ctx has ended, which it does not check again once its
+// helper runs, is not returned as a success.
 func TestCredentialReadFinishedAfterContextEnds(t *testing.T) {
 	const host = "registry.example.com"
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credential helper is a shell script")
+	}
 	isolateRegistryCredentials(t)
-	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	helpers := t.TempDir()
+	ranFile := filepath.Join(helpers, "ran")
+	t.Setenv("AICR_TEST_HELPER_RAN", ranFile)
+	script := "#!/bin/sh\ncat > /dev/null\n: > \"$AICR_TEST_HELPER_RAN\"\n" +
+		"printf '{\"Username\":\"user\",\"Secret\":\"secret\"}'\n"
+	helper := filepath.Join(helpers, "docker-credential-aicr-test-ends")
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+		t.Fatalf("write credential helper: %v", err)
+	}
+	t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
+	config := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", config)
+	writeTestFile(t, filepath.Join(config, "config.json"), []byte(`{"credsStore":"aicr-test-ends"}`))
 	target, err := name.NewRegistry(host)
 	if err != nil {
 		t.Fatalf("parse registry: %v", err)
 	}
-	ctx := &endingContext{Context: t.Context(), done: make(chan struct{})}
+	ctx := &endingContext{Context: t.Context(), ranFile: ranFile, done: make(chan struct{})}
 	auth, err := (&dockerKeychain{}).ResolveContext(ctx, target)
 	errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host)
 	if auth != nil {
 		t.Errorf("ResolveContext() authenticator = %v, want nil", auth)
 	}
-	// One check by the read, which then finishes, and one after it.
-	if n := ctx.calls.Load(); n != 2 {
-		t.Errorf("Err calls = %d, want 2", n)
+	if _, err := os.Stat(ranFile); err != nil {
+		t.Errorf("credential helper did not run: %v", err)
 	}
 }
 
@@ -1807,6 +1824,164 @@ func TestReadAuthConfigKeepsRepositoryCredentialToItsRepository(t *testing.T) {
 	}
 }
 
+// TestReadAuthConfigReadsPodmanNamespaces checks that a Podman auth file's
+// credential for a namespace is used for the repositories under it, after the
+// repository's own and before the registry's, the longest namespace first,
+// and that neither a Docker configuration nor DOCKER_AUTH_CONFIG supplies a
+// namespace's credential.
+func TestReadAuthConfigReadsPodmanNamespaces(t *testing.T) {
+	const registry = "registry.example.com"
+	tests := []struct {
+		name       string
+		keys       []string
+		repository string
+		docker     bool
+		envKey     string
+		wantUser   string
+	}{
+		{name: "namespace holding the repository", keys: []string{registry + "/team"},
+			repository: registry + "/team/app", wantUser: registry + "/team"},
+		{name: "sibling namespace", keys: []string{registry + "/other"},
+			repository: registry + "/team/app"},
+		{name: "namespace that is only a name prefix", keys: []string{registry + "/te"},
+			repository: registry + "/team/app"},
+		{name: "longest namespace first", keys: []string{registry + "/team", registry + "/team/sub"},
+			repository: registry + "/team/sub/app", wantUser: registry + "/team/sub"},
+		{name: "repository before its namespace", keys: []string{registry + "/team", registry + "/team/app"},
+			repository: registry + "/team/app", wantUser: registry + "/team/app"},
+		{name: "namespace before the registry", keys: []string{registry, registry + "/team"},
+			repository: registry + "/team/app", wantUser: registry + "/team"},
+		{name: "Docker Hub namespace", keys: []string{"docker.io/team"},
+			repository: "team/app", wantUser: "docker.io/team"},
+		{name: "Docker configuration reads no namespace", keys: []string{registry + "/team"},
+			repository: registry + "/team/app", docker: true},
+		{name: "namespace in DOCKER_AUTH_CONFIG", envKey: registry + "/team",
+			repository: registry + "/team/app"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			if tt.envKey != "" {
+				t.Setenv("DOCKER_AUTH_CONFIG", fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`,
+					tt.envKey, base64.StdEncoding.EncodeToString([]byte("env:secret"))))
+			}
+			cf := authFileWithKeys(t, tt.keys)
+			cf.podman = !tt.docker
+			target, err := name.NewRepository(tt.repository)
+			if err != nil {
+				t.Fatalf("parse repository: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if err != nil {
+				t.Fatalf("readAuthConfig() error = %v", err)
+			}
+			if got.Username != tt.wantUser {
+				t.Errorf("credential user = %q, want %q", got.Username, tt.wantUser)
+			}
+		})
+	}
+}
+
+// TestLoadAuthFileDecodesAsPodman checks that a Podman auth file is read as
+// Podman reads it. A field Podman ignores, such as credsStore, is ignored
+// whatever its type, an auth field that is not user:password holds no
+// credential, even beside an identitytoken, and one that is not base64 fails
+// the read of its own key only. Data after the file's JSON object is an error.
+func TestLoadAuthFileDecodesAsPodman(t *testing.T) {
+	const registry = "registry.example.com"
+	encode := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	good := `{"auth":"` + encode("user:pass") + `"}`
+	bad := `{"auth":"aicr-test-secret!"}`
+	tests := []struct {
+		name        string
+		file        string
+		target      string
+		want        dockertypes.AuthConfig
+		wantLoadErr bool
+		wantReadErr bool
+	}{
+		{name: "credsStore that is not a string",
+			file: `{"credsStore":{},"auths":{"` + registry + `":` + good + `}}`,
+			want: dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "password with trailing NUL bytes",
+			file: `{"auths":{"` + registry + `":{"auth":"` + encode("user:pass\x00\x00") + `"}}}`,
+			want: dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "identitytoken beside user:password",
+			file: `{"auths":{"` + registry + `":{"auth":"` + encode("user:") + `","identitytoken":"token"}}}`,
+			want: dockertypes.AuthConfig{Username: "user", IdentityToken: "token"}},
+		{name: "auth without a colon",
+			file: `{"auths":{"` + registry + `":{"auth":"` + encode("aicr-test-secret") + `"}}}`},
+		{name: "identitytoken without auth",
+			file: `{"auths":{"` + registry + `":{"identitytoken":"token"}}}`},
+		{name: "empty file", file: ""},
+		{name: "data after the JSON object",
+			file: `{"auths":{"` + registry + `":` + good + `}} {}`, wantLoadErr: true},
+		{name: "auth that is not base64",
+			file: `{"auths":{"` + registry + `":` + bad + `}}`, wantReadErr: true},
+		{name: "auth that is not base64 under another registry",
+			file: `{"auths":{"other.example.com":` + bad + `,"` + registry + `":` + good + `}}`,
+			want: dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "auth that is not base64 under a namespace, beside the registry's",
+			file:   `{"auths":{"` + registry + `/team":` + bad + `,"` + registry + `":` + good + `}}`,
+			target: registry + "/team/app",
+			want:   dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "auth that is not base64 under a namespace, alone",
+			file:   `{"auths":{"` + registry + `/team":` + bad + `}}`,
+			target: registry + "/team/app", wantReadErr: true},
+		{name: "auth that is not base64 under Docker Hub",
+			file:   `{"auths":{"docker.io":` + bad + `}}`,
+			target: "index.docker.io", wantReadErr: true},
+		{name: "auth that is not base64 under Docker Hub's own key, beside docker.io",
+			file:   `{"auths":{"https://index.docker.io/v1/":` + bad + `,"docker.io":` + good + `}}`,
+			target: "index.docker.io",
+			want:   dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "empty entry under Docker Hub's own key, beside docker.io",
+			file:   `{"auths":{"https://index.docker.io/v1/":{},"docker.io":` + good + `}}`,
+			target: "index.docker.io",
+			want:   dockertypes.AuthConfig{Username: "user", Password: "pass"}},
+		{name: "auth that is not base64 under the empty key",
+			file: `{"auths":{"":` + bad + `}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateRegistryCredentials(t)
+			path := filepath.Join(t.TempDir(), "auth.json")
+			writeTestFile(t, path, []byte(tt.file))
+			cf, err := loadAuthFile(path)
+			if tt.wantLoadErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeInternal, "auth file")
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadAuthFile() error = %v", err)
+			}
+			var target authn.Resource
+			if tt.target == "" || !strings.Contains(tt.target, "/") {
+				target, err = name.NewRegistry(cmp.Or(tt.target, registry))
+			} else {
+				target, err = name.NewRepository(tt.target)
+			}
+			if err != nil {
+				t.Fatalf("parse target: %v", err)
+			}
+			got, err := readAuthConfig(cf, target, func() error { return nil })
+			if tt.wantReadErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "auth file's credential")
+				if err != nil && strings.Contains(err.Error(), "aicr-test-secret") {
+					t.Errorf("error %q contains the auth field", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("readAuthConfig() error = %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("credential = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 // authFileWithKeys loads an auth file that holds a credential under each of
 // keys, whose user is the key with "://" written as "+", so the auth field
 // decodes it whole, and an empty entry under each of emptyKeys.
@@ -2306,9 +2481,62 @@ func TestImageResolverWithholdsTokenResponseWithoutToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("Resolve() error = nil, want Unavailable")
 	}
-	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, noTokenInResponse)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "no token in bearer response")
 	if strings.Contains(err.Error(), refreshToken) {
 		t.Errorf("error %q contains the token response's refresh token", err)
+	}
+}
+
+func TestImageResolverWithholdsChallengeWithoutRealm(t *testing.T) {
+	const service = "aicr-test-challenge-secret"
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v2/" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer service=%q`, service))
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+	})
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "missing realm (challenge withheld")
+	if err != nil && strings.Contains(err.Error(), service) {
+		t.Errorf("error %q contains the challenge's parameters", err)
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+		t.Errorf("GET requests = %d, want 0", n)
+	}
+}
+
+func TestImageResolverWithholdsUnparsableResponse(t *testing.T) {
+	const length = "aicr-test-length-secret"
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isManifestHead(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("Hijack() error = %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: " + length + "\r\n\r\n")
+			_ = rw.Flush()
+		})
+	})
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable,
+		"transport connection broken (cause withheld because it can quote the response)")
+	if err != nil && strings.Contains(err.Error(), length) {
+		t.Errorf("error %q contains the response's Content-Length", err)
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+		t.Errorf("GET requests = %d, want 0", n)
 	}
 }
 
@@ -2320,7 +2548,7 @@ func TestImageResolverRefusedTokenRequestKeepsCodeNotResponse(t *testing.T) {
 	}{
 		{name: "raw body", body: secret},
 		{name: "registry errors quoting the missing-token text",
-			body: fmt.Sprintf(`{"errors":[{"code":"DENIED","message":"%s %s"}]}`, noTokenInResponse, secret)},
+			body: fmt.Sprintf(`{"errors":[{"code":"DENIED","message":"%s %s"}]}`, "no token in bearer response", secret)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2485,6 +2713,29 @@ func TestSafeLookupCause(t *testing.T) {
 		{name: "quoted text without a query keeps its text",
 			err:  stderrors.New(`unexpected media type "text/html" from "https://registry.example.com/v2/"`),
 			want: `unexpected media type "text/html" from "https://registry.example.com/v2/"`},
+		{name: "token response without a token is withheld after the marker",
+			err:  stderrors.New(`GET https://auth.example.com/token: no token in bearer response: {"refresh_token":"aicr-test-secret"}`),
+			want: "GET https://auth.example.com/token: no token in bearer response (response withheld because it can carry a credential)"},
+		{name: "challenge without a realm is withheld after the marker",
+			err:  stderrors.New(`malformed www-authenticate, missing realm: map[service:aicr-test-secret]`),
+			want: "malformed www-authenticate, missing realm (challenge withheld because the registry chose it)"},
+		{name: "unparsable HTTP/1 response is withheld after the marker, keeping the request",
+			err: &url.Error{Op: "Head", URL: "https://registry.example.com/v2/team/app/manifests/v1",
+				Err: stderrors.New(`net/http: HTTP/1.x transport connection broken: bad Content-Length "aicr-test-secret"`)},
+			want: `Head "https://registry.example.com/v2/team/app/manifests/v1": ` +
+				"net/http: HTTP/1.x transport connection broken (cause withheld because it can quote the response)"},
+		{name: "HTTP/2 GOAWAY debug data is withheld after the marker",
+			err: stderrors.New("http2: server sent GOAWAY and closed the connection; " +
+				`LastStreamID=1, ErrCode=NO_ERROR, debug="aicr-test-secret"`),
+			want: "http2: server sent GOAWAY and closed the connection (details withheld because the server chose them)"},
+		{name: "marker inside a redirect URL's query is scrubbed with the query",
+			err: &url.Error{Op: "Head", URL: "http://127.0.0.1:1/gone?x=aicr test secret net/http: HTTP/1.x transport connection broken&z=1",
+				Err: stderrors.New("connection refused")},
+			want: `Head "http://127.0.0.1:1/gone": connection refused`},
+		{name: "the first of two markers cuts off the rest",
+			err: stderrors.New(`net/http: HTTP/1.x transport connection broken: bad "aicr-test-secret"; ` +
+				`no token in bearer response: {"refresh_token":"aicr-test-secret"}`),
+			want: "net/http: HTTP/1.x transport connection broken (cause withheld because it can quote the response)"},
 		{name: "other errors keep their text", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF.Error()},
 	}
 	for _, tt := range tests {
