@@ -15,11 +15,6 @@
 package controller
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -173,41 +168,5 @@ func TestRuntimeGaugesResolvedStopsWhileResolving(t *testing.T) {
 	g.record(rt, &runtimeView{}, done.Add(time.Hour))
 	if got := g.resolved(); got != float64(done.Add(time.Hour).Unix()) {
 		t.Errorf("resolved and idle: %g, want %d", got, done.Add(time.Hour).Unix())
-	}
-}
-
-// Every reason the troubleshooting guide sends a Stalled runtime to starts at
-// zero, so an alert on one reads zero before its first stall.
-func TestStallReasonsCoverTheTroubleshootingGuide(t *testing.T) {
-	t.Parallel()
-	guide, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "operator", "troubleshooting.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, table, ok := strings.Cut(string(guide), "| Reason | Runbook |")
-	if !ok {
-		t.Fatal("troubleshooting.md has no reason table")
-	}
-	table, _, _ = strings.Cut(table, "\n\n")
-	// Condition types follow "on", as in "Unauthorized on Resolved";
-	// Terminating is the runtime's deletion state.
-	notReasons := []string{v1alpha1.ConditionResolved, v1alpha1.ConditionEngineAvailable, v1alpha1.ConditionReady, "Terminating"}
-	known := stallReasons()
-	reason := regexp.MustCompile("`([A-Za-z]+)`")
-	seen := 0
-	for _, line := range strings.Split(table, "\n") {
-		cell, _, _ := strings.Cut(strings.TrimPrefix(line, "| "), " |")
-		for _, m := range reason.FindAllStringSubmatch(cell, -1) {
-			if slices.Contains(notReasons, m[1]) {
-				continue
-			}
-			seen++
-			if !slices.Contains(known, m[1]) {
-				t.Errorf("stall reason %s is in the troubleshooting guide but not in stallReasons", m[1])
-			}
-		}
-	}
-	if seen < 30 {
-		t.Fatalf("read %d reasons from the troubleshooting guide; the table moved", seen)
 	}
 }

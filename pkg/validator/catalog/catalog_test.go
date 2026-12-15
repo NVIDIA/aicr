@@ -17,14 +17,15 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/defaults"
-	operatordefaults "aicr.run/pkg/operator/defaults"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	v1 "aicr.run/pkg/validator/v1"
@@ -85,15 +86,16 @@ func TestCatalogTimeoutsFitSweepMinAge(t *testing.T) {
 	}
 }
 
-// TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline asserts that the
-// operator's `aicr validate --phase deployment` Job can run every deployment
-// check to the end of its wait envelope (v1.WaitEnvelopeFor) plus the result
-// capture (K8sCleanupTimeout) inside its own activeDeadlineSeconds. Otherwise a
-// run in which every check hangs is SIGTERMed by the operator Job's deadline
-// instead of reporting each check's result (issue #1632). The pod termination
-// wait is not counted: by the time the envelope elapses the pod has already
-// had its full SIGTERM window, so that wait returns without blocking.
-func TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline(t *testing.T) {
+// TestDeploymentPhaseEnvelopeFitsJobDeadline asserts that a Job running
+// `aicr validate --phase deployment` with the published
+// ValidateJobDeploymentDeadline as its activeDeadlineSeconds can run every
+// deployment check to the end of its wait envelope (v1.WaitEnvelopeFor) plus
+// the result capture (K8sCleanupTimeout). Otherwise a run in which every check
+// hangs is SIGTERMed by the Job's deadline instead of reporting each check's
+// result (issue #1632). The pod termination wait is not counted: by the time
+// the envelope elapses the pod has already had its full SIGTERM window, so
+// that wait returns without blocking.
+func TestDeploymentPhaseEnvelopeFitsJobDeadline(t *testing.T) {
 	catalog, err := LoadWithDataProvider(context.Background(), nil, "", "")
 	if err != nil {
 		t.Fatalf("Load() failed: %v", err)
@@ -114,22 +116,49 @@ func TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline(t *testing.T) {
 	if checks == 0 {
 		t.Fatal("catalog has no deployment-phase validators — invariant cannot be verified")
 	}
-	if total >= operatordefaults.ValidationJobDeadline {
-		t.Errorf("sum of %d deployment-phase check envelopes %v must stay under the operator ValidationJobDeadline (%v)",
-			checks, total, operatordefaults.ValidationJobDeadline)
+	if total >= defaults.ValidateJobDeploymentDeadline {
+		t.Errorf("sum of %d deployment-phase check envelopes %v must stay under ValidateJobDeploymentDeadline (%v)",
+			checks, total, defaults.ValidateJobDeploymentDeadline)
 	}
 }
 
-// TestValidationJobTerminationGraceCoversCLICancellation pins that the grace
-// the operator gives the validation Job's pod after SIGTERM exceeds the cleanup
-// the `aicr validate` it runs is budgeted for, so the Job deadline firing does
-// not SIGKILL that cleanup (issue #1632). It lives here because the operator
-// package may not import pkg/defaults.
-func TestValidationJobTerminationGraceCoversCLICancellation(t *testing.T) {
+// TestValidateJobTerminationGraceCoversCLICancellation pins that the published
+// ValidateJobTerminationGrace covers the cleanup an interrupted
+// `aicr validate` is budgeted for plus its result flush, so a Job deadline
+// firing does not SIGKILL that cleanup (issue #1632).
+func TestValidateJobTerminationGraceCoversCLICancellation(t *testing.T) {
 	need := defaults.ValidationCancellationBudget + defaults.ValidatorResultFlushMargin
-	if operatordefaults.ValidationJobTerminationGrace < need {
-		t.Errorf("ValidationJobTerminationGrace (%v) must cover the CLI cancellation budget plus the output flush margin (%v)",
-			operatordefaults.ValidationJobTerminationGrace, need)
+	if defaults.ValidateJobTerminationGrace < need {
+		t.Errorf("ValidateJobTerminationGrace (%v) must cover the CLI cancellation budget plus the output flush margin (%v)",
+			defaults.ValidateJobTerminationGrace, need)
+	}
+}
+
+// TestValidateJobLimitsMatchTheDoc fails when the Job sizing that
+// docs/user/validation.md publishes differs from the constants the tests above
+// hold the catalog and cleanup budgets to. Job authors size from the page, and
+// no code reads it.
+func TestValidateJobLimitsMatchTheDoc(t *testing.T) {
+	docPath := filepath.Join("..", "..", "..", "docs", "user", "validation.md")
+	data, err := os.ReadFile(docPath) //nolint:gosec // fixed in-repo doc path
+	if err != nil {
+		t.Fatalf("read %s: %v", docPath, err)
+	}
+	text := strings.Join(strings.Fields(string(data)), " ")
+	deadline, grace := defaults.ValidateJobDeploymentDeadline, defaults.ValidateJobTerminationGrace
+	for _, want := range []string{
+		fmt.Sprintf("| `spec.activeDeadlineSeconds`, for `--phase deployment` | `%d` (%d minutes) |",
+			int(deadline.Seconds()), int(deadline.Minutes())),
+		fmt.Sprintf("| `spec.template.spec.terminationGracePeriodSeconds` | `%d` |", int(grace.Seconds())),
+		fmt.Sprintf("`--timeout` plus %d minute (%d minutes by default)",
+			int(defaults.SnapshotOperationGrace.Minutes()),
+			int((defaults.CLISnapshotTimeout + defaults.SnapshotOperationGrace).Minutes())),
+		fmt.Sprintf("(%d minutes for an entry without `timeout`)", int(defaults.ValidatorDefaultTimeout.Minutes())),
+		fmt.Sprintf("add %s per check", v1.WaitEnvelopeFor(0)+defaults.K8sCleanupTimeout),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not say %q", docPath, want)
+		}
 	}
 }
 

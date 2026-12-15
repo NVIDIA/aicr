@@ -50,7 +50,6 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
-	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -7018,35 +7017,48 @@ func bundleFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-// operatorReadsBundleRecipe fails unless the AICR Operator's reader accepts
-// the recipe.yaml and bundle-info.yaml of the bundle in dir.
-func operatorReadsBundleRecipe(t *testing.T, dir string) {
+// bundleOmitsGatedOff fails unless the bundle in dir, read through the
+// published bundle-info.yaml reader, records the AICR version it was rendered
+// with and lists no release for the component the profile gated off, and the
+// recipe.yaml it wrote leaves that component out of its deployment order. With
+// ordered set, it also fails unless the releases follow that order.
+func bundleOmitsGatedOff(t *testing.T, dir, gated string, ordered bool) {
 	t.Helper()
-	read := func(name string) []byte {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	info, err := aicrjob.ParseBundleInfo(read(aicrjob.BundleInfoFile), profileGatedBundleVersion)
+	info, err := bundleinfo.Read(t.Context(), dir)
 	if err != nil {
-		t.Fatalf("operator rejects %s: %v", aicrjob.BundleInfoFile, err)
+		t.Fatalf("read %s: %v", bundleinfo.FileName, err)
 	}
-	r, err := info.ParseBundleRecipe(read(RecipeFileName), profileGatedBundleVersion)
-	if err != nil {
-		t.Fatalf("operator rejects %s: %v", RecipeFileName, err)
+	if info.Metadata.Version != profileGatedBundleVersion {
+		t.Errorf("%s metadata.version = %q, want %q", bundleinfo.FileName, info.Metadata.Version, profileGatedBundleVersion)
 	}
-	for i := range r.ComponentRefs {
-		if r.ComponentRefs[i].Name == "gpu-operator" {
-			t.Error("operator reads the gated-off gpu-operator as a deployed component")
+	var released []string
+	for _, r := range info.Layout.Releases {
+		if r.Component == gated {
+			t.Errorf("%s lists release %q of gated-off %s", bundleinfo.FileName, r.Name, gated)
 		}
+		if !slices.Contains(released, r.Component) {
+			released = append(released, r.Component)
+		}
+	}
+	written, err := recipe.LoadFromFileWithProvider(t.Context(), filepath.Join(dir, RecipeFileName), "", "test", nil)
+	if err != nil {
+		t.Fatalf("reload %s: %v", RecipeFileName, err)
+	}
+	if slices.Contains(written.DeploymentOrder, gated) {
+		t.Errorf("%s deploymentOrder %v lists gated-off %s", RecipeFileName, written.DeploymentOrder, gated)
+	}
+	if !ordered {
+		return
+	}
+	if !slices.Equal(released, written.DeploymentOrder) {
+		t.Errorf("%s releases follow %v, want %s deploymentOrder %v",
+			bundleinfo.FileName, released, RecipeFileName, written.DeploymentOrder)
 	}
 }
 
-// profileGatedBundleVersion is a release the operator supports; its reader
-// rejects any other.
-const profileGatedBundleVersion = aicrjob.MinAICRVersion
+// profileGatedBundleVersion is the AICR version the profile-gated fixtures
+// render as.
+const profileGatedBundleVersion = "v1.3.0"
 
 // mistralGB300Nodes is a selector for the GB300 pool, which a Mistral GB300
 // bundle requires.
@@ -7190,11 +7202,8 @@ func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 				t.Errorf("re-bundling changed the file set:\n%v\n%v", a, b)
 			}
 			for _, dir := range []string{first, second} {
-				// A split bundle's releases are not in deployment order, which
-				// the operator's reader requires; the operator renders unsplit.
-				if !split {
-					operatorReadsBundleRecipe(t, dir)
-				}
+				// A split bundle's releases are not in deployment order.
+				bundleOmitsGatedOff(t, dir, "gpu-operator", !split)
 				matches, globErr := filepath.Glob(filepath.Join(dir, "*", "*gpu-operator*"))
 				if globErr != nil {
 					t.Fatal(globErr)

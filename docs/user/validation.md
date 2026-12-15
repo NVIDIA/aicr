@@ -1764,21 +1764,48 @@ aicr validate \
   workload namespaces the run's performance checks created: those labeled with
   the run ID and the checks' ownership labels and named for the run
   (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). That needs
-  `list`, `watch` and `delete` on `namespaces`. Neither the Role above nor the
-  AICR Operator's validation launcher grants them, so under either one the
-  List is refused (`Forbidden`) before anything is deleted, the namespaces stay
-  until you delete them, and `workload namespace cleanup failed: <cause>` is
-  appended to the check's message. The message never changes the check's
-  status, and cannot name the namespaces it could not list. The cleanup does
-  not run at all when the run is interrupted (canceled) or `--no-cleanup` is
-  set: the namespaces then stay, and the check's message says nothing about
-  them.
+  `list`, `watch` and `delete` on `namespaces`. The Role above does not grant
+  them, so under it the List is refused (`Forbidden`) before anything is
+  deleted, the namespaces stay until you delete them, and
+  `workload namespace cleanup failed: <cause>` is appended to the check's
+  message. The message never changes the check's status, and cannot name the
+  namespaces it could not list. The cleanup does not run at all when the run
+  is interrupted (canceled) or `--no-cleanup` is set: the namespaces then
+  stay, and the check's message says nothing about them.
 - This changes who grants the validators' access, and when. It does not make
   the caller less powerful: an identity that can create Jobs in the validation
   namespace can run any image as that ServiceAccount, and one that can write
   its ConfigMaps can change what the validators read. Keep the namespace
   dedicated to validation, and let only the intended caller create workloads
   or write ConfigMaps in it.
+
+## Running `aicr validate` in a Kubernetes Job
+
+A Job that runs `aicr validate` can stop the run before it reports, through
+its deadline or through the SIGKILL that follows its termination grace. Size
+the Job with at least these values:
+
+| Job field | At least | What it protects |
+|---|---|---|
+| `spec.activeDeadlineSeconds`, for `--phase deployment` | `4200` (70 minutes) | Every embedded deployment-phase check can run to the end of its wait and still report its result |
+| `spec.template.spec.terminationGracePeriodSeconds` | `155` | An interrupted run deletes the per-run resources it created and writes its results before SIGKILL |
+
+These values assume:
+
+- One attempt: `backoffLimit: 0` and `restartPolicy: Never`. The deadline
+  spans every attempt, so a retry runs in whatever time the first one left.
+- `--snapshot` supplies the snapshot. Without it, the run first captures one,
+  which can take its `--timeout` plus 1 minute (6 minutes by default); add
+  that to the deadline.
+- `aicr` receives the SIGTERM itself: run it as the container's command, not
+  under a shell that does not pass signals on.
+
+AICR's tests fail when the embedded catalog or the cleanup budgets outgrow
+these values, so a release that needs more raises them here. A `--data`
+catalog that adds checks or lengthens their timeouts can need a longer
+deadline: sum its deployment-phase check timeouts (5 minutes for an entry
+without `timeout`), add 4m35s per check for startup, cleanup and result
+capture, and leave headroom for the run's own setup.
 
 ## CI/CD integration
 

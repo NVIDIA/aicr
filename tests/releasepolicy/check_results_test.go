@@ -143,7 +143,6 @@ func TestCheckResultsPredicate(t *testing.T) {
 		manifest string
 		source   []byte
 		digest   string
-		push     string
 		wantErr  bool
 	}{
 		{name: "all five passed", attempts: map[string][]byte{"1": passing}},
@@ -192,7 +191,6 @@ func TestCheckResultsPredicate(t *testing.T) {
 			source: sourceChecksSummary(checkResultsCommit, "refs/heads/main", passingSourceChecks())},
 		{name: "source summary differs from its digest", wantErr: true, attempts: map[string][]byte{"1": passing},
 			digest: "sha256:" + strings.Repeat("e", 64)},
-		{name: "push_to_registry is not a boolean", wantErr: true, attempts: map[string][]byte{"1": passing}, push: "yes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,10 +239,6 @@ func TestCheckResultsPredicate(t *testing.T) {
 			if digest == "" {
 				digest = "sha256:" + sha256Hex(source)
 			}
-			push := tc.push
-			if push == "" {
-				push = "true"
-			}
 			manifest := tc.manifest
 			if manifest == "" {
 				manifest = checkResultsManifest
@@ -253,7 +247,7 @@ func TestCheckResultsPredicate(t *testing.T) {
 			outputs, log, err := runStep(t, script, dir,
 				"INPUT_IMAGE="+checkResultsImage, "INPUT_INDEX="+checkResultsIndex, "INPUT_PLATFORM=linux/amd64", "INPUT_MANIFEST="+manifest,
 				"INPUT_IMAGE_SUMMARIES="+summaries, "INPUT_SOURCE_SUMMARY="+sourcePath, "INPUT_SOURCE_DIGEST="+digest,
-				"INPUT_PUSH_TO_REGISTRY="+push, "RUNNER_TEMP="+runnerTemp,
+				"RUNNER_TEMP="+runnerTemp,
 				"GITHUB_REPOSITORY=NVIDIA/aicr", "GITHUB_SHA="+checkResultsCommit, "GITHUB_REF="+checkResultsReference,
 				"GITHUB_SERVER_URL=https://github.com", "GITHUB_RUN_ID=42", "GITHUB_RUN_ATTEMPT=3")
 			if (err != nil) != tc.wantErr {
@@ -359,7 +353,7 @@ func TestCheckResultsAttestStep(t *testing.T) {
 		"subject-digest":        "${{ steps.predicate.outputs.subject }}",
 		"predicate-type":        testResultPredicate,
 		"predicate-path":        "${{ steps.predicate.outputs.path }}",
-		"push-to-registry":      "${{ inputs.push_to_registry }}",
+		"push-to-registry":      "true",
 		"create-storage-record": "false",
 	} {
 		if fmt.Sprint(with[key]) != want {
@@ -369,21 +363,11 @@ func TestCheckResultsAttestStep(t *testing.T) {
 }
 
 // check-images.yaml runs all five checks and attests every AICR platform
-// digest after they pass; check-operator.yaml attests the operator's from the
-// same source summary, by digest, without pushing to the registry.
+// digest after they pass.
 func TestCheckResultsAttestationWiring(t *testing.T) {
 	t.Parallel()
 	images := loadYAML(t, ".github/workflows/check-images.yaml")
 	imageJobs := mapValue(t, images, "jobs")
-	outputs := mapValue(t, mapValue(t, mapValue(t, images, "on"), "workflow_call"), "outputs")
-	for key, want := range map[string]string{
-		"source_checks_artifact": "${{ jobs.source-summary.outputs.artifact }}",
-		"source_checks_digest":   "${{ jobs.source-summary.outputs.digest }}",
-	} {
-		if fmt.Sprint(mapValue(t, outputs, key)["value"]) != want {
-			t.Errorf("check-images.yaml output %s must be %s", key, want)
-		}
-	}
 	if needs := stringSlice(mapValue(t, imageJobs, "source-summary")["needs"]); !slices.Equal(needs, []string{"license-check", "codeql"}) {
 		t.Errorf("source-summary needs %v, want both source checks", needs)
 	}
@@ -391,7 +375,6 @@ func TestCheckResultsAttestationWiring(t *testing.T) {
 	for _, tc := range []struct {
 		workflow    string
 		needs       []string
-		push        string
 		index       string
 		manifest    string
 		digest      string
@@ -400,23 +383,11 @@ func TestCheckResultsAttestationWiring(t *testing.T) {
 		{
 			workflow: ".github/workflows/check-images.yaml",
 			needs:    []string{"validate-inputs", "check", "source-summary"},
-			push:     "true",
 			index:    "${{ fromJSON(needs.validate-inputs.outputs.digest_map)[matrix.image.key] }}",
 			manifest: "${{ steps.manifest.outputs.digest }}",
 			digest:   "${{ needs.source-summary.outputs.digest }}",
 			permissions: map[string]string{
 				"contents": "read", "id-token": "write", "attestations": "write", "packages": "write",
-			},
-		},
-		{
-			workflow: ".github/workflows/check-operator.yaml",
-			needs:    []string{"validate-inputs", "check"},
-			push:     "false",
-			index:    "${{ steps.digest.outputs.index }}",
-			manifest: "${{ steps.digest.outputs.manifest }}",
-			digest:   "${{ needs.validate-inputs.outputs.source_checks_digest }}",
-			permissions: map[string]string{
-				"contents": "read", "id-token": "write", "attestations": "write",
 			},
 		},
 	} {
@@ -448,14 +419,13 @@ func TestCheckResultsAttestationWiring(t *testing.T) {
 		}
 		with := mapValue(t, uses[0], "with")
 		for key, want := range map[string]string{
-			"image":            "${{ matrix.image.ref }}",
-			"index":            tc.index,
-			"platform":         "${{ matrix.platform.name }}",
-			"manifest":         tc.manifest,
-			"image_summaries":  "${{ runner.temp }}/image-checks",
-			"source_summary":   "${{ runner.temp }}/source-checks/source-checks.json",
-			"source_digest":    tc.digest,
-			"push_to_registry": tc.push,
+			"image":           "${{ matrix.image.ref }}",
+			"index":           tc.index,
+			"platform":        "${{ matrix.platform.name }}",
+			"manifest":        tc.manifest,
+			"image_summaries": "${{ runner.temp }}/image-checks",
+			"source_summary":  "${{ runner.temp }}/source-checks/source-checks.json",
+			"source_digest":   tc.digest,
 		} {
 			if fmt.Sprint(with[key]) != want {
 				t.Errorf("%s check-results-attest %s = %v, want %s", tc.workflow, key, with[key], want)
@@ -470,8 +440,7 @@ func TestCheckResultsAttestationWiring(t *testing.T) {
 		}
 	}
 
-	// The subject is resolved from the index (or candidate.json), never read
-	// from the summary.
+	// The subject is resolved from the index, never read from the summary.
 	imageAttest := sliceValue(t, mapValue(t, imageJobs, "attest"), "steps")
 	resolve := stepIndex(imageAttest, "Resolve the platform manifest")
 	if resolve < 0 || resolve > stepIndex(imageAttest, "Attest ${{ matrix.image.key }} ${{ matrix.platform.name }}") {
@@ -486,40 +455,11 @@ func TestCheckResultsAttestationWiring(t *testing.T) {
 			t.Errorf("check-images must resolve the subject from the digest map's index: %v", step)
 		}
 	}
-	operatorJobs := mapValue(t, loadYAML(t, ".github/workflows/check-operator.yaml"), "jobs")
-	operatorMatrix := mapValue(t, mapValue(t, mapValue(t, operatorJobs, "attest"), "strategy"), "matrix")
-	for _, platform := range sliceValue(t, operatorMatrix, "platform") {
-		entry := platform.(map[string]any)
-		want := map[string]string{"linux/amd64": "linux/amd64", "linux/arm64": "linux/arm64/v8"}[fmt.Sprint(entry["name"])]
-		if fmt.Sprint(entry["candidate"]) != want {
-			t.Errorf("check-operator %v must read candidate.json platform %q", entry["name"], want)
-		}
-	}
-
 	onTag := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
 	imageChecks := mapValue(t, mapValue(t, onTag, "image-checks"), "permissions")
 	for scope, level := range map[string]string{"attestations": "write", "id-token": "write", "packages": "write"} {
 		if fmt.Sprint(imageChecks[scope]) != level {
 			t.Errorf("image-checks must grant %s: %s for the attest job", scope, level)
-		}
-	}
-	operatorChecks := mapValue(t, onTag, "operator-checks")
-	if !slices.Contains(stringSlice(operatorChecks["needs"]), "image-checks") {
-		t.Error("operator-checks must wait for image-checks, which produces the source summary it binds")
-	}
-	operatorWith := mapValue(t, operatorChecks, "with")
-	for key, want := range map[string]string{
-		"source_checks_artifact": "${{ needs.image-checks.outputs.source_checks_artifact }}",
-		"source_checks_digest":   "${{ needs.image-checks.outputs.source_checks_digest }}",
-	} {
-		if fmt.Sprint(operatorWith[key]) != want {
-			t.Errorf("operator-checks %s = %v, want %s", key, operatorWith[key], want)
-		}
-	}
-	operatorPermissions := mapValue(t, operatorChecks, "permissions")
-	for scope, level := range map[string]string{"attestations": "write", "id-token": "write"} {
-		if fmt.Sprint(operatorPermissions[scope]) != level {
-			t.Errorf("operator-checks must grant %s: %s for the attest job", scope, level)
 		}
 	}
 }
@@ -728,162 +668,5 @@ jq -c "${expr}" %q
 
 			t.Errorf("%s: summary subject %v, want this repository, commit and ref (%v)", tc.name, summary.Subject, err)
 		}
-	}
-}
-
-// Every operator platform digest has a Test Result that check-operator.yaml
-// signed for this tag and commit, and that passed all five checks, before
-// release-check lets promote-images or operator-publish run.
-func TestOperatorCheckResultsVerifiedBeforePromotion(t *testing.T) {
-	t.Parallel()
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
-	job := mapValue(t, jobs, "operator-check-results")
-	for _, dependency := range []string{"operator-candidate", "operator-checks"} {
-		if !slices.Contains(stringSlice(job["needs"]), dependency) {
-			t.Errorf("operator-check-results must need %s", dependency)
-		}
-	}
-	permissions := mapValue(t, job, "permissions")
-	if len(permissions) != 2 || fmt.Sprint(permissions["attestations"]) != "read" || fmt.Sprint(permissions["contents"]) != "read" {
-		t.Errorf("operator-check-results permissions = %v, want attestations and contents read only", permissions)
-	}
-	for _, promotion := range []string{"promote-images", "operator-publish", "publish"} {
-		if !jobTransitivelyDependsOn(jobs, promotion, "operator-check-results") {
-			t.Errorf("%s must wait for the operator check results to verify", promotion)
-		}
-	}
-	steps := sliceValue(t, job, "steps")
-	verify := stepIndex(steps, "Verify the operator check results")
-	if verify < 0 {
-		t.Fatal("operator-check-results has no verify step")
-	}
-	step := steps[verify].(map[string]any)
-	script := stringValue(t, step, "run")
-	env := mapValue(t, step, "env")
-	if fmt.Sprint(env["SIGNER"]) != "NVIDIA/aicr/.github/workflows/check-operator.yaml" ||
-		fmt.Sprint(env["PREDICATE_TYPE"]) != testResultPredicate {
-
-		t.Errorf("operator check results must be signed by check-operator.yaml as Test Results: %v", env)
-	}
-	var required []string
-	if err := json.Unmarshal(fmt.Append(nil, env["REQUIRED_CHECKS"]), &required); err != nil || !slices.Equal(required, allChecks) {
-		t.Errorf("REQUIRED_CHECKS = %v, want %v (%v)", env["REQUIRED_CHECKS"], allChecks, err)
-	}
-
-	passing := `[{"verificationResult":{"statement":{"predicate":{"result":"PASSED","passedTests":` +
-		`["source-license-check","source-codeql","image-vulnerability-scan","image-malware-scan","image-secret-scan"],"failedTests":[]}}}}]`
-	predicate := func(result string, passed, failed []string) string {
-		data, err := json.Marshal([]map[string]any{{"verificationResult": map[string]any{"statement": map[string]any{
-			"predicate": map[string]any{"result": result, "passedTests": passed, "failedTests": append([]string{}, failed...)}}}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
-	failed := predicate("FAILED", allChecks[:1], allChecks[3:4])
-	for _, tc := range []struct {
-		name      string
-		response  string
-		failMatch string
-		platforms map[string]bool
-		dropBlob  bool
-		wantErr   bool
-	}{
-		{name: "all verified", response: passing},
-		{name: "a platform has no attestation", response: passing, failMatch: "registry-image", wantErr: true},
-		{name: "a failed result", response: failed, wantErr: true},
-		{name: "failed with every check passed", response: predicate("FAILED", allChecks, nil), wantErr: true},
-		{name: "passed with a check missing", response: predicate("PASSED", allChecks[1:], nil), wantErr: true},
-		{name: "passed with a failed check", response: predicate("PASSED", allChecks, allChecks[:1]), wantErr: true},
-		{name: "no attestations", response: `[]`, wantErr: true},
-		{name: "a manifest missing from the layout", response: passing, dropBlob: true, wantErr: true},
-		{name: "a third platform", response: passing, platforms: map[string]bool{"linux/s390x": true}, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			candidate := filepath.Join(dir, "dist", "candidate")
-			fields := map[string]any{}
-			blobs := make([]string, 0, 2*(2+len(tc.platforms)))
-			for field, layout := range map[string]string{"operator": "image", "registry": "registry-image"} {
-				platforms := map[string]string{}
-				names := []string{"linux/amd64", "linux/arm64/v8"}
-				for extra := range tc.platforms {
-					names = append(names, extra)
-				}
-				for _, platform := range names {
-					content := []byte(field + " " + platform + " manifest")
-					digest := sha256Hex(content)
-					platforms[platform] = "sha256:" + digest
-					blob := filepath.Join(candidate, layout, "blobs", "sha256", digest)
-					if err := os.MkdirAll(filepath.Dir(blob), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(blob, content, 0o600); err != nil {
-						t.Fatal(err)
-					}
-					blobs = append(blobs, blob)
-				}
-				fields[field] = map[string]any{"digest": "sha256:" + strings.Repeat("0", 64), "platforms": platforms}
-			}
-			if tc.dropBlob {
-				if err := os.Remove(blobs[len(blobs)-1]); err != nil {
-					t.Fatal(err)
-				}
-			}
-			data, err := json.Marshal(fields)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.WriteFile(filepath.Join(candidate, "candidate.json"), data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			log := filepath.Join(dir, "gh.log")
-			path := fakeBin(t, "gh", fmt.Sprintf(`printf '%%s\n' "$*" >> %q
-if [[ -n %q && "$*" == *%q* ]]; then exit 1; fi
-printf '%%s\n' %q
-`, log, tc.failMatch, tc.failMatch, tc.response))
-			envs := []string{"PATH=" + path, "GH_TOKEN=x", "TAG=v9.9.9", "GITHUB_SHA=" + checkResultsCommit, "CANDIDATE=dist/candidate"}
-			for key, value := range env {
-				if key != "GH_TOKEN" && key != "TAG" && key != "CANDIDATE" {
-					envs = append(envs, key+"="+fmt.Sprint(value))
-				}
-			}
-			_, output, err := runStep(t, script, dir, envs...)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("err = %v, wantErr %v\n%s", err, tc.wantErr, output)
-			}
-			if tc.wantErr {
-				return
-			}
-			calls := strings.Split(strings.TrimSpace(string(readFileAt(t, log))), "\n")
-			if len(calls) != 4 {
-				t.Fatalf("verified %d platform digests, want 4:\n%s", len(calls), strings.Join(calls, "\n"))
-			}
-			verified := make([]string, 0, len(calls))
-			for _, call := range calls {
-				verified = append(verified, filepath.Join(dir, strings.Fields(call)[2]))
-			}
-			slices.Sort(verified)
-			slices.Sort(blobs)
-			if !slices.Equal(verified, blobs) {
-				t.Errorf("verified manifests %v, want each of %v exactly once", verified, blobs)
-			}
-			for _, call := range calls {
-				for _, want := range []string{
-					"attestation verify dist/candidate/",
-					"--repo NVIDIA/aicr",
-					"--signer-workflow NVIDIA/aicr/.github/workflows/check-operator.yaml",
-					"--source-ref refs/tags/v9.9.9",
-					"--source-digest " + checkResultsCommit,
-					"--predicate-type " + testResultPredicate,
-					"--deny-self-hosted-runners",
-				} {
-					if !strings.Contains(call, want) {
-						t.Errorf("operator check results verification missing %q: %s", want, call)
-					}
-				}
-			}
-		})
 	}
 }

@@ -1578,7 +1578,13 @@ container terminated, so `ExtractResult` can report the check's own exit code an
 termination message after the Job controller deletes the pod at the deadline
 (the verdict stays `failed`; the message gains `check reported: …`). The
 arithmetic is pinned in `pkg/defaults/timeouts_test.go` and
-`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table.
+`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table. Two
+results of that arithmetic are published limits for callers that run
+`aicr validate` in a Job: `ValidateJobDeploymentDeadline` (70m, the
+`activeDeadlineSeconds` of a caller's Job running `--phase deployment` with
+`--snapshot`) and `ValidateJobTerminationGrace` (155s), documented
+in [Running `aicr validate` in a Kubernetes Job](../user/validation.md#running-aicr-validate-in-a-kubernetes-job).
+Raising either is a deliberate change to that page.
 
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
 while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is
@@ -1632,12 +1638,11 @@ the 3m append
 the apiserver finishes them on its own.
 
 The identity running `aicr validate` needs `list`, `watch` and `delete` on
-namespaces for this step. Two supported setups do not grant them: the AICR
-Operator's validation launcher (the `aicr-validation` ServiceAccount) and a
-caller holding only the Role documented for `--validator-service-account-name`.
-In both, the List is refused first with `Forbidden`, so nothing is deleted and
-no namespace can be named: the namespaces stay until someone deletes them, and
-the abandoned check's message ends with
+namespaces for this step. A caller holding only the Role documented for
+`--validator-service-account-name` does not have them. There the List is
+refused first with `Forbidden`, so nothing is deleted and no namespace can be
+named: the namespaces stay until someone deletes them, and the abandoned
+check's message ends with
 `workload namespace cleanup failed: <cause>`. When even the pod lookup fails
 after a failed wait, the message says
 `validator pod could not be read: <cause>` rather than claiming the pod never

@@ -3,8 +3,10 @@
 The `gb300-mistral-ubuntu-training` recipe targets GB300 NVL72 on Mistral
 Compute with Ubuntu. It carries the generic GB300 recipe's GPU Operator,
 node tuning, DRA driver and NVLS benchmark settings, without the Network
-Operator and NFD. This is a Preview recipe; signed validation evidence is
-pending.
+Operator and NFD. This is a Preview recipe. Signed validation evidence covers
+`gpuStack=mistral-managed`; `operator-managed` has not been validated yet (see
+the recipe's row in
+[Current Preview coordinates](recipe-development.md#current-preview-coordinates)).
 
 ## Provider-owned components
 
@@ -110,10 +112,7 @@ overlay keyed on `service: metal3` for a Mistral cluster no longer matches a
 snapshot of it: rekey that overlay to `service: mistral`.
 
 AICR ships no `metal3` recipe, so this is the first recipe for Mistral
-clusters and no existing plan upgrades to it. An AICR Operator
-`ClusterRuntime` on a Mistral cluster resolved no plan before the `mistral`
-service, because its recipe stage requests the snapshot's service and no
-recipe provides `metal3`; it now resolves `mistral`.
+clusters.
 
 ```bash
 GB300_NODES="mistralcompute.ai/node-pool=<gb300-pool>"

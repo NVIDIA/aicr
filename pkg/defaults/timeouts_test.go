@@ -81,6 +81,8 @@ func TestTimeoutConstants(t *testing.T) {
 		{"ValidatorCleanupGrace", ValidatorCleanupGrace, 10 * time.Second, 60 * time.Second},
 		{"ValidatorResultFlushMargin", ValidatorResultFlushMargin, 10 * time.Second, 60 * time.Second},
 		{"ValidationCancellationBudget", ValidationCancellationBudget, 1 * time.Minute, 5 * time.Minute},
+		{"ValidateJobTerminationGrace", ValidateJobTerminationGrace, 1 * time.Minute, 5 * time.Minute},
+		{"ValidateJobDeploymentDeadline", ValidateJobDeploymentDeadline, 30 * time.Minute, 2 * time.Hour},
 		{"ValidatorWorkloadNamespaceCleanupTimeout", ValidatorWorkloadNamespaceCleanupTimeout, 2 * time.Minute, 3 * time.Minute},
 		{"ValidatorJobDeadlineHeadroom", ValidatorJobDeadlineHeadroom, 1 * time.Minute, 10 * time.Minute},
 		{"ValidatorDefaultTimeout", ValidatorDefaultTimeout, 1 * time.Minute, 15 * time.Minute},

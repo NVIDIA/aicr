@@ -28,7 +28,7 @@ The initial setup downloads the voice assets and verifies their SHA-256 digests.
 
 ## Update an episode
 
-Edit the episode JSON for narration and scene timing. The batch cuts also define on-screen copy there and generate caption timing from the synthesized speech. The six bespoke cuts draw on-screen copy in [artwork](artwork/) and store caption windows in JSON. Update their narration and caption text together. Keep the GPU chip mascot and palette consistent across the series, and choose a visual sequence that shows what the specific feature does.
+Edit the episode JSON for narration and scene timing. The batch cuts also define on-screen copy there and generate caption timing from the synthesized speech. The five bespoke cuts draw on-screen copy in [artwork](artwork/) and store caption windows in JSON. Update their narration and caption text together. Keep the GPU chip mascot and palette consistent across the series, and choose a visual sequence that shows what the specific feature does.
 
 The [pronunciation dictionary](sound/voice.py) keeps the spoken and written forms independent. The narrator says AICR like “acre,” NIM like “nim,” and kubectl like “cube C-T-L.” Titles and captions retain the written names. After a narration edit, listen to the result and watch the full cut with captions. Check the visible command or result against the episode’s source and verify the end-card address stays visible through the final frame.
 
