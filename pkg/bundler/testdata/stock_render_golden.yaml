@@ -47,7 +47,7 @@ a100-aks-ubuntu-training-kubeflow:
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
   009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
-  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
+  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 2689af6fbc2a86b02606d86f1ad371cf18b777ec0bb67802eb3088d8bc4ef68a
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
@@ -87,7 +87,7 @@ a100-aks-ubuntu-training-kubeflow:
   README.md: 49ec0549cd173b15c0523b92d9b1140efb981c8986e4d7c1f0f3d04f165648a7
   UPGRADING.md: 5c242c2fcc5c68e12510fae211ad4394a568583a0669ed5b39e786c5c6a3cbe6
   bundle-info.yaml: 043320929e3a9a36d042199cf63dd0d5c617c0e0ba9768e5d2b80577269318fc
-  checksums.txt: 601689b4863ffc2eae6ad2cace6e84c8abb05ff9906c66c88b5c1071ac618e05
+  checksums.txt: 5ff38b2dd4fd5a436c5c4a8a93ea61e07a68aa5ec9647e2b3c1b3da0ce197385
   deploy.sh: 88f77c20f48089775cec774118b0bf088781dfb55fc511b0fe7a5546860f9893
   recipe.yaml: b04ea1837295fa93f2ca0e03b74fc3df757c8625e397089c533fde58b9551f62
 a100-any:
@@ -416,7 +416,7 @@ aks-ubuntu:
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
   009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
-  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
+  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 2689af6fbc2a86b02606d86f1ad371cf18b777ec0bb67802eb3088d8bc4ef68a
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
@@ -447,7 +447,7 @@ aks-ubuntu:
   README.md: 454a55e84477fea8124175c069aa2ecb91b70621dfe7f3536d607d61b1274cc3
   UPGRADING.md: 9fdf33825f9b7f93b56cfb5fea7db4faca01325325da99b85fa2a6c959656477
   bundle-info.yaml: 990412def08345b71160b552e46617383d433d3d765a24360af796dd639bd2c1
-  checksums.txt: c8715d86de29357ed25cff3856acf530b8399b563fd42400c7de7409541bd615
+  checksums.txt: 2ee51abb0e1d98b62761d087dffb0d99f47e71afd9a8dd9c3380d8d6363773a1
   deploy.sh: f786262aa8c1527d475de06ca45bbb806ebe81c7843c0dc9569dc2e2ba619776
   recipe.yaml: b3fea0a4090b9b728b17428416c260cf724ff19655797b3d087e5f5ec54b7778
 b200-any:
@@ -3166,7 +3166,7 @@ h100-aks-ubuntu-inference-dynamo:
   014-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   014-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
   014-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
-  014-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
+  014-network-operator-post/templates/nvidia-peermem-reloader.yaml: 2689af6fbc2a86b02606d86f1ad371cf18b777ec0bb67802eb3088d8bc4ef68a
   014-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   015-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
@@ -3201,7 +3201,7 @@ h100-aks-ubuntu-inference-dynamo:
   README.md: 8cf12e998a2d7fe1e46f4817216f976fd15566cb058730328829b807afd35075
   UPGRADING.md: f1277466ad60b9d95141fe64c8775095d8e1afd87db43e87e9a646acc29d3f08
   bundle-info.yaml: c0cf2590224e676f3350bd8afff1a82967fa4d31f2c468131808078ef8889a46
-  checksums.txt: 928e7f9fa3af0bfca0af3db274d6a6d1e1b696b2bd3036fdba404cdb0dc74673
+  checksums.txt: daf3c1860bc273e5d98ff786486f6a9e562bc0e0bf84abdacd73ae77be759687
   deploy.sh: e1ba7010852e217963fb1725528c2c4eeb059720e7c75375bc2ef5b9badbd6aa
   recipe.yaml: 144e8834b353ddc43062e8b1653a32cce6d81360752bea3294e197a3634f1dc7
 h100-aks-ubuntu-training-kubeflow:
@@ -3244,7 +3244,7 @@ h100-aks-ubuntu-training-kubeflow:
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
   009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
-  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
+  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 2689af6fbc2a86b02606d86f1ad371cf18b777ec0bb67802eb3088d8bc4ef68a
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
@@ -3289,7 +3289,7 @@ h100-aks-ubuntu-training-kubeflow:
   README.md: 3b02dbcf8f48aff7e11c138497f8b5c4fa4087e03e0dc8ff338d5b21c98d36c4
   UPGRADING.md: c4740b9beaf47d9eb0b64bd5d66a6196e6dcd329ff1bd7491747815edd055aaf
   bundle-info.yaml: 4dab2d2ed0ab3f45b27f10a6bf13b3dff8ef13482150e0fbc7d341a65ffea15c
-  checksums.txt: 10c6c4cd269646985df8b17fde9769c9b8d2186751ba4e24a4adc20ffa848936
+  checksums.txt: 8f46bdb81b0b649276ec7384570337a9e7140c4ba897f1f15c0569956162b8a9
   deploy.sh: b45a85e04488bf5de48a544d414652abacf2e40245ccca44ae9929f017c21fca
   recipe.yaml: 6df3897a5fa4bf6ae604a0aead1240dd46fcb91dc50355be36681a9b57c9397b
 h100-aks-ubuntu-training-slurm:
@@ -3332,7 +3332,7 @@ h100-aks-ubuntu-training-slurm:
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
   009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
-  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
+  009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 2689af6fbc2a86b02606d86f1ad371cf18b777ec0bb67802eb3088d8bc4ef68a
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
@@ -3380,7 +3380,7 @@ h100-aks-ubuntu-training-slurm:
   README.md: 51e3b88c6663e5321bd51c8a2d0a7386c45d1458ce31b7d8939ebc6045603483
   UPGRADING.md: c565e0473eff114c868ae2bc25a790e969d41b121aa08c4fd04857e01b1ffdb2
   bundle-info.yaml: 3e4811d363438e1f577d0b06428a2790a7d0549b9c32c82a564b6a1b47f87cf6
-  checksums.txt: f952394b22d5b4f88ef9dba6aee47eb8283383d533b3423115b01b350f1b1298
+  checksums.txt: a17ed47e855f2dcc81a96eebb522d72f9fd8d367d75251fe6ca432592338f0fe
   deploy.sh: 3e7a456a4943fc44fe8c4bbd6954e4827f39a5cd92b896882204265c954e70b5
   recipe.yaml: 733c2c4fa43c58b5d59a306e98496010ccb3a13d34c390913ad80d3203a813ec
 h100-any:
