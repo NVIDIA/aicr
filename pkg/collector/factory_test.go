@@ -197,8 +197,10 @@ func TestDefaultCollectorFactory_ExplicitKubeconfig(t *testing.T) {
 	t.Setenv("NODE_NAME", "fixture-node")
 
 	node := corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "fixture-node"},
-		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OSImage: "Talos (v1.9.0)"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "fixture-node", UID: "explicit-fixture-uid"},
+		Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{
+			OSImage: "Talos (v1.9.0)", KubeletVersion: "v1.35.42",
+		}},
 	}
 	explicit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -225,7 +227,8 @@ func TestDefaultCollectorFactory_ExplicitKubeconfig(t *testing.T) {
 	}{
 		{"kubernetes", "server", "version", factory.CreateKubernetesCollector(), "v1.35.42"},
 		{"topology", "summary", "node-count", factory.CreateNodeTopologyCollector(), 1},
-		{"talos", "release", "VERSION_ID", factory.CreateOSCollector(), "1.9.0"},
+		{"talos-os", "release", "VERSION_ID", factory.CreateOSCollector(), "1.9.0"},
+		{"talos-service", "kubelet.service", "Version", factory.CreateSystemDCollector(), "v1.35.42"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := tc.collector.Collect(t.Context())
@@ -238,6 +241,14 @@ func TestDefaultCollectorFactory_ExplicitKubeconfig(t *testing.T) {
 			}
 			if got := subtype.Data[tc.key].Any(); got != tc.want {
 				t.Errorf("%s.%s = %#v, want %#v", tc.subtype, tc.key, got, tc.want)
+			}
+			if tc.name == "talos-os" || tc.name == "talos-service" {
+				if subtype.Context["kubernetes-node-name"] != node.Name ||
+					subtype.Context["kubernetes-node-uid"] != string(node.UID) ||
+					subtype.Context["kubernetes-source"] != "explicit-kubeconfig" {
+
+					t.Errorf("unexpected Talos source context: %v", subtype.Context)
+				}
 			}
 		})
 	}

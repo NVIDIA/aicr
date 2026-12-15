@@ -26,11 +26,13 @@ package talos
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"aicr.run/pkg/collector/k8s"
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/measurement"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -141,6 +143,24 @@ func (c *config) doFetchNode(ctx context.Context) *corev1.Node {
 		return nil
 	}
 	return node
+}
+
+// annotateNodeSource identifies the API object behind readings that share
+// a snapshot with measurements collected from the local host.
+func (c *config) annotateNodeSource(subtypes []measurement.Subtype, node *corev1.Node) {
+	source := "default-discovery"
+	if strings.TrimSpace(c.kubeconfigPath) != "" {
+		source = "explicit-kubeconfig"
+	}
+	for i := range subtypes {
+		subtypes[i].Context = map[string]string{
+			"kubernetes-node-name": node.Name,
+			"kubernetes-source":    source,
+		}
+		if node.UID != "" {
+			subtypes[i].Context["kubernetes-node-uid"] = string(node.UID)
+		}
+	}
 }
 
 func (c *config) resolveClient() (kubernetes.Interface, error) {
