@@ -696,8 +696,10 @@ func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) {
 // namespace this run tried to delete that still exists, naming a namespace's
 // deletion failure condition when it has one. An object with no deletion
 // timestamp still exists and is not marked for deletion: its delete was
-// refused, for example by RBAC or admission, or a controller recreated it. It
-// returns the objects that remain.
+// refused, for example by RBAC or admission, failed before it was applied,
+// for example on a timeout, or was never sent because reading the object
+// first failed; or a controller recreated it. It returns the objects that
+// remain.
 func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces []string) leftovers {
 	if c.opts.dryRun || len(crds)+len(namespaces) == 0 {
 		return leftovers{}
@@ -764,7 +766,8 @@ func (c *cleaner) reportStillTerminating(ctx context.Context, crds, namespaces [
 
 // leftovers are the objects a run deleted that are not confirmed gone, each
 // as <resource>/<name>: still terminating, present but not marked for deletion
-// (its delete was refused, or a controller recreated it), or not readable.
+// (its delete was refused, failed before it was applied, or was never sent, or
+// a controller recreated it), or not readable.
 type leftovers struct {
 	terminating []string
 	notMarked   []string

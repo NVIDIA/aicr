@@ -864,8 +864,7 @@ Some namespaces are kept without any flag:
 - A namespace, `aicr-validation` included, holding an AICR release whose
   `helm uninstall` failed and whose record may remain. Deleting the namespace
   would delete the record, and the next run would delete the release's CRDs.
-  See "When Cleanup Stops Before Changing the Cluster" and the end-of-run
-  check below.
+  See "Workloads That Outlive Their Operator" below.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
@@ -983,8 +982,10 @@ since the API server may have accepted it. It names each object left:
 
 - still `Terminating`, with the namespace's deletion-failure condition;
 - not marked for deletion, when the object has no deletion timestamp: RBAC
-  or admission refused the delete, or a controller recreated the object
-  after it was deleted;
+  or admission refused the delete, the delete failed before it was applied
+  (for example on a timeout), cleanup never sent it because reading the
+  object first failed, or a controller recreated the object after it was
+  deleted;
 - not confirmed gone, when it cannot read the object.
 
 A failed `helm uninstall` does not stop cleanup. Cleanup runs helm uninstall

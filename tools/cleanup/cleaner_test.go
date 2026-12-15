@@ -491,10 +491,7 @@ func TestRunWithoutHelm(t *testing.T) {
 					t.Error("namespace deletion ran without helm")
 				}
 			} else {
-				errorstest.WantReportedCode(t, err, tt.wantCode)
-				if err != nil && !strings.Contains(err.Error(), tt.wantErr) {
-					t.Errorf("run() error = %q, want it to contain %q", err, tt.wantErr)
-				}
+				errorstest.WantError(t, err, tt.wantCode, tt.wantErr)
 				if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
 					t.Errorf("run mutated the cluster: %q", got)
 				}
@@ -700,11 +697,8 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 					t.Fatalf("run() error = %v", err)
 				}
 			} else {
-				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 				for _, want := range tt.wantErr {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("run() error = %q, want it to contain %q", err, want)
-					}
+					errorstest.WantError(t, err, errors.ErrCodeInternal, want)
 				}
 				if strings.Contains(f.out.String(), `msg="AICR cleanup complete"`) {
 					t.Errorf("run reported complete\noutput:\n%s", f.out.String())

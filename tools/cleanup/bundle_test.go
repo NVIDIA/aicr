@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"aicr.run/pkg/bundler/bundleinfo"
@@ -251,10 +250,7 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 				}
 				return
 			}
-			errorstest.WantReportedCode(t, err, tt.wantCode)
-			if err != nil && !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("run() error = %q, want it to contain %q", err, tt.wantErr)
-			}
+			errorstest.WantError(t, err, tt.wantCode, tt.wantErr)
 			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
 				t.Errorf("run mutated the cluster: %q", got)
 			}
