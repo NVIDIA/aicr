@@ -914,8 +914,11 @@ not a catalog component when it has records under both helm storage drivers
 again after a `HELM_DRIVER` switch. The release reader treats it as unproven
 and drops its stamp, with or without helm installed. Cleanup then skips the
 release as one AICR does not own, and still deletes its CRDs. Installing
-helm does not help. Reconcile the release's records first, keeping only one
-driver's, or keep that installation while cleaning up everything else with
+helm does not help. Reconcile the release's records to one storage driver and
+set `HELM_DRIVER` to match it (`secret` or `configmap`), since phase 1
+uninstalls only the releases `helm list` returns. Confirm that `--dry-run`
+selects the release for uninstall before running cleanup for real.
+Alternatively, keep that installation with
 `--exclude-ns <namespace> --keep-crds`. See
 [#4462](https://github.com/NVIDIA/aicr/issues/4462).
 
