@@ -5117,13 +5117,15 @@ serves the components that query metrics at runtime
    kubectl delete service --ignore-not-found -n kube-system kube-prometheus-kubelet
    ```
 
-To roll back, uninstall `nktp` (`helm uninstall nktp -n nktp`, with
-`privileged-nktp` as the namespace under the `os-talos` mixin, or remove it
-through your deployer) before redeploying the previous bundle: its
-`node-exporter` and the previous `kube-prometheus-stack`'s both bind host port
-9100. The uninstall keeps the namespace and the `opentelemetry.io` CRDs.
-If it hangs on a Pending cleanup Job, see
-[NKTP Telemetry Pipeline](#nktp-telemetry-pipeline).
+To roll back, uninstall `nktp` before redeploying the previous bundle.
+Both NKTP and `kube-prometheus-stack` run `node-exporter` on host port 9100.
+If the cleanup Jobs cannot schedule, follow the
+[NKTP cleanup procedure](#nktp-telemetry-pipeline) to save the certificate
+Secret names before uninstalling without hooks.
+
+Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
+`os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
+the namespace and the `opentelemetry.io` CRDs.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
 
