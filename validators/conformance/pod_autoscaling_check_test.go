@@ -1996,6 +1996,8 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 		wantFallback []string
 		wantAttempts map[string]attemptBound
 		wantCode     errors.ErrorCode
+		listErr      bool   // fail the pod List the push targets come from
+		wantDelivery string // the delivery's rendering, when set
 	}{
 		{
 			name:       "every Ready pod, and only Ready pods, gets the value",
@@ -2068,6 +2070,17 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			deleteOnTry: true,
 		},
 		{
+			name:         "no Ready pod leaves the change to the resync",
+			pods:         []corev1.Pod{pending},
+			wantDelivery: "no Ready pod to push to; ConfigMap resync only",
+		},
+		{
+			name:         "a failed pod List leaves the change to the resync and says why",
+			pods:         ready(pod0),
+			listErr:      true,
+			wantDelivery: "ConfigMap resync only (listing the pods failed: ",
+		},
+		{
 			name:     "a canceled context ends the change",
 			pods:     ready(pod0, pod1),
 			refuse:   func(string, int) error { return unreachable },
@@ -2114,6 +2127,11 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 				return nil
 			}
 			s, c = pushTestScenario(t, push, tt.pods...)
+			if tt.listErr {
+				c.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, k8serrors.NewServiceUnavailable("etcd leader changed")
+				})
+			}
 
 			d, err := s.setMetric(ctx, hpaScaleUpValue)
 			if got := configMapValue(context.WithoutCancel(ctx), t, c, s.testRun.namespace); got != strconv.Itoa(hpaScaleUpValue) {
@@ -2133,6 +2151,9 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			defer mu.Unlock()
 			if !slices.Equal(pushed, tt.wantPushed) {
 				t.Errorf("accepted pushes = %v, want %v", pushed, tt.wantPushed)
+			}
+			if tt.wantDelivery != "" && !strings.HasPrefix(d.String(), tt.wantDelivery) {
+				t.Errorf("delivery = %q, want it to start with %q", d, tt.wantDelivery)
 			}
 			if !slices.Equal(d.fallback, tt.wantFallback) {
 				t.Errorf("fallback = %v, want %v (delivery: %s)", d.fallback, tt.wantFallback, d)

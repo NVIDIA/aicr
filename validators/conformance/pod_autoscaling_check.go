@@ -1445,7 +1445,7 @@ func newProxyHPAMetricPusher(rc rest.Interface) hpaMetricPusher {
 		}
 		body, err := result.Raw()
 		if err != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "failed to read the pod proxy response body", err)
+			return errors.Wrap(errors.ErrCodeUnavailable, "failed to read the pod proxy response body", err)
 		}
 		got, err := strconv.ParseFloat(strings.TrimSpace(string(body)), 64)
 		if err != nil || got != float64(value) {
@@ -1490,6 +1490,9 @@ func (d hpaMetricDelivery) String() string {
 		parts = append(parts, fmt.Sprintf("fell back to kubelet ConfigMap resync for %s (%s)", strings.Join(d.fallback, ","), d.reason))
 	}
 	if len(parts) == 0 {
+		if d.reason != "" {
+			return fmt.Sprintf("ConfigMap resync only (%s)", d.reason)
+		}
 		return "no Ready pod to push to; ConfigMap resync only"
 	}
 	return strings.Join(parts, "; ")
