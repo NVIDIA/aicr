@@ -1,5 +1,97 @@
 # EKS Dynamo Networking Prerequisites
 
+This page lists the traffic an EKS cluster must allow between node groups that
+sit in separate security groups, such as clusters that use VPC CNI custom
+networking with an allowlist per group. It covers:
+
+- NKTP's collector traffic, which every EKS recipe needs, training and
+  inference alike.
+- Dynamo Frontend and Worker traffic, for Dynamo inference recipes.
+- The `9090` dials of the `ai-service-metrics` and `pod-autoscaling`
+  conformance checks, and in-cluster clients of the inference gateway.
+
+## NKTP Collector Traffic
+
+Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
+namespace. Its collectors talk to each other across node groups:
+
+- `nktp-daemonset-collector` runs on every node. It exports OTLP to the
+  `nktp-gateway-{metrics,logs,traces}-collector` gateways and to
+  `nktp-watchdog-collector`.
+- The gateways and the watchdog run on the system node group, through
+  `--system-node-selector`.
+- Each collector's sidecar forwards the collector's own telemetry to the
+  watchdog, and the target allocators send theirs there too.
+
+Allow these TCP ports between the security groups of every node group, in both
+directions, and from each group to itself:
+
+- `4317` and `4318`: OTLP gRPC and HTTP, received by the daemonset collector.
+  The gateways and the watchdog receive OTLP gRPC on `4317`.
+- `4320`: the watchdog's receiver for the target allocators' own telemetry.
+- `8888`: collector self-monitoring.
+- `13133`: the collectors' `health_check` extension, which their probes call.
+
+**Symptom when a port is blocked.** `nktp-daemonset-collector` crash-loops on
+some or all nodes:
+
+```text
+Startup probe failed: HTTP probe failed with statuscode: 503
+```
+
+Its log shows OTLP exports to a gateway or watchdog Service timing out:
+
+```text
+dial tcp <gateway ClusterIP>:4317: i/o timeout
+```
+
+Each gateway and the watchdog keep a replica wherever it was scheduled. The
+ClusterIP sends a share of connections to a replica behind a security group
+that does not admit the port. Those exports time out, the `health_check`
+extension returns 503, and the startup probe restarts the collector.
+
+Whether a cluster hits this depends on scheduling. A run where no replica lands
+behind the restrictive group passes, so a passing install does not prove the
+rules are in place.
+
+**Check reachability.** Probe each gateway and watchdog pod IP from a pod
+pinned to a node in each other node group. Target the pod IP, not the Service,
+so every replica is tested:
+
+```shell
+kubectl get pods -n nktp -o wide | grep -E 'gateway|watchdog'  # note each pod IP
+
+TARGET_POD_IP="10.0.12.34"                # replace with a pod IP from the output above
+SOURCE_NODE="ip-10-0-1-23.ec2.internal"   # replace with a node in another node group
+kubectl run nktp-probe --rm -i --restart=Never --image=busybox:1.36 \
+  --overrides="{\"spec\":{\"nodeName\":\"${SOURCE_NODE}\",\"tolerations\":[{\"operator\":\"Exists\"}]}}" \
+  -- nc -zv -w 5 "${TARGET_POD_IP}" 4317
+```
+
+Repeat for `4320` against the watchdog pod IPs. A timeout on one replica, with
+others reachable, is this failure.
+
+**Example rule.** Find each node group's security group as in the
+[example](#example) below, then open the ports in both directions for every
+pair of node groups:
+
+```shell
+SYSTEM_SG_ID="sg-0a1b2c3d4e5f60789"   # replace with the SG of the system node group
+WORKER_SG_ID="sg-0fedcba9876543210"   # replace with the SG of another node group
+
+for PORT in 4317-4318 4320 8888 13133; do
+  aws ec2 authorize-security-group-ingress --group-id "${SYSTEM_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${WORKER_SG_ID}"
+  aws ec2 authorize-security-group-ingress --group-id "${WORKER_SG_ID}" \
+    --protocol tcp --port "${PORT}" --source-group "${SYSTEM_SG_ID}"
+done
+```
+
+If a security group does not already admit traffic from itself, add the same
+ports with `--source-group` set to its own ID.
+
+## Dynamo and Conformance Check Traffic
+
 For `*-eks-ubuntu-inference-dynamo` and `h100-eks-amazonlinux-inference-dynamo` recipes, AICR configures
 `dynamo-platform` with Kubernetes-native discovery. As of the Dynamo 1.4+
 bump, AICR no longer installs bundled NATS by default: the request plane
@@ -160,6 +252,9 @@ resolved) makes this far less likely, but because it is best-effort the `9090`
 SG rule below remains the reliable cluster-side guarantee.
 
 ## Required Security Group Rules
+
+These rules cover Dynamo, the conformance checks, and the inference gateway.
+NKTP's rules are in [NKTP Collector Traffic](#nktp-collector-traffic) above.
 
 ### Frontend↔Worker rules
 

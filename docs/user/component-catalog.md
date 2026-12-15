@@ -3040,6 +3040,9 @@ Every stock recipe installs it except `ocp` and
   which their kubelet certificates cannot pass. On EKS it runs on the host network, so it can reach
   kubelets when VPC CNI custom networking puts pods in a different security
   group from their nodes.
+  Where node groups sit in separate, allowlisted security groups, open NKTP's
+  collector ports between them, or `nktp-daemonset-collector` crash-loops. See
+  [NKTP Collector Traffic](../integrator/eks-dynamo-networking.md#nktp-collector-traffic).
   Where a cluster already serves the resource metrics API, such as an OKE or
   EKS cluster with the metrics-server add-on, turn the bundled one off with
   `--set nktp:metrics-server.enabled=false`. Both register the same
