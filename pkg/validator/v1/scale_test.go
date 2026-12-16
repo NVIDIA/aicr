@@ -47,6 +47,7 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"valid", func(*ScaleEntry) {}, ""},
 		{"valid fully populated", func(e *ScaleEntry) {
 			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+			e.ObservationWindow = 2 * time.Minute
 			e.Prerequisites = []ScalePrerequisite{
 				{Kind: ScalePrerequisiteComponentReady, ComponentRef: "nfd"},
 				{Kind: ScalePrerequisiteAPIGroupServed, APIGroup: "nfd.k8s-sigs.io"},
@@ -70,6 +71,16 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"missing timeout", func(e *ScaleEntry) { e.Timeout = 0 }, "timeout is required"},
 		{"missing runner type", func(e *ScaleEntry) { e.Runner.Type = "" }, "runner.type is required"},
 		{"missing disruption declaration", func(e *ScaleEntry) { e.DisruptiveActions = nil }, "disruptiveActions is required"},
+		{"an action with no observation window", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+		}, "observationWindow is required and must be positive"},
+		{"an observation window with no action", func(e *ScaleEntry) {
+			e.ObservationWindow = 2 * time.Minute
+		}, "declares no disruptive action to observe the effect of"},
+		{"an observation window longer than the scenario", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+			e.ObservationWindow = e.Timeout + time.Second
+		}, "longer than the scenario's own timeout"},
 		{"action without operation", func(e *ScaleEntry) {
 			e.DisruptiveActions = []DisruptiveAction{{Target: "component:nfd/Deployment/nfd-master"}}
 		}, "disruptiveActions[0]: operation is required"},
@@ -175,6 +186,7 @@ func TestScaleEntryValidate(t *testing.T) {
 			}
 		}, "above the limit of"},
 		{"the most disruptive actions allowed", func(e *ScaleEntry) {
+			e.ObservationWindow = 2 * time.Minute
 			e.DisruptiveActions = make([]DisruptiveAction, defaults.ScaleMaxDisruptiveActions)
 			for i := range e.DisruptiveActions {
 				e.DisruptiveActions[i] = DisruptiveAction{
@@ -188,6 +200,7 @@ func TestScaleEntryValidate(t *testing.T) {
 			e.DisruptiveActions = []DisruptiveAction{a, a}
 		}, "disruptiveActions[1] repeats disruptiveActions[0]"},
 		{"the same target under different operations is not a repeat", func(e *ScaleEntry) {
+			e.ObservationWindow = 2 * time.Minute
 			e.DisruptiveActions = []DisruptiveAction{
 				{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"},
 				{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-worker"},
@@ -215,6 +228,7 @@ func TestScaleEntryValidate(t *testing.T) {
 			}}
 		}, "is not a lowercase RFC 1123 subdomain"},
 		{"a 63-character label is legal", func(e *ScaleEntry) {
+			e.ObservationWindow = 2 * time.Minute
 			e.DisruptiveActions = []DisruptiveAction{{
 				Operation: ScaleOperationRestart,
 				Target:    "component:nfd/Deployment/" + strings.Repeat("a", 63),

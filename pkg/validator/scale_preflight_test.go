@@ -149,24 +149,28 @@ scale:
   - name: restarts-alpha
     timeout: 30m
     runner: {type: kube-burner}
+    observationWindow: 2m
     disruptiveActions:
       - operation: restart
         target: component:alpha/Deployment/alpha-controller
   - name: restarts-absent
     timeout: 30m
     runner: {type: kube-burner}
+    observationWindow: 2m
     disruptiveActions:
       - operation: restart
         target: component:absent/Deployment/x
   - name: restarts-disabled
     timeout: 30m
     runner: {type: kube-burner}
+    observationWindow: 2m
     disruptiveActions:
       - operation: restart
         target: component:off/Deployment/x
   - name: restarts-unresolved-namespace
     timeout: 30m
     runner: {type: kube-burner}
+    observationWindow: 2m
     disruptiveActions:
       - operation: restart
         target: component:nons/Deployment/x

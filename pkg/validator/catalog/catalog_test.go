@@ -1892,7 +1892,9 @@ func TestParseScale(t *testing.T) {
 		want  string
 	}{
 		{"valid entry", "scale:\n" + validEntry, ""},
-		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), ""},
+		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "observationWindow: 2m\n    disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), ""},
+		{"actions without an observation window", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), "observationWindow is required"},
+		{"an observation window with no action to observe", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "observationWindow: 2m\n    disruptiveActions: []", 1), "declares no disruptive action"},
 		{"missing disruption declaration", "scale:\n" + strings.Replace(validEntry, "    disruptiveActions: []\n", "", 1), "disruptiveActions is required"},
 		// Each of the three rows below supplies the half of the action it is
 		// not testing from the current vocabulary, so the reported problem is

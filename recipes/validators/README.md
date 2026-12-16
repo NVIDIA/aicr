@@ -51,6 +51,7 @@ scale:
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
       # config: {}                  # Workload's own surface; free-form
+    observationWindow: 2m           # Required with disruptiveActions, rejected without them
     disruptiveActions:              # Required; write `disruptiveActions: []` to declare none
       - operation: restart          # One of: restart
         target: component:node-feature-discovery/Deployment/nfd-master
@@ -114,7 +115,19 @@ of `Deployment`, `StatefulSet` or `DaemonSet`. The namespace is never written
 in the target: it is resolved from the recipe's `componentRefs`, so a scenario
 cannot name a namespace the recipe does not deploy into. The preflight
 resolves every target offline and rejects a component that is missing,
-disabled, or has no resolved namespace.
+disabled, or has no resolved namespace. The runner checks the same thing
+again before it patches anything, against the target's own component rather
+than against the set of namespaces the recipe uses, because this is the only
+path that touches an object the run did not create.
+
+A scenario that declares a disruptive action must also declare an
+`observationWindow`, and one that declares no action may not. The patch
+returns when the apiserver accepts it, not when the controller has acted on
+it: the pod going away, its replacement arriving, that replacement becoming
+Ready all happen afterwards. The window is how long the run keeps watching
+after it has issued its actions, so the conditions are read over a period
+that contains the effect they are about. Without it a scenario would report
+a verdict on a disruption it could not have seen.
 
 When every selected scenario passes, the run logs one block per scenario
 before any Job exists: the scenario name, its definition digest, the runner and
