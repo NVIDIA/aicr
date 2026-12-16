@@ -137,6 +137,8 @@ spec:
       args: ["--null-arg", null]
     - name: trailing
       args: ["--trailing"]
+    - name: digestonly
+      image: example.com/digestonly@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b
 `
 
 func TestDeclaredImageResolve(t *testing.T) {
@@ -182,7 +184,8 @@ func TestDeclaredImageResolve(t *testing.T) {
 			"example.com/x:v6", ""},
 		{"imageTag of a container that merges itself", `example.com/x:{{imageTag "cyclic"}}`, "example.com/x:v7", ""},
 		{"arg whose value is null", `example.com/x:{{arg "--null-arg"}}`, "", `yields "example.com/x:"`},
-		{"imageTag of a null image", `example.com/x:{{imageTag "nulls"}}`, "", `container nulls image ""`},
+		{"imageTag of a null image", `example.com/x:{{imageTag "nulls"}}`, "",
+			`container nulls image "": invalid reference format`},
 		{"env missing from a container that merges itself", `{{containerEnv "cyclic" "MISSING"}}`, "",
 			"sets no env MISSING of container cyclic"},
 		{"imageTag from an aliased image", `example.com/x:{{imageTag "aliased"}}`, "example.com/x:v1", ""},
@@ -194,6 +197,9 @@ func TestDeclaredImageResolve(t *testing.T) {
 		{"imageTag", `example.com/initc:{{imageTag "operator"}}`, "example.com/initc:v2.1.0", ""},
 		{"imageTag of an init container", `example.com/x:{{imageTag "init"}}`, "example.com/x:1.0", ""},
 		{"imageTag of an untagged image", `example.com/x:{{imageTag "sidecar"}}`, "", "has no tag"},
+		{"imageTag of an image with only a digest", `example.com/x:{{imageTag "digestonly"}}`, "",
+			`container digestonly image "example.com/digestonly@sha256:` +
+				`7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b" has no tag`},
 		{"imageTag differing across containers", `example.com/x:{{imageTag "job"}}`, "",
 			`image of container job to 2 values ["v1" "v2"]`},
 		{"imageTag of no container", `example.com/x:{{imageTag "nope"}}`, "", "sets no image of container nope"},
