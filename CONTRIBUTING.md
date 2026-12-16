@@ -147,7 +147,7 @@ These principles guide all design decisions in AICR. When faced with trade-offs,
 
 The same tools, same versions, and same validation run locally and in CI.
 
-**What:** The Go toolchain version is pinned in `.go-version`, and every other tool version is centralized in `.settings.yaml`. `make tools-setup` (first-time install), `make tools-update` (upgrade to current pins), `make tools-check` (verify), and GitHub Actions all read their pins from these two files. `make qualify` runs the exact same checks as CI.
+**What:** The Go toolchain version is pinned in `.go-version`, the apidiff and go-licenses versions in `go.mod`, and every other tool version is centralized in `.settings.yaml`. `make tools-setup` (first-time install), `make tools-update` (upgrade to current pins), `make tools-check` (verify), and GitHub Actions all read their pins from these three files. `make qualify` runs the exact same checks as CI.
 
 **Why:** "Works on my machine" is not acceptable. If a contributor can run `make qualify` locally and it passes, CI will pass. This eliminates surprise failures and reduces feedback loops. Note that this only holds when your local toolchain matches `.settings.yaml` — run `make tools-update` after a `git pull` that touches `.settings.yaml`, or whenever `make tools-check` shows a `⚠` for a lint-sensitive tool. A behind-CI `golangci-lint` will silently miss lint findings that CI catches.
 

@@ -65,7 +65,7 @@ unset GITLAB_TOKEN && ./tools/e2e
 
 # Tools management
 make tools-setup  # Install all required tools
-make tools-check  # Verify versions match .go-version and .settings.yaml
+make tools-check  # Verify versions match .go-version, go.mod and .settings.yaml
 
 # Local health check validation
 make check-health COMPONENT=nvsentinel  # Direct chainsaw against Kind
