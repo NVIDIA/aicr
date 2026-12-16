@@ -58,6 +58,15 @@ on:
       - 'pkg/recipe/**'
       - 'pkg/defaults/**'
       - 'cmd/aicr/**'
+      # Both commands under test route through the SDK facade, both assert on
+      # an exit code the error codes decide, case 6 greps the log handler's
+      # own rendering, and every selector the lane hard-codes is spelled in
+      # the shared label and header packages.
+      - 'pkg/client/**'
+      - 'pkg/errors/**'
+      - 'pkg/logging/**'
+      - 'pkg/k8s/labels/**'
+      - 'pkg/header/**'
       - 'go.mod'
       - 'go.sum'
       - 'tools/build-validator-binaries'
