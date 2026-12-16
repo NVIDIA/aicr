@@ -103,6 +103,15 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"apiGroupServed with a componentRef", func(e *ScaleEntry) {
 			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteAPIGroupServed, ComponentRef: "nfd"}}
 		}, "does not take a componentRef"},
+		{"apiGroupServed with a misspelled apiGroup", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteAPIGroupServed, APIGroup: "Nfd.k8s-sigs.io"}}
+		}, "requires an apiGroup that is a lowercase RFC 1123 subdomain"},
+		{"apiGroupServed with a well-formed apiGroup", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteAPIGroupServed, APIGroup: "nfd.k8s-sigs.io"}}
+		}, ""},
+		{"apiGroupServed with no apiGroup names the core group", func(e *ScaleEntry) {
+			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteAPIGroupServed}}
+		}, ""},
 		{"snapshot prerequisite parses", func(e *ScaleEntry) {
 			e.Prerequisites = []ScalePrerequisite{{Kind: ScalePrerequisiteSnapshot}}
 		}, ""},

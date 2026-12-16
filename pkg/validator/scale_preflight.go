@@ -362,8 +362,14 @@ func scalePrerequisiteProblems(entry v1.ScaleEntry, refs map[string]recipe.Compo
 					"capture at scale is blocked on %s. A scale scenario must be snapshot-free.",
 				entry.Name, p.Kind, scaleSnapshotPrerequisiteIssue))
 		case v1.ScalePrerequisiteComponentReady:
+			// needNamespace, like the observation and target sites: readiness
+			// is read from the component's workload, and a runner with no
+			// namespace to look in cannot tell "not ready" from "nowhere to
+			// look". Unresolved here it would surface as a runtime skip,
+			// which is reserved for prerequisites a cluster genuinely does
+			// not meet — not for a recipe that never said where to look.
 			problems = append(problems,
-				componentRefProblem(entry.Name, "declares a componentReady prerequisite on component", p.ComponentRef, refs, false)...)
+				componentRefProblem(entry.Name, "declares a componentReady prerequisite on component", p.ComponentRef, refs, true)...)
 		case v1.ScalePrerequisiteAPIGroupServed:
 			// Nothing to resolve offline: whether the API group is served is
 			// the scenario's own runtime prerequisite. A runner that finds it

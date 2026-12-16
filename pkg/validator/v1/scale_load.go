@@ -47,6 +47,15 @@ func ScaleCheckHash(check string) string {
 	return hex.EncodeToString(sum[:])[:ScaleCheckHashLen]
 }
 
+// ScaleMaxIterationDigits is the longest iteration ScaleLoadNamespace may
+// append, in digits. Any Go int fits: int64 tops out at 19 digits.
+// The bound is the 63-character DNS label limit, not a policy on how much
+// load a scenario may generate: the fixed part of the name takes 25
+// characters, leaving 38 for the iteration. It is shared with
+// scaleLoadNamespaceTail so the producer cannot emit a name the recognizer
+// refuses — a namespace no guard accepts is one nothing can ever reclaim.
+const ScaleMaxIterationDigits = 38
+
 // ScaleLoadNamespace returns the namespace a scale check's generated load
 // lives in: "aicr-scale-<8-hex run suffix>-<4-hex check hash>", with
 // "-<iteration>" appended when iteration is positive. Iteration 0 means the
@@ -61,9 +70,11 @@ func ScaleLoadNamespace(runID, check string, iteration int) string {
 
 // scaleLoadNamespaceTail matches what must follow "aicr-scale-<run suffix>-":
 // the check hash, optionally followed by an iteration. The iteration is
-// bounded and leading-zero-free so exactly one spelling of a name exists, and
-// so a crafted name cannot pass by padding.
-var scaleLoadNamespaceTail = regexp.MustCompile(`^([0-9a-f]{4})(?:-([1-9][0-9]{0,5}))?$`)
+// leading-zero-free so exactly one spelling of a name exists, and so a
+// crafted name cannot pass by padding; its length stops at the DNS label
+// limit, which is every iteration ScaleLoadNamespace can produce.
+var scaleLoadNamespaceTail = regexp.MustCompile(
+	`^([0-9a-f]{4})(?:-([1-9][0-9]{0,` + strconv.Itoa(ScaleMaxIterationDigits-1) + `}))?$`)
 
 // IsScaleLoadNamespace reports whether name is one a scale run derives for
 // check under runID. It is the destructive-path guard: an ownership label
