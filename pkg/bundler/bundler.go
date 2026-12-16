@@ -3662,11 +3662,16 @@ func (r *bundleRun) runComponentValidations(ctx context.Context, recipeResult *r
 	findings, err := validations.RunComponentValidationFindings(ctx, recipeResult, r.Config)
 
 	// Collect warnings, including any gathered before a blocking error.
+	r.recordValidationFindings(findings)
+
+	return err
+}
+
+// recordValidationFindings adds each validation finding as a warning.
+func (r *bundleRun) recordValidationFindings(findings []validations.Finding) {
 	for _, f := range findings {
 		r.appendWarning(validationWarningCode(f), f.Component, f.Message)
 	}
-
-	return err
 }
 
 // componentValidationError preserves an already-coded validation failure

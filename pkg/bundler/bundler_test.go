@@ -2379,6 +2379,7 @@ func TestFilterEnabledComponents_ExcludedDriverInstallerWarning(t *testing.T) {
 				if len(r.warnings) != 0 {
 					t.Fatalf("warnings = %v, want none", r.warnings)
 				}
+				wantRecordedWarnings(t, r)
 				return
 			}
 			joined := strings.Join(r.warnings, "\n")
@@ -2387,6 +2388,7 @@ func TestFilterEnabledComponents_ExcludedDriverInstallerWarning(t *testing.T) {
 					t.Errorf("warnings = %v, want substring %q", r.warnings, want)
 				}
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnGPUDriverInstallerExcluded, component: gpuOperatorComponentName})
 		})
 	}
 }
@@ -2565,6 +2567,9 @@ func TestFilterEnabledComponents_ExcludedToolkitHardeningWarning(t *testing.T) {
 			for _, rec := range r.warningRecords {
 				if rec.Code != string(warnToolkitHardeningExcluded) {
 					t.Errorf("record code = %s, want %s", rec.Code, warnToolkitHardeningExcluded)
+				}
+				if rec.Component != "nodewright-customizations" {
+					t.Errorf("record component = %q, want nodewright-customizations", rec.Component)
 				}
 				if tt.wantWarning == "could not be resolved" &&
 					(!strings.HasSuffix(rec.Message, "(gpu-operator toolkit.enabled could not be resolved)") ||
@@ -4977,7 +4982,10 @@ func TestWarnMissingStorageClassForPVCs(t *testing.T) {
 				t.Fatalf("warning present = %v, want %v; warnings = %v", gotWarning, tt.wantWarning, r.warnings)
 			}
 
-			if tt.wantWarning {
+			if !tt.wantWarning {
+				wantRecordedWarnings(t, r)
+			} else {
+				wantRecordedWarnings(t, r, recordWant{code: warnStorageClassUnresolved, component: "slurm-accounting-mariadb"})
 				warning := r.warnings[0]
 				for _, want := range []string{
 					"Warning: slurm-accounting-mariadb renders a PVC without storageClassName",
@@ -5020,12 +5028,14 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 		wantDefault bool   // expects allowedSourceRanges defaulted to the RFC1918 set
 		wantNoRange bool   // expects allowedSourceRanges left absent (non-LoadBalancer serviceType)
 		wantReach   string // substring of the reach guidance expected in the warning
+		wantCode    warningCode
 	}{
 		{
 			name:        "ClusterIP serviceType skips the private default and notes that ranges do not apply",
 			values:      map[string]any{"serviceType": "ClusterIP"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesNotDefaulted,
 			wantNoRange: true,
 			wantReach:   "only from inside the cluster",
 		},
@@ -5034,6 +5044,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": "NodePort", "allowedSourceRanges": []any{"10.0.0.0/8"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesIgnored,
 			wantReach:   "every client that can reach a node",
 		},
 		{
@@ -5047,6 +5058,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": "LoadBalancer"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5054,6 +5066,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": ""},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5079,6 +5092,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"fullnameOverride": "agentgateway"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5086,6 +5100,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"allowedSourceRanges": []any{}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5133,18 +5148,21 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"allowedSourceRanges": []any{"0.0.0.0/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:        "allows but warns on explicit ::/0 opt-in",
 			values:      map[string]any{"allowedSourceRanges": []any{"::/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:        "allows but warns when a scoped range is mixed with an any-source CIDR",
 			values:      map[string]any{"allowedSourceRanges": []any{"10.0.0.0/8", "0.0.0.0/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:    "no-op when agentgateway is absent",
@@ -5185,6 +5203,9 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 						t.Errorf("warning = %q, want substring %q", warning, want)
 					}
 				}
+				wantRecordedWarnings(t, r, recordWant{code: tt.wantCode, component: agentgatewayComponentName})
+			} else {
+				wantRecordedWarnings(t, r)
 			}
 
 			if tt.wantReach != "" && !strings.Contains(r.warnings[0], tt.wantReach) {

@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"context"
 	stderrors "errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -33,7 +34,9 @@ import (
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/serializer"
 )
 
 // wantWarningCodes is written out independently of warnings.go so that adding,
@@ -438,6 +441,39 @@ func builtInCheckNames(t *testing.T) []string {
 	return names
 }
 
+func TestRecordValidationFindings(t *testing.T) {
+	builtIns := []struct {
+		function string
+		code     warningCode
+	}{
+		{"CheckHostMofedWithoutNetworkOperator", warnHostMofedWithoutNetworkOperator},
+		{"CheckRDMANamespaceModeCoherent", warnRDMANamespaceModeMismatch},
+		{"CheckNVSentinelExternalRemediationCoherent", warnNVSentinelExternalRemediationRouting},
+		{"CheckNVSentinelFileServerStorageClass", warnNVSentinelFileServerStorageClassUnverified},
+		{"CheckNVSentinelNodeValidationCoherent", warnNVSentinelNodeValidationIncomplete},
+		{"CheckNVSentinelPostRemediationValidationCoherent", warnNVSentinelPostRemediationTemplateUnverified},
+		{"CheckNVSentinelDatastorePrerequisites", warnNVSentinelDatastorePrerequisitesUnverified},
+		{"CheckSnapshotSharedStorageClass", warnSnapshotSharedStorageClassUnresolved},
+		{"CheckMariaDBOperatorOwnershipCoherence", warnMariaDBOperatorOwnershipUnverified},
+	}
+	findings := make([]validations.Finding, 0, len(builtIns)+1)
+	want := make([]recordWant, 0, len(builtIns)+1)
+	for i, b := range builtIns {
+		component := fmt.Sprintf("component-%d", i)
+		findings = append(findings, validations.Finding{Component: component, Function: b.function, BuiltIn: true, Message: b.function + " finding"})
+		want = append(want, recordWant{code: b.code, component: component})
+	}
+	findings = append(findings, validations.Finding{Component: "custom", Function: "CheckHostMofedWithoutNetworkOperator", BuiltIn: false, Message: "data-dir check"})
+	want = append(want, recordWant{code: warnValidationWarning, component: "custom"})
+	if len(builtIns) != len(builtInValidationCodes) {
+		t.Fatalf("table covers %d built-in validations, builtInValidationCodes has %d", len(builtIns), len(builtInValidationCodes))
+	}
+
+	r := &bundleRun{DefaultBundler: &DefaultBundler{}}
+	r.recordValidationFindings(findings)
+	wantRecordedWarnings(t, r, want...)
+}
+
 func TestValidationWarningCode(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -594,6 +630,75 @@ func TestWithRecordedWarnings(t *testing.T) {
 	}
 }
 
+// TestWithRecordedWarningsCountsTheHeader requires the size check to count
+// both the apiVersion and the kind that bundleinfo.Write adds: the fixture is
+// one byte over the limit with both and fits without either one, so dropping
+// either from the check lets warnings through that the write then rejects.
+func TestWithRecordedWarningsCountsTheHeader(t *testing.T) {
+	newInfo := func() *bundleinfo.BundleInfo {
+		return &bundleinfo.BundleInfo{
+			Build:  bundleinfo.Build{Deployer: "helm", Recipe: bundleinfo.Recipe{Path: RecipeFileName, Digest: "sha256:0"}},
+			Layout: bundleinfo.Layout{Entrypoint: "deploy.sh"},
+		}
+	}
+	size := func(messageLen int, apiVersion, kind bool) int64 {
+		info := newInfo()
+		info.Warnings = []bundleinfo.Warning{{Code: string(warnPromQLSeriesEmpty), Message: strings.Repeat("x", messageLen)}}
+		if apiVersion {
+			info.APIVersion = header.StableGroupVersion
+		}
+		if kind {
+			info.Kind = string(header.KindBundleInfo)
+		}
+		data, err := serializer.MarshalYAMLDeterministic(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int64(len(data))
+	}
+	const probe = 1024
+	messageLen := probe + int(defaults.MaxBundleInfoBytes+1-size(probe, true, true))
+	if got := size(messageLen, true, true); got != defaults.MaxBundleInfoBytes+1 {
+		t.Fatalf("fixture: record with apiVersion and kind = %d bytes, want exactly %d", got, defaults.MaxBundleInfoBytes+1)
+	}
+	for _, c := range []struct {
+		name             string
+		apiVersion, kind bool
+	}{{"without apiVersion", false, true}, {"without kind", true, false}} {
+		if got := size(messageLen, c.apiVersion, c.kind); got > defaults.MaxBundleInfoBytes {
+			t.Fatalf("fixture: record %s = %d bytes, want at most %d", c.name, got, defaults.MaxBundleInfoBytes)
+		}
+	}
+
+	info := newInfo()
+	withRecordedWarnings(info, []bundleinfo.Warning{{Code: string(warnPromQLSeriesEmpty), Message: strings.Repeat("x", messageLen)}})
+	if info.Warnings != nil {
+		t.Errorf("Warnings recorded (%d) for a record that exceeds the limit once apiVersion and kind are added", len(info.Warnings))
+	}
+	if _, err := bundleinfo.Write(context.Background(), t.TempDir(), info); err != nil {
+		t.Errorf("Write after withRecordedWarnings: %v", err)
+	}
+}
+
+// TestRecordWarningsEscapesControlAndBidiCharacters requires recorded text to
+// go through sanitizeWarningText, not a plain trim: control and bidi
+// characters in a message or component are escaped, never written.
+func TestRecordWarningsEscapesControlAndBidiCharacters(t *testing.T) {
+	got := recordWarnings([]bundleinfo.Warning{{
+		Code:      string(warnPromQLSeriesEmpty),
+		Component: "comp\u202e\x1b",
+		Message:   " no series\x1b[31m\u202eevil\u200b\n ",
+	}})
+	want := []bundleinfo.Warning{{
+		Code:      string(warnPromQLSeriesEmpty),
+		Component: `comp\u202e\x1b`,
+		Message:   `no series\x1b[31m\u202eevil\u200b`,
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("recordWarnings() = %+v, want %+v", got, want)
+	}
+}
+
 func TestAppendWarningKeepsConsoleTextAndAlignment(t *testing.T) {
 	r := &bundleRun{DefaultBundler: &DefaultBundler{}}
 	r.appendWarning(warnPromQLSeriesEmpty, "srv", "no series")
@@ -615,6 +720,62 @@ func TestAppendWarningKeepsConsoleTextAndAlignment(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r.warningRecords, wantRecords) {
 		t.Errorf("warningRecords = %+v, want %+v", r.warningRecords, wantRecords)
+	}
+}
+
+// recordWant is one warning a test expects a run to record. An empty message
+// means the record repeats its console warning without the Warning: prefix.
+type recordWant struct {
+	code      warningCode
+	component string
+	message   string
+}
+
+// wantRecordedWarnings fails t unless r recorded exactly want, in order, each
+// record carrying its code and component and aligned with its console line.
+func wantRecordedWarnings(t *testing.T, r *bundleRun, want ...recordWant) {
+	t.Helper()
+	if len(r.warningRecords) != len(want) || len(r.warnings) != len(want) {
+		t.Fatalf("recorded %d warnings for %d console warnings, want %d: %+v", len(r.warningRecords), len(r.warnings), len(want), r.warningRecords)
+	}
+	for i, w := range want {
+		got := r.warningRecords[i]
+		if got.Code != string(w.code) || got.Component != w.component {
+			t.Errorf("record %d = {%s %q}, want {%s %q}", i, got.Code, got.Component, w.code, w.component)
+		}
+		wantMessage := w.message
+		if wantMessage == "" {
+			wantMessage = strings.TrimPrefix(r.warnings[i], warningNotePrefix)
+		}
+		if got.Message != wantMessage {
+			t.Errorf("record %d message = %q, want %q", i, got.Message, wantMessage)
+		}
+	}
+}
+
+// wantRecordFor fails t unless every console warning containing substr is
+// recorded under code and component, aligned with its console line.
+func wantRecordFor(t *testing.T, r *bundleRun, substr string, code warningCode, component string) {
+	t.Helper()
+	if len(r.warningRecords) != len(r.warnings) {
+		t.Fatalf("recorded %d warnings for %d console warnings", len(r.warningRecords), len(r.warnings))
+	}
+	found := false
+	for i, w := range r.warnings {
+		if !strings.Contains(w, substr) {
+			continue
+		}
+		found = true
+		got := r.warningRecords[i]
+		if got.Code != string(code) || got.Component != component {
+			t.Errorf("record for %q = {%s %q}, want {%s %q}", substr, got.Code, got.Component, code, component)
+		}
+		if want := strings.TrimPrefix(w, warningNotePrefix); got.Message != want {
+			t.Errorf("record message = %q, want %q", got.Message, want)
+		}
+	}
+	if !found {
+		t.Fatalf("no console warning contains %q: %v", substr, r.warnings)
 	}
 }
 

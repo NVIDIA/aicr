@@ -26,6 +26,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
@@ -579,6 +580,15 @@ func TestMake_PromQLScrapeScope(t *testing.T) {
 					warned := slices.ContainsFunc(notes, func(w string) bool { return strings.Contains(w, tt.wantWarning) })
 					if tt.wantWarning != "" && !warned {
 						t.Errorf("deployment notes = %v, want one containing %q", notes, tt.wantWarning)
+					}
+					if tt.wantWarning != "" {
+						info, readErr := bundleinfo.Read(t.Context(), dir)
+						if readErr != nil {
+							t.Fatalf("read %s: %v", bundleinfo.FileName, readErr)
+						}
+						if !slices.ContainsFunc(info.Warnings, bundleinfoWarningFor(warnPromQLSeriesEmpty, testPromQLServer)) {
+							t.Errorf("recorded warnings = %+v, want a %s entry for %s", info.Warnings, warnPromQLSeriesEmpty, testPromQLServer)
+						}
 					}
 					if tt.wantRegex == "" {
 						assertNoScrapeClass(t, dir)

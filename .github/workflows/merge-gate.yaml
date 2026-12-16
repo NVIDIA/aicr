@@ -89,6 +89,7 @@ jobs:
       crdcmd: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdcmd }}
       crdinv: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdinv }}
       classcol: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.classcol }}
+      warncodes: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.warncodes }}
       tuning: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.tuning }}
       notices: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.notices }}
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
@@ -264,6 +265,15 @@ jobs:
               # cannot skip it.
               - 'docs/user/component-catalog.md'
               - 'pkg/recipe/component_class_test.go'
+              - '.github/workflows/merge-gate.yaml'
+            warncodes:
+              # TestBundleWarningCodesDocumented keeps the warning codes table
+              # in the bundling guide equal to the code catalog. A docs-only PR
+              # editing that table skips `tests`, so it is gated here on the
+              # doc; the test file and this workflow are listed for the same
+              # reasons as classcol.
+              - 'docs/user/bundling.md'
+              - 'pkg/bundler/warnings_test.go'
               - '.github/workflows/merge-gate.yaml'
             tuning:
               # Inputs that can change the committed tuning-status table
@@ -999,6 +1009,50 @@ jobs:
       - run: echo "No catalog Class column inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # Bundle warning codes table: keeps the codes table in docs/user/bundling.md
+  # equal to the code catalog on docs-only PRs that skip the `tests` job
+  # (mirrors catalog-class-column).
+  # ---------------------------------------------------------------------------
+
+  bundle-warning-codes:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.warncodes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: true
+      - name: Verify the bundling guide's warning codes table matches the catalog
+        # Requires the PASS line: a renamed test makes `go test -run` exit 0
+        # having run nothing.
+        run: |
+          set -uo pipefail
+          out=$(go test ./pkg/bundler/ -run '^TestBundleWarningCodesDocumented$' -v -count=1 2>&1) && rc=0 || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if ! grep -q "^--- PASS: TestBundleWarningCodesDocumented" <<<"$out"; then
+            echo "::error::TestBundleWarningCodesDocumented did not execute (renamed or removed?); the warning codes table gate would silently pass. Update this job to run it."
+            exit 1
+          fi
+
+  bundle-warning-codes-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.warncodes != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No bundle warning codes table inputs changed, so the check is not required"
+
+  # ---------------------------------------------------------------------------
   # Tuning-status doc freshness — ensures the committed tuning table in
   # docs/integrator/components/nodewright.md matches the recipe catalog and the
   # nodewright package pins, on PRs touching its inputs (mirrors bom-freshness).
@@ -1202,6 +1256,8 @@ jobs:
       - crd-inventory-skip
       - catalog-class-column
       - catalog-class-column-skip
+      - bundle-warning-codes
+      - bundle-warning-codes-skip
       - tuning-freshness
       - tuning-freshness-skip
       - notices-generator
