@@ -266,15 +266,23 @@ func resolveValidateShared(
 
 // scalePreflight resolves a scale-only live run's contract against the recipe
 // before the snapshot/agent branch can touch the cluster, so a run that cannot
-// resolve is rejected before anything is captured or created. --no-cluster is
-// left to the run itself, which resolves the same contract and reports the
-// selected scenarios as skipped. Any other selection is left alone.
+// resolve is rejected before anything is captured or created.
+//
+// --no-cluster is left to the run itself, which resolves the same contract and
+// reports the selected scenarios as skipped. Any other selection is left alone.
+//
+// What it prints is the only gate a live run gets: the resolved disruptive
+// actions, with a warning that the run executes them. There is no interactive
+// confirmation and no --allow-disruptive, because a prompt breaks every CI
+// lane that would run this.
+// ASSUMED, NOT SETTLED (plan Q5).
 func scalePreflight(
 	ctx context.Context,
 	client *aicr.Client,
 	rec *aicr.RecipeResult,
 	phases []validator.Phase,
 	noCluster bool,
+	scale scaleRunOptions,
 ) error {
 
 	if !isScaleOnly(phases) {
@@ -291,46 +299,131 @@ func scalePreflight(
 	// itself — that belongs to the run, which prints each scenario before it
 	// acts on it — but a live run is held to requirements a --no-cluster one
 	// is not, the recorded environment among them, and this rejects before
-	// the run reaches a cluster rather than after.
+	// the run reaches a cluster rather than after. It therefore has to see
+	// the same environment and runner placement the run will use, or it
+	// would reject every live run for the value it was not shown.
 	return client.PreflightScale(ctx, rec,
-		aicr.WithValidationPhases(aicr.PhaseScale),
-		aicr.WithValidationNoCluster(false),
-		aicr.WithValidationCommit(commit))
+		append(scale.options(),
+			aicr.WithValidationPhases(aicr.PhaseScale),
+			aicr.WithValidationNoCluster(false),
+			aicr.WithValidationCommit(commit))...)
 }
 
-// validateScaleFlags rejects, before any cluster contact, the options a
-// scale-only run cannot honor: recipe evidence (scale results are not recipe
+// scaleRunOptions is the scale phase's own resolved input: the cluster the run
+// records and where its runner pod may land. Both are rejected for any other
+// phase selection (validateScaleFlags), so a populated value here always
+// belongs to a scale-only run.
+type scaleRunOptions struct {
+	environment        string
+	runnerNodeSelector map[string]string
+}
+
+// resolveScaleRunOptions resolves the scale phase's own inputs with the
+// command's usual flag-over-config precedence.
+//
+// A value that is present but blank is rejected here rather than trimmed back
+// to absence: the operator asked to record the cluster and recorded nothing,
+// and on the --no-cluster path, where an absent environment is allowed, that
+// would otherwise pass silently and produce a report naming no cluster.
+//
+// That an omitted environment is allowed at all under --no-cluster is the
+// validator's rule, not this one: a run that measures nothing records nothing.
+// ASSUMED, NOT SETTLED (plan Q2).
+func resolveScaleRunOptions(cmd *cli.Command, opts aicr.ValidateSettings) (scaleRunOptions, error) {
+	environment := stringFlagOrConfig(cmd, flagEnvironment, opts.ScaleEnvironment)
+	if environment != "" && strings.TrimSpace(environment) == "" {
+		return scaleRunOptions{}, errors.New(errors.ErrCodeInvalidRequest,
+			"--environment (or spec.validate.scale.environment) is blank: it names the cluster the scale run is measured on")
+	}
+	selector, err := resolveNodeSelector(cmd, flagScaleRunnerNodeSelector, opts.ScaleRunnerNodeSelector)
+	if err != nil {
+		return scaleRunOptions{}, err
+	}
+	return scaleRunOptions{environment: environment, runnerNodeSelector: selector}, nil
+}
+
+// options renders the pair as facade ValidateOptions. Each is emitted only
+// when set, so an unset value stays the validator's own "not recorded" rather
+// than an empty string it would then judge.
+func (s scaleRunOptions) options() []aicr.ValidateOption {
+	var out []aicr.ValidateOption
+	if s.environment != "" {
+		out = append(out, aicr.WithValidationScaleEnvironment(s.environment))
+	}
+	if len(s.runnerNodeSelector) > 0 {
+		out = append(out, aicr.WithValidationScaleRunnerNodeSelector(s.runnerNodeSelector))
+	}
+	return out
+}
+
+// scaleFlagInputs is what validateScaleFlags judges: the resolved value of
+// every option whose acceptability depends on whether the run is scale-only.
+// A struct rather than a parameter list because two of the fields are node
+// selectors of the same type with opposite meanings, and positionally they
+// could be swapped without a compiler complaint.
+type scaleFlagInputs struct {
+	explicitAttest bool
+	evidence       *recipeEvidenceConfig
+	skipChecks     []string
+	nodeSelector   map[string]string
+	tolerations    []corev1.Toleration
+	bundleDir      string
+
+	// environment and runnerNodeSelector are the scale-ONLY pair: rejected
+	// for every other selection, where the rest are rejected for scale.
+	environment        string
+	runnerNodeSelector map[string]string
+}
+
+// validateScaleFlags rejects, before any cluster contact, the options a run
+// cannot honor given its phase selection, in both directions.
+//
+// A scale-only run cannot honor recipe evidence (scale results are not recipe
 // evidence), a skip list (a scenario is removed from validation.scale.checks
 // instead), the generic scheduling inputs, which scale neither forwards to
-// load nor uses for capture, and --bundle, which only feeds a check scale
-// never runs. A selection that is not scale-only is left alone.
-func validateScaleFlags(
-	phases []validator.Phase,
-	explicitAttest bool,
-	evidence *recipeEvidenceConfig,
-	skipChecks []string,
-	nodeSelector map[string]string,
-	tolerations []corev1.Toleration,
-	bundleDir string,
-) error {
-
+// load nor uses for capture, or --bundle, which only feeds a check scale never
+// runs.
+//
+// Any other selection cannot honor --environment or
+// --scale-runner-node-selector, which no phase but scale reads. Accepting them
+// silently would let an operator believe a deployment run recorded the cluster
+// it ran against, or that it kept a workload off the nodes under test.
+func validateScaleFlags(phases []validator.Phase, in scaleFlagInputs) error {
 	if !isScaleOnly(phases) {
-		return nil
+		return scaleOnlyFlagsRejected(in)
 	}
-	if explicitAttest || evidence != nil {
+	if in.explicitAttest || in.evidence != nil {
 		return scaleEvidenceRejected()
 	}
-	if len(skipChecks) > 0 {
+	if len(in.skipChecks) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"--skip-check cannot be combined with --phase scale (nor can spec.validate.execution.skipChecks): remove the scenario from validation.scale.checks instead")
 	}
-	if len(nodeSelector) > 0 || len(tolerations) > 0 {
+	if len(in.nodeSelector) > 0 || len(in.tolerations) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"--node-selector/--toleration do not apply to --phase scale (nor do spec.validate.agent.nodeSelector/tolerations) and are not forwarded to scale load or capture")
 	}
-	if bundleDir != "" {
+	if in.bundleDir != "" {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"--bundle does not apply to --phase scale: it only feeds the secondary-network-attachment check, which the scale phase never runs")
+	}
+	return nil
+}
+
+// scaleOnlyFlagsRejected is validateScaleFlags' other direction: the scale
+// phase's own options, refused for a selection that does not run it. Both
+// messages name the config key as well as the flag, so an operator who set
+// neither is not told to drop a flag they never passed.
+func scaleOnlyFlagsRejected(in scaleFlagInputs) error {
+	if in.environment != "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--environment (and spec.validate.scale.environment) applies only to --phase scale: "+
+				"it records the cluster a scale run measured, and no other phase records one")
+	}
+	if len(in.runnerNodeSelector) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--scale-runner-node-selector (and spec.validate.scale.runnerNodeSelector) applies only to --phase scale: "+
+				"use --node-selector to place another phase's workloads")
 	}
 	return nil
 }
@@ -597,10 +690,24 @@ func warnRetainedValidatorBinding(shared validateSharedResolved, validatorSA str
 // flagBundle names the bundle that deployed the recipe being validated.
 const flagBundle = "bundle"
 
+// flagEnvironment records the cluster a scale run is measured on, and
+// flagScaleRunnerNodeSelector places the scale runner pod. Both are scale-only
+// and rejected for any other phase selection.
+const (
+	flagEnvironment             = "environment"
+	flagScaleRunnerNodeSelector = "scale-runner-node-selector"
+)
+
 // validationConfig holds all parameters for a validation run.
 type validationConfig struct {
 	// Input
 	phases []validator.Phase
+
+	// scale carries the scale phase's own inputs (--environment,
+	// --scale-runner-node-selector). Populated only for a scale-only run,
+	// which every other selection is rejected for; runValidation routes such
+	// a run to Client.ValidateScale, which is where they are read.
+	scale scaleRunOptions
 
 	// skipChecks names checks to withhold from every phase that runs
 	// (--skip-check / spec.validate.execution.skipChecks). Empty runs every
@@ -815,8 +922,38 @@ func runValidation(
 		opts = append(opts, aicr.WithValidationBundle(cfg.bundleDir))
 	}
 
-	results, validationErr := client.ValidateState(ctx, rec, snap, opts...)
+	results, validationErr := runValidationPhases(ctx, client, rec, snap, cfg, opts)
 	return finishValidation(ctx, cancellation, client, rec, snap, cfg, results, validationErr)
+}
+
+// runValidationPhases runs the selected phases through the facade and returns
+// their results in the shape finishValidation consumes.
+//
+// A scale-only run goes to Client.ValidateScale instead of ValidateState: the
+// phase reads no snapshot, so there is none to hand ValidateState, which
+// rejects a nil one. Everything downstream of here is shared: one phase
+// result is a one-element slice, and the merged report, the output file and
+// the exit rule are the same for both.
+func runValidationPhases(
+	ctx context.Context,
+	client *aicr.Client,
+	rec *aicr.RecipeResult,
+	snap *aicr.Snapshot,
+	cfg validationConfig,
+	opts []aicr.ValidateOption,
+) ([]*aicr.PhaseResult, error) {
+
+	if !isScaleOnly(cfg.phases) {
+		return client.ValidateState(ctx, rec, snap, opts...)
+	}
+	result, err := client.ValidateScale(ctx, rec, append(opts, cfg.scale.options()...)...)
+	if result == nil {
+		// The result travels with an interruption error: a partial scale
+		// report is the only record of what the run did to the cluster, so it
+		// is dropped only when there is none.
+		return nil, err
+	}
+	return []*aicr.PhaseResult{result}, err
 }
 
 // isValidationInterruption reports whether a ValidateState error is an operator
@@ -1096,7 +1233,8 @@ func validateCmdFlags() []cli.Flag {
 			Aliases: []string{"s"},
 			Usage: `Path/URI to snapshot file containing actual system measurements.
 	Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (cm://namespace/name).
-	If not provided, an agent will be deployed to capture a fresh snapshot.`,
+	If not provided, an agent will be deployed to capture a fresh snapshot.
+	--phase scale reads no snapshot: a value is ignored and none is captured.`,
 			Category: catInput,
 		},
 		&cli.StringFlag{
@@ -1133,6 +1271,29 @@ func validateCmdFlags() []cli.Flag {
 	API server before the list is judged.
 	Example: --skip-check gpu-operator-health --skip-check dra-support`,
 			Category: catValidationControl,
+		},
+		&cli.StringFlag{
+			Name: flagEnvironment,
+			Usage: `Cluster a scale run is measured on, recorded verbatim in the report (--phase scale only).
+	A live scale run is rejected without it: a scale claim is about a particular
+	cluster, and a result that does not name one is evidence of nothing. One
+	printable line, trimmed. --no-cluster measures nothing and may omit it, but
+	validates a value it is given. Rejected for any other phase selection.
+	Config key: spec.validate.scale.environment.
+	Example: --environment "eks us-east-1 aicr-scale-lab"`,
+			Category: catValidationControl,
+		},
+		&cli.StringSliceFlag{
+			Name: flagScaleRunnerNodeSelector,
+			Usage: `Confine the scale runner pod to nodes with these labels (format: key=value, can be repeated; --phase scale only).
+	A hard requirement, not a preference: it exists to keep a disruptive runner
+	off the nodes under test. It places the runner pod ALONE: the load a
+	scenario generates is scheduled by the cluster, which is what makes the
+	scenario a measurement of the cluster rather than of one node. A selector
+	matching no node leaves the runner unschedulable, and the run reports that
+	rather than working around it. Rejected for any other phase selection.
+	Config key: spec.validate.scale.runnerNodeSelector.`,
+			Category: catScheduling,
 		},
 		&cli.BoolFlag{
 			Name:  "fail-on-error",
@@ -1489,7 +1650,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 `,
 		Flags: validateCmdFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
+			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", flagEnvironment, "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
 				return err
 			}
 
@@ -1562,7 +1723,16 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			if err != nil {
 				return err
 			}
-			if err = validateScaleFlags(phases, explicitAttest, evidenceCfg, skipChecks, shared.nodeSelector, shared.tolerations, cmd.String(flagBundle)); err != nil {
+			scale, err := resolveScaleRunOptions(cmd, opts)
+			if err != nil {
+				return err
+			}
+			if err = validateScaleFlags(phases, scaleFlagInputs{
+				explicitAttest: explicitAttest, evidence: evidenceCfg, skipChecks: skipChecks,
+				nodeSelector: shared.nodeSelector, tolerations: shared.tolerations,
+				bundleDir:   cmd.String(flagBundle),
+				environment: scale.environment, runnerNodeSelector: scale.runnerNodeSelector,
+			}); err != nil {
 				return err
 			}
 
@@ -1586,7 +1756,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
-			if err = scalePreflight(ctx, client, rec, phases, noCluster); err != nil {
+			if err = scalePreflight(ctx, client, rec, phases, noCluster, scale); err != nil {
 				return err
 			}
 
@@ -1642,35 +1812,17 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// function boundary only) and what is not.
 			runID := v1.GenerateRunID()
 
-			var snap *aicr.Snapshot
-
-			// --no-cluster means "do not touch the cluster". The agent-deploy
-			// branch below contradicts that (it creates a Job and captures a
-			// snapshot from the live API), so a snapshot file is the only valid
-			// data source in that mode. Placed after recipe.LoadFromFile so
-			// recipe kind-check and auto-hydration still run for CLI coverage.
-			if snapshotFilePath == "" && noCluster {
-				return errors.New(errors.ErrCodeInvalidRequest,
-					"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
-			}
-
-			if snapshotFilePath != "" {
-				slog.Info("loading snapshot", "uri", snapshotFilePath)
-				snap, err = client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
-				if err != nil {
-					return err
-				}
-			} else {
-				slog.Info("deploying agent to capture snapshot")
-
-				agentCfg := parseValidateAgentConfig(cmd, opts, shared, runID)
-
-				var deployErr error
-				snap, deployErr = deployAgentForValidation(ctx, client, agentCfg)
-				if deployErr != nil {
-					return deployErr
-				}
-				warnGPUNodeLabelsMissing(snap)
+			snap, err := acquireValidationSnapshot(ctx, cmd, client, snapshotSources{
+				opts:       opts,
+				shared:     shared,
+				phases:     phases,
+				path:       snapshotFilePath,
+				kubeconfig: kubeconfig,
+				noCluster:  noCluster,
+				runID:      runID,
+			})
+			if err != nil {
+				return err
 			}
 
 			// Advisory: warn when the running binary, the recipe-producing
@@ -1679,8 +1831,12 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// validation failures; this does not fail the command.
 			// Unwrap for the snapshot's producer version: Metadata is not
 			// projected onto the facade Snapshot, which carries only the
-			// fields the resolve and validate paths consume.
-			warnVersionSkew(version, rec.Resolved().Metadata.Version, snap.Unwrap().Metadata["version"])
+			// fields the resolve and validate paths consume. A scale run has
+			// no snapshot to compare against, and no producer to be skewed
+			// from.
+			if snap != nil {
+				warnVersionSkew(version, rec.Resolved().Metadata.Version, snap.Unwrap().Metadata["version"])
+			}
 
 			// Warn when a requested phase has no checks defined in the recipe.
 			// The helper reads the full recipe's Validation section, which the
@@ -1692,6 +1848,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 
 			return runValidation(ctx, client, rec, snap, validationConfig{
 				phases:                      phases,
+				scale:                       scale,
 				skipChecks:                  skipChecks,
 				bundleDir:                   cmd.String(flagBundle),
 				runID:                       runID,
@@ -1720,6 +1877,63 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			})
 		},
 	}
+}
+
+// snapshotSources is what acquireValidationSnapshot decides between: the
+// resolved snapshot path, the phase selection that may make it moot, and the
+// inputs the live-capture branch needs to build its agent.
+type snapshotSources struct {
+	opts       aicr.ValidateSettings
+	shared     validateSharedResolved
+	phases     []validator.Phase
+	path       string
+	kubeconfig string
+	noCluster  bool
+	runID      string
+}
+
+// acquireValidationSnapshot returns the snapshot the run validates against, or
+// nil when the selected phases read none.
+//
+// ADR-033 scale scenarios are snapshot-free (capture at scale is blocked on
+// issue #3253), so a scale-only run neither requires --snapshot nor deploys the
+// agent that would otherwise stand in for it, live or with --no-cluster. A
+// snapshot given anyway is not an error: the documented offline example passes
+// one, and the recipe is the only input the contract is resolved against either
+// way.
+//
+// For every other selection --no-cluster means "do not touch the cluster", and
+// the agent-deploy branch contradicts that (it creates a Job and captures from
+// the live API), so a snapshot file is the only valid source in that mode.
+func acquireValidationSnapshot(
+	ctx context.Context,
+	cmd *cli.Command,
+	client *aicr.Client,
+	in snapshotSources,
+) (*aicr.Snapshot, error) {
+
+	if isScaleOnly(in.phases) {
+		if in.path != "" {
+			slog.Warn("the scale phase reads no snapshot; --snapshot is ignored", "uri", in.path)
+		}
+		return nil, nil //nolint:nilnil // nil snapshot is the result: the phase reads none.
+	}
+	if in.path == "" && in.noCluster {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
+	}
+	if in.path != "" {
+		slog.Info("loading snapshot", "uri", in.path)
+		return client.LoadSnapshot(ctx, in.path, in.kubeconfig)
+	}
+
+	slog.Info("deploying agent to capture snapshot")
+	snap, err := deployAgentForValidation(ctx, client, parseValidateAgentConfig(cmd, in.opts, in.shared, in.runID))
+	if err != nil {
+		return nil, err
+	}
+	warnGPUNodeLabelsMissing(snap)
+	return snap, nil
 }
 
 // validateClient builds the facade Client for a validation run and refuses a

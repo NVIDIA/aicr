@@ -227,9 +227,11 @@ that retries an unavailable cluster must not retry it. `--no-cluster` reports
 the selected scenarios as skipped.
 
 A live run needs `validator.WithScaleEnvironment`, which records verbatim
-what the run ran against (ADR-033 does not infer it). No CLI flag sets it
-yet, so `aicr validate --phase scale` without `--no-cluster` still fails the
-preflight. The Jobs mount no snapshot: a scale scenario declaring a
+what the run ran against (ADR-033 does not infer it). The CLI sets it from
+`aicr validate --environment` (or `spec.validate.scale.environment`), and the
+SDK from `aicr.WithValidationScaleEnvironment` on `Client.ValidateScale`, the
+snapshot-free entry point a scale run goes through; without one the preflight
+still fails. The Jobs mount no snapshot: a scale scenario declaring a
 `snapshot` prerequisite is rejected, so `prepareCluster` writes only the
 validation ConfigMap. Each Job carries its scenario in the validation input,
 and the runner re-derives the definition digest from what it was sent and

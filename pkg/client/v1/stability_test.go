@@ -354,6 +354,7 @@ func TestStability_Validate(t *testing.T) {
 	t.Parallel()
 
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, *aicr.Snapshot, ...aicr.ValidateOption) ([]*aicr.PhaseResult, error)]((*aicr.Client).ValidateState)
+	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, ...aicr.ValidateOption) (*aicr.PhaseResult, error)]((*aicr.Client).ValidateScale)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, ...aicr.ValidateOption) error]((*aicr.Client).PreflightSkipChecks)
 	requireSignature[func(*aicr.Client, context.Context, ...aicr.ValidateOption) error]((*aicr.Client).PreflightValidatorServiceAccount)
 	requireSignature[func(string) aicr.ValidateOption](aicr.WithValidationKubeconfig)
@@ -372,6 +373,8 @@ func TestStability_Validate(t *testing.T) {
 	requireSignature[func(bool) aicr.ValidateOption](aicr.WithValidationFailFast)
 	requireSignature[func(...string) aicr.ValidateOption](aicr.WithValidationSkipChecks)
 	requireSignature[func(string) aicr.ValidateOption](aicr.WithValidatorServiceAccountName)
+	requireSignature[func(string) aicr.ValidateOption](aicr.WithValidationScaleEnvironment)
+	requireSignature[func(map[string]string) aicr.ValidateOption](aicr.WithValidationScaleRunnerNodeSelector)
 
 	_ = []aicr.ValidateOption{
 		aicr.WithValidationKubeconfig("/path/to/kubeconfig"),
@@ -390,6 +393,8 @@ func TestStability_Validate(t *testing.T) {
 		aicr.WithValidationFailFast(true),
 		aicr.WithValidationSkipChecks("gpu-operator-health"),
 		aicr.WithValidatorServiceAccountName("aicr-validator"),
+		aicr.WithValidationScaleEnvironment("kind aicr-scale-lab"),
+		aicr.WithValidationScaleRunnerNodeSelector(map[string]string{"k": "v"}),
 	}
 }
 
@@ -668,10 +673,14 @@ func TestStability_Config(t *testing.T) {
 	_ = vs.Cleanup
 	_ = vs.FailFast
 	_ = vs.Timeout
+	_ = vs.ScaleEnvironment
+	_ = vs.ScaleRunnerNodeSelector
 	requireType[*bool](aicr.ValidateSettings{}.FailFast)
 	requireType[*time.Duration](aicr.ValidateSettings{}.Timeout)
 	requireType[bool](aicr.ValidateSettings{}.Cleanup)
 	requireType[string](aicr.ValidateSettings{}.ValidatorServiceAccountName)
+	requireType[string](aicr.ValidateSettings{}.ScaleEnvironment)
+	requireType[map[string]string](aicr.ValidateSettings{}.ScaleRunnerNodeSelector)
 
 	var vi aicr.ValidateInputOptions
 	_ = vi.RecipePath

@@ -1236,10 +1236,9 @@ A leaf recipe clears an inherited opt-in with `checks: []`. Only `checks` is
 accepted under `validation.scale`; `constraints`, `infrastructure`, `timeout`
 and `nodeSelection` are rejected.
 
-The scenarios run as validator Jobs, one per scenario, but the `aicr` CLI
-cannot start one yet: a live run must record the environment it ran against,
-and no flag carries that value, so from the CLI the phase validates the
-contract and stops. Before any cluster object is created it checks that the
+The scenarios run as validator Jobs, one per scenario, in recipe order.
+Before any cluster object is created the run resolves the whole contract
+offline: it checks that the
 recipe opts in, that
 every check names a scale entry in the validator catalog (including entries
 from `--data`), that each entry declares its disruptive actions, that an
@@ -1280,15 +1279,66 @@ content of any referenced runner config and the resolved targets; editing a
 threshold, operation or target changes it, and so does a later change to what a
 definition contains.
 
-A recipe that passes then stops: a live run
-also exits with `INVALID_REQUEST` (exit code 2), with a message saying a live
-scale run must record the environment it ran against. Retrying does not help,
-because the result does not depend on the cluster. `--no-cluster` reports each selected
-scenario as skipped and exits 0, which is how to check a scale contract in this
-release, and each skipped scenario carries its definition digest. No run the
-CLI can start today reports a scenario as passed. The phase does not evaluate
-readiness constraints either, so a `--no-cluster` exit 0 says nothing about
-readiness; run another phase to check them.
+### Running a scale scenario
+
+A live run executes what the block above printed:
+
+```shell
+aicr validate --recipe recipe.yaml --phase scale \
+  --environment "eks us-east-1 aicr-scale-lab" \
+  --data ./my-data
+```
+
+There is no `--snapshot`. Scale scenarios are snapshot-free, so the phase reads
+none and the run deploys no snapshot-capture agent — with or without
+`--no-cluster`. A `--snapshot` passed anyway is ignored, with a warning.
+
+`--environment` records the cluster the run measured, verbatim after trimming,
+as the report's `testEnvironment`. A live run is rejected without it: a scale
+claim is about a particular cluster, and a result that does not say which one is
+evidence of nothing. It must be one printable line of at most 256 bytes; a
+blank, multi-line, over-long or control-character value is rejected with
+`INVALID_REQUEST`. `--no-cluster` measures nothing and may omit it, but a value
+it is given is held to the same rules, so a rehearsal and the live run that
+follows carry the same string. The config key is
+`spec.validate.scale.environment`.
+
+`--scale-runner-node-selector key=value` (repeatable) confines the runner pod to
+nodes carrying those labels, as a hard requirement — it exists to keep a
+disruptive runner off the nodes under test, which a preference the scheduler
+declined would not. It places the **runner pod alone**: the load a scenario
+generates is scheduled by the cluster, which is what makes the scenario a
+measurement of the cluster rather than of one node. A selector matching no node
+leaves the runner Job unschedulable, and the run reports that rather than
+working around it. The config key is `spec.validate.scale.runnerNodeSelector`.
+Both are rejected with `INVALID_REQUEST` for any other phase selection, rather
+than accepted and ignored.
+
+> **The scenarios run with the run's privileges.** By default that is a per-run
+> ServiceAccount bound to `cluster-admin`, and a scenario's disruptive actions
+> restart workloads the recipe names. The printed plan block is the whole
+> warning: nothing restricts a scenario to what it declared. Read it before
+> running one on a cluster you care about, pass
+> `--validator-service-account-name` to run under an administrator-provisioned
+> identity instead, and prefer a cluster you can rebuild. Rehearse with
+> `--no-cluster` first.
+
+**An exit code and a phase status are not a scenario's verdict.** The phase
+status summarizes the run, and the exit code follows `--fail-on-error` over the
+phase's checks; neither says whether a scale claim held. Read each CTRF test's
+own status, and its `scale` fields — the execution state (whether the runner
+ever started), the measurement window, the observed load, the per-condition
+results and the cleanup state. A scenario whose prerequisites were not met
+reports `skipped`, not `failed`: the claim was never evaluated, and a cluster
+that cannot run it has not disproved it. A run interrupted mid-scenario writes a
+partial report, which is the only record of what it did to the cluster;
+`aicr sweep` recovers anything it left behind.
+
+`--no-cluster` resolves the same contract, prints the same blocks, reports each
+selected scenario as skipped with its definition digest, and exits 0 — the way
+to check a scale contract without running it. It needs no `--snapshot` either.
+The phase evaluates no readiness constraints, so a `--no-cluster` exit 0 says
+nothing about readiness; run another phase to check them.
 
 The shipped catalog defines no scale entry yet, so the scenario a recipe names
 must come from a `--data` directory whose `validators/catalog.yaml` defines it
@@ -1296,8 +1346,7 @@ must come from a `--data` directory whose `validators/catalog.yaml` defines it
 [the validator catalog README](https://github.com/NVIDIA/aicr/blob/main/recipes/validators/README.md#scale-scenarios)):
 
 ```shell
-aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster \
-  --data ./my-data
+aicr validate --recipe recipe.yaml --phase scale --no-cluster --data ./my-data
 aicr query --recipe recipe.yaml --selector validation.scale --data ./my-data
 ```
 
