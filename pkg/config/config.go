@@ -349,7 +349,36 @@ type ValidateSpec struct {
 	Input     *ValidateInputSpec     `yaml:"input,omitempty" json:"input,omitempty"`
 	Agent     *ValidateAgentSpec     `yaml:"agent,omitempty" json:"agent,omitempty"`
 	Execution *ValidateExecutionSpec `yaml:"execution,omitempty" json:"execution,omitempty"`
+	Scale     *ValidateScaleSpec     `yaml:"scale,omitempty" json:"scale,omitempty"`
 	Evidence  *EvidenceSpec          `yaml:"evidence,omitempty" json:"evidence,omitempty"`
+}
+
+// ValidateScaleSpec configures the scale phase (`aicr validate --phase
+// scale`), which no other phase reads. Both fields are durable properties of
+// a lane rather than per-invocation choices — which cluster a lane measures,
+// and which of its nodes the disruptive runner is allowed onto — so they
+// belong beside the rest of the lane's configuration, in version control,
+// where a reviewer meets them.
+//
+// The library ignores it for any other phase selection. The CLI rejects either
+// field, from here or from its flag, unless the run is scale-only, so a
+// document carrying it cannot quietly change what a deployment run does.
+type ValidateScaleSpec struct {
+	// Environment names the cluster a scale run is measured on, recorded
+	// verbatim after trimming as the CTRF report's testEnvironment. A live
+	// scale run is rejected without it: a scale claim is about a particular
+	// cluster, and a result that does not say which one is evidence of
+	// nothing. A --no-cluster run produces no measurement and may omit it.
+	// Single line, printable, at most defaults.ScaleEnvironmentMaxBytes.
+	Environment string `yaml:"environment,omitempty" json:"environment,omitempty"`
+
+	// RunnerNodeSelector confines the scale runner pod to nodes carrying
+	// every one of these labels, as a hard scheduling requirement. It places
+	// the runner alone; the load a scenario generates is scheduled by the
+	// cluster, which is what makes the scenario a measurement of the cluster
+	// rather than of one node. Unrelated to Agent.NodeSelector, which a scale
+	// run rejects outright.
+	RunnerNodeSelector map[string]string `yaml:"runnerNodeSelector,omitempty" json:"runnerNodeSelector,omitempty"`
 }
 
 // EvidenceSpec is the umbrella for the two evidence kinds `aicr validate`

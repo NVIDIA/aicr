@@ -257,3 +257,92 @@ func TestPreflightScale_BoundsProviderIO(t *testing.T) {
 	// scale opt-in is what fails, not the provider's ErrCodeInternal.
 	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "explicit opt-in")
 }
+
+// TestValidateScale_RejectsBadInput pins the guards ValidateScale applies
+// before any cluster work: the same nil/closed/ownership rules PreflightScale
+// has, plus a phase selection that would silently mean something other than
+// what the method does.
+func TestValidateScale_RejectsBadInput(t *testing.T) {
+	t.Parallel()
+
+	validClient := newClientForBundleTest(t)
+	validRecipe := newRecipeResultForBundleTest(validClient,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	closed := newClientForBundleTest(t)
+	closedRecipe := newRecipeResultForBundleTest(closed,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	noOptIn := newRecipeResultForBundleTest(validClient,
+		[]recipe.ComponentRef{{Name: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "gpu-operator", Kind: "Helm"}},
+	)
+	noOptIn.internal = noOptIn.internal.WithResolvedValues(map[string]map[string]any{
+		"gpu-operator": {"devicePlugin": map[string]any{"enabled": true}},
+	})
+
+	tests := []struct {
+		name    string
+		client  *Client
+		recipe  *RecipeResult
+		opts    []ValidateOption
+		wantMsg string
+	}{
+		{"nil client", nil, validRecipe, nil, ""},
+		{"nil recipe", validClient, nil, nil, ""},
+		// Both carry a message: every guard in ValidateScale reports
+		// ErrCodeInvalidRequest, so a code-only assertion passes when the
+		// guard it names is deleted and the next one fires instead.
+		{"recipe missing internal", validClient, &RecipeResult{Name: "no-internal"}, nil,
+			"no internal recipe state"},
+		{"closed client", closed, closedRecipe, nil, "already closed"},
+		{"another phase requested", validClient, noOptIn,
+			[]ValidateOption{WithValidationPhases(PhaseDeployment)}, "runs the scale phase alone"},
+		{"scale among other phases", validClient, noOptIn,
+			[]ValidateOption{WithValidationPhases(PhaseScale, PhaseConformance)}, "runs the scale phase alone"},
+		{"recipe without a scale opt-in", validClient, noOptIn,
+			[]ValidateOption{WithValidationNoCluster(true)}, "explicit opt-in"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result, err := tt.client.ValidateScale(context.Background(), tt.recipe, tt.opts...)
+			if result != nil {
+				t.Errorf("ValidateScale() returned a result for a rejected run: %+v", result)
+			}
+			if tt.wantMsg == "" {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+
+	t.Run("nil context", func(t *testing.T) {
+		t.Parallel()
+		//nolint:staticcheck // SA1012: a nil context is the case under test.
+		_, err := validClient.ValidateScale(nil, validRecipe)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	})
+
+	t.Run("recipe owned by another client", func(t *testing.T) {
+		t.Parallel()
+		other := newClientForBundleTest(t)
+		_, err := other.ValidateScale(context.Background(), validRecipe)
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "different Client")
+	})
+
+	// WithValidationPhases(PhaseScale) says exactly what the method does, so
+	// it must pass the guard and fail on the recipe instead.
+	t.Run("scale requested explicitly", func(t *testing.T) {
+		t.Parallel()
+		_, err := validClient.ValidateScale(context.Background(), noOptIn,
+			WithValidationPhases(PhaseScale), WithValidationNoCluster(true))
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "explicit opt-in")
+	})
+}

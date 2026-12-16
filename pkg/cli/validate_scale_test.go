@@ -15,6 +15,8 @@
 package cli
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
@@ -86,6 +90,35 @@ func runScaleValidateWithSnapshot(t *testing.T, validation string, withSnapshot 
 	return string(report), err
 }
 
+// unreachableKubeconfig writes a kubeconfig pointing at a refused endpoint and
+// returns its path, so a run that reaches the cluster fails immediately and
+// visibly rather than being indistinguishable from one that never tried.
+func unreachableKubeconfig(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	const doc = `apiVersion: v1
+kind: Config
+clusters:
+  - name: unreachable
+    cluster:
+      server: https://127.0.0.1:1
+contexts:
+  - name: unreachable
+    context:
+      cluster: unreachable
+      user: unreachable
+current-context: unreachable
+users:
+  - name: unreachable
+    user:
+      token: fake-token
+`
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 const scaleOptIn = "validation:\n  scale:\n    checks: [cli-scenario]\n"
 
 func TestValidateScaleNoClusterReportsSkipped(t *testing.T) {
@@ -103,8 +136,8 @@ func TestValidateScaleNoClusterReportsSkipped(t *testing.T) {
 
 func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 	// No --no-cluster and a snapshot supplied, so a run that got past the
-	// preflight would try to reach the cluster. The CLI cannot yet record the
-	// environment a live scale run must name, so the gate that stops it is
+	// preflight would try to reach the cluster. Without --environment there is
+	// nothing to record the measured cluster as, so the gate that stops it is
 	// that requirement, reached before any capture and not a retryable
 	// unavailable code.
 	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale")
@@ -121,28 +154,7 @@ func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 // scalePreflight. The kubeconfig points at a refused endpoint, so a run that
 // got past the preflight would fail with an unreachable API server instead.
 func TestValidateScaleLiveWithoutSnapshotNeverContactsCluster(t *testing.T) {
-	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
-	const unreachable = `apiVersion: v1
-kind: Config
-clusters:
-  - name: unreachable
-    cluster:
-      server: https://127.0.0.1:1
-contexts:
-  - name: unreachable
-    context:
-      cluster: unreachable
-      user: unreachable
-current-context: unreachable
-users:
-  - name: unreachable
-    user:
-      token: fake-token
-`
-	if err := os.WriteFile(kubeconfig, []byte(unreachable), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv("KUBECONFIG", unreachableKubeconfig(t))
 
 	tests := []struct {
 		name       string
@@ -237,10 +249,139 @@ func TestValidatePhaseFlagUsageMentionsScale(t *testing.T) {
 
 func TestValidateScaleFlagsIgnoresOtherSelections(t *testing.T) {
 	// A selection that is not scale-only is judged by the existing guards.
+	in := scaleFlagInputs{
+		explicitAttest: true,
+		evidence:       &recipeEvidenceConfig{},
+		skipChecks:     []string{"x"},
+		nodeSelector:   map[string]string{"a": "b"},
+		bundleDir:      "bundle",
+	}
 	for _, phases := range [][]validator.Phase{nil, {validator.PhaseDeployment}} {
-		if err := validateScaleFlags(phases, true, &recipeEvidenceConfig{}, []string{"x"}, map[string]string{"a": "b"}, nil, "bundle"); err != nil {
+		if err := validateScaleFlags(phases, in); err != nil {
 			t.Errorf("validateScaleFlags(%v) = %v, want nil", phases, err)
 		}
+	}
+}
+
+// TestValidateScaleOnlyFlagsRejectedElsewhere is the other direction of the
+// matrix: the scale phase's own inputs are refused for a selection that does
+// not run the phase, rather than accepted and ignored. Silently ignoring
+// --environment would let an operator believe a deployment run recorded the
+// cluster it ran against.
+func TestValidateScaleOnlyFlagsRejectedElsewhere(t *testing.T) {
+	tests := []struct {
+		name string
+		in   scaleFlagInputs
+		want string
+	}{
+		{"environment", scaleFlagInputs{environment: "lab"}, "--environment (and spec.validate.scale.environment) applies only to --phase scale"},
+		{"runner node selector", scaleFlagInputs{runnerNodeSelector: map[string]string{"a": "b"}},
+			"--scale-runner-node-selector (and spec.validate.scale.runnerNodeSelector) applies only to --phase scale"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, phases := range [][]validator.Phase{nil, {validator.PhaseDeployment}, {validator.PhaseScale, validator.PhaseDeployment}} {
+				t.Run(fmt.Sprint(phases), func(t *testing.T) {
+					errorstest.WantError(t, validateScaleFlags(phases, tt.in), errors.ErrCodeInvalidRequest, tt.want)
+				})
+			}
+			if err := validateScaleFlags([]validator.Phase{validator.PhaseScale}, tt.in); err != nil {
+				t.Errorf("validateScaleFlags(scale) = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// TestValidateScaleRunnerNodeSelectorRejectsMalformedEntry pins that a
+// key=value typo fails the run rather than being warned about and dropped: a
+// dropped selector places the disruptive runner on whatever node the scheduler
+// picks, which is the one outcome the flag exists to prevent.
+func TestValidateScaleRunnerNodeSelectorRejectsMalformedEntry(t *testing.T) {
+	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale", "--no-cluster",
+		"--scale-runner-node-selector", "not-a-pair")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "invalid --scale-runner-node-selector")
+}
+
+// TestValidateScaleNoClusterNeedsNoSnapshot pins ADR-033's snapshot-free
+// execution at the CLI boundary: scale scenarios read no snapshot, so the run
+// neither requires --snapshot nor falls through to the agent that would
+// otherwise stand in for it.
+func TestValidateScaleNoClusterNeedsNoSnapshot(t *testing.T) {
+	report, err := runScaleValidateWithSnapshot(t, scaleOptIn, false, "--phase", "scale", "--no-cluster")
+	if err != nil {
+		t.Fatalf("validate --phase scale --no-cluster without --snapshot: %v", err)
+	}
+	if !strings.Contains(report, "cli-scenario") || !strings.Contains(report, "skipped") {
+		t.Errorf("report does not list the scenario as skipped:\n%s", report)
+	}
+}
+
+// TestValidateScaleEnvironmentRejections pins that a value the run cannot
+// record is rejected before any cluster contact, with --no-cluster so the
+// verdict is the environment's own and not the cluster's. An omitted
+// environment is accepted here precisely because --no-cluster measures
+// nothing.
+func TestValidateScaleEnvironmentRejections(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment string
+		want        string
+	}{
+		{"blank", "   ", "is blank"},
+		{"multi-line", "eks us-east-1\nsecond line", "must be a single line"},
+		{"too long", strings.Repeat("a", defaults.ScaleEnvironmentMaxBytes+1), "above the"},
+		{"control characters", "eks\tus-east-1", "no control characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale", "--no-cluster",
+				"--environment", tt.environment)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+// TestValidateScaleNoClusterRecordsTheEnvironment pins that a --no-cluster run
+// still records an environment it was given, so a rehearsal and the live run
+// that follows carry the same string.
+func TestValidateScaleNoClusterRecordsTheEnvironment(t *testing.T) {
+	report, err := runScaleValidate(t, scaleOptIn, "--phase", "scale", "--no-cluster",
+		"--environment", "  kind aicr-scale-lab  ")
+	if err != nil {
+		t.Fatalf("validate --phase scale --no-cluster --environment: %v", err)
+	}
+	if !strings.Contains(report, "kind aicr-scale-lab") {
+		t.Errorf("report does not carry the recorded environment:\n%s", report)
+	}
+	// The padded input contains the trimmed string, so the check above passes
+	// whether or not the value was trimmed. This is what pins the trim.
+	if strings.Contains(report, "  kind aicr-scale-lab") {
+		t.Errorf("the recorded environment kept its padding:\n%s", report)
+	}
+}
+
+// TestValidateScaleLiveWithEnvironmentReachesTheCluster is the point of this
+// change: with the environment recorded, a live scale run is no longer
+// rejected up front. The kubeconfig points at a refused endpoint, so what it
+// fails on now is the cluster, not the contract -- which an INVALID_REQUEST
+// would still mean.
+func TestValidateScaleLiveWithEnvironmentReachesTheCluster(t *testing.T) {
+	t.Setenv("KUBECONFIG", unreachableKubeconfig(t))
+	_, err := runScaleValidateWithSnapshot(t, scaleOptIn, false, "--phase", "scale",
+		"--environment", "kind aicr-scale-lab")
+	if err == nil {
+		t.Fatal("a live scale run against an unreachable cluster returned nil")
+	}
+	if got := errorstest.ReportedCode(err); got == errors.ErrCodeInvalidRequest {
+		t.Fatalf("live scale run still rejected as invalid input: %v", err)
+	}
+	if strings.Contains(err.Error(), "must record the environment") {
+		t.Fatalf("the recorded environment was not seen by the preflight: %v", err)
+	}
+	// Without this the test passes for a run that never dialed at all, which
+	// is the regression it exists to catch.
+	if !strings.Contains(err.Error(), "127.0.0.1:1") && !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("the run failed before it reached the API server: %v", err)
 	}
 }
 
@@ -275,6 +416,141 @@ func TestValidateScaleRejectsImageRefsBeforeProbingTarget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := runScaleValidate(t, scaleOptIn, tt.args...)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "not recipe evidence")
+		})
+	}
+}
+
+// scaleConfig writes an AICRConfig carrying a spec.validate.scale section and
+// returns its path.
+func scaleConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	doc := "apiVersion: aicr.run/v1beta1\nkind: AICRConfig\nmetadata:\n  name: test\nspec:\n  validate:\n    scale:\n" + body
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestValidateScaleConfigEnvironmentReachesTheRun pins that
+// spec.validate.scale is decoded (ADR-022 strict decoding accepts it) and
+// reaches the run, so a lane can record its environment in version control
+// rather than retyping it on every invocation. The selector travels the same
+// way but is unobservable in a --no-cluster report; TestResolveScaleRunOptions
+// carries it.
+func TestValidateScaleConfigEnvironmentReachesTheRun(t *testing.T) {
+	path := scaleConfig(t, "      environment: kind aicr-scale-lab\n      runnerNodeSelector:\n        my-org/scale-runner: \"true\"\n")
+	report, err := runScaleValidate(t, scaleOptIn, "--config", path, "--phase", "scale", "--no-cluster")
+	if err != nil {
+		t.Fatalf("validate --config --phase scale --no-cluster: %v", err)
+	}
+	if !strings.Contains(report, "kind aicr-scale-lab") {
+		t.Errorf("report does not carry the config-supplied environment:\n%s", report)
+	}
+}
+
+// TestValidateScaleConfigKeysRejectedForOtherPhases pins that the rejection
+// names the config key, so an operator who set it in a file is not told to drop
+// a flag they never passed.
+func TestValidateScaleConfigKeysRejectedForOtherPhases(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"environment", "      environment: kind aicr-scale-lab\n", "spec.validate.scale.environment"},
+		{"runner node selector", "      runnerNodeSelector:\n        my-org/scale-runner: \"true\"\n",
+			"spec.validate.scale.runnerNodeSelector"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runScaleValidate(t, scaleOptIn, "--config", scaleConfig(t, tt.body),
+				"--phase", "deployment", "--no-cluster")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+// TestValidateScaleConfigRejectsUnknownKey pins ADR-022 strict decoding over
+// the new section: a misspelled key fails the run rather than being silently
+// dropped, which would leave a live run without the environment it believes it
+// recorded.
+func TestValidateScaleConfigRejectsUnknownKey(t *testing.T) {
+	_, err := runScaleValidate(t, scaleOptIn, "--config", scaleConfig(t, "      environmant: kind\n"),
+		"--phase", "scale", "--no-cluster")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "environmant")
+}
+
+// The runner node selector's VALUE has exactly one hop in this package:
+// resolveScaleRunOptions to WithValidationScaleRunnerNodeSelector. Nothing
+// downstream of the CLI can catch a swap for the agent's node selector or a
+// dropped field, and the consequence is the one outcome the flag exists to
+// prevent -- a disruptive runner placed wherever the scheduler likes. The
+// precedence between the flag and the config key has the same single hop.
+func TestResolveScaleRunOptions(t *testing.T) {
+	flags := []cli.Flag{
+		&cli.StringFlag{Name: flagEnvironment},
+		&cli.StringSliceFlag{Name: flagScaleRunnerNodeSelector},
+	}
+	tests := []struct {
+		name         string
+		args         []string
+		settings     aicr.ValidateSettings
+		wantEnv      string
+		wantSelector map[string]string
+		wantErr      bool
+	}{
+		{
+			name:         "flag only",
+			args:         []string{"--environment", "eks lab", "--scale-runner-node-selector", "pool=cpu"},
+			wantEnv:      "eks lab",
+			wantSelector: map[string]string{"pool": "cpu"},
+		},
+		{
+			name:         "config only",
+			settings:     aicr.ValidateSettings{ScaleEnvironment: "aks lab", ScaleRunnerNodeSelector: map[string]string{"pool": "ops"}},
+			wantEnv:      "aks lab",
+			wantSelector: map[string]string{"pool": "ops"},
+		},
+		{
+			name:         "flag over config",
+			args:         []string{"--environment", "eks lab", "--scale-runner-node-selector", "pool=cpu"},
+			settings:     aicr.ValidateSettings{ScaleEnvironment: "aks lab", ScaleRunnerNodeSelector: map[string]string{"pool": "ops"}},
+			wantEnv:      "eks lab",
+			wantSelector: map[string]string{"pool": "cpu"},
+		},
+		{
+			name: "neither",
+		},
+		{
+			name:    "a blank environment is not an absent one",
+			args:    []string{"--environment", "   "},
+			wantErr: true,
+		},
+		{
+			name:    "a malformed selector entry",
+			args:    []string{"--scale-runner-node-selector", "not-a-pair"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runWith(t, flags, tt.args, func(c *cli.Command) {
+				got, err := resolveScaleRunOptions(c, tt.settings)
+				if (err != nil) != tt.wantErr {
+					t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+				}
+				if tt.wantErr {
+					errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+					return
+				}
+				if got.environment != tt.wantEnv {
+					t.Errorf("environment = %q, want %q", got.environment, tt.wantEnv)
+				}
+				if !maps.Equal(got.runnerNodeSelector, tt.wantSelector) {
+					t.Errorf("runnerNodeSelector = %v, want %v", got.runnerNodeSelector, tt.wantSelector)
+				}
+			})
 		})
 	}
 }
