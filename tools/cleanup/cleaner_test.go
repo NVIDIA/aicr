@@ -721,9 +721,9 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 				})
 			},
-			wantErr: []string{"skipped: CRD deletion: listing CRDs failed"},
+			wantErr: []string{"skipped: CRD deletion: listing CRDs failed ([INTERNAL] list CRDs: apiserver restarting)"},
 			wantOutput: []string{
-				`skipped="[CRD deletion: listing CRDs failed (`,
+				`skipped="[CRD deletion: listing CRDs failed ([INTERNAL] list CRDs: apiserver restarting)]"`,
 			},
 		},
 		{
@@ -734,7 +734,24 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 				})
 			},
-			wantErr: []string{"skipped: validator artifact sweep of clusterrolebindings: listing failed"},
+			wantErr: []string{"skipped: validator artifact sweep of clusterrolebindings: listing failed (apiserver restarting)"},
+			wantOutput: []string{
+				`skipped="[validator artifact sweep of clusterrolebindings: listing failed (apiserver restarting)]"`,
+			},
+		},
+		{
+			name: "namespaced artifact sweep list fails",
+			opts: options{assumeYes: true, keepNamespaces: true},
+			setup: func(f *fixture) {
+				f.dyn.PrependReactor("list", jobGVR.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+					if action.GetNamespace() == defaults.ValidationNamespace {
+						return true, nil, apierrors.NewForbidden(jobGVR.GroupResource(), "", stderrors.New("denied"))
+					}
+					return false, nil, nil
+				})
+			},
+			wantErr: []string{"skipped: validator artifact sweep of jobs in " + defaults.ValidationNamespace + ": listing failed (",
+				"is forbidden"},
 		},
 		{
 			name: "check namespace list fails",
@@ -744,7 +761,10 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 				})
 			},
-			wantErr: []string{"skipped: check namespace sweep: listing namespaces failed"},
+			wantErr: []string{"skipped: check namespace sweep: listing namespaces failed (apiserver restarting)"},
+			wantOutput: []string{
+				`skipped="[check namespace sweep: listing namespaces failed (apiserver restarting)]"`,
+			},
 		},
 		{
 			name: "dry run never fails on a skipped list",
@@ -1273,21 +1293,41 @@ func TestDeleteObjectReportsFailures(t *testing.T) {
 }
 
 func TestRemoveValidatorArtifactsRecordsFailedDelete(t *testing.T) {
-	role := &unstructured.Unstructured{}
-	role.SetAPIVersion("rbac.authorization.k8s.io/v1")
-	role.SetKind("ClusterRole")
-	role.SetName("aicr-validator-run1")
-	f := newFixture(nil, role)
-	f.dyn.PrependReactor("delete", clusterRoleGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
-	})
-	c := f.cleaner(options{assumeYes: true})
+	object := func(apiVersion, kind, ns, name string, labels map[string]string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetAPIVersion(apiVersion)
+		u.SetKind(kind)
+		u.SetNamespace(ns)
+		u.SetName(name)
+		u.SetLabels(labels)
+		return u
+	}
+	agent := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueSnapshotAgent}
+	tests := []struct {
+		name string
+		obj  *unstructured.Unstructured
+		gvr  schema.GroupVersionResource
+		want string
+	}{
+		{"cluster-scoped", object("rbac.authorization.k8s.io/v1", "ClusterRole", "", "aicr-validator-run1", nil), clusterRoleGVR,
+			"validator artifact sweep of clusterroles: deleting aicr-validator-run1 failed"},
+		{"namespaced", object("batch/v1", "Job", defaults.GPUOperatorNamespace, "aicr-run1", agent), jobGVR,
+			"validator artifact sweep of jobs in " + defaults.GPUOperatorNamespace + ": deleting aicr-run1 failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(nil, tt.obj)
+			f.dyn.PrependReactor("delete", tt.gvr.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+			})
+			c := f.cleaner(options{assumeYes: true})
 
-	c.removeValidatorArtifacts(context.Background(), nil)
+			c.removeValidatorArtifacts(context.Background(), nil)
 
-	want := []string{"validator artifact sweep: deleting clusterroles aicr-validator-run1 failed"}
-	if !slices.Equal(c.skipped, want) {
-		t.Errorf("skipped = %q, want %q", c.skipped, want)
+			if !slices.Equal(c.skipped, []string{tt.want}) {
+				t.Errorf("skipped = %q, want [%q]", c.skipped, tt.want)
+			}
+		})
 	}
 }
 

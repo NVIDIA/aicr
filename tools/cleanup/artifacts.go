@@ -104,6 +104,14 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases [
 	return nil
 }
 
+// where names the sweep's resource, and its namespace when it has one.
+func (s sweep) where() string {
+	if s.namespace == "" {
+		return s.gvr.Resource
+	}
+	return s.gvr.Resource + " in " + s.namespace
+}
+
 func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 	res := c.dyn.Resource(s.gvr).Namespace(s.namespace)
 	listCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
@@ -111,7 +119,7 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 	cancel()
 	if err != nil {
 		c.log.Warn("could not list objects, skipping", "resource", s.gvr.Resource, "error", err)
-		c.skip("validator artifact sweep of "+s.gvr.Resource+": listing failed", err)
+		c.skip("validator artifact sweep of "+s.where()+": listing failed", err)
 		return
 	}
 	background := metav1.DeletePropagationBackground
@@ -127,7 +135,7 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 			return res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
 		})
 		if !deleted {
-			c.skip("validator artifact sweep: deleting "+s.gvr.Resource+" "+obj.GetName()+" failed", nil)
+			c.skip("validator artifact sweep of "+s.where()+": deleting "+obj.GetName()+" failed", nil)
 		}
 	}
 }

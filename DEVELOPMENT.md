@@ -864,7 +864,7 @@ Some namespaces are kept without any flag:
 - A namespace, `aicr-validation` included, holding an AICR release whose
   `helm uninstall` failed and whose record may remain. Deleting the namespace
   would delete the record, and the next run would delete the release's CRDs.
-  See "Workloads That Outlive Their Operator" below.
+  See [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete) below.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
@@ -976,6 +976,8 @@ Service is gone: deleting any namespace hangs until its operator is
 reinstalled. Reinstall the operator before deleting namespaces, or run with
 `--keep-namespaces` as well.
 
+### When Cleanup Ends Incomplete
+
 Cleanup ends by checking once more for every CRD and namespace it tried to
 delete, `aicr-validation` included, and for each CRD whose delete call failed,
 since the API server may have accepted it. It names each object left:
@@ -1005,8 +1007,11 @@ despite the failure blocks neither.
 
 A list that fails skips its step but does not stop cleanup, which goes on
 through the later phases. This covers listing CRDs (phase 3 deletes none),
-each validator artifact sweep, and listing namespaces for the per-run check
-namespaces. A validator artifact whose delete fails counts the same way.
+each validator artifact sweep, and listing namespaces to find the per-run
+`gang-scheduling-test-*` namespaces conformance checks leave behind. A
+validator artifact whose delete fails counts the same way. Each skipped step
+is named with the namespace it ran in, when it has one, and the error that
+caused it.
 
 When any uninstall failed, any object is left, or any step was skipped,
 cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup

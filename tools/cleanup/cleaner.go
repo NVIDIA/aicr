@@ -993,7 +993,8 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 }
 
 // checkNamespaces returns the sorted per-run namespaces conformance checks
-// left behind. When the list fails it logs a warning and returns nil.
+// left behind. When the list fails it logs a warning, records the skipped
+// sweep, and returns nil.
 func (c *cleaner) checkNamespaces(ctx context.Context) []string {
 	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 	defer cancel()
