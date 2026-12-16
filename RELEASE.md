@@ -252,7 +252,7 @@ Every release must pass these automated gates before artifacts are published:
 
 Container builds first publish only a run-unique
 `candidate-<run-id>-<run-attempt>` tag. Version aliases, `latest`, and the
-public GitHub release stay unchanged until all seven candidate digests pass
+public GitHub release stay unchanged until all eight candidate digests pass
 their gates (resolution, image and source checks, and attestation). Homebrew
 publication starts only after the GitHub release is public. If a gate fails,
 the candidate tags stay available for diagnosis but are not promoted.
@@ -446,7 +446,7 @@ published attestations match a current release.
 Tag Push --> CI --> Candidate Images --> Resolve Digests --> Scan + Attest --> Promote Aliases --> Publish
 ```
 
-The workflow resolves one authoritative seven-image digest map, checks both
+The workflow resolves one authoritative eight-image digest map, checks both
 architectures of each digest and the tagged commit's dependency licenses and
 CodeQL alerts (see [Release Checks](#release-checks)), signs the results on
 each platform digest, and generates provenance and per-platform SBOMs before
@@ -458,8 +458,8 @@ public, even if registry aliases were changed out of band.
 
 Promotion (`promote-images`) runs after `release-check`, which requires
 resolution, the image and source checks with their signed results, and
-attestation to succeed. It creates and verifies all seven immutable version
-aliases before a stable release touches `latest`. Promotion across seven GHCR
+attestation to succeed. It creates and verifies all eight immutable version
+aliases before a stable release touches `latest`. Promotion across eight GHCR
 repositories is not transactional, so a registry failure while updating
 `latest` can leave a mix of prior and current aliases. Re-running the failed jobs with the same candidate is
 idempotent and finishes only the remaining aliases. A repository-wide
@@ -469,7 +469,7 @@ to the intended release before retrying.
 
 ### Release Checks
 
-Each of the seven release images is checked on both architectures before
+Each of the eight release images is checked on both architectures before
 promotion, by its candidate digest (`image-checks`,
 `.github/workflows/check-images.yaml`). `tools/image-unpack` verifies every
 blob against its digest and unpacks each layer separately, so files a later
@@ -521,7 +521,7 @@ a reason clears on a rerun of the failed jobs.
 Once all five checks pass, the results are signed on each platform's manifest
 digest as an in-toto Test Result attestation
 (`.github/actions/check-results-attest`). `check-images.yaml`, which ran all
-five checks, signs the seven images' results and pushes them to the registry
+five checks, signs the eight images' results and pushes them to the registry
 beside the image. The subject is the platform manifest the signing job
 resolves itself from the index, and the summary must name the same one. The
 predicate embeds `checks.json` and `source-checks.json` and binds
@@ -565,6 +565,7 @@ images are pinned in `.ko.yaml` and each validator's Dockerfile.
 | `ghcr.io/nvidia/aicr-validators/performance` | Performance validator |
 | `ghcr.io/nvidia/aicr-validators/conformance` | Conformance validator |
 | `ghcr.io/nvidia/aicr-validators/aiperf-bench` | AIPerf benchmark runner |
+| `ghcr.io/nvidia/aicr-validators/scale` | Scale validator (kube-burner load generator) |
 
 Stable releases promote `vX.Y.Z` and `latest`; pre-releases promote
 `vX.Y.Z-rcN` but never `latest`. Non-promoted
@@ -573,7 +574,7 @@ diagnosis, and recovery.
 
 ### Supply Chain
 
-Every release includes, for the AICR binaries and the seven images above:
+Every release includes, for the AICR binaries and the eight images above:
 
 - **SLSA Build Level 3 Provenance**: verifiable image build attestations (provenance v1), generated from a reusable workflow
 - **SBOM**: SPDX for the release binaries, CycloneDX for the container images
@@ -628,7 +629,8 @@ TAG=$(gh release view --repo NVIDIA/aicr --json tagName -q .tagName)
 # GitHub CLI: --source-ref binds the attestation to this tag
 for image in aicr aicrd aicr-gate \
   aicr-validators/deployment aicr-validators/performance \
-  aicr-validators/conformance aicr-validators/aiperf-bench; do
+  aicr-validators/conformance aicr-validators/aiperf-bench \
+  aicr-validators/scale; do
   digest=$(crane digest "ghcr.io/nvidia/${image}:${TAG}")
   gh attestation verify "oci://ghcr.io/nvidia/${image}@${digest}" \
     --repo NVIDIA/aicr \

@@ -31,7 +31,7 @@ env:
   # Keep in sync with build-docker matrix.phase. `aiperf-bench` is an ancillary
   # benchmark runner image (not a Go validator binary) used by the
   # inference-perf check.
-  VALIDATOR_PHASES: "deployment performance conformance aiperf-bench"
+  VALIDATOR_PHASES: "deployment performance conformance scale aiperf-bench"
   # Readiness-gate image (gate CLI only; assertions run in-process via
   # pkg/chainsaw since #2038 dropped the embedded chainsaw binary). Built like a validator
   # — native per-arch Dockerfile build, multi-arch manifest, scan, attest — but
@@ -290,7 +290,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [deployment, performance, conformance, aiperf-bench]  # keep in sync with VALIDATOR_PHASES
+        phase: [deployment, performance, conformance, scale, aiperf-bench]  # keep in sync with VALIDATOR_PHASES
         arch: [amd64, arm64]
         include:
           - arch: amd64

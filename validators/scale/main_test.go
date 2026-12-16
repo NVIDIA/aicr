@@ -1,0 +1,279 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
+	"aicr.run/validators"
+)
+
+const (
+	testRunID    = "run-0123456789abcdef"
+	testScenario = "controller-stability"
+)
+
+// newTestContext builds the validator Context a check runs under, with a fake
+// cluster holding objects. The snapshot stays nil: the scale phase runs
+// without one.
+func newTestContext(t *testing.T, refs []recipe.ComponentRef, objects ...runtime.Object) *validators.Context {
+	t.Helper()
+	clientset := k8sfake.NewSimpleClientset(objects...)
+	input := v1.NewValidationInput()
+	input.ComponentRefs = refs
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	return &validators.Context{
+		Ctx:             ctx,
+		Cancel:          cancel,
+		Clientset:       clientset,
+		ValidationInput: input,
+		Namespace:       "aicr-validation",
+	}
+}
+
+// serveKinds registers the API resources the restriction checks read. name is
+// the plural resource and namespaced says whether deleting a namespace
+// reclaims it.
+func serveKinds(t *testing.T, c *validators.Context, groupVersion string, kinds map[string]bool) {
+	t.Helper()
+	disc, ok := c.Clientset.Discovery().(*fakediscovery.FakeDiscovery)
+	if !ok {
+		t.Fatalf("discovery is %T, want the fake", c.Clientset.Discovery())
+	}
+	list := &metav1.APIResourceList{GroupVersion: groupVersion}
+	for kind, namespaced := range kinds {
+		list.APIResources = append(list.APIResources, metav1.APIResource{
+			Name:       kind + "s",
+			Kind:       kind,
+			Namespaced: namespaced,
+		})
+	}
+	disc.Resources = append(disc.Resources, list)
+}
+
+// newTestRun builds a run over entry, with the fake cluster serving a
+// namespaced Pod kind unless the caller registers something else.
+func newTestRun(t *testing.T, entry v1.ScaleEntry, refs []recipe.ComponentRef, objects ...runtime.Object) *scaleRun {
+	t.Helper()
+	c := newTestContext(t, refs, objects...)
+	serveKinds(t, c, "v1", map[string]bool{"Pod": true, "Namespace": false})
+	t.Setenv(runIDEnv, testRunID)
+	run, err := newScaleRun(c, v1.NewScaleDefinition(entry, "", nil))
+	if err != nil {
+		t.Fatalf("newScaleRun: %v", err)
+	}
+	return run
+}
+
+// baseEntry is a minimal well-formed scenario: one create-only job of one
+// inline Pod template.
+func baseEntry() v1.ScaleEntry {
+	return v1.ScaleEntry{
+		Name:              testScenario,
+		Timeout:           10 * time.Minute,
+		Runner:            v1.ScaleRunner{Type: v1.ScaleRunnerKubeBurner, Config: runnerConfigMap(podTemplate)},
+		DisruptiveActions: []v1.DisruptiveAction{},
+	}
+}
+
+const podTemplate = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: load-{{.Replica}}\nspec:\n  containers: []\n"
+
+func runnerConfigMap(template string) map[string]any {
+	return map[string]any{
+		"jobs": []any{
+			map[string]any{
+				"name":       "create-pods",
+				"iterations": 2,
+				"objects": []any{
+					map[string]any{"replicas": 1, "template": template},
+				},
+			},
+		},
+	}
+}
+
+// A run must be able to name the namespaces it creates, because `aicr sweep`
+// reclaims them by reconstructing that name from the run ID.
+func TestNewScaleRunRequiresARunID(t *testing.T) {
+	c := newTestContext(t, nil)
+	t.Setenv(runIDEnv, "")
+	_, err := newScaleRun(c, v1.NewScaleDefinition(baseEntry(), "", nil))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, runIDEnv)
+}
+
+// The namespace a run derives is one `aicr sweep` accepts, which is what
+// makes an interrupted run recoverable.
+func TestScaleRunDerivesASweepableNamespace(t *testing.T) {
+	run := newTestRun(t, baseEntry(), nil)
+	if !v1.IsScaleLoadNamespace(run.namespace, testRunID, testScenario) {
+		t.Errorf("namespace %q does not reconstruct for run %q check %q", run.namespace, testRunID, testScenario)
+	}
+	if !ownedNamespace(run.namespace, testRunID, testScenario) {
+		t.Errorf("ownedNamespace(%q) = false", run.namespace)
+	}
+	if ownedNamespace("kube-system", testRunID, testScenario) {
+		t.Error("ownedNamespace accepted a namespace this run did not derive")
+	}
+}
+
+// Until the orchestrator carries scale scenarios in the validation input, the
+// check must refuse rather than invent a definition: the definition is what
+// the digest binds and what says which objects the run may create.
+func TestScenarioFromInputFailsClosed(t *testing.T) {
+	c := newTestContext(t, nil)
+	_, err := scenarioFromInput(c, testScenario)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, testScenario)
+}
+
+// The image dispatches on the runner type, so a scenario naming a runner it
+// does not ship never runs the wrong one.
+func TestScaleRunnersCoverEveryRunnerThisBuildDeclares(t *testing.T) {
+	runners := scaleRunners()
+	for _, declared := range v1.ScaleRunnerTypes() {
+		if _, ok := runners[declared]; !ok {
+			t.Errorf("no entry point for declared runner %q", declared)
+		}
+	}
+	if len(runners) != len(v1.ScaleRunnerTypes()) {
+		t.Errorf("the image ships %d runners, the build declares %d", len(runners), len(v1.ScaleRunnerTypes()))
+	}
+}
+
+// A Job with no scenario name has nothing to run, and the scenario it was
+// given must be the one it loaded.
+func TestRunKubeBurnerRejectsAMissingOrMismatchedScenario(t *testing.T) {
+	tests := []struct {
+		name     string
+		scenario string
+		loaded   string
+		want     string
+	}{
+		{name: "no scenario named", scenario: "", want: scenarioEnv},
+		{name: "a definition for another scenario", scenario: testScenario, loaded: "other", want: "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestContext(t, nil)
+			t.Setenv(scenarioEnv, tt.scenario)
+			t.Setenv(runIDEnv, testRunID)
+			restore := loadScenario
+			t.Cleanup(func() { loadScenario = restore })
+			loadScenario = func(*validators.Context, string) (v1.ScaleDefinition, error) {
+				entry := baseEntry()
+				entry.Name = tt.loaded
+				return v1.NewScaleDefinition(entry, "", nil), nil
+			}
+			err := runKubeBurner(c)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+// A scenario whose prerequisite does not hold was never evaluated, so it is
+// skipped with the reason rather than failed: a cluster that cannot run a
+// scenario has not disproved its claim (ADR-033).
+func TestUnmetPrerequisiteSkips(t *testing.T) {
+	entry := baseEntry()
+	entry.Prerequisites = []v1.ScalePrerequisite{
+		{Kind: v1.ScalePrerequisiteComponentReady, ComponentRef: "gpu-operator"},
+	}
+	refs := []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+	run := newTestRun(t, entry, refs)
+
+	reason, unmet, err := run.unmetPrerequisite()
+	if err != nil {
+		t.Fatalf("unmetPrerequisite: %v", err)
+	}
+	if !unmet {
+		t.Fatal("unmet = false, want true when the component has no pod")
+	}
+	if reason == "" {
+		t.Error("the skip carries no reason")
+	}
+}
+
+// The snapshot prerequisite names a capability no release has. It is rejected
+// by name rather than silently running without the snapshot it asked for.
+func TestSnapshotPrerequisiteIsRejected(t *testing.T) {
+	entry := baseEntry()
+	entry.Prerequisites = []v1.ScalePrerequisite{{Kind: v1.ScalePrerequisiteSnapshot}}
+	run := newTestRun(t, entry, nil)
+
+	_, _, err := run.unmetPrerequisite()
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "3253")
+}
+
+// An unreadable cluster is not an unmet prerequisite: reporting it as one
+// would turn a broken connection into a skipped claim.
+func TestComponentPrerequisiteNeedsANamespace(t *testing.T) {
+	entry := baseEntry()
+	entry.Prerequisites = []v1.ScalePrerequisite{
+		{Kind: v1.ScalePrerequisiteComponentReady, ComponentRef: "absent"},
+	}
+	run := newTestRun(t, entry, nil)
+
+	_, unmet, err := run.unmetPrerequisite()
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "absent")
+	if unmet {
+		t.Error("unmet = true, want false: the scenario was rejected, not skipped")
+	}
+}
+
+// A prerequisite whose component is ready lets the scenario run.
+func TestReadyComponentPrerequisiteHolds(t *testing.T) {
+	entry := baseEntry()
+	entry.Prerequisites = []v1.ScalePrerequisite{
+		{Kind: v1.ScalePrerequisiteComponentReady, ComponentRef: "gpu-operator"},
+		{Kind: v1.ScalePrerequisiteAPIGroupServed, APIGroup: ""},
+	}
+	refs := []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+	run := newTestRun(t, entry, refs, readyPod("gpu-operator", "controller"))
+	disc, ok := run.ctx.Clientset.Discovery().(*fakediscovery.FakeDiscovery)
+	if !ok {
+		t.Fatalf("discovery is %T, want the fake", run.ctx.Clientset.Discovery())
+	}
+	disc.Resources = append(disc.Resources, &metav1.APIResourceList{GroupVersion: "v1"})
+
+	reason, unmet, err := run.unmetPrerequisite()
+	if err != nil {
+		t.Fatalf("unmetPrerequisite: %v", err)
+	}
+	if unmet {
+		t.Errorf("unmet = true (%s), want false", reason)
+	}
+}
+
+func readyPod(namespace, name string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+}

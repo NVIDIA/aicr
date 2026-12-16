@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-readonly EXPECTED_KEYS_JSON='["aicr","aicrd","aiperf-bench","conformance","deployment","gate","performance"]'
+readonly EXPECTED_KEYS_JSON='["aicr","aicrd","aiperf-bench","conformance","deployment","gate","performance","scale"]'
 readonly RELEASE_TAG_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
 readonly PINNED_V0170_AICR='sha256:6b2be0c1c2ebbbe4acc77445f8b6b32b7042b0352252608eef3447e5fe162570'
 readonly PINNED_V0170_AICRD='sha256:1962f8340e8b2f228059b2e858e751ac76e08d33ca0fa064cc418ce4aa57b4fc'
@@ -27,6 +27,7 @@ readonly IMAGE_PAIRS=(
   'deployment=ghcr.io/nvidia/aicr-validators/deployment'
   'gate=ghcr.io/nvidia/aicr-gate'
   'performance=ghcr.io/nvidia/aicr-validators/performance'
+  'scale=ghcr.io/nvidia/aicr-validators/scale'
 )
 # Every platform digest carries a Test Result attestation signed by the
 # workflow that ran the five release checks (check-images.yaml), and
@@ -173,7 +174,7 @@ validate_digest_map() {
     type == "object" and
     keys == $expected and
     all(.[]; type == "string" and test("^sha256:[0-9a-f]{64}$"))
-  ' "${path}" >/dev/null || die "digest map must contain exactly the seven fixed image digests"
+  ' "${path}" >/dev/null || die "digest map must contain exactly the eight fixed image digests"
 }
 
 atomic_json_write() {

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Refresh the pinned linux/amd64 and linux/arm64 SHA256 digests in
+# .settings.yaml after a kube-burner version bump. Invoked by Renovate via
+# postUpgradeTasks (.github/renovate.json5) whenever build_tools.kube_burner is
+# updated.
+#
+# Usage: tools/update-kube-burner-checksums <kube-burner-version>
+#   e.g. tools/update-kube-burner-checksums 2.9.0
+#
+# The digests are the TARBALL digests from the release's own
+# kube-burner-checksums.txt, which is what tools/build-validator-binaries
+# verifies before it extracts the archive. A digest taken after extraction
+# would leave the bytes that were actually downloaded unchecked.
+#
+# Idempotent: re-running with the currently-pinned version produces no diff.
+
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 <kube-burner-version>" >&2
+  exit 64
+fi
+
+VERSION="$1"
+# Accept both "v2.9.0" and "2.9.0". The tag carries a lower-case v, the asset
+# names embed an upper-case V, and .settings.yaml stores the bare form.
+VERSION_NO_V="${VERSION#v}"
+# The version is interpolated into a download URL and into the asset names
+# matched below, so it is constrained to the shape upstream tags actually use.
+# Anything else would either build a URL that silently resolves elsewhere or
+# turn into a regex metacharacter in the grep that selects the checksum line.
+if [[ ! "${VERSION_NO_V}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: '${VERSION}' is not a kube-burner release version (want X.Y.Z)" >&2
+  exit 64
+fi
+
+SETTINGS_FILE=".settings.yaml"
+if [[ ! -f "${SETTINGS_FILE}" ]]; then
+  echo "ERROR: ${SETTINGS_FILE} not found (run from repo root)" >&2
+  exit 1
+fi
+
+CHECKSUMS_URL="https://github.com/kube-burner/kube-burner/releases/download/v${VERSION_NO_V}/kube-burner-checksums.txt"
+
+WORKDIR=$(mktemp -d)
+trap 'rm -rf "${WORKDIR}"' EXIT
+
+echo "Fetching ${CHECKSUMS_URL}"
+# Retry on transient failures (5xx, 408/429, connection refused, network
+# blips). --retry-delay 0 lets curl pick an exponential backoff; the total
+# retry window is capped at 180s.
+if ! curl --fail --silent --show-error --location \
+      --connect-timeout 10 --max-time 60 \
+      --retry 5 --retry-delay 0 --retry-max-time 180 \
+      --retry-connrefused \
+      --output "${WORKDIR}/checksums.txt" \
+      "${CHECKSUMS_URL}"; then
+  echo "ERROR: failed to download ${CHECKSUMS_URL} after retries" >&2
+  exit 1
+fi
+
+sed_inplace() {
+  if sed --version >/dev/null 2>&1; then
+    sed -E -i "$@"          # GNU sed (Linux / Renovate runner)
+  else
+    sed -E -i '' "$@"       # BSD sed (macOS)
+  fi
+}
+
+# The key name follows GOARCH, as every sibling key does; the upstream asset
+# for amd64 is named x86_64.
+update_arch() {
+  local goarch="$1" asset_arch="$2" key tar line sha occurrences
+  key="kube_burner_sha256_linux_${goarch}"
+  tar="kube-burner-V${VERSION_NO_V}-linux-${asset_arch}.tar.gz"
+
+  # Each line is "<sha256>  <asset>". Anchor on end-of-line so a sibling entry
+  # for another platform cannot match.
+  line=$(grep -E "[[:space:]]${tar//./\\.}\$" "${WORKDIR}/checksums.txt" || true)
+  if [[ -z "${line}" ]]; then
+    echo "ERROR: no checksum entry matching ${tar} in ${CHECKSUMS_URL}" >&2
+    exit 1
+  fi
+  sha="${line%% *}"
+  if [[ ! "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: extracted value is not a sha256: '${sha}'" >&2
+    exit 1
+  fi
+  echo "  ${key}: ${sha}"
+
+  # Targeted sed rather than yq: mikefarah/yq drops blank lines between
+  # top-level mappings, which would reformat the whole file on every Renovate
+  # PR (see the failure-modes note in .github/RENOVATE.md).
+  #
+  # Pre-check: the key must exist in the expected shape, otherwise the sed
+  # below silently no-ops and we ship a stale checksum.
+  if ! grep -Eq "^[[:space:]]+${key}:[[:space:]]*'[0-9a-f]{64}'[[:space:]]*\$" "${SETTINGS_FILE}"; then
+    echo "ERROR: key '${key}' not found (or wrong shape) in ${SETTINGS_FILE}" >&2
+    exit 1
+  fi
+
+  # Guard the uniqueness the no-scoping decision rests on.
+  occurrences=$(grep -Ec "^[[:space:]]+${key}:" "${SETTINGS_FILE}")
+  if [[ "${occurrences}" -ne 1 ]]; then
+    echo "ERROR: expected exactly 1 '${key}' line, found ${occurrences}" >&2
+    exit 1
+  fi
+
+  sed_inplace \
+    -e "s|^([[:space:]]+${key}:[[:space:]]*)'[0-9a-f]{64}'\$|\1'${sha}'|" \
+    "${SETTINGS_FILE}"
+
+  # Post-check: confirm the new value landed on that key.
+  if ! grep -Eq "^[[:space:]]+${key}:[[:space:]]*'${sha}'[[:space:]]*\$" "${SETTINGS_FILE}"; then
+    echo "ERROR: ${key} did not update to '${sha}' in ${SETTINGS_FILE}" >&2
+    exit 1
+  fi
+}
+
+update_arch amd64 x86_64
+update_arch arm64 arm64
+
+echo "Updated ${SETTINGS_FILE} for kube-burner v${VERSION_NO_V}"
