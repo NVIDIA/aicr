@@ -173,6 +173,9 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 	if rec == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required")
 	}
+	if rec.Configuration != nil && rec.Configuration.Pools != nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "pool-aware image mirroring is not yet supported; generation does not qualify an air-gap image inventory")
+	}
 	validated := *rec
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), rec.ComponentRefs...)
 	if err := validated.PrepareAndValidateWithContext(ctx); err != nil {

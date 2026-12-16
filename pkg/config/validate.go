@@ -109,6 +109,14 @@ func (r *RecipeSpec) validate() error {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"spec.recipe.criteria and spec.recipe.input.snapshot are mutually exclusive")
 	}
+	if r.Pools != nil || r.PoolLabelKey != "" {
+		if err := recipe.ValidatePoolInputs(r.PoolLabelKey, r.Pools); err != nil {
+			return err
+		}
+		if r.Input != nil && r.Input.Snapshot != "" {
+			return errors.New(errors.ErrCodeInvalidRequest, "pool generation does not support snapshot input")
+		}
+	}
 	// Criteria VALUES are deliberately not validated here. Membership is a
 	// property of the CriteriaRegistry, and the authoritative registry is
 	// per-DataProvider: a value contributed by an external catalog

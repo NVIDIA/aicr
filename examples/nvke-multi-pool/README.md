@@ -1,166 +1,153 @@
-# Generate NVKE software configuration for multiple GPU pools
+# Generate NVKE configuration for multiple GPU pools
 
-This opt-in catalog generates pool-specific GPU driver, InfiniBand and RDMA
-module resources using AICR's existing catalog and native-manifest support.
-It is a generation experiment for
-[ADR-034](https://github.com/NVIDIA/aicr/pull/4133), not a production NVKE recipe
-or a decision on the final pool-input model. Production recipe development,
-deployment and mixed-hardware qualification are separate work.
+This draft implements the catalog-resolution path proposed in
+[ADR-034](https://github.com/NVIDIA/aicr/pull/4133) for the GB200/GB300 example.
+Operators supply pool criteria and site inputs in one `AICRConfig`. AICR resolves
+each pool through the existing catalog, saves its effective settings and
+constraints, and generates shared and pool-specific configuration. No new CLI
+flag is needed.
 
-Use a candidate AICR binary containing these catalog additions. A released binary
-without the new embedded manifests cannot use this example unchanged.
+Use a candidate binary built from this branch. Released binaries do not support
+`spec.recipe.pools`. This is configuration-generation evidence, not a production
+recipe or proof that these components work together on hardware.
 
-## Inputs and generated files
+## Input, commands and output
 
-Run the commands from the repository root. The project maintains `catalog/` and
-the embedded templates; the cluster author edits only
-[`pools.yaml`](pools.yaml).
+The cluster author edits [aicr-config.yaml](aicr-config.yaml). The GB200 pool
+inherits the global criteria; the second pool changes only the accelerator to
+GB300. Driver versions and the GB200 kernel ConfigMap come from their catalog
+selections. PCI addresses, rail addressing and membership labels are examples
+that must be replaced for an actual cluster.
+
+From the repository root:
+
+```bash
+aicr recipe --config examples/nvke-multi-pool/aicr-config.yaml --output recipe.yaml
+aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle
+```
+
+The first command creates `recipe.yaml`. The second consumes that saved recipe
+and creates the bundle; it does not need the input config again or repeated
+`--set-file` arguments. Neither command deploys anything. Do not run generated
+deployment scripts as part of this generation exercise.
 
 | File | Role |
 |---|---|
-| `examples/nvke-multi-pool/pools.yaml` | Cluster input: pool names, membership selectors, driver settings and optional IB rails. |
-| `examples/nvke-multi-pool/catalog/` | Project-maintained opt-in selection of the embedded templates. |
-| `recipe.yaml` | Generated recipe, read by the bundle command. |
-| `bundle/` | Generated Helm values, native wrapper charts and deployment scripts for review. |
+| [aicr-config.yaml](aicr-config.yaml) | Author input: global and pool criteria, membership selectors and site-specific IB rails. |
+| [Internal composition mappings](../../recipes/pool-mappings/nvke.yaml) | Project-maintained rules for extracting pool fields, composing shared settings and selecting pool-capable templates. |
+| `recipe.yaml` | Generated recipe with pool inputs, per-pool catalog settings/constraints and composed component values. |
+| `bundle/` | Generated Helm values, wrapper charts and deployment scripts for inspection. |
+| [generated/](generated/) | Committed native-resource output checked by the golden test; excludes the full bundle and upstream controller manifests. |
 
-The reference input describes GB200 and GB300 pools. The GB200 pool includes
-four IB rails; GB300 uses its existing NVLink-only configuration. Replace the
-selectors, PCI addresses, subnets, gateways and VF counts with the intended
-cluster configuration. These reference values are not portable hardware
-defaults. Rail address ranges must not overlap, and VF counts must be supported
-by the NIC firmware.
+## Reviewable configuration
 
-## Generate the configuration
-
-```bash
-aicr recipe --data examples/nvke-multi-pool/catalog --service nvke --output recipe.yaml
-```
-
-Pass the same pool input to each component that consumes it:
-
-```bash
-aicr bundle --data examples/nvke-multi-pool/catalog --recipe recipe.yaml \
-  --deployer helm \
-  --set-file gpuoperator:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file networkoperator:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file rdmamodules:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file sriovibnetworks:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --output ./bundle
-```
-
-These commands generate files; they do not deploy them. Do not run the generated
-deployment scripts as part of this generation exercise.
-
-Selecting `--data` is the opt-in. Ordinary hardware-specific recipe requests
-without this directory retain their existing catalog selection and behavior.
-Within this opt-in catalog, the pool file supplies hardware-specific settings;
-do not also use a scalar `--accelerator` to describe the whole cluster.
-
-If no pool needs this IB stack, omit its input overrides and disable its
-components using the existing component-presence controls:
-
-```bash
-aicr bundle --data examples/nvke-multi-pool/catalog --recipe recipe.yaml \
-  --deployer helm \
-  --set-file gpuoperator:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set networkoperator:enabled=false \
-  --set rdmamodules:enabled=false \
-  --set sriovibnetworks:enabled=false \
-  --output ./gpu-only-bundle
-```
-
-Use this form only with an input file whose pools omit `rdma`. An absent
-network policy is not an installed or ready IB stack.
-
-## Resource ownership and targeting
-
-The shared controllers are installed once. For the reference input, the bundle
-generates:
-
-- Two non-default `NVIDIADriver` resources and the GB200 kernel ConfigMap.
-- One `NicClusterPolicy` whose node affinity selects pools declaring RDMA rails.
-- One pool-selected `NodeWright` resource loading the existing RDMA ULP package.
-- Four each of `IPPool`, `SriovNetworkNodePolicy` and `SriovIBNetwork`.
-
-The networking input is real configuration, not just a driver selector:
-
-| Input | Generated configuration |
+| Output | What to inspect |
 |---|---|
-| Pool `nodeSelector` | Targets its RDMA modules, SR-IOV node policies and IPAM allocations; pools with `rdma` form the shared NIC policy's node-affinity terms. |
-| Rail `rootDevices`, `numVfs`, `mtu` | PCI devices, VF count and MTU in that pool's `SriovNetworkNodePolicy`. |
-| Rail `subnet`, `gateway`, `perNodeBlockSize` | The rail's `IPPool`; its `SriovIBNetwork` references that pool by name. |
-| Pool/rail names | Stable Kubernetes object names, attachment names and advertised SR-IOV resources. Combined identity collisions are rejected across pools. |
+| [GPU policies](generated/gpu-operator.yaml) | Two non-default `NVIDIADriver` resources: catalog-selected GB200 `580.173.02` and GB300 `595.91.07`, independent selectors and the GB200-owned kernel ConfigMap/reference. |
+| [NIC policy](generated/network-operator.yaml) | One inbox-driver/IB stack; policy affinity selects the GB200 pool. |
+| [NodeWright](generated/rdma-modules.yaml) | Named, GB200-selected RDMA ULP module configuration. |
+| [IB networks](generated/sriov-ib-networks.yaml) | Four each of `IPPool`, `SriovNetworkNodePolicy` and `SriovIBNetwork`, with matching selectors, VF resource names and addressing. |
 
-This example covers a shared inbox-driver/InfiniBand stack with different
-per-pool selectors, NIC devices and rail addressing. It does not demonstrate
-IB/RoCE/EFA coexistence or independently versioned NIC-driver stacks. The
-operator/schema capability to represent another combination needs review;
-choosing its production settings and testing it belong to the separate recipe
-and integration work.
+NFD discovery rules are combined only at the explicitly additive catalog path.
+Other shared settings, including toolkit, device plugin, DCGM, NVSentinel and
+DRA settings, must agree; incompatible requests name both pools and the shared
+component/field. Component dependencies are combined and checked for cycles.
+A component used by only one pool remains included once.
 
-Every pool must select a different value of `poolLabelKey`. Other selector labels
-are additional requirements. Set module placement in the pool file; this mode
-rejects a global `--accelerated-node-selector` for the module component rather
-than ignoring it. Pool names determine stable resource names; avoid
-renaming a pool to edit its configuration. Pool and rail names must be valid
-Kubernetes DNS labels and short enough for the generated combined names.
+The mappings extract supported hardware settings before comparing shared
+configuration. Unmapped extracted fields and unsupported mapped chart versions
+fail rather than silently dropping configuration. Driver overrides reuse the
+existing recursive map merge, scalar/list replacement and null deletion rules.
+Pool names determine identities; sorting those names makes input order irrelevant.
+NVKE provisioning supplies the membership labels and preserves them on replacement;
+AICR does not label or repair nodes.
 
-Rail object names and attachment names are `<pool-name>-<rail-name>`.
-Advertised SR-IOV resource names use the same name with hyphens replaced by
-underscores. For example, `aicr-gb200-rail-0` creates an attachment with that name
-and advertises `nvidia.com/aicr_gb200_rail_0`. A workload using that rail must
-select the GB200 pool, reference the attachment, and request that resource as
-well as its GPUs. This example does not change workload submission APIs or the
-existing NCCL validator's attachment selection.
+## Reproduce and check the fixtures
 
-The SR-IOV configuration daemon is shared and selected by RDMA capability. Its
-node policies determine which pool's NICs are configured; a daemon running on
-another RDMA-capable node does not give that node a GB200 rail policy.
+The fixture test uses the real criteria resolver and native-manifest renderer.
+It runs in the normal Go test suite without contacting a cluster. Following the
+repository's existing golden-file convention, regenerate deliberately with:
 
-## Shared settings and current limits
+```bash
+AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
+go test -race ./pkg/recipe -run '^TestPool'
+go test -race ./pkg/cli -run '^TestRecipeCmdPoolConfig$'
+```
 
-This catalog pins GPU Operator v26.7.3 and Network Operator 26.10.0. It uses
-the NVKE inbox NIC driver, thick Multus, nvIPAM and the existing
-SR-IOV/maintenance integration. It does not introduce per-pool OFED drivers
-or independently versioned networking controllers.
+Tests compare each pool's saved catalog values and OS/kernel constraints with
+normal single-pool resolution; check identical output after pool reordering;
+exercise same-model pools and independent driver edits; preserve configuration
+after save/reload; and reject shared conflicts, invalid membership and missing
+site inputs. The actual CLI test verifies the config path and global flag
+precedence. Ordinary single-pool requests continue to use their original path.
 
-NFD retains the Mellanox discovery rules and topology updater. NVSentinel and
-the NVIDIA DRA driver retain the common NVKE settings. The pools must be
-compatible with the shared toolkit, device plugin, exporter, DRA driver root and
-health-monitor configuration. Different driver versions alone do not prove
-that compatibility.
+The generated files show native resources before bundler-specific environment
+injection. A rendered bundle may also contain required driver-manager environment
+settings. Render the generated wrapper charts with Helm when checking deployment
+format output; the committed files do not include upstream chart defaults or CRDs.
 
-Driver fields use the public `NVIDIADriver.spec` names. Each pool requires an
-explicit version. Common defaults are applied independently; lists and nested
-objects supplied by a pool replace the corresponding default. Manager and
-upgrade-policy overrides must include their complete defaulted objects to
-avoid silently losing required settings. Pool-owned ConfigMap references must
-resolve to the objects supplied by that pool.
-Auxiliary ConfigMaps require an explicit `metadata.namespace` so an omitted
-namespace cannot hide a collision in the Helm release's namespace.
+## Runtime follow-up from review
 
-Driver rollout limits are per policy. This example does not enforce an
-aggregate GPU-driver upgrade budget across pools.
+A hardware run remains separate and needs an agreed purpose, procedure, outcomes,
+execution owner and suitable resources before execution. No hardware is requested
+or qualified by this example.
 
-Bundler-injected driver-manager environment settings, including the DRA eviction
-label, are carried into every pool policy. A conflicting pool environment entry
-is rejected rather than silently overriding that setting.
+- **GB200:** the existing NCCL test uses different attachment names. The supplied
+  [validation data](validation/) uses `nccl-benchmark-runtime-ref` to request
+  `default/aicr-gb200-rail-0` through `-3` and matching
+  `nvidia.com/aicr_gb200_rail_0` through `_3`. It selects the GB200 pool explicitly;
+  it does not require a validator code change. The copied overlay/template are
+  test inputs, not production recipes. Review actual rail devices, full P_Key
+  membership, the required kernel setting and the runtime image before running.
+  The inherited NET bandwidth floor is a catalog placeholder, not qualification.
+- **GB300:** use the existing hardware recipe with the GB300 node selector. During
+  the NVLink test, record the exact ComputeDomain UID, claims, participant labels
+  and IMEX daemon nodes. Membership/daemons for that domain must be confined to
+  GB300. A shared DRA kubelet plugin may run on both pools. A ComputeDomain is not
+  itself scheduled onto a node; this is an observation to verify, not a claimed
+  per-domain selector capability.
+- **Sharing and changes:** check driver versions, GPU allocations and attributable
+  DCGM samples in both pools. Agree reversible driver change/failure and cleanup
+  procedures, then verify the other pool continues without a node reboot. No
+  upgrade isolation or recovery result is claimed here.
 
-The opt-in overlay disables the inherited `rdma-modules` health assertion: it
-names the scalar `rdma-modules` object, which this example replaces with named
-pool objects. It is not replaced with a passing pool-health claim. Pool-aware
-runtime validation is tracked in [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
-The candidate binary rejects runtime validation of these recipes with
-`multi-pool validation is not yet supported`, before snapshot capture or
-validator execution. This includes `--no-cluster`, phase selection and skipped
-checks; recipe and bundle generation remain available. The pool-mode marker
-survives recipe save/reload, and the guard also recognizes earlier experimental
-pool manifests. Older binaries do not enforce this guard: use the candidate
-binary, and do not treat the draft as a deployed or validated configuration.
+Generate the separate GB200 check recipe without contacting a cluster:
 
-The tests cover generation, identity, targeting and selected invalid inputs.
-The generated common recipe is not a pool-aware hardware validator. Cluster
-provisioning, NVKE API integration, deployment lifecycle, physical GPU/NIC
-execution and end-to-end qualification remain future work.
+```bash
+aicr recipe --data examples/nvke-multi-pool/validation \
+  --service nvke --accelerator gb200 --os ubuntu --intent training \
+  --output gb200-checks.yaml
+aicr recipe --service nvke --accelerator gb300 --os ubuntu --intent training \
+  --output gb300-checks.yaml
+```
+
+The GB200 recipe must later be read with the same validation data directory,
+which supplies its referenced runtime. These commands only prepare inputs; do
+not execute validation until the hardware experiment is agreed. The external
+GB200 overlay is a copy of the current catalog leaf with the performance phase
+restricted to NET and the runtime reference added. Review it when that leaf changes.
+
+## Boundaries and compatibility
+
+The example covers one shared inbox-driver/IB stack plus a GB300 NVLink pool.
+IB/RoCE/EFA coexistence and independently versioned NIC-driver stacks need further
+mappings and component-owner review. Shared-component boundaries remain provisional.
+Workloads explicitly select a GPU type or pool; no automatic placement is added.
+
+The candidate implements the input/criteria flow and the mapped NVKE generation
+case. The ADR's illustrative `shared`, `tolerations`, `components` and `objects`
+inputs and composition of other typed configurations/profiles are not implemented;
+unsupported inputs fail rather than being ignored. Pool-aware image mirroring is
+also unfinished and is rejected rather than returning an incomplete inventory. The older `pools.yaml` and
+`catalog/` remain only for earlier fixture and compatibility tests; they are not
+the primary workflow above.
+
+Saved pool recipes use the strict `aicr.run/v1beta2` schema. Earlier readers reject
+the new configuration rather than treating it as an ordinary recipe. Candidate
+CLI, SDK, direct-validator and evidence paths reject pool validation before
+cluster access or success output, including after reload. Keep that guard until
+[AICR-1290](https://linear.app/nvidia/issue/AICR-1290) is implemented and qualified.
+Use separate existing hardware recipes for the proposed narrow runtime checks;
+this does not certify the shared saved recipe or implement pool-aware evidence.
 
 Created with AI assistance

@@ -93,6 +93,7 @@ type NodeSelection struct {
 //	    componentRefs: [...]
 //	    criteria: {...}
 type ValidationInput struct {
+	PoolConfiguration *recipe.PoolConfiguration `json:"poolConfiguration,omitempty" yaml:"poolConfiguration,omitempty"`
 	// APIVersion is the API version (optional, for standalone resource usage).
 	APIVersion string `json:"apiVersion,omitempty" yaml:"apiVersion,omitempty"`
 
@@ -171,6 +172,9 @@ func ToValidationInput(r *recipe.RecipeResult) *ValidationInput {
 	}
 
 	validation := NewValidationInput()
+	if r.Configuration != nil {
+		validation.PoolConfiguration = r.Configuration.Pools
+	}
 
 	// Populate optional resource fields for standalone usage
 	validation.APIVersion = CatalogAPIVersion

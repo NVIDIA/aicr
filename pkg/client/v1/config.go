@@ -242,6 +242,14 @@ func (c *Config) RecipeResolveOptions() ([]RecipeResolveOption, error) {
 	spec := c.internal.Recipe()
 
 	var out []RecipeResolveOption
+	if spec != nil && (spec.Pools != nil || spec.PoolLabelKey != "") {
+		if err := recipe.ValidatePoolInputs(spec.PoolLabelKey, spec.Pools); err != nil {
+			return nil, err
+		}
+		out = append(out, func(cfg *recipeResolveConfig) {
+			cfg.pools = &recipe.PoolConfiguration{PoolLabelKey: spec.PoolLabelKey, Inputs: spec.Pools}
+		})
+	}
 	if profile := spec.ProfileSelection(); profile != "" {
 		out = append(out, WithProfile(profile))
 	}

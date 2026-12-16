@@ -93,3 +93,17 @@ func TestCheckPoolValidationSupported(t *testing.T) {
 		t.Fatal("canceled context accepted")
 	}
 }
+
+func TestTypedPoolValidationGuardWithoutRenderMarkers(t *testing.T) {
+	rec := &recipe.RecipeResult{Configuration: &recipe.RecipeConfiguration{Pools: &recipe.PoolConfiguration{}}}
+	if err := CheckPoolValidationSupported(t.Context(), nil, rec.Configuration); err == nil {
+		t.Fatal("typed pools bypassed validation guard")
+	}
+	input := ToValidationInput(rec)
+	if input.PoolConfiguration == nil {
+		t.Fatal("direct conversion dropped pool declaration")
+	}
+	if _, err := ToValidationInputWithContext(t.Context(), rec); err == nil {
+		t.Fatal("context conversion accepted pools")
+	}
+}

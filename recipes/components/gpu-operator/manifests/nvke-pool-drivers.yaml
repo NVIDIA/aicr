@@ -23,7 +23,7 @@
 {{- if not $configuration.pools }}{{ fail "at least one named pool must be declared" }}{{ end }}
 {{- range $i, $pool := $configuration.pools }}
 {{- range $key, $value := $pool }}
-{{- if and (ne $key "name") (ne $key "nodeSelector") (ne $key "driver") (ne $key "objects") (ne $key "rdma") }}{{ fail "unsupported pool configuration field" }}{{ end }}
+{{- if and (ne $key "name") (ne $key "nodeSelector") (ne $key "driver") (ne $key "objects") (ne $key "rdma") (ne $key "catalogResolved") }}{{ fail "unsupported pool configuration field" }}{{ end }}
 {{- end }}
 {{- if ne (index $pool "rdma") nil }}{{ if not $pool.rdma.rails }}{{ fail "RDMA pool requires at least one rail" }}{{ end }}{{ end }}
 {{- if ne (printf "%T" $pool.name) "string" }}{{ fail "pool name must be a string" }}{{ end }}
@@ -89,12 +89,13 @@ spec:
   nodeSelector:
     {{- toYaml $pool.nodeSelector | nindent 4 }}
 {{- range $key, $value := $defaults }}
-{{- if and (ne $key "manager") (eq (index $pool.driver $key) nil) }}
+{{- if and (not $pool.catalogResolved) (ne $key "manager") (eq (index $pool.driver $key) nil) }}
   {{ $key }}:
     {{- toYaml $value | nindent 4 }}
 {{- end }}
 {{- end }}
 {{- $manager := default $defaults.manager $pool.driver.manager }}
+{{- if $pool.catalogResolved }}{{ $manager = $pool.driver.manager }}{{ end }}
   manager:
 {{- range $key, $value := $manager }}
 {{- if ne $key "env" }}

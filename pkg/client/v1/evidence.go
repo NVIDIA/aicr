@@ -651,7 +651,7 @@ func (c *Client) CollectCNCFEvidence(ctx context.Context, rec *RecipeResult, opt
 	c.mu.RUnlock()
 	defer c.inflight.Done()
 
-	if err := validatorv1.CheckPoolValidationSupported(ctx, rec.internal.ComponentRefs); err != nil {
+	if err := validatorv1.CheckPoolValidationSupported(ctx, rec.internal.ComponentRefs, rec.internal.Configuration); err != nil {
 		return err
 	}
 

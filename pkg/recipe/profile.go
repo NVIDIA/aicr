@@ -734,6 +734,9 @@ func (r *RecipeResult) ValidateProfileContract() error {
 	}
 	switch {
 	case header.IsSupportedAPIVersion(r.APIVersion):
+		if r.Configuration != nil && r.Configuration.Pools != nil {
+			return errors.New(errors.ErrCodeInvalidRequest, "pool recipes require strict aicr.run/v1beta2")
+		}
 		if r.Metadata.Artifacts != nil {
 			return artifact.Invalid("artifact-invalid", "artifact-bearing recipes require strict aicr.run/v1beta2")
 		}
@@ -752,6 +755,9 @@ func (r *RecipeResult) ValidateProfileContract() error {
 			}
 		}
 		if r.Metadata.SelectedProfile == nil {
+			if r.Configuration != nil && r.Configuration.Pools != nil {
+				return r.validateInlineDeepCopyCycles()
+			}
 			if r.Metadata.Artifacts != nil {
 				return r.validateInlineDeepCopyCycles()
 			}

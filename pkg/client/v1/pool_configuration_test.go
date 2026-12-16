@@ -63,3 +63,42 @@ func TestCollectCNCFEvidenceRejectsPoolConfigurationBeforeSnapshot(t *testing.T)
 		t.Fatalf("unsupported recipe created evidence output: %v", err)
 	}
 }
+
+func TestTypedPoolDeclarationRejectsValidationAndEvidence(t *testing.T) {
+	client := newClientForBundleTest(t)
+	rec := newRecipeResultForBundleTest(client, nil, nil)
+	rec.internal.Configuration = &recipe.RecipeConfiguration{Pools: &recipe.PoolConfiguration{}}
+	err := client.PreflightSkipChecks(t.Context(), rec)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+	_, err = client.ValidateState(t.Context(), rec, nil, WithValidationNoCluster(true))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+	err = client.CollectCNCFEvidence(t.Context(), rec, CNCFCollectOptions{Dir: filepath.Join(t.TempDir(), "evidence"), Kubeconfig: filepath.Join(t.TempDir(), "missing")})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+}
+
+func TestPoolCriteriaCannotBypassClientAllowLists(t *testing.T) {
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithAllowLists(&AllowLists{Accelerators: []string{"gb200"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	if loadErr := client.LoadCatalog(t.Context()); loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	cfg, err := LoadConfig(t.Context(), "../../../examples/nvke-multi-pool/aicr-config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := cfg.RecipeResolveOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	criteria, err := cfg.RecipeCriteria(client.CriteriaRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.ResolveRecipeFromCriteriaWithOptions(t.Context(), criteria, opts...)
+	if err == nil || !strings.Contains(err.Error(), "gb300") {
+		t.Fatalf("per-pool criteria bypassed allowlist: %v", err)
+	}
+}

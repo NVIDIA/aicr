@@ -359,7 +359,7 @@ func (v *Validator) ValidatePhases(
 ) (results []*PhaseResult, err error) {
 
 	if validationInput != nil {
-		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs); poolErr != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs, &recipe.RecipeConfiguration{Pools: validationInput.PoolConfiguration}); poolErr != nil {
 			return nil, poolErr
 		}
 	}
@@ -509,7 +509,7 @@ func (v *Validator) ValidatePhase(
 ) (result *PhaseResult, err error) {
 
 	if validationInput != nil {
-		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs); poolErr != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs, &recipe.RecipeConfiguration{Pools: validationInput.PoolConfiguration}); poolErr != nil {
 			return nil, poolErr
 		}
 	}

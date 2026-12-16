@@ -320,6 +320,9 @@ func buildRecipeFromCmdWithConfig(ctx context.Context, cmd *cli.Command, cfg *ai
 	snapFilePath := stringFlagOrConfig(cmd, "snapshot", cfg.SnapshotPath())
 
 	if snapFilePath != "" {
+		if raw := cfg.Unwrap(); raw != nil && raw.Spec.Recipe != nil && raw.Spec.Recipe.Pools != nil {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, "pool generation does not support snapshot input")
+		}
 		slog.Info("loading snapshot from", "uri", snapFilePath)
 		snap, loadErr := client.LoadSnapshot(ctx, snapFilePath, cmd.String("kubeconfig"))
 		if loadErr != nil {
@@ -487,10 +490,15 @@ func inheritFromResolveOptions(cmd *cli.Command) []aicr.RecipeResolveOption {
 // buildSelectionResolveOptions gathers every generation-time selection into one
 // option slice, so callers cannot wire one and forget the other.
 func buildSelectionResolveOptions(cmd *cli.Command, cfg *aicr.Config) ([]aicr.RecipeResolveOption, error) {
-	opts, err := accountingResolveOptions(cmd, cfg)
+	opts, err := cfg.RecipeResolveOptions()
 	if err != nil {
 		return nil, err
 	}
+	accountingOpts, err := accountingResolveOptions(cmd, cfg)
+	if err != nil {
+		return nil, err
+	}
+	opts = append(opts, accountingOpts...)
 	riOpts, err := runtimeInventoryResolveOptions(cmd, cfg)
 	if err != nil {
 		return nil, err

@@ -512,6 +512,7 @@ func newClientWithContextAndDependencies(
 		builderOpts = append(builderOpts, recipe.WithVersion(c.version))
 	}
 	c.mu.Lock()
+	builderOpts = append(builderOpts, recipe.WithAllowLists(ToInternalAllowLists(c.allowLists)))
 	c.builder = recipe.NewBuilder(builderOpts...)
 	c.dp = dp
 	c.mu.Unlock()
@@ -1312,6 +1313,9 @@ func (c *Client) resolveCriteria(
 	}
 	if err := rejectSnapshotOnlyOptions(cfg); err != nil {
 		return nil, err
+	}
+	if cfg.pools != nil {
+		return builder.BuildFromPoolCriteria(ctx, criteria, cfg.pools, cfg.profile, buildOpts...)
 	}
 	return builder.BuildFromCriteriaWithProfile(ctx, criteria, cfg.profile, buildOpts...)
 }
@@ -2682,7 +2686,7 @@ func (c *Client) PreflightSkipChecks(
 	c.mu.RUnlock()
 	defer c.inflight.Done()
 
-	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs); err != nil {
+	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs, recipe.internal.Configuration); err != nil {
 		return err
 	}
 
@@ -2829,7 +2833,7 @@ func (c *Client) ValidateState(
 	if err := c.assertOwns(recipe); err != nil {
 		return nil, err
 	}
-	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs); err != nil {
+	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs, recipe.internal.Configuration); err != nil {
 		return nil, err
 	}
 	if snap == nil {

@@ -24,9 +24,14 @@ import (
 // CheckPoolValidationSupported rejects declared experimental pool mode before
 // snapshot capture, validator execution or success output. It does not inspect
 // live nodes or infer mixed hardware from a legacy recipe.
-func CheckPoolValidationSupported(ctx context.Context, components []recipe.ComponentRef) error {
+func CheckPoolValidationSupported(ctx context.Context, components []recipe.ComponentRef, configurations ...*recipe.RecipeConfiguration) error {
 	if ctx == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	for _, configuration := range configurations {
+		if configuration != nil && configuration.Pools != nil {
+			return errors.New(errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported; recipe and bundle generation remain available")
+		}
 	}
 	for _, component := range components {
 		if err := ctx.Err(); err != nil {
