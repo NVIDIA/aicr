@@ -138,7 +138,9 @@ policy drops them, because its `K8s.node` allowlist does not include them.
 Talos OS and service subtypes derive their readings from the same Kubernetes
 Node. Each subtype's `context` includes `kubernetes-node-name` and includes
 `kubernetes-node-uid` when the API supplies a UID. The values identify the
-Node independently of how the collector connects to the API.
+Node independently of how the collector connects to the API. Both keys remain
+in raw snapshots and `--full` evidence. The default minimal evidence policy
+drops the Talos subtype context.
 
 ## K8s workload-images shape
 

@@ -84,7 +84,11 @@ func TestNewCollectors_NodeSourceContext(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := &corev1.Node{
-				ObjectMeta: metav1.ObjectMeta{Name: "talos-node-0", UID: tc.uid},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "talos-node-0",
+					UID:    tc.uid,
+					Labels: map[string]string{"extensions.talos.dev/nvidia-container-toolkit": "1.16.1"},
+				},
 				Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{
 					ContainerRuntimeVersion: "containerd://1.7.20",
 					KubeletVersion:          "v1.32.4",
@@ -100,15 +104,22 @@ func TestNewCollectors_NodeSourceContext(t *testing.T) {
 			if tc.uid != "" {
 				want["kubernetes-node-uid"] = string(tc.uid)
 			}
-			for _, collect := range []func(context.Context) (*measurement.Measurement, error){svc.Collect, osCol.Collect} {
-				got, err := collect(t.Context())
+			for _, collector := range []struct {
+				collect  func(context.Context) (*measurement.Measurement, error)
+				subtypes []string
+			}{
+				{svc.Collect, []string{"containerd.service", "kubelet.service"}},
+				{osCol.Collect, []string{"release", "extensions"}},
+			} {
+				got, err := collector.collect(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(got.Subtypes) == 0 {
-					t.Fatalf("no subtypes for %s", got.Type)
-				}
-				for _, subtype := range got.Subtypes {
+				for _, name := range collector.subtypes {
+					subtype := got.GetSubtype(name)
+					if subtype == nil {
+						t.Fatalf("missing %s subtype in %s", name, got.Type)
+					}
 					if !maps.Equal(want, subtype.Context) {
 						t.Errorf("%s context = %v, want %v", subtype.Name, subtype.Context, want)
 					}
