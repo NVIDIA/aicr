@@ -127,8 +127,9 @@ func grantRuntimeInventoryComponent(result *RecipeResult) error {
 	}
 	// Keep the same ordering as the Run:ai overlay until late LeaderWorkerSet
 	// discovery has been verified on GKE.
-	if lws := result.GetComponentRef("lws"); lws != nil && lws.IsEnabled() {
-		ref.DependencyRefs = []string{"lws"}
+	const lwsComponentName = "lws"
+	if lws := result.GetComponentRef(lwsComponentName); lws != nil && lws.IsEnabled() {
+		ref.DependencyRefs = []string{lwsComponentName}
 	}
 	result.ComponentRefs = append(result.ComponentRefs, ref)
 

@@ -2238,6 +2238,9 @@ spec:
     - name: k8s-aibom
       type: Helm
       valuesFile: components/k8s-aibom/values.yaml
+      # Uncomment for recipes that enable lws.
+      # dependencyRefs:
+      #   - lws
 ```
 
 A broad criteria overlay affects every matching recipe. In particular,
