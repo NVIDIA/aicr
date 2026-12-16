@@ -24,8 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/distribution/reference"
 )
 
 // RenderedImage is an image a chart renders at the component's values, with
@@ -107,15 +105,11 @@ func (p *ImagePin) Form() (form, path string) {
 
 // splitTag returns image as written without its tag, and the tag.
 func splitTag(image string) (repository, tag string) {
-	named, err := reference.ParseNormalizedNamed(image)
-	if err != nil {
+	n, err := ParseNormalizedImageRef(image)
+	if err != nil || n.Tag == "" || n.LatestAdded {
 		return image, ""
 	}
-	tagged, ok := named.(reference.Tagged)
-	if !ok {
-		return image, ""
-	}
-	return strings.TrimSuffix(image, ":"+tagged.Tag()), tagged.Tag()
+	return strings.TrimSuffix(image, ":"+n.Tag), n.Tag
 }
 
 // checkRendered validates the rendered list of the entry named key and returns
@@ -314,17 +308,17 @@ func checkBlockedBy(raw string) error {
 // docker.io/library/nginx:1.27 for nginx:1.27. It rejects a reference that
 // does not parse, has no tag, or is already pinned by digest.
 func validRenderedRef(ref string) (string, error) {
-	named, err := reference.ParseNormalizedNamed(ref)
+	n, err := ParseNormalizedImageRef(ref)
 	if err != nil {
-		return "", err
+		return "", stderrors.Unwrap(err)
 	}
-	if _, ok := named.(reference.Digested); ok {
+	if n.Digest != "" {
 		return "", stderrors.New("is already pinned by digest. List only images the chart renders by tag")
 	}
-	if _, ok := named.(reference.Tagged); !ok {
+	if n.LatestAdded {
 		return "", stderrors.New("needs the tag the chart renders")
 	}
-	return named.String(), nil
+	return n.Normalized, nil
 }
 
 // valuePathRule states the paths wellFormedValuePath accepts.

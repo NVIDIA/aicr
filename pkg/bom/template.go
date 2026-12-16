@@ -15,11 +15,11 @@
 package bom
 
 import (
+	stderrors "errors"
 	"fmt"
 	"strings"
 	"text/template"
 
-	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -237,8 +237,8 @@ func templateFuncs(rc *RenderedContainers) template.FuncMap {
 // keeps ref's own text, since the result is compared with a declared image
 // as written.
 func withDefaultTag(ref string) string {
-	named, err := reference.ParseNormalizedNamed(ref)
-	if err != nil || !reference.IsNameOnly(named) {
+	n, err := ParseNormalizedImageRef(ref)
+	if err != nil || !n.LatestAdded {
 		return ref
 	}
 	return ref + ":latest"
@@ -300,15 +300,14 @@ func (rc *RenderedContainers) imageTag(container string) (string, error) {
 		if c.name != container {
 			continue
 		}
-		named, err := reference.ParseNormalizedNamed(c.image)
+		n, err := ParseNormalizedImageRef(c.image)
 		if err != nil {
-			return "", errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("container %s image %q", container, c.image), err)
+			return "", errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("container %s image %q", container, c.image), stderrors.Unwrap(err))
 		}
-		tagged, ok := named.(reference.Tagged)
-		if !ok {
+		if n.Tag == "" || n.LatestAdded {
 			return "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("container %s image %q has no tag", container, c.image))
 		}
-		values = append(values, tagged.Tag())
+		values = append(values, n.Tag)
 	}
 	return single(values, "image of container "+container)
 }
