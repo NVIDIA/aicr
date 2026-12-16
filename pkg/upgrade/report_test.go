@@ -661,6 +661,31 @@ func TestNewReportAttachesPassedOverStamped(t *testing.T) {
 	}
 }
 
+// TestNewReportPassedOverNotesExact pins the notes cell byte for byte on a
+// row whose own notes are empty, so a dropped TrimPrefix would leave a
+// leading comma.
+func TestNewReportPassedOverNotesExact(t *testing.T) {
+	results := []ComponentResult{{
+		Component: "gamma-operator",
+		Change:    ChangeVersion,
+		From:      "1.0.0",
+		To:        "1.1.0",
+		Verdict:   VerdictSafe,
+	}}
+	rep := NewReport(results, ReportOptions{PassedOverStamped: map[string][]ReportPassedOver{
+		"gamma-operator": {{Source: "helm", Name: "gamma-operator", Namespace: "tenant-a"}},
+	}})
+
+	row := rep.Components[0]
+	want := "stamped-passed-over release gamma-operator in tenant-a"
+	if row.Notes != want {
+		t.Errorf("notes = %q, want %q", row.Notes, want)
+	}
+	if row.Unproven != nil {
+		t.Errorf("unproven = %+v, want nil", row.Unproven)
+	}
+}
+
 // TestUnprovenPhrase pins how each record kind reads in the notes cell.
 func TestUnprovenPhrase(t *testing.T) {
 	tests := []struct {
