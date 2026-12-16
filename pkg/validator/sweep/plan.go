@@ -176,6 +176,12 @@ func planCheckNamespaces(
 				// terminal, so the pod guard below would keep them forever.
 				obj.Status = StatusWouldDelete
 				obj.Reason = "older than the default floor: its non-terminal pods are leaked workload, deleted with it"
+				if waitsForQuiet(&obj) {
+					// A scale load namespace holds generated API objects, so
+					// a reason about its pods would describe something it
+					// never had.
+					obj.Reason = "older than the default floor: no run this old is still generating load into it"
+				}
 				break
 			}
 			hasPods, err := namespaceHasLivePods(ctx, kube, ns.Name)

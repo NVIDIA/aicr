@@ -191,16 +191,21 @@ func TestScaleDefinitionBytesIsWhatTheDigestHashes(t *testing.T) {
 // described what it was.
 func TestNewScaleDefinitionClonesTheEntry(t *testing.T) {
 	entry := digestEntry()
-	def := NewScaleDefinition(entry, "qps: 20\n", digestTargets())
+	targets := digestTargets()
+	def := NewScaleDefinition(entry, "qps: 20\n", targets)
 	before := digestOf(t, def)
 
 	entry.Load["qps"] = 21
 	entry.Observations[0].PodSelector["app"] = "nfd-worker"
+	targets[0].Namespace = "kube-system"
 
 	if got := digestOf(t, def); got != before {
 		t.Errorf("digest changed to %q after mutating the caller's entry, want %q", got, before)
 	}
 	if got := def.Entry.Load["qps"]; got != 20 {
 		t.Errorf("definition load qps = %v, want 20: the definition aliases the caller's entry", got)
+	}
+	if got := def.Targets[0].Namespace; got == "kube-system" {
+		t.Error("definition target namespace followed the caller's slice: the targets are hashed too")
 	}
 }
