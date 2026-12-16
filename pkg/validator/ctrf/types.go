@@ -81,11 +81,12 @@ const (
 	//
 	// The nonce is on the line itself, unlike the image and platform lines,
 	// which the result stamp vouches for. A scale check relays the output of
-	// the load generator it starts, and the last record wins, so a stamp
-	// written once before the check began cannot speak for a line that
-	// appears after it. Only the validator container can read the nonce, and
-	// it is unset before the check runs, so no process the check starts can
-	// supply one.
+	// the load generator it starts, so a stamp written once before the check
+	// began cannot speak for a line that appears after it. The nonce reaches
+	// the validator container and nothing outside the pod, and it is unset
+	// before the check runs, so a process the check starts does not inherit
+	// it — though it can still read it from the parent's /proc entry, which
+	// is why this bounds the pod and not the processes within it.
 	//
 	// The orchestrator strips the fields it owns from the parsed record (see
 	// ScaleResult) and bounds every list and string before keeping it, so a
