@@ -31,9 +31,12 @@ import (
 	"unicode"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -1028,6 +1031,26 @@ func (ref *ComponentRef) EffectiveChart() string {
 		return ref.Chart
 	}
 	return ref.Name
+}
+
+// ManifestRenderInput is the context the bundler renders ref's manifests in
+// (renderInputFor in pkg/bundler/deployer/localformat), given ref's effective
+// values: the chart the ref resolves to, and its version as deployed, with
+// the default the bundler uses when the ref pins none. A manifest that names
+// an object after .Chart.Version then derives the name the deployed object
+// carries.
+func (ref *ComponentRef) ManifestRenderInput(values map[string]any) manifest.RenderInput {
+	version := strings.TrimPrefix(helm.ChartVersion(ref.Source, ref.Version), "v")
+	if version == "" {
+		version = defaults.UnversionedChartVersion
+	}
+	return manifest.RenderInput{
+		ComponentName: ref.Name,
+		Namespace:     ref.Namespace,
+		ChartName:     ref.EffectiveChart(),
+		ChartVersion:  version,
+		Values:        values,
+	}
 }
 
 // IsEffectiveChartVersion reports whether version still pins an actual chart

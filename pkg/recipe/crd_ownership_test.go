@@ -1401,8 +1401,14 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		"plain.yaml":  []byte("kind: ConfigMap\nmetadata:\n  name: plain\n"),
 		"broken.yaml": []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
 		"templated-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
-			"metadata:\n  name: {{ .Values.crdName }}\n"),
-		"templated-plain.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n"),
+			"metadata:\n  name: {{ (index .Values \"templated\").crdName }}\n"),
+		"gated-crd.yaml": []byte("{{- if (index .Values \"gated\").withCRDs }}\n" + crdDoc("gated.example.io") + "{{- end }}\n"),
+		"listed-crd.yaml": []byte("apiVersion: v1\nkind: List\nitems:\n" +
+			"- apiVersion: apiextensions.k8s.io/v1\n  kind: CustomResourceDefinition\n  metadata:\n    name: listed.example.io\n"),
+		"failing.yaml": []byte("{{ fail \"not configured\" }}\n"),
+		"nameless-crd.yaml": []byte("{{- /* rendered */ -}}\napiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n"),
+		"templated-plain.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Namespace }}\n"),
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1464,12 +1470,55 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			wantText: "component gone",
 		},
 		{
-			// Its bytes are no proof of which CRD it installs once rendered.
-			name:     "a templated file that names a CRD",
+			name: "a templated CRD name renders from the component's values",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "templated", Namespace: "templated-system",
+				ManifestFiles: []string{"templated-crd.yaml"},
+				Overrides:     map[string]any{"crdName": "rendered.example.io"}}},
+			want: []inventory.ManifestCRDs{{Component: "templated", Namespace: "templated-system",
+				Post: []string{"rendered.example.io"}}},
+		},
+		{
+			name: "a CRD behind a template block the values turn off",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "gated", Namespace: "gated-system",
+				ManifestFiles: []string{"gated-crd.yaml", "b.yaml"},
+				Overrides:     map[string]any{"withCRDs": false}}},
+			want: []inventory.ManifestCRDs{{Component: "gated", Namespace: "gated-system",
+				Post: []string{"backends.example.io"}}},
+		},
+		{
+			name: "a CRD behind a template block the values turn on",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "gated", Namespace: "gated-system",
+				ManifestFiles: []string{"gated-crd.yaml"},
+				Overrides:     map[string]any{"withCRDs": true}}},
+			want: []inventory.ManifestCRDs{{Component: "gated", Namespace: "gated-system",
+				Post: []string{"gated.example.io"}}},
+		},
+		{
+			name: "a CRD inside a List",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "listed", Namespace: "listed-system",
+				ManifestFiles: []string{"listed-crd.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "listed", Namespace: "listed-system",
+				Post: []string{"listed.example.io"}}},
+		},
+		{
+			// A guess at what a failing template would install could pass for
+			// a complete listing.
+			name:     "a template that calls fail",
 			ctx:      context.Background(),
-			refs:     []ComponentRef{{Name: "templated", ManifestFiles: []string{"templated-crd.yaml"}}},
+			refs:     []ComponentRef{{Name: "failing", ManifestFiles: []string{"failing.yaml"}}},
 			wantCode: errors.ErrCodeInvalidRequest,
-			wantText: "templated-crd.yaml",
+			wantText: "failing.yaml",
+		},
+		{
+			name:     "a CRD that renders without a name",
+			ctx:      context.Background(),
+			refs:     []ComponentRef{{Name: "nameless", ManifestFiles: []string{"nameless-crd.yaml"}}},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: "nameless-crd.yaml",
 		},
 		{
 			name: "a templated file that names no CRD",

@@ -24,3 +24,7 @@ const (
 	ArtifactCatalogBytes     = 128 << 20
 	ArtifactCatalogFiles     = 20000
 )
+
+// UnversionedChartVersion is the .Chart.Version a component's manifests
+// render with when the component pins no chart version.
+const UnversionedChartVersion = "0.1.0"
