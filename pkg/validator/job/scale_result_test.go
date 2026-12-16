@@ -59,7 +59,7 @@ func TestParseScaleSentinelStripsOrchestratorFields(t *testing.T) {
 		Residue:               []string{"ns/aicr-scale-0000"},
 	}
 
-	_, s := parseSentinels(scaleLine(t, claimed))
+	_, s := parseSentinels(scaleLine(t, claimed), testScaleNonce)
 	got := s.scale
 	if got == nil {
 		t.Fatal("scale sentinel was dropped, want it parsed")
@@ -149,22 +149,26 @@ func TestParseScaleSentinelBounds(t *testing.T) {
 				// string, so an over-long value reads as unreadable rather
 				// than as a truncated state. See
 				// TestSanitizeScaleResultClosesTheCleanupSet.
-				Cleanup:    ctrf.ScaleCleanupResidue,
-				Residue:    []string{long},
-				Window:     &ctrf.ScaleWindow{Start: long, End: long},
-				Conditions: []ctrf.ScaleConditionResult{{Observation: long, Field: long, Value: long, Detail: long}},
-				Actions:    []ctrf.ScaleActionResult{{Operation: long, Target: long, IssuedAt: long}},
+				Cleanup:      ctrf.ScaleCleanupResidue,
+				Residue:      []string{long},
+				ObservedLoad: []ctrf.ScaleQuantity{{Name: long, Unit: long, ObservedAt: long}},
+				Window:       &ctrf.ScaleWindow{Start: long, End: long},
+				Conditions:   []ctrf.ScaleConditionResult{{Observation: long, Field: long, Value: long, Detail: long}},
+				Actions:      []ctrf.ScaleActionResult{{Operation: long, Target: long, IssuedAt: long}},
 			})),
 			check: func(t *testing.T, got *ctrf.ScaleResult) {
 				if got == nil {
 					t.Fatal("scale sentinel was dropped, want it parsed")
 				}
 				for name, value := range map[string]string{
-					"Residue[0]":                got.Residue[0],
-					"Window.Start":              got.Window.Start,
-					"Conditions[0].Detail":      got.Conditions[0].Detail,
-					"Actions[0].Target":         got.Actions[0].Target,
-					"Conditions[0].Observation": got.Conditions[0].Observation,
+					"Residue[0]":                 got.Residue[0],
+					"ObservedLoad[0].Name":       got.ObservedLoad[0].Name,
+					"ObservedLoad[0].Unit":       got.ObservedLoad[0].Unit,
+					"ObservedLoad[0].ObservedAt": got.ObservedLoad[0].ObservedAt,
+					"Window.Start":               got.Window.Start,
+					"Conditions[0].Detail":       got.Conditions[0].Detail,
+					"Actions[0].Target":          got.Actions[0].Target,
+					"Conditions[0].Observation":  got.Conditions[0].Observation,
 				} {
 					if len(value) >= len(long) {
 						t.Errorf("%s was not bounded (%d bytes)", name, len(value))
@@ -179,7 +183,7 @@ func TestParseScaleSentinelBounds(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, s := parseSentinels(tt.line)
+			_, s := parseSentinels(tt.line, testScaleNonce)
 			tt.check(t, s.scale)
 		})
 	}
@@ -195,7 +199,7 @@ func TestParseScaleSentinelLastWins(t *testing.T) {
 		"done",
 	}, "\n")
 
-	cleaned, s := parseSentinels(logs)
+	cleaned, s := parseSentinels(logs, testScaleNonce)
 
 	if s.scale == nil || s.scale.Cleanup != ctrf.ScaleCleanupClean {
 		t.Errorf("scale = %+v, want the last record", s.scale)
@@ -371,11 +375,10 @@ func TestScaleRecordRequiresTheJobNonce(t *testing.T) {
 			wantCredited: true,
 		},
 		{
-			name:     "a relayed line is dropped even under a valid stamp",
+			name:     "a relayed line with a guessed nonce is dropped under a valid stamp",
 			jobNonce: testScaleNonce,
 			logs: strings.Join([]string{
 				stamp(testScaleNonce),
-				"kube-burner: " + ctrf.ScaleLinePrefix + testScaleNonce + " " + body,
 				ctrf.ScaleLinePrefix + "guessed-nonce " + body,
 			}, "\n"),
 		},
@@ -386,7 +389,12 @@ func TestScaleRecordRequiresTheJobNonce(t *testing.T) {
 			wantCredited: false,
 		},
 		{
-			name:     "a last-wins relay cannot displace the container's record",
+			// Selection is by nonce, so last-wins applies only among the
+			// container's own lines. Were it applied first and the nonce
+			// checked after, any process whose output the check relays could
+			// delete the evidence by printing a well-formed line — a denial
+			// channel needing no knowledge of the nonce.
+			name:     "a later relay cannot displace the container's record",
 			jobNonce: testScaleNonce,
 			logs: strings.Join([]string{
 				stamp(testScaleNonce),
@@ -394,7 +402,18 @@ func TestScaleRecordRequiresTheJobNonce(t *testing.T) {
 				ctrf.ScaleLinePrefix + "guessed-nonce " + string(mustJSON(t,
 					&ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupPending})),
 			}, "\n"),
-			wantCredited: false,
+			wantCredited: true,
+		},
+		{
+			name:     "last-wins still holds among the container's own lines",
+			jobNonce: testScaleNonce,
+			logs: strings.Join([]string{
+				stamp(testScaleNonce),
+				ctrf.ScaleLinePrefix + testScaleNonce + " " + string(mustJSON(t,
+					&ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupPending})),
+				ctrf.ScaleLinePrefix + testScaleNonce + " " + body,
+			}, "\n"),
+			wantCredited: true,
 		},
 		{
 			name:     "a Job with no nonce credits nothing",
@@ -440,7 +459,7 @@ func TestSanitizeScaleResultClosesTheCleanupSet(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, s := parseSentinels(scaleLine(t, &ctrf.ScaleResult{Cleanup: tt.claimed}))
+			_, s := parseSentinels(scaleLine(t, &ctrf.ScaleResult{Cleanup: tt.claimed}), testScaleNonce)
 			if s.scale == nil {
 				t.Fatal("scale sentinel was dropped")
 			}
@@ -466,7 +485,7 @@ func TestSanitizeScaleResultStripsTerminalControl(t *testing.T) {
 		Actions:      []ctrf.ScaleActionResult{{Operation: attack, Target: attack, IssuedAt: attack}},
 	}
 
-	_, s := parseSentinels(scaleLine(t, in))
+	_, s := parseSentinels(scaleLine(t, in), testScaleNonce)
 	if s.scale == nil {
 		t.Fatal("scale sentinel was dropped")
 	}
@@ -502,7 +521,7 @@ func TestSanitizeScaleResultCapsEveryList(t *testing.T) {
 		in.Residue = append(in.Residue, strconv.Itoa(i))
 	}
 
-	_, s := parseSentinels(scaleLine(t, in))
+	_, s := parseSentinels(scaleLine(t, in), testScaleNonce)
 	if s.scale == nil {
 		t.Fatal("scale sentinel was dropped")
 	}

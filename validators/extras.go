@@ -72,8 +72,10 @@ func EmitImage(img ctrf.PodImage) error {
 // EmitScaleResult stamps on every scale line so the orchestrator can tell a
 // line this process wrote from one it relayed. Set once, before the check
 // runs and before publishStamps unsets the variable, so a process the check
-// starts can neither read it nor reach this copy. Empty in a binary that did
-// not stamp, whose scale lines the orchestrator then drops.
+// starts does not INHERIT it. That is not secrecy: such a process can still
+// read the value from /proc/<ppid>/environ (see ClassifyExecution in
+// pkg/validator/job). Empty in a binary that did not stamp, whose scale
+// lines the orchestrator then drops.
 var scaleNonce string
 
 func setScaleNonce(nonce string) { scaleNonce = nonce }

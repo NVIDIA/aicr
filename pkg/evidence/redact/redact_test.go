@@ -1188,11 +1188,32 @@ func TestCTRFOmitsScaleRecord(t *testing.T) {
 }
 
 // TestPolicyVersionTracksTheRuleSet pins that the signed policy version and
-// the signed rule list move together. A scrub added without a bump leaves
+// the signed rule list move together. The applied-rule list is signed into
+// the predicate, so a scrub added or removed without a version bump leaves
 // verifiers unable to tell which rules produced a bundle.
+//
+// The pinned pair below must be updated deliberately, in the same change as
+// the rule and the PolicyVersion doc's version history. That is the point:
+// an accidental change fails, and a considered one costs one line.
 func TestPolicyVersionTracksTheRuleSet(t *testing.T) {
+	const (
+		wantVersion = "v16"
+		wantRules   = "ctrf.environment.extra.bound,ctrf.tests.extra.allowlist," +
+			"ctrf.tests.images.bound,ctrf.tests.omit:message,ctrf.tests.omit:scale," +
+			"ctrf.tests.omit:stdout,ctrf.tests.runtimeProvenance.bound"
+	)
+
 	_, rules := redact.CTRF(sampleReport())
-	if slices.Contains(rules, "ctrf.tests.omit:scale") && redact.PolicyVersion == "v15" {
-		t.Error("the scale scrub shipped without a PolicyVersion bump past v15")
+	got := strings.Join(rules, ",")
+	if got == wantRules && redact.PolicyVersion == wantVersion {
+		return
+	}
+	if got != wantRules {
+		t.Errorf("CTRF rule set changed:\n got  %s\n want %s\nBump PolicyVersion (now %q) and update this test together.",
+			got, wantRules, redact.PolicyVersion)
+	}
+	if redact.PolicyVersion != wantVersion {
+		t.Errorf("PolicyVersion = %q, want %q — update this test with the version history in the PolicyVersion doc comment.",
+			redact.PolicyVersion, wantVersion)
 	}
 }

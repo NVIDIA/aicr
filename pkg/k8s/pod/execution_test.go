@@ -310,3 +310,45 @@ func awaitContinuous(t *testing.T, o *pod.JobExecutionObserver) {
 	}
 	t.Fatalf("observation was never established (%+v)", o.SnapshotForTest())
 }
+
+// TestParentContextDeathBreaksContinuity pins that an observation the caller
+// did not end licenses nothing. Continuity is the whole basis of a negative
+// verdict, and a parent context that expires or is canceled under the
+// observer truncates the window to however much of the run had elapsed — a
+// pod that had not started yet may have been seconds away.
+//
+// The common path is exactly the one with no error in it: the observer parked
+// on a healthy watch, the parent dying, the loop exiting. Nothing fails, so
+// nothing would mark the gap without the deferred break.
+func TestParentContextDeathBreaksContinuity(t *testing.T) {
+	restore := pod.SetJobWatchResumeBackoffForTest(time.Millisecond)
+	defer restore()
+
+	t.Run("a dying parent truncates the observation", func(t *testing.T) {
+		live := watch.NewFake()
+		cs := fake.NewSimpleClientset(executionPod("a", corev1.PodPending))
+		cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+			return true, live, nil
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		o := pod.ObserveJobExecution(ctx, cs, "ns", "job", "validator")
+		awaitContinuous(t, o)
+		cancel()
+		if got := o.Stop(); got.Continuous {
+			t.Errorf("Stop() = %+v, want continuity broken by the dying parent", got)
+		}
+	})
+
+	t.Run("the caller's own Stop leaves it whole", func(t *testing.T) {
+		live := watch.NewFake()
+		cs := fake.NewSimpleClientset(executionPod("a", corev1.PodPending))
+		cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+			return true, live, nil
+		})
+		o := pod.ObserveJobExecution(t.Context(), cs, "ns", "job", "validator")
+		awaitContinuous(t, o)
+		if got := o.Stop(); !got.Continuous {
+			t.Errorf("Stop() = %+v, want the observation whole", got)
+		}
+	})
+}

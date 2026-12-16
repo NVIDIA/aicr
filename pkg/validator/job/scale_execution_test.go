@@ -16,7 +16,6 @@ package job
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -24,182 +23,141 @@ import (
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/validator/ctrf"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/kubernetes"
 )
 
-// executionObserveWindow is how long the deployer's wait is allowed to run so
-// its execution observer completes its initial List against envtest. It is
-// generous for a local API server; if the List somehow did not happen, the
-// observation is not continuous and the case asserting never-started fails
-// rather than passing on a claim nothing established.
-const executionObserveWindow = 3 * time.Second
-
-// nonceLogReader answers every log read with the Job's own result-contract
-// stamp. It reads the nonce from d at call time, because DeployJob generates
-// it, and only a process inside the container could otherwise know it.
-func nonceLogReader(d *Deployer) PodLogReader {
-	return func(context.Context, kubernetes.Interface, string, string, string) (string, error) {
-		stamp, err := json.Marshal(map[string]string{
-			ctrf.ExtraKeyResultSchema: "1",
-			ctrf.ExtraKeyResultNonce:  d.resultNonce,
-		})
-		if err != nil {
-			return "", err
-		}
-		return ctrf.ExtraLinePrefix + string(stamp) + "\nscale scenario finished\n", nil
-	}
-}
-
-// runExecutionObservation runs the deployer's wait long enough for its
-// execution observer to establish an observation, then returns the result
-// HandleTimeout renders for it.
-func runExecutionObservation(t *testing.T, d *Deployer) *ctrf.ValidatorResult {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), executionObserveWindow)
-	defer cancel()
-	// envtest runs no Job controller, so the Job never reaches a terminal
-	// state and the wait ends on the context. That is the interrupted-wait
-	// path HandleTimeout exists for.
-	if err := d.WaitForCompletion(ctx, time.Minute); err == nil {
-		t.Fatal("WaitForCompletion() = nil, want the interrupted wait")
-	}
-	return d.HandleTimeout(context.Background(), context.DeadlineExceeded)
-}
-
-// TestHandleTimeoutExecutionStates is the acceptance for the orchestrator-
-// derived execution state. It proves all three against a real API server:
+// TestWaitForCompletionWiresTheExecutionObservation is the envtest half: it
+// proves against a real API server that asking for the observation actually
+// yields one, and that it sees a pod of the Job running.
 //
-//   - never-started from a pod the scheduler could not place, which a
-//     continuous observation never saw running;
-//   - unknown from a pod that did reach Running but whose logs carry no
-//     stamp, since running says nothing about the check body;
-//   - started from logs carrying the Job's own nonce, which only the
-//     container could have read.
+// It deliberately asserts nothing about the execution VERDICT. The wait here
+// ends because the test's context does, and an observation truncated from
+// outside licenses no negative claim — so the verdict such a wait can reach
+// is unknown, whatever the cluster did. The verdict itself is a function of
+// the observation and is pinned in TestExecutionStatesFromObservation below,
+// where every input is controlled.
 //
 // envtest runs no kubelet, so pod status is written through the status
-// subresource and the logs come from the configured reader.
-func TestHandleTimeoutExecutionStates(t *testing.T) {
+// subresource.
+func TestWaitForCompletionWiresTheExecutionObservation(t *testing.T) {
+	ns := createUniqueNamespace(t)
+	d := NewDeployer(Config{
+		Clientset:        testClientset,
+		Factory:          testFactory(t, ns),
+		Namespace:        ns,
+		RunID:            "run1",
+		Entry:            testEntry(),
+		ObserveExecution: true,
+	})
+	d.config.LogReader = scriptedLogs(logResponse{logs: "no stamp here\n"}).read
+	if err := d.DeployJob(context.Background()); err != nil {
+		t.Fatalf("DeployJob() failed: %v", err)
+	}
+	createPodForJob(t, ns, d.JobName(), corev1.PodStatus{
+		Phase: corev1.PodRunning,
+		ContainerStatuses: []corev1.ContainerStatus{{
+			Name:  ValidatorContainerName,
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+		}},
+	})
+
+	// Long enough for the observer's initial List and the pod's event; the
+	// assertion below fails rather than passes if it somehow was not.
+	ctx, cancel := context.WithTimeout(context.Background(), observerWireWindow)
+	defer cancel()
+	if err := d.WaitForCompletion(ctx, time.Minute); err == nil {
+		t.Fatal("WaitForCompletion() = nil, want the wait to end")
+	}
+
+	got := d.Execution()
+	if !got.SawRunning {
+		t.Errorf("Execution() = %+v, want the running pod seen", got)
+	}
+	if got.Continuous {
+		t.Error("a wait ended by the caller's context must not report a whole observation")
+	}
+	if state := ClassifyExecution(d.sawResultStamp, d.observationFor(context.DeadlineExceeded)); state != ctrf.ScaleExecutionUnknown {
+		t.Errorf("execution = %q, want %q from a truncated observation", state, ctrf.ScaleExecutionUnknown)
+	}
+}
+
+// observerWireWindow is how long the wait above is given for the observer to
+// list the Job's pods and see the one the test created. Nothing passes
+// because of it: too short a window means no sighting, and the assertion
+// fails.
+const observerWireWindow = 3 * time.Second
+
+// TestExecutionStatesFromObservation is the acceptance for the three
+// orchestrator-derived execution states and the message they render into.
+// Every input is supplied directly, so each case pins the rule and not a
+// cluster's timing:
+//
+//   - never-started from a whole observation that never saw a pod run;
+//   - unknown from a pod that did reach Running but whose logs carry no
+//     stamp, since running says nothing about the check body;
+//   - unknown again whenever the observation has a gap, whatever it saw;
+//   - started from logs carrying the Job's own nonce, which only the
+//     container could have read.
+func TestExecutionStatesFromObservation(t *testing.T) {
 	tests := []struct {
 		name       string
-		podStatus  func() corev1.PodStatus
-		logs       func(d *Deployer) PodLogReader
+		stamped    bool
+		observed   pod.JobExecution
 		want       string
 		wantInMsg  string
 		wantNotMsg string
-		// wantObserved asserts the observation the state was derived FROM,
-		// so a case cannot pass on the right word reached by the wrong
-		// route — an unknown that came from a gap in the watch rather than
-		// from a pod that ran without stamping, say.
-		wantObserved func(t *testing.T, got pod.JobExecution)
 	}{
 		{
-			name: "unschedulable pod never started",
-			podStatus: func() corev1.PodStatus {
-				return corev1.PodStatus{
-					Phase: corev1.PodPending,
-					Conditions: []corev1.PodCondition{{
-						Type:    corev1.PodScheduled,
-						Status:  corev1.ConditionFalse,
-						Reason:  "Unschedulable",
-						Message: "0/3 nodes are available",
-					}},
-				}
+			name: "a whole observation that saw nothing run",
+			observed: pod.JobExecution{
+				Continuous:     true,
+				PendingReason:  "Unschedulable",
+				PendingMessage: "0/3 nodes are available",
 			},
 			want:      ctrf.ScaleExecutionNeverStarted,
 			wantInMsg: "Unschedulable",
-			wantObserved: func(t *testing.T, got pod.JobExecution) {
-				t.Helper()
-				// never-started is the only negative verdict here, and it
-				// is credible only from an observation with no gap.
-				if !got.Continuous || got.SawRunning {
-					t.Errorf("observation = %+v, want continuous with no sighting", got)
-				}
-			},
 		},
 		{
-			name: "running pod without the stamp is unknown",
-			podStatus: func() corev1.PodStatus {
-				return corev1.PodStatus{
-					Phase: corev1.PodRunning,
-					ContainerStatuses: []corev1.ContainerStatus{{
-						Name:  ValidatorContainerName,
-						State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-					}},
-				}
-			},
+			name:       "a running pod that did not stamp",
+			observed:   pod.JobExecution{Continuous: true, SawRunning: true},
 			want:       ctrf.ScaleExecutionUnknown,
 			wantNotMsg: "never-started",
-			wantObserved: func(t *testing.T, got pod.JobExecution) {
-				t.Helper()
-				// unknown here must come from a pod that WAS seen running
-				// and did not stamp, not from an observation that saw
-				// nothing at all.
-				if !got.SawRunning {
-					t.Errorf("observation = %+v, want the running pod seen", got)
-				}
-			},
 		},
 		{
-			name: "stamped logs prove it started",
-			podStatus: func() corev1.PodStatus {
-				return corev1.PodStatus{
-					Phase: corev1.PodRunning,
-					ContainerStatuses: []corev1.ContainerStatus{{
-						Name:  ValidatorContainerName,
-						State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-					}},
-				}
-			},
-			logs: nonceLogReader,
-			want: ctrf.ScaleExecutionStarted,
-			wantObserved: func(t *testing.T, got pod.JobExecution) {
-				t.Helper()
-				// started rests on the nonce alone, so the observation may
-				// say anything; what it must not do is be consulted. The
-				// sighting is asserted only to show the case reached a
-				// running pod.
-				if !got.SawRunning {
-					t.Errorf("observation = %+v, want the running pod seen", got)
-				}
-			},
+			name:       "a gap in the observation licenses nothing",
+			observed:   pod.JobExecution{Continuous: false, SawRunning: false},
+			want:       ctrf.ScaleExecutionUnknown,
+			wantNotMsg: "never-started",
+		},
+		{
+			name:     "the stamp proves it started",
+			stamped:  true,
+			observed: pod.JobExecution{Continuous: true, SawRunning: true},
+			want:     ctrf.ScaleExecutionStarted,
+		},
+		{
+			name:     "the stamp outranks an observation that saw nothing",
+			stamped:  true,
+			observed: pod.JobExecution{Continuous: true, SawRunning: false},
+			want:     ctrf.ScaleExecutionStarted,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ns := createUniqueNamespace(t)
-			d := NewDeployer(Config{
-				Clientset:        testClientset,
-				Factory:          testFactory(t, ns),
-				Namespace:        ns,
-				RunID:            "run1",
-				Entry:            testEntry(),
-				ObserveExecution: true,
-			})
-			if tt.logs != nil {
-				d.config.LogReader = tt.logs(d)
-			} else {
-				d.config.LogReader = scriptedLogs(logResponse{logs: "no stamp here\n"}).read
+			if got := ClassifyExecution(tt.stamped, tt.observed); got != tt.want {
+				t.Errorf("ClassifyExecution() = %q, want %q", got, tt.want)
 			}
-			if err := d.DeployJob(context.Background()); err != nil {
-				t.Fatalf("DeployJob() failed: %v", err)
-			}
-			createPodForJob(t, ns, d.JobName(), tt.podStatus())
 
-			result := runExecutionObservation(t, d)
-
-			want := " (execution " + tt.want
-			if !strings.Contains(result.TerminationMsg, want) {
-				t.Errorf("TerminationMsg = %q, want it to carry %q", result.TerminationMsg, want)
+			msg := appendExecution("timeout: validator did not complete",
+				ClassifyExecution(tt.stamped, tt.observed), tt.observed)
+			if want := " (execution " + tt.want; !strings.Contains(msg, want) {
+				t.Errorf("message = %q, want it to carry %q", msg, want)
 			}
-			if tt.wantInMsg != "" && !strings.Contains(result.TerminationMsg, tt.wantInMsg) {
-				t.Errorf("TerminationMsg = %q, want substring %q", result.TerminationMsg, tt.wantInMsg)
+			if tt.wantInMsg != "" && !strings.Contains(msg, tt.wantInMsg) {
+				t.Errorf("message = %q, want substring %q", msg, tt.wantInMsg)
 			}
-			if tt.wantNotMsg != "" && strings.Contains(result.TerminationMsg, tt.wantNotMsg) {
-				t.Errorf("TerminationMsg = %q, must not contain %q", result.TerminationMsg, tt.wantNotMsg)
-			}
-			if tt.wantObserved != nil {
-				tt.wantObserved(t, d.Execution())
+			if tt.wantNotMsg != "" && strings.Contains(msg, tt.wantNotMsg) {
+				t.Errorf("message = %q, must not contain %q", msg, tt.wantNotMsg)
 			}
 		})
 	}
