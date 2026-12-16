@@ -162,8 +162,7 @@ go_mod_required_version() {
 
 # Print the Go toolchain version pinned in a .go-version file. Returns non-zero
 # when the file is missing or does not hold a bare X.Y or X.Y.Z version, so no
-# caller compares an installed Go against an empty or "null" target. An empty
-# target is the dangerous one, since a prefix match against it accepts any Go.
+# caller compares an installed Go against an empty or "null" target.
 go_toolchain_version() {
     local version_file="$1"
     local version

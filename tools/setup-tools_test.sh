@@ -257,9 +257,7 @@ echo "Module-built tool pins: exact retained, stale/unreadable/unresolved replac
 # --- Go toolchain target ----------------------------------------------------
 # .go-version is the only pin for the Go toolchain, and .settings.yaml has no
 # `languages` section. yq prints "null" for a missing key, so reading the target
-# from .settings.yaml yields "null" and reports every install as a mismatch. An
-# empty target is worse, because the Go check prefix-matches against it and
-# would pass any Go.
+# from .settings.yaml yields "null" and reports every install as a mismatch.
 mapfile -t settings_go_reads < <(
     grep -nE '\.languages([^[:alnum:]_]|$)' "${SETUP_TOOLS}" | grep -vE '^[0-9]+:[[:space:]]*#' || true
 )
@@ -271,6 +269,10 @@ if [[ "${#settings_go_reads[@]}" -ne 0 ]]; then
 fi
 if ! grep -qE '^if ! GO_VERSION=\$\(go_toolchain_version \.go-version\); then$' "${SETUP_TOOLS}"; then
     echo "FAIL: setup-tools no longer resolves GO_VERSION through go_toolchain_version .go-version" >&2
+    exit 1
+fi
+if ! grep -qE '^[[:space:]]+if go_version_satisfies "\$\{CURRENT_GO\}" "\$\{GO_VERSION\}"; then$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer compares the installed Go through go_version_satisfies" >&2
     exit 1
 fi
 
@@ -306,6 +308,18 @@ check_go_toolchain_version() {
                 exit 1
             fi
         done
+
+        # current|target pairs. An X.Y target accepts its patches, and no
+        # target accepts a version that only shares its leading characters.
+        for pair in 1.27.5\|1.27.5 1.27.3\|1.27 1.27\|1.27; do
+            go_version_satisfies "${pair%|*}" "${pair#*|}" ||
+                { echo "installed ${pair%|*} did not satisfy target ${pair#*|}"; exit 1; }
+        done
+        for pair in 1.27.3\|1.2 1.27.3\|1.27.5 1.27.50\|1.27.5 1.26.9\|1.27 \
+            1.27\|1.27.5 \|1.27.5 1.27.5\| unknown\|1.27.5; do
+            ! go_version_satisfies "${pair%|*}" "${pair#*|}" ||
+                { echo "installed '${pair%|*}' satisfied target '${pair#*|}'"; exit 1; }
+        done
     )
 }
 
@@ -313,7 +327,7 @@ if ! reason=$(check_go_toolchain_version); then
     echo "FAIL: ${reason}" >&2
     exit 1
 fi
-echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty or malformed"
+echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty or malformed, matched by whole components"
 
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through
