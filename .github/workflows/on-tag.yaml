@@ -336,6 +336,11 @@ jobs:
         if: matrix.phase != 'aiperf-bench'
         uses: ./.github/actions/release-go-env
 
+      # The scale phase also fetches the pinned kube-burner release from
+      # github.com, outside the enforced Go proxy checked above. That egress
+      # is not proxied and is not meant to be: the archive is verified
+      # against the SHA256 reviewed in .settings.yaml before anything is
+      # extracted, which is a stronger guarantee than the path it travelled.
       - name: Build validator binary
         if: matrix.phase != 'aiperf-bench'
         shell: bash
@@ -854,10 +859,13 @@ jobs:
   # separate obligation from attribution (THIRD_PARTY_NOTICES.md) and is not
   # satisfied by it.
   #
-  # Only aiperf-bench needs a source referrer. The six Go images name every
-  # dependency at an immutable version in go.mod/go.sum in the release source
-  # archive, and those exact sources are retrievable from the public Go module
-  # proxy. The Python image installs wheels, which do not carry their source.
+  # Only aiperf-bench needs a source referrer. The seven other images name
+  # every Go dependency at an immutable version in go.mod/go.sum in the
+  # release source archive, and those exact sources are retrievable from the
+  # public Go module proxy; the scale image's one non-Go component is the
+  # kube-burner release binary, redistributed unmodified from a pinned
+  # upstream tag that .settings.yaml records. The Python image installs
+  # wheels, which do not carry their source.
   #
   # A referrer rather than a layer in the image: the sdists are ~250 MB, which
   # would otherwise be paid on every benchmark pod pull forever for data nothing

@@ -301,8 +301,14 @@ func checkInputVars(where string, vars map[string]any) error {
 	return nil
 }
 
+// checkInputValue is an ALLOWLIST: a type it does not know is refused, not
+// skipped. A denylist would be evaded by the shapes it forgot — yaml.v3
+// decodes a mapping into map[string]any only when every key is a string, and
+// into map[any]any otherwise, so a single non-string key would have carried a
+// whole subtree past a switch that recursed into map[string]any alone.
 func checkInputValue(where string, value any) error {
 	switch v := value.(type) {
+	case nil, bool, int, int32, int64, uint, uint32, uint64, float32, float64:
 	case string:
 		if strings.ContainsAny(v, "\n\r") {
 			return errors.New(errors.ErrCodeInvalidRequest,
@@ -310,6 +316,9 @@ func checkInputValue(where string, value any) error {
 		}
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if err := checkInputValue(where+"."+key, key); err != nil {
+				return err
+			}
 			if err := checkInputValue(where+"."+key, v[key]); err != nil {
 				return err
 			}
@@ -320,6 +329,9 @@ func checkInputValue(where string, value any) error {
 				return err
 			}
 		}
+	default:
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"%s: a template variable of type %T is not something this runner can check", where, value))
 	}
 	return nil
 }
@@ -360,21 +372,26 @@ func (r *scaleRun) checkObject(jobIndex, objectIndex int, obj runnerObject) erro
 		return errors.Wrap(errors.ErrCodeInvalidRequest,
 			where+": template must be YAML whose apiVersion, kind and metadata are literal", err)
 	}
-	if strings.TrimSpace(parsed.APIVersion) == "" || strings.TrimSpace(parsed.Kind) == "" {
+	apiVersion, kind := strings.TrimSpace(parsed.APIVersion), strings.TrimSpace(parsed.Kind)
+	if apiVersion == "" || kind == "" {
 		return errors.New(errors.ErrCodeInvalidRequest, where+": template declares no apiVersion or kind")
 	}
 	if ns := strings.TrimSpace(parsed.Metadata.Namespace); ns != "" && ns != r.namespace {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s: template names namespace %q, but this run owns only %q", where, ns, r.namespace))
 	}
-	namespaced, err := r.kindIsNamespaced(parsed.APIVersion, parsed.Kind)
+	// The TRIMMED values go to discovery: a quoted `apiVersion: " v1"` asks
+	// the apiserver for a group it has no name for, which comes back as a
+	// client error rather than a 404 and would be reported as an AICR fault
+	// for what is a defect in the scenario.
+	namespaced, err := r.kindIsNamespaced(apiVersion, kind)
 	if err != nil {
 		return err
 	}
 	if !namespaced {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s: %s/%s is cluster-scoped; a scale scenario creates namespaced objects only, so deleting the "+
-				"run's namespace reclaims everything it made", where, parsed.APIVersion, parsed.Kind))
+				"run's namespace reclaims everything it made", where, apiVersion, kind))
 	}
 	return nil
 }
@@ -583,12 +600,11 @@ func (r *scaleRun) ensureNamespace() error {
 		return nil
 	}
 	if !apierrors.IsAlreadyExists(err) {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to create the scale load namespace "+r.namespace, err)
+		return clusterErr(ctx, "failed to create the scale load namespace "+r.namespace, err)
 	}
 	existing, getErr := r.ctx.Clientset.CoreV1().Namespaces().Get(ctx, r.namespace, metav1.GetOptions{})
 	if getErr != nil {
-		return errors.Wrap(errors.ErrCodeInternal,
-			"the scale load namespace "+r.namespace+" exists and could not be read", getErr)
+		return clusterErr(ctx, "the scale load namespace "+r.namespace+" exists and could not be read", getErr)
 	}
 	// Every label this run would have set must match, not the component
 	// alone: a namespace left by a different run, or by a different check of
@@ -609,6 +625,17 @@ func (r *scaleRun) ensureNamespace() error {
 	r.owns = true
 	r.result.Cleanup = ctrf.ScaleCleanupPending
 	return nil
+}
+
+// clusterErr wraps a failed cluster read. A read that failed because its
+// context was already dead did not establish anything about the cluster, so
+// it is classified as the timeout or cancellation it is rather than as a
+// fault in AICR or in the cluster.
+func clusterErr(ctx context.Context, msg string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, msg)
+	}
+	return errors.Wrap(errors.ErrCodeInternal, msg, err)
 }
 
 // boundedDiscovery returns a discovery client whose requests actually time
@@ -686,10 +713,15 @@ func (r *scaleRun) adoptNamespace(ctx context.Context, existing *corev1.Namespac
 }
 
 // execLoadGenerator runs the pinned binary in dir and relays its output to
-// the check's own log stream, line by line. The output goes to stderr through
-// slog rather than to stdout, because stdout is the pod-boundary transport
-// the orchestrator parses sentinels from, and the generator's output is not
-// this process's to vouch for.
+// the check's own log stream, line by line.
+//
+// The relay goes through slog rather than straight to stdout. Both land in
+// the same pod log the orchestrator reads, so the separation is not
+// positional: what keeps a generator line from being read as a scale
+// sentinel is that slog's handler quotes it, so it can never begin with the
+// sentinel prefix at the start of a line, and that the record is selected by
+// nonce. A change to a raw passthrough relay would remove the first of those
+// without looking like it had.
 //
 // Errors:
 //   - ErrCodeTimeout when ctx ends first.
@@ -710,6 +742,18 @@ func execLoadGenerator(ctx context.Context, binary, dir string, args []string) e
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "the load generator did not finish in time")
 		}
+		// A non-zero exit is commonly a scenario defect the gates above
+		// cannot catch: a template that parses as YAML but fails Go-template
+		// rendering, or an inputVars key the template does not expect. The
+		// exit code is logged so the record's reader can tell the two apart;
+		// kube-burner does not partition its codes by cause, so this does
+		// not try to.
+		var exitErr *exec.ExitError
+		if stderrors.As(err, &exitErr) {
+			slog.Error("the load generator exited non-zero",
+				"code", exitErr.ExitCode(),
+				"hint", "a template that renders badly, or an inputVars key the template does not read")
+		}
 		return errors.Wrap(errors.ErrCodeInternal, "the load generator failed", err)
 	}
 	return nil
@@ -717,13 +761,25 @@ func execLoadGenerator(ctx context.Context, binary, dir string, args []string) e
 
 // relayLines logs each line of r, bounded per line so a generator that emits
 // one enormous line cannot grow this process's memory without limit.
+//
+// It drains the rest of r when it stops relaying. Returning on a scanner
+// error would leave the pipe unread, and a generator that then fills the
+// pipe buffer blocks on write forever: cmd.Wait never returns, and the run
+// burns its whole deadline before reporting a timeout about a load that was
+// in fact applied.
 func relayLines(r io.Reader) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), defaults.ScaleResultMaxBytes)
+	// The cap must exceed the initial buffer, or bufio compares an
+	// already-larger buffer against it and the effective limit is the
+	// initial size instead.
+	scanner.Buffer(make([]byte, 0, 4*1024), defaults.ScaleRelayMaxLineBytes)
 	for scanner.Scan() {
 		slog.Info("kube-burner", "line", scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
-		slog.Warn("failed to read the load generator's output", "error", err)
+		slog.Warn("stopped relaying the load generator's output", "error", err)
+		if _, drainErr := io.Copy(io.Discard, r); drainErr != nil {
+			slog.Warn("failed to drain the load generator's output", "error", drainErr)
+		}
 	}
 }

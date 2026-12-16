@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,16 @@ func TestRunnerRestrictions(t *testing.T) {
 				"inputVars": map[string]any{"name": "p\rkind: ClusterRole"},
 			}),
 			wantErr: "line break",
+		},
+		{
+			name: "a template variable under a non-string key",
+			config: objectConfig(map[string]any{
+				// yaml.v3 decodes a mapping with any non-string key into
+				// map[any]any, which a denylist-shaped check would walk
+				// straight past.
+				"inputVars": map[string]any{"evil": map[any]any{1: "p\nhostNetwork: true"}},
+			}),
+			wantErr: "not something this runner can check",
 		},
 		{
 			name: "a line break nested inside a template variable",
@@ -852,5 +863,42 @@ func TestBoundedDiscoveryCarriesItsOwnTimeout(t *testing.T) {
 				t.Errorf("the shared REST config was mutated: timeout = %v, want %v", shared.Timeout, tt.given)
 			}
 		})
+	}
+}
+
+// A line too long for the relay's buffer must not stop the relay from
+// draining its reader. Leaving the pipe unread blocks the generator on its
+// next write, so cmd.Wait never returns and the run burns its whole deadline
+// before reporting a timeout about a load that was in fact applied.
+func TestRelayDrainsAfterALineItCannotRead(t *testing.T) {
+	t.Parallel()
+
+	huge := strings.Repeat("x", defaults.ScaleRelayMaxLineBytes+1)
+	r, w := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(w, "first\n"+huge+"\ntail\n")
+		written <- err
+		_ = w.Close()
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		relayLines(r)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("relayLines did not return: the reader was left undrained")
+	}
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Errorf("the writer failed: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the writer is still blocked: the reader was left undrained")
 	}
 }

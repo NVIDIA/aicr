@@ -117,6 +117,27 @@ func runnerConfigMap(template string) map[string]any {
 	}
 }
 
+// A scenario with no pass condition could not be made to fail by anything it
+// observes, so a run of it would report a pass for a cluster that
+// demonstrated nothing. The pod refuses it rather than trusting the catalog
+// to have done so.
+func TestAScenarioWithNoPassConditionIsRefused(t *testing.T) {
+	entry := baseEntry()
+	entry.Observations = []v1.ScaleObservation{
+		{Name: "pods", Kind: v1.ScaleObservationPodLifecycle, ComponentRef: "gpu-operator"},
+	}
+	run := newTestRun(t, entry, []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}})
+
+	t.Setenv(scenarioEnv, testScenario)
+	restore := loadScenario
+	t.Cleanup(func() { loadScenario = restore })
+	loadScenario = func(*validators.Context, string) (v1.ScaleDefinition, error) {
+		return run.def, nil
+	}
+	errorstest.WantError(t, runKubeBurner(run.ctx), errors.ErrCodeInvalidRequest, "no pass condition")
+}
+
+// A run must be able to name the namespaces it creates, because `aicr sweep`
 // A run must be able to name the namespaces it creates, because `aicr sweep`
 // reclaims them by reconstructing that name from the run ID.
 func TestNewScaleRunRequiresARunID(t *testing.T) {

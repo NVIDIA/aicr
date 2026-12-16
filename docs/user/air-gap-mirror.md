@@ -427,8 +427,10 @@ the images AICR itself runs in the cluster, so mirror these separately:
 - The snapshot agent, `ghcr.io/nvidia/aicr`, run by `aicr snapshot` and by
   `aicr validate` when no `--snapshot` is given.
 - The validator images under `ghcr.io/nvidia/aicr-validators/` (`deployment`,
-  `performance`, `conformance`, and `aiperf-bench` for inference performance
-  checks), run by `aicr validate`.
+  `performance`, `conformance`, `scale` for scale scenarios, and
+  `aiperf-bench` for inference performance checks), run by `aicr validate`.
+  The scale image carries its load generator inside it, so there is nothing
+  extra to mirror alongside it.
 
 A CNCF submission run (`aicr validate --cncf-submission`) cannot complete
 offline: its last step runs the upstream submission validator on the machine
