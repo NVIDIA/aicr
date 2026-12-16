@@ -1346,6 +1346,24 @@ own status, and its `scale` fields — the execution state (whether the runner
 ever started), the measurement window, the observed load, the per-condition
 results, the disruptive actions it issued and the cleanup state.
 
+`scale.execution` is `started` when the runner's own output carried the Job's
+one-time nonce, which only the container could read; `never-started` when an
+uninterrupted observation of the Job's pods saw none of them reach a running
+state, with the pending reason (an unschedulable selector, say) in the
+termination message; and `unknown` otherwise. The asymmetry is deliberate:
+`never-started` says a thing did not happen, so it is claimed only from an
+observation that could not have missed it, and a broken observation always
+reads `unknown` rather than `never-started`.
+
+`scale.cleanup` is `clean` when the run confirmed its generated load was gone,
+`residue` when a namespace carrying this run's labels remains whose name the
+run cannot reconstruct, so it will not delete it and leaves it for a person,
+`pending` when deletion was accepted but had not finished — `aicr sweep`
+completes it — and `unreadable` when the inventory read itself failed. Not
+knowing is never reported as nothing. The cleanup state never changes a
+verdict: what a run left behind is a fact about the cluster, not a judgement
+on the claim.
+
 Each entry under `scale.actions` says what was issued (`operation`, the
 resolved `target`, and `issuedAt` when the apiserver accepted it) and, under
 `replacement`, what the run then observed of the pods that workload replaced:

@@ -124,6 +124,79 @@ rewrites `:latest` (see [Image Tag Resolution](#image-tag-resolution)).
 |------|-------|------------------------|
 | `kube-burner` | `ghcr.io/nvidia/aicr-validators/scale:latest` | 1 |
 
+### What a runner configuration may declare
+
+`runner.config` (or the content of `runner.configRef`) is read by the runner
+itself, and only a narrow subset of the load generator's own surface reaches
+it. AICR renders the generator's whole configuration; the scenario declares
+`jobs`, each with a `name`, optional `iterations`, `qps` and `burst`, and a
+list of `objects`, each with an inline `template`, optional `replicas` and
+optional `inputVars`. The block decodes strictly, so an unknown key is
+rejected rather than silently dropped — a key the renderer ignores would
+describe load the run does not apply, while the definition digest would still
+vouch for it.
+
+```yaml
+runner:
+  type: kube-burner
+  config:
+    jobs:
+      - name: churn
+        iterations: 50
+        objects:
+          - replicas: 2
+            template: |
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: scale-load-{{.Iteration}}-{{.Replica}}
+              data: {}
+```
+
+Everything the run's safety rests on is written by AICR, not taken from the
+scenario: the job type is always `create`, the namespace is the one the run
+owns, the ownership labels are injected, the generator's own garbage
+collection is off (it must not delete anything, or "confirmed clean" would
+mean "nothing looked"), and the indexer is local with no external endpoint,
+so the runner makes no network call of its own. A template is inline only —
+there is no path or URL form — which keeps the applied bytes inside what the
+definition digest covers.
+
+The runner rejects, before it creates anything:
+
+- an object template that is not a single YAML document whose `apiVersion`,
+  `kind` and `metadata` are literal — a multi-document template would carry
+  an unchecked second object past every gate below;
+- a template naming a cluster-scoped kind, asked of the cluster's own
+  discovery rather than a built-in list, so deleting the run's namespace
+  reclaims everything the scenario made;
+- a template naming a namespace other than the one the run owns;
+- a kind the cluster does not serve;
+- an `inputVars` value containing a line break, or of a type the runner
+  cannot inspect — a newline could close the scalar it lands in and add keys
+  the checks above never saw;
+- a scenario with no runner configuration, a configuration declaring no job,
+  or a job declaring no object — nothing to create is a scenario that cannot
+  support the claim it makes;
+- a job name that is not a DNS-1123 label, or two jobs sharing a name;
+- a template whose `apiVersion` or `kind` is empty;
+- a `load` block carrying an unknown key, or a value whose shape the runner
+  cannot read;
+- counts above their bounds: `ScaleRunnerMaxJobs` (8) jobs,
+  `ScaleRunnerMaxObjects` (8) templates per job, `ScaleRunnerMaxIterations`
+  (100000) iterations, `ScaleRunnerMaxReplicas` (1000) replicas per template,
+  and `ScaleRunnerMaxTotalObjects` (1000000) objects across the whole
+  scenario, since the per-field caps multiply.
+
+Rates default from `load.qps` and `load.burst`, then from
+`defaults.ScaleRunnerQPS` and `ScaleRunnerBurst` (20 each).
+
+> **Preview, and subject to change.** This create-only, namespaced-only
+> restriction is stricter than ADR-033 requires. It is what the runner
+> enforces today, because a runner that can delete, patch or create
+> cluster-scoped objects can leave residue no inventory reconstructs; whether
+> it becomes a frozen contract rule is still open.
+
 ### Disruptive action targets
 
 A target is written `component:<componentRef>/<Kind>/<name>`, with `Kind` one

@@ -830,7 +830,7 @@ For structured CTRF metadata, these markers supersede the log-parsing
 restriction in ADR-002's
 [Result Protocol](https://github.com/NVIDIA/aicr/blob/main/docs/design/002-validatorv2-adr.md#result-protocol).
 
-Five sentinels exist today, with deliberately different lifecycles:
+Six sentinels exist today, with deliberately different lifecycles:
 
 | Prefix | Emitted by | Parsed by | Payload | Kept in CTRF `stdout`? | Survives minimal redaction? |
 |--------|-----------|-----------|---------|------------------------|-----------------------------|
@@ -839,6 +839,7 @@ Five sentinels exist today, with deliberately different lifecycles:
 | `##AICR-PROVENANCE##` + one space | `validators.EmitRuntimeProvenance` | `parseSentinels` (same pass) | one JSON object, decoded into `TestResult.RuntimeProvenance` (template digests and key paths) | **no**, stripped as transport | **yes**, bounded by `redact.boundRuntimeProvenance` (see [NCCL benchmark runtime provenance](#nccl-benchmark-runtime-provenance)) |
 | `##AICR-IMAGE##` + one space | `validators.EmitImage` | `parseSentinels` (same pass) | one `ctrf.PodImage` (image, digest and platform), appended to `TestResult.Images` | **no**, stripped as transport | **yes**, unaliased, up to `defaults.ValidatorMaxImageRecords` valid records |
 | `##AICR-PLATFORM##` + one space | `validators.Run`, `aiperf_entrypoint.py` | `parseSentinels` (same pass), `ctrf.ReportedPlatform` | one JSON string, the image's `os/arch`, set on that image's record | **no**, stripped as transport | **yes**, in that record |
+| `##AICR-SCALE##` + one space | `validators.EmitScaleResult` | `parseSentinels` → `parseScaleSentinel` (`pkg/validator/job/scale_result.go`) | the Job's result nonce, one space, then one JSON `ctrf.ScaleResult`, set on `TestResult.Scale` | **no**, stripped as transport | **no** — `redact` drops the whole record (PolicyVersion `v16`) |
 
 The orchestrator lists the validator container's own image first in
 `TestResult.Images`. Its digest comes from the container status `imageID` when
@@ -888,6 +889,33 @@ first lines, where a relayed `##AICR-EXTRA##` line might otherwise come first.
 The orchestrator strips `resultNonce` from every `##AICR-EXTRA##` line, so it
 is never published.
 
+`##AICR-SCALE##` carries the nonce on the line itself rather than relying on
+that stamp. A scale check relays the output of the load generator it starts,
+so a stamp written once before the check began cannot speak for a line that
+appears after it. The nonce is matched **as each line is read**, so a line
+without it cannot displace one that has it — otherwise any relayed process
+could delete the record by printing a well-formed line of its own, a denial
+channel needing no knowledge of the nonce. The last line whose nonce is the
+Job's wins. Drops are logged once with a count of the rest, because the number
+of these lines is the pod's to choose.
+
+What survives parsing is bounded, and what a pod may claim is narrower than
+what it may print. `parseScaleSentinel` drops a payload over
+`defaults.ScaleResultMaxBytes` (16 KiB) or without a nonce field, and
+`sanitizeScaleResult` then clears the four fields the orchestrator owns — the
+definition digest, the runner identity, the interpretation version and the
+execution state — before setting them itself: a pod that could set them could
+vouch for its own run. The rest is the pod's own observation, kept but capped
+at `ScaleMaxResultEntries` (64) per repeated list, `ScaleMaxResidueEntries`
+(32) for `residue`, `ScaleMaxReplacementPodUIDs` (8) per action's observed
+replacement, and `ScaleMaxResultFieldBytes` (512) per string, with every rune
+a terminal would act on replaced. `cleanup` is read as a closed set, and a
+value outside it reads as `unreadable`. The record does not survive minimal
+redaction at all: `redact` sets `TestResult.Scale` to nil, which is what
+`PolicyVersion` `v16` records — no minimal-evidence policy decides yet what of
+a pod's account of a disruptive run may be published, and nothing reaches that
+path today because `Emit` still rejects the phase.
+
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
 metrics to a human watching a run, so it carries unbounded free-form text and is
@@ -901,6 +929,8 @@ allowlist. Do not route structured outcome data through
 `##AICR-EXTRA##` (it would be dropped by the allowlist or leak identifiers).
 `##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
 set on one, both bounded by `PodImage.Valid` and a record cap.
+`##AICR-SCALE##` carries the one record a check may make about a disruptive
+run it performed, which is why it alone authenticates per line.
 
 ### Validation input version
 
@@ -1672,6 +1702,24 @@ not changed here. SIGKILL, OOM and crashes cannot run defers; the orphaned
 per-run resources those paths leave are reclaimed by `aicr sweep` (see
 [Sweeping orphaned per-run resources](#sweeping-orphaned-per-run-resources-aicr-sweep)).
 
+A scale scenario adds one step to this path, because it is the one phase that
+creates load outside the Job. `Validator.reclaimScaleLoad` runs from the
+`afterTermination` hook of the shared per-entry Job loop. That hook is gated
+on cleanup being enabled and the context still being live, so on an interrupt
+it does not run at all: the `onInterrupt` hook performs the same reclaim
+instead, inside the **same detached cleanup budget** the Job deletion uses.
+An interrupted destructive run still owes the operator a reading of what it
+left. The reading is recorded on the scenario's `scale.cleanup` as one of
+`clean`, `residue`, `pending` or `unreadable`, with a bounded `residue` list,
+and it never changes the scenario's verdict — what a run left behind is a fact
+about the cluster, not a judgement on the claim. A read that failed is
+`unreadable`, never `clean`. Scenarios after the interrupt are reported as not
+run, and the partial report is persisted on its own context so it survives the
+cancellation. The check inside the pod deletes its own load too, bounded by
+`defaults.ScaleInPodCleanupTimeout` within the termination grace, but the
+orchestrator's inventory is the authoritative one and a SIGKILLed check
+deleted nothing.
+
 The Job's `activeDeadlineSeconds` is the catalog timeout plus
 `ValidatorJobDeadlineHeadroom` (3m = `ValidatorStartupGrace` 2m +
 `ValidatorCleanupGrace` 30s + `ValidatorResultFlushMargin` 30s), and
@@ -1846,12 +1894,15 @@ reclaimed by `aicr sweep`, the label-based sweeper in `pkg/validator/sweep`
 selects, per family, by label AND shape: the `aicr.run/gpu-test-run` test
 namespaces (name must reconstruct from the label value's hex token), the
 gang-scheduling pods and PodGroups in Run:ai Project namespaces (objects only;
-the Project namespace is never touched), and the validation namespace's
+the Project namespace is never touched), the scale load namespaces a scale
+scenario's generated load lives in, and the validation namespace's
 run-scoped RBAC and ConfigMaps, including the per-run cluster-admin
 ClusterRoleBinding. For the run-scoped families the shape half is the exact
 name the producer writes for the label's run ID: the data ConfigMaps
 (`defaults.SnapshotConfigMapPrefix` / `defaults.ValidationConfigMapPrefix` +
-run ID) and the three per-phase CTRF reports (`ctrf.ConfigMapName`), the
+run ID) and the four per-phase CTRF reports (`ctrf.ConfigMapName` over
+`v1.ReportingPhases`, which includes `scale` although it is never part of a
+default run — a phase left out is a ConfigMap nothing reclaims), the
 snapshot agent's namespaced objects (the bare run ID or a name ending in
 `-<run-id>` — its prefix is caller-configurable), and its ClusterRole and
 ClusterRoleBinding (exactly `defaults.AgentClusterRoleName` + `-` + run ID).
@@ -1871,7 +1922,25 @@ belong to a live check, and the workloads a killed run leaks never go
 terminal (a RestartPolicyAlways Deployment's pods keep Running, gang members
 the scheduler holds Pending), so the namespace is deleted with its pods. Run:ai
 gang residue follows the same rule: below the floor a residue pod or PodGroup
-is kept while any gang pod of its run token is non-terminal. The floor bounds a
+is kept while any gang pod of its run token is non-terminal.
+
+A scale load namespace (`v1.ScaleLoadNamespacePrefix`) is selected more
+strictly than the families above and guarded differently. It is a candidate
+only when it carries the **complete** scale ownership label set
+(`labels.Name=aicr`, `labels.ManagedBy=aicr-validator`,
+`labels.Component=scale-load`, `labels.RunID`, a well-shaped
+`labels.GPUTestRun` token and `labels.ScaleCheck`) **and** its name
+reconstructs from the run ID and the check hash those labels carry
+(`v1.IsScaleLoadNamespaceForCheckHash`). A namespace that merely copied the
+labels onto a name of another shape, or kept the name while dropping a label,
+is kept. The pod guard cannot stand in for the settle observation here,
+because a scale load namespace may legitimately hold no pods at all, so it is
+also guarded the way a run-scoped object is: kept while a validator Job
+carrying its run ID exists, and held through the settle observation below.
+Below `defaults.ValidationSweepMinAge` the pod guard does apply to it like any
+other candidate, so a namespace whose generated load is still running is kept.
+
+The floor bounds a
 test namespace's life, not a whole `aicr validate` — the CLI uncaps the
 facade timeout, so an all-phase run can outlive 2h. And Job existence is a
 point-in-time signal: with cleanup on, the validator deletes each Job right
