@@ -140,6 +140,18 @@ device plugin can scan before the VFs settle and advertise fewer
 `nvidia.com/mlnxnics` than the node has. No recipe sets it outside AKS today,
 so default renderings are unchanged elsewhere.
 
+On SUSE nodes, the `nvidia-tuned` bootloader step that `tuning-rke2.yaml`
+enables needs a GRUB2 boot. SLES 15 SP7, 16.0 and 16.1 boot with GRUB2 by
+default, so the step works on a default install. A node whose
+`/etc/sysconfig/bootloader` sets `LOADER_TYPE` to `grub2-bls` or
+`systemd-boot` fails the step, because those loaders build the kernel command
+line from boot entries that tuned does not write. Check a node with
+`grep LOADER_TYPE /etc/sysconfig/bootloader`. On such a node, set
+`CONFIGURE_BOOTLOADER=false` in the `nvidia-tuned` package env and set the
+kernel arguments by another route, or use an image that boots with GRUB2
+(`LOADER_TYPE` `grub2` or `grub2-efi`). See the [nvidia-tuned
+README](https://github.com/NVIDIA/nodewright-packages/tree/main/nvidia-tuned#readme).
+
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
 enables). It persists the host RDMA exclusive network-namespace mode

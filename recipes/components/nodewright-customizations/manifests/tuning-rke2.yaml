@@ -42,6 +42,14 @@
 # aliasing is a bcm-path concern, and the RKE2 reference image provisions its
 # own kernel.
 #
+# On SUSE the step needs a GRUB2 boot, which is the SLES default. A node
+# whose /etc/sysconfig/bootloader sets LOADER_TYPE to grub2-bls or
+# systemd-boot fails it, because those build the kernel command line from
+# boot entries that tuned does not write. Check with
+# `grep LOADER_TYPE /etc/sysconfig/bootloader`. On such a node, set
+# CONFIGURE_BOOTLOADER=false in the nvidia-tuned package env and set the
+# kernel arguments by another route, or use a GRUB2 image.
+#
 # Minimal templating - only tolerations/nodeSelectors are dynamic for CLI flag support.
 {{- $cust := index .Values "nodewright-customizations" }}
 {{- /* tuningEnabled (default true) disables node tuning uniformly across the */}}

@@ -8003,7 +8003,7 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning-rke2.yaml: cef1d78e48ddd311587b487eeb898d56b4bebd27ddcf52269a31688e2e195003
+  005-nodewright-customizations/templates/tuning-rke2.yaml: 0d020e0276defc08994cd42fcb6be4db29cca4e124650eac2be38587e67e25e4
   005-nodewright-customizations/values.yaml: dee8ff46c4da7faebf53dd0b38619b565b97e599daa01a3a19c3a3dc6d0d79d6
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -8071,7 +8071,7 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   README.md: 64e49da6a02bf169cb2ef32b6cc579db0f7aef36fedb2f36b26117acc1157ed6
   UPGRADING.md: bf52c09ae359ab15ef6b9f410056cdd8e2ebe4d36ff3c44fe2585ccff88b515e
   bundle-info.yaml: c6ce81f1f5d8cc5d05e7a7acf69c056c980521e437ff56fd3409c36571415ad3
-  checksums.txt: 27ee6cc5bfede7faba6247fc5a0881cb9af51807c215d7c4696286d88a1c0a16
+  checksums.txt: 2983ea488fd21cfe289303bd3829461e3bdf6bdebd8efd4290c318c26a9b3acc
   deploy.sh: 4ece2e701ce0a52405f85e95ef4cdd4e4bdb1f2a04097f3d31b9c74546b5f608
   recipe.yaml: 7702309c973940c89b9d4d6cea616a5964cc397ade99968ddcdaeed836d3b591
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
@@ -8087,7 +8087,7 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning-rke2.yaml: 26d273323b9e130b41c4394029703c7031d0f89dc012bf936931688db73e3a45
+  003-nodewright-customizations/templates/tuning-rke2.yaml: 7d57a0d1a611e67f1d0c832704b4ec27019db3bb7929851f0684a16954083e05
   003-nodewright-customizations/values.yaml: 393a1b3cc65393331da510cea3c0f89d22e173a62babcd4b7f33c6d9d4c15937
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -8147,6 +8147,6 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   README.md: 07377b49bf5753c2dd0bb9dfccbe1b43a35511471f329ecf805d85aa86ac0971
   UPGRADING.md: 4d07ef6ed2aefe8af0a7acb02b29ccdcffaac5bb713aecaee81a8180c970a30f
   bundle-info.yaml: e2047945bc8f770127fd610991d2fe4229dd3741433edaf1eab9680936840ac8
-  checksums.txt: 091149ea38c217357c58320a8efe3c4a6c4c2e755bb8d054661c3e5f23ed8394
+  checksums.txt: 78f8f72460c5cc5b366a4a10cb85b152b1a234a5436c1623adf902bc6c95e263
   deploy.sh: 725dd1834e90b0c377e003a92348386754fa35cd672cce47c8a0df770fe4e67f
   recipe.yaml: e4abd5cd3863efafc8c4706b7943f290d9bf56f7506554d7f879795d6539c67e
