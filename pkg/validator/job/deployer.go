@@ -82,6 +82,14 @@ type Config struct {
 	// pod.GetPodLogs; tests substitute a reader because envtest runs no
 	// kubelet to serve logs.
 	LogReader PodLogReader
+
+	// ObserveExecution makes WaitForCompletion observe every pod of the Job,
+	// not only the terminal ones, so ClassifyExecution can tell a check that
+	// never started from one whose outcome is merely unknown. It also appends
+	// the classified state to the termination message HandleTimeout renders.
+	// It is opt-in because that message is pinned wording for the phases that
+	// do not need the distinction.
+	ObserveExecution bool
 }
 
 // PodLogReader reads one container's logs; pod.GetPodLogs has this shape.
@@ -106,7 +114,25 @@ type Deployer struct {
 	// logs whose stamp carries it. Empty until DeployJob runs. While empty, no
 	// image or platform line is recorded.
 	resultNonce string
+	// sawResultStamp reports that the logs read for this Job carried the
+	// result-contract stamp bearing resultNonce. Only the validator container
+	// can read that nonce, so it is the orchestrator's evidence that the
+	// container ran. It is set by captureValidatorOutput and read by
+	// HandleTimeout; it stays false while resultNonce is empty.
+	sawResultStamp bool
+	// execution is what the Job's pods were observed to establish about
+	// whether any of them ever ran. It stays zero — and so classifies as
+	// ctrf.ScaleExecutionUnknown — unless Config.ObserveExecution is set and
+	// WaitForCompletion ran.
+	execution pod.JobExecution
 }
+
+// Execution returns what the Job's pods were observed to establish about
+// whether any of them ever ran. It is meaningful only after
+// WaitForCompletion has returned, and only when Config.ObserveExecution is
+// set; otherwise it is the zero observation, which ClassifyExecution reads as
+// ctrf.ScaleExecutionUnknown.
+func (d *Deployer) Execution() pod.JobExecution { return d.execution }
 
 // NewDeployer creates a Deployer for a single validator catalog entry.
 func NewDeployer(cfg Config) *Deployer {
@@ -397,6 +423,12 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 			d.lastTerminated = last
 		}
 	}()
+	if d.config.ObserveExecution {
+		// A second observation, because the first narrows to terminal pods:
+		// that field selector is why it cannot say whether a pod ever ran.
+		exec := pod.ObserveJobExecution(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName)
+		defer func() { d.execution = exec.Stop() }()
+	}
 	jobStart := d.jobStart
 	for {
 		// pod.WaitForJobTerminal already returns structured errors with proper

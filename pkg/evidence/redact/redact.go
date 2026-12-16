@@ -93,7 +93,11 @@ const (
 	//   - v15 added the GPU hardware driver-version reading, so published
 	//     evidence names the driver that ran even where the node image, not
 	//     the GPU Operator, installed it.
-	PolicyVersion = "v15"
+	//   - v16 omits the per-test scale record (ScaleResult). It is a pod's
+	//     own account of a disruptive run, and no minimal-evidence policy
+	//     decides yet what of it may be published; until one does, the
+	//     fail-closed answer is to publish none of it.
+	PolicyVersion = "v16"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -658,6 +662,7 @@ var ctrfAppliedRules = []string{
 	"ctrf.tests.extra.allowlist",
 	"ctrf.tests.images.bound",
 	"ctrf.tests.omit:message",
+	"ctrf.tests.omit:scale",
 	"ctrf.tests.omit:stdout",
 	"ctrf.tests.runtimeProvenance.bound",
 }
@@ -773,6 +778,12 @@ func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 			tr.Message = ""
 			tr.Extra = allowlistExtra(tr.Extra)
 			tr.RuntimeProvenance = boundRuntimeProvenance(tr.RuntimeProvenance)
+			// Scale results carry no minimal-evidence policy yet, and the
+			// range variable aliases the input's pointer, so dropping it both
+			// fails closed and keeps CTRF from publishing state it shares
+			// with its argument. No scale report reaches here today — Emit
+			// rejects the phase — so this changes nothing observable.
+			tr.Scale = nil
 			// Image refs are kept unaliased, so a mirror registry host is
 			// published.
 			tr.Images = boundImages(tr.Images)

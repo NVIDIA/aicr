@@ -734,6 +734,10 @@ The minimal policy (`policy: minimal`, `version: v1`) applies two transforms:
   earlier policy carry no driver version even where the snapshot recorded one.
 - **CTRF — log omission.** Per-test `stdout` and `message` are removed; the
   pass/fail signal (name, status, duration, suite, summary counts) is kept.
+  The per-test `scale` record is removed with them (`ctrf.tests.omit:scale`,
+  from `v16`): it is a pod's own account of a disruptive run, naming
+  namespaces and workloads, and no minimal-evidence policy decides yet what
+  of it may be published.
 
 **The fingerprint is computed from the raw (unredacted) snapshot, not the
 shipped one.** `fingerprint.FromMeasurements` reads several fields the

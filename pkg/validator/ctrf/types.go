@@ -74,7 +74,177 @@ const (
 	// records no platform. For the log of a pod a check launches,
 	// ReportedPlatform reads only its first line.
 	PlatformLinePrefix = "##AICR-PLATFORM## "
+
+	// ScaleLinePrefix marks a stdout line carrying one JSON ScaleResult.
+	// Every such line is stripped from Stdout, and the last valid one wins.
+	// The orchestrator strips the fields it owns from the parsed record (see
+	// ScaleResult) and bounds every list and string before keeping it, so a
+	// pod can describe only what it observed.
+	ScaleLinePrefix = "##AICR-SCALE## "
 )
+
+// Execution states of a scale scenario's validator container, as the
+// orchestrator — never the pod — determines them.
+const (
+	// ScaleExecutionStarted means the container's own output carried the
+	// Job's result nonce, which only the container could have read.
+	ScaleExecutionStarted = "started"
+
+	// ScaleExecutionNeverStarted means an uninterrupted observation of the
+	// Job's pods saw none of them reach a running state.
+	ScaleExecutionNeverStarted = "never-started"
+
+	// ScaleExecutionUnknown means neither of the above was established. It is
+	// the fail-safe state: a broken observation can never support
+	// ScaleExecutionNeverStarted.
+	ScaleExecutionUnknown = "unknown"
+)
+
+// Cleanup states of a scale scenario's generated load.
+const (
+	// ScaleCleanupClean means the inventory confirmed that nothing the run
+	// created remains.
+	ScaleCleanupClean = "clean"
+
+	// ScaleCleanupResidue means objects the run created remain; Residue
+	// samples them.
+	ScaleCleanupResidue = "residue"
+
+	// ScaleCleanupPending means deletion was still in progress when the
+	// cleanup budget expired.
+	ScaleCleanupPending = "pending"
+
+	// ScaleCleanupUnreadable means the inventory read failed, so what remains
+	// is unknown.
+	ScaleCleanupUnreadable = "unreadable"
+)
+
+// ScaleRunnerIdentity names the load generator a scale scenario ran, from the
+// pinned settings the orchestrator resolved — never from the pod.
+type ScaleRunnerIdentity struct {
+	// Type is the runner's closed-set type, such as "kube-burner".
+	Type string `json:"type,omitempty"`
+	// Version is the pinned runner version.
+	Version string `json:"version,omitempty"`
+	// SHA256 is the pinned runner artifact's digest, lowercase hex.
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// ScaleWindow is the qualifying measurement window a scenario's observed load
+// was sampled in. Both bounds are RFC 3339.
+type ScaleWindow struct {
+	// Start is when the window opened.
+	Start string `json:"start"`
+	// End is when it closed.
+	End string `json:"end"`
+}
+
+// ScaleQuantity is one observed value, sampled at a single instant inside the
+// qualifying window. Quantities from different instants are never combined
+// into one tuple, so a peak one of them reached alone is never reported as a
+// state the cluster was in.
+type ScaleQuantity struct {
+	// Name is the closed-set quantity name, such as "ready-nodes".
+	Name string `json:"name"`
+	// Unit is the quantity's unit, such as "nodes" or "pods".
+	Unit string `json:"unit,omitempty"`
+	// Value is the sampled value.
+	Value float64 `json:"value"`
+	// ObservedAt is the RFC 3339 instant it was sampled at.
+	ObservedAt string `json:"observedAt,omitempty"`
+}
+
+// ScaleConditionResult is the evaluation of one declared pass condition.
+// Missing data is not zero: an observation that produced no value leaves Met
+// false with Detail saying so.
+type ScaleConditionResult struct {
+	// Observation names the observation the field was read from.
+	Observation string `json:"observation"`
+	// Field is the observation field compared.
+	Field string `json:"field"`
+	// Value is the declared comparison, in pkg/constraints syntax.
+	Value string `json:"value"`
+	// Met reports whether the comparison held.
+	Met bool `json:"met"`
+	// Detail explains an unmet or unevaluable condition.
+	Detail string `json:"detail,omitempty"`
+}
+
+// ScaleActionResult records one declared disruptive action as issued.
+type ScaleActionResult struct {
+	// Operation is the closed-set operation name.
+	Operation string `json:"operation"`
+	// Target is the resolved target the operation was issued against.
+	Target string `json:"target,omitempty"`
+	// IssuedAt is the RFC 3339 instant it was issued at.
+	IssuedAt string `json:"issuedAt,omitempty"`
+}
+
+// ScaleResult is the typed outcome of one scale scenario, carried on the
+// scenario's TestResult. It follows the RuntimeProvenance precedent: a typed
+// field rather than unrestricted Extra, so each part has a declared shape and
+// a declared owner.
+//
+// Ownership is the load-bearing distinction. DefinitionDigest, Runner,
+// InterpretationVersion and Execution are ORCHESTRATOR-OWNED: the parser
+// strips them from any pod-supplied record and the orchestrator sets them. A
+// pod that could stamp its own digest or declare its own execution state
+// could vouch for a run that never happened, which is exactly what the
+// execution classification exists to establish independently. Every other
+// field is the pod's own observation, bounded on parse.
+type ScaleResult struct {
+	// DefinitionDigest binds the result to the scenario definition the
+	// orchestrator resolved, lowercase hex sha256. Orchestrator-owned.
+	DefinitionDigest string `json:"definitionDigest,omitempty"`
+
+	// Runner identifies the pinned load generator. Orchestrator-owned.
+	Runner ScaleRunnerIdentity `json:"runner,omitzero"`
+
+	// InterpretationVersion is the version of the rules by which the
+	// conditions were interpreted. Orchestrator-owned.
+	InterpretationVersion int `json:"interpretationVersion,omitempty"`
+
+	// Execution is one of the ScaleExecution* states. Orchestrator-owned.
+	Execution string `json:"execution,omitempty"`
+
+	// Window is the qualifying measurement window; nil when none qualified.
+	Window *ScaleWindow `json:"window,omitempty"`
+
+	// ObservedLoad holds the sampled quantities; absent when not observed.
+	ObservedLoad []ScaleQuantity `json:"observedLoad,omitempty"`
+
+	// Conditions holds one entry per declared pass condition.
+	Conditions []ScaleConditionResult `json:"conditions,omitempty"`
+
+	// Actions holds one entry per declared disruptive action issued.
+	Actions []ScaleActionResult `json:"actions,omitempty"`
+
+	// Cleanup is one of the ScaleCleanup* states.
+	Cleanup string `json:"cleanup,omitempty"`
+
+	// Residue samples the objects the run created that still remain. It is
+	// bounded at defaults.ScaleMaxResidueEntries.
+	Residue []string `json:"residue,omitempty"`
+}
+
+// Clone returns a deep copy of s, or nil for a nil receiver. Every slice is
+// reallocated and the Window pointer is replaced, so the copy shares no
+// mutable state with s.
+func (s *ScaleResult) Clone() *ScaleResult {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	if s.Window != nil {
+		w := *s.Window
+		out.Window = &w
+	}
+	out.ObservedLoad = append([]ScaleQuantity(nil), s.ObservedLoad...)
+	out.Conditions = append([]ScaleConditionResult(nil), s.Conditions...)
+	out.Actions = append([]ScaleActionResult(nil), s.Actions...)
+	out.Residue = append([]string(nil), s.Residue...)
+	return &out
+}
 
 // RuntimeProvenance is the bounded, digest-bound evidence carrier for a
 // benchmark runtime DERIVED from an artifact the recipe ships (#2297). It binds
@@ -237,6 +407,10 @@ type TestResult struct {
 	// one whose Job failed to deploy. A record with no digest can name the
 	// planned image of a pod that never started or could not be read.
 	Images []PodImage `json:"images,omitempty"`
+
+	// Scale is the typed outcome of a scale scenario (see ScaleResult); nil
+	// for every result that is not one.
+	Scale *ScaleResult `json:"scale,omitempty"`
 }
 
 // Environment describes the execution environment and build context.
