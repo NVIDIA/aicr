@@ -90,7 +90,35 @@ func scenarioFromInput(_ *validators.Context, name string) (v1.ScaleDefinition, 
 			"sends scale scenarios to the validator Jobs")
 }
 
-// runKubeBurner runs one scale scenario with the kube-burner load generator.
+// observeAfterActions keeps the observers running for the window the
+// scenario declared, so the effect of its disruptive actions has time to
+// arrive before the conditions are read.
+//
+// A patch returns when the apiserver accepts it, not when the controller has
+// acted on it. Reading the observations straight afterwards would close the
+// measurement window before the first pod had even been deleted, and every
+// condition about the disruption would be evaluated over a period in which
+// it had not yet happened. ScaleEntry.Validate requires a positive window of
+// any scenario that declares an action, so there is no silent zero here.
+//
+// The wait ends early when the check's context does: an interrupted run has
+// no verdict to protect.
+func (r *scaleRun) observeAfterActions() {
+	window := r.def.Entry.ObservationWindow
+	if window <= 0 || len(r.result.Actions) == 0 {
+		return
+	}
+	slog.Info("watching for the effect of the disruptive actions", "window", window)
+	timer := time.NewTimer(window)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-r.ctx.Ctx.Done():
+		slog.Warn("the observation window was cut short", "error", r.ctx.Ctx.Err())
+	}
+}
+
+// runKubeBurner runs one scale scenario with the kube-burner load generator.// runKubeBurner runs one scale scenario with the kube-burner load generator.
 //
 // It emits the scenario's ctrf.ScaleResult on every path that reaches a
 // cluster, including the failing ones: what the run created, observed and
@@ -250,6 +278,7 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		// measurement of a failed load is void either way, so restarting
 		// real workloads for it would be disruption bought for nothing.
 		r.result.Actions = issueActions(r.ctx, r.def.Targets)
+		r.observeAfterActions()
 	}
 	r.sampleLoad(started)
 	observers.stop()

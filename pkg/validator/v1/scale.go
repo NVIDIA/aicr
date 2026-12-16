@@ -61,6 +61,23 @@ type ScaleEntry struct {
 	// (nil) is rejected so a scenario cannot be silently undeclared.
 	DisruptiveActions []DisruptiveAction `json:"disruptiveActions" yaml:"disruptiveActions"`
 
+	// ObservationWindow is how long the run keeps watching after it has
+	// issued its disruptive actions, before it reads the observations the
+	// pass conditions are evaluated against.
+	//
+	// A disruptive action returns as soon as the apiserver accepts it. The
+	// effect it exists to cause — a pod going away, a controller replacing
+	// it, the replacement becoming Ready — happens afterwards, so a run that
+	// read its observations immediately would evaluate a window that ends
+	// before the first thing it meant to measure, and report a pass for a
+	// cluster that demonstrated nothing. A scenario that declares actions
+	// must therefore declare how long to watch for their effect.
+	//
+	// Required when DisruptiveActions is non-empty, rejected otherwise:
+	// without actions there is nothing whose effect would arrive late, and a
+	// window would only lengthen the run.
+	ObservationWindow time.Duration `json:"observationWindow,omitempty" yaml:"observationWindow,omitempty"`
+
 	// Prerequisites lists the conditions that must hold before the load starts.
 	Prerequisites []ScalePrerequisite `json:"prerequisites,omitempty" yaml:"prerequisites,omitempty"`
 
@@ -368,6 +385,7 @@ func (e ScaleEntry) Validate() error {
 	if e.Timeout <= 0 {
 		problems = append(problems, "timeout is required and must be positive")
 	}
+	problems = append(problems, e.windowProblems()...)
 	problems = append(problems, e.runnerProblems()...)
 	problems = append(problems, e.actionProblems()...)
 	problems = append(problems, e.prerequisiteProblems()...)
@@ -382,6 +400,26 @@ func (e ScaleEntry) Validate() error {
 	}
 	return errors.New(errors.ErrCodeInvalidRequest,
 		fmt.Sprintf("scale entry %q: %s", e.Name, strings.Join(problems, "; ")))
+}
+
+// windowProblems checks the observation window against the actions it exists
+// for. The window is what makes a disruption measurable, so a scenario that
+// disrupts without one is not under-specified but wrong: it would report a
+// verdict about an effect it could not have seen.
+func (e ScaleEntry) windowProblems() []string {
+	var problems []string
+	switch {
+	case len(e.DisruptiveActions) == 0 && e.ObservationWindow != 0:
+		problems = append(problems,
+			"observationWindow is set but the scenario declares no disruptive action to observe the effect of")
+	case len(e.DisruptiveActions) > 0 && e.ObservationWindow <= 0:
+		problems = append(problems,
+			"observationWindow is required and must be positive when the scenario declares a disruptive action")
+	case e.ObservationWindow > e.Timeout:
+		problems = append(problems, fmt.Sprintf(
+			"observationWindow %s is longer than the scenario's own timeout %s", e.ObservationWindow, e.Timeout))
+	}
+	return problems
 }
 
 func (e ScaleEntry) runnerProblems() []string {

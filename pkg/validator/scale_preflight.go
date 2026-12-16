@@ -472,6 +472,11 @@ func (s scaleScenario) log() {
 		slog.Info("scale scenario declares no disruptive actions", "check", s.entry.Name)
 		return
 	}
+	// How long the run watches after it disrupts is part of what someone
+	// deciding whether to run this on their cluster needs to see: it is
+	// time the scenario spends with the disruption in place.
+	slog.Info("scale scenario observation window",
+		"check", s.entry.Name, "window", s.entry.ObservationWindow)
 	for _, t := range s.definition.Targets {
 		slog.Info("scale scenario disruptive action",
 			"check", s.entry.Name,
