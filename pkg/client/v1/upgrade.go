@@ -272,7 +272,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		// install, because AICR's own direct upstream installs carry none.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
 		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
-		carryReplacementDiagnostics(results, cluster.unproven)
+		carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -292,6 +292,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		Deployer:            deployer,
 		Source:              cluster.source,
 		Unproven:            cluster.unproven,
+		PassedOverStamped:   cluster.passedOverStamped,
 		AtRisk:              atRisk,
 		CRDOwners:           crdOwners,
 		ObjectNamesCompared: skipped == "",
@@ -305,9 +306,10 @@ type clusterRead struct {
 	versions map[string]string
 	// stamped is the read's stamp provenance, carried through untouched:
 	// warnUnattributedRemovals spends it, reportSourceFrom does not.
-	stamped  map[string]bool
-	source   *upgrade.ReportSource
-	unproven map[string][]upgrade.ReportUnproven
+	stamped           map[string]bool
+	source            *upgrade.ReportSource
+	unproven          map[string][]upgrade.ReportUnproven
+	passedOverStamped map[string][]upgrade.ReportPassedOver
 }
 
 // clusterVersions reads the installed inventory as the `from` table, and
@@ -334,24 +336,11 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 	}
 
 	unproven := reportUnprovenFrom(result.Unproven)
-	// A stamped candidate selection passed over rides the unproven channel,
-	// the only per-row diagnostic the report carries, with its own reason
-	// distinguishing it from records that could not be read. It names a
-	// stamped install selection passed over, without authenticating the
-	// chosen version.
-	if len(result.PassedOverStamped) > 0 && unproven == nil {
-		unproven = make(map[string][]upgrade.ReportUnproven, len(result.PassedOverStamped))
-	}
-	for component, records := range result.PassedOverStamped {
-		for _, record := range records {
-			unproven[component] = append(unproven[component], upgrade.ReportUnproven{
-				Source:    record.Source,
-				Name:      record.Name,
-				Namespace: record.Namespace,
-				Reason:    reasonStampedPassedOver,
-			})
-		}
-	}
+	// Passed-over stamped candidates ride their own field, never unproven:
+	// they did not leave the component unversioned, because the chosen
+	// record supplied its version. They name a stamped install selection
+	// passed over, without authenticating the chosen version.
+	passedOver := reportPassedOverFrom(result.PassedOverStamped)
 
 	return clusterRead{
 		versions: result.Versions,
@@ -360,7 +349,8 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 		// resolved, including records the warning names as unattributed.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
-		unproven: unproven,
+		unproven:          unproven,
+		passedOverStamped: passedOver,
 	}, nil
 }
 
@@ -379,6 +369,28 @@ func reportUnprovenFrom(unproven map[string][]inventory.UnprovenRecord) map[stri
 				Name:      r.Name,
 				Namespace: r.Namespace,
 				Reason:    string(r.Reason),
+			}
+		}
+		out[component] = restated
+	}
+
+	return out
+}
+
+// reportPassedOverFrom restates stamped records selection passed over for
+// an unstamped chosen install, per component.
+func reportPassedOverFrom(passedOver map[string][]inventory.Record) map[string][]upgrade.ReportPassedOver {
+	if len(passedOver) == 0 {
+		return nil
+	}
+	out := make(map[string][]upgrade.ReportPassedOver, len(passedOver))
+	for component, records := range passedOver {
+		restated := make([]upgrade.ReportPassedOver, len(records))
+		for i, r := range records {
+			restated[i] = upgrade.ReportPassedOver{
+				Source:    r.Source,
+				Name:      r.Name,
+				Namespace: r.Namespace,
 			}
 		}
 		out[component] = restated
@@ -444,13 +456,18 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 }
 
 // carryReplacementDiagnostics moves diagnostics keyed by a departing
-// component onto its arriving component's replaced row. Matching consumes
-// the departing component, and the report looks diagnostics up by the
-// arriving row's name only, so without the move a predecessor's unproven
-// or stamped-passed-over records would vanish exactly when a declared
-// replacement joins it. Verdict and steps are the declaration's and are
-// not touched.
-func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map[string][]upgrade.ReportUnproven) {
+// component onto its arriving component's replaced row, each map onto its
+// own field. Matching consumes the departing component, and the report
+// looks diagnostics up by the arriving row's name only, so without the
+// move a predecessor's unproven or passed-over stamped records would
+// vanish exactly when a declared replacement joins it. Verdict and steps
+// are the declaration's and are not touched.
+func carryReplacementDiagnostics(
+	results []upgrade.ComponentResult,
+	unproven map[string][]upgrade.ReportUnproven,
+	passedOver map[string][]upgrade.ReportPassedOver,
+) {
+
 	for _, r := range results {
 		if r.Change != upgrade.ChangeReplaced || r.ReplacedComponent == "" {
 			continue
@@ -458,6 +475,10 @@ func carryReplacementDiagnostics(results []upgrade.ComponentResult, unproven map
 		if records, ok := unproven[r.ReplacedComponent]; ok {
 			unproven[r.Component] = append(unproven[r.Component], records...)
 			delete(unproven, r.ReplacedComponent)
+		}
+		if records, ok := passedOver[r.ReplacedComponent]; ok {
+			passedOver[r.Component] = append(passedOver[r.Component], records...)
+			delete(passedOver, r.ReplacedComponent)
 		}
 	}
 }
@@ -471,11 +492,6 @@ var announceUnattributedRemovals = func(components []string) {
 		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
 }
-
-// reasonStampedPassedOver is the ReportUnproven reason for a stamped
-// record selection passed over for an unstamped chosen install. It rides
-// the unproven channel because the report has no second per-row diagnostic.
-const reasonStampedPassedOver = "stamped-passed-over"
 
 // warnUnattributedRemovals warns about ordinary removed rows whose
 // ownership a Helm-sourced cluster read cannot establish. It changes no
@@ -497,10 +513,10 @@ const reasonStampedPassedOver = "stamped-passed-over"
 // predecessor. Provenance follows the selected record for the stamp
 // question: a stamped install in another namespace does not authenticate
 // a selected unstamped record merely for sharing a component name. A
-// passed-over candidate riding the row as a diagnostic does not settle
-// ownership either, so a row whose only diagnostics are passed-over
-// stamps is still warned about by name. Rows carrying any other named
-// unproven reason are not warned about again, since that diagnostic
+// passed-over candidate riding the row in PassedOverStamped does not
+// settle ownership either, so a row whose only diagnostic is a
+// passed-over stamp is still warned about by name. Rows carrying
+// unproven records are not warned about again, since that diagnostic
 // already explains the row.
 //
 // A stamped row drawing no warning is not verified ownership either:
@@ -520,15 +536,7 @@ func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[str
 		if r.Change != upgrade.ChangeRemoved || stamped[r.Component] {
 			continue
 		}
-		diagnosed := false
-		for _, record := range unproven[r.Component] {
-			if record.Reason != reasonStampedPassedOver {
-				diagnosed = true
-
-				break
-			}
-		}
-		if !diagnosed {
+		if len(unproven[r.Component]) == 0 {
 			names = append(names, r.Component)
 		}
 	}
