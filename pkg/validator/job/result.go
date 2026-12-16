@@ -512,6 +512,7 @@ func processValidatorLogs(logs, wantNonce string) (s sentinels, stdout []string)
 // the first Extra line that parses, and the last two are dropped from every
 // line.
 func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
+	scaleDropped := 0
 	if !slices.ContainsFunc(sentinelPrefixes, func(p string) bool { return strings.Contains(logs, p) }) {
 		return logs, sentinels{}
 	}
@@ -577,16 +578,28 @@ func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
 			// whose output a check relays delete the record by printing a
 			// well-formed line of its own — a denial channel needing no
 			// knowledge of the nonce at all.
-			if parsed, nonce, ok := parseScaleSentinel(payload); ok {
-				if wantNonce != "" && nonce == wantNonce {
-					s.scale, s.scaleNonce = parsed, nonce
-				} else {
+			// Warn on the first drop only, and count the rest for one
+			// summary below: the number of these lines is the pod's to
+			// choose, and a check that relays thousands must not put
+			// thousands of lines through the operator's log.
+			parsed, nonce, ok := parseScaleSentinel(payload, scaleDropped == 0)
+			switch {
+			case ok && wantNonce != "" && nonce == wantNonce:
+				s.scale, s.scaleNonce = parsed, nonce
+			case ok:
+				if scaleDropped == 0 {
 					slog.Warn("ignoring scale record without the Job's result nonce")
 				}
+				scaleDropped++
+			default:
+				scaleDropped++
 			}
 			continue
 		}
 		kept = append(kept, line)
+	}
+	if scaleDropped > 1 {
+		slog.Warn("dropped further uncreditable scale sentinels", "total", scaleDropped)
 	}
 	s.platform = platforms.Platform()
 	if s.schema != "" {
