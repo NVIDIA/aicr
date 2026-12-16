@@ -532,17 +532,6 @@ module_tool_up_to_date() {
     [[ -n "${current}" && -n "${required}" && "${current}" == "${required}" ]]
 }
 
-# Whether the installed Go version satisfies the .go-version target. Matches
-# whole components, so an X.Y target accepts any X.Y.Z patch but 1.2 does not
-# accept 1.27.3. An empty current or target never matches.
-go_version_satisfies() {
-    local current="$1"
-    local target="$2"
-
-    [[ -n "${current}" && -n "${target}" ]] || return 1
-    [[ "${current}" == "${target}" || "${current}" == "${target}".* ]]
-}
-
 # Test hook: lets setup-tools_test.sh source this file to reach the function
 # definitions above (command_exists, prompt_continue, install_helm, ...) and
 # call them directly with mocked commands, without running the argument

@@ -39,9 +39,8 @@ ORAS_MISMATCH_VERSION="1.3.4"
 HELM_PINNED_VERSION="v4.3.0"
 HELM_MISMATCH_VERSION="v4.2.4"
 DOCKER_VERSION="27.3.1"
-# Go is checked at major.minor, so the installed patch differs from the pin.
 GO_PINNED_VERSION="1.27.5"
-GO_INSTALLED_VERSION="1.27.3"
+GO_PATCH_VERSION="1.27.3"
 GO_MISMATCH_VERSION="1.26.9"
 HOST_GOOS="$(host_goos)"
 FOREIGN_GOOS="linux"
@@ -54,15 +53,18 @@ export ADDLICENSE_PINNED_VERSION ADDLICENSE_MISMATCH_VERSION
 export GO_LICENSES_PINNED_VERSION GO_LICENSES_MISMATCH_VERSION
 export ORAS_PINNED_VERSION ORAS_MISMATCH_VERSION
 export HELM_PINNED_VERSION HELM_MISMATCH_VERSION DOCKER_VERSION
-export GO_INSTALLED_VERSION GO_MISMATCH_VERSION
+export GO_PINNED_VERSION GO_PATCH_VERSION GO_MISMATCH_VERSION
 
 cat >"${STUB_DIR}/go" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$#" -eq 1 && "${1}" == "version" ]]; then
-    version="${GO_INSTALLED_VERSION}"
+    version="${GO_PINNED_VERSION}"
     if [[ "${TOOL_TARGET:-}" == "go" ]]; then
         case "${TOOL_MODE:-correct}" in
             correct)
+                ;;
+            patch)
+                version="${GO_PATCH_VERSION}"
                 ;;
             mismatch)
                 version="${GO_MISMATCH_VERSION}"
@@ -300,6 +302,7 @@ check_tools_row() {
     local mode="$3"
     local want_rc="$4"
     local want_row="$5"
+    local go_version_file="${6:-${STUB_DIR}/go-version}"
     local executable="${STUB_DIR}/${tool_name}"
     local unavailable="${executable}.unavailable"
     local output
@@ -311,7 +314,7 @@ check_tools_row() {
     fi
     output=$(TOOL_TARGET="${tool_name}" TOOL_MODE="${mode}" \
         CHECK_TOOLS_GO_MOD_FILE="${STUB_DIR}/go.mod" \
-        CHECK_TOOLS_GO_VERSION_FILE="${STUB_DIR}/go-version" \
+        CHECK_TOOLS_GO_VERSION_FILE="${go_version_file}" \
         bash "${CHECK_TOOLS}" 2>&1)
     rc=$?
     if [[ "${mode}" == "missing" ]]; then
@@ -365,6 +368,8 @@ printf 'module aicr.run\n\ngo 1.26\n\nrequire (\n\t%s %s\n\t%s %s\n)\n' \
     golang.org/x/exp "${APIDIFF_PINNED_VERSION}" \
     >"${STUB_DIR}/go.mod"
 printf '%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-version"
+printf '%s\n' "${GO_PINNED_VERSION%.*}" >"${STUB_DIR}/go-version-major-minor"
+printf '1.2\n' >"${STUB_DIR}/go-version-prefix"
 
 check_helper "extracts-exact-module-version" correct 0 \
     "${APIDIFF_PINNED_VERSION}"
@@ -436,10 +441,16 @@ require (
 )
 ' 1 ""
 
-check_tools_row "accepts-go-matching-go-version-major-minor" go correct 0 \
-    "${GO_PINNED_VERSION}|${GO_INSTALLED_VERSION%.*}|✓"
+check_tools_row "accepts-go-matching-go-version" go correct 0 \
+    "${GO_PINNED_VERSION}|${GO_PINNED_VERSION}|✓"
+check_tools_row "warns-on-go-patch-mismatch" go patch 0 \
+    "${GO_PINNED_VERSION}|${GO_PATCH_VERSION}|⚠"
 check_tools_row "warns-on-go-minor-mismatch" go mismatch 0 \
-    "${GO_PINNED_VERSION}|${GO_MISMATCH_VERSION%.*}|⚠"
+    "${GO_PINNED_VERSION}|${GO_MISMATCH_VERSION}|⚠"
+check_tools_row "accepts-go-patch-for-major-minor-pin" go patch 0 \
+    "${GO_PINNED_VERSION%.*}|${GO_PATCH_VERSION}|✓" "${STUB_DIR}/go-version-major-minor"
+check_tools_row "warns-on-go-prefix-only-match" go patch 0 \
+    "1.2|${GO_PATCH_VERSION}|⚠" "${STUB_DIR}/go-version-prefix"
 check_tools_row "warns-on-unreadable-go-version" go unreadable 0 \
     "${GO_PINNED_VERSION}|unknown|⚠"
 check_unresolved_go_version "fails-when-go-version-is-missing" "<missing>"
