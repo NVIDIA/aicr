@@ -204,8 +204,8 @@ spec:
         nodeSelector: {example.com/gpu-pool: training-b}
 ```
 
-Once the pool fields are implemented in the shared recipe library, save this
-example as `aicr-config.yaml` and use the existing command:
+The candidate binary in draft #4246 supports this example. Save it as
+`aicr-config.yaml` and use the existing command:
 
 ```bash
 aicr recipe --config aicr-config.yaml --output recipe.yaml
@@ -249,13 +249,14 @@ Input processing follows these rules:
 
 ### Generation evidence
 
-[Experiment #4246](https://github.com/NVIDIA/aicr/pull/4246) demonstrates
-pool-selected driver resources and shared inbox-driver/IB networking.
-Its [README and fixture](https://github.com/marklee77/aicr/blob/13ee8ae953e44f099f4150901bd81e38b37b538b/examples/nvke-multi-pool/README.md)
-record generation checks and limitations. It supplies hardware settings
-explicitly; it does not implement the proposed `AICRConfig` fields, per-pool
-catalog selection or complete component mappings, and is not runtime
-qualification.
+[Draft implementation #4246](https://github.com/NVIDIA/aicr/pull/4246) demonstrates
+per-pool criteria, catalog resolution, saved effective settings and shared
+conflict checks for the NVKE GB200/GB300 example. Its
+[README](https://github.com/marklee77/aicr/blob/69c37a09b9b51dab9abe867e9da148a3423a236e/examples/nvke-multi-pool/README.md)
+and [generated resources](https://github.com/marklee77/aicr/tree/69c37a09b9b51dab9abe867e9da148a3423a236e/examples/nvke-multi-pool/generated)
+provide reproducible commands, reviewable output and generation checks.
+Other illustrative input fields and complete component mappings remain proposed;
+this evidence does not qualify runtime sharing or change this ADR's status.
 
 Before merging the generation implementation, compare each pool's effective
 settings and generated resources with normal single-pool catalog outputs.
