@@ -177,10 +177,10 @@ type ReportSourceHelm struct {
 	// --keep-history` left the record behind.
 	Uninstalled int `json:"uninstalled" yaml:"uninstalled"`
 
-	// StampedUnmatched is records carrying an AICR stamp that matched no
+	// StampedUnmatched is records stamped as AICR's that matched no
 	// component. Anything above zero means the release-name mapping is broken
-	// rather than that the cluster is bare: AICR wrote those records and no
-	// longer recognizes them.
+	// rather than that the cluster is bare: a release stamped as AICR's is
+	// one this package no longer recognizes.
 	StampedUnmatched int `json:"stampedUnmatched" yaml:"stampedUnmatched"`
 }
 

@@ -207,7 +207,7 @@ type Result struct {
 	// record carrying a stamp names the component instead. An Argo CD
 	// Application carries no stamp and never appears here, and a Helm
 	// release installed before stamping shipped has none either: absence
-	// proves only that this read cannot prove AICR wrote it. Nil when no
+	// proves only that this read found no stamp recorded as AICR's. Nil when no
 	// chosen (or, for an all-unproven component, any attributed) record is
 	// stamped; a component whose stamped records were all passed over is
 	// named in PassedOverStamped instead.
@@ -303,10 +303,10 @@ type HelmInfo struct {
 	// --keep-history` left the record behind.
 	Uninstalled int
 
-	// StampedUnmatched is records carrying an AICR stamp annotation that
-	// matched no component under this deployer's name transform. It is the
-	// detector for a broken mapping: AICR wrote those records, so anything
-	// above zero means this package no longer recognizes its own output.
+	// StampedUnmatched is records stamped as AICR's that matched no
+	// component under this deployer's name transform. It is the detector
+	// for a broken mapping: anything above zero means this package no
+	// longer recognizes a record stamped as its own.
 	StampedUnmatched int
 }
 
@@ -614,7 +614,7 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		case kind == matchNone:
 			// Dropped: the overwhelming majority of a real cluster is
 			// workloads this project knows nothing about. A stamp is what
-			// makes one of them a finding, because AICR wrote it.
+			// makes one of them a finding, because it is stamped as AICR's.
 			if stamped(record) {
 				counts.stampedUnmatched++
 			}
@@ -1069,9 +1069,9 @@ func anyStamped(records []installedRelease) bool {
 	return false
 }
 
-// stamped reports a record AICR wrote. Either annotation counts: a wrapper
-// carries both, and a record with one and not the other is still this
-// project's output read through a mapping that no longer recognizes it.
+// stamped reports a record stamped as AICR's. Either annotation counts: a
+// wrapper carries both, and a record with one and not the other is still
+// stamped as AICR's under a mapping that no longer recognizes it.
 func stamped(record installedRelease) bool {
 	if record.Source != sourceHelm {
 		return false
