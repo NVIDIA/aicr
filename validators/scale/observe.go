@@ -293,6 +293,12 @@ func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen fun
 				}
 				next, err := reopen(lastRV)
 				if err != nil {
+					// stop() can land between the check above and the
+					// request inside reopen, and then the failure is this
+					// process ending the run, not history being lost.
+					if ctx.Err() != nil {
+						return
+					}
 					o.markIncomplete(
 						"the pod watch closed and could not be re-opened, so transitions may be missing")
 					return
