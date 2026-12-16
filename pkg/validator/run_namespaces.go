@@ -298,7 +298,7 @@ func deleteRunNamespace(ctx context.Context, client typedcorev1.NamespaceInterfa
 		if err == nil || !isTransientAPIError(err) || ctx.Err() != nil {
 			return err
 		}
-		slog.Debug("retrying workload namespace delete after a transient failure", "namespace", ns.Name, "error", err)
+		slog.Debug("retrying run namespace delete after a transient failure", "namespace", ns.Name, "error", err)
 		if waitErr := pauseBeforeRetry(ctx); waitErr != nil {
 			return waitErr
 		}
