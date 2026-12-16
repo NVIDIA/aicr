@@ -435,14 +435,15 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		deployer   string
-		versions   map[string]string
-		passedOver map[string][]inventory.Record
-		unproven   map[string][]inventory.UnprovenRecord
-		wantRows   map[string]upgrade.ChangeKind
-		wantTicker string // component expected to carry the manual verdict, or ""
-		wantReason string // diagnostic reason expected carried onto that row, or ""
+		name           string
+		deployer       string
+		versions       map[string]string
+		passedOver     map[string][]inventory.Record
+		unproven       map[string][]inventory.UnprovenRecord
+		wantRows       map[string]upgrade.ChangeKind
+		wantTicker     string // component expected to carry the manual verdict, or ""
+		wantReason     string // unproven reason expected carried onto that row, or ""
+		wantPassedOver bool   // a passed-over stamp expected carried onto that row
 	}{
 		{
 			name:     "unstamped predecessor joins the declared replacement",
@@ -465,8 +466,8 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 			wantRows: map[string]upgrade.ChangeKind{
 				"synthetic-newgate": upgrade.ChangeReplaced,
 			},
-			wantTicker: "synthetic-newgate",
-			wantReason: "stamped-passed-over",
+			wantTicker:     "synthetic-newgate",
+			wantPassedOver: true,
 		},
 		{
 			name:     "undecodable predecessor joins and carries its diagnostic",
@@ -541,16 +542,25 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 						tt.wantTicker, row.Notes, row.Explanation)
 				}
 				// Diagnostics keyed by the departing component ride onto
-				// the replaced row: matching consumed that component, and
-				// the report looks diagnostics up by the arriving name.
-				if tt.wantReason == "" && len(row.Unproven) != 0 {
-					t.Errorf("%s row carries %+v, want no diagnostics", tt.wantTicker, row.Unproven)
+				// the replaced row in their own fields: matching consumed
+				// that component, and the report looks diagnostics up by
+				// the arriving name.
+				if tt.wantReason == "" && !tt.wantPassedOver && (len(row.Unproven) != 0 || len(row.PassedOverStamped) != 0) {
+					t.Errorf("%s row carries unproven %+v and passed-over %+v, want no diagnostics",
+						tt.wantTicker, row.Unproven, row.PassedOverStamped)
 				}
 				if tt.wantReason != "" {
 					carried := len(row.Unproven) == 1 && row.Unproven[0].Reason == tt.wantReason && row.Unproven[0].Name == "synthetic-oldgate"
 					if !carried {
 						t.Errorf("%s Unproven = %+v, want one %q diagnostic naming synthetic-oldgate",
 							tt.wantTicker, row.Unproven, tt.wantReason)
+					}
+				}
+				if tt.wantPassedOver {
+					carried := len(row.PassedOverStamped) == 1 && row.PassedOverStamped[0].Name == "synthetic-oldgate" && len(row.Unproven) == 0
+					if !carried {
+						t.Errorf("%s PassedOverStamped = %+v with Unproven %+v, want one passed-over stamp naming synthetic-oldgate and no unproven records",
+							tt.wantTicker, row.PassedOverStamped, row.Unproven)
 					}
 				}
 			}
@@ -716,11 +726,14 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	if row.Verdict != "" || row.FailsRun {
 		t.Errorf("verdict %q, failsRun %v; want no verdict and no strict failure", row.Verdict, row.FailsRun)
 	}
-	wantUnproven := []upgrade.ReportUnproven{
-		{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", Reason: "stamped-passed-over"},
+	wantPassedOver := []upgrade.ReportPassedOver{
+		{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a"},
 	}
-	if !reflect.DeepEqual(row.Unproven, wantUnproven) {
-		t.Errorf("Unproven = %+v, want %+v", row.Unproven, wantUnproven)
+	if !reflect.DeepEqual(row.PassedOverStamped, wantPassedOver) {
+		t.Errorf("PassedOverStamped = %+v, want %+v", row.PassedOverStamped, wantPassedOver)
+	}
+	if len(row.Unproven) != 0 {
+		t.Errorf("Unproven = %+v, want none: a passed-over stamp left the component versioned", row.Unproven)
 	}
 	if !strings.Contains(row.Notes, "stamped-passed-over") || !strings.Contains(row.Notes, "tenant-a") {
 		t.Errorf("Notes = %q, want the passed-over release named with its namespace", row.Notes)
@@ -730,8 +743,8 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 // TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
 // unstamped ordinary removals are named once per run, rows themselves are
 // untouched, and the silent cases are a stamped-only run, an Argo CD read
-// (helmSourced false), and a row carrying a diagnostic other than a
-// passed-over stamp. Not parallel: it swaps the package-level warning
+// (helmSourced false), and a row carrying an unproven diagnostic.
+// Not parallel: it swaps the package-level warning
 // hook, which parallel tests would race, so subtests stay sequential and
 // each resets the captured announcements.
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
@@ -787,33 +800,21 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 			},
 		},
 		{
-			name:        "passed-over-only row still warns",
+			// Passed-over stamps ride PassedOverStamped, not unproven, so
+			// this row carries no unproven diagnostic and still warns. The
+			// end-to-end passed-over case is pinned through UpgradeCheck.
+			name:        "passed-over-only row carries no unproven diagnostic and still warns",
 			results:     removed,
 			helmSourced: true,
-			unproven: map[string][]upgrade.ReportUnproven{
-				"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver}},
-			},
-			want: []string{"synthetic-foreign"},
+			want:        []string{"synthetic-foreign"},
 		},
 		{
-			name:        "silent when passed-over rides beside unreadable",
-			results:     removed,
-			helmSourced: true,
-			unproven: map[string][]upgrade.ReportUnproven{
-				"synthetic-foreign": {
-					{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
-					{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"},
-				},
-			},
-		},
-		{
-			name:        "silent when dual-driver rides beside passed-over",
+			name:        "silent when a dual-driver diagnostic explains the row",
 			results:     removed,
 			helmSourced: true,
 			unproven: map[string][]upgrade.ReportUnproven{
 				"synthetic-foreign": {
 					{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "dual-driver"},
-					{Source: "helm", Name: "synthetic-foreign", Namespace: "tenant-a", Reason: reasonStampedPassedOver},
 				},
 			},
 		},
@@ -1075,8 +1076,8 @@ func TestUpgradeCheckArtifactComparisonDoesNotWarn(t *testing.T) {
 }
 
 // TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent pins the
-// documented limit of the passed-over diagnostic: it rides the unproven
-// channel onto a row the comparison emits, so a component already at its
+// documented limit of the passed-over diagnostic: it rides
+// PassedOverStamped onto a row the comparison emits, so a component already at its
 // target version, which emits no row, shows no passed-over record either.
 // Both guides state the record appears only on an emitted row.
 func TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent(t *testing.T) {
@@ -1111,10 +1112,10 @@ func TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent(t *testing.T) {
 }
 
 // TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver pins that
-// merging passed-over stamps into the unproven channel never replaces
-// diagnostics the read already produced for other components: an
-// unreadable record and a passed-over stamped candidate on different
-// components both survive onto their rows.
+// passed-over stamps riding their own field never replace diagnostics the
+// read already produced for other components: an unreadable record and a
+// passed-over stamped candidate on different components both survive onto
+// their rows, in their separate fields.
 func TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver(t *testing.T) {
 	t.Parallel()
 
@@ -1155,11 +1156,11 @@ func TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver(t *testing.T) {
 	}
 	broken, ok := rows["synthetic-broken"]
 	if !ok || len(broken.Unproven) != 1 || broken.Unproven[0].Reason != "unreadable" {
-		t.Fatalf("synthetic-broken row = %+v (present %v), want its unreadable diagnostic kept beside the passed-over merge", broken, ok)
+		t.Fatalf("synthetic-broken row = %+v (present %v), want its unreadable diagnostic kept beside the passed-over stamp", broken, ok)
 	}
 	retired, ok := rows["synthetic-retired"]
-	if !ok || len(retired.Unproven) != 1 || retired.Unproven[0].Reason != "stamped-passed-over" {
-		t.Fatalf("synthetic-retired row = %+v (present %v), want its stamped-passed-over diagnostic kept", retired, ok)
+	if !ok || len(retired.PassedOverStamped) != 1 || retired.PassedOverStamped[0].Name != "synthetic-retired" || len(retired.Unproven) != 0 {
+		t.Fatalf("synthetic-retired row = %+v (present %v), want its passed-over stamp kept in PassedOverStamped with no unproven records", retired, ok)
 	}
 }
 

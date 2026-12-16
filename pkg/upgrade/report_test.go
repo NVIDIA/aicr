@@ -16,6 +16,7 @@ package upgrade
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -531,6 +532,10 @@ func TestReportSourceSerializationTags(t *testing.T) {
 		{"unproven name", reflect.TypeOf(ReportUnproven{}), "Name", "name", "name"},
 		{"unproven namespace", reflect.TypeOf(ReportUnproven{}), "Namespace", "namespace,omitempty", "namespace,omitempty"},
 		{"unproven reason", reflect.TypeOf(ReportUnproven{}), "Reason", "reason", "reason"},
+		{"row passed over stamped", reflect.TypeOf(ReportComponent{}), "PassedOverStamped", "passedOverStamped,omitempty", "passedOverStamped,omitempty"},
+		{"passed over source", reflect.TypeOf(ReportPassedOver{}), "Source", "source", "source"},
+		{"passed over name", reflect.TypeOf(ReportPassedOver{}), "Name", "name", "name"},
+		{"passed over namespace", reflect.TypeOf(ReportPassedOver{}), "Namespace", "namespace,omitempty", "namespace,omitempty"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -618,6 +623,41 @@ func TestNewReportAttachesUnproven(t *testing.T) {
 	unproven["alpha-operator"][0].Name = "mutated"
 	if got := rows["alpha-operator"].Unproven[0].Name; got != "teamfoo-alpha-operator" {
 		t.Errorf("the row's unproven record changed with the caller's: %q", got)
+	}
+}
+
+// TestNewReportAttachesPassedOverStamped pins that a passed-over stamp
+// rides its own field, as a copy, and reads in the notes cell without
+// entering Unproven.
+func TestNewReportAttachesPassedOverStamped(t *testing.T) {
+	results := Match(Set{},
+		map[string]string{"alpha-operator": "1.0.0", "beta-operator": "1.0.0"},
+		map[string]string{"alpha-operator": "1.1.0", "beta-operator": "1.1.0"})
+	passedOver := map[string][]ReportPassedOver{"alpha-operator": {
+		{Source: "helm", Name: "alpha-operator", Namespace: "tenant-a"},
+	}}
+
+	rep := NewReport(results, ReportOptions{From: "cluster", PassedOverStamped: passedOver})
+	rows := map[string]ReportComponent{}
+	for _, c := range rep.Components {
+		rows[c.Component] = c
+	}
+	if got := rows["alpha-operator"].PassedOverStamped; !reflect.DeepEqual(got, passedOver["alpha-operator"]) {
+		t.Errorf("alpha-operator passed-over stamped = %+v, want %+v", got, passedOver["alpha-operator"])
+	}
+	if got := rows["alpha-operator"].Unproven; got != nil {
+		t.Errorf("alpha-operator unproven = %+v, want nil: a passed-over stamp left it versioned", got)
+	}
+	if got := rows["beta-operator"].PassedOverStamped; got != nil {
+		t.Errorf("beta-operator passed-over stamped = %+v, want nil", got)
+	}
+	if notes := rows["alpha-operator"].Notes; !strings.Contains(notes, "stamped-passed-over release alpha-operator in tenant-a") {
+		t.Errorf("alpha-operator notes = %q, want the passed-over release named", notes)
+	}
+
+	passedOver["alpha-operator"][0].Name = "mutated"
+	if got := rows["alpha-operator"].PassedOverStamped[0].Name; got != "alpha-operator" {
+		t.Errorf("the row's passed-over record changed with the caller's: %q", got)
 	}
 }
 
