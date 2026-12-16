@@ -558,6 +558,16 @@ func TestInstalledVersions(t *testing.T) {
 			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
+			// An unstamped folder records no provenance at all: only a
+			// stamped folder beside the chosen install counts.
+			name: "an unstamped injected folder does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", nil),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
 			// The same injected stamp in another namespace records nothing
 			// about the chosen install in the component's namespace.
 			name: "a stamped injected folder elsewhere does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
@@ -588,6 +598,19 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// Flux stores its records in its own namespace and names the
+			// target in the payload, so folder provenance keys on the
+			// namespace the workload runs in, not the storage namespace
+			// the record sits in.
+			name: "a stamped flux injected folder stamps beside the chosen install in its target namespace", deployer: DeployerFlux, comps: comps,
+			records: []installedRelease{
+				fluxRec("cert-manager-system-cert-manager-post", "cert-manager-system", stamp("v0.23.0")),
+				fluxRec("cert-manager-system-cert-manager", "cert-manager-system", nil),
+			},
+			want:        map[string]string{"cert-manager": "v25.3.3"},
+			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
 			name: "two tenants resolve against the component namespace", deployer: DeployerHelm, comps: comps,
@@ -754,31 +777,25 @@ func TestInstalledVersions(t *testing.T) {
 			}},
 		},
 		{
-			// No install can be chosen when every candidate is unproven,
-			// so provenance falls back to any stamped candidate.
-			name: "a stamped record behind an unproven component still marks it stamped", deployer: DeployerHelm, comps: comps,
+			// Reader-built unproven records carry no annotations, so no
+			// stamp provenance exists to name: with no chosen install the
+			// component is unversioned and unstamped.
+			name: "an all-unproven component is not stamped", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
-				{
-					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
-					Unproven: true, UnprovenReason: UnprovenDualDriver, Annotations: stamp("1.20.2"),
-				},
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
 			},
-			want:        map[string]string{"cert-manager": ""},
-			wantStamped: map[string]bool{"cert-manager": true},
+			want: map[string]string{"cert-manager": ""},
 			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
 				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
 			}},
 		},
 		{
 			// No install could be chosen here, and an injected folder never
-			// supplies one, so its stamp cannot take the all-unproven
-			// fallback either: only attributed candidates can.
+			// supplies one, so its stamp has no chosen install to count
+			// beside.
 			name: "a stamped injected folder does not stamp an all-unproven component", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
-				{
-					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
-					Unproven: true, UnprovenReason: UnprovenDualDriver,
-				},
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
 				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
 			},
 			want: map[string]string{"cert-manager": ""},
@@ -797,22 +814,15 @@ func TestInstalledVersions(t *testing.T) {
 			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
-			// Two unproven records and no chosen install: the stamped one
-			// need not be first for the fallback to name the component.
-			// Narrowing the check to the first record would drop it.
-			name: "a stamped record behind unproven records in any order still marks it stamped", deployer: DeployerHelm, comps: comps,
+			// Two reader-built unproven records and no chosen install, in
+			// either order: none carries a stamp, so the component stays
+			// unstamped.
+			name: "all-unproven records in any order do not stamp the component", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
-				{
-					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
-					Unproven: true, UnprovenReason: UnprovenDualDriver,
-				},
-				{
-					Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a",
-					Unproven: true, UnprovenReason: UnprovenUnreadable, Annotations: stamp("1.20.2"),
-				},
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
+				unprovenRelease(releaseID{namespace: "tenant-a", name: "cert-manager"}, UnprovenUnreadable),
 			},
-			want:        map[string]string{"cert-manager": ""},
-			wantStamped: map[string]bool{"cert-manager": true},
+			want: map[string]string{"cert-manager": ""},
 			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
 				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
 				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", Reason: UnprovenUnreadable},

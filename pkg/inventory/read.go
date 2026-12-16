@@ -198,19 +198,18 @@ type Result struct {
 	// writer, but it is chart metadata anyone publishing or installing the
 	// chart can set, so it is recorded provenance, not verified ownership.
 	// A stamped injected folder in the chosen install's namespace also
-	// counts toward it when a chosen install exists, though it never
-	// supplies the version. Provenance follows the chosen record because the
-	// version came from
-	// it: a stamped install in one namespace does not stamp a version
-	// another namespace's unstamped record supplied. Where every attributed record was
-	// unproven and no install could be chosen, at least one attributed
-	// record carrying a stamp names the component instead. An Argo CD
+	// counts toward it, though it never supplies the version. Provenance
+	// follows the chosen record because the version came from it: a
+	// stamped install in one namespace does not stamp a version another
+	// namespace's unstamped record supplied. A component with no chosen
+	// install is never named here, because every candidate was unproven
+	// then and unproven records carry no stamp annotations. An Argo CD
 	// Application carries no stamp and never appears here, and a Helm
 	// release installed before stamping shipped has none either: absence
-	// proves only that this read found no stamp recorded as AICR's. Nil when no
-	// chosen (or, for an all-unproven component, any attributed) record is
-	// stamped; a component whose stamped records were all passed over is
-	// named in PassedOverStamped instead.
+	// proves only that this read found no stamp recorded as AICR's. Nil
+	// when no chosen record is stamped and no same-namespace stamped
+	// folder counts beside it; a component whose stamped records were all
+	// passed over is named in PassedOverStamped instead.
 	Stamped map[string]bool
 
 	// PassedOverStamped names, per component, stamped records attributed
@@ -572,10 +571,10 @@ type mapping struct {
 	versions map[string]string
 
 	// stamped names the components whose chosen install carries an AICR
-	// stamp, or, where every candidate was unproven and none could be
-	// chosen, at least one candidate does. It is provenance for the
-	// comparison to spend, kept beside the versions because the stamp is
-	// read off the same records and not recoverable from a version string.
+	// stamp, or beside which a stamped injected folder sits in the chosen
+	// install's namespace. It is provenance for the comparison to spend,
+	// kept beside the versions because the stamp is read off the same
+	// records and not recoverable from a version string.
 	stamped map[string]bool
 
 	// passedOverStamped names stamped candidates selection passed over
@@ -655,9 +654,6 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// to choose between when none of them establishes one.
 		if allUnproven(found) {
 			out.versions[comps[i].Name] = ""
-			if anyStamped(found) {
-				out.markStamped(comps[i].Name)
-			}
 			out.markUnproven(comps[i].Name, found)
 
 			continue
@@ -1053,20 +1049,6 @@ func stampsWrapperVersion(record installedRelease, c Component) bool {
 	generatedBy, ok := record.Annotations[header.AnnotationGeneratedBy]
 
 	return ok && generatedBy == record.Annotations[header.AnnotationComponentVersion]
-}
-
-// anyStamped reports whether any record carries AICR's stamp. It is
-// consulted only where every candidate was unproven and resolveInstall
-// never ran, so there is no chosen install to tie provenance to. On the
-// chosen path provenance follows the chosen record alone.
-func anyStamped(records []installedRelease) bool {
-	for _, record := range records {
-		if stamped(record) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // stamped reports a record stamped as AICR's. Either annotation counts: a
