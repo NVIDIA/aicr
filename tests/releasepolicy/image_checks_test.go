@@ -438,9 +438,9 @@ func TestReleaseImageCheckInputValidation(t *testing.T) {
 		return stringValue(t, sliceValue(t, job, "steps")[0].(map[string]any), "run")
 	}
 	digestMap := fmt.Sprintf(
-		`{"aicr":"sha256:%s","aicrd":"sha256:%s","aiperf-bench":"sha256:%s","conformance":"sha256:%s","deployment":"sha256:%s","gate":"sha256:%s","performance":"sha256:%s"}`,
+		`{"aicr":"sha256:%s","aicrd":"sha256:%s","aiperf-bench":"sha256:%s","conformance":"sha256:%s","deployment":"sha256:%s","gate":"sha256:%s","performance":"sha256:%s","scale":"sha256:%s"}`,
 		strings.Repeat("0", 64), strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64),
-		strings.Repeat("4", 64), strings.Repeat("5", 64), strings.Repeat("6", 64))
+		strings.Repeat("4", 64), strings.Repeat("5", 64), strings.Repeat("6", 64), strings.Repeat("7", 64))
 	images := validate(t, ".github/workflows/check-images.yaml")
 	for name, tc := range map[string]struct {
 		value   string

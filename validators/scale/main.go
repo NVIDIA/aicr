@@ -1,0 +1,247 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// scale is the validator container for the scale phase (ADR-033). The first
+// argument selects the load runner, not a check name: one scale scenario is
+// one Job, and the scenario the Job runs is named by AICR_SCALE_SCENARIO.
+//
+// Usage:
+//
+//	scale kube-burner
+//
+// The image ships the pinned load generator beside this binary. What reaches
+// that generator is rendered here, from the scenario's own declaration, and
+// never passed through: see kubeburner.go for the restrictions that rendering
+// enforces.
+//
+// The check runs without a cluster snapshot. Capture at scale is blocked on
+// https://github.com/NVIDIA/aicr/issues/3253, so the orchestrator mounts none
+// and validators.LoadContext leaves Context.Snapshot nil.
+package main
+
+import (
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/validator/ctrf"
+	v1 "aicr.run/pkg/validator/v1"
+	"aicr.run/validators"
+)
+
+// scenarioEnv names the scale scenario this Job runs. The orchestrator sets
+// it per Job: the runner type is the argument, so without this the container
+// would know how to apply load but not which load.
+const scenarioEnv = "AICR_SCALE_SCENARIO"
+
+// runIDEnv carries the orchestrator's run ID, which names the load
+// namespaces this check creates and is what `aicr sweep` reconstructs them
+// from.
+const runIDEnv = "AICR_RUN_ID"
+
+func main() {
+	validators.Run(scaleRunners())
+}
+
+// scaleRunners maps each load runner this image ships to its entry point.
+// The keys are v1.ScaleRunnerTypes values, and the orchestrator passes the
+// scenario's runner.type as the first argument, so a scenario naming a runner
+// this image does not ship exits as an unknown check rather than running the
+// wrong one.
+func scaleRunners() map[string]validators.CheckFunc {
+	return map[string]validators.CheckFunc{
+		v1.ScaleRunnerKubeBurner: runKubeBurner,
+	}
+}
+
+// loadScenario reads the effective definition of the named scenario. It is a
+// variable so tests drive a scenario without a validation input, and so the
+// change that teaches the orchestrator to carry scenarios replaces one
+// function rather than the check.
+var loadScenario = scenarioFromInput
+
+// scenarioFromInput returns the definition of the named scenario from the
+// validation input.
+//
+// No release writes one yet: carrying scale scenarios in the validation input
+// is the orchestrator's side of this contract, and it lands with the change
+// that runs scale scenarios as Jobs. Until then this fails closed rather than
+// inventing a definition, because the definition is what the result's digest
+// binds and what says which objects the run may create.
+//
+// Errors:
+//   - ErrCodeInvalidRequest always, naming the missing transport.
+func scenarioFromInput(_ *validators.Context, name string) (v1.ScaleDefinition, error) {
+	return v1.ScaleDefinition{}, errors.New(errors.ErrCodeInvalidRequest,
+		"the validation input carries no scale scenario "+name+": run this image with an aicr release that "+
+			"sends scale scenarios to the validator Jobs")
+}
+
+// runKubeBurner runs one scale scenario with the kube-burner load generator.
+//
+// It emits the scenario's ctrf.ScaleResult on every path that reaches a
+// cluster, including the failing ones: what the run created, observed and
+// left behind is what the orchestrator needs most when the verdict is not a
+// pass. The orchestrator owns the definition digest, the runner identity, the
+// interpretation version and the execution state and strips them from this
+// record, so nothing here sets them.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the Job carries no scenario name, or the
+//     scenario's runner configuration breaks one of the runner restrictions.
+//   - A validators.Skip error when a declared prerequisite is unmet: the
+//     claim was never evaluated, so the cluster has not disproved it.
+//   - ErrCodeInternal when the load, the observers or the runner fail.
+func runKubeBurner(c *validators.Context) error {
+	name := strings.TrimSpace(os.Getenv(scenarioEnv))
+	if name == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"no scale scenario named: the orchestrator sets "+scenarioEnv+" on every scale Job")
+	}
+	def, err := loadScenario(c, name)
+	if err != nil {
+		return err
+	}
+	if def.Entry.Name != name {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"the scenario definition is for "+def.Entry.Name+", not the "+name+" this Job was given")
+	}
+	run, err := newScaleRun(c, def)
+	if err != nil {
+		return err
+	}
+	result, runErr := run.execute()
+	if emitErr := validators.EmitScaleResult(result); emitErr != nil {
+		slog.Error("failed to emit the scale result", "error", emitErr, "scenario", name)
+		if runErr == nil {
+			return emitErr
+		}
+	}
+	return runErr
+}
+
+// scaleRun is one scenario's execution: what it was asked to do, what it
+// created, and what it observed.
+type scaleRun struct {
+	ctx *validators.Context
+	def v1.ScaleDefinition
+
+	// runID and token own the load namespaces. runID comes from the
+	// orchestrator and is what the sweeper reconstructs the name from; token
+	// is drawn here, 128 random bits, and is only the server-side selector
+	// that makes the namespace visible to the sweeper at all.
+	runID string
+	token string
+
+	// namespace is the one namespace this scenario's load lives in. A job
+	// that iterates per namespace extends it with its iteration index, which
+	// v1.IsScaleLoadNamespace accepts and the sweeper therefore reclaims.
+	namespace string
+
+	// measurements holds what the load generator reported, read back after
+	// it exits and looked up by every runnerMeasurement observation.
+	measurements runnerMeasurements
+
+	// result accumulates the pod-owned half of the scenario's record.
+	result *ctrf.ScaleResult
+
+	// owns reports that ensureNamespace created the load namespace, or found
+	// one this run had already created. Nothing deletes a namespace while it
+	// is false. The derived name alone is NOT ownership: the whole reason
+	// ensureNamespace reads the labels is that a name can collide with a
+	// namespace somebody else made, and deleting that is unrecoverable.
+	owns bool
+}
+
+// newScaleRun prepares the run: it resolves the run ID, draws the ownership
+// token and derives the load namespace.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the Job carries no run ID. The namespace
+//     name is derived from it, and a load namespace no sweeper can
+//     reconstruct is load nothing can reclaim.
+//   - ErrCodeInternal when the ownership token cannot be drawn.
+func newScaleRun(c *validators.Context, def v1.ScaleDefinition) (*scaleRun, error) {
+	runID := strings.TrimSpace(os.Getenv(runIDEnv))
+	if runID == "" {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"no run ID: "+runIDEnv+" names the load namespaces this check creates, and `aicr sweep` "+
+				"reclaims them by reconstructing that name")
+	}
+	token, err := newOwnershipToken()
+	if err != nil {
+		return nil, err
+	}
+	return &scaleRun{
+		ctx:       c,
+		def:       def,
+		runID:     runID,
+		token:     token,
+		namespace: v1.ScaleLoadNamespace(runID, def.Entry.Name, 0),
+		result:    &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupUnreadable},
+	}, nil
+}
+
+// execute runs the scenario and returns the record to emit alongside the
+// outcome. The record is never nil: a failure before any load is still a
+// record of a scenario that created nothing.
+func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
+	if reason, unmet, err := r.unmetPrerequisite(); err != nil {
+		return r.result, err
+	} else if unmet {
+		r.result.Cleanup = ctrf.ScaleCleanupClean
+		return r.result, validators.Skip("scale-prerequisite-unmet: " + reason)
+	}
+
+	plan, err := r.renderLoad()
+	if err != nil {
+		r.result.Cleanup = ctrf.ScaleCleanupClean
+		return r.result, err
+	}
+
+	observers, err := r.startObservers()
+	if err != nil {
+		r.result.Cleanup = ctrf.ScaleCleanupClean
+		return r.result, err
+	}
+	defer observers.stop()
+
+	// From here the run has created, or tried to create, cluster objects.
+	// Cleanup is best-effort and bounded by the termination grace period;
+	// the orchestrator's inventory, not this deletion, is authoritative.
+	defer r.cleanup()
+
+	started := time.Now().UTC()
+	loadErr := r.applyLoad(plan)
+	if loadErr != nil && !r.owns {
+		// The load namespace was refused, so there is nothing of this run's
+		// to disrupt or to count. Acting anyway would restart workloads for
+		// a run that applied no load, and sampling would record somebody
+		// else's pods as this run's owned load, in signed evidence.
+		observers.stop()
+		return r.result, loadErr
+	}
+	r.result.Actions = issueActions(r.ctx, r.def.Targets)
+	r.sampleLoad(started)
+	observers.stop()
+	r.collectMeasurements(plan, observers)
+
+	r.result.Conditions = evaluateConditions(r.def.Entry.PassConditions, observers.readings())
+	if loadErr != nil {
+		return r.result, loadErr
+	}
+	return r.result, unmetConditionsError(r.result.Conditions)
+}

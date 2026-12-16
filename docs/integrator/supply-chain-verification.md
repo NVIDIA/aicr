@@ -187,7 +187,7 @@ openvex=$(cosign verify-attestation --type openvex \
   && printf '%s\n' "${openvex}" > "aicr-openvex-${PLATFORM}.json"
 ```
 
-Each of the seven released images (`aicr`, `aicrd`, `aicr-gate`, and the four
+Each of the eight released images (`aicr`, `aicrd`, `aicr-gate`, and the five
 `aicr-validators/*` images) carries the same three kinds, and the release
 check results described under [Release check results](#release-check-results);
 substitute the image
@@ -223,7 +223,7 @@ component reaches the image.
 
 | Image | Third-party components | Where the source is |
 |-------|------------------------|---------------------|
-| `aicr`, `aicrd`, `aicr-gate`, `aicr-validators/{conformance,deployment,performance}` | Go modules compiled into the binary | The public Go module proxy, at the exact versions pinned in the `go.mod`/`go.sum` of the GitHub release source archive for the matching tag. Modules are immutable and `sum.golang.org` is append-only, so those coordinates stay fetchable and each one's content is verifiable against the `go.sum` entry. |
+| `aicr`, `aicrd`, `aicr-gate`, `aicr-validators/{conformance,deployment,performance,scale}` | Go modules compiled into the binary | The public Go module proxy, at the exact versions pinned in the `go.mod`/`go.sum` of the GitHub release source archive for the matching tag. Modules are immutable and `sum.golang.org` is append-only, so those coordinates stay fetchable and each one's content is verifiable against the `go.sum` entry. |
 | `aicr-validators/aiperf-bench` | Python packages installed from wheels | An OCI referrer on the image, retrieved with the commands below. |
 | all | base image contents | Provided by NVIDIA with `nvcr.io/nvidia/distroless/*` under that image's own approval. |
 

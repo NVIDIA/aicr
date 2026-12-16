@@ -55,8 +55,8 @@
 #   - The container images' OCI referrer attestations (SBOM / OpenVEX / SLSA
 #     provenance, NVIDIA/aicr#1982). Those live in ghcr.io's referrer store, a
 #     different system with a different retention and GC model from GitHub
-#     Releases, and re-verifying all seven images x three predicate kinds would
-#     add ~21 registry round-trips per run -- multiplying this job's operational
+#     Releases, and re-verifying all eight images x three predicate kinds would
+#     add ~24 registry round-trips per run -- multiplying this job's operational
 #     noise against the one signal it exists to keep crisp. The images are
 #     already pulled and scanned weekly by vuln-scan-images.yaml. A sibling
 #     registry-side re-verification (which would need `gh attestation verify

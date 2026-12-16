@@ -15,8 +15,73 @@
 
 set -euo pipefail
 
-phases="${VALIDATOR_PHASES:-deployment performance conformance}"
+phases="${VALIDATOR_PHASES:-deployment performance conformance scale}"
 arches="${VALIDATOR_ARCHES:-$(go env GOARCH)}"
+
+SETTINGS_FILE="${SETTINGS_FILE:-.settings.yaml}"
+
+# Read a flat pin out of .settings.yaml without needing yq: the key is unique
+# across the file by construction (see the note on oras_sha256_linux_amd64),
+# and this script runs in image-build jobs that install nothing else.
+setting() {
+  local key="$1" matches
+  matches=$(grep -E "^[[:space:]]+${key}:[[:space:]]*'[^']+'[[:space:]]*\$" "${SETTINGS_FILE}" || true)
+  if [[ "$(printf '%s\n' "${matches}" | grep -c .)" -ne 1 ]]; then
+    echo "expected exactly one ${key} pin in ${SETTINGS_FILE}" >&2
+    exit 1
+  fi
+  printf '%s\n' "${matches}" | sed -E "s/^[[:space:]]+${key}:[[:space:]]*'([^']+)'[[:space:]]*\$/\1/"
+}
+
+# Every temporary directory this script makes lives under WORKROOT, removed by
+# one EXIT trap. A per-call RETURN trap would not fire on the `exit` paths
+# below, and a per-call EXIT trap would be replaced by the next call's.
+WORKROOT="$(mktemp -d)"
+trap 'rm -rf "${WORKROOT}"' EXIT
+
+# fetch_kube_burner downloads the pinned load generator for one architecture,
+# verifies the TARBALL against the digest reviewed in .settings.yaml, and only
+# then extracts the binary beside the validator binaries. Verifying the archive
+# rather than the extracted file is what keeps the bytes that crossed the
+# network under the digest; the Dockerfile copies the result into the image, so
+# this is the only integrity check it gets.
+fetch_kube_burner() {
+  local arch="$1" version asset_arch sha url workdir actual
+  version="$(setting kube_burner)"
+  sha="$(setting "kube_burner_sha256_linux_${arch}")"
+  case "${arch}" in
+    amd64) asset_arch="x86_64" ;;   # upstream names the amd64 asset x86_64
+    arm64) asset_arch="arm64" ;;
+    *)
+      # Unreachable through the loop below, which validates the arch first.
+      # Fail closed anyway: an empty asset_arch would build a URL that 404s,
+      # and a download this script does must never be guessed at.
+      echo "no kube-burner asset is known for architecture: ${arch}" >&2
+      exit 1
+      ;;
+  esac
+  url="https://github.com/kube-burner/kube-burner/releases/download/v${version}/kube-burner-V${version}-linux-${asset_arch}.tar.gz"
+
+  workdir="$(mktemp -d -p "${WORKROOT}")"
+
+  echo "Fetching kube-burner v${version} (linux/${arch})"
+  if ! curl --fail --silent --show-error --location \
+      --connect-timeout 10 --max-time 180 \
+      --retry 5 --retry-delay 0 --retry-max-time 300 --retry-connrefused \
+      --output "${workdir}/kube-burner.tar.gz" "${url}"; then
+    echo "failed to download ${url}" >&2
+    exit 1
+  fi
+  actual="$(sha256sum "${workdir}/kube-burner.tar.gz" | cut -d' ' -f1)"
+  if [[ "${actual}" != "${sha}" ]]; then
+    echo "kube-burner v${version} (linux/${arch}) digest mismatch:" >&2
+    echo "  expected ${sha}" >&2
+    echo "  actual   ${actual}" >&2
+    exit 1
+  fi
+  tar -xzf "${workdir}/kube-burner.tar.gz" -C "${workdir}" kube-burner
+  install -m 0755 "${workdir}/kube-burner" "dist/validator/${arch}/kube-burner"
+}
 
 # Accept comma-separated workflow inputs as well as shell-friendly lists.
 phases="${phases//,/ }"
@@ -42,5 +107,12 @@ for arch in "${arch_list[@]}"; do
     echo "Building validator binary: ${phase} (linux/${arch})"
     CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" GOFLAGS="-mod=readonly" \
       go build -trimpath -o "dist/validator/${arch}/${phase}" "./validators/${phase}"
+    # The scale image ships a pinned load generator beside its binary. It is
+    # fetched here rather than in the Dockerfile because BuildKit cannot be
+    # handed the repository's pins, and because the digest must be checked on
+    # a machine whose network the build controls.
+    if [[ "${phase}" == "scale" ]]; then
+      fetch_kube_burner "${arch}"
+    fi
   done
 done
