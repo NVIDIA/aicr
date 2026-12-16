@@ -242,6 +242,24 @@ scenario, before the next one starts, unless cleanup is disabled; the outcome
 is recorded on each scale record as a cleanup state
 (`clean`, `residue`, `pending` or `unreadable`) and never changes a verdict.
 
+Each disruptive action the pod issues is recorded with what the run observed
+of its effect. Before it patches a workload the pod lists that workload's
+pods by the controller's own selector, then watches from that list's
+resourceVersion, so the baseline is a set the apiserver reported at one
+instant and nothing created afterwards is confused with it. When the
+scenario's `observationWindow` closes, the action's `replacement` records how
+many pods with unseen UIDs appeared, a bounded sample of those UIDs
+(`defaults.ScaleMaxReplacementPodUIDs`), when the first arrived, whether the
+watch kept continuity, and a `detail` naming what broke it. The count is
+bounded by the window as well as by continuity: a controller still rolling
+when the window closes is recorded at the number seen by then. The record is
+absent, not zero, for an action that
+failed to issue or whose target declares no pod selector — an empty selector
+would match the whole namespace, so it is refused rather than widened. A
+record whose `complete` is false lost watch history, or had its window cut
+short by an interrupted run: its count is a lower bound, which is the ADR-033
+rule that an incomplete observation may not support a pass.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before

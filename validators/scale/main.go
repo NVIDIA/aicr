@@ -110,11 +110,14 @@ func scenarioFromInput(c *validators.Context, name string) (v1.ScaleDefinition, 
 // after issuing the restart reads exactly like a cluster that held. The
 // error is what keeps that from being reported as a pass.
 //
+// The records are taken as an argument rather than read from r.result,
+// which the replacement observers do not fill until the window has closed.
+//
 // Errors:
 //   - ErrCodeTimeout when the window did not run its course.
-func (r *scaleRun) observeAfterActions() error {
+func (r *scaleRun) observeAfterActions(actions []ctrf.ScaleActionResult) error {
 	window := r.def.Entry.ObservationWindow
-	if window <= 0 || !issuedAny(r.result.Actions) {
+	if window <= 0 || !issuedAny(actions) {
 		return nil
 	}
 	slog.Info("watching for the effect of the disruptive actions", "window", window)
@@ -377,9 +380,30 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		// Only a run whose load actually went in may disrupt anything. The
 		// measurement of a failed load is void either way, so restarting
 		// real workloads for it would be disruption bought for nothing.
-		r.result.Actions = issueActions(r.ctx, r.def.Targets)
-		actionErr = unissuedActionsError(r.result.Actions)
-		windowErr = r.observeAfterActions()
+		issued := issueActions(r.ctx, r.def.Targets)
+		// A no-op once finish() has run; it covers a future early return
+		// between here and there, which would otherwise leak one watch and
+		// one goroutine per target for the life of the pod.
+		defer issued.stopAll()
+		// Read from the records as issued, not from the finished ones: an
+		// action's issue time is set when the apiserver accepts the patch,
+		// and what follows here must not run on a run that disrupted less
+		// than the scenario declared.
+		actionErr = unissuedActionsError(issued.records)
+		windowErr = r.observeAfterActions(issued.records)
+		if r.ctx.Ctx.Err() != nil {
+			// The window did not run to term, so a replacement may have
+			// arrived after the run stopped watching. Without this the
+			// record would read as a complete observation of no
+			// replacement -- an interrupted run reporting that the workload
+			// did not roll, in signed evidence.
+			issued.markIncomplete(
+				"the observation window was cut short, so replacements may be missing")
+		}
+		// Read after the window, not before: the replacement observers run
+		// for exactly the period the scenario declared for the effect to
+		// arrive in, and the record is half-filled until they stop.
+		r.result.Actions = issued.finish()
 	}
 	r.sampleLoad(started)
 	observers.stop()

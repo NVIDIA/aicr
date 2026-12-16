@@ -55,7 +55,7 @@ func TestIssueActionsRestartsEachResolvedTarget(t *testing.T) {
 				Namespace: "gpu-operator", Kind: tt.kind, Name: "controller",
 			}
 
-			got := issueActions(c, []v1.ResolvedScaleTarget{target})
+			got := issueActions(c, []v1.ResolvedScaleTarget{target}).finish()
 
 			if len(got) != 1 {
 				t.Fatalf("got %d records, want 1", len(got))
@@ -114,7 +114,7 @@ func TestIssueActionsRecordsAnActionThatDidNotHappen(t *testing.T) {
 			Kind: v1.ScaleTargetDeployment, Name: "also-absent"},
 	}
 
-	got := issueActions(c, targets)
+	got := issueActions(c, targets).finish()
 
 	if len(got) != 2 {
 		t.Fatalf("got %d records, want one per declared action", len(got))
@@ -131,7 +131,7 @@ func TestIssueActionsRecordsAnActionThatDidNotHappen(t *testing.T) {
 
 // A scenario that declares no action performs none and records none.
 func TestIssueActionsWithNoneDeclared(t *testing.T) {
-	if got := issueActions(newTestContext(t, nil), nil); got != nil {
+	if got := issueActions(newTestContext(t, nil), nil).finish(); got != nil {
 		t.Errorf("records = %+v, want none", got)
 	}
 }
@@ -193,7 +193,7 @@ func TestIssueActionsRefusesAnUndeclaredNamespace(t *testing.T) {
 				Namespace: tt.namespace, Kind: v1.ScaleTargetDaemonSet, Name: "victim",
 			}
 
-			records := issueActions(c, []v1.ResolvedScaleTarget{target})
+			records := issueActions(c, []v1.ResolvedScaleTarget{target}).finish()
 
 			if len(records) != 1 {
 				t.Fatalf("records = %d, want the attempt recorded either way", len(records))

@@ -145,6 +145,18 @@ cut short by its timeout fails rather than reporting the conditions, since
 the observers would otherwise report a complete observation of a period that
 ended before the effect arrived.
 
+The window is also what the action's own record is measured over. Each entry
+in the result's `actions` carries the operation, the resolved target and the
+instant the patch was accepted, and then a `replacement` saying what the run
+observed of the pods that workload replaced: a count, a bounded sample of
+their UIDs, when the first appeared, whether the watch kept continuity, and a
+`detail` explaining an incomplete observation.
+Identity is by UID, so a StatefulSet replacing a pod under the same name
+still reads as a replacement. An action with no `replacement` was never
+watched — it failed to issue, or its target declares no pod selector to tell
+its pods from the namespace's — which is deliberately distinct from a
+`replacement` of count 0, an observation that nothing rolled.
+
 When every selected scenario passes, the run logs one block per scenario
 before any Job exists: the scenario name, its definition digest, the runner and
 interpretation version, and each operation with the namespace, kind and name it
