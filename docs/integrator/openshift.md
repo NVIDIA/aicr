@@ -189,8 +189,10 @@ For unpinned installs of GPU Operator, Network Operator or NFD with a different
 package or namespace, provide a matching gate at
 `components/<component>/readiness.yaml` through [`aicr bundle --data`](data-extension.md#registryyaml-is-required).
 A custom gate replaces the generated exact-CSV check, including for a Manual
-pin. Remove an older override when switching to a Manual pin to use the
-built-in check. To read a Subscription from a custom gate, assert the rendered
+pin. To use the built-in check, remove the override when embedded files are
+available. With `--external-only`, replace the override with this release's
+unmodified `readiness.yaml` for the component. With no external gate file, the
+bundler skips that gate. To read a Subscription from a custom gate, assert the rendered
 Subscription by name and namespace. The gate can get that one object. A copy
 of the built-in cert-manager fallback can keep its Subscription template fields.
 They resolve to the rendered Subscription.

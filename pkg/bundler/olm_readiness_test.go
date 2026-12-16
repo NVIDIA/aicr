@@ -353,6 +353,63 @@ func TestCertManagerReadinessRequiresSubscription(t *testing.T) {
 	require.ErrorContains(t, err, "requires a Subscription")
 }
 
+func TestCopiedCertManagerReadinessTemplates(t *testing.T) {
+	const gatePath = "components/" + certManagerOLMComponent + "/readiness.yaml"
+	const subscription = `apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: custom-cert-manager
+  namespace: custom-operator-ns
+`
+	const nameField = `{{ (index .Values "cert-manager-ocp-olm").subscriptionName }}`
+	const namespaceField = `{{ (index .Values "cert-manager-ocp-olm").subscriptionNamespace }}`
+	ref := recipe.ComponentRef{Name: certManagerOLMComponent, Namespace: "release-ns"}
+	manifests := map[string][]byte{
+		"components/" + certManagerOLMComponent + "/manifests/subscription.yaml": []byte(subscription),
+	}
+
+	for _, tc := range []struct {
+		name, gate, want, wantError string
+		withoutSubscription         bool
+	}{
+		{name: "name field only", gate: "name: " + nameField, want: "name: custom-cert-manager"},
+		{name: "namespace field only", gate: "namespace: " + namespaceField, want: "namespace: custom-operator-ns"},
+		{
+			name: "component values are retained",
+			gate: nameField + ` {{ (index .Values "cert-manager-ocp-olm").customValue }}`,
+			want: "custom-cert-manager retained",
+		},
+		{
+			name: "missing Subscription", gate: "name: " + nameField,
+			wantError: "requires a Subscription", withoutSubscription: true,
+		},
+		{
+			name: "template error", gate: nameField + ` {{ fail "copied gate failed" }}`,
+			wantError: "copied gate failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := manifests
+			if tc.withoutSubscription {
+				input = nil
+			}
+			values := map[string]any{"customValue": "retained"}
+			got, target, err := pinOLMReadiness(t.Context(), ref, gatePath, []byte(tc.gate), values, input)
+			require.Equal(t, map[string]any{"customValue": "retained"}, values)
+			if tc.wantError != "" {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
+			require.NotNil(t, target)
+			require.Equal(t, "custom-cert-manager", target.Name)
+			require.Equal(t, "custom-operator-ns", target.Namespace)
+		})
+	}
+}
+
 func TestOLMReadinessSubscriptionValidation(t *testing.T) {
 	const component = "nfd-ocp-olm"
 	const gatePath = "components/" + component + "/readiness.yaml"

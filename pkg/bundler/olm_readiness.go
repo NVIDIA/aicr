@@ -49,8 +49,9 @@ type olmReadinessSubscription struct {
 }
 
 // pinOLMReadiness binds built-in Manual-pinned gates to their rendered
-// Subscription. A custom gate retains its assertions and receives only a
-// named read of the component's Subscription.
+// Subscription. Custom gates keep their assertions and receive a named
+// Subscription read. Copies of the cert-manager fallback can also have their
+// Subscription template fields resolved.
 func pinOLMReadiness(ctx context.Context, ref recipe.ComponentRef, gatePath string, gate []byte, values map[string]any, manifests map[string][]byte) ([]byte, *gatemanifest.SubscriptionRead, error) {
 	switch ref.Name {
 	case certManagerOLMComponent, "gpu-operator-ocp-olm", "network-operator-ocp-olm", "nfd-ocp-olm":
@@ -92,7 +93,7 @@ func pinOLMReadiness(ctx context.Context, ref recipe.ComponentRef, gatePath stri
 		return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
 	}
 	if certManagerTarget {
-		gateValues := make(map[string]any, len(values)+2)
+		gateValues := make(map[string]any)
 		maps.Copy(gateValues, values)
 		gateValues["subscriptionName"] = target.Name
 		gateValues["subscriptionNamespace"] = target.Namespace
