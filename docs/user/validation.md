@@ -1305,7 +1305,13 @@ measurement of the cluster rather than of one node. A selector matching no node
 leaves the runner Job unschedulable, and the run reports that rather than
 working around it. The config key is `spec.validate.scale.runnerNodeSelector`.
 Both are rejected with `INVALID_REQUEST` for any other phase selection, rather
-than accepted and ignored.
+than accepted and ignored. `--node-selector` is rejected for a scale run for
+the same reason, so a selector meant for the runner cannot silently place
+nothing. The runner pod carries **no tolerations**, unlike every other
+validator Job, which tolerates all taints: a disruptive runner must not land on
+a tainted node by accident. Without `--scale-runner-node-selector` it is only
+*preferred* onto a CPU node, so a fully tainted cluster leaves the runner Job
+Pending and the run reports that.
 
 > **The scenarios run with the run's privileges.** By default that is a per-run
 > ServiceAccount bound to `cluster-admin`, and a scenario's disruptive actions
@@ -1327,7 +1333,8 @@ that cannot run it has not disproved it. A run interrupted mid-scenario writes a
 partial report, which is the only record of what it did to the cluster;
 `aicr sweep` recovers anything it left behind.
 
-`--no-cluster` resolves the same contract, prints the same blocks, reports each
+`--no-cluster` resolves the same contract, prints the same scenario blocks
+without the live-run warning header, reports each
 selected scenario as skipped with its definition digest, and exits 0 — the way
 to check a scale contract without running it. It needs no `--snapshot` either.
 The phase evaluates no readiness constraints, so a `--no-cluster` exit 0 says

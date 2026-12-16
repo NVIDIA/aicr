@@ -292,6 +292,55 @@ func TestValidateScaleOnlyFlagsRejectedElsewhere(t *testing.T) {
 	}
 }
 
+// TestValidateScaleIgnoresASnapshotItCannotRead pins where the scale branch
+// sits: ahead of the load, not after it. A snapshot is warned about and
+// ignored on a scale run, so an unreadable path must not fail the run —
+// moving the branch below the load would make it fail, and no other test
+// supplies a path that cannot be read.
+func TestValidateScaleIgnoresASnapshotItCannotRead(t *testing.T) {
+	out, err := runScaleValidateWithSnapshot(t, scaleOptIn, false,
+		"--phase", "scale", "--no-cluster", "--snapshot", filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatalf("validate = %v, want nil: a scale run reads no snapshot\n%s", err, out)
+	}
+}
+
+// TestValidateScaleBlankEnvironmentIsNotAnAbsentOne pins both halves of the
+// rule: on a scale run a value the shell expanded to spaces is rejected
+// rather than recorded, and on any other phase the operator is told the flag
+// belongs to scale instead of being told their environment is blank.
+func TestValidateScaleBlankEnvironmentIsNotAnAbsentOne(t *testing.T) {
+	in := scaleFlagInputs{environment: "   "}
+	errorstest.WantError(t, validateScaleFlags([]validator.Phase{validator.PhaseScale}, in),
+		errors.ErrCodeInvalidRequest, "is blank: it names the cluster the scale run is measured on")
+	errorstest.WantError(t, validateScaleFlags([]validator.Phase{validator.PhaseDeployment}, in),
+		errors.ErrCodeInvalidRequest, "applies only to --phase scale")
+}
+
+// TestScaleRunOptionsRenderEveryFlagItHolds pins the facade hop. Nothing
+// downstream of the CLI catches a dropped runner selector: the run would
+// place its disruptive runner wherever the scheduler likes while the operator
+// believes it confined it.
+func TestScaleRunOptionsRenderEveryFlagItHolds(t *testing.T) {
+	tests := []struct {
+		name string
+		opts scaleRunOptions
+		want int
+	}{
+		{"neither", scaleRunOptions{}, 0},
+		{"environment alone", scaleRunOptions{environment: "lab"}, 1},
+		{"selector alone", scaleRunOptions{runnerNodeSelector: map[string]string{"a": "b"}}, 1},
+		{"both", scaleRunOptions{environment: "lab", runnerNodeSelector: map[string]string{"a": "b"}}, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := len(tt.opts.options()); got != tt.want {
+				t.Errorf("options() rendered %d option(s), want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestValidateScaleRunnerNodeSelectorRejectsMalformedEntry pins that a
 // key=value typo fails the run rather than being warned about and dropped: a
 // dropped selector places the disruptive runner on whatever node the scheduler
@@ -502,11 +551,6 @@ func TestResolveScaleRunOptions(t *testing.T) {
 		},
 		{
 			name: "neither",
-		},
-		{
-			name:    "a blank environment is not an absent one",
-			args:    []string{"--environment", "   "},
-			wantErr: true,
 		},
 		{
 			name:    "a malformed selector entry",

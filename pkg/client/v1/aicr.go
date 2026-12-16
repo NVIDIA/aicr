@@ -3132,8 +3132,12 @@ func (c *Client) ValidateState(
 // WithValidationNoCluster(true) nothing is deployed, the environment may be
 // omitted, and every selected scenario is reported as skipped with its
 // definition digest. WithValidationScaleRunnerNodeSelector places the runner
-// pod, and the scale phase ignores WithValidationNodeSelector and
-// WithValidationTolerations, which it never forwards to generated load.
+// pod. WithValidationNodeSelector is rejected with ErrCodeInvalidRequest
+// rather than ignored, so a caller that meant the runner selector is told so.
+// WithValidationTolerations is ignored: it reaches no scale pod, and cannot be
+// checked the same way, because New defaults it to tolerate-all and a
+// non-empty value does not say the caller set one. The runner pod carries no
+// tolerations of its own.
 //
 // The returned PhaseResult's status is the phase's, not a scenario's verdict:
 // read each CTRF test's own status and its scale fields. A result travels with
