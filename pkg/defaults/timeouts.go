@@ -1172,6 +1172,12 @@ const (
 	// entry at the RFC 1123 subdomain limit the API server enforces, so an
 	// unusable name is rejected offline rather than at the first call.
 	ScaleMaxNameLength = 253
+
+	// ScaleEnvironmentMaxBytes bounds the environment a scale run records
+	// verbatim. It is one line naming the cluster a claim was measured on,
+	// read beside the result, and it reaches a CTRF report and in time a
+	// signed predicate — so it is a label, not a description.
+	ScaleEnvironmentMaxBytes = 256
 )
 
 // Scale runner bounds, read inside the scale validator image (ADR-033). They

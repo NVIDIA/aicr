@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
+	"unicode"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -35,19 +36,6 @@ import (
 // prerequisite is rejected rather than run without the snapshot it asked for
 // (ADR-033, "The scale check").
 const scaleSnapshotPrerequisiteIssue = "https://github.com/NVIDIA/aicr/issues/3253"
-
-// ScaleRunnerAbsent is the verdict of a live scale run in this release: the
-// contract is resolved and validated, but no runner executes scenarios.
-// Failing closed keeps a requested scale phase from reporting a result it did
-// not produce. The CLI returns the same error before it captures a snapshot.
-// It is ErrCodeInvalidRequest, not ErrCodeUnavailable: the verdict does not
-// depend on the cluster, so a caller that retries ErrCodeUnavailable while a
-// cluster comes up must not retry it. Remove it together with the runner's
-// introduction.
-func ScaleRunnerAbsent() error {
-	return errors.New(errors.ErrCodeInvalidRequest,
-		"the scale phase runner is not available in this build: scale checks were resolved and validated but not executed")
-}
 
 // scaleScenario is one selected scale scenario after offline resolution: the
 // catalog entry, the runner this build would execute it with, its effective
@@ -66,7 +54,8 @@ type scaleScenario struct {
 
 // PreflightScale resolves the scale contract against the validator catalog
 // without touching a cluster: the recipe must opt in, every check must name a
-// scale catalog entry, and each selected entry must be well formed, name a
+// scale catalog entry, a live run must record its environment, and each
+// selected entry must be well formed, name a
 // runner this build ships, reference enabled recipe components, resolve every
 // disruptive target, declare no prerequisite this release cannot satisfy, fit
 // the operation budget and fit the ConfigMap a run transports it in. It is the
@@ -81,10 +70,12 @@ func (v *Validator) PreflightScale(ctx context.Context, validationInput *v1.Vali
 	return err
 }
 
-// validateScale runs the scale phase for ValidatePhases and ValidatePhase. It
-// ends before anything cluster-side: no readiness evaluation (scale skips the
-// ordinary readiness constraints), no catalog-derived inputs, no namespace,
-// RBAC, ConfigMap or Job.
+// validateScale runs the scale phase for ValidatePhases and ValidatePhase.
+// The scale phase stands apart from the others all the way down: it evaluates
+// no readiness constraints, derives no catalog inputs, mounts no snapshot, and
+// runs one Job per scenario rather than one per catalog entry. It resolves its
+// contract offline first, and only a run that resolves completely reaches a
+// cluster.
 func (v *Validator) validateScale(ctx context.Context, validationInput *v1.ValidationInput) ([]*PhaseResult, error) {
 	cat, err := catalog.LoadWithDataProvider(ctx, v.dataProvider, v.Version, v.Commit)
 	if err != nil {
@@ -95,14 +86,63 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 		return nil, err
 	}
 	if !v.NoCluster {
-		return nil, ScaleRunnerAbsent()
+		result, runErr := v.runScale(ctx, scenarios, validationInput)
+		if result == nil {
+			return nil, runErr
+		}
+		return []*PhaseResult{result}, runErr
 	}
 	builder := ctrf.NewBuilder("aicr", v.Version, string(PhaseScale))
+	builder.SetEnvironment(v.scaleEnvironment())
 	for _, s := range scenarios {
 		builder.AddSkipped(s.entry.Name, string(PhaseScale),
 			"skipped - no-cluster mode (definition digest "+s.digest+")")
 	}
 	return []*PhaseResult{{Phase: PhaseScale, Status: ctrf.StatusSkipped, Report: builder.Build()}}, nil
+}
+
+// scaleEnvironment returns the CTRF environment a scale report carries: the
+// trimmed ScaleEnvironment. Nil when there is none, which only a
+// --no-cluster run can reach, so an empty testEnvironment never appears in a
+// report that holds a measured result.
+func (v *Validator) scaleEnvironment() *ctrf.Environment {
+	environment := strings.TrimSpace(v.ScaleEnvironment)
+	if environment == "" {
+		return nil
+	}
+	return &ctrf.Environment{TestEnvironment: environment}
+}
+
+// scaleEnvironmentProblem reports why ScaleEnvironment cannot be recorded,
+// and "" when it can.
+//
+// A live run must name the cluster it measured: a scale claim is about a
+// particular cluster, and a result that does not say which one is not
+// evidence of anything. A --no-cluster run produces no result, so it may omit
+// it — but a value it does give is held to the same rules, so a run that
+// rehearses offline and then runs for real is not rejected the second time
+// for a string the first accepted.
+//
+// ASSUMED, NOT SETTLED (plan Q2): that --no-cluster may omit it.
+func (v *Validator) scaleEnvironmentProblem() string {
+	environment := strings.TrimSpace(v.ScaleEnvironment)
+	switch {
+	case environment == "" && v.NoCluster:
+		return ""
+	case environment == "":
+		return "a live scale run must record the environment it ran against, and none was given " +
+			"(validator.WithScaleEnvironment; no CLI flag carries it yet)"
+	case len(environment) > defaults.ScaleEnvironmentMaxBytes:
+		return fmt.Sprintf("the recorded environment is %d bytes, above the %d-byte limit; it names a cluster, "+
+			"it does not describe one", len(environment), defaults.ScaleEnvironmentMaxBytes)
+	case strings.ContainsAny(environment, "\n\r"):
+		return "the recorded environment must be a single line"
+	case strings.IndexFunc(environment, func(r rune) bool { return !unicode.IsGraphic(r) && r != ' ' }) >= 0:
+		// It is rendered into an operator's terminal and into Markdown
+		// reports, where a control byte rewrites the lines around it.
+		return "the recorded environment must contain no control characters"
+	}
+	return ""
 }
 
 // scaleSkipChecksUnsupported is the verdict on a skip list for the scale
@@ -140,6 +180,12 @@ func (v *Validator) resolveScaleScenarios(
 	}
 
 	var problems []string
+	if problem := v.scaleEnvironmentProblem(); problem != "" {
+		problems = append(problems, problem)
+	}
+	if problem := v1.ScaleRunnerNodeSelectorProblem(v.ScaleRunnerNodeSelector); problem != "" {
+		problems = append(problems, problem)
+	}
 	for _, u := range cat.UnmatchedScaleChecks(validationInput) {
 		if u.OtherPhase != "" {
 			problems = append(problems, fmt.Sprintf(
@@ -202,12 +248,12 @@ func (v *Validator) resolveScaleScenarios(
 			"scale validation does not match the validator catalog:\n  - "+strings.Join(problems, "\n  - "))
 	}
 	if !v.NoCluster {
-		// A live run resolves and prints its scenarios and then fails closed,
-		// because no runner ships in this build. Saying so first keeps the
-		// block below readable as intent: without it, a printed list of
-		// namespaces and workloads reads as writes that are about to happen.
-		slog.Warn("no scale runner ships in this build: the scenarios below are resolved and validated, not executed",
-			"scenarios", len(scenarios))
+		// The block below is what ADR-033 requires an operator to see before
+		// the first Job: on a live run these namespaces and workloads are
+		// writes that are about to happen, so say so above them rather than
+		// leaving the list to read as a rehearsal.
+		slog.Warn("a live scale run executes the scenarios below, disrupting the workloads they name",
+			"scenarios", len(scenarios), "environment", strings.TrimSpace(v.ScaleEnvironment))
 	}
 	for _, s := range scenarios {
 		s.log()
@@ -246,6 +292,10 @@ func (v *Validator) resolveScaleScenario(
 		// would otherwise surface only after the disruption had run.
 		what := fmt.Sprintf("observations[%d] observes component", i)
 		problems = append(problems, componentRefProblem(entry.Name, what, o.ComponentRef, refs, true)...)
+	}
+
+	if problem := v1.ScaleJobNameProblem(entry.Name); problem != "" {
+		problems = append(problems, fmt.Sprintf("scale check %q: %s", entry.Name, problem))
 	}
 
 	runner, ok := v1.ScaleRunnerFor(entry.Runner.Type)

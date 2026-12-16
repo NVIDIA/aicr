@@ -83,6 +83,13 @@ type Config struct {
 	// kubelet to serve logs.
 	LogReader PodLogReader
 
+	// Plan builds the Job plan in place of v1.BuildJobPlan, which plans no
+	// scale Job: a scale scenario is not a catalog entry, mounts no snapshot
+	// and constrains its own placement. Nil, the default, keeps the catalog
+	// path. Entry is still required with it, because the deployer's naming,
+	// timeout and result handling read the entry, not the plan.
+	Plan func() (v1.JobPlan, error)
+
 	// ObserveExecution makes WaitForCompletion observe every pod of the Job,
 	// not only the terminal ones, so ClassifyExecution can tell a check that
 	// never started from one whose outcome is merely unknown. It also appends
@@ -139,6 +146,12 @@ type Deployer struct {
 // the Job. HandleTimeout classifies through observationFor for that reason.
 func (d *Deployer) Execution() pod.JobExecution { return d.execution }
 
+// ObservesExecution reports whether this Deployer was configured to take the
+// second pod observation. A caller that requires the never-started verdict,
+// as a scale run does, can assert on it without having to provoke the
+// observation itself, which no fake cluster reproduces reliably.
+func (d *Deployer) ObservesExecution() bool { return d.config.ObserveExecution }
+
 // NewDeployer creates a Deployer for a single validator catalog entry.
 func NewDeployer(cfg Config) *Deployer {
 	return &Deployer{config: cfg}
@@ -162,20 +175,7 @@ func (d *Deployer) serviceAccountName() string {
 // A unique name is generated and the Job is applied with the aicr-validator field manager.
 func (d *Deployer) DeployJob(ctx context.Context) error {
 	// Build JobPlan from deployer configuration
-	plan, err := v1.BuildJobPlan(
-		d.config.Entry,
-		d.config.RunID,
-		d.config.Namespace,
-		d.config.CLIVersion,
-		d.config.CLICommit,
-		d.serviceAccountName(),
-		d.config.ImagePullSecrets,
-		d.config.Tolerations,
-		d.config.NodeSelector,
-		d.config.ImageRegistryOverride,
-		d.config.ImageTagOverride,
-		d.config.ComponentRefs,
-	)
+	plan, err := d.buildPlan()
 	if err != nil {
 		return err
 	}
@@ -226,6 +226,28 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 		"jobStart", d.jobStart)
 
 	return nil
+}
+
+// buildPlan returns the Job plan: Config.Plan's when the caller supplied one,
+// otherwise the catalog plan built from this Deployer's configuration.
+func (d *Deployer) buildPlan() (v1.JobPlan, error) {
+	if d.config.Plan != nil {
+		return d.config.Plan()
+	}
+	return v1.BuildJobPlan(
+		d.config.Entry,
+		d.config.RunID,
+		d.config.Namespace,
+		d.config.CLIVersion,
+		d.config.CLICommit,
+		d.serviceAccountName(),
+		d.config.ImagePullSecrets,
+		d.config.Tolerations,
+		d.config.NodeSelector,
+		d.config.ImageRegistryOverride,
+		d.config.ImageTagOverride,
+		d.config.ComponentRefs,
+	)
 }
 
 // observedJobStart returns the apiserver-side moment Kubernetes started

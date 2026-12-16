@@ -184,10 +184,18 @@ func (v *Validator) PreflightServiceAccount(ctx context.Context) error {
 // ServiceAccountName, verifies the administrator-provisioned ServiceAccount
 // instead), then data ConfigMaps and the informer factory. The caller must
 // close stopCh and handle cleanup deferrals.
+//
+// mountSnapshot says whether the run's Jobs mount a snapshot. It is a
+// parameter rather than "snap is nil" because the two are not the same
+// question: a run that mounts the snapshot ConfigMap but never had it written
+// leaves its pods waiting on a volume that does not exist. Only the scale
+// phase passes false, which is also the only phase whose Job plan omits the
+// mount (BuildScaleJobPlan).
 func (v *Validator) prepareCluster(
 	ctx context.Context,
 	validationInput *v1.ValidationInput,
 	snap *snapshotter.Snapshot,
+	mountSnapshot bool,
 ) (cs *clusterState, err error) {
 
 	clientset, err := v.kubeClient()
@@ -243,7 +251,7 @@ func (v *Validator) prepareCluster(
 		}
 	}()
 
-	if cmErr := v.ensureDataConfigMaps(ctx, clientset, snap, validationInput); cmErr != nil {
+	if cmErr := v.ensureDataConfigMaps(ctx, clientset, snap, validationInput, mountSnapshot); cmErr != nil {
 		return nil, errors.PropagateOrWrap(cmErr, errors.ErrCodeInternal, "failed to create data ConfigMaps")
 	}
 
@@ -423,7 +431,7 @@ func (v *Validator) ValidatePhases(
 		return nil, err
 	}
 
-	cs, err := v.prepareCluster(ctx, validationInput, snap)
+	cs, err := v.prepareCluster(ctx, validationInput, snap, true)
 	if err != nil {
 		return nil, err
 	}
@@ -513,11 +521,13 @@ func (v *Validator) ValidatePhase(
 ) (result *PhaseResult, err error) {
 
 	if phase == PhaseScale {
+		// The result travels with the error: an interrupted scale run's
+		// partial report is the only record of what it did to the cluster.
 		results, scaleErr := v.validateScale(ctx, validationInput)
-		if scaleErr != nil {
+		if len(results) == 0 {
 			return nil, scaleErr
 		}
-		return results[0], nil
+		return results[0], scaleErr
 	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
@@ -564,7 +574,7 @@ func (v *Validator) ValidatePhase(
 		return nil, err
 	}
 
-	cs, err := v.prepareCluster(ctx, validationInput, snap)
+	cs, err := v.prepareCluster(ctx, validationInput, snap, true)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +831,7 @@ func (v *Validator) runPhase(
 
 		notRun := entries[i+1:]
 		exit := v.runValidatorJob(ctx, deployer, entry, phase, builder, validatorJobHooks{
-			afterCapture: func(result *ctrf.ValidatorResult) {
+			afterCapture: func(_ error, result *ctrf.ValidatorResult) {
 				requireCatalogInputVersion(selected, entry.Check(), result)
 			},
 			// An abandoned check's pod died with its Job before its own
@@ -1057,10 +1067,18 @@ func EnsureDataConfigMaps(
 	validationInput *v1.ValidationInput,
 ) error {
 
-	snapshotYAML, err := yaml.Marshal(snap)
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
-	}
+	return ensureDataConfigMaps(ctx, clientset, namespace, runID, snap, validationInput, true)
+}
+
+func ensureDataConfigMaps(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	namespace string,
+	runID string,
+	snap *snapshotter.Snapshot,
+	validationInput *v1.ValidationInput,
+	withSnapshot bool,
+) error {
 
 	stamped := validationInput
 	if validationInput != nil {
@@ -1078,17 +1096,24 @@ func EnsureDataConfigMaps(
 			len(validationYAML), defaults.ConfigMapMaxBytes))
 	}
 
-	snapshotCMName := defaults.SnapshotConfigMapPrefix + runID
-	validationCMName := defaults.ValidationConfigMapPrefix + runID
-
-	for _, cm := range []struct {
+	type dataConfigMap struct {
 		name string
 		key  string
 		data string
-	}{
-		{snapshotCMName, "snapshot.yaml", string(snapshotYAML)},
-		{validationCMName, validationInputKey, string(validationYAML)},
-	} {
+	}
+	configMaps := make([]dataConfigMap, 0, 2)
+	if withSnapshot {
+		snapshotYAML, snapErr := yaml.Marshal(snap)
+		if snapErr != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", snapErr)
+		}
+		configMaps = append(configMaps, dataConfigMap{
+			defaults.SnapshotConfigMapPrefix + runID, "snapshot.yaml", string(snapshotYAML)})
+	}
+	configMaps = append(configMaps, dataConfigMap{
+		defaults.ValidationConfigMapPrefix + runID, validationInputKey, string(validationYAML)})
+
+	for _, cm := range configMaps {
 		configMap := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      cm.name,
@@ -1138,16 +1163,18 @@ func EnsureDataConfigMaps(
 	return nil
 }
 
-// ensureDataConfigMaps creates snapshot and validation ConfigMaps for this run.
-// Delegates to the public EnsureDataConfigMaps function.
+// ensureDataConfigMaps creates this run's data ConfigMaps: the validation
+// input always, and the snapshot only when the run's Jobs mount one.
 func (v *Validator) ensureDataConfigMaps(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	snap *snapshotter.Snapshot,
 	validationInput *v1.ValidationInput,
+	withSnapshot bool,
 ) error {
 
-	return EnsureDataConfigMaps(ctx, clientset, v.Namespace, v.RunID, snap, v.withoutSkippedCREConstraints(validationInput))
+	return ensureDataConfigMaps(ctx, clientset, v.Namespace, v.RunID, snap,
+		v.withoutSkippedCREConstraints(validationInput), withSnapshot)
 }
 
 // cleanupDataConfigMaps removes snapshot and validation ConfigMaps for this run.

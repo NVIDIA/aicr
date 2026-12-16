@@ -216,10 +216,17 @@ func scaleDataFiles() map[string][]byte {
 	}
 }
 
+// scaleTestEnvironment is what the tests record as the cluster under test. A
+// live scale run is rejected without one, so every live-path fixture carries
+// it and the cases that exercise the gate override it.
+const scaleTestEnvironment = "kind-aicr-scale"
+
 func scaleValidator(t *testing.T, opts ...Option) *Validator {
 	t.Helper()
 	dp := providertest.NewMap(scaleDataFiles())
-	return New(append([]Option{WithDataProvider(dp), WithVersion("test")}, opts...)...)
+	base := make([]Option, 0, 3+len(opts))
+	base = append(base, WithDataProvider(dp), WithVersion("test"), WithScaleEnvironment(scaleTestEnvironment))
+	return New(append(base, opts...)...)
 }
 
 func scaleRecipeInput(checks ...string) *v1.ValidationInput {
@@ -370,6 +377,9 @@ func TestValidatePhaseScaleNoClusterReportsSkipped(t *testing.T) {
 	}
 }
 
+// A live scale run with no recorded environment is rejected before any
+// cluster call: a scale claim is about a particular cluster, and the run must
+// not reach the point of creating load it could not attribute.
 func TestValidateScaleLiveFailsClosedBeforeAnyClusterCall(t *testing.T) {
 	run := map[string]func(*Validator) error{
 		"ValidatePhases": func(v *Validator) error {
@@ -384,13 +394,14 @@ func TestValidateScaleLiveFailsClosedBeforeAnyClusterCall(t *testing.T) {
 	for name, call := range run {
 		t.Run(name, func(t *testing.T) {
 			cs := fake.NewSimpleClientset()
-			v := scaleValidator(t)
+			v := scaleValidator(t, WithScaleEnvironment(""))
 			v.kubeClientFactory = func(string) (kubernetes.Interface, error) {
 				t.Error("the live scale phase reached cluster client construction")
 				return cs, nil
 			}
 			err := call(v)
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"a live scale run must record the environment it ran against")
 			if got := errors.ExitCodeFromError(err); got != errors.ExitInvalidInput {
 				t.Errorf("exit code = %d, want %d", got, errors.ExitInvalidInput)
 			}
@@ -616,37 +627,38 @@ func TestPreflightScaleRejectsScenariosTooLargeInAggregate(t *testing.T) {
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "ConfigMap limit")
 }
 
-// TestPreflightScaleWarnsThatALiveRunExecutesNothing pins the banner that
-// precedes the plan on the live path. Without it the resolved namespaces and
-// workloads below read as writes about to happen, when the run fails closed
-// on ScaleRunnerAbsent instead.
-func TestPreflightScaleWarnsThatALiveRunExecutesNothing(t *testing.T) {
+// scaleLiveBanner is the warning that must precede the plan block on a live
+// run: without it the resolved namespaces and workloads read as a rehearsal,
+// when they are writes about to happen.
+const scaleLiveBanner = "a live scale run executes the scenarios below"
+
+func TestPreflightScaleWarnsThatALiveRunExecutesTheScenarios(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
 		if err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
 			t.Fatalf("PreflightScale() = %v", err)
 		}
 	})
-	if !strings.Contains(logs, "no scale runner ships in this build") {
-		t.Errorf("live preflight lacks the runner-absent banner; log:\n%s", logs)
+	if !strings.Contains(logs, scaleLiveBanner) {
+		t.Errorf("live preflight lacks the disruption banner; log:\n%s", logs)
 	}
-	if banner, plan := strings.Index(logs, "no scale runner ships in this build"),
+	if banner, plan := strings.Index(logs, scaleLiveBanner),
 		strings.Index(logs, "scale scenario selected"); banner > plan {
 		t.Errorf("banner printed after the plan (banner at %d, plan at %d); log:\n%s", banner, plan, logs)
 	}
 }
 
-// TestPreflightScaleNoClusterOmitsTheRunnerBanner keeps the banner off the
-// path it does not describe: --no-cluster already reports every scenario
-// skipped, so warning that nothing executes would be noise.
-func TestPreflightScaleNoClusterOmitsTheRunnerBanner(t *testing.T) {
+// TestPreflightScaleNoClusterOmitsTheLiveBanner keeps the banner off the path
+// it does not describe: --no-cluster creates nothing and disrupts nothing, so
+// warning that it does would teach an operator to ignore the warning.
+func TestPreflightScaleNoClusterOmitsTheLiveBanner(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
 		v := scaleValidator(t, WithNoCluster(true))
 		if err := v.PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
 			t.Fatalf("PreflightScale() = %v", err)
 		}
 	})
-	if strings.Contains(logs, "no scale runner ships in this build") {
-		t.Errorf("--no-cluster preflight printed the runner-absent banner; log:\n%s", logs)
+	if strings.Contains(logs, scaleLiveBanner) {
+		t.Errorf("--no-cluster preflight printed the live-run banner; log:\n%s", logs)
 	}
 	if !strings.Contains(logs, "scale scenario selected") {
 		t.Errorf("--no-cluster preflight did not print the plan; log:\n%s", logs)
@@ -772,4 +784,100 @@ func TestPreflightScaleRejectsAScenarioOversizedByItsInlineLoad(t *testing.T) {
 
 	err := v.PreflightScale(t.Context(), scaleRecipeInput("load-oversized"))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "effective definition is")
+}
+
+// TestPreflightScaleEnvironment pins the ADR-033 rule that a live scale run
+// records the cluster it was measured on, and the shape that record takes. A
+// --no-cluster run produces no result and so may omit it, but a value it does
+// give is held to the same rules, so a rehearsal cannot accept a string the
+// live run would reject.
+//
+// ASSUMED, NOT SETTLED (plan Q2): that --no-cluster may omit it.
+func TestPreflightScaleEnvironment(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment string
+		noCluster   bool
+		want        string
+	}{
+		{"live run records one", "eks-h100-training", false, ""},
+		{"live run without one", "", false, "must record the environment it ran against"},
+		{"live run with only whitespace", "   ", false, "must record the environment it ran against"},
+		{"no-cluster run may omit it", "", true, ""},
+		{"no-cluster run records one", "eks-h100-training", true, ""},
+		{"surrounding whitespace is trimmed, not rejected", "  eks-h100  ", false, ""},
+		{"longest accepted", strings.Repeat("e", defaults.ScaleEnvironmentMaxBytes), false, ""},
+		{"one byte over", strings.Repeat("e", defaults.ScaleEnvironmentMaxBytes+1), false, "above the"},
+		{"over the limit on a no-cluster run too", strings.Repeat("e", defaults.ScaleEnvironmentMaxBytes+1), true, "above the"},
+		{"two lines", "eks-h100\nand-another", false, "must be a single line"},
+		{"carriage return", "eks-h100\rand-another", false, "must be a single line"},
+		{"terminal escape", "eks-h100\x1b[2K", false, "no control characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := scaleValidator(t, WithScaleEnvironment(tt.environment), WithNoCluster(tt.noCluster))
+			err := v.PreflightScale(t.Context(), scaleRecipeInput("ok"))
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("PreflightScale() = %v, want it accepted", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+// The recorded environment reaches the CTRF report that carries the result,
+// trimmed. A report that does not name the cluster it describes is not
+// evidence of anything, and the whole point of requiring the flag is that the
+// value lands here.
+func TestScaleReportRecordsTheEnvironment(t *testing.T) {
+	v := scaleValidator(t, WithNoCluster(true), WithScaleEnvironment("  eks-h100-training  "))
+	v.kubeClientFactory = scaleNoClusterClient(t)
+
+	result, err := v.ValidatePhase(t.Context(), PhaseScale, scaleRecipeInput("ok"), nil)
+	if err != nil {
+		t.Fatalf("ValidatePhase() = %v", err)
+	}
+	env := result.Report.Results.Environment
+	if env == nil {
+		t.Fatal("the scale report carries no environment")
+	}
+	if env.TestEnvironment != "eks-h100-training" {
+		t.Errorf("testEnvironment = %q, want the trimmed value", env.TestEnvironment)
+	}
+}
+
+// A --no-cluster run that recorded no environment must carry no environment
+// block at all, rather than one naming the empty string.
+func TestScaleReportOmitsAnAbsentEnvironment(t *testing.T) {
+	v := scaleValidator(t, WithNoCluster(true), WithScaleEnvironment(""))
+	v.kubeClientFactory = scaleNoClusterClient(t)
+
+	result, err := v.ValidatePhase(t.Context(), PhaseScale, scaleRecipeInput("ok"), nil)
+	if err != nil {
+		t.Fatalf("ValidatePhase() = %v", err)
+	}
+	if env := result.Report.Results.Environment; env != nil {
+		t.Errorf("environment = %+v, want none", env)
+	}
+}
+
+// A scale check whose name cannot name a Kubernetes Job is rejected offline.
+// generateJobName panics on such a name, and a panic in the middle of the
+// phase would take the scenarios that had already reported with it.
+func TestPreflightScaleRejectsANameNoJobCanCarry(t *testing.T) {
+	long := strings.Repeat("s", 50)
+	files := scaleDataFiles()
+	files["validators/catalog.yaml"] = []byte(scaleCatalogYAML + `  - name: ` + long + `
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+`)
+	v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"),
+		WithScaleEnvironment(scaleTestEnvironment))
+
+	err := v.PreflightScale(t.Context(), scaleRecipeInput(long))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "must fit in 49")
 }

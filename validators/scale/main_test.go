@@ -163,13 +163,66 @@ func TestScaleRunDerivesASweepableNamespace(t *testing.T) {
 	}
 }
 
-// Until the orchestrator carries scale scenarios in the validation input, the
-// check must refuse rather than invent a definition: the definition is what
-// the digest binds and what says which objects the run may create.
-func TestScenarioFromInputFailsClosed(t *testing.T) {
-	c := newTestContext(t, nil)
-	_, err := scenarioFromInput(c, testScenario)
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, testScenario)
+// The check reads the scenario the orchestrator sent, and refuses rather than
+// invent one: the definition is what the digest binds and what says which
+// objects the run may create and which workloads it may restart.
+func TestScenarioFromInput(t *testing.T) {
+	entry := v1.ScaleEntry{
+		Name:              testScenario,
+		Timeout:           30 * time.Minute,
+		Runner:            v1.ScaleRunner{Type: v1.ScaleRunnerKubeBurner},
+		DisruptiveActions: []v1.DisruptiveAction{},
+	}
+	def := v1.NewScaleDefinition(entry, "", nil)
+	digest, err := v1.ScaleDefinitionDigest(def)
+	if err != nil {
+		t.Fatalf("ScaleDefinitionDigest() = %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		prepare func(*v1.ValidationInput)
+		want    string
+	}{
+		{"carried scenario", func(in *v1.ValidationInput) {
+			in.InputVersion = v1.ScaleScenarioInputVersion
+			in.Catalog = &v1.CatalogInputs{ScaleScenarios: []v1.ScaleScenarioInput{
+				{Name: testScenario, Definition: def, DefinitionDigest: digest},
+			}}
+		}, ""},
+		{"an input that predates scale scenarios", func(*v1.ValidationInput) {}, "needs version 4"},
+		{"an input carrying another scenario", func(in *v1.ValidationInput) {
+			in.InputVersion = v1.ScaleScenarioInputVersion
+			in.Catalog = &v1.CatalogInputs{ScaleScenarios: []v1.ScaleScenarioInput{
+				{Name: "other", Definition: def, DefinitionDigest: digest},
+			}}
+		}, testScenario},
+		{"a definition that changed in transit", func(in *v1.ValidationInput) {
+			changed := def
+			changed.Entry.Timeout = time.Hour
+			in.InputVersion = v1.ScaleScenarioInputVersion
+			in.Catalog = &v1.CatalogInputs{ScaleScenarios: []v1.ScaleScenarioInput{
+				{Name: testScenario, Definition: changed, DefinitionDigest: digest},
+			}}
+		}, "the definition changed between resolution and this Job"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestContext(t, nil)
+			tt.prepare(c.ValidationInput)
+			got, err := scenarioFromInput(c, testScenario)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("scenarioFromInput() = %v", err)
+				}
+				if got.Entry.Name != testScenario {
+					t.Errorf("definition is for %q, want %q", got.Entry.Name, testScenario)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
 }
 
 // The image dispatches on the runner type, so a scenario naming a runner it

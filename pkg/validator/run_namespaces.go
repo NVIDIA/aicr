@@ -92,6 +92,28 @@ func runNamespaceSelector(runID string) string {
 		labels.Component, labels.ValueInferencePerf, labels.ValueNCCLPerf)
 }
 
+// namespaceOwnership is what cleanupOwnedNamespaces deletes: a server-side
+// selector and the name test every selected namespace must also pass.
+//
+// The two are not redundant. A label is something anyone can stamp on a
+// namespace they own, so it alone cannot license a delete; the name is
+// derived from the run, so it cannot be guessed by accident. Requiring both
+// is what keeps a lookalike namespace out of a destructive path, and it is
+// the same pairing `aicr sweep` uses.
+type namespaceOwnership struct {
+	// selector is the server-side label selector.
+	selector string
+
+	// owns reports whether a selected namespace's NAME is one this run
+	// derives. It is given the namespace so an implementation can require
+	// the name to agree with a label the namespace carries.
+	owns func(ns *corev1.Namespace) bool
+
+	// what names the namespaces in log lines and error messages, for
+	// example "workload" or "scale load".
+	what string
+}
+
 // cleanupRunNamespaces deletes the workload namespaces this run's performance
 // checks created and waits until each is gone. A check deletes its own
 // namespace; the orchestrator calls this only after abandoning a check, whose
@@ -109,25 +131,43 @@ func runNamespaceSelector(runID string) string {
 // attempted. A wait cut short by the deadline after every delete was accepted
 // is not an error, and returns those namespaces in Terminating.
 func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernetes.Interface) (runNamespaceCleanup, error) {
+	return v.cleanupOwnedNamespaces(ctx, clientset, namespaceOwnership{
+		selector: runNamespaceSelector(v.RunID),
+		owns:     func(ns *corev1.Namespace) bool { return v1.IsRunWorkloadNamespace(ns.Name, v.RunID) },
+		what:     "workload",
+	})
+}
+
+// cleanupOwnedNamespaces is cleanupRunNamespaces for any ownership rule: the
+// performance checks' workload namespaces, or a scale scenario's generated
+// load. The deletion, retry, UID-pinning and wait behavior documented on
+// cleanupRunNamespaces is this function's, and is shared so that a second
+// destructive path cannot acquire weaker guards than the first.
+func (v *Validator) cleanupOwnedNamespaces(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	own namespaceOwnership,
+) (runNamespaceCleanup, error) {
+
 	var res runNamespaceCleanup
 	if v.RunID == "" {
 		return res, nil
 	}
-	selector := runNamespaceSelector(v.RunID)
+	selector := own.selector
 	client := clientset.CoreV1().Namespaces()
 
-	list, err := listRunNamespaces(ctx, client, selector)
+	list, err := listRunNamespaces(ctx, client, selector, own.what)
 	if err != nil {
-		return res, errors.WrapWithContext(reportedCode(err), "failed to list the run's workload namespaces", err,
+		return res, errors.WrapWithContext(reportedCode(err), "failed to list the run's "+own.what+" namespaces", err,
 			map[string]any{keyRunID: v.RunID})
 	}
 
 	pending := make(map[string]types.UID, len(list.Items))
 	for i := range list.Items {
 		ns := &list.Items[i]
-		if !v1.IsRunWorkloadNamespace(ns.Name, v.RunID) {
+		if !own.owns(ns) {
 			slog.Warn("leaving run-labeled namespace whose name the run's checks do not derive",
-				"namespace", ns.Name, "runID", v.RunID)
+				"namespace", ns.Name, "runID", v.RunID, "kind", own.what)
 			res.Skipped = append(res.Skipped, ns.Name)
 			continue
 		}
@@ -156,7 +196,7 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 			stopped = true
 			break
 		}
-		slog.Info("deleting workload namespace of abandoned check", "namespace", ns.Name, "runID", v.RunID)
+		slog.Info("deleting "+own.what+" namespace", "namespace", ns.Name, "runID", v.RunID)
 		delErr := deleteRunNamespace(ctx, client, ns)
 		switch {
 		case delErr == nil:
@@ -183,7 +223,7 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 		return res, v.unsentDeletesError(ctx, pending, requested, unaccepted, undeleted)
 	}
 
-	waitErr := waitForNamespacesGone(ctx, client, selector, pending)
+	waitErr := waitForNamespacesGone(ctx, client, selector, pending, own.what)
 	remaining := slices.Sorted(maps.Keys(pending))
 	if deleteErr == nil && waitErr == nil {
 		return res, nil
@@ -194,7 +234,7 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 	}
 	remaining = append(remaining, undeleted...)
 	slices.Sort(remaining)
-	msg := "workload namespaces still present: " + strings.Join(remaining, ", ")
+	msg := own.what + " namespaces still present: " + strings.Join(remaining, ", ")
 	errCtx := map[string]any{keyRunID: v.RunID, "namespaces": remaining}
 	if deleteErr != nil {
 		return res, errors.WrapWithContext(apiErrorCode(ctx, deleteErr), msg, deleteErr, errCtx)
@@ -267,20 +307,27 @@ func reportedCode(err error) errors.ErrorCode {
 }
 
 // listRunNamespaces lists the namespaces matching selector, retrying
-// transient API failures until ctx ends.
-func listRunNamespaces(ctx context.Context, client typedcorev1.NamespaceInterface, selector string) (*corev1.NamespaceList, error) {
+// transient API failures until ctx ends. what names them in the errors it
+// returns, so a scale-load failure is not reported as a workload one.
+func listRunNamespaces(
+	ctx context.Context,
+	client typedcorev1.NamespaceInterface,
+	selector string,
+	what string,
+) (*corev1.NamespaceList, error) {
+
 	for {
 		list, err := client.List(ctx, metav1.ListOptions{LabelSelector: selector})
 		if err == nil {
 			return list, nil
 		}
 		if ctx.Err() != nil {
-			return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "listing workload namespaces")
+			return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "listing "+what+" namespaces")
 		}
 		if !isTransientAPIError(err) {
-			return nil, errors.Wrap(apiErrorCode(ctx, err), "failed to list workload namespaces", err)
+			return nil, errors.Wrap(apiErrorCode(ctx, err), "failed to list "+what+" namespaces", err)
 		}
-		slog.Debug("retrying workload namespace list after a transient failure", "error", err)
+		slog.Debug("retrying namespace list after a transient failure", "kind", what, "error", err)
 		if waitErr := pauseBeforeRetry(ctx); waitErr != nil {
 			return nil, waitErr
 		}
@@ -293,12 +340,19 @@ func listRunNamespaces(ctx context.Context, client typedcorev1.NamespaceInterfac
 // watch starts from each List's ResourceVersion so no deletion between the
 // two is missed; a watch that closes early or fails transiently is followed
 // by a fresh List rather than treated as failure, until ctx ends.
-func waitForNamespacesGone(ctx context.Context, client typedcorev1.NamespaceInterface, selector string, pending map[string]types.UID) error {
+func waitForNamespacesGone(
+	ctx context.Context,
+	client typedcorev1.NamespaceInterface,
+	selector string,
+	pending map[string]types.UID,
+	what string,
+) error {
+
 	for len(pending) > 0 {
 		if err := ctx.Err(); err != nil {
-			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "waiting for workload namespace deletion")
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "waiting for "+what+" namespace deletion")
 		}
-		list, err := listRunNamespaces(ctx, client, selector)
+		list, err := listRunNamespaces(ctx, client, selector, what)
 		if err != nil {
 			return err
 		}

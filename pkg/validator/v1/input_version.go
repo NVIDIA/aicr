@@ -34,7 +34,9 @@ import (
 //     component values and manifests.
 //   - 3: CatalogInputs also carries the secondary networks the recipe
 //     ships, for secondary-network-attachment.
-const ValidationInputVersion = 3
+//   - 4: CatalogInputs also carries the resolved scale scenarios, each with
+//     the digest of its definition, for the scale phase's per-scenario Jobs.
+const ValidationInputVersion = 4
 
 // catalogInputVersions maps a check to the first ValidationInputVersion whose
 // input carries everything the check derives from the recipe catalog. A check
@@ -75,6 +77,12 @@ type CatalogInputs struct {
 	// for the secondary-network-attachment check. Nil when that check is
 	// not going to run; empty when the recipe ships none.
 	SecondaryNetworks *SecondaryNetworks `json:"secondaryNetworks,omitempty" yaml:"secondaryNetworks,omitempty"`
+
+	// ScaleScenarios carries the scale scenarios the caller selected and
+	// resolved, one per Job the scale phase runs (see ScaleScenarioInput).
+	// Empty for every run that is not a scale run: the phase is
+	// explicit-only, and no other phase reads these.
+	ScaleScenarios []ScaleScenarioInput `json:"scaleScenarios,omitempty" yaml:"scaleScenarios,omitempty"`
 }
 
 // SecondaryNetworks is what the caller derived about the recipe's secondary
