@@ -34,8 +34,9 @@ The package is intentionally narrow and exports four concerns:
    `pkg/validator/catalog`; this package owns the types.
 3. **`JobPlan` + planners + renderers** (`job_plan.go`) — the data shape
    external controllers customize, plus the functions that build one
-   (`Plan`, `BuildJobPlan`) and render it into a `batchv1.Job` or an
-   apply-config (`RenderPlan`, `RenderPlanToApplyConfig`).
+   (`Plan`, `BuildJobPlan`, and `BuildScaleJobPlan` in `scale_job_plan.go`
+   for the explicit-only scale phase) and render it into a `batchv1.Job` or
+   an apply-config (`RenderPlan`, `RenderPlanToApplyConfig`).
 4. **Affinity helpers** (`affinity.go`, `dependency_affinity.go`) —
    support for the catalog's `dependencyAffinity` declaration.
 
@@ -385,6 +386,50 @@ Parameter notes shared by both functions:
 - `componentRefs` — resolved component list from the recipe. Used to
   resolve `dependencyAffinity.componentRef` to a namespace. Pass `nil`
   when dependencyAffinity is unused.
+
+**`BuildScaleJobPlan(e ScaleEntry, opts ScaleJobOptions) (JobPlan, error)`**
+
+Builds the plan for one scale scenario (ADR-033). `Plan` never returns one:
+the scale phase is explicit-only, resolves from the catalog's `scale:` list
+rather than `validators:`, and is planned by this function instead. A
+controller that drives the scale phase itself calls it per scenario.
+
+`ScaleJobOptions` is a struct, not a parameter list, because this is an
+external entry point and a positional list of eight strings is where a caller
+swaps two. It carries `Image` (already through `catalog.ResolveImage` and any
+registry override — this function resolves nothing), `RunID`, `Namespace`,
+`ServiceAccount`, `Version`, `Commit`, `ImagePullSecrets`,
+`RunnerNodeSelector`, `ImageRegistryOverride` and `ImageTagOverride`.
+
+It differs from `BuildJobPlan` in four ways, each a property of the phase:
+
+- **No snapshot volume, mount or path.** The phase runs snapshot-free
+  ([#3253](https://github.com/NVIDIA/aicr/issues/3253)), and
+  `AICR_SNAPSHOT_PATH` is set to the empty string, which
+  `validators.LoadContext` reads as the declared no-snapshot mode rather than
+  as a missing file.
+- **No `AICR_NODE_SELECTOR` or `AICR_TOLERATIONS`.** Neither reaches the
+  generated load. A scale run rejects the validator node selector outright;
+  tolerations are not rejected, because `New` defaults them to tolerate-all
+  and a non-empty value therefore does not say the caller set one.
+- **`RunnerNodeSelector` becomes a required node affinity** on the runner pod,
+  replacing the prefer-CPU default. It places the orchestrator pod alone.
+- **No tolerations.** A disruptive runner must not land on a tainted node by
+  accident; a Pending Job on a fully tainted cluster is the honest failure.
+
+Returns `ErrCodeInvalidRequest` when the entry is not well formed, its name
+cannot name a Job (`ScaleJobNameProblem` — a scale check name may be an RFC
+1123 subdomain, while a Job name is a single DNS label of at most 63
+characters), no image is given, or `RunnerNodeSelector` carries a key or value
+Kubernetes would reject.
+
+**`ScaleJobEntry(e ScaleEntry, image string) ValidatorEntry`**
+
+The synthetic catalog entry that carries one scenario through the Job
+machinery, which keys off a `ValidatorEntry` everywhere. `Args` holds the
+runner type, so `ValidatorEntry.Check()` names the code that produced a
+verdict; the scenario's own name is the entry's `Name` and travels to the
+container in `AICR_SCALE_SCENARIO` (`ScaleScenarioEnv`).
 
 ### Rendering
 
