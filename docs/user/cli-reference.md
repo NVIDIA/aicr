@@ -1339,10 +1339,12 @@ aicr validate [flags]
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--recipe` | `-r` | string | (required) | Path/URI to recipe file containing constraints (or via `spec.validate.input.recipe` in `--config`) |
-| `--snapshot` | `-s` | string | | Path/URI to snapshot file containing measurements (omit to capture live) |
+| `--snapshot` | `-s` | string | | Path/URI to snapshot file containing measurements (omit to capture live). `--phase scale` reads no snapshot: a value is ignored and none is captured. |
 | `--bundle` | | string | | Directory of the bundle, as `aicr bundle` wrote it, that deployed the recipe. `secondary-network-attachment` then probes the networks that bundle's deployer rendered: for a `flux` bundle, the rendering with the chart version and install namespace the bundle records, which a templated network manifest can depend on; without `--bundle`, such a manifest is only compared across guessed values. For a `flux` bundle pushed to an OCI registry, pass the `./bundle` directory `aicr bundle` stages in the working directory, not the `oci-layout:` directory. helm-controller adds the artifact digest to the chart version as build metadata unless chart digest tracking is disabled, and the bundle records neither the digest nor that setting, so each network manifest is rendered at the chart's version and under two stand-in digests and fails with `INVALID_REQUEST` when they declare different networks. That catches common dependences on the digest, not every one, so a network must not depend on it. With `--bundle`, a `secondary-network-attachment` verdict also needs a validator image that reads validation input version 3, whatever the catalog; an older image's verdict is reported `other`. The bundle's own files are read before any validator Job is created, with `--no-cluster` too, but after the snapshot agent runs when `--snapshot` is omitted; that read fails with `NOT_FOUND` when the directory has no `bundle-info.yaml`, and with `INVALID_REQUEST` when a bundle file is malformed. The checks against the recipe run only when a cluster run derives the `secondary-network-attachment` inputs, so `--no-cluster` does not make them: they fail with `INVALID_REQUEST` when the bundle leaves out a component whose manifests declare a secondary network, or a `flux` bundle builds no chart from a component's network manifest. Whether the bundle was built from this recipe is not otherwise checked. The bundle supplies only the render context: manifests and values are still read from the catalog and the recipe, so a value set when the bundle was built (`aicr bundle --set`) is not seen, and can make the networks validation derives differ from the ones deployed even for a bundle of the same recipe. |
 | `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON). CLI flags override values from this file. See [Validate Config File Mode](#validate-config-file-mode). |
-| `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, scale, all (repeatable). `scale` is an explicit opt-in: it is never part of `all`, it must be the only phase, and the recipe must declare `validation.scale.checks`. The CLI resolves and validates the scale contract but cannot run scenarios: a live run must record the environment it ran against and no flag carries that value, so it exits with `INVALID_REQUEST` (exit 2, not retryable) before any cluster object is created, and `--no-cluster` reports the selected scenarios as skipped. `scale` is rejected with `--emit-attestation`, `--push`, `--image-refs`, `--skip-check`, `--node-selector`, `--toleration`, `--bundle` and `--cncf-submission`. |
+| `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, scale, all (repeatable). `scale` is an explicit opt-in: it is never part of `all`, it must be the only phase, and the recipe must declare `validation.scale.checks`. A live scale run executes the scenarios it resolved, as validator Jobs with the run's privileges, and requires `--environment`; without it the run exits with `INVALID_REQUEST` (exit 2, not retryable) before any cluster object is created. `--no-cluster` resolves the same contract and reports the selected scenarios as skipped. Scale scenarios read no snapshot, so `--snapshot` is neither required nor read for this phase (a value given is ignored with a warning) and no snapshot-capture agent is deployed, with or without `--no-cluster`. `scale` is rejected with `--emit-attestation`, `--push`, `--image-refs`, `--skip-check`, `--node-selector`, `--toleration`, `--bundle` and `--cncf-submission`. |
+| `--environment` | | string | | Cluster a scale run is measured on, recorded verbatim (after trimming) as the CTRF report's `testEnvironment`. **Required for a live `--phase scale` run:** a scale claim is about a particular cluster, and a result that does not name one is evidence of nothing. One printable line, at most 256 bytes; a blank, multi-line, over-long, or control-character value fails with `INVALID_REQUEST`. `--no-cluster` measures nothing and may omit it, but validates and records a value it is given, so a rehearsal and the live run that follows carry the same string. Rejected for any other phase selection, rather than accepted and ignored. Mirrors `spec.validate.scale.environment`. |
+| `--scale-runner-node-selector` | | string[] | | Confine the **scale runner pod** to nodes carrying these labels, as a hard scheduling requirement (format: key=value, repeatable; `--phase scale` only). It exists to keep a disruptive runner off the nodes under test, so a preference the scheduler declined would defeat it. It places the runner pod alone — the load a scenario generates is scheduled by the cluster, which is what makes the scenario a measurement of the cluster rather than of one node. A selector matching no node leaves the runner Job unschedulable and the run reports that rather than working around it. A malformed entry, or a key or value the API server would reject, fails with `INVALID_REQUEST`. Rejected for any other phase selection; use `--node-selector` to place another phase's workloads. Mirrors `spec.validate.scale.runnerNodeSelector`. |
 | `--skip-check` | | string[] | | Check to withhold from every phase that runs, one level below `--phase` (repeatable). For a caller that cannot satisfy a check the recipe declares, e.g. a lane deploying a subset of the recipe. Each named check is **reported as skipped**, not dropped, so the CTRF report and the recipe-evidence bundle still account for it. Rejected before any validation resource is created when a name matches no check, when the list would leave a requested phase with nothing to run, or when it is combined with `--evidence-dir` (a withheld check leaves its requirement `NOT TESTED`, so the run is narrower than the recipe and cannot evidence it). A `cm://` recipe is read from the cluster first, so that form contacts the API server before the list is judged. Mirrors `spec.validate.execution.skipChecks`. |
 | `--fail-on-error` | | bool | true | Exit with non-zero status if any phase check reports `failed` or `other` (crash/OOM/timeout). Scopes to phase checks only — the readiness pre-flight always fails closed with exit 2 regardless of this flag (see the readiness note under [Validation Phases](#validation-phases)). |
 | `--fail-fast` | | bool | false | Stop after the first phase that fails. By default all phases run and produce results. |
@@ -1400,7 +1402,7 @@ Validation can be run in different phases to validate different aspects of the d
 | `deployment` | Validates component deployment completeness plus post-install GPU readiness signals (see below) | After deploying components |
 | `performance` | Validates system performance and network fabric health | After components are running |
 | `conformance` | Validates workload-specific requirements and conformance | Before running production workloads |
-| `scale` | Validates the recipe's `validation.scale.checks` contract; explicit opt-in, must be the only phase, and the CLI cannot yet run scenarios (see [Scale checks](validation.md#scale-checks-preview)) | When the recipe declares `validation.scale` |
+| `scale` | Runs the recipe's `validation.scale.checks` scenarios, one validator Job each, after resolving the whole contract offline; explicit opt-in, must be the only phase, reads no snapshot, and a live run requires `--environment` (see [Scale checks](validation.md#scale-checks-preview)) | When the recipe declares `validation.scale` |
 | `all` | Runs every phase except `scale` sequentially; results collected regardless of failures | Complete end-to-end validation |
 
 > **Note:** Readiness constraints (K8s version, OS, kernel) are evaluated implicitly before any phase runs, except `--phase scale`, which does not evaluate them. If readiness fails, validation stops before deploying any Jobs and exits 2 (`INVALID_REQUEST`). This gate always fails closed — `--fail-on-error=false` scopes to phase check results and does not downgrade a readiness failure.
@@ -1603,6 +1605,10 @@ spec:
       noCluster: false
       noCleanup: false
       timeout: 10m                       # live-capture agent Job only; inert when input.snapshot is set
+    scale:                               # --phase scale only; rejected for any other selection
+      environment: "eks us-east-1 aicr-scale-lab"  # --environment; required for a live scale run
+      runnerNodeSelector:                # --scale-runner-node-selector; places the runner pod alone
+        my-org/scale-runner: "true"
     evidence:
       cncf:                              # --evidence-dir / --cncf-submission; the two require each other
         dir: ./out/cncf                  # absent or empty; written only when the submission is complete
@@ -1616,6 +1622,32 @@ spec:
         push: ghcr.io/myorg/aicr-evidence  # tag optional; aicr derives :<recipe-slug>-<fingerprint>
         plainHTTP: false
         insecureTLS: false
+```
+
+**Scale inputs (`scale.environment`, `scale.runnerNodeSelector`):**
+
+The `scale` section configures the scale phase and nothing else. Both fields are
+durable properties of a lane — which cluster it measures, and which of its nodes
+the disruptive runner may land on — which is why they belong in the config
+rather than only on the command line. A run whose phase selection is not
+`scale` alone is rejected with `INVALID_REQUEST` when either is set, from the
+config or from its flag, instead of accepting a value no phase would read:
+
+```yaml
+kind: AICRConfig
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: scale-lane-validate
+spec:
+  validate:
+    input:
+      recipe: ./recipe.yaml              # no snapshot: scale scenarios read none
+    execution:
+      phases: [scale]
+    scale:
+      environment: "eks us-east-1 aicr-scale-lab"
+      runnerNodeSelector:
+        my-org/scale-runner: "true"
 ```
 
 **Withholding checks (`execution.skipChecks`):**

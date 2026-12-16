@@ -886,6 +886,57 @@ func TestValidateResolve_ScalePhaseAccepted(t *testing.T) {
 	}
 }
 
+// TestValidateResolve_Scale covers spec.validate.scale: both fields project,
+// the selector is defensively cloned, and a label key the API server would
+// reject is named by its own spec path rather than the agent's.
+func TestValidateResolve_Scale(t *testing.T) {
+	src := map[string]string{"my-org/scale-runner": "true"}
+	v := &config.ValidateSpec{Scale: &config.ValidateScaleSpec{
+		Environment:        "eks us-east-1 aicr-scale-lab",
+		RunnerNodeSelector: src,
+	}}
+	got, err := v.Resolve()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.ScaleEnvironment != "eks us-east-1 aicr-scale-lab" {
+		t.Errorf("ScaleEnvironment = %q, want the spec value", got.ScaleEnvironment)
+	}
+	if !reflect.DeepEqual(got.ScaleRunnerNodeSelector, src) {
+		t.Errorf("ScaleRunnerNodeSelector = %v, want %v", got.ScaleRunnerNodeSelector, src)
+	}
+	got.ScaleRunnerNodeSelector["my-org/scale-runner"] = "mutated"
+	if src["my-org/scale-runner"] != "true" {
+		t.Error("ScaleRunnerNodeSelector aliases the spec map")
+	}
+}
+
+// A document with no scale section leaves both fields at their zero values.
+// ScaleEnvironment == "" is load-bearing: it is what lets a run that is not a
+// scale run past the CLI's scale-only rejection.
+func TestValidateResolve_NoScaleSection(t *testing.T) {
+	got, err := (&config.ValidateSpec{}).Resolve()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.ScaleEnvironment != "" {
+		t.Errorf("ScaleEnvironment = %q, want empty", got.ScaleEnvironment)
+	}
+	if got.ScaleRunnerNodeSelector != nil {
+		t.Errorf("ScaleRunnerNodeSelector = %v, want nil", got.ScaleRunnerNodeSelector)
+	}
+}
+
+func TestValidateResolve_InvalidScaleRunnerNodeSelector(t *testing.T) {
+	v := &config.ValidateSpec{Scale: &config.ValidateScaleSpec{
+		RunnerNodeSelector: map[string]string{"bad key": "v"},
+	}}
+	_, err := v.Resolve()
+	if err == nil || !strings.Contains(err.Error(), "spec.validate.scale.runnerNodeSelector") {
+		t.Fatalf("expected runnerNodeSelector error, got %v", err)
+	}
+}
+
 func TestValidateResolve_ZeroTimeoutPreserved(t *testing.T) {
 	// A config-supplied "0s" must surface as a non-nil zero, distinct from
 	// "field unset" (nil), so callers like durationFlagOrConfig can honor

@@ -2913,12 +2913,13 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 // snapshot, runs the selected validation phases (by default
 // PhaseDeployment, PhaseConformance, PhasePerformance) in order, and
 // returns one PhaseResult per phase run. Pass WithValidationPhases to
-// restrict the run to a subset. PhaseScale is never run by default; request
-// it alone with WithValidationPhases(PhaseScale). A live scale run must record
-// the cluster it measured, for which no ValidateOption exists yet, so one
-// returns ErrCodeInvalidRequest until Client.ValidateScale lands; with
-// WithValidationNoCluster(true) it reports the selected scenarios as
-// skipped. On interruption, the returned results include
+// restrict the run to a subset. PhaseScale is never run by default; it is
+// served by Client.ValidateScale, which takes no snapshot because the phase
+// reads none. Requesting it here with WithValidationPhases(PhaseScale) still
+// works and runs the same phase, but it costs the caller a Snapshot this
+// method rejects as nil and the scale phase never reads; a live run also needs
+// WithValidationScaleEnvironment, without which it returns
+// ErrCodeInvalidRequest. On interruption, the returned results include
 // completed checks and the partial current phase alongside ErrCodeCanceled
 // (operator abort) or ErrCodeTimeout (deadline). If privileged RBAC revocation
 // also fails after either interruption, ErrCodeInternal preserves both causes
@@ -2957,7 +2958,8 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 //     codes PreflightValidatorServiceAccount documents.
 //
 // Every phase in validator.PhaseOrder runs by default (PhaseScale is
-// explicit-only and never among them) and produces results regardless of earlier
+// explicit-only, never among them, and better reached through
+// Client.ValidateScale) and produces results regardless of earlier
 // failures. Pass WithValidationFailFast(true) to stop after the first
 // failed phase (useful for skipping expensive checks like inference-perf
 // when deployment already failed). Callers wanting per-phase control can
@@ -3105,6 +3107,122 @@ func (c *Client) ValidateState(
 	}
 	results, err := v.ValidatePhases(ctx, internalPhases, validationInput, toInternalSnapshot(snap))
 	return fromInternalPhaseResults(results), err
+}
+
+// ValidateScale runs the scale phase alone, against a cluster rather than a
+// snapshot, and returns the single PhaseResult it produces.
+//
+// It takes no snapshot because the phase reads none: ADR-033 scale scenarios
+// are snapshot-free (capture at scale is blocked on issue #3253), so a scale
+// run deploys no capture agent and a caller needs none. That is why this is a
+// method of its own rather than a nil snapshot passed to ValidateState, whose
+// documented rejection of a nil Snapshot is unchanged.
+//
+// The run resolves the whole scale contract offline first — the recipe's
+// validation.scale.checks opt-in, each entry's runner, disruptive-action
+// targets and timeout envelope — and rejects it with ErrCodeInvalidRequest
+// before any cluster object exists. It then deploys one validator Job per
+// selected scenario, in recipe order, and those Jobs run with the privileges
+// the run grants them: by default a per-run ServiceAccount bound to
+// cluster-admin. A scenario's disruptive actions are logged with their
+// resolved namespace, kind and name before the first Job starts.
+//
+// WithValidationScaleEnvironment is required for a live run: a scale result
+// that does not name the cluster it measured is evidence of nothing. With
+// WithValidationNoCluster(true) nothing is deployed, the environment may be
+// omitted, and every selected scenario is reported as skipped with its
+// definition digest. WithValidationScaleRunnerNodeSelector places the runner
+// pod, and the scale phase ignores WithValidationNodeSelector and
+// WithValidationTolerations, which it never forwards to generated load.
+//
+// The returned PhaseResult's status is the phase's, not a scenario's verdict:
+// read each CTRF test's own status and its scale fields. A result travels with
+// an interruption error, because a partial report is the only record of what
+// the run did to the cluster.
+//
+// recipe must come from a prior Client.ResolveRecipe call on this Client, as
+// for ValidateState.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the Client or recipe is nil, when recipe
+//     lacks internal state, when the Client has been Closed, when
+//     WithValidationPhases names anything other than PhaseScale alone, or when
+//     the scale contract or the recorded environment is not acceptable.
+//   - All validator errors propagate unwrapped, with the partial result
+//     alongside them: ErrCodeCanceled for an operator abort, ErrCodeTimeout
+//     for a deadline, ErrCodeInternal for an infrastructure failure. Callers
+//     must inspect both results and error.
+func (c *Client) ValidateScale(
+	ctx context.Context,
+	recipe *RecipeResult,
+	opts ...ValidateOption,
+) (*PhaseResult, error) {
+
+	if c == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	if recipe == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "nil RecipeResult")
+	}
+	if recipe.internal == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"RecipeResult has no internal recipe state: call Client.ResolveRecipe to obtain a validatable RecipeResult")
+	}
+	if err := c.assertOwns(recipe); err != nil {
+		return nil, err
+	}
+
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	dp := c.dp
+	clientVersion := c.version
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+
+	cfg := buildValidateConfig(opts)
+	// A phase selection is accepted only when it says what this method already
+	// does. Ignoring one would let WithValidationPhases(PhaseDeployment) run
+	// scale instead, silently.
+	for _, p := range cfg.phases {
+		if p != PhaseScale {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("ValidateScale runs the scale phase alone; WithValidationPhases(%q) is not accepted "+
+					"(use ValidateState for other phases)", string(p)))
+		}
+	}
+
+	// Same deadline contract as ValidateState: nil opts into the 75-minute
+	// operation cap, a non-nil 0 imposes no facade cap (the CLI path, where
+	// the per-scenario timeout envelope governs), a non-nil positive value
+	// caps explicitly.
+	switch {
+	case cfg.timeout == nil:
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaults.ValidationOperationTimeout)
+		defer cancel()
+	case *cfg.timeout > 0:
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *cfg.timeout)
+		defer cancel()
+	default:
+	}
+
+	valOpts := append(validateOptionsFromConfig(cfg),
+		validator.WithDataProvider(dp),
+		validator.WithVersion(clientVersion))
+	validationInput, err := validatorv1.ToValidationInputWithContext(ctx, recipe.internal)
+	if err != nil {
+		return nil, err
+	}
+	result, err := validator.New(valOpts...).ValidatePhase(ctx, validator.PhaseScale, validationInput, nil)
+	return fromInternalPhaseResult(result), err
 }
 
 // loadManifestFiles concatenates the recipe-attached ManifestFiles for

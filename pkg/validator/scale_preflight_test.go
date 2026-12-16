@@ -902,3 +902,23 @@ func TestPreflightScaleMeasuresTheInputItWillWriteNotTheDefinitions(t *testing.T
 		t.Errorf("error = %v, want it to name what was measured", err)
 	}
 }
+
+// A scale run refuses the validator node selector rather than ignoring it.
+// BuildScaleJobPlan carries none, so a caller that set one and was not told
+// would believe it had confined a disruptive runner it had not. The CLI
+// rejects the flag; this is the same rule for every other caller, and it is
+// what makes a wrong option fail instead of reading as a right one.
+//
+// Tolerations are deliberately not checked: New defaults them to
+// tolerate-all, so a non-empty value does not say a caller set one.
+func TestScaleRejectsTheValidatorNodeSelector(t *testing.T) {
+	v := scaleValidator(t, WithNoCluster(true), WithNodeSelector(map[string]string{"pool": "cpu"}))
+	_, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "does not take the validator node selector")
+
+	// The default tolerate-all must not be mistaken for a caller's choice.
+	ok := scaleValidator(t, WithNoCluster(true))
+	if _, err := ok.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil); err != nil {
+		t.Errorf("a plain scale run was rejected: %v", err)
+	}
+}

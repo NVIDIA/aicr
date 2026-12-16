@@ -133,7 +133,7 @@ func (v *Validator) scaleEnvironmentProblem() string {
 		return ""
 	case environment == "":
 		return "a live scale run must record the environment it ran against, and none was given " +
-			"(validator.WithScaleEnvironment; no CLI flag carries it yet)"
+			"(aicr validate --environment, spec.validate.scale.environment, or validator.WithScaleEnvironment)"
 	case len(environment) > defaults.ScaleEnvironmentMaxBytes:
 		return fmt.Sprintf("the recorded environment is %d bytes, above the %d-byte limit; it names a cluster, "+
 			"it does not describe one", len(environment), defaults.ScaleEnvironmentMaxBytes)
@@ -187,6 +187,19 @@ func (v *Validator) resolveScaleScenarios(
 	}
 	if problem := v1.ScaleRunnerNodeSelectorProblem(v.ScaleRunnerNodeSelector); problem != "" {
 		problems = append(problems, problem)
+	}
+	// The validator node selector is refused rather than ignored. A scale Job
+	// plan carries none, so accepting it would place a disruptive runner
+	// wherever the scheduler liked while the caller believed it had confined
+	// it. The CLI rejects the flag; this is the same rule for every other
+	// caller, and it keeps a wrong option from reading as a right one.
+	//
+	// Tolerations get no such check, and cannot: New defaults them to
+	// tolerate-all, so a non-empty value does not say the caller set one.
+	// They reach no scale pod either way (BuildScaleJobPlan carries none).
+	if len(v.NodeSelector) > 0 {
+		problems = append(problems, "a scale run does not take the validator node selector: "+
+			"use the scale runner node selector, which places the runner pod alone")
 	}
 	for _, u := range cat.UnmatchedScaleChecks(validationInput) {
 		if u.OtherPhase != "" {
