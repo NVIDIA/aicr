@@ -146,6 +146,11 @@ type Deployer struct {
 // WaitForCompletion has returned, and only when Config.ObserveExecution is
 // set; otherwise it is the zero observation, which ClassifyExecution reads as
 // ctrf.ScaleExecutionUnknown.
+//
+// This is the raw observation. Do NOT pass it straight to ClassifyExecution:
+// whether its continuity still stands depends on why the wait ended, and an
+// interrupted run leaves a whole-looking observation that covers only part of
+// the Job. HandleTimeout classifies through observationFor for that reason.
 func (d *Deployer) Execution() pod.JobExecution { return d.execution }
 
 // NewDeployer creates a Deployer for a single validator catalog entry.

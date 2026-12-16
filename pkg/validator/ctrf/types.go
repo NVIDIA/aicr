@@ -75,8 +75,18 @@ const (
 	// ReportedPlatform reads only its first line.
 	PlatformLinePrefix = "##AICR-PLATFORM## "
 
-	// ScaleLinePrefix marks a stdout line carrying one JSON ScaleResult.
-	// Every such line is stripped from Stdout, and the last valid one wins.
+	// ScaleLinePrefix marks a stdout line carrying the Job's result nonce, a
+	// space, and one JSON ScaleResult. Every such line is stripped from
+	// Stdout, and the last one whose nonce is the Job's wins.
+	//
+	// The nonce is on the line itself, unlike the image and platform lines,
+	// which the result stamp vouches for. A scale check relays the output of
+	// the load generator it starts, and the last record wins, so a stamp
+	// written once before the check began cannot speak for a line that
+	// appears after it. Only the validator container can read the nonce, and
+	// it is unset before the check runs, so no process the check starts can
+	// supply one.
+	//
 	// The orchestrator strips the fields it owns from the parsed record (see
 	// ScaleResult) and bounds every list and string before keeping it, so a
 	// pod can describe only what it observed.
