@@ -286,8 +286,8 @@ What this does and does not show:
   kubectl get resourceslice
   ```
 - The `test` provider reads a model built into the image; `tas-lab-multitier.yaml`
-  is in the Topograph 1.2.0 source tree (`tests/models/`) that AICR pins, though
-  it has not been checked against the published image. The node names are fixed
+  is in the Topograph 1.2.0 source tree (`tests/models/`) that AICR pins, and the
+  run recorded above used it from the published image. The node names are fixed
   by that model.
 
 ## Provider and credentials
