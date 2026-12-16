@@ -17,6 +17,7 @@ package recipe
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -79,6 +80,7 @@ type poolComposition struct {
 	Components map[string]poolComponentMapping `yaml:"components"`
 }
 type poolComponentMapping struct {
+	SourceManifests    []string          `yaml:"sourceManifests"`
 	SupportedVersions  []string          `yaml:"supportedVersions"`
 	IgnoredValues      []string          `yaml:"ignoredValues"`
 	DriverDefaultsFile string            `yaml:"driverDefaultsFile"`
@@ -111,7 +113,7 @@ func ValidatePoolInputs(key string, inputs []PoolInput) error {
 			return poolError(p.Name, "selectors must use distinct nonempty membership-label values")
 		}
 		members[member] = true
-		if siteErr := validatePoolSiteInputs(p); siteErr != nil {
+		if _, siteErr := normalizePoolSiteInputs(p); siteErr != nil {
 			return siteErr
 		}
 		for k, v := range p.NodeSelector {
@@ -588,7 +590,11 @@ func composeResolvedPool(ctx context.Context, dp DataProvider, input PoolInput, 
 		return EffectivePool{}, nil, poolError(input.Name, "rdma inputs supplied but selected catalog has no IB mapping")
 	}
 	if hasRDMA {
-		pool["rdma"] = serializer.DeepCopyAnyMap(input.RDMA)
+		site, siteErr := normalizePoolSiteInputs(input)
+		if siteErr != nil {
+			return EffectivePool{}, nil, siteErr
+		}
+		pool["rdma"] = site
 	}
 	return effective, pool, nil
 }
@@ -613,6 +619,14 @@ func prepareSharedPoolComponent(ctx context.Context, dp DataProvider, ref Compon
 	ref.ValuesFile = ""
 	ref.Overrides = values
 	if mapping.ReplaceManifests {
+		for _, file := range ref.ManifestFiles {
+			if !slices.Contains(mapping.SourceManifests, file) {
+				return ComponentRef{}, errors.New(errors.ErrCodeInvalidRequest, "no pool mapping for "+ref.Name+" manifest "+file)
+			}
+		}
+		if mapping.DriverDefaultsFile == "" && len(ref.PreManifestFiles) > 0 {
+			return ComponentRef{}, errors.New(errors.ErrCodeInvalidRequest, "no pool mapping for "+ref.Name+" pre-manifests")
+		}
 		ref.ManifestFiles = slices.Clone(mapping.ManifestFiles)
 		ref.PreManifestFiles = nil
 	}
@@ -683,53 +697,61 @@ func commonPoolConstraints(a, b []Constraint) []Constraint {
 }
 
 // This is the bounded site-input vocabulary, not an unrestricted chart values map.
-func validatePoolSiteInputs(p PoolInput) error {
+func normalizePoolSiteInputs(p PoolInput) (map[string]any, error) {
 	if p.RDMA == nil {
-		return nil
+		return map[string]any{}, nil
 	}
 	var input struct {
-		NetworkNamespace string `yaml:"networkNamespace"`
+		NetworkNamespace string `json:"networkNamespace,omitempty"`
 		Rails            []struct {
-			Name             string   `yaml:"name"`
-			RootDevices      []string `yaml:"rootDevices"`
-			Subnet           string   `yaml:"subnet"`
-			Gateway          string   `yaml:"gateway"`
-			NumVfs           *int     `yaml:"numVfs"`
-			MTU              *int     `yaml:"mtu"`
-			PerNodeBlockSize *int     `yaml:"perNodeBlockSize"`
-		} `yaml:"rails"`
+			Name             string   `json:"name"`
+			RootDevices      []string `json:"rootDevices"`
+			Subnet           string   `json:"subnet"`
+			Gateway          string   `json:"gateway"`
+			NumVfs           *int     `json:"numVfs,omitempty"`
+			MTU              *int     `json:"mtu,omitempty"`
+			PerNodeBlockSize *int     `json:"perNodeBlockSize,omitempty"`
+		} `json:"rails"`
 	}
-	data, marshalErr := yaml.Marshal(p.RDMA)
+	data, marshalErr := json.Marshal(p.RDMA)
 	if marshalErr != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid RDMA inputs for pool "+p.Name, marshalErr)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "invalid RDMA inputs for pool "+p.Name, marshalErr)
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
 	if decodeErr := decoder.Decode(&input); decodeErr != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid RDMA inputs for pool "+p.Name, decodeErr)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "invalid RDMA inputs for pool "+p.Name, decodeErr)
 	}
 	if len(input.Rails) == 0 {
-		return poolError(p.Name, "rdma requires at least one rail")
+		return nil, poolError(p.Name, "rdma requires at least one rail")
 	}
 	if input.NetworkNamespace != "" && len(validation.IsDNS1123Label(input.NetworkNamespace)) > 0 {
-		return poolError(p.Name, "invalid networkNamespace")
+		return nil, poolError(p.Name, "invalid networkNamespace")
 	}
 	names := map[string]bool{}
 	for _, rail := range input.Rails {
 		if names[rail.Name] || len(validation.IsDNS1123Label(p.Name+"-"+rail.Name)) > 0 || rail.Name == "" {
-			return poolError(p.Name, "invalid or duplicate generated rail name")
+			return nil, poolError(p.Name, "invalid or duplicate generated rail name")
 		}
 		names[rail.Name] = true
 		if len(rail.RootDevices) == 0 || rail.Subnet == "" || rail.Gateway == "" {
-			return poolError(p.Name, "rail requires rootDevices, subnet and gateway")
+			return nil, poolError(p.Name, "rail requires rootDevices, subnet and gateway")
 		}
 		for _, n := range []*int{rail.NumVfs, rail.MTU, rail.PerNodeBlockSize} {
 			if n != nil && *n <= 0 {
-				return poolError(p.Name, "rail numeric settings must be positive")
+				return nil, poolError(p.Name, "rail numeric settings must be positive")
 			}
 		}
 	}
-	return nil
+	canonical, encodeErr := json.Marshal(input)
+	if encodeErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "encoding normalized pool site inputs", encodeErr)
+	}
+	var normalized map[string]any
+	if decodeErr := json.Unmarshal(canonical, &normalized); decodeErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decoding normalized pool site inputs", decodeErr)
+	}
+	return normalized, nil
 }
 
 func poolManifestInput(ref ComponentRef, values map[string]any) manifest.RenderInput {

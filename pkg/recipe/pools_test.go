@@ -199,6 +199,7 @@ func TestPoolInputErrors(t *testing.T) {
 		{"unselected fabric", func(p *PoolConfiguration) { p.Inputs[1].RDMA = p.Inputs[0].RDMA }, "no IB mapping"},
 		{"generated selector", func(p *PoolConfiguration) { p.Inputs[0].Driver = map[string]any{"nodeSelector": map[string]any{}} }, "generated"},
 		{"unknown override", func(p *PoolConfiguration) { p.Inputs[0].Driver = map[string]any{"notAField": true} }, "unsupported"},
+		{"fractional VF count", func(p *PoolConfiguration) { p.Inputs[0].RDMA["rails"].([]any)[0].(map[string]any)["numVfs"] = 1.5 }, "numVfs"},
 		{"unknown site field", func(p *PoolConfiguration) { p.Inputs[0].RDMA["notAField"] = true }, "notAField"},
 		{"computed input", func(p *PoolConfiguration) { p.Effective = []EffectivePool{} }, "generated"},
 	} {
@@ -288,5 +289,12 @@ func TestPoolAdditiveConflictNamesBothOwners(t *testing.T) {
 		if !strings.Contains(err.Error(), name) {
 			t.Fatal("missing conflict owner " + name)
 		}
+	}
+}
+
+func TestPoolMappingRejectsUnmappedManifests(t *testing.T) {
+	for _, ref := range []ComponentRef{{Name: "network-operator", ManifestFiles: []string{"custom.yaml"}}, {Name: "network-operator", PreManifestFiles: []string{"custom-pre.yaml"}}} {
+		_, err := prepareSharedPoolComponent(t.Context(), nil, ref, map[string]any{}, poolComponentMapping{ReplaceManifests: true})
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "no pool mapping")
 	}
 }

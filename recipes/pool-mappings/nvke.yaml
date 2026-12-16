@@ -41,17 +41,20 @@ components:
   nfd:
     additiveValues: [worker.config.sources]
   network-operator:
+    sourceManifests: [components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml]
     replaceManifests: true
     manifestFiles: [components/network-operator/manifests/nic-cluster-policy-nvke-pools.yaml]
     poolConfiguration: true
     requiresRDMA: true
   rdma-modules:
+    sourceManifests: [components/rdma-modules/manifests/rdma-ulp.yaml]
     replaceManifests: true
     manifestFiles: [components/rdma-modules/manifests/nvke-pools.yaml]
     poolConfiguration: true
     requiresRDMA: true
     healthCheckSkip: true
   sriov-ib-networks:
+    sourceManifests: [components/sriov-ib-networks/manifests/nvke-gb200.yaml]
     replaceManifests: true
     manifestFiles: [components/sriov-ib-networks/manifests/nvke-pools.yaml]
     poolConfiguration: true
