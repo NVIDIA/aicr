@@ -17,6 +17,7 @@ package v1
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func digestOf(t *testing.T, def ScaleDefinition) string {
@@ -63,6 +64,7 @@ func digestEntry() ScaleEntry {
 	}
 	e.PassConditions = []ScaleCondition{{Observation: "o", Field: "oomKills", Value: "== 0"}}
 	e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+	e.ObservationWindow = 2 * time.Minute
 	return e
 }
 
