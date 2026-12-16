@@ -181,7 +181,44 @@ type ScaleConditionResult struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// ScaleActionResult records one declared disruptive action as issued.
+// ScaleReplacement is what a run observed of the pods a disruptive action's
+// target replaced after it was issued.
+//
+// Issuing is not disrupting. A restart patch returns when the apiserver
+// accepts it, and nothing in that acceptance says the controller rolled a
+// pod; without this a scenario could report a restart against a workload
+// that replaced nothing and the record could not tell the two apart.
+//
+// Complete carries the ADR-033 continuity rule into the record. An
+// observation that lost watch history, or one whose window was cut short by
+// an interrupted run, saw an unknown number of replacements, and a reader
+// must not take Count 0 from it as a replacement that did not happen.
+type ScaleReplacement struct {
+	// Count is how many replacement pods were observed within the
+	// scenario's declared observation window. It is a lower bound on the
+	// rollout even when Complete: a controller that replaces pods serially,
+	// or one that does not act on the disruption at all, is still rolling
+	// when the window closes. It is the full observed count, which PodUIDs
+	// may only sample, and like the rest of this record it is the pod's
+	// account rather than a figure the orchestrator checked.
+	Count int `json:"count"`
+	// PodUIDs samples the replacement pods, in the order they were first
+	// seen, so the count can be checked against the cluster. It is bounded
+	// at defaults.ScaleMaxReplacementPodUIDs.
+	PodUIDs []string `json:"podUIDs,omitempty"`
+	// ObservedAt is the RFC 3339 instant the first replacement was seen;
+	// empty when none was.
+	ObservedAt string `json:"observedAt,omitempty"`
+	// Complete reports that the observation kept continuity for the whole
+	// window it watched. It says nothing about whether the rollout finished
+	// inside that window; see Count.
+	Complete bool `json:"complete"`
+	// Detail explains an incomplete observation.
+	Detail string `json:"detail,omitempty"`
+}
+
+// ScaleActionResult records one declared disruptive action as issued, and
+// what the run observed of its effect.
 type ScaleActionResult struct {
 	// Operation is the closed-set operation name.
 	Operation string `json:"operation"`
@@ -189,6 +226,23 @@ type ScaleActionResult struct {
 	Target string `json:"target,omitempty"`
 	// IssuedAt is the RFC 3339 instant it was issued at.
 	IssuedAt string `json:"issuedAt,omitempty"`
+	// Replacement is what the run observed of the pods the action replaced.
+	// Nil means nothing watched for one — the action failed to issue, or its
+	// target's pods could not be watched — and is deliberately distinct from
+	// a record with Count 0, which is an observation of no replacement.
+	Replacement *ScaleReplacement `json:"replacement,omitempty"`
+}
+
+// Clone returns a deep copy of a. The replacement pointer and its UID list
+// are reallocated, so the copy shares no mutable state with a.
+func (a ScaleActionResult) Clone() ScaleActionResult {
+	if a.Replacement == nil {
+		return a
+	}
+	replacement := *a.Replacement
+	replacement.PodUIDs = append([]string(nil), a.Replacement.PodUIDs...)
+	a.Replacement = &replacement
+	return a
 }
 
 // ScaleResult is the typed outcome of one scale scenario, carried on the
@@ -253,6 +307,9 @@ func (s *ScaleResult) Clone() *ScaleResult {
 	out.ObservedLoad = append([]ScaleQuantity(nil), s.ObservedLoad...)
 	out.Conditions = append([]ScaleConditionResult(nil), s.Conditions...)
 	out.Actions = append([]ScaleActionResult(nil), s.Actions...)
+	for i := range out.Actions {
+		out.Actions[i] = out.Actions[i].Clone()
+	}
 	out.Residue = append([]string(nil), s.Residue...)
 	return &out
 }

@@ -1327,8 +1327,28 @@ status summarizes the run, and the exit code follows `--fail-on-error` over the
 phase's checks; neither says whether a scale claim held. Read each CTRF test's
 own status, and its `scale` fields — the execution state (whether the runner
 ever started), the measurement window, the observed load, the per-condition
-results and the cleanup state. A scenario whose prerequisites were not met
-reports `skipped`, not `failed`: the claim was never evaluated, and a cluster
+results, the disruptive actions it issued and the cleanup state.
+
+Each entry under `scale.actions` says what was issued (`operation`, the
+resolved `target`, and `issuedAt` when the apiserver accepted it) and, under
+`replacement`, what the run then observed of the pods that workload replaced:
+`count`, a bounded `podUIDs` sample of them, the `observedAt` instant of the
+first (absent when none was seen), `complete`, and a `detail` explaining an
+incomplete one. Like the rest of the scale record these are the pod's own
+account; only the definition digest, the runner, the interpretation version
+and the execution state are the orchestrator's.
+
+Issuing is not disrupting — a restart patch is accepted long before any pod
+rolls — so read the two separately. An action with no `replacement` at all
+was never watched: it failed to issue, or its target's pods could not be told
+apart from the namespace's. That is not the same as a `replacement` whose
+`count` is `0`, which is an observation that the workload replaced nothing.
+A `complete: false` record lost watch history or had its window cut short, so
+a `0` in it proves nothing. Even a complete `count` is bounded by the
+scenario's observation window: a controller still rolling when the window
+closes is reported at the number seen by then.
+
+A scenario whose prerequisites were not met reports `skipped`, not `failed`: the claim was never evaluated, and a cluster
 that cannot run it has not disproved it. A run interrupted mid-scenario writes a
 partial report, which is the only record of what it did to the cluster;
 `aicr sweep` recovers anything it left behind.

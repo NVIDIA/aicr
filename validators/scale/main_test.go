@@ -398,9 +398,11 @@ func TestObserveAfterActions(t *testing.T) {
 			r := &scaleRun{
 				ctx:    &validators.Context{Ctx: ctx, Cancel: cancel},
 				def:    v1.ScaleDefinition{Entry: v1.ScaleEntry{ObservationWindow: tt.window}},
-				result: &ctrf.ScaleResult{Actions: tt.actions},
+				result: &ctrf.ScaleResult{},
 			}
-			err := r.observeAfterActions()
+			// Passed in rather than read from r.result: the replacement
+			// observers do not fill Actions until the window has closed.
+			err := r.observeAfterActions(tt.actions)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("observeAfterActions() error = %v, wantErr %v", err, tt.wantErr)
 			}

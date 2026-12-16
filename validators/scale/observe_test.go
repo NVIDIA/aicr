@@ -353,7 +353,7 @@ func TestCleanStopKeepsTheObservationComplete(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			o.consume(ctx, w, failToReopen)
+			consumePodWatch(ctx, w, "", failToReopen, o)
 		}()
 
 		cancel()
@@ -381,7 +381,7 @@ func TestLostWatchStillMarksIncomplete(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(context.Background(), w, failToReopen)
+		consumePodWatch(context.Background(), w, "", failToReopen, o)
 	}()
 
 	w.Stop()
@@ -420,7 +420,7 @@ func TestAReopenedWatchKeepsTheObservationWhole(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(context.Background(), first, reopen)
+		consumePodWatch(context.Background(), first, "", reopen, o)
 	}()
 
 	baseline := pod("a", corev1.PodRunning, false, 0, "")
@@ -453,7 +453,7 @@ func TestAnExpiredWatchHistoryMarksIncomplete(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(context.Background(), w, failToReopen)
+		consumePodWatch(context.Background(), w, "", failToReopen, o)
 	}()
 
 	w.Error(&metav1.Status{
@@ -466,5 +466,36 @@ func TestAnExpiredWatchHistoryMarksIncomplete(t *testing.T) {
 
 	if got := o.reading(); !strings.Contains(got.detail, "history expired") {
 		t.Errorf("reason = %q, want it to name the expired history", got.detail)
+	}
+}
+
+// A watch opened at a List's resourceVersion must reopen from that version
+// until an event supplies a newer one. Reopening from "" instead replays
+// every existing pod, which is exactly the history the List already
+// accounted for.
+func TestAReopenedWatchContinuesFromTheStartingVersion(t *testing.T) {
+	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
+	first := watch.NewFake()
+	reopened := make(chan string, 1)
+	//nolint:unparam // consumePodWatch's reopen takes an error; this one never fails.
+	reopen := func(rv string) (watch.Interface, error) {
+		reopened <- rv
+		return watch.NewFake(), nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		consumePodWatch(context.Background(), first, "77", reopen, o)
+	}()
+	first.Stop()
+
+	select {
+	case got := <-reopened:
+		if got != "77" {
+			t.Errorf("reopened from %q, want the resourceVersion the watch started at", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch was never reopened")
 	}
 }

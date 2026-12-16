@@ -29,9 +29,10 @@ func sampleScaleResult() *ScaleResult {
 		Window:                &ScaleWindow{Start: "2026-01-01T00:00:00Z", End: "2026-01-01T00:05:00Z"},
 		ObservedLoad:          []ScaleQuantity{{Name: "ready-nodes", Unit: "nodes", Value: 300}},
 		Conditions:            []ScaleConditionResult{{Observation: "podLifecycle", Field: "restarts", Value: "== 0", Met: true}},
-		Actions:               []ScaleActionResult{{Operation: "delete-pod", Target: "ns/pod-a"}},
-		Cleanup:               ScaleCleanupResidue,
-		Residue:               []string{"ns/aicr-scale-0000"},
+		Actions: []ScaleActionResult{{Operation: "delete-pod", Target: "ns/pod-a",
+			Replacement: &ScaleReplacement{Count: 2, PodUIDs: []string{"uid-a", "uid-b"}, Complete: true}}},
+		Cleanup: ScaleCleanupResidue,
+		Residue: []string{"ns/aicr-scale-0000"},
 	}
 }
 
@@ -52,6 +53,8 @@ func TestScaleResultCloneIsDeep(t *testing.T) {
 	src.ObservedLoad[0].Name = "mutated"
 	src.Conditions[0].Field = "mutated"
 	src.Actions[0].Operation = "mutated"
+	src.Actions[0].Replacement.Count = 99
+	src.Actions[0].Replacement.PodUIDs[0] = "mutated"
 	src.Residue[0] = "mutated"
 
 	want := sampleScaleResult()
@@ -69,6 +72,28 @@ func TestScaleResultCloneIsDeep(t *testing.T) {
 	}
 	if got.Residue[0] != want.Residue[0] {
 		t.Errorf("Residue[0] = %q, want %q", got.Residue[0], want.Residue[0])
+	}
+	// The replacement hangs off the action by pointer, so a shallow copy of
+	// the action slice would leave both records naming the same one.
+	if got.Actions[0].Replacement == src.Actions[0].Replacement {
+		t.Error("Clone aliased Actions[0].Replacement")
+	}
+	if got.Actions[0].Replacement.Count != want.Actions[0].Replacement.Count {
+		t.Errorf("Actions[0].Replacement.Count = %d, want %d",
+			got.Actions[0].Replacement.Count, want.Actions[0].Replacement.Count)
+	}
+	if got.Actions[0].Replacement.PodUIDs[0] != want.Actions[0].Replacement.PodUIDs[0] {
+		t.Errorf("Actions[0].Replacement.PodUIDs[0] = %q, want %q",
+			got.Actions[0].Replacement.PodUIDs[0], want.Actions[0].Replacement.PodUIDs[0])
+	}
+}
+
+// A nil replacement is how a record says nothing watched for one, which must
+// survive a clone as nil rather than become an empty observation.
+func TestScaleActionResultCloneKeepsNoObservationNil(t *testing.T) {
+	got := ScaleActionResult{Operation: "restart", Target: "ns/Deployment/a"}.Clone()
+	if got.Replacement != nil {
+		t.Errorf("Replacement = %+v, want nil", got.Replacement)
 	}
 }
 
@@ -101,8 +126,15 @@ func TestAddResultCopiesScale(t *testing.T) {
 	src.Residue[0] = "mutated"
 	src.ObservedLoad[0].Value = 99
 	src.Window.End = "mutated"
+	// The replacement is the only pointer inside Actions, so it is the one
+	// a shallow slice copy would leave aliased.
+	src.Actions[0].Replacement.Count = 99
+	src.Actions[0].Replacement.PodUIDs[0] = "mutated"
 	if stored.Residue[0] == "mutated" || stored.ObservedLoad[0].Value == 99 || stored.Window.End == "mutated" {
 		t.Errorf("stored record followed a later mutation: %+v", stored)
+	}
+	if got := stored.Actions[0].Replacement; got.Count == 99 || got.PodUIDs[0] == "mutated" {
+		t.Errorf("stored replacement followed a later mutation: %+v", got)
 	}
 }
 
@@ -235,5 +267,31 @@ func TestEditScaleRecordLeavesTheFieldsItDoesNotSet(t *testing.T) {
 	}
 	if len(got.Residue) != 1 || got.Residue[0] != "aicr-scale-a-0001" {
 		t.Errorf("residue = %v, want the names the pod reported", got.Residue)
+	}
+}
+
+// Count and Complete are deliberately not omitempty, and a tidy-up that adds
+// it would be a silent change of meaning. An absent complete reads as
+// unstated where the record means false, and an absent count as "not
+// observed" where the record means an observed zero -- which is the whole
+// distinction between a nil replacement and one with Count 0.
+func TestScaleReplacementKeepsItsZeroValues(t *testing.T) {
+	encoded, err := json.Marshal(ScaleActionResult{
+		Operation: "restart", Replacement: &ScaleReplacement{},
+	})
+	if err != nil {
+		t.Fatalf("Marshal() = %v", err)
+	}
+	for _, want := range []string{`"count":0`, `"complete":false`} {
+		if !strings.Contains(string(encoded), want) {
+			t.Errorf("encoded = %s, want it to carry %s", encoded, want)
+		}
+	}
+	// The rest stay omitempty: an absent sample, instant or detail says
+	// nothing a reader would misread as a value.
+	for _, absent := range []string{"podUIDs", "observedAt", "detail"} {
+		if strings.Contains(string(encoded), absent) {
+			t.Errorf("encoded = %s, want %q omitted when empty", encoded, absent)
+		}
 	}
 }

@@ -108,9 +108,26 @@ func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
 	}
 
 	out.Actions = capEntries(out.Actions, defaults.ScaleMaxResultEntries, "actions")
+	var negativeCounts, droppedUIDs int
 	for i := range out.Actions {
 		a := &out.Actions[i]
 		a.Operation, a.Target, a.IssuedAt = boundScaleField(a.Operation), boundScaleField(a.Target), boundScaleField(a.IssuedAt)
+		clamped, dropped := sanitizeScaleReplacement(a.Replacement)
+		negativeCounts += clamped
+		droppedUIDs += dropped
+	}
+	// One line per record, not per action. A record carries up to
+	// ScaleMaxResultEntries actions and the pod chooses how many sentinel
+	// lines to print, so warning per action would put the operator's log at
+	// the pod's disposal -- which is the same reason parseSentinels reports
+	// its own drops once and counts the rest.
+	if negativeCounts > 0 {
+		slog.Warn("validator scale record claimed a negative replacement count",
+			"actions", negativeCounts)
+	}
+	if droppedUIDs > 0 {
+		slog.Warn("dropped replacement pod UIDs over the cap",
+			"dropped", droppedUIDs, "cap", defaults.ScaleMaxReplacementPodUIDs)
 	}
 
 	// A closed set, not a bounded string: Cleanup is read as a state, and a
@@ -130,6 +147,35 @@ func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
 	}
 
 	return out
+}
+
+// sanitizeScaleReplacement bounds one action's observed-replacement record
+// in place, and reports what it had to correct so the caller can log once for
+// the whole record rather than once per action.
+//
+// A nil record stays nil: it is how the pod says nothing watched, which no
+// amount of bounding should turn into an observation.
+//
+// A negative count is clamped to zero rather than kept. Count is read as a
+// quantity of pods, and a negative one means nothing a reader could act on;
+// zero is the honest floor, and Complete still says whether it is a
+// measurement or a lower bound.
+func sanitizeScaleReplacement(r *ctrf.ScaleReplacement) (clamped, droppedUIDs int) {
+	if r == nil {
+		return 0, 0
+	}
+	if r.Count < 0 {
+		r.Count = 0
+		clamped = 1
+	}
+	r.ObservedAt, r.Detail = boundScaleField(r.ObservedAt), boundScaleField(r.Detail)
+	if over := len(r.PodUIDs) - defaults.ScaleMaxReplacementPodUIDs; over > 0 {
+		r.PodUIDs, droppedUIDs = r.PodUIDs[:defaults.ScaleMaxReplacementPodUIDs], over
+	}
+	for i := range r.PodUIDs {
+		r.PodUIDs[i] = boundScaleField(r.PodUIDs[i])
+	}
+	return clamped, droppedUIDs
 }
 
 // capEntries truncates list to limit, logging what it dropped.
