@@ -26,6 +26,7 @@ CI-only checks (see [The `make qualify` Gate](#the-make-qualify-gate)).
 | **Integration tests (Go)** | Logic touching the K8s API | `*_test.go` with envtest / fake client | `make test` (Kind for live cases) | `make qualify`, push CI |
 | **Chainsaw health checks** | Component-level post-deploy health | `recipes/checks/<name>/health-check.yaml` | `make check-health COMPONENT=<name>` | UAT readiness gate (`aicr validate --phase deployment`), registry-linked checks only; statically by `TestValidateTestReadOnly_AllCheckFiles` under `make test`, which covers opt-in checks too |
 | **KWOK matrix tests** | Recipe scheduling shape + deployer output without GPUs | `kwok/scripts/*`, `recipes/overlays/*` | `make kwok-test-deployer RECIPE=… DEPLOYER=…` | `kwok-recipes.yaml` workflow |
+| **Scale lane (KWOK)** | The scale phase end to end: runner placement, snapshot-free runs, interruption, sweep recovery | `tests/fixtures/scale/*` | `bash tests/fixtures/scale/lane.sh <case>` against a prepared cluster | `scale-validation-kwok.yaml` workflow, on matching paths |
 | **E2E tests** | CLI behavior through the built binary, no cluster | `tools/e2e`, `tests/chainsaw/{cli,signing,bundle-templates}/` | `unset GITLAB_TOKEN && ./tools/e2e` | `make qualify`, `CLI E2E` job in `qualification.yaml` |
 
 The rest of this page covers each surface in the order a typical

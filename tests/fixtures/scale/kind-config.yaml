@@ -1,0 +1,37 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Kind configuration for the scale-phase KWOK lane.
+#
+# Deliberately NOT kwok/kind-config.yaml. That config is control-plane only and
+# keeps the standard control-plane taint, and the scale runner Job carries no
+# tolerations at all (ADR-033 phase two, Q6: a disruptive runner must not land
+# on a tainted node by accident). On a single tainted node the runner would sit
+# Pending forever and every live case would time out instead of running.
+#
+# So this config adds one real, untainted worker. That worker is the only node
+# in the cluster that can host the runner pod, which is what makes the
+# placement-isolation case meaningful: the generated load goes to the KWOK fake
+# nodes, the runner goes here, and --scale-runner-node-selector names this
+# label and nothing else.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      # The value --scale-runner-node-selector names. A label of AICR's own
+      # domain rather than a stock one, so nothing else in the cluster
+      # accidentally matches it.
+      aicr.run/scale-runner: 'true'
