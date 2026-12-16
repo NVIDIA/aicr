@@ -137,7 +137,20 @@ func (v *Validator) runScalePhase(
 						stampScaleRecord(record, s, deployer.ExecutionState(nil))
 					}
 				})
-				v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
+				if v.Cleanup {
+					v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
+				} else {
+					// --no-cleanup means leave it for a person to look at,
+					// and an interrupted destructive run is where that
+					// matters most. Gated here as afterTermination is gated,
+					// so the two paths make the same promise.
+					builder.EditScaleRecord(s.entry.Name, string(PhaseScale), func(record *ctrf.ScaleResult) {
+						record.Cleanup = ctrf.ScaleCleanupUnreadable
+					})
+					builder.AppendMessage(s.entry.Name, string(PhaseScale),
+						"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
+							": cleanup is disabled, so the orchestrator took no inventory of what the load left behind")
+				}
 				// A fresh budget for the report: reclaiming a namespace full
 				// of generated objects can consume the whole cleanup budget,
 				// and the persisted report is what an interrupted destructive
