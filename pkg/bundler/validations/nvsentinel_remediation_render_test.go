@@ -101,7 +101,7 @@ var perconaImages = []string{
 
 // genericRebootImage is the image janitor-provider's generic reboot Job runs.
 // The chart passes it as the GENERIC_REBOOT_IMAGE env var.
-const genericRebootImage = "docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+const genericRebootImage = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 
 // chartDefaultRuleSets are fault-quarantine's rule sets at chart v1.36.0, in
 // evaluation order. AICR overrides none of them.
