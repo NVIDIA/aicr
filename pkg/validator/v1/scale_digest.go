@@ -17,6 +17,7 @@ package v1
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/serializer"
@@ -69,7 +70,8 @@ const ScaleDefinitionVersion = 1
 // NewScaleDefinition returns the definition of entry with the given resolved
 // runner configuration content and targets, stamped with the current version.
 //
-// The entry is cloned. A definition travels beside the digest taken over it,
+// The entry and the targets are cloned. A definition travels beside the
+// digest taken over it,
 // so an entry the caller still holds and mutates — its free-form maps are
 // shared with the loaded catalog otherwise — would leave the two describing
 // different scenarios, which is exactly what the digest exists to rule out.
@@ -78,7 +80,7 @@ func NewScaleDefinition(entry ScaleEntry, runnerConfig string, targets []Resolve
 		Version:      ScaleDefinitionVersion,
 		Entry:        entry.clone(),
 		RunnerConfig: runnerConfig,
-		Targets:      targets,
+		Targets:      slices.Clone(targets),
 	}
 }
 

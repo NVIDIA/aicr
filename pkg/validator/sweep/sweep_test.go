@@ -2281,11 +2281,6 @@ func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
 	wantStatus(t, report, kindNamespace, copied.Name, StatusSkipped, reasonForeignNamespace)
 }
 
-// TestScaleLoadNamespaceOfALiveRunIsNeverDeleted pins the guard that the pod
-// check cannot supply. A scale scenario's load is typically API objects, not
-// pods, so namespaceHasLivePods reports false for a namespace a run is at that
-// moment measuring; without the run-liveness check the sweeper would delete
-// the load out from under it.
 // TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted scopes the Job guard
 // above to the scale family. The deployment probe stamps a run ID on its own
 // namespace too, and liveRunIDs counts a Job that has finished but not yet
@@ -2300,6 +2295,11 @@ func TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted(t *testing.T) {
 	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
 }
 
+// TestScaleLoadNamespaceOfALiveRunIsNeverDeleted pins the guard that the pod
+// check cannot supply. A scale scenario's load is typically API objects, not
+// pods, so namespaceHasLivePods reports false for a namespace a run is at that
+// moment measuring; without the run-liveness check the sweeper would delete
+// the load out from under it.
 func TestScaleLoadNamespaceOfALiveRunIsNeverDeleted(t *testing.T) {
 	noSettle(t)
 	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
