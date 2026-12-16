@@ -27,8 +27,11 @@ import (
 	"aicr.run/pkg/validator/ctrf"
 )
 
-// parseScaleSentinel decodes one ctrf.ScaleLinePrefix payload into a
-// sanitized ctrf.ScaleResult and the nonce the line claims. The payload is
+// parseScaleSentinel decodes one ctrf.ScaleLinePrefix payload into the
+// ctrf.ScaleResult it claims and the nonce the line claims. The record is NOT
+// sanitized here: sanitizing reports what it had to clamp, and doing that
+// before the nonce is checked would let a pod print one uncredited line per
+// warning it wants in the operator's log. The payload is
 // the claimed nonce, then a space, then the JSON record, so a line relayed
 // from a process the check started carries no usable nonce: only the
 // validator container can read one from its environment. The caller credits
@@ -61,7 +64,7 @@ func parseScaleSentinel(payload string, verbose bool) (*ctrf.ScaleResult, string
 		warn("failed to parse validator scale sentinel; dropping", "error", err)
 		return nil, "", false
 	}
-	return sanitizeScaleResult(&parsed), nonce, true
+	return &parsed, nonce, true
 }
 
 // sanitizeScaleResult returns a copy of in holding only what a pod may claim.
