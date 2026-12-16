@@ -215,7 +215,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 | cosign | Artifact signing and attestation |
 | helmfile | Declarative Helm release management |
 
-This table is a summary — run `make tools-check` for the full pinned set from `.settings.yaml`.
+This table is a summary — run `make tools-check` for the full pinned set.
 
 ### Linux-Specific Setup
 
@@ -236,7 +236,7 @@ The docs checks (`make lint`, `make test`) need gawk: mawk, the default `awk` on
 
 ### Automated Setup (Recommended)
 
-The project uses `.settings.yaml` as a single source of truth for tool versions. This ensures consistency between local development and CI.
+The project pins the Go toolchain in `.go-version`, apidiff and go-licenses in `go.mod`, and every other tool in `.settings.yaml`. Local development and CI read the same pins, which keeps them consistent.
 
 ```bash
 # Install all required tools (first-time, interactive mode)
