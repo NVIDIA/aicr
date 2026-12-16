@@ -388,17 +388,21 @@ type hpaScenario struct {
 	readMetrics    func(ctx context.Context) ([]byte, error)
 
 	// pushMetric delivers a metric change to one pod; pushTimeout bounds
-	// its retries for that pod and pushRequestTimeout each API request.
+	// its retries for that pod, and pushRequestTimeout bounds the
+	// push-target read as a whole (the HPA, the Deployment and the pods),
+	// one pod proxy call, or one re-read of a pod that did not accept.
 	pushMetric         hpaMetricPusher
 	pushTimeout        time.Duration
 	pushRequestTimeout time.Duration
 	// pushToken authorizes pushes; the probe reads it from the per-run
 	// Secret. generation numbers the metric changes, from 0 at deploy.
-	// listPushTargets, when set, replaces readyLivePods as the source of the
-	// pods to push to.
+	// listPushTargets and getPushTarget, when set, replace readyLivePods as
+	// the source of the pods to push to and the API read of a pod that did
+	// not accept.
 	pushToken       string
 	generation      int
 	listPushTargets func(ctx context.Context) ([]string, error)
+	getPushTarget   func(ctx context.Context, name string) (*corev1.Pod, error)
 
 	// promURL and listScrapePools observe the recipe's Prometheus so the
 	// baseline waits for the PodMonitor to be loaded before judging the
@@ -1666,8 +1670,14 @@ func (s *hpaScenario) pushToPod(ctx context.Context, pod string, value, generati
 		return false, nil
 	}
 	if ctx.Err() == nil {
+		get := func(c context.Context, name string) (*corev1.Pod, error) {
+			return s.clientset.CoreV1().Pods(ns).Get(c, name, metav1.GetOptions{})
+		}
+		if s.getPushTarget != nil {
+			get = s.getPushTarget
+		}
 		getCtx, cancel := context.WithTimeout(ctx, s.pushRequestTimeout)
-		p, getErr := s.clientset.CoreV1().Pods(ns).Get(getCtx, pod, metav1.GetOptions{})
+		p, getErr := get(getCtx, pod)
 		cancel()
 		if k8serrors.IsNotFound(getErr) || (getErr == nil && p.DeletionTimestamp != nil) {
 			slog.Info("skipping the metric push to a pod that is gone or terminating", "pod", pod, "value", value)

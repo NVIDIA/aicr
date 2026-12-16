@@ -2045,13 +2045,16 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 		pods []corev1.Pod
 		// refuse answers a push to pod on its attempt (from 1); nil accepts.
 		refuse         func(pod string, attempt int) error
-		deleteOnTry    bool // delete the refused pod at its first attempt
-		terminateOnTry bool // mark the refused pod terminating at its first attempt
-		cancel         bool // cancel the context at the first push
-		cancelOnList   bool // cancel the context during the pod List
-		expired        bool // run with the check budget already past its deadline
-		blockFirstPush bool // the first push blocks until its request context ends
-		blockList      bool // the pod List blocks until its request context ends
+		deleteOnTry    bool          // delete the refused pod at its first attempt
+		terminateOnTry bool          // mark the refused pod terminating at its first attempt
+		cancel         bool          // cancel the context at the first push
+		cancelOnList   bool          // cancel the context during the pod List
+		expired        bool          // run with the check budget already past its deadline
+		blockFirstPush bool          // the first push blocks until its request context ends
+		blockList      bool          // the pod List blocks until its request context ends
+		blockLookup    bool          // re-reading a pod that did not accept blocks until its request context ends
+		budget         time.Duration // a check budget (parent deadline) for the change, when set
+		pushTimeout    time.Duration // overrides the per-pod push bound, when set
 		wantPushed     []string
 		wantFallback   []string
 		wantAttempts   map[string]attemptBound
@@ -2183,6 +2186,23 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			wantCode: errors.ErrCodeCanceled,
 		},
 		{
+			name:        "a check budget that expires while a push is retrying ends the change as a timeout",
+			pods:        ready(pod0),
+			refuse:      func(string, int) error { return unreachable },
+			budget:      150 * time.Millisecond,
+			pushTimeout: 5 * time.Second,
+			wantCode:    errors.ErrCodeTimeout,
+		},
+		{
+			name:         "a pod re-read that hangs past its request timeout falls back to the resync",
+			pods:         ready(pod0),
+			refuse:       func(string, int) error { return unreachable },
+			blockLookup:  true,
+			budget:       3 * time.Second,
+			wantFallback: []string{pod0},
+			wantDelivery: "fell back to kubelet ConfigMap resync for " + pod0 + " (" + pod0 + ": ",
+		},
+		{
 			name:     "an expired check budget at the pod List ends the change as a timeout",
 			pods:     ready(pod0),
 			listErr:  true,
@@ -2237,6 +2257,9 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 			case tt.blockList:
 				// Bounds the case if the List's own timeout is lost.
 				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+			case tt.budget > 0:
+				ctx, cancel = context.WithTimeout(context.Background(), tt.budget)
 				defer cancel()
 			}
 			var mu sync.Mutex
@@ -2310,6 +2333,15 @@ func TestHPAScenarioSetMetric(t *testing.T) {
 				s.listPushTargets = func(listCtx context.Context) ([]string, error) {
 					<-listCtx.Done()
 					return nil, listCtx.Err()
+				}
+			}
+			if tt.pushTimeout > 0 {
+				s.pushTimeout = tt.pushTimeout
+			}
+			if tt.blockLookup {
+				s.getPushTarget = func(getCtx context.Context, _ string) (*corev1.Pod, error) {
+					<-getCtx.Done()
+					return nil, getCtx.Err()
 				}
 			}
 

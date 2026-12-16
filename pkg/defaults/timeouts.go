@@ -850,9 +850,10 @@ const (
 	// ConfigMap resync, which HPAMetricTimeout covers.
 	HPAMetricPushTimeout = 15 * time.Second
 
-	// HPAMetricPushRequestTimeout bounds a single API request made to deliver
-	// a metric change: listing the workload pods, one pod proxy call, or
-	// re-reading a pod that did not accept the value.
+	// HPAMetricPushRequestTimeout bounds each step of delivering a metric
+	// change: the push-target read as a whole (the HPA, the Deployment and
+	// the workload pods), one pod proxy call, or one re-read of a pod that
+	// did not accept the value.
 	HPAMetricPushRequestTimeout = 5 * time.Second
 
 	// MetricsAPIWarmupTimeout bounds the retry while the aggregated custom
