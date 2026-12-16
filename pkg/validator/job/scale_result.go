@@ -174,9 +174,19 @@ var scaleCleanupStates = []string{
 // deliberate.
 //
 //   - started comes from sawStamp: the container's output carried the Job's
-//     result nonce, which only a process inside that container could have
-//     read from its environment. It is unforgeable by anything else that
-//     relays text into the log.
+//     result nonce, which reaches the container and nothing outside it. It
+//     is not forgeable from relayed text alone.
+//
+//     The nonce is not a secret from the container's own children. It is
+//     delivered in the environment and unset before the check runs, which
+//     stops it being INHERITED, but a child in the same container can still
+//     read it from /proc/<ppid>/environ. The claim is therefore about the
+//     pod boundary, not about processes inside it: a load generator that
+//     goes looking can stamp a line. Closing that needs the nonce delivered
+//     by a path the parent can revoke — a file it reads and unlinks before
+//     the check starts — which belongs with the PR that first launches such
+//     a child.
+//
 //   - never-started is a strong claim — it says a thing did not happen — so
 //     it may be made only from an observation that could not have missed it:
 //     obs.Continuous must hold. A relist, a failed List or Watch, or a watch

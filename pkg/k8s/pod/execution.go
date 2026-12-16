@@ -65,7 +65,6 @@ type JobExecutionObserver struct {
 	done   chan struct{}
 
 	mu             sync.Mutex
-	stopped        bool
 	sawRunning     bool
 	established    bool
 	broken         bool
@@ -79,36 +78,29 @@ type JobExecutionObserver struct {
 // because the states missed between the two streams are exactly what a
 // negative verdict would have to rule out.
 func ObserveJobExecution(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string) *JobExecutionObserver {
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	o := &JobExecutionObserver{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(o.done)
-		o.run(ctx, client, namespace, jobName, containerName)
+		o.run(ctx, parent, client, namespace, jobName, containerName)
 	}()
 	return o
 }
 
-// Stop ends the observation and returns what it established. It records that
-// the caller ended it BEFORE canceling, so the run loop can tell its own
-// shutdown from a parent context that died under it: the first leaves nothing
-// unobserved, while the second cuts the observation short and must break
-// continuity, or a run canceled mid-flight would report never-started from
-// however much of it had elapsed.
+// Stop ends the observation and returns what it established.
+//
+// A caller that wants a negative verdict must end the observation itself,
+// with the context it passed still alive: that leaves nothing unobserved. One
+// whose context expires or is canceled first gets an observation that is
+// reported as discontinuous however whole it looks, and so licenses nothing.
+// That is the honest reading — the window it covers is then the caller's
+// rather than the Job's, and a pod that had not started yet may have been
+// seconds away.
 func (o *JobExecutionObserver) Stop() JobExecution {
-	o.mu.Lock()
-	o.stopped = true
-	o.mu.Unlock()
 	o.cancel()
 	<-o.done
 	return o.snapshot()
-}
-
-// stoppedByCaller reports whether Stop ended the observation, as opposed to
-// the parent context ending it.
-func (o *JobExecutionObserver) stoppedByCaller() bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.stopped
 }
 
 // snapshot returns the current observation without ending it.
@@ -123,7 +115,24 @@ func (o *JobExecutionObserver) snapshot() JobExecution {
 	}
 }
 
-func (o *JobExecutionObserver) run(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string) {
+func (o *JobExecutionObserver) run(ctx, parent context.Context, client kubernetes.Interface, namespace, jobName, containerName string) {
+	// A parent that died under the observation truncates it, and a truncated
+	// observation cannot license a negative verdict: the window it covers is
+	// the caller's, not the Job's.
+	//
+	// The parent context is what decides, not a flag Stop sets, because Stop
+	// may be called at any point after the parent dies — including before
+	// this goroutine notices — and the question is not who called first but
+	// whether the observation reached its own end.
+	//
+	// The common path has no error in it at all: the loop parked on a
+	// healthy watch, the parent expiring, consume returning, the loop
+	// condition failing. Nothing below would mark that gap.
+	defer func() {
+		if parent.Err() != nil {
+			o.breakContinuity()
+		}
+	}()
 	selector := jobNameLabel + "=" + jobName
 	failures := 0
 	for ctx.Err() == nil {
@@ -131,10 +140,9 @@ func (o *JobExecutionObserver) run(ctx context.Context, client kubernetes.Interf
 		if err != nil {
 			// A failure caused by the caller ending the observation is not a
 			// gap in it: nothing happened after it that could have been
-			// missed, because nothing was being watched for any more. A
-			// parent context dying under the observation is the opposite,
-			// and breaks it.
-			if ctx.Err() == nil || !o.stoppedByCaller() {
+			// missed, because nothing was being watched for any more. Every
+			// other failure is a gap, the deferred break above included.
+			if ctx.Err() == nil {
 				slog.Warn("failed to list the Job's pods, breaking the execution observation",
 					"namespace", namespace, "job", jobName, "error", err)
 				o.breakContinuity()
@@ -153,7 +161,7 @@ func (o *JobExecutionObserver) run(ctx context.Context, client kubernetes.Interf
 			ResourceVersion: list.ResourceVersion,
 		})
 		if err != nil {
-			if ctx.Err() == nil || !o.stoppedByCaller() {
+			if ctx.Err() == nil {
 				slog.Warn("failed to watch the Job's pods, breaking the execution observation",
 					"namespace", namespace, "job", jobName, "error", err)
 				o.breakContinuity()
@@ -193,8 +201,13 @@ func (o *JobExecutionObserver) consume(ctx context.Context, w watch.Interface, j
 			for {
 				select {
 				case event, ok := <-w.ResultChan():
-					if !ok || event.Type == watch.Error {
+					if !ok {
 						return events, false
+					}
+					if event.Type == watch.Error {
+						// Same event, same meaning as on the main path: the
+						// stream broke, so states may have been missed.
+						return events, true
 					}
 					events++
 					if p, isPod := event.Object.(*corev1.Pod); isPod {
