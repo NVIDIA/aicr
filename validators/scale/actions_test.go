@@ -169,6 +169,17 @@ func TestIssueActionsRefusesAnUndeclaredNamespace(t *testing.T) {
 			refs:      nil,
 			namespace: "gpu-operator",
 		},
+		{
+			// The union of declared namespaces would accept this: the
+			// namespace belongs to a component the recipe deploys, just not
+			// to the one the target names.
+			name: "another component's namespace is refused",
+			refs: []recipe.ComponentRef{
+				{Name: "gpu-operator", Namespace: "gpu-operator"},
+				{Name: "nvsentinel", Namespace: "nvsentinel"},
+			},
+			namespace: "nvsentinel",
+		},
 	}
 
 	for _, tt := range tests {

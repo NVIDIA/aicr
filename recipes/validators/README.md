@@ -107,8 +107,6 @@ rewrites `:latest` (see [Image Tag Resolution](#image-tag-resolution)).
 |------|-------|------------------------|
 | `kube-burner` | `ghcr.io/nvidia/aicr-validators/scale:latest` | 1 |
 
-The scale validator image is not published yet.
-
 ### Disruptive action targets
 
 A target is written `component:<componentRef>/<Kind>/<name>`, with `Kind` one

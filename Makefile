@@ -967,6 +967,9 @@ image: ## Builds and pushes container image (IMAGE_REGISTRY, IMAGE_TAG)
 	KO_DOCKER_REPO=$(IMAGE_REGISTRY) ko build --bare --sbom=none --tags=$(IMAGE_TAG) ./cmd/aicr
 
 .PHONY: validator-binaries
+# The default phase set includes scale, which downloads the pinned
+# kube-burner release from github.com and verifies its SHA256. Set
+# VALIDATOR_PHASES to leave it out where that egress is not available.
 validator-binaries: ## Builds Linux validator binaries (VALIDATOR_PHASES, VALIDATOR_ARCHES)
 	@VALIDATOR_PHASES="$(VALIDATOR_PHASES)" VALIDATOR_ARCHES="$(VALIDATOR_ARCHES)" \
 		./tools/build-validator-binaries

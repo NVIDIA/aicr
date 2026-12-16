@@ -453,9 +453,20 @@
     },
 
     // ---- .settings.yaml metadata that the simple regex cannot encode inline ----
-    // git-cliff publishes tags without a v-prefix in the binary version (matches '2.12.0' literal).
+    // These publish release tags with a leading v, but .settings.yaml stores
+    // the bare version (git-cliff's '2.12.0', kube-burner's '2.9.0'). Without
+    // this the bump writes 'v2.9.0' into a pin every consumer re-prefixes,
+    // and the failure lands far from its cause: tools/generate-notices then
+    // looks for an attribution of "vv2.9.0".
     {
-      matchDepNames: ["orhun/git-cliff", "kubernetes-sigs/kind", "tilt-dev/ctlptl", "tilt-dev/tilt", "gohugoio/hugo"],
+      matchDepNames: [
+        "orhun/git-cliff",
+        "kubernetes-sigs/kind",
+        "tilt-dev/ctlptl",
+        "tilt-dev/tilt",
+        "gohugoio/hugo",
+        "kube-burner/kube-burner",
+      ],
       extractVersion: "^v(?<version>.+)$",
     },
     // ClamAV release tags read clamav-<version>; .settings.yaml stores the bare version.

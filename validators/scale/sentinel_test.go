@@ -91,6 +91,12 @@ func TestRunEmitsARecordWhenItSkips(t *testing.T) {
 	entry.Prerequisites = []v1.ScalePrerequisite{
 		{Kind: v1.ScalePrerequisiteComponentReady, ComponentRef: "gpu-operator"},
 	}
+	entry.Observations = []v1.ScaleObservation{
+		{Name: "pods", Kind: v1.ScaleObservationPodLifecycle, ComponentRef: "gpu-operator"},
+	}
+	entry.PassConditions = []v1.ScaleCondition{
+		{Observation: "pods", Field: "restarts", Value: "== 0"},
+	}
 	refs := []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}
 	run := newTestRun(t, entry, refs)
 

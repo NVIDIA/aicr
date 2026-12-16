@@ -34,8 +34,12 @@ VALIDATOR_PHASES="${PHASES}" VALIDATOR_ARCHES="${TARGET_ARCH}" \
   ./tools/build-validator-binaries
 
 for phase in ${PHASES//,/ }; do
-  if [[ ! -d "validators/${phase}/testdata" ]]; then
-    echo "::error::validators/${phase}/testdata is missing"
+  # The requirement is the Dockerfile's, not every phase's: a build whose
+  # Dockerfile copies testdata fails late and obscurely without it, while a
+  # phase that ships none (scale) has nothing to miss.
+  if grep -q "COPY validators/${phase}/testdata" "validators/${phase}/Dockerfile" \
+    && [[ ! -d "validators/${phase}/testdata" ]]; then
+    echo "::error::validators/${phase}/Dockerfile copies validators/${phase}/testdata, which is missing"
     exit 1
   fi
   docker build --build-arg "TARGETARCH=${TARGET_ARCH}" \

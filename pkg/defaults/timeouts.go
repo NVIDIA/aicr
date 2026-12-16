@@ -1215,6 +1215,12 @@ const (
 	// sizing policy — a scenario anywhere near it is misdeclared.
 	ScaleRunnerMaxTotalObjects = 1000000
 
+	// ScaleRelayMaxLineBytes bounds one relayed line of the load
+	// generator's output. It is a memory bound on this process, unrelated
+	// to what a scale result may carry: the generator's log is diagnostic
+	// and is never parsed.
+	ScaleRelayMaxLineBytes = 64 * 1024
+
 	// ScaleLoadSampleTimeout bounds the single measurement window's reads.
 	// The window is one instant, so this is a transport bound, not a
 	// settling period: a read that needs longer than this did not observe
