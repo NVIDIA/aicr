@@ -771,3 +771,37 @@ func TestRunScalePhaseStampsAScenarioWhoseApplyWasInterrupted(t *testing.T) {
 		t.Errorf("execution = %q, want %q", record.Execution, ctrf.ScaleExecutionUnknown)
 	}
 }
+
+// TestInterruptedNoCleanupRunKeepsItsLoad pins that --no-cleanup means the
+// same thing on both paths. afterTermination is gated on Cleanup, so an
+// uninterrupted run leaves the load for a person to look at; an interrupt
+// must not quietly delete the one thing the operator asked to keep, on the
+// run where the evidence matters most.
+func TestInterruptedNoCleanupRunKeepsItsLoad(t *testing.T) {
+	s := resolvedScaleScenario(t, "ok")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+		cancel()
+		return true, nil, stderrors.New("apply interrupted")
+	})
+	var deleted []string
+	cs.PrependReactor("delete", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		deleted = append(deleted, a.(clienttesting.DeleteAction).GetName())
+		return true, nil, nil
+	})
+	v := scaleValidator(t, WithRunID("scale-keep"), WithCleanup(false))
+
+	result, _ := v.runScalePhase(ctx, cs, nil, []scaleScenario{s})
+	if len(deleted) > 0 {
+		t.Errorf("deleted %v, want nothing: --no-cleanup leaves the load for inspection", deleted)
+	}
+	if result == nil || len(result.Report.Results.Tests) == 0 {
+		t.Fatal("an interrupted run reported no partial result")
+	}
+	record := result.Report.Results.Tests[0].Scale
+	if record == nil || record.Cleanup != ctrf.ScaleCleanupUnreadable {
+		t.Errorf("cleanup = %v, want %q: not knowing is never reported as nothing", record, ctrf.ScaleCleanupUnreadable)
+	}
+}
