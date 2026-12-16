@@ -30,6 +30,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${DIR}/common"
 VERSIONS_FILE="${REPO_ROOT}/.settings.yaml"
 GO_MOD_FILE="${CHECK_TOOLS_GO_MOD_FILE:-${REPO_ROOT}/go.mod}"
+GO_VERSION_FILE="${CHECK_TOOLS_GO_VERSION_FILE:-${REPO_ROOT}/.go-version}"
 
 # Check if yq is available
 if ! command -v yq &>/dev/null; then
@@ -65,7 +66,7 @@ fi
 get_tool_metadata() {
     local yaml_key="$1"
     case "$yaml_key" in
-        # Languages
+        # Go toolchain
         go)
             echo "go:::go version 2>/dev/null | grep -oE 'go[0-9]+\.[0-9]+' | sed 's/go//':::major_minor"
             ;;
@@ -282,6 +283,15 @@ echo "=== Tool Version Check ==="
 echo ""
 print_row "Tool" "Expected" "Installed" "Status"
 print_row "----" "--------" "---------" "------"
+
+# .go-version holds the Go toolchain pin, so the .settings.yaml loop below never
+# sees it.
+if expected=$(go_toolchain_version "${GO_VERSION_FILE}"); then
+    check_tool go "${expected}"
+else
+    log_error "${GO_VERSION_FILE} is missing or holds no Go version such as 1.27.5."
+    CHECK_FAILED=1
+fi
 
 # Get all categories from .settings.yaml
 categories=$(yq 'keys | .[]' "${VERSIONS_FILE}")

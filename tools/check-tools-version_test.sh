@@ -39,6 +39,10 @@ ORAS_MISMATCH_VERSION="1.3.4"
 HELM_PINNED_VERSION="v4.3.0"
 HELM_MISMATCH_VERSION="v4.2.4"
 DOCKER_VERSION="27.3.1"
+# Go is checked at major.minor, so the installed patch differs from the pin.
+GO_PINNED_VERSION="1.27.5"
+GO_INSTALLED_VERSION="1.27.3"
+GO_MISMATCH_VERSION="1.26.9"
 HOST_GOOS="$(host_goos)"
 FOREIGN_GOOS="linux"
 if [[ "${HOST_GOOS}" == "linux" ]]; then
@@ -50,9 +54,30 @@ export ADDLICENSE_PINNED_VERSION ADDLICENSE_MISMATCH_VERSION
 export GO_LICENSES_PINNED_VERSION GO_LICENSES_MISMATCH_VERSION
 export ORAS_PINNED_VERSION ORAS_MISMATCH_VERSION
 export HELM_PINNED_VERSION HELM_MISMATCH_VERSION DOCKER_VERSION
+export GO_INSTALLED_VERSION GO_MISMATCH_VERSION
 
 cat >"${STUB_DIR}/go" <<'STUB'
 #!/usr/bin/env bash
+if [[ "$#" -eq 1 && "${1}" == "version" ]]; then
+    version="${GO_INSTALLED_VERSION}"
+    if [[ "${TOOL_TARGET:-}" == "go" ]]; then
+        case "${TOOL_MODE:-correct}" in
+            correct)
+                ;;
+            mismatch)
+                version="${GO_MISMATCH_VERSION}"
+                ;;
+            unreadable)
+                exit 1
+                ;;
+            *)
+                exit 2
+                ;;
+        esac
+    fi
+    printf 'go version go%s %s/arm64\n' "${version}" "${HOST_GOOS}"
+    exit 0
+fi
 if [[ "${1:-}" != "version" || "${2:-}" != "-m" ]]; then
     exit 2
 fi
@@ -286,6 +311,7 @@ check_tools_row() {
     fi
     output=$(TOOL_TARGET="${tool_name}" TOOL_MODE="${mode}" \
         CHECK_TOOLS_GO_MOD_FILE="${STUB_DIR}/go.mod" \
+        CHECK_TOOLS_GO_VERSION_FILE="${STUB_DIR}/go-version" \
         bash "${CHECK_TOOLS}" 2>&1)
     rc=$?
     if [[ "${mode}" == "missing" ]]; then
@@ -307,12 +333,38 @@ check_tools_row() {
     fi
 }
 
+# .settings.yaml has no Go key, so a .go-version that does not resolve must fail
+# the check outright. Skipping the row would hide the Go check entirely.
+check_unresolved_go_version() {
+    local name="$1"
+    local fixture="$2"
+    local path="${STUB_DIR}/go-version-${name}"
+    local output
+    local rc
+    local row
+
+    if [[ "${fixture}" != "<missing>" ]]; then
+        printf '%b' "${fixture}" >"${path}"
+    fi
+    output=$(CHECK_TOOLS_GO_MOD_FILE="${STUB_DIR}/go.mod" \
+        CHECK_TOOLS_GO_VERSION_FILE="${path}" \
+        bash "${CHECK_TOOLS}" 2>&1)
+    rc=$?
+    row=$(printf '%s\n' "${output}" | awk '$1 == "go"')
+    if [[ "${rc}" == 1 && -z "${row}" && "${output}" == *"holds no Go version"* ]]; then
+        pass "${name}"
+    else
+        fail "${name}" "want rc=1, no go row and the .go-version error, got rc=${rc} row='${row}'"
+    fi
+}
+
 # printf rather than a cat heredoc: PATH is hermetic from here on and cat is
 # deliberately absent from the utility allowlist above, so only builtins work.
 printf 'module aicr.run\n\ngo 1.26\n\nrequire (\n\t%s %s\n\t%s %s\n)\n' \
     github.com/google/go-licenses/v2 "${GO_LICENSES_PINNED_VERSION}" \
     golang.org/x/exp "${APIDIFF_PINNED_VERSION}" \
     >"${STUB_DIR}/go.mod"
+printf '%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-version"
 
 check_helper "extracts-exact-module-version" correct 0 \
     "${APIDIFF_PINNED_VERSION}"
@@ -383,6 +435,16 @@ require (
 	golang.org/x/tools v1.5.5 // indirect
 )
 ' 1 ""
+
+check_tools_row "accepts-go-matching-go-version-major-minor" go correct 0 \
+    "${GO_PINNED_VERSION}|${GO_INSTALLED_VERSION%.*}|✓"
+check_tools_row "warns-on-go-minor-mismatch" go mismatch 0 \
+    "${GO_PINNED_VERSION}|${GO_MISMATCH_VERSION%.*}|⚠"
+check_tools_row "warns-on-unreadable-go-version" go unreadable 0 \
+    "${GO_PINNED_VERSION}|unknown|⚠"
+check_unresolved_go_version "fails-when-go-version-is-missing" "<missing>"
+check_unresolved_go_version "fails-when-go-version-is-empty" ""
+check_unresolved_go_version "fails-when-go-version-is-null" 'null\n'
 
 check_tools_row "accepts-exact-apidiff" apidiff correct 0 \
     "${APIDIFF_PINNED_VERSION}|${APIDIFF_PINNED_VERSION}|✓"

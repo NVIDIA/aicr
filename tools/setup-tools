@@ -637,7 +637,10 @@ fi
 log_info "Loading versions from .settings.yaml..."
 cd "${REPO_ROOT}"
 
-GO_VERSION=$(yq '.languages.go' .settings.yaml)
+if ! GO_VERSION=$(go_toolchain_version .go-version); then
+    log_error ".go-version is missing or holds no Go version such as 1.27.5. Cannot resolve the Go target."
+    exit 1
+fi
 GOLANGCI_LINT_VERSION=$(yq '.linting.golangci_lint' .settings.yaml)
 # apidiff and go-licenses are built from this module (#2667), so go.mod's
 # require line is their only pin -- .settings.yaml does not carry one. Fail

@@ -254,6 +254,67 @@ if ! reason=$(check_module_tool_pins); then
 fi
 echo "Module-built tool pins: exact retained, stale/unreadable/unresolved replaced, both resolve from go.mod"
 
+# --- Go toolchain target ----------------------------------------------------
+# .go-version is the only pin for the Go toolchain, and .settings.yaml has no
+# `languages` section. yq prints "null" for a missing key, so reading the target
+# from .settings.yaml yields "null" and reports every install as a mismatch. An
+# empty target is worse, because the Go check prefix-matches against it and
+# would pass any Go.
+mapfile -t settings_go_reads < <(
+    grep -nE '\.languages([^[:alnum:]_]|$)' "${SETUP_TOOLS}" | grep -vE '^[0-9]+:[[:space:]]*#' || true
+)
+if [[ "${#settings_go_reads[@]}" -ne 0 ]]; then
+    echo "FAIL: setup-tools reads a .languages key, which .settings.yaml does not have." >&2
+    echo "      The Go toolchain version is pinned in .go-version." >&2
+    printf '        %s\n' "${settings_go_reads[@]}" >&2
+    exit 1
+fi
+if ! grep -qE '^if ! GO_VERSION=\$\(go_toolchain_version \.go-version\); then$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer resolves GO_VERSION through go_toolchain_version .go-version" >&2
+    exit 1
+fi
+
+check_go_toolchain_version() {
+    (
+        export SETUP_TOOLS_SOURCE_ONLY="true"
+        # shellcheck source=tools/setup-tools
+        source "${SETUP_TOOLS}"
+
+        scratch=$(mktemp -d)
+        trap 'rm -rf "${scratch}"' EXIT
+
+        real=$(go_toolchain_version "${REPO_ROOT}/.go-version") ||
+            { echo "the real .go-version did not resolve"; exit 1; }
+        [[ "${real}" == "$(tr -d '[:space:]' < "${REPO_ROOT}/.go-version")" ]] ||
+            { echo "the real .go-version resolved to '${real}'"; exit 1; }
+
+        printf '1.27.5\n' > "${scratch}/patch"
+        [[ "$(go_toolchain_version "${scratch}/patch")" == "1.27.5" ]] ||
+            { echo "an X.Y.Z version with a trailing newline was not read"; exit 1; }
+        printf '1.27' > "${scratch}/minor"
+        [[ "$(go_toolchain_version "${scratch}/minor")" == "1.27" ]] ||
+            { echo "an X.Y version with no trailing newline was not read"; exit 1; }
+
+        : > "${scratch}/empty"
+        printf '\n' > "${scratch}/blank"
+        printf 'null\n' > "${scratch}/null"
+        printf 'go1.27.5\n' > "${scratch}/prefixed"
+        printf '1.27.5\n1.26.0\n' > "${scratch}/two-lines"
+        for bad in missing empty blank null prefixed two-lines; do
+            if got=$(go_toolchain_version "${scratch}/${bad}" 2>&1); then
+                echo "the '${bad}' file resolved to '${got}' instead of failing"
+                exit 1
+            fi
+        done
+    )
+}
+
+if ! reason=$(check_go_toolchain_version); then
+    echo "FAIL: ${reason}" >&2
+    exit 1
+fi
+echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty or malformed"
+
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through
 # before it reaches /usr/local/bin, so it has to fail closed: an empty or
