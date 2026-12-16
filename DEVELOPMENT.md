@@ -652,6 +652,18 @@ For the deployer matrix (Argo CD and Flux, OCI and Git source lanes), see [Deplo
 
 See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troubleshooting.
 
+The scale phase has its own KWOK lane, separate from the recipe lanes above
+and driven by a script rather than a Make target. It runs kind plus KWOK fake
+nodes and exercises runner placement, a selector matching no node, a
+snapshot-free run, an interrupted run's partial report, `aicr sweep`
+recovering a killed run while two decoy namespaces survive, the resolved
+disruptive target printed before the Job and bound into the definition digest,
+and an oversized `--data` entry rejected before any Job exists. Run
+`bash tests/fixtures/scale/lane.sh setup` once against a prepared cluster,
+then one case at a time with `bash tests/fixtures/scale/lane.sh <case>`; `.github/workflows/scale-validation-kwok.yaml`
+runs them on matching paths. See
+[Test Surfaces](docs/contributor/tests.md#test-surfaces).
+
 ## AICR Operator
 
 The opt-in AICR Operator lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`.

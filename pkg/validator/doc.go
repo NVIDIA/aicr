@@ -33,6 +33,13 @@
 //     that ServiceAccount's cluster-admin grant instead. Job logs and
 //     exit codes are aggregated into a CTRF-formatted report.
 //
+// The explicit-only scale phase (ADR-033) takes a different route through
+// both: it evaluates no readiness constraints, and PreflightScale resolves
+// its whole contract offline — the recipe's opt-in, the catalog entry, its
+// disruptive targets and its timeout envelope — before any cluster call.
+// Its Jobs mount no snapshot, and the load a scenario generates lives in
+// run-owned namespaces reclaimed after each scenario, or by aicr sweep.
+//
 // Test isolation is mandatory: callers operating without cluster credentials
 // must pass WithNoCluster(true) (or --no-cluster on the CLI). In that mode
 // constraint evaluation still runs, but RBAC creation and Job deployment

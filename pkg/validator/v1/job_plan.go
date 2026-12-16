@@ -176,7 +176,8 @@ func Plan(
 	}
 
 	// Iterate through all phases
-	// PhaseScale is absent: it is explicit-only and has no Job in this release.
+	// PhaseScale is absent: it resolves from the catalog's scale list rather
+	// than its validators, so BuildScaleJobPlan plans its Jobs instead.
 	phases := []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 	for _, phase := range phases {
 		// Get all entries for this phase
