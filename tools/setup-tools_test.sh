@@ -271,6 +271,17 @@ if ! grep -qE '^if ! GO_VERSION=\$\(go_toolchain_version \.go-version\); then$' 
     echo "FAIL: setup-tools no longer resolves GO_VERSION through go_toolchain_version .go-version" >&2
     exit 1
 fi
+# Without the exit, setup-tools runs on with an empty target and prints
+# "target: " and "Please install Go ".
+go_target_block=$(awk '
+    $0 == "if ! GO_VERSION=$(go_toolchain_version .go-version); then" { inside = 1; next }
+    inside && $0 == "fi" { exit }
+    inside { print }
+' "${SETUP_TOOLS}")
+if ! grep -qE '^[[:space:]]+exit 1$' <<<"${go_target_block}"; then
+    echo "FAIL: setup-tools no longer exits when .go-version does not resolve" >&2
+    exit 1
+fi
 if ! grep -qE '^[[:space:]]+if go_version_satisfies "\$\{CURRENT_GO\}" "\$\{GO_VERSION\}"; then$' "${SETUP_TOOLS}"; then
     echo "FAIL: setup-tools no longer compares the installed Go through go_version_satisfies" >&2
     exit 1

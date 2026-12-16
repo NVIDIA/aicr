@@ -15,7 +15,8 @@
 
 # check-tools: Verifies required tools are installed and shows version comparison
 #
-# This script dynamically reads from .settings.yaml and checks each tool.
+# This script dynamically reads from .settings.yaml and checks each tool. The
+# Go toolchain's expected version comes from .go-version instead.
 # Adding a new tool to .settings.yaml automatically includes it in the check
 # (as long as the tool metadata is defined in TOOL_METADATA below).
 #

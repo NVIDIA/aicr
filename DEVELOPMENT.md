@@ -18,7 +18,7 @@ alias aicrup='curl -sfL https://get.aicr.run | bash -s -- -d ~/.local/bin'
 git clone https://github.com/NVIDIA/aicr.git && cd aicr
 make tools-setup    # Install all required tools (first-time)
 make tools-update   # Upgrade existing tools to versions in .settings.yaml
-make tools-check    # Verify versions match .settings.yaml
+make tools-check    # Verify versions match .go-version and .settings.yaml
 
 # 2. Develop
 make test           # Run tests with race detector
@@ -272,20 +272,20 @@ grype                <pinned>        <installed>     ✓
 ko                   <pinned>        <installed>     ✓
 ...
 
-(Expected versions come from `.settings.yaml` — the single source of truth.)
+(The go row's expected version comes from `.go-version`. Every other row's comes from `.settings.yaml`.)
 
 Legend: ✓ = installed, ⚠ = version mismatch, ✗ = missing
 ```
 
 ### Version Management
 
-All tool versions are centrally managed in `.settings.yaml`, the single source of truth used by:
+The Go toolchain version is pinned in `.go-version`, and every other tool version is managed in `.settings.yaml`. Together they are the single source of truth used by:
 - `make tools-setup` - Local development setup (first-time install)
 - `make tools-update` - Upgrade existing tools to the pinned versions
 - `make tools-check` - Version verification
 - GitHub Actions CI - Ensures CI uses identical versions
 
-Edit `.settings.yaml` to update versions; changes propagate everywhere automatically.
+Edit `.go-version` to update Go, or `.settings.yaml` to update any other tool. Changes propagate everywhere automatically.
 
 ### Finalize Setup
 

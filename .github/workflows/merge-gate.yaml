@@ -296,11 +296,13 @@ jobs:
               # targets defined there — a new goos/goarch must re-run this check.
               # Makefile is included because the `notices` recipe is the
               # generation contract — a change to it
-              # must not be able to skip its own gate. go.mod, .go-version and
-              # .settings.yaml are included because the generator's output
-              # depends on their pins: a go-licenses bump can change license
+              # must not be able to skip its own gate. go.mod and .go-version
+              # are included because the generator's output depends on their
+              # pins: a go-licenses bump can change license
               # classification/URL derivation, and a .go-version bump changes
-              # the `go list std` ignore set. This is a standalone job — the full `tests` suite
+              # the `go list std` ignore set. .settings.yaml is included
+              # because load-versions parses it while supplying this job's
+              # toolchain. This is a standalone job — the full `tests` suite
               # does NOT regenerate the file.
               # The Python half of the notices file covers the aiperf-bench
               # image, whose dependency closure is an installed venv and not
