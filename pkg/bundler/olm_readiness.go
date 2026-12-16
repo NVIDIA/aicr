@@ -63,8 +63,12 @@ func pinOLMReadiness(ctx context.Context, ref recipe.ComponentRef, gatePath stri
 	}
 	stockGate, err := recipe.GetEmbeddedFS().ReadFile(gatePath)
 	customGate := err != nil || !bytes.Equal(stockGate, gate)
+	// A data override copied from the cert-manager fallback can retain its
+	// Subscription fields. They use the same identity as its named read.
+	certManagerTarget := ref.Name == certManagerOLMComponent &&
+		(!customGate || bytes.Contains(gate, []byte(".subscriptionName")) || bytes.Contains(gate, []byte(".subscriptionNamespace")))
 	if sub == nil {
-		if !customGate && ref.Name == certManagerOLMComponent {
+		if certManagerTarget {
 			return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "cert-manager-ocp-olm readiness requires a Subscription")
 		}
 		return gate, nil, nil
@@ -79,31 +83,35 @@ func pinOLMReadiness(ctx context.Context, ref recipe.ComponentRef, gatePath stri
 		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription name or namespace for "+ref.Name+" readiness")
 	}
 	target := &gatemanifest.SubscriptionRead{Name: sub.Metadata.Name, Namespace: sub.Metadata.Namespace}
-	if customGate {
-		return gate, target, nil
-	}
 	// Under Automatic approval, OLM can advance past startingCSV without a
-	// new bundle. The built-in fallback cannot require that initial CSV.
-	if sub.Spec.InstallPlanApproval != "Manual" || sub.Spec.StartingCSV == "" {
-		if ref.Name != certManagerOLMComponent {
-			return gate, nil, nil
+	// new bundle. Only a Manual pin can require that CSV over time.
+	if !customGate && sub.Spec.InstallPlanApproval == "Manual" && sub.Spec.StartingCSV != "" {
+		if len(validation.IsDNS1123Subdomain(sub.Spec.StartingCSV)) > 0 {
+			return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription startingCSV for "+ref.Name+" readiness")
 		}
+		return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
+	}
+	if certManagerTarget {
+		gateValues := make(map[string]any, len(values)+2)
+		maps.Copy(gateValues, values)
+		gateValues["subscriptionName"] = target.Name
+		gateValues["subscriptionNamespace"] = target.Namespace
 		rendered, renderErr := manifest.Render(gate, manifest.RenderInput{
 			ComponentName: ref.Name,
-			Values: map[string]any{
-				"subscriptionName":      target.Name,
-				"subscriptionNamespace": target.Namespace,
-			},
+			Namespace:     ref.Namespace,
+			ChartName:     ref.EffectiveChart(),
+			ChartVersion:  deployer.NormalizeVersionWithDefault(helmutil.ChartVersion(ref.Source, ref.Version)),
+			Values:        gateValues,
 		})
 		if renderErr != nil {
-			return nil, nil, errors.PropagateOrWrap(renderErr, errors.ErrCodeInvalidRequest, "render cert-manager fallback gate")
+			return nil, nil, errors.PropagateOrWrap(renderErr, errors.ErrCodeInvalidRequest, "render cert-manager readiness gate")
 		}
 		return rendered, target, nil
 	}
-	if len(validation.IsDNS1123Subdomain(sub.Spec.StartingCSV)) > 0 {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "invalid Subscription startingCSV for "+ref.Name+" readiness")
+	if customGate {
+		return gate, target, nil
 	}
-	return fmt.Appendf(nil, pinnedOLMReadinessTest, ref.Name, target.Name, target.Namespace, sub.Spec.StartingCSV), target, nil
+	return gate, nil, nil
 }
 
 // findOLMReadinessSubscription looks at each document of the same post

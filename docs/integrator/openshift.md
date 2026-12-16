@@ -191,12 +191,15 @@ package or namespace, provide a matching gate at
 A custom gate replaces the generated exact-CSV check, including for a Manual
 pin. Remove an older override when switching to a Manual pin to use the
 built-in check. To read a Subscription from a custom gate, assert the rendered
-Subscription by name and namespace. The gate can get that one object.
+Subscription by name and namespace. The gate can get that one object. A copy
+of the built-in cert-manager fallback can keep its Subscription template fields.
+They resolve to the rendered Subscription.
 
 If an existing cluster stays on a CSV different from the Manual pin, the gate
-fails after up to 90 minutes and the deployment stops. Check the installed
-version and pending InstallPlans as [Existing installs](#existing-installs)
-describes. The local OLM charts render their Subscriptions at bundle time.
+fails after up to 90 minutes. By default, `deploy.sh` retries that release
+once and stops if it still fails. With `--best-effort`, the script can
+continue to the operand. Check the installed version and pending InstallPlans
+as [Existing installs](#existing-installs) describes. The local OLM charts render their Subscriptions at bundle time.
 Set the Subscription values, operator namespace and NFD's `openshiftVersion`
 with `aicr bundle --set` so the chart and its gate use the same inputs.
 
@@ -205,19 +208,34 @@ and CR folders. Helm waits for its Job to pass or time out. When running without
 readiness hooks, verify the installed CSV as [Approving the install](#approving-the-install)
 describes before applying the CRs.
 
-With Argo CD, a selective sync back to an earlier pin can reuse the successful
-Job for that pin if the Job was never replaced during the intervening sync.
-Before resuming operand reconciliation, confirm the Subscription and its
-installed CSV as [Approving the install](#approving-the-install) describes.
-If the old Job remains, delete it and sync the readiness Application again
-so the gate evaluates current state:
+With Argo CD, selective sync can retain the readiness Job from an earlier
+pin or keep a failed Job after the InstallPlan is approved. Keep operand
+reconciliation on hold while you check the Subscription and its installed CSV
+as [Approving the install](#approving-the-install) describes. Once it reports
+the pinned CSV, delete the retained Job and sync the readiness Application
+again so the gate evaluates current state:
 
 ```bash
 oc delete job "<olm-component>-readiness-gate" -n "<operator-namespace>"
 argocd app sync "<readiness-application>"
 ```
 
-Reverting the bundle does not downgrade the installed operator. See
+With Terraform, an interrupted apply can change the installed CSV while the
+readiness release still reflects the previous bundle. A later plan that
+restores that bundle can leave the readiness release unchanged. Keep operand
+changes on hold and verify the live pin, then replace the readiness release
+to rerun the Helm hook. Use the resource address from the generated bundle's
+README. To run the gate and its prerequisites first, use:
+
+```bash
+READINESS_RELEASE='module.<label>.helm_release.readiness[0]'
+terraform apply -target="${READINESS_RELEASE}" -replace="${READINESS_RELEASE}"
+```
+
+Review the targeted plan, including its prerequisite changes, before applying.
+Resume the full apply after the gate passes.
+
+Reverting the bundle keeps the installed operator at its current version. See
 [Existing installs](#existing-installs) for an installed CSV newer than the pin
 and [#4433](https://github.com/NVIDIA/aicr/issues/4433) for related readiness
 Job lifecycle work.

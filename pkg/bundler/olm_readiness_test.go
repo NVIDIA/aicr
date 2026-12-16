@@ -187,12 +187,13 @@ func TestMake_OCPReadinessWithDeployers(t *testing.T) {
 func TestMake_OCPCertManagerReadiness(t *testing.T) {
 	const component = certManagerOLMComponent
 	for _, tc := range []struct {
-		name, approval  string
-		renamed, custom bool
+		name, approval          string
+		renamed, custom, copied bool
 	}{
 		{name: "built-in Automatic gate", approval: "Automatic"},
 		{name: "built-in Automatic gate with renamed Subscription", approval: "Automatic", renamed: true},
 		{name: "custom gate with Manual pin", approval: "Manual", renamed: true, custom: true},
+		{name: "modified copy of fallback with Manual pin", approval: "Manual", renamed: true, copied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
@@ -233,6 +234,12 @@ spec:
               status:
                 (installedCSV != ''): true
 `, name, namespace)
+				}
+				if tc.copied {
+					path := "components/" + component + "/readiness.yaml"
+					fallback, readErr := recipe.GetEmbeddedFS().ReadFile(path)
+					require.NoError(t, readErr)
+					files[path] = append(fallback, []byte("\n# copied fallback override\n")...)
 				}
 				result.BindDataProvider(dataDirProvider(t, providertest.WriteDir(t, files)))
 			}
@@ -336,6 +343,16 @@ func TestMake_OCPReadinessUsesBundleTimePin(t *testing.T) {
 	})
 }
 
+func TestCertManagerReadinessRequiresSubscription(t *testing.T) {
+	const path = "components/" + certManagerOLMComponent + "/readiness.yaml"
+	gate, err := recipe.GetEmbeddedFS().ReadFile(path)
+	require.NoError(t, err)
+	ref := recipe.ComponentRef{Name: certManagerOLMComponent, Namespace: certManagerOLMComponent}
+	_, _, err = pinOLMReadiness(t.Context(), ref, path, gate, nil, nil)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	require.ErrorContains(t, err, "requires a Subscription")
+}
+
 func TestOLMReadinessSubscriptionValidation(t *testing.T) {
 	const component = "nfd-ocp-olm"
 	const gatePath = "components/" + component + "/readiness.yaml"
@@ -373,6 +390,20 @@ spec:
 		require.Contains(t, string(test), `installedCSV: "nfd.4.20.0-2"`)
 		require.Equal(t, "nfd", target.Name)
 		require.Equal(t, "release-ns", target.Namespace)
+	})
+	t.Run("Subscription kind in another API group is ignored", func(t *testing.T) {
+		unrelated := strings.Replace(subscription, "operators.coreos.com/v1alpha1", "example.com/v1alpha1", 1)
+		test, err := render(unrelated+"---\n"+subscription, nil)
+		require.NoError(t, err)
+		require.Contains(t, test, `installedCSV: "nfd.4.20.0-2"`)
+	})
+	t.Run("cancelled manifest scan", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		ref := recipe.ComponentRef{Name: component, Namespace: "release-ns"}
+		_, err := findOLMReadinessSubscription(ctx, ref, nil, map[string][]byte{subPath: []byte(subscription)})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+		require.ErrorContains(t, err, "finding Subscription")
 	})
 	t.Run("multiple Subscriptions are ambiguous", func(t *testing.T) {
 		_, err := render(subscription+"---\n"+subscription, nil)
