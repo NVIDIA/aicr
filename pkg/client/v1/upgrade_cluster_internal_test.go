@@ -902,11 +902,12 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 }
 
 // TestUpgradeCheckWarnsOnUnattributedRemovals runs the warning through
-// UpgradeCheck itself for each reader shape: helm and helmfile announce
-// the unattributed component by name, an Argo CD read stays silent, and a
-// run whose only unattributed-looking row is unproven stays silent
-// because the row already carries its diagnostic. Not parallel: it swaps
-// the package-level warning hook.
+// UpgradeCheck itself for every deployer in the table: helm, helmfile,
+// terraform, flux and fleet announce the unattributed component by name,
+// the Argo CD read path (argocd and argocd-helm) stays silent, and a run
+// whose only unattributed-looking row is unproven stays silent because
+// the row already carries its diagnostic. Not parallel: it swaps the
+// package-level warning hook.
 func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals

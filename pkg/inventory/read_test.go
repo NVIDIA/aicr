@@ -613,6 +613,17 @@ func TestInstalledVersions(t *testing.T) {
 			wantStamped: map[string]bool{"cert-manager": true},
 		},
 		{
+			// The same stamped folder targeting another namespace records
+			// nothing about this install, even though both records sit in
+			// the same flux storage namespace.
+			name: "a stamped flux injected folder targeting another namespace does not stamp the chosen install", deployer: DeployerFlux, comps: comps,
+			records: []installedRelease{
+				fluxRec("tenant-a-cert-manager-post", "tenant-a", stamp("v0.23.0")),
+				fluxRec("cert-manager-system-cert-manager", "cert-manager-system", nil),
+			},
+			want: map[string]string{"cert-manager": "v25.3.3"},
+		},
+		{
 			name: "two tenants resolve against the component namespace", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("gpu-operator", "tenant-a", "deployed", "v24.9.0", nil),
@@ -805,7 +816,9 @@ func TestInstalledVersions(t *testing.T) {
 		},
 		{
 			// A stamped record whose newest revision never deployed still
-			// proves AICR installed the component, at no version.
+			// records provenance, so the component remains marked
+			// stamped, at no version. A stamp is recorded provenance,
+			// not proof AICR installed it.
 			name: "a stamped failed release marks its component stamped", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("cert-manager", "cert-manager-system", "failed", "0.1.0", stamp("1.20.2")),
