@@ -214,3 +214,26 @@ func TestSetScaleCleanupLeavesTheStatus(t *testing.T) {
 		t.Errorf("status = %q, want %q", status, StatusPassed)
 	}
 }
+
+// EditScaleRecord is how a caller changes one field without restating the
+// rest. SetScaleCleanup replaces the residue by design; an edit that means
+// only "nobody read this" must not discard the names the pod did report.
+func TestEditScaleRecordLeavesTheFieldsItDoesNotSet(t *testing.T) {
+	b := NewBuilder("aicr", "test", "scale")
+	b.AddResult(&ValidatorResult{Name: "scenario", Phase: "scale", Scale: &ScaleResult{
+		Cleanup: ScaleCleanupResidue,
+		Residue: []string{"aicr-scale-a-0001"},
+	}})
+
+	b.EditScaleRecord("scenario", "scale", func(record *ScaleResult) {
+		record.Cleanup = ScaleCleanupUnreadable
+	})
+
+	got := b.Build().Results.Tests[0].Scale
+	if got.Cleanup != ScaleCleanupUnreadable {
+		t.Errorf("cleanup = %q, want %q", got.Cleanup, ScaleCleanupUnreadable)
+	}
+	if len(got.Residue) != 1 || got.Residue[0] != "aicr-scale-a-0001" {
+		t.Errorf("residue = %v, want the names the pod reported", got.Residue)
+	}
+}
