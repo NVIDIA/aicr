@@ -15,12 +15,14 @@
 package job
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/validator/ctrf"
 )
@@ -521,5 +523,61 @@ func TestSanitizeScaleResultCapsEveryList(t *testing.T) {
 	// observations out of the record by appending.
 	if s.scale.ObservedLoad[0].Name != "0" {
 		t.Errorf("observedLoad[0].name = %q, want the first entry kept", s.scale.ObservedLoad[0].Name)
+	}
+}
+
+// TestExecutionStateRespectsAnInterruptedRun pins that the orchestrator does
+// not blame the cluster for a run it stopped itself. Continuity is what
+// licenses the never-started claim, and an operator's Ctrl-C truncates the
+// observation window to however much of the run had elapsed — a pod that had
+// not started yet may have been seconds away.
+//
+// A deadline expiry is the opposite case and must still yield never-started:
+// the orchestrator waited exactly as long as it promised to.
+func TestExecutionStateRespectsAnInterruptedRun(t *testing.T) {
+	whole := pod.JobExecution{Continuous: true, SawRunning: false}
+
+	tests := []struct {
+		name     string
+		cause    error
+		stamped  bool
+		observed pod.JobExecution
+		want     string
+	}{
+		{
+			name:     "a deadline still licenses never-started",
+			cause:    context.DeadlineExceeded,
+			observed: whole,
+			want:     ctrf.ScaleExecutionNeverStarted,
+		},
+		{
+			name:     "an interrupted run cannot claim never-started",
+			cause:    errors.New(errors.ErrCodeCanceled, "interrupted"),
+			observed: whole,
+			want:     ctrf.ScaleExecutionUnknown,
+		},
+		{
+			name:     "a bare context cancellation cannot either",
+			cause:    context.Canceled,
+			observed: whole,
+			want:     ctrf.ScaleExecutionUnknown,
+		},
+		{
+			name:     "the stamp survives an interruption",
+			cause:    context.Canceled,
+			stamped:  true,
+			observed: whole,
+			want:     ctrf.ScaleExecutionStarted,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &Deployer{execution: tt.observed, sawResultStamp: tt.stamped}
+			got := ClassifyExecution(d.sawResultStamp, d.observationFor(tt.cause))
+			if got != tt.want {
+				t.Errorf("execution = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
