@@ -159,46 +159,45 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 // captureValidatorOutput so the trust rules below can be exercised against a
 // log the orchestrator never had to fetch.
 func (d *Deployer) applyLogSentinels(result *ctrf.ValidatorResult, logs, podName string) {
-	{
-		var s sentinels
-		s, result.Stdout = processValidatorLogs(logs, d.resultNonce)
-		result.Extra, result.RuntimeProvenance = s.extra, s.prov
-		// The nonce alone, deliberately: it is the half of the stamp that
-		// reaches the validator container and nothing outside it, while the
-		// resultSchema value is just text any relayed output could carry.
-		// It is not a secret from the container's own children (see
-		// ClassifyExecution), only from everything beyond the pod. Image and platform lines want both, because
-		// the schema also says the runner's contract is new enough to have
-		// meant them; execution means only "this container wrote this".
-		d.sawResultStamp = d.resultNonce != "" && s.nonce == d.resultNonce
-		// The scale record is nonce-gated on its OWN line, not on the stamp:
-		// the stamp is written once before the check runs, while a scale
-		// line can be relayed from any process the check starts, and the
-		// last one wins. parseSentinels has already dropped every line whose
-		// nonce is not the Job's, so what survives here the container wrote.
-		result.Scale = s.scale
-		if !ctrf.TrustsReportedImages(s.schema) || d.resultNonce == "" || s.nonce != d.resultNonce {
-			if len(s.images) > 0 || s.platform != "" {
-				// Quoted and capped, since an unstamped log can take the
-				// stamp from relayed text.
-				slog.Warn("ignoring image and platform lines without the runner's result stamp",
-					"pod", podName, "resultSchema", strconv.Quote(s.schema[:min(len(s.schema), defaults.ValidatorMaxStdoutLineLength)]),
-					"nonceMatches", d.resultNonce != "" && s.nonce == d.resultNonce)
-			}
-			s.images, s.platform, s.inputVersion = nil, "", ""
+	var s sentinels
+	s, result.Stdout = processValidatorLogs(logs, d.resultNonce)
+	result.Extra, result.RuntimeProvenance = s.extra, s.prov
+	// The nonce alone, deliberately: it is the half of the stamp that
+	// reaches the validator container and nothing outside it, while the
+	// resultSchema value is just text any relayed output could carry.
+	// It is not a secret from the container's own children (see
+	// ClassifyExecution), only from everything beyond the pod. Image and
+	// platform lines want both, because the schema also says the runner's
+	// contract is new enough to have meant them; execution means only
+	// "this container wrote this".
+	d.sawResultStamp = d.resultNonce != "" && s.nonce == d.resultNonce
+	// The scale record is nonce-gated on its OWN line, not on the stamp:
+	// the stamp is written once before the check runs, while a scale
+	// line can be relayed from any process the check starts, and the
+	// last one wins. parseSentinels has already dropped every line whose
+	// nonce is not the Job's, so what survives here the container wrote.
+	result.Scale = s.scale
+	if !ctrf.TrustsReportedImages(s.schema) || d.resultNonce == "" || s.nonce != d.resultNonce {
+		if len(s.images) > 0 || s.platform != "" {
+			// Quoted and capped, since an unstamped log can take the
+			// stamp from relayed text.
+			slog.Warn("ignoring image and platform lines without the runner's result stamp",
+				"pod", podName, "resultSchema", strconv.Quote(s.schema[:min(len(s.schema), defaults.ValidatorMaxStdoutLineLength)]),
+				"nonceMatches", d.resultNonce != "" && s.nonce == d.resultNonce)
 		}
-		result.InputVersion = parseInputVersion(s.inputVersion)
-		if len(result.Images) == 1 {
-			result.Images[0].Platform = s.platform
-		}
-		reported := s.images
-		if room := max(defaults.ValidatorMaxImageRecords-len(result.Images), 0); len(reported) > room {
-			slog.Warn("dropping validator image records over the cap",
-				"pod", podName, "dropped", len(reported)-room, "cap", defaults.ValidatorMaxImageRecords)
-			reported = reported[:room]
-		}
-		result.Images = append(result.Images, reported...)
+		s.images, s.platform, s.inputVersion = nil, "", ""
 	}
+	result.InputVersion = parseInputVersion(s.inputVersion)
+	if len(result.Images) == 1 {
+		result.Images[0].Platform = s.platform
+	}
+	reported := s.images
+	if room := max(defaults.ValidatorMaxImageRecords-len(result.Images), 0); len(reported) > room {
+		slog.Warn("dropping validator image records over the cap",
+			"pod", podName, "dropped", len(reported)-room, "cap", defaults.ValidatorMaxImageRecords)
+		reported = reported[:room]
+	}
+	result.Images = append(result.Images, reported...)
 }
 
 // observationFor returns the execution observation as the given wait cause
@@ -585,7 +584,10 @@ func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
 			parsed, nonce, ok := parseScaleSentinel(payload, scaleDropped == 0)
 			switch {
 			case ok && wantNonce != "" && nonce == wantNonce:
-				s.scale, s.scaleNonce = parsed, nonce
+				// Sanitized only here, for the one record the Job credits:
+				// what it clamps it reports, and a pod must not be able to
+				// choose how many of those lines the operator reads.
+				s.scale, s.scaleNonce = sanitizeScaleResult(parsed), nonce
 			case ok:
 				if scaleDropped == 0 {
 					slog.Warn("ignoring scale record without the Job's result nonce")

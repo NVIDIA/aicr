@@ -1672,7 +1672,8 @@ const (
 
 	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
 	// result, and the pending-execution reason and message appended to a
-	// termination message.
+	// termination message. A truncated field carries a note saying so, so
+	// the rendered field runs about truncationNoteReserve bytes past this.
 	ScaleMaxResultFieldBytes = 512
 
 	// ValidatorLogReadAttempts is how many times the orchestrator reads a
