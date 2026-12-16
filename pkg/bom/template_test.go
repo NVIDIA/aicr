@@ -139,6 +139,8 @@ spec:
       args: ["--trailing"]
     - name: digestonly
       image: example.com/digestonly@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b
+    - name: both
+      image: example.com/both:v3@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b
 `
 
 func TestDeclaredImageResolve(t *testing.T) {
@@ -200,6 +202,7 @@ func TestDeclaredImageResolve(t *testing.T) {
 		{"imageTag of an image with only a digest", `example.com/x:{{imageTag "digestonly"}}`, "",
 			`container digestonly image "example.com/digestonly@sha256:` +
 				`7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b" has no tag`},
+		{"imageTag of an image with a tag and a digest", `example.com/x:{{imageTag "both"}}`, "example.com/x:v3", ""},
 		{"imageTag differing across containers", `example.com/x:{{imageTag "job"}}`, "",
 			`image of container job to 2 values ["v1" "v2"]`},
 		{"imageTag of no container", `example.com/x:{{imageTag "nope"}}`, "", "sets no image of container nope"},
