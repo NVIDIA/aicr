@@ -107,9 +107,10 @@ transitions:
     to: "0.4.0"
     verdict: manual
     summary: >-
-      Watchdog exporters now use a blueprint that ignores overrides at the
-      old paths. The node collector needs writable host storage for log
-      checkpoints by default.
+      Exporters that send to the watchdog now use a blueprint and ignore
+      overrides for the node collector's otlp_grpc/watchdog and the
+      non-watchdog sidecars' otlp_grpc. The node collector needs writable
+      host storage for log checkpoints by default.
     stepsByDeployer:
       - deployers: [helmfile, terraform, fleet]
         steps:

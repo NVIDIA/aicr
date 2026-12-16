@@ -5125,7 +5125,9 @@ Secret names before uninstalling without hooks.
 
 Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
 `os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
-the namespace and the `opentelemetry.io` CRDs.
+the namespace, the `opentelemetry.io` CRDs and the `/var/lib/nktp/log-checkpoints`
+directory on each node. When retiring NKTP, remove that directory from each
+node after its collector stops.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
 
