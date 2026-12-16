@@ -3141,6 +3141,7 @@ Downstream goldens are built from the committed `phases.json`, so the first comm
 Each pull request that changes a baseline golden on purpose adds one line here: the pull request, the scenarios it changes, and why.
 
 - #4694, ADR-034 step 3: reason codes and the outcome field. `fail-fast` and `no-cluster` list only declared checks, with those codes; `goroutine-panic-stamped` records `crashed` (outcome `indeterminate`), `exit-2-unstamped` `unattributed` (`skipped`), `interrupted` `canceled`, and `timeout` `failReason: deadline-exceeded` (`indeterminate`); `all-skipped-live-phase` performance reads `skipped`. Every `report.json` and bundled CTRF report carries the outcome, predicates record redaction `v18` with new CTRF digests, and CNCF requirement reasons change with the codes. No exit code changes.
+- #4472, ADR-033 phase two: the minimal-evidence policy omits the per-test scale record. Every `verify.json` and `predicate.json` records redaction `v19` and lists `ctrf.tests.omit:scale` among the applied rules, and the CNCF submission READMEs name `minimal` `v19`. No scenario's verdict, outcome or exit code changes.
 
 ## Testing checklist
 

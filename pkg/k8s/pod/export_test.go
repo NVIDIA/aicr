@@ -30,6 +30,12 @@ func (o *JobPodObserver) LastForTest() *corev1.Pod {
 	return o.last
 }
 
+// SnapshotForTest returns what the execution observer has established so far
+// without stopping it.
+func (o *JobExecutionObserver) SnapshotForTest() JobExecution {
+	return o.snapshot()
+}
+
 // SetJobWatchResumeBackoffForTest shortens the watch resume backoff and returns
 // a restore func. Tests using it must not run in parallel.
 func SetJobWatchResumeBackoffForTest(d time.Duration) func() {

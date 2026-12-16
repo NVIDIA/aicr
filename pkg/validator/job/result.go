@@ -201,10 +201,41 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 	case logErr != nil:
 		slog.Warn("failed to capture pod logs", "pod", podName, "error", logErr)
 	case logs != "":
+		stamped = d.applyLogSentinels(result, logs, podName)
+	}
+	return stamped
+}
+
+// applyLogSentinels folds the sentinel payloads of logs into result and
+// records on d whether the logs carried the Job's result nonce. It reports
+// whether they carried the runner's stamp: that nonce and a resultSchema that
+// passes ctrf.TrustsReportedImages. Split from
+// captureValidatorOutput so the trust rules below can be exercised against a
+// log the orchestrator never had to fetch.
+func (d *Deployer) applyLogSentinels(result *ctrf.ValidatorResult, logs, podName string) (stamped bool) {
+	{
 		var s sentinels
 		s, result.Stdout = processValidatorLogs(logs)
 		result.Extra, result.RuntimeProvenance = s.extra, s.prov
-		stamped = ctrf.TrustsReportedImages(s.schema) && d.resultNonce != "" && s.nonce == d.resultNonce
+		// The nonce alone, deliberately: it is the unforgeable half of the
+		// stamp, since only the validator container can read it from its
+		// environment, while the resultSchema value is just text any relayed
+		// output could carry. Image and platform lines want both, because
+		// the schema also says the runner's contract is new enough to have
+		// meant them; execution means only "this container wrote this".
+		d.sawResultStamp = d.resultNonce != "" && s.nonce == d.resultNonce
+		// The scale record is nonce-gated on its OWN line, not on the stamp:
+		// the stamp is written once before the check runs, while a scale
+		// line can be relayed from any process the check starts, and the
+		// last one wins. Only the validator container can read the nonce, and
+		// publishStamps unsets it before the check runs, so a relayed line
+		// cannot carry it. It is the record step 3 signs.
+		if s.scale != nil && (d.resultNonce == "" || s.scaleNonce != d.resultNonce) {
+			slog.Warn("ignoring scale record without the Job's result nonce", "pod", podName)
+			s.scale = nil
+		}
+		result.Scale = s.scale
+		stamped = ctrf.TrustsReportedImages(s.schema) && d.sawResultStamp
 		if !stamped {
 			if len(s.images) > 0 || s.platform != "" {
 				// Quoted and capped, since an unstamped log can take the
@@ -473,6 +504,7 @@ func (d *Deployer) jobFailedCondition(ctx context.Context) (*batchv1.Job, batchv
 
 var sentinelPrefixes = []string{
 	ctrf.ExtraLinePrefix, ctrf.ProvenanceLinePrefix, ctrf.ImageLinePrefix, ctrf.PlatformLinePrefix,
+	ctrf.ScaleLinePrefix,
 }
 
 // sentinels holds the payloads parseSentinels reads from a validator's
@@ -496,6 +528,12 @@ type sentinels struct {
 	inputVersion string
 	// prov is the last provenance record carrying both digests, or nil.
 	prov *ctrf.RuntimeProvenance
+	// scale is the last scale record that parsed, sanitized, or nil. It is
+	// credited only when scaleNonce is the Job's own nonce.
+	scale *ctrf.ScaleResult
+	// scaleNonce is the nonce that same line claimed. Empty when no scale
+	// line parsed.
+	scaleNonce string
 	// images holds, in order, every record that passes ctrf.PodImage.Valid.
 	images []ctrf.PodImage
 	// platform is the platform the validator's platform lines agree on (see
@@ -583,6 +621,12 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 			platforms.Add(payload)
 			continue
 		}
+		if payload, ok := strings.CutPrefix(line, ctrf.ScaleLinePrefix); ok {
+			if parsed, nonce, ok := parseScaleSentinel(payload); ok {
+				s.scale, s.scaleNonce = parsed, nonce
+			}
+			continue
+		}
 		kept = append(kept, line)
 	}
 	s.platform = platforms.Platform()
@@ -610,7 +654,21 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 // treated as a timeout for backward compatibility. When no pod can be read,
 // the message says the pod never reached running state only if the lookup
 // confirmed none exists; a failed lookup is reported as such.
+// When Config.ObserveExecution is set, a bounded " (execution ...)" suffix is
+// appended naming what the orchestrator established about whether the
+// container ever ran. The wording the paragraphs above pin is unchanged — the
+// suffix only follows it — and nothing is appended for a run that did not ask
+// for the observation.
 func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
+	result := d.handleTimeout(ctx, waitCause)
+	if d.config.ObserveExecution {
+		result.TerminationMsg = appendExecution(result.TerminationMsg,
+			ClassifyExecution(d.sawResultStamp, d.execution), d.execution)
+	}
+	return result
+}
+
+func (d *Deployer) handleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
 	result := d.newResult()
 
 	// Try to find the pod

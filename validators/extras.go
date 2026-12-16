@@ -68,6 +68,27 @@ func EmitImage(img ctrf.PodImage) error {
 	return emitSentinel(ctrf.ImageLinePrefix, img, false, "image")
 }
 
+// scaleNonce is the v1.ResultNonceEnv value publishStamps read, which
+// EmitScaleResult stamps on every scale line so the orchestrator can tell a
+// line this process wrote from one it relayed. Set once, before the check
+// runs and before publishStamps unsets the variable, so a process the check
+// starts can neither read it nor reach this copy. Empty in a binary that did
+// not stamp, whose scale lines the orchestrator then drops.
+var scaleNonce string
+
+func setScaleNonce(nonce string) { scaleNonce = nonce }
+
+// EmitScaleResult writes a scale scenario's ctrf.ScaleResult as a single JSON
+// line prefixed with ctrf.ScaleLinePrefix and the result nonce, which only
+// this process can supply. The orchestrator parses the last valid one whose
+// nonce is the Job's into ctrf.TestResult.Scale, after stripping the fields
+// it owns — the definition digest, the runner identity, the interpretation
+// version and the execution state — and bounding every list and string, so a
+// check only reports what it observed. A nil record is a no-op.
+func EmitScaleResult(s *ctrf.ScaleResult) error {
+	return emitSentinel(ctrf.ScaleLinePrefix+scaleNonce+" ", s, s == nil, "scale result")
+}
+
 func emitSentinel(prefix string, payload any, empty bool, what string) error {
 	if empty {
 		return nil

@@ -361,6 +361,46 @@ func TestValidatorTimeoutRelationships(t *testing.T) {
 	}
 }
 
+// TestScaleResultBoundConstants pins the bounds applied to a pod-supplied
+// scale result. Each must be positive, or the orchestrator would keep nothing
+// a check reported.
+func TestScaleResultBoundConstants(t *testing.T) {
+	tests := []struct {
+		name  string
+		value int
+	}{
+		{"ScaleResultMaxBytes", ScaleResultMaxBytes},
+		{"ScaleMaxResultEntries", ScaleMaxResultEntries},
+		{"ScaleMaxResidueEntries", ScaleMaxResidueEntries},
+		{"ScaleMaxResultFieldBytes", ScaleMaxResultFieldBytes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.value <= 0 {
+				t.Errorf("%s (%d) must be positive", tt.name, tt.value)
+			}
+		})
+	}
+	// Residue is a diagnostic sample taken alongside a cleanup state that
+	// already reports that residue remains, so it is never the larger cap.
+	if ScaleMaxResidueEntries > ScaleMaxResultEntries {
+		t.Errorf("ScaleMaxResidueEntries (%d) must not exceed ScaleMaxResultEntries (%d)",
+			ScaleMaxResidueEntries, ScaleMaxResultEntries)
+	}
+	// One bounded field must fit inside a whole bounded record, or the field
+	// bound could never bind.
+	if ScaleMaxResultFieldBytes >= ScaleResultMaxBytes {
+		t.Errorf("ScaleMaxResultFieldBytes (%d) must be below ScaleResultMaxBytes (%d)",
+			ScaleMaxResultFieldBytes, ScaleResultMaxBytes)
+	}
+	// The execution suffix HandleTimeout appends carries a bounded reason and
+	// message, and must still leave room for the message it follows.
+	if 2*ScaleMaxResultFieldBytes >= ValidatorMaxTerminationMsgBytes {
+		t.Errorf("two ScaleMaxResultFieldBytes fields (%d) must fit well inside ValidatorMaxTerminationMsgBytes (%d)",
+			2*ScaleMaxResultFieldBytes, ValidatorMaxTerminationMsgBytes)
+	}
+}
+
 // TestValidationSweepMinAgeInvariant guards the `aicr sweep` age floor: an
 // object younger than ValidationSweepMinAge may still belong to a live
 // validation run, so the floor must exceed ValidationOperationTimeout — the
