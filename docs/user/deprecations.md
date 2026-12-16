@@ -527,10 +527,11 @@ set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
 
 `aicr snapshot --discover-network` skips the `NetworkTopology` measurement
 when discovery fails, for example when no `nic-configuration-daemon` is
-running, access is denied, or discovery times out. `--cluster-config` does the
-same for a file that cannot be read or parsed. The snapshot is written without
-the measurement and the command exits 0. The same applies to the Go SDK's
-`Client.CollectSnapshot` with `DiscoverNetwork` set.
+running, access is denied, or discovery times out, and when discovery finds
+no east-west NIC group on the selected nodes. `--cluster-config` does the
+same for a file that cannot be read or parsed, or that holds no group. The
+snapshot is written without the measurement and the command exits 0. The same
+applies to the Go SDK's `Client.CollectSnapshot` with `DiscoverNetwork` set.
 
 Through v1.x that result is kept, and the run warns: the agent logs the
 warning, and the process that deployed it logs it again when the returned
@@ -539,9 +540,9 @@ snapshot has no `NetworkTopology`, so a Go SDK caller sees it in its own
 because the flag is an explicit request for the fabric data.
 
 A run with `--bootstrap-nic-daemon` (`BootstrapNICDaemon` in the Go SDK)
-already fails when discovery fails, whatever the agent image: the process
-that deployed the agent returns an error when the snapshot has no
-`NetworkTopology`. The flag is new, so no earlier result changes.
+already fails when discovery fails or finds no group, whatever the agent
+image: the process that deployed the agent returns an error when the snapshot
+has no `NetworkTopology`. The flag is new, so no earlier result changes.
 
 **What to do.** Treat the warning as a failed run. For `--discover-network`,
 check that the Network Operator's `nic-configuration-daemon` is Ready on the

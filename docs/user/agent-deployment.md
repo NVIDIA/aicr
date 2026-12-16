@@ -730,8 +730,9 @@ and pods (already granted) and the `NicDevice` objects an existing
 `nic-configuration-daemon` publishes; it never creates, patches, deletes, or
 execs. A daemon node without a `NicDevice` fails the collector rather than
 being probed. A failed discovery, including one on a cluster that has no
-`nic-configuration-daemon`, skips the `NetworkTopology` measurement with a
-warning and the snapshot is still written. That result is
+`nic-configuration-daemon`, and a discovery that finds no east-west NIC group
+on the selected nodes skip the `NetworkTopology` measurement with a warning
+and the snapshot is still written. That result is
 [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails)
 and fails the snapshot from v2.0.0. With `--bootstrap-nic-daemon` a failed
 discovery fails the snapshot now, as does one that finds no east-west NIC
