@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"testing"
@@ -31,8 +32,9 @@ import (
 )
 
 // TestOCIPackagingIntegration packs the output of the real DefaultBundler into an
-// OCI layout with the test packaging helper, and checks the manifest's artifact
-// type, its single layer and the bundle files it holds.
+// OCI layout with the test packaging helper. It checks that the bundler wrote the
+// bundle files, then the manifest's artifact type, its single layer and the
+// bundle files it holds.
 func TestOCIPackagingIntegration(t *testing.T) {
 	ctx := context.Background()
 
@@ -69,8 +71,16 @@ func TestOCIPackagingIntegration(t *testing.T) {
 		t.Fatalf("Bundler.Make() had errors: %v", output.Errors)
 	}
 
-	if _, statErr := os.Stat(bundleOutputDir); os.IsNotExist(statErr) {
-		t.Fatalf("Bundler did not create output directory")
+	expectedFiles := []string{
+		"README.md",
+		"deploy.sh",
+		"checksums.txt",
+	}
+
+	for _, name := range expectedFiles {
+		if _, statErr := os.Stat(filepath.Join(bundleOutputDir, name)); statErr != nil {
+			t.Fatalf("Bundler did not write %s: %v", name, statErr)
+		}
 	}
 
 	t.Logf("Bundler created %d files in %s", output.TotalFiles, bundleOutputDir)
@@ -105,12 +115,6 @@ func TestOCIPackagingIntegration(t *testing.T) {
 	fileNames := make([]string, 0, len(extractedFiles))
 	for name := range extractedFiles {
 		fileNames = append(fileNames, name)
-	}
-
-	expectedFiles := []string{
-		"README.md",
-		"deploy.sh",
-		"checksums.txt",
 	}
 
 	sort.Strings(fileNames)
