@@ -184,6 +184,7 @@ func TestBuildSummaryPhaseOrderMatchesValidator(t *testing.T) {
 		Deployment:  phase("dep"),
 		Performance: phase("perf"),
 		Conformance: phase("conf"),
+		Scale:       &recipe.ScalePhase{Checks: []string{"scale"}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -192,12 +193,15 @@ func TestBuildSummaryPhaseOrderMatchesValidator(t *testing.T) {
 	for _, p := range summary.Validation {
 		got = append(got, p.Name)
 	}
-	want := make([]string, 0, 1+len(validator.PhaseOrder))
+	want := make([]string, 0, 2+len(validator.PhaseOrder))
 	want = append(want, recipe.SummaryPhaseReadiness)
 	for _, p := range validator.PhaseOrder {
 		want = append(want, string(p))
 	}
+	// Scale is outside PhaseOrder: the default run never includes it, so the
+	// summary lists it after every phase that is.
+	want = append(want, string(validator.PhaseScale))
 	if !slices.Equal(got, want) {
-		t.Errorf("summary phase order = %v, want readiness then validator.PhaseOrder %v", got, want)
+		t.Errorf("summary phase order = %v, want readiness, validator.PhaseOrder, then scale %v", got, want)
 	}
 }

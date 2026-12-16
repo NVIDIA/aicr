@@ -31,13 +31,15 @@ func TestCompareImages(t *testing.T) {
 		tagOnly  = "listed by tag only, so the mirror holds the digest the tag had at mirror time"
 		withDig  = "listed with a digest, so whether the mirror serves the tag depends on the mirror tool"
 		otherRep = "digest listed only under example.com/a/copy, example.com/b/copy"
+		// The parse error of github.com/distribution/reference for "Bad:Ref:1".
+		badRefCause = "invalid reference format: repository name (library/Bad) must be lowercase"
 	)
 	tests := []struct {
 		name      string
 		listed    []string
 		requested []string
 		want      []ImageCoverage
-		wantMsg   string // empty when no error is expected
+		wantMsg   string // the whole error text, empty when no error is expected
 	}{
 		{
 			name:   "digest pull, repository and digest listed",
@@ -92,25 +94,23 @@ func TestCompareImages(t *testing.T) {
 			want: []ImageCoverage{{Image: tagged, Coverage: CoverageMissing}},
 		},
 		{
-			name:   "references normalize, an untagged one to latest, and each prints once",
-			listed: []string{"busybox:latest", "alpine", "nats:2.10"},
-			requested: []string{"busybox", "docker.io/library/alpine:latest", "nats:2.10",
-				"docker.io/library/nats:2.10"},
+			name:      "references normalize, an untagged one to latest, and each prints once",
+			listed:    []string{"alpine", "nats:2.10"},
+			requested: []string{"docker.io/library/alpine:latest", "nats:2.10", "docker.io/library/nats:2.10"},
 			want: []ImageCoverage{
 				{Image: "docker.io/library/alpine:latest", Coverage: CoverageCovered},
-				{Image: "docker.io/library/busybox:latest", Coverage: CoverageCovered},
 				{Image: "docker.io/library/nats:2.10", Coverage: CoverageCovered},
 			},
 		},
 		{
 			name:   "invalid listed reference",
 			listed: []string{"Bad:Ref:1"}, requested: []string{tagged},
-			wantMsg: `mirror list image "Bad:Ref:1"`,
+			wantMsg: `[INVALID_REQUEST] mirror list image "Bad:Ref:1": ` + badRefCause,
 		},
 		{
 			name:   "invalid requested reference",
 			listed: []string{tagged}, requested: []string{"Bad:Ref:1"},
-			wantMsg: `requested image "Bad:Ref:1"`,
+			wantMsg: `[INVALID_REQUEST] requested image "Bad:Ref:1": ` + badRefCause,
 		},
 	}
 	for _, tt := range tests {
@@ -118,6 +118,9 @@ func TestCompareImages(t *testing.T) {
 			got, err := CompareImages(tt.listed, tt.requested)
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+				if err != nil && err.Error() != tt.wantMsg {
+					t.Errorf("CompareImages() error = %q, want %q", err.Error(), tt.wantMsg)
+				}
 				return
 			}
 			if err != nil {

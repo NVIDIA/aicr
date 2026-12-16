@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
@@ -394,6 +395,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if !isRecipeMetadata {
 			slog.Debug("skipping non-recipe YAML", "path", path, "kind", metadataHeader.Kind)
 			return nil
+		}
+
+		if scaleErr := rejectScaleExtraFields(content, serializer.FormatYAML, true, path); scaleErr != nil {
+			return scaleErr
 		}
 
 		var metadata RecipeMetadata
@@ -1296,6 +1301,13 @@ func finalizeRecipeResult(provider DataProvider, criteria *Criteria, mergedSpec 
 	// RecipeResults — the bundle/validate -r and POST /v1/bundle paths — are
 	// covered too, not only criteria-resolved recipes. See issue #1584.
 	if err := result.ValidateCoherence(); err != nil {
+		return nil, err
+	}
+
+	// Resolve the scale opt-in last: the effective list exists only after
+	// inheritance, mixins and profile selection.
+	result.normalizeScale()
+	if err := result.validateScaleStructure(); err != nil {
 		return nil, err
 	}
 

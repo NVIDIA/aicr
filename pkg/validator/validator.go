@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -364,6 +365,15 @@ func (v *Validator) ValidatePhases(
 
 	slog.Info("running validation phases", "runID", v.RunID, "phases", phases)
 
+	// The scale phase is explicit-only and exclusive; it resolves its own
+	// contract and never reaches the readiness, catalog-input or cluster steps.
+	if slices.Contains(phases, PhaseScale) {
+		if err = requireScaleAlone(phases); err != nil {
+			return nil, err
+		}
+		return v.validateScale(ctx, validationInput)
+	}
+
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier by reading the
 	// referenced template from the --data tree. Fails fast on a bad ref before
 	// deploying any Jobs.
@@ -501,6 +511,14 @@ func (v *Validator) ValidatePhase(
 	validationInput *v1.ValidationInput,
 	snap *snapshotter.Snapshot,
 ) (result *PhaseResult, err error) {
+
+	if phase == PhaseScale {
+		results, scaleErr := v.validateScale(ctx, validationInput)
+		if scaleErr != nil {
+			return nil, scaleErr
+		}
+		return results[0], nil
+	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
 	// phase runs (or is skipped), so a bad ref fails fast even offline.

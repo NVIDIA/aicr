@@ -28,6 +28,10 @@ import (
 // stable surface does not propagate pkg/validator type-shape changes.
 // Values match pkg/validator/v1 constants verbatim for direct
 // wire compatibility.
+//
+// PhaseScale is explicit-only: a run with no phase selection, like the CLI's
+// "all", covers every phase in validator.PhaseOrder, never PhaseScale, which
+// must be requested alone.
 type Phase string
 
 // Validation phases — string values match pkg/validator/v1 so wire
@@ -36,6 +40,7 @@ const (
 	PhaseDeployment  Phase = "deployment"
 	PhasePerformance Phase = "performance"
 	PhaseConformance Phase = "conformance"
+	PhaseScale       Phase = "scale"
 )
 
 // ReportSummary is the high-level pass/fail count breakdown of a

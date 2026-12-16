@@ -21,7 +21,7 @@
 //     declared under validation.readiness.constraints, are evaluated
 //     against the snapshot inline (no cluster access required). A malformed
 //     expression fails closed so misconfigured rules cannot masquerade as
-//     passing.
+//     passing. A scale run skips it.
 //
 //  2. In-cluster checks: each declared check is materialized as a
 //     short-lived Kubernetes Job. RBAC (ServiceAccount + a per-run
