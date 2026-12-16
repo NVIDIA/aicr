@@ -1,0 +1,130 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Scale scenarios for the KWOK lane, served through `aicr validate --data`.
+#
+# A --data catalog is MERGED into the embedded one by entry name
+# (LayeredDataProvider.getMergedCatalog), so this file carries only the scale
+# entries; the embedded validators are untouched. The embedded catalog ships no
+# scale entry, so both names below are additions.
+#
+# These are lane fixtures, not policy. Their pass conditions assert that the
+# machinery ran, not that any cluster is good at anything.
+apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: aicr-scale-lane-fixtures
+  version: "1.0.0"
+scale:
+  # The scenario the live cases run: a little pod churn on the KWOK fake
+  # nodes, then one rollout restart of the fixture target Deployment.
+  - name: fixture-scale-churn
+    description: Create a small pod load on the KWOK nodes and restart the fixture target.
+    # Envelope arithmetic (ScaleCheckEnvelope): 5m + 9m05s is well under both
+    # defaults.ValidationOperationTimeout (75m) and the sweep age floor.
+    timeout: 5m
+    runner:
+      type: kube-burner
+      config:
+        jobs:
+          - name: churn
+            iterations: 2
+            qps: 10
+            burst: 10
+            objects:
+              - replicas: 2
+                # The load pins itself to the KWOK fake nodes and tolerates
+                # their taint. That is the LOAD's own template saying where it
+                # goes; --scale-runner-node-selector is never forwarded here
+                # (BuildScaleJobPlan sets no AICR_NODE_SELECTOR), which is what
+                # the placement-isolation case asserts.
+                template: |
+                  apiVersion: v1
+                  kind: Pod
+                  metadata:
+                    name: scale-load-{{.Iteration}}-{{.Replica}}
+                    labels:
+                      app: aicr-scale-lane-load
+                  spec:
+                    nodeSelector:
+                      type: kwok
+                    tolerations:
+                      - key: kwok.x-k8s.io/node
+                        value: fake
+                        effect: NoSchedule
+                    containers:
+                      - name: pause
+                        image: registry.k8s.io/pause:3.10
+                        resources:
+                          requests:
+                            cpu: 10m
+                            memory: 16Mi
+    workload:
+      components:
+        - gpu-operator
+    disruptiveActions:
+      - operation: restart
+        target: component:gpu-operator/Deployment/scale-fixture-target
+    observationWindow: 30s
+    observations:
+      - name: target-pods
+        kind: podLifecycle
+        componentRef: gpu-operator
+        podSelector:
+          app: scale-fixture-target
+    passConditions:
+      # A rollout restart REPLACES pods; it does not restart containers in
+      # place. So the honest assertion is a ceiling, not a floor: the condition
+      # fails if the replacement pods crash-looped, and missing data never
+      # satisfies it (ADR-033), so it still proves the observation was made.
+      - observation: target-pods
+        field: restarts
+        value: "<= 5"
+
+  # The scenario the conflicting-selector case runs. It declares no disruptive
+  # action and no observation, so the only thing under test is that a runner
+  # which never schedules is reported as never-started rather than as a
+  # cluster verdict. Its timeout is short because the whole case is spent
+  # waiting for a Job that will stay Pending.
+  - name: fixture-scale-probe
+    description: A load-only scale scenario with no disruptive action.
+    timeout: 2m
+    runner:
+      type: kube-burner
+      config:
+        jobs:
+          - name: probe
+            iterations: 1
+            objects:
+              - replicas: 1
+                template: |
+                  apiVersion: v1
+                  kind: Pod
+                  metadata:
+                    name: scale-probe-{{.Iteration}}-{{.Replica}}
+                    labels:
+                      app: aicr-scale-lane-load
+                  spec:
+                    nodeSelector:
+                      type: kwok
+                    tolerations:
+                      - key: kwok.x-k8s.io/node
+                        value: fake
+                        effect: NoSchedule
+                    containers:
+                      - name: pause
+                        image: registry.k8s.io/pause:3.10
+    # Required, and explicitly empty: an absent key is rejected so a scenario
+    # cannot leave its disruption undeclared.
+    disruptiveActions: []

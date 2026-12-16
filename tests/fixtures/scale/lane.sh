@@ -1,0 +1,731 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Driver for the scale-phase KWOK lane (.github/workflows/scale-validation-kwok.yaml).
+#
+# One subcommand per lane case, so the workflow reads as the seven cases
+# ADR-033 phase two asks for and a failing case names itself in the job log.
+# The cases share state through ${WORK}: case 3 and case 6 read the artifacts
+# case 1 produced, and case 6's ordering assertion is about case 1's log. Run
+# them in the order the workflow runs them.
+#
+# EVERY assertion here fails closed. A check that passes because its
+# precondition is missing is worse than no check at all, so each one first
+# proves the thing it is about exists (a report file, a pod, a namespace, a log
+# line) and only then judges it. Where a command is EXPECTED to fail, its exit
+# status is captured into rc and a zero rc is itself a failure.
+#
+# Usage: lane.sh <setup|case1|...|case7>
+# Env:
+#   AICR_BIN          path to the aicr binary (required)
+#   KIND_CLUSTER_NAME kind cluster the lane runs against (required)
+#   WORK              scratch directory (default /tmp/aicr-scale-lane)
+
+set -euo pipefail
+
+FIXTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="${WORK:-/tmp/aicr-scale-lane}"
+
+# The --data overlay. Only validators/catalog.yaml lives under it, so the
+# layered provider sees exactly the scale entries and nothing else.
+DATA_DIR="${FIXTURES}/data"
+RECIPE="${FIXTURES}/recipe.yaml"
+RECIPE_PROBE="${FIXTURES}/recipe-probe.yaml"
+
+# The label kind-config.yaml puts on the single real worker, and the value the
+# conflicting-selector case asks for instead. Spelled once: case 1 asserts the
+# runner landed on the node carrying the first, and case 1's load assertions
+# search the load pods for the same key.
+RUNNER_LABEL_KEY='aicr.run/scale-runner'
+RUNNER_SELECTOR="${RUNNER_LABEL_KEY}=true"
+NOWHERE_SELECTOR="${RUNNER_LABEL_KEY}=no-such-node"
+
+# The environment string every live run records. ADR-033 requires a live run to
+# name the cluster it measured.
+ENVIRONMENT='aicr ci: kind + KWOK scale lane'
+
+# Three of the six ownership labels a generated scale load namespace carries
+# (v1.ScaleLoadNamespaceLabels) -- enough to FIND one. Matching them proves
+# nothing about deletability: sweep.acceptScaleLoadNamespace also requires
+# aicr.run/run-id, a 32-hex aicr.run/gpu-test-run, and an aicr.run/scale-check
+# that reconstructs the name, which is what the decoy case exercises.
+LOAD_NS_SELECTOR='app.kubernetes.io/component=scale-load,app.kubernetes.io/managed-by=aicr-validator,app.kubernetes.io/name=aicr'
+
+# The scale runner POD's labels. The aicr.run/phase label is on the Job only;
+# the pod template carries name, component and validator, so the check name is
+# what identifies the runner pod.
+RUNNER_POD_SELECTOR='app.kubernetes.io/name=aicr,app.kubernetes.io/component=validation,aicr.run/validator=fixture-scale-churn'
+
+fail() {
+    echo "::error::${*}" >&2
+    exit 1
+}
+
+note() { echo "=== ${*}"; }
+
+# require_file fails when path is absent or empty. Every CTRF assertion runs
+# through it first, so a case can never pass on a report that was never
+# written.
+require_file() {
+    local path="$1" what="$2"
+    [[ -s "${path}" ]] || fail "${what}: ${path} is missing or empty"
+}
+
+# ctrf reads one jq expression out of a CTRF report, failing when jq fails or
+# the expression yields null/empty. "no value" is never an answer here.
+ctrf() {
+    local path="$1" expr="$2" value
+    require_file "${path}" "CTRF report"
+    value="$(jq -r "${expr}" "${path}")" || fail "jq ${expr} failed on ${path}"
+    if [[ -z "${value}" || "${value}" == "null" ]]; then
+        fail "CTRF ${path}: ${expr} yielded no value"
+    fi
+    printf '%s\n' "${value}"
+}
+
+# scale_test is the jq path to the one test result of a scale report.
+scale_test() {
+    printf '.results.tests[] | select(.name == "%s")' "$1"
+}
+
+# load_namespaces lists the generated scale load namespaces that carry the
+# complete ownership label set.
+load_namespaces() {
+    kubectl get namespaces -l "${LOAD_NS_SELECTOR}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
+}
+
+# wait_for runs a predicate until it succeeds or the deadline passes. It exits
+# nonzero on timeout; callers decide whether that is fatal.
+wait_for() {
+    local what="$1" seconds="$2"
+    shift 2
+    local deadline=$((SECONDS + seconds))
+    while ((SECONDS < deadline)); do
+        if "$@"; then
+            return 0
+        fi
+        sleep 2
+    done
+    echo "timed out after ${seconds}s waiting for ${what}" >&2
+    return 1
+}
+
+# run_validate runs one live scale run. It never aborts the script on a
+# nonzero exit: every case decides for itself what the exit status should be.
+# The caller reads ${RC} and ${LOG}.
+run_validate() {
+    local log="$1" out="$2" recipe="$3" selector="$4"
+    RC=0
+    LOG="${log}"
+    "${AICR_BIN}" validate \
+        --recipe "${recipe}" \
+        --data "${DATA_DIR}" \
+        --phase scale \
+        --environment "${ENVIRONMENT}" \
+        --scale-runner-node-selector "${selector}" \
+        --output "${out}" \
+        >"${log}" 2>&1 || RC=$?
+    echo "aicr validate exited ${RC}; log: ${log}"
+}
+
+# ---------------------------------------------------------------------------
+
+cmd_setup() {
+    : "${AICR_BIN:?set AICR_BIN to the aicr binary}"
+    : "${KIND_CLUSTER_NAME:?set KIND_CLUSTER_NAME to the kind cluster}"
+    command -v jq >/dev/null || fail "jq is required by every assertion in this lane"
+    command -v yq >/dev/null || fail "yq is required by the digest case"
+    require_context
+    rm -rf "${WORK}"
+    mkdir -p "${WORK}"
+
+    note "applying the disruptive target"
+    kubectl apply -f "${FIXTURES}/target-workload.yaml"
+    kubectl -n scale-fixture rollout status deployment/scale-fixture-target --timeout=120s
+
+    # Fail closed on the precondition every later case rests on: the real
+    # worker exists and carries the runner label. Without it case 1 would
+    # assert placement against a node that is not there, and case 2's
+    # "no node matches" would be true for the wrong reason.
+    local workers
+    workers="$(kubectl get nodes -l "${RUNNER_SELECTOR}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')"
+    [[ "$(printf '%s\n' "${workers}" | grep -c .)" -eq 1 ]] ||
+        fail "expected exactly one node labelled ${RUNNER_SELECTOR}, got: ${workers}"
+    printf '%s' "${workers}" | tr -d '\n' >"${WORK}/runner-node"
+    note "runner node: $(cat "${WORK}/runner-node")"
+
+    local kwok_nodes
+    kwok_nodes="$(kubectl get nodes -l type=kwok -o name | grep -c . || true)"
+    ((kwok_nodes > 0)) || fail "no KWOK fake nodes; the load would have nowhere to go"
+    note "KWOK nodes: ${kwok_nodes}"
+}
+
+# Case 7 — an oversized --data entry is rejected before any Job exists.
+#
+# It runs FIRST, on purpose: the assertion is cluster-wide
+# (`kubectl get jobs -l aicr.run/phase=scale`), and it is only honest while no
+# other case has left a scale Job behind.
+cmd_case7() {
+    note "case 7: oversized --data entry"
+    local pre
+    pre="$(count_scale_jobs)" || fail "cannot list scale Jobs; case 7's assertions would be vacuous"
+    ((pre == 0)) || fail "case 7 must run before any scale Job exists; found ${pre}"
+
+    # Built here rather than committed: defaults.ConfigMapMaxBytes is 1 MiB, so
+    # a fixture large enough to trip it has no business in the tree.
+    local big="${WORK}/oversized"
+    rm -rf "${big}"
+    mkdir -p "${big}/validators"
+    # The layered provider requires a registry.yaml in any external data
+    # directory; the lane's own empty one serves.
+    cp "${DATA_DIR}/registry.yaml" "${big}/registry.yaml"
+    local pad
+    pad="$(head -c 1024 /dev/zero | tr '\0' 'x')"
+    {
+        cat <<'HEAD'
+apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: aicr-scale-oversized
+  version: "1.0.0"
+scale:
+  - name: fixture-scale-churn
+    description: An entry whose effective definition exceeds the ConfigMap limit.
+    timeout: 5m
+    runner:
+      type: kube-burner
+      config:
+        jobs:
+          - name: churn
+            iterations: 1
+            objects:
+              - template: |
+                  apiVersion: v1
+                  kind: Pod
+                  metadata:
+                    name: scale-load-{{.Iteration}}-{{.Replica}}
+                  spec:
+                    containers:
+                      - name: pause
+                        image: registry.k8s.io/pause:3.10
+                inputVars:
+HEAD
+        # 1.5 MiB of padding, as inputVars the digest binds byte for byte, so
+        # the effective definition is over the limit however it is serialized.
+        local i
+        for ((i = 1; i <= 1536; i++)); do
+            printf '                  pad%04d: "%s"\n' "${i}" "${pad}"
+        done
+        # Required even here: an entry without it is rejected for being
+        # ill-formed, which is a different rejection from the one under test.
+        printf '    disruptiveActions: []\n'
+    } >"${big}/validators/catalog.yaml"
+    [[ "$(wc -c <"${big}/validators/catalog.yaml")" -gt 1048576 ]] ||
+        fail "the oversized catalog is not actually over 1 MiB"
+
+    local rc=0
+    "${AICR_BIN}" validate \
+        --recipe "${RECIPE}" \
+        --data "${big}" \
+        --phase scale \
+        --environment "${ENVIRONMENT}" \
+        --scale-runner-node-selector "${RUNNER_SELECTOR}" \
+        >"${WORK}/case7.log" 2>&1 || rc=$?
+    cat "${WORK}/case7.log"
+
+    ((rc != 0)) || fail "an oversized scale entry was accepted (exit 0)"
+    # ExitInvalidInput: the entry is malformed input, not an infrastructure
+    # failure, and the difference is what tells an operator to edit the catalog.
+    ((rc == 2)) || fail "expected exit 2 (invalid input) for an oversized entry, got ${rc}"
+    grep -qF 'ConfigMap limit' "${WORK}/case7.log" ||
+        fail "the rejection does not name the ConfigMap limit it broke"
+
+    local post
+    post="$(count_scale_jobs)" || fail "cannot list scale Jobs; case 7's assertions would be vacuous"
+    ((post == 0)) || fail "an oversized entry was rejected but ${post} scale Job(s) exist"
+    note "case 7 passed"
+}
+
+# Case 1 — placement isolation.
+#
+# Runs with --no-cleanup so the runner pod and the generated load survive the
+# run and can be read back. Cases 3 and 6 read this run's artifacts.
+cmd_case1() {
+    note "case 1: placement isolation"
+    RC=0
+    LOG="${WORK}/case1.log"
+    "${AICR_BIN}" validate \
+        --recipe "${RECIPE}" \
+        --data "${DATA_DIR}" \
+        --phase scale \
+        --environment "${ENVIRONMENT}" \
+        --scale-runner-node-selector "${RUNNER_SELECTOR}" \
+        --no-cleanup \
+        --output "${WORK}/case1.json" \
+        >"${LOG}" 2>&1 || RC=$?
+    cat "${LOG}"
+    ((RC == 0)) || fail "the churn scenario did not pass (exit ${RC}); see ${LOG}"
+
+    local report="${WORK}/case1.json"
+    local status execution
+    status="$(ctrf "${report}" "$(scale_test fixture-scale-churn) | .status")"
+    [[ "${status}" == "passed" ]] || fail "fixture-scale-churn status is ${status}, want passed"
+    execution="$(ctrf "${report}" "$(scale_test fixture-scale-churn) | .scale.execution")"
+    [[ "${execution}" == "started" ]] || fail "execution is ${execution}, want started"
+
+    # (a) The runner pod ran on the one real node the selector names.
+    #
+    # Selected by aicr.run/validator, not aicr.run/phase: BuildScaleJobPlan's
+    # labels go on the JOB, while the pod template carries only name,
+    # component and validator (v1/job_plan.go, renderJob). The check name is
+    # unique, so this selects exactly this scenario's pod.
+    local runner_node want_node pod_count
+    want_node="$(cat "${WORK}/runner-node")"
+    pod_count="$(kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" \
+        -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -c . || true)"
+    ((pod_count == 1)) || fail "expected exactly one scale runner pod, found ${pod_count}"
+    runner_node="$(kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" \
+        -o jsonpath='{.items[0].spec.nodeName}')"
+    [[ "${runner_node}" == "${want_node}" ]] ||
+        fail "the runner pod landed on ${runner_node}, not the selected node ${want_node}"
+
+    # (b) The generated load exists and landed on KWOK fake nodes.
+    local load_ns
+    load_ns="$(load_namespaces | awk 'NR==1')"
+    [[ -n "${load_ns}" ]] || fail "no scale load namespace carries the ownership labels"
+    echo "${load_ns}" >"${WORK}/case1-load-ns"
+
+    local load_json="${WORK}/case1-load-pods.json"
+    kubectl get pods -n "${load_ns}" -o json >"${load_json}"
+    local load_count
+    load_count="$(jq '.items | length' "${load_json}")"
+    ((load_count > 0)) || fail "the load namespace ${load_ns} holds no pod"
+
+    local kwok_nodes
+    kwok_nodes="$(kubectl get nodes -l type=kwok -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)"
+    local node
+    while IFS= read -r node; do
+        [[ -n "${node}" ]] || fail "a load pod has no node assigned"
+        grep -qxF "${node}" <<<"${kwok_nodes}" ||
+            fail "a load pod landed on ${node}, which is not a KWOK node"
+    done < <(jq -r '.items[].spec.nodeName // ""' "${load_json}")
+
+    # (c) The runner's selector never reached the load. Both directions:
+    #     no load pod carries the selector key, and no load pod carries the
+    #     required node affinity BuildScaleJobPlan gives the runner.
+    if jq -e --arg k "${RUNNER_LABEL_KEY}" \
+        '[.items[] | select(.spec.nodeSelector[$k] != null)] | length > 0' "${load_json}" >/dev/null; then
+        fail "a load pod carries the runner node selector key ${RUNNER_LABEL_KEY}"
+    fi
+    if jq -e '[.items[] | select(.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution != null)] | length > 0' \
+        "${load_json}" >/dev/null; then
+        fail "a load pod carries a required node affinity; the runner constraint reached the load"
+    fi
+    note "case 1 passed (runner on ${want_node}, ${load_count} load pod(s) in ${load_ns})"
+}
+
+# Case 3 — the scale phase runs snapshot-free.
+cmd_case3() {
+    note "case 3: snapshot-free execution"
+    require_file "${WORK}/case1.json" "case 1 report (run case1 first)"
+
+    # Listed and matched in two steps: folded together, a kubectl that failed
+    # would yield no output, match nothing, and read exactly like "no snapshot
+    # ConfigMap exists".
+    local all_cms snapshots
+    all_cms="$(kubectl get configmaps --all-namespaces \
+        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')" ||
+        fail "cannot list ConfigMaps; 'no snapshot ConfigMap' would prove nothing"
+    snapshots="$(printf '%s\n' "${all_cms}" | grep -F '/aicr-snapshot-' || true)"
+    [[ -z "${snapshots}" ]] || fail "the scale run wrote a snapshot ConfigMap: ${snapshots}"
+
+    local agent_jobs agents
+    agent_jobs="$(kubectl get jobs --all-namespaces \
+        -l 'app.kubernetes.io/component=snapshot-agent' -o name)" ||
+        fail "cannot list snapshot-agent Jobs; 'no agent Job' would prove nothing"
+    agents="$(printf '%s' "${agent_jobs}" | grep -c . || true)"
+    ((agents == 0)) || fail "the scale run deployed ${agents} snapshot-agent Job(s)"
+
+    # Fail closed on the inverse: the run must actually have reached the
+    # cluster, or "no snapshot" is true of a run that did nothing.
+    local jobs
+    jobs="$(count_scale_jobs)" || fail "cannot list scale Jobs; case 3's inverse guard would be vacuous"
+    ((jobs > 0)) || fail "no scale Job exists, so 'no snapshot was taken' proves nothing"
+    note "case 3 passed (${jobs} scale Job(s), no snapshot ConfigMap, no agent Job)"
+}
+
+# Case 6 — the restart action's resolved target is printed before the first
+# Job, and editing that target changes the definition digest.
+cmd_case6() {
+    note "case 6: restart action ordering and digest"
+    require_file "${WORK}/case1.log" "case 1 log (run case1 first)"
+
+    # Ordering. "scale scenario disruptive action" is logged by
+    # scaleScenario.log(), which resolveScaleScenarios calls before it returns;
+    # "running validator" is the first line runValidatorJob logs. The first
+    # must precede the first occurrence of the second.
+    local action_line job_line
+    action_line="$(grep -n 'scale scenario disruptive action' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}')"
+    job_line="$(grep -n 'running validator' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}')"
+    [[ -n "${action_line}" ]] || fail "the run printed no disruptive action"
+    [[ -n "${job_line}" ]] || fail "the run never started a validator Job; the ordering proves nothing"
+    ((action_line < job_line)) ||
+        fail "the disruptive action was printed at line ${action_line}, after the Job started at ${job_line}"
+
+    # The printed line carries the RESOLVED target: the namespace comes from
+    # the recipe's componentRefs, not from the scenario.
+    local printed
+    printed="$(sed -n "${action_line}p" "${WORK}/case1.log")"
+    local field
+    for field in 'operation=restart' 'namespace=scale-fixture' 'kind=Deployment' 'name=scale-fixture-target'; do
+        grep -qF "${field}" <<<"${printed}" ||
+            fail "the printed action does not carry ${field}: ${printed}"
+    done
+
+    # Digest. Resolved offline twice, with the RECIPE edited between -- not
+    # the catalog. ScaleDefinition hashes the catalog entry verbatim
+    # (scale_digest.go), so editing the entry's target would change the
+    # digest even if resolved targets had been dropped from the definition
+    # altogether. Moving the component's namespace in the recipe leaves the
+    # entry byte-identical and changes only Targets[].Namespace, which is the
+    # property this case claims.
+    local base="${WORK}/digest-base.json" edited="${WORK}/digest-edited.json"
+    local edited_recipe="${WORK}/digest-recipe.yaml"
+    cp "${RECIPE}" "${edited_recipe}"
+    yq -i '(.componentRefs[] | select(.name == "gpu-operator")).namespace =
+        "scale-fixture-elsewhere"' "${edited_recipe}"
+    grep -qF 'scale-fixture-elsewhere' "${edited_recipe}" ||
+        fail "the yq edit did not move the component; the digest comparison would be vacuous"
+
+    "${AICR_BIN}" validate --recipe "${RECIPE}" --data "${DATA_DIR}" --phase scale \
+        --no-cluster --output "${base}" >"${WORK}/case6-base.log" 2>&1 ||
+        fail "the offline baseline run failed; see ${WORK}/case6-base.log"
+    "${AICR_BIN}" validate --recipe "${edited_recipe}" --data "${DATA_DIR}" --phase scale \
+        --no-cluster --output "${edited}" >"${WORK}/case6-edited.log" 2>&1 ||
+        fail "the offline edited run failed; see ${WORK}/case6-edited.log"
+
+    # --no-cluster records the digest in the skipped result's message:
+    # "skipped - no-cluster mode (definition digest sha256:<64 hex>)".
+    local base_digest edited_digest
+    base_digest="$(ctrf "${base}" "$(scale_test fixture-scale-churn) | .message" |
+        sed -n 's/.*definition digest \(sha256:[0-9a-f]\{64\}\).*/\1/p')"
+    edited_digest="$(ctrf "${edited}" "$(scale_test fixture-scale-churn) | .message" |
+        sed -n 's/.*definition digest \(sha256:[0-9a-f]\{64\}\).*/\1/p')"
+    [[ -n "${base_digest}" ]] || fail "no definition digest in the baseline report"
+    [[ -n "${edited_digest}" ]] || fail "no definition digest in the edited report"
+    [[ "${base_digest}" != "${edited_digest}" ]] ||
+        fail "moving the target's namespace left the definition digest at ${base_digest}"
+    note "case 6 passed (${base_digest} -> ${edited_digest})"
+}
+
+# Case 2 — a runner node selector that matches no node.
+cmd_case2() {
+    note "case 2: conflicting selector"
+    # Everything case 1 left behind goes first: this case asserts on the one
+    # scale pod it creates, and case 1's --no-cleanup pod is still around.
+    cleanup_residue
+
+    run_validate "${WORK}/case2.log" "${WORK}/case2.json" "${RECIPE_PROBE}" "${NOWHERE_SELECTOR}"
+    cat "${WORK}/case2.log"
+    ((RC != 0)) || fail "a scenario whose runner can never schedule reported success"
+
+    local report="${WORK}/case2.json" test_path
+    test_path="$(scale_test fixture-scale-probe)"
+    local status execution message
+    status="$(ctrf "${report}" "${test_path} | .status")"
+    [[ "${status}" == "other" ]] || fail "status is ${status}, want other"
+    execution="$(ctrf "${report}" "${test_path} | .scale.execution")"
+    [[ "${execution}" == "never-started" ]] || fail "execution is ${execution}, want never-started"
+    message="$(ctrf "${report}" "${test_path} | .message")"
+    grep -qF 'Unschedulable' <<<"${message}" ||
+        fail "the message does not carry the Unschedulable pending reason: ${message}"
+    note "case 2 passed (exit ${RC}, status other, execution never-started)"
+}
+
+# Case 4 — SIGINT mid-scenario.
+cmd_case4() {
+    note "case 4: interrupt mid-scenario"
+    cleanup_residue
+
+    local out="${WORK}/case4.json" log="${WORK}/case4.log"
+    "${AICR_BIN}" validate \
+        --recipe "${RECIPE}" \
+        --data "${DATA_DIR}" \
+        --phase scale \
+        --environment "${ENVIRONMENT}" \
+        --scale-runner-node-selector "${RUNNER_SELECTOR}" \
+        --output "${out}" \
+        >"${log}" 2>&1 &
+    local pid=$!
+
+    # Waits for the generated load, not merely for a Job object: a Job exists
+    # the instant it is applied, before the runner is scheduled and before
+    # anything disruptive has happened, so interrupting on that signal tests
+    # the preflight rather than a scenario cut short.
+    if ! wait_for "the generated load namespace" 300 load_namespace_exists; then
+        kill -KILL "${pid}" 2>/dev/null || true
+        wait "${pid}" 2>/dev/null || true
+        cat "${log}"
+        fail "the run created no load, so there was nothing to interrupt"
+    fi
+    kill -INT "${pid}"
+    local rc=0
+    wait "${pid}" || rc=$?
+    cat "${log}"
+    ((rc != 0)) || fail "an interrupted run reported success"
+
+    local test_path status cleanup execution
+    test_path="$(scale_test fixture-scale-churn)"
+    # Checked before the rest: "not passed" and "clean" are both true of a run
+    # that never got anywhere, so without this the case would be green for a
+    # scenario that was never cut short. unknown is admitted because a run
+    # interrupted during capture legitimately cannot classify itself.
+    execution="$(ctrf "${out}" "${test_path} | .scale.execution")"
+    case "${execution}" in
+        started | unknown) ;;
+        *) fail "execution is ${execution}; the runner never ran, so nothing was interrupted" ;;
+    esac
+    status="$(ctrf "${out}" "${test_path} | .status")"
+    [[ "${status}" != "passed" ]] || fail "an interrupted scenario reported passed"
+    cleanup="$(ctrf "${out}" "${test_path} | .scale.cleanup")"
+    case "${cleanup}" in
+        pending | clean) ;;
+        *) fail "cleanup is ${cleanup}, want pending or clean" ;;
+    esac
+    note "case 4 passed (exit ${rc}, execution ${execution}, status ${status}, cleanup ${cleanup})"
+}
+
+# Case 5 — the CLI is killed outright, and `aicr sweep` recovers what it owns
+# while two decoys survive.
+cmd_case5() {
+    note "case 5: killed CLI, recovered by sweep"
+    cleanup_residue
+
+    local log="${WORK}/case5.log"
+    "${AICR_BIN}" validate \
+        --recipe "${RECIPE}" \
+        --data "${DATA_DIR}" \
+        --phase scale \
+        --environment "${ENVIRONMENT}" \
+        --scale-runner-node-selector "${RUNNER_SELECTOR}" \
+        --output "${WORK}/case5.json" \
+        >"${log}" 2>&1 &
+    local pid=$!
+
+    if ! wait_for "the generated load namespace" 300 load_namespace_exists; then
+        kill -KILL "${pid}" 2>/dev/null || true
+        wait "${pid}" 2>/dev/null || true
+        cat "${log}"
+        fail "the run created no load namespace, so there is no residue to recover"
+    fi
+    kill -KILL "${pid}"
+    wait "${pid}" 2>/dev/null || true
+
+    local owned run_id token check_hash
+    owned="$(load_namespaces | awk 'NR==1')"
+    [[ -n "${owned}" ]] || fail "the load namespace vanished before the sweep"
+    run_id="$(kubectl get ns "${owned}" -o jsonpath='{.metadata.labels.aicr\.run/run-id}')"
+    token="$(kubectl get ns "${owned}" -o jsonpath='{.metadata.labels.aicr\.run/gpu-test-run}')"
+    check_hash="$(kubectl get ns "${owned}" -o jsonpath='{.metadata.labels.aicr\.run/scale-check}')"
+    [[ -n "${run_id}" && -n "${token}" && -n "${check_hash}" ]] ||
+        fail "the load namespace ${owned} is missing an ownership label"
+
+    # The RBAC the killed run left behind (job.ServiceAccountName /
+    # ClusterRoleBindingName are both "aicr-validator-<runID>").
+    local rbac="aicr-validator-${run_id}"
+    kubectl get clusterrolebinding "${rbac}" >/dev/null ||
+        fail "the killed run left no ClusterRoleBinding ${rbac}; there is nothing to recover"
+
+    # A killed run's Job outlives it, and `aicr sweep` keeps a scale load
+    # namespace and every run-scoped object while a validator Job carrying
+    # their run ID still exists -- deliberately, because a Job is the one
+    # signal that says a run may still be alive. In production that guard
+    # lifts when the Job TTL controller reaps the Job, about an hour after it
+    # finishes (defaults.JobTTLAfterFinished). Deleting it here stands in for
+    # that reaping; waiting it out would make the lane an hour longer and
+    # would test the TTL controller rather than the sweep. Fail closed: the
+    # Job must be there to delete, or the SIGKILL did not leave what this
+    # case is about.
+    local job_ns job_name
+    job_ns="$(kubectl get jobs --all-namespaces -l "aicr.run/run-id=${run_id}" \
+        -o jsonpath='{.items[0].metadata.namespace}')"
+    job_name="$(kubectl get jobs --all-namespaces -l "aicr.run/run-id=${run_id}" \
+        -o jsonpath='{.items[0].metadata.name}')"
+    [[ -n "${job_ns}" && -n "${job_name}" ]] ||
+        fail "the killed run left no validator Job carrying run ID ${run_id}"
+    kubectl delete job -n "${job_ns}" "${job_name}" --wait=true
+
+    # DECOY 1: the name shape of a load namespace, no labels at all. A sweeper
+    # that matched on the name alone would delete a user's namespace.
+    local decoy_unlabeled
+    decoy_unlabeled="aicr-scale-$(printf '%s' "${run_id}" | sha256sum | cut -c1-8)-dead"
+    # A perfectly shaped name for this run, right down to the run suffix and a
+    # four-hex check hash -- and no labels. Guard against the vanishingly
+    # unlikely case where "dead" IS this check's hash: the decoy must be a
+    # namespace the sweep would otherwise be entitled to delete, not the one it
+    # is required to delete.
+    [[ "${decoy_unlabeled}" != "${owned}" ]] ||
+        fail "the unlabeled decoy collides with the owned namespace ${owned}"
+    kubectl create namespace "${decoy_unlabeled}"
+
+    # DECOY 2: this run's ownership labels copied verbatim onto a name the run
+    # could never have derived. The trailing "-0" is the trap: the iteration
+    # suffix is leading-zero-free and starts at 1, so iteration 0 is spelled
+    # without a suffix and "-0" reconstructs from nothing.
+    local decoy_labeled="${owned}-0"
+    kubectl create namespace "${decoy_labeled}"
+    kubectl label namespace "${decoy_labeled}" \
+        'app.kubernetes.io/name=aicr' \
+        'app.kubernetes.io/managed-by=aicr-validator' \
+        'app.kubernetes.io/component=scale-load' \
+        "aicr.run/run-id=${run_id}" \
+        "aicr.run/gpu-test-run=${token}" \
+        "aicr.run/scale-check=${check_hash}"
+
+    # Both decoys must really be there before the sweep, or their survival
+    # afterwards says nothing.
+    kubectl get namespace "${decoy_unlabeled}" >/dev/null || fail "decoy 1 was not created"
+    kubectl get namespace "${decoy_labeled}" >/dev/null || fail "decoy 2 was not created"
+
+    # Below defaults.ValidationSweepMinAge (2h) the sweep consults its live-pod
+    # guard (sweep/plan.go), and this fixture's generated load IS pods, held
+    # Running forever by KWOK. Left alone the sweep would skip the namespace
+    # with "still has live pods" and exit 0, and the assertion below would fail
+    # on a sweep that behaved correctly. Deleting them stands in for the load
+    # going terminal, the same way the Job deletion above stands in for the TTL
+    # controller. Fail closed: they must be there to delete.
+    local load_pods
+    load_pods="$(kubectl get pods -n "${owned}" -o name)" ||
+        fail "cannot list the load pods in ${owned}; the sweep assertion would be about nothing"
+    [[ -n "${load_pods}" ]] || fail "the load namespace ${owned} holds no pods, so this case tests nothing"
+    kubectl delete pods -n "${owned}" --all --wait=true
+    [[ -z "$(kubectl get pods -n "${owned}" -o name)" ]] ||
+        fail "the load pods in ${owned} outlived their deletion"
+
+    # --older-than is the age floor; 5s with a short wait keeps the lane
+    # bounded. The sweep then observes its own settle window (a few minutes)
+    # before it deletes anything, which is why the workflow step's timeout is
+    # generous.
+    sleep 10
+
+    # Re-checked here, not only before the Job deletion: a SIGTERMed runner
+    # best-effort deletes its own load inside its termination grace
+    # (scale_run.go), so the namespace could be gone or Terminating by now --
+    # and then "sweep deleted it" would pass with the sweep having done
+    # nothing.
+    [[ "$(kubectl get namespace "${owned}" -o jsonpath='{.status.phase}')" == "Active" ]] ||
+        fail "the load namespace ${owned} was already going away before the sweep ran"
+    local sweep_rc=0
+    "${AICR_BIN}" sweep --older-than 5s --yes >"${WORK}/case5-sweep.log" 2>&1 || sweep_rc=$?
+    # Exit 6 means the apiserver ended the settle watch early and NOTHING was
+    # deleted; the command documents re-running as the response. Retried once,
+    # and only for that code: any other nonzero exit is a real failure and
+    # must not be retried into a green lane.
+    if ((sweep_rc == 6)); then
+        echo "sweep settle watch ended early; retrying once"
+        sweep_rc=0
+        "${AICR_BIN}" sweep --older-than 5s --yes >>"${WORK}/case5-sweep.log" 2>&1 || sweep_rc=$?
+    fi
+    cat "${WORK}/case5-sweep.log"
+    ((sweep_rc == 0)) || fail "aicr sweep exited ${sweep_rc}; see ${WORK}/case5-sweep.log"
+
+    ! kubectl get namespace "${owned}" >/dev/null 2>&1 ||
+        fail "sweep kept the owned load namespace ${owned}"
+    ! kubectl get clusterrolebinding "${rbac}" >/dev/null 2>&1 ||
+        fail "sweep kept the run's ClusterRoleBinding ${rbac}"
+    # Active, not merely gettable: the sweep deletes with background
+    # propagation and does not wait, so a decoy it had just deleted would
+    # still answer a plain `get` for a second or two -- caught in the act and
+    # reported green. The jsonpath is empty for both "absent" and "field
+    # absent", so it is compared rather than tested for emptiness.
+    [[ "$(kubectl get namespace "${decoy_unlabeled}" -o jsonpath='{.status.phase}' 2>/dev/null)" == "Active" ]] ||
+        fail "sweep DELETED the unlabeled decoy ${decoy_unlabeled}"
+    [[ "$(kubectl get namespace "${decoy_labeled}" -o jsonpath='{.status.phase}' 2>/dev/null)" == "Active" ]] ||
+        fail "sweep DELETED the mislabelled decoy ${decoy_labeled}"
+
+    kubectl delete namespace "${decoy_unlabeled}" "${decoy_labeled}" --wait=false
+    note "case 5 passed (${owned} and ${rbac} recovered, both decoys survived)"
+}
+
+# count_scale_jobs prints how many scale Jobs exist, and FAILS when it cannot
+# tell. Separating the listing from the counting is the whole point: folded
+# into one pipeline, a kubectl that failed counts zero, which is the answer
+# every negative assertion in this lane is hoping for.
+count_scale_jobs() {
+    local listed
+    listed="$(kubectl get jobs --all-namespaces -l 'aicr.run/phase=scale' -o name)" || return 1
+    printf '%s' "${listed}" | grep -c . || true
+}
+
+load_namespace_exists() {
+    [[ -n "$(load_namespaces | awk 'NR==1')" ]]
+}
+
+# cleanup_residue removes what an earlier case deliberately left behind, so the
+# next case's cluster-wide assertions are about its own run. Deliberately NOT
+# `aicr sweep`: the sweep is itself under test in case 5.
+# require_context pins kubectl to the lane's own cluster. Without it the
+# cluster-wide negatives ("no scale Job", "no snapshot ConfigMap") are
+# assertions about whichever cluster the runner happens to point at, which
+# could be one where they are trivially true.
+require_context() {
+    local want="kind-${KIND_CLUSTER_NAME}"
+    kubectl config use-context "${want}" >/dev/null ||
+        fail "no kube context ${want}; the lane would assert against another cluster"
+    local got
+    got="$(kubectl config current-context)"
+    [[ "${got}" == "${want}" ]] || fail "kube context is ${got}, want ${want}"
+}
+
+cleanup_residue() {
+    # kubectl delete takes no --all-namespaces, so the Jobs are deleted one by
+    # one from an explicit namespace/name listing.
+    # Listed into a variable first: a process substitution hides its
+    # producer's exit status, so a failed listing would clean nothing and
+    # still return 0, leaving the next case's cluster-wide assertions to run
+    # against the previous case's residue.
+    local entry ns name jobs namespaces
+    jobs="$(kubectl get jobs --all-namespaces -l 'aicr.run/phase=scale' \
+        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')" ||
+        fail "cannot list scale Jobs to clean up; the next case would not be isolated"
+    while IFS=/ read -r ns name; do
+        [[ -n "${ns}" && -n "${name}" ]] || continue
+        kubectl delete job -n "${ns}" "${name}" --ignore-not-found --wait=true
+    done <<<"${jobs}"
+    namespaces="$(load_namespaces)" ||
+        fail "cannot list scale load namespaces to clean up; the next case would not be isolated"
+    while IFS= read -r entry; do
+        [[ -n "${entry}" ]] || continue
+        kubectl delete namespace "${entry}" --ignore-not-found --wait=true
+    done <<<"${namespaces}"
+}
+
+main() {
+    [[ $# -eq 1 ]] || { echo "Usage: $0 <setup|case1|case2|case3|case4|case5|case6|case7>" >&2; exit 1; }
+    : "${AICR_BIN:?set AICR_BIN to the aicr binary}"
+    case "$1" in
+        setup) cmd_setup ;;
+        case1) cmd_case1 ;;
+        case2) cmd_case2 ;;
+        case3) cmd_case3 ;;
+        case4) cmd_case4 ;;
+        case5) cmd_case5 ;;
+        case6) cmd_case6 ;;
+        case7) cmd_case7 ;;
+        *) echo "unknown subcommand: $1" >&2; exit 1 ;;
+    esac
+}
+
+main "$@"

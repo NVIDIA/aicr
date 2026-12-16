@@ -1,0 +1,319 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The scale phase's only end-to-end lane (ADR-033 adoption step 2, "Run
+# locally"). It is small and path-filtered on purpose: it exists to cover the
+# seven behaviours of the scale runner that no unit test can reach, because
+# each of them is about a real scheduler, a real apiserver, or a real process
+# being signalled.
+#
+# Why kind AND KWOK, rather than one or the other. The runner pod has to run
+# for real -- it execs the pinned load generator and issues a rollout restart
+# -- so it needs a real kubelet, which kind provides. The load it generates
+# does not: it is thousands of pods whose only job is to exist, which is what
+# KWOK's fake nodes are for. The split is also the point of the first case:
+# the runner belongs on the real node its operator chose, and the load belongs
+# everywhere else.
+#
+# The seven cases are driven by tests/fixtures/scale/lane.sh, one step each, so
+# a red run names the behaviour that broke rather than a line number. They run
+# in a fixed order and share state: case 7 must run before any scale Job
+# exists, and cases 3 and 6 read what case 1 left in the cluster and in its log.
+#
+# Advisory, like the other KWOK lanes: it is not in the merge gate's required
+# set.
+
+name: Scale Validation (KWOK)
+
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - 'pkg/validator/**'
+      - 'validators/scale/**'
+      - 'pkg/k8s/pod/**'
+      - 'pkg/cli/validate*.go'
+      - 'recipes/validators/**'
+      - 'tests/fixtures/scale/**'
+      # Also executed by the lane. A filter that misses one of these lets a
+      # change break the lane on main without ever having run it, which is
+      # worse than not having the lane: sweep's CLI layer (case 5), the
+      # package validators/scale imports, the binary under test, the build
+      # script that fetches and verifies kube-burner, and the overlay
+      # apply-nodes.sh derives its KWOK profile from.
+      - 'pkg/cli/sweep*.go'
+      - 'validators/*.go'
+      - 'pkg/recipe/**'
+      - 'pkg/defaults/**'
+      - 'cmd/aicr/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'tools/build-validator-binaries'
+      - 'recipes/overlays/eks*.yaml'
+      - 'recipes/overlays/base.yaml'
+      # Deliberately NOT .settings.yaml, though the kube-burner pin and its
+      # checksum live there and a bad one fails the image build: without a
+      # route job the lane would run on every unrelated pin bump. Routing it
+      # needs a new group in .github/settings-routes.yaml; until then the
+      # gap is this comment.
+      # The lane's own moving parts: the workflow, the composite actions it
+      # calls, and the KWOK node machinery it reuses rather than reinvents.
+      - '.github/workflows/scale-validation-kwok.yaml'
+      - '.github/actions/aicr-build/**'
+      - '.github/actions/load-versions/**'
+      - '.github/actions/prep-kind-runner/**'
+      - '.github/actions/setup-build-tools/**'
+      - 'kwok/scripts/apply-nodes.sh'
+      - 'kwok/scripts/lib/profile-select.sh'
+      - 'kwok/profiles/**'
+      - 'kwok/templates/**'
+      - '!**.md'
+  pull_request:
+    branches:
+      - main
+    paths: *paths
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KIND_CLUSTER_NAME: aicr-scale-lane
+  # Scratch root shared by every case step; lane.sh writes its reports, logs
+  # and generated fixtures here and later cases read earlier ones' output.
+  WORK: /tmp/aicr-scale-lane
+
+jobs:
+  scale-lane:
+    name: Scale phase (kind + KWOK)
+    runs-on: ubuntu-24.04
+    # Budget: cluster + image build ~15m, then the cases. Case 4 waits for a
+    # Job to start before it interrupts, and case 5's sweep observes
+    # defaults.ValidationSweepSettleWindow (minutes) before it deletes
+    # anything, so the tail is dominated by deliberate waiting.
+    # Above any realistic run (~55 min) and above the two or three steps that
+    # can plausibly approach their own caps at once, so a slow case fails by
+    # name rather than taking the job down unnamed. It is deliberately below
+    # the sum of every step cap (135): that sum is reachable only if nearly
+    # every step runs pathologically long, which is a lane to cancel.
+    timeout-minutes: 110
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        timeout-minutes: 5
+        uses: ./.github/actions/load-versions
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        timeout-minutes: 10
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+
+      # The scale validator image is a docker build on top of the distroless
+      # base plus the pinned kube-burner tarball, so the runner needs the room.
+      - name: Prepare runner
+        uses: ./.github/actions/prep-kind-runner
+        timeout-minutes: 10
+        with:
+          free_disk: 'true'
+
+      - name: Install cluster tools
+        uses: ./.github/actions/setup-build-tools
+        timeout-minutes: 10
+        with:
+          install_kind: 'true'
+          kind_version: '${{ steps.versions.outputs.kind }}'
+          install_kubectl: 'true'
+          kubectl_version: '${{ steps.versions.outputs.kubectl }}'
+          install_helm: 'true'
+          helm_version: '${{ steps.versions.outputs.helm }}'
+          install_yq: 'true'
+          yq_version: '${{ steps.versions.outputs.yq }}'
+
+      # Not kwok/kind-config.yaml: that one is control-plane only and keeps the
+      # control-plane taint, and a scale runner Job carries no tolerations, so
+      # it would never schedule. See the comment in the fixture.
+      - name: Create kind cluster
+        timeout-minutes: 10
+        env:
+          KIND_NODE_IMAGE: ${{ steps.versions.outputs.kind_node_image }}
+        run: |
+          set -euo pipefail
+          kind create cluster \
+            --name "${KIND_CLUSTER_NAME}" \
+            --image "${KIND_NODE_IMAGE}" \
+            --config tests/fixtures/scale/kind-config.yaml \
+            --wait 120s
+          kubectl config use-context "kind-${KIND_CLUSTER_NAME}"
+          kubectl wait --for=condition=Ready node --all --timeout=120s
+
+      # Same installation ensure_cluster() in kwok/scripts/run-all-recipes.sh
+      # performs, so the two lanes agree about what a KWOK cluster is. The
+      # kindnet patch keeps the CNI DaemonSet off the fake nodes, where its
+      # pods would sit Pending forever.
+      - name: Install KWOK controller
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # Retried like run-all-recipes.sh's ensure_cluster does: a chart
+          # pull is a network call, and a blip here would otherwise fail the
+          # whole lane under set -e.
+          retry() {
+              local attempt
+              for attempt in 1 2 3; do
+                  if "$@"; then
+                      return 0
+                  fi
+                  echo "attempt ${attempt} of 3 failed: $*"
+                  sleep 10
+              done
+              return 1
+          }
+          retry helm repo add kwok https://kwok.sigs.k8s.io/charts/ --force-update
+          retry helm upgrade --install kwok-controller kwok/kwok \
+            --namespace kube-system --set hostNetwork=true --wait
+          retry helm upgrade --install kwok-stage-fast kwok/stage-fast --namespace kube-system
+          kubectl wait --for=condition=Available deployment/kwok-controller \
+            -n kube-system --timeout=180s
+          # Tolerated, not required: kind may not have reconciled kindnet yet,
+          # and a different CNI would make this a no-op rather than a failure.
+          kubectl patch daemonset -n kube-system kindnet --type=json -p='[
+            {"op": "add", "path": "/spec/template/spec/affinity", "value": {
+              "nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": [
+                  {"key": "type", "operator": "NotIn", "values": ["kwok"]}]}]
+              }}
+            }}
+          ]' || echo "kindnet was not patched; it may not be this cluster's CNI"
+
+      # Reuses the repo's node machinery rather than rendering nodes here.
+      # apply-nodes.sh takes a RECIPE NAME and derives the node shape from that
+      # overlay's (service, accelerator) -- it has no recipe-free entry point.
+      # eks-training is the generic EKS overlay the KWOK recipe lanes already
+      # use as their probe, so its profile mapping is exercised daily. The
+      # scale fixtures do not read any of these nodes' GPU attributes; the
+      # lane needs fake nodes, not particular ones.
+      - name: Create KWOK fake nodes
+        timeout-minutes: 5
+        run: bash kwok/scripts/apply-nodes.sh eks-training
+
+      # Builds the aicr CLI and the scale validator image, and side-loads the
+      # image into the cluster. The image lands as
+      # ko.local/aicr-validators/scale:latest, and v1.ImagePullPolicy gives any
+      # ko.local/ or kind.local/ reference PullNever, which is what lets a
+      # side-loaded image run with no registry in reach.
+      - name: Build aicr and the scale validator image
+        timeout-minutes: 25
+        uses: ./.github/actions/aicr-build
+        with:
+          build_cli: 'true'
+          build_snapshot_agent: 'false'
+          validator_phases: 'scale'
+
+      - name: Resolve validator images to the side-loaded copy
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          {
+            echo "AICR_VALIDATOR_IMAGE_REGISTRY=ko.local"
+            # The binary is stamped with a real commit, so catalog.ResolveImage
+            # would otherwise rewrite :latest to :sha-<commit> -- a tag that was
+            # never loaded into the cluster, giving an ImagePullBackOff that
+            # reads like a product bug.
+            echo "AICR_VALIDATOR_IMAGE_TAG=latest"
+            echo "AICR_BIN=${GITHUB_WORKSPACE}/aicr"
+          } >> "$GITHUB_ENV"
+
+      - name: Lane setup
+        timeout-minutes: 5
+        run: bash tests/fixtures/scale/lane.sh setup
+
+      # Case 7 first, and only here: its assertion is that NO Job carrying
+      # aicr.run/phase=scale exists anywhere, which is only an honest reading
+      # while no other case has created one.
+      - name: 'Case 7: an oversized --data entry is rejected before any Job'
+        timeout-minutes: 5
+        run: bash tests/fixtures/scale/lane.sh case7
+
+      - name: 'Case 1: placement isolation'
+        timeout-minutes: 15
+        run: bash tests/fixtures/scale/lane.sh case1
+
+      - name: 'Case 3: the scale phase runs snapshot-free'
+        timeout-minutes: 5
+        run: bash tests/fixtures/scale/lane.sh case3
+
+      - name: 'Case 6: the restart target is printed first, and binds the digest'
+        timeout-minutes: 5
+        run: bash tests/fixtures/scale/lane.sh case6
+
+      - name: 'Case 2: a selector that matches no node gives never-started'
+        timeout-minutes: 15
+        run: bash tests/fixtures/scale/lane.sh case2
+
+      - name: 'Case 4: SIGINT mid-scenario leaves a partial report'
+        timeout-minutes: 15
+        run: bash tests/fixtures/scale/lane.sh case4
+
+      # 30, not 20: each `aicr sweep` observes a 5m30s settle window
+      # (defaults.ValidationSweepSettleWindow), and the documented exit-6
+      # retry makes two of them -- on top of a 5-minute wait for the load.
+      # At 20 a handled transient would surface as a step timeout.
+      - name: 'Case 5: aicr sweep recovers a killed run and keeps the decoys'
+        timeout-minutes: 30
+        run: bash tests/fixtures/scale/lane.sh case5
+
+      - name: Collect debug artifacts
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          out=/tmp/scale-lane-debug
+          mkdir -p "${out}"
+          cp -r "${WORK}" "${out}/work" 2>/dev/null || true
+          # Diagnostics are best-effort by design: this step runs after a
+          # failure that may have left the apiserver unreachable, and a
+          # diagnostic that fails must not replace the real failure.
+          kubectl get nodes -o wide >"${out}/nodes.txt" 2>&1 || true
+          kubectl get pods --all-namespaces -o wide >"${out}/pods.txt" 2>&1 || true
+          kubectl get jobs --all-namespaces -o yaml >"${out}/jobs.yaml" 2>&1 || true
+          kubectl get namespaces --show-labels >"${out}/namespaces.txt" 2>&1 || true
+          kubectl get events --all-namespaces --sort-by=.lastTimestamp >"${out}/events.txt" 2>&1 || true
+          kind export logs "${out}/kind" --name "${KIND_CLUSTER_NAME}" || true
+
+      - name: Upload debug artifacts
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scale-lane-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/scale-lane-debug/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Delete cluster
+        if: always()
+        timeout-minutes: 5
+        run: kind delete cluster --name "${KIND_CLUSTER_NAME}" || true
