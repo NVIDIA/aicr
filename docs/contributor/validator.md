@@ -218,9 +218,10 @@ own runner image (`v1.ScaleRunner`); it runs as one validator Job per
 scenario, serially, through the same deploy, wait, capture and cleanup
 lifecycle every other phase uses. `Validator.PreflightScale` resolves the
 contract (opt-in, entry match, entry rules, enabled component references, a
-check name a Job can carry, a recorded environment on a live run, and
-`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
-`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+check name a Job can carry, a recorded environment on a live run, a runner
+node selector Kubernetes would accept, the absence of the validator node
+selector, and `v1.ScaleCheckEnvelope` strictly below
+`ValidationOperationTimeout` and `ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
 or any cluster call. A contract failure returns `ErrCodeInvalidRequest`, not
 `ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
 that retries an unavailable cluster must not retry it. `--no-cluster` reports
@@ -230,7 +231,7 @@ A live run needs `validator.WithScaleEnvironment`, which records verbatim
 what the run ran against (ADR-033 does not infer it). The CLI sets it from
 `aicr validate --environment` (or `spec.validate.scale.environment`), and the
 SDK from `aicr.WithValidationScaleEnvironment` on `Client.ValidateScale`, the
-snapshot-free entry point a scale run goes through; without one the preflight
+snapshot-free entry point a scale run should go through; without one the preflight
 still fails. The Jobs mount no snapshot: a scale scenario declaring a
 `snapshot` prerequisite is rejected, so `prepareCluster` writes only the
 validation ConfigMap. Each Job carries its scenario in the validation input,
