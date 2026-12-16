@@ -670,10 +670,10 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 	if _, err := Select(hydrated, "validation.deployment.nodeSelection"); err == nil {
 		t.Error("an empty nodeSelection must be omitted")
 	}
-	empty, err := HydrateResult(&RecipeResult{Kind: RecipeResultKind, APIVersion: RecipeResultAPIVersion,
+	empty, emptyErr := HydrateResult(&RecipeResult{Kind: RecipeResultKind, APIVersion: RecipeResultAPIVersion,
 		Validation: &ValidationConfig{Readiness: &ValidationPhase{}, Deployment: &ValidationPhase{Checks: []string{"dep"}}}})
-	if err != nil {
-		t.Fatalf("HydrateResult: %v", err)
+	if emptyErr != nil {
+		t.Fatalf("HydrateResult: %v", emptyErr)
 	}
 	if _, err := Select(empty, "validation.readiness"); err == nil {
 		t.Error("a phase with nothing to project must be omitted")
