@@ -20,6 +20,10 @@
   Added `nodeless_metrics` and its Target Allocator to scrape targets
   without a node. Extended system node placement and rollout checks to
   both workloads, bringing the totals to eight collectors and four allocators.
+  Documented the post-delete hook that removes certificate Secrets and
+  the manual cleanup procedure for clusters where the hooks cannot run.
+  Clarified that when `otel-lgtm` is disabled, the backend check requires
+  exporter endpoints or `--dynamic` overrides without verifying destinations.
 
 ## Decision Summary
 
