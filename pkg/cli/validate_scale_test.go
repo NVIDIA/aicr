@@ -182,7 +182,7 @@ func TestValidateScaleContractRejections(t *testing.T) {
 		{"scale with toleration", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--toleration", "k=v:NoSchedule"}, "do not apply to --phase scale"},
 		{"scale with bundle", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--bundle", t.TempDir()}, "--bundle does not apply to --phase scale"},
 		{"scale with skip-check", scaleOptIn, []string{"--phase", "scale", "--no-cluster", "--skip-check", "x"}, "--skip-check cannot be combined"},
-		{"scale with cncf submission", scaleOptIn, []string{"--phase", "scale", "--cncf-submission", "--evidence-dir", t.TempDir()}, "requires the conformance phase"},
+		{"scale with cncf submission", scaleOptIn, []string{"--phase", "scale", "--cncf-submission", "--evidence-dir", t.TempDir()}, "--cncf-submission cannot be combined with --phase scale"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,8 +250,27 @@ func TestValidateScaleRejectsImageRefsBeforeProbingTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale",
-		"--emit-attestation", t.TempDir(), "--push", "ghcr.io/x/y",
-		"--image-refs", filepath.Join(dir, "refs.json"))
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "not recipe evidence")
+	refs := filepath.Join(dir, "refs.json")
+
+	// The config case sets no attestation flag, so only --image-refs can trip
+	// the early rejection.
+	pushConfig := filepath.Join(t.TempDir(), "config.yaml")
+	pushDoc := "apiVersion: aicr.run/v1beta1\nkind: AICRConfig\nmetadata:\n  name: test\nspec:\n  validate:\n    evidence:\n      attestation:\n        out: " +
+		t.TempDir() + "\n        push: ghcr.io/x/y\n"
+	if err := os.WriteFile(pushConfig, []byte(pushDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"attestation flags", []string{"--phase", "scale", "--emit-attestation", t.TempDir(), "--push", "ghcr.io/x/y", "--image-refs", refs}},
+		{"attestation from config", []string{"--config", pushConfig, "--phase", "scale", "--image-refs", refs}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runScaleValidate(t, scaleOptIn, tt.args...)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "not recipe evidence")
+		})
+	}
 }

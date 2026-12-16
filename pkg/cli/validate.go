@@ -377,6 +377,10 @@ func validateSubmissionPhases(cncfSubmission bool, phases []validator.Phase) err
 	if !cncfSubmission || phases == nil || slices.Contains(facadePhases(phases), aicr.PhaseConformance) {
 		return nil
 	}
+	if isScaleOnly(phases) {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--cncf-submission cannot be combined with --phase scale: scale results are not conformance evidence, and scale runs alone")
+	}
 	return errors.New(errors.ErrCodeInvalidRequest,
 		"--cncf-submission requires the conformance phase: add --phase conformance (or --phase all)")
 }

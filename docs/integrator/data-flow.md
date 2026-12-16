@@ -444,7 +444,7 @@ surface their measured values, see
 [Emitting recipe evidence for a PR](../user/validation.md#emitting-recipe-evidence).
 
 The readiness pre-flight is not a CTRF suite. It runs before any phase or report
-is constructed, so a readiness failure exits 2 (see below) and produces **no
+is constructed (except a `--phase scale` run, which skips it), so a readiness failure exits 2 (see below) and produces **no
 CTRF output**. Once phases run, the report carries an entry for every requested
 phase — including phases reported `skipped` (for example, all of them under
 `--no-cluster`, or phases after the first failure under `--fail-fast`).

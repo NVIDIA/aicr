@@ -43,6 +43,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"aicr.run/pkg/errors"
 )
 
 // marshalerType and textMarshalerType detect types that define their own wire
@@ -356,7 +358,8 @@ func collectFields(target reflect.Type, opts Options, seen map[reflect.Type]bool
 		child.Description = strings.TrimSpace(child.Description)
 		if field.Tag.Get(schemaTag) == schemaTagClosed {
 			if child.Type != typeObject || child.PropertyNames != nil {
-				return fmt.Errorf("field %s.%s: schema:%q applies only to a struct", target.Name(), field.Name, schemaTagClosed)
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("field %s.%s: schema:%q applies only to a struct", target.Name(), field.Name, schemaTagClosed))
 			}
 			closed := false
 			child.AdditionalProperties = &closed
