@@ -516,8 +516,9 @@ the registry's Kubeflow Trainer `2.4.0`, although NVCRE v0.12.0 documents
 `2.2.1` only (#3949) and its `setup status` reports `2.4.0` as unsupported.
 Holding `2.2.1` would bring back the Argo CD reconcile loop on Trainer's webhook
 certificate Secrets (#3425) and would lower Trainer for every consumer of these
-leaves. Both checks have passed on `2.4.0` on AKS only. No EKS run has used
-`2.4.0`: the EKS measurements below were taken on Trainer `2.2.0` and `2.2.1`.
+leaves. Both checks passed with Trainer `2.4.0` on AKS with CRE v0.12.0 and on
+EKS with CRE v0.16.0. The earlier EKS runs with CRE v0.12.0 used Trainer
+`2.2.0` and `2.2.1`.
 
 The AKS entries set `spec.nicResourceName: rdma/hca_shared_devices_a`. CRE
 requests `nvidia.com/mlnxnics` by default and does not detect the NIC resource on
@@ -540,11 +541,10 @@ keeps NodeWright's RDMA host preparation and drops the `nvidia-tuned` profile:
 A later EKS run on a cluster installed from an earlier revision of
 `h100-eks-ubuntu-training-kubeflow` that held Kubeflow Trainer `2.2.1`, so Trainer
 `2.2.1` and CRE v0.12.0 came from the bundle rather than a manual install,
-measured 489.64 GB/s and a goodput ratio of 0.6128 (459.3 TFLOPS per GPU). The
-leaf now ships Trainer `2.4.0`, on which EKS has not been run. That run disabled
-`dcgmExporter` in the gpu-operator values, because the exporter crash-loops on
-the NodeWright-tuned `7.0.0-1014-aws` kernel and blocks the chart's wait; neither
-check uses it.
+measured 489.64 GB/s and a goodput ratio of 0.6128 (459.3 TFLOPS per GPU). That
+run disabled `dcgmExporter` in the gpu-operator values, because the exporter
+crash-loops on the NodeWright-tuned `7.0.0-1014-aws` kernel and blocks the chart's
+wait; neither check uses it.
 
 On 2026-12-04 the AKS cluster was reset to its freshly provisioned state and
 installed from the shipped `h100-aks-ubuntu-training-kubeflow` bundle, so
@@ -553,6 +553,12 @@ recipe. `nccl-cre-all-reduce-bw` measured 457.68 GB/s over `IBext_v11` and
 `cre-training-goodput` 0.6106 (435.40 TFLOPS per GPU). Neither pinned workload
 image carries `/opt/megatron-lm`, so that goodput run cloned Megatron-LM from
 GitHub at `core_v0.15.2`.
+
+On 2026-12-15, an [EKS H100 fresh-install UAT](https://github.com/NVIDIA/aicr/actions/runs/49556445714)
+ran CRE v0.16.0 with Kubeflow Trainer `2.4.0`. `nccl-cre-all-reduce-bw` measured
+489.6 GB/s against the 300 GB/s floor. `cre-training-goodput` passed its
+`>= 0.4` constraint; the published evidence records the verdict but not the
+exact ratio. Teardown succeeded. This run did not test an in-place upgrade.
 
 The AKS leaf's inherited TrainJob floor of 150 is provisional, taken from an
 untuned 157 GB/s run (#1337); the CRE floor of 300 is the figure the EKS and GKE
@@ -570,7 +576,7 @@ Gate status for this adoption:
 | Benchmark execution safety: node cap, run deadline, cleanup | Met by AICR's own limits |
 | Benchmark execution safety: runtime closure inventoried and digest-qualified | Met for the images on `aws` / `h100` and `azure` / `h100`; not met for the Megatron-LM source the goodput workload clones at a mutable tag when the workspace and image provide none |
 | Benchmark execution safety: bounded fault-isolation bisection | Not asserted: the checks drive `communication/nccl-all-reduce` and `training/nemotron5-8b` only |
-| AICR qualification: real GPU run on the expected transport | Met for both checks on both leaves, run end to end with teardown confirmed: on the shipped Trainer `2.4.0` on AKS, and on Trainer `2.2.0` and `2.2.1` on EKS |
+| AICR qualification: real GPU run on the expected transport | Met for both checks on both leaves, run end to end with teardown confirmed: Trainer `2.4.0` on AKS (CRE v0.12.0) and EKS (CRE v0.16.0); earlier EKS runs used Trainer `2.2.0` and `2.2.1` |
 
 The rows marked not met, not re-adjudicated, never adjudicated or not asserted
 are accepted risk if the maintainers adopt, not passed gates. For the Megatron-LM source the risk
