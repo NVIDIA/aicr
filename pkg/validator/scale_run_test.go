@@ -15,6 +15,7 @@
 package validator
 
 import (
+	"context"
 	"encoding/json"
 	stderrors "errors"
 	"maps"
@@ -699,5 +700,74 @@ func TestValidatePhaseKeepsThePartialScaleReport(t *testing.T) {
 	}
 	if len(result.Report.Results.Tests) != 1 {
 		t.Errorf("report lists %d tests, want the scenario that ran", len(result.Report.Results.Tests))
+	}
+}
+
+// A Job whose apply fails produces no capture, so neither hook runs. The
+// scenario still owes the four orchestrator-owned fields and a cleanup
+// state: the apply may have persisted before its response was lost, so its
+// load may exist and nothing read for it. Cleanup is omitempty, so an unset
+// state would be absent from the report rather than visibly unknown.
+func TestRunScalePhaseStampsAScenarioWhoseJobNeverDeployed(t *testing.T) {
+	s := resolvedScaleScenario(t, "ok")
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, stderrors.New("apply refused")
+	})
+	// Cleanup stays on: the no-inventory branch would otherwise set the
+	// cleanup state itself and the stamp would prove nothing.
+	v := scaleValidator(t, WithRunID("scale-nodeploy"), WithCleanup(true))
+
+	result, err := v.runScalePhase(t.Context(), cs, nil, []scaleScenario{s})
+	if err != nil {
+		t.Fatalf("runScalePhase() = %v", err)
+	}
+	record := result.Report.Results.Tests[0].Scale
+	if record == nil {
+		t.Fatal("no scale record was stamped for a scenario whose Job never deployed")
+	}
+	if record.DefinitionDigest != s.digest {
+		t.Errorf("digest = %q, want %q", record.DefinitionDigest, s.digest)
+	}
+	if record.Execution != ctrf.ScaleExecutionUnknown {
+		t.Errorf("execution = %q, want %q", record.Execution, ctrf.ScaleExecutionUnknown)
+	}
+	if record.Cleanup != ctrf.ScaleCleanupUnreadable {
+		t.Errorf("cleanup = %q, want %q", record.Cleanup, ctrf.ScaleCleanupUnreadable)
+	}
+}
+
+// An interrupted apply never reaches the stamp after the loop: onInterrupt
+// returns the partial phase. A scenario cut short is where "the claim was
+// not evaluated" most needs saying, so it is stamped there too.
+func TestRunScalePhaseStampsAScenarioWhoseApplyWasInterrupted(t *testing.T) {
+	s := resolvedScaleScenario(t, "ok")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+		// Canceled during the apply, not before it: the loop top would
+		// otherwise return before any Job was attempted.
+		cancel()
+		return true, nil, stderrors.New("apply interrupted")
+	})
+	v := scaleValidator(t, WithRunID("scale-cut"), WithCleanup(false))
+
+	result, _ := v.runScalePhase(ctx, cs, nil, []scaleScenario{s})
+	if result == nil || len(result.Report.Results.Tests) == 0 {
+		t.Fatal("an interrupted run reported no partial result")
+	}
+	record := result.Report.Results.Tests[0].Scale
+	if record == nil {
+		t.Fatal("no scale record was stamped for an interrupted apply")
+	}
+	if record.DefinitionDigest != s.digest {
+		t.Errorf("digest = %q, want %q", record.DefinitionDigest, s.digest)
+	}
+	if record.Runner.Type != s.entry.Runner.Type {
+		t.Errorf("runner = %q, want %q", record.Runner.Type, s.entry.Runner.Type)
+	}
+	if record.Execution != ctrf.ScaleExecutionUnknown {
+		t.Errorf("execution = %q, want %q", record.Execution, ctrf.ScaleExecutionUnknown)
 	}
 }

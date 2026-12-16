@@ -261,6 +261,9 @@ func (b *Builder) SetScaleCleanup(name, phase, cleanup string, residue []string)
 // digest it resolved, the runner it chose, what it observed of the pod's
 // execution, and what it later found of the load -- onto a record AddResult
 // has already deep-copied out of the caller's reach.
+//
+// The pointer edit receives is the builder's own, valid for the call alone:
+// edit may change the record but must not retain the pointer.
 func (b *Builder) EditScaleRecord(name, phase string, edit func(*ScaleResult)) {
 	for i := len(b.tests) - 1; i >= 0; i-- {
 		tr := &b.tests[i]

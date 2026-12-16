@@ -129,6 +129,14 @@ func (v *Validator) runScalePhase(
 				// Within the same detached budget the Job deletion used: an
 				// interrupted run still owes the operator a reading of what
 				// its load left behind, and "pending" is a true reading.
+				// Stamped here as well as after the loop: an interrupted run
+				// never reaches that code, and a scenario cut short is where
+				// "the claim was not evaluated" most needs saying.
+				builder.EditScaleRecord(s.entry.Name, string(PhaseScale), func(record *ctrf.ScaleResult) {
+					if record.DefinitionDigest == "" {
+						stampScaleRecord(record, s, deployer.ExecutionState(nil))
+					}
+				})
 				v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
 				// A fresh budget for the report: reclaiming a namespace full
 				// of generated objects can consume the whole cleanup budget,
@@ -149,13 +157,23 @@ func (v *Validator) runScalePhase(
 			if record.DefinitionDigest == "" {
 				stampScaleRecord(record, s, deployer.ExecutionState(nil))
 			}
+			// Cleanup is omitempty, so an unset state is absent from the
+			// report rather than visibly unknown. A Job whose apply failed
+			// may still have persisted, so its load may exist and nothing
+			// read for it.
+			if record.Cleanup == "" {
+				record.Cleanup = ctrf.ScaleCleanupUnreadable
+			}
 		})
 		if !v.Cleanup {
 			// afterTermination is gated on Cleanup, so no inventory was
 			// taken. Not knowing is the one thing a cleanup state must never
 			// report as nothing, and the pod's own account is not the
-			// orchestrator's reading.
-			builder.SetScaleCleanup(s.entry.Name, string(PhaseScale), ctrf.ScaleCleanupUnreadable, nil)
+			// orchestrator's reading -- but the names it reported are the
+			// only enumeration of what remains, so they are kept.
+			builder.EditScaleRecord(s.entry.Name, string(PhaseScale), func(record *ctrf.ScaleResult) {
+				record.Cleanup = ctrf.ScaleCleanupUnreadable
+			})
 			builder.AppendMessage(s.entry.Name, string(PhaseScale),
 				"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
 					": cleanup is disabled, so the orchestrator took no inventory of what the load left behind")
