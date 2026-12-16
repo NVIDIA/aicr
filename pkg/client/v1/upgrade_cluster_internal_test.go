@@ -735,8 +735,9 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	if len(row.Unproven) != 0 {
 		t.Errorf("Unproven = %+v, want none: a passed-over stamp left the component versioned", row.Unproven)
 	}
-	if !strings.Contains(row.Notes, "stamped-passed-over") || !strings.Contains(row.Notes, "tenant-a") {
-		t.Errorf("Notes = %q, want the passed-over release named with its namespace", row.Notes)
+	wantNotes := "stays installed; AICR does not uninstall it, stamped-passed-over release synthetic-retired in tenant-a"
+	if row.Notes != wantNotes {
+		t.Errorf("Notes = %q, want %q", row.Notes, wantNotes)
 	}
 }
 
@@ -951,6 +952,61 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 		{
 			name:     "argocd stays silent",
 			deployer: "argocd",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  inventory.SourceInfo{Argo: inventory.ArgoInfo{Read: true, Applications: 3}},
+			},
+		},
+		{
+			name:     "terraform names the unattributed component",
+			deployer: "terraform",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "flux names the unattributed component",
+			deployer: "flux",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "fleet names the unattributed component",
+			deployer: "fleet",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "argocd-helm stays silent",
+			deployer: "argocd-helm",
 			result: inventory.Result{
 				Versions: map[string]string{
 					"synthetic-beta":    "1.0.0",
