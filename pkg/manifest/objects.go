@@ -1,0 +1,352 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package manifest
+
+import (
+	"bytes"
+	"encoding/json"
+	stderrors "errors"
+	"fmt"
+	"io"
+	"iter"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+
+	"aicr.run/pkg/errors"
+)
+
+// decodeBufferSize is how far utilyaml looks ahead to tell JSON from YAML,
+// the value kubectl uses.
+const decodeBufferSize = 4096
+
+// ReadOption configures ReadObjects.
+type ReadOption func(*readOptions)
+
+type readOptions struct {
+	yamlRoundTrip bool
+}
+
+// WithYAMLRoundTrip makes ReadObjects split the stream into documents with
+// gopkg.in/yaml.v3 and decode each one as yaml.v3 re-encodes it. A %YAML
+// directive and a document that starts on the line of its "---" marker then
+// read, where they otherwise fail to parse. A stream of JSON documents with
+// no "---" between them then fails to parse. So does a top-level key that
+// starts with "---" at the start of the stream or after an LF, where Helm
+// starts a document, unless Helm reads it and the rest of its document as a
+// comment, which drops the key.
+func WithYAMLRoundTrip() ReadOption {
+	return func(o *readOptions) { o.yamlRoundTrip = true }
+}
+
+// ReadObjects returns the objects in rendered, a stream of YAML or JSON
+// documents, as Kubernetes clients read a manifest. Each document is decoded
+// with the YAML-or-JSON decoder and the unstructured scheme kubectl and Helm
+// apply a manifest with, so a merge key, a repeated key or a scalar means
+// what it means to the cluster. An unquoted 2026-12-08 is a string, not a
+// timestamp, and an integer is an int64. An empty, null or comment-only
+// document yields nothing. A document whose items field is set is a list,
+// whatever its kind, and yields its items in its place. A null items field
+// lists nothing. A list's items take its kind, less a List suffix, and its
+// apiVersion when they name neither, and a null item reads as an empty
+// object.
+//
+// It returns an ErrCodeInvalidRequest error, and no objects, when:
+//   - a document does not parse or does not decode,
+//   - without WithYAMLRoundTrip, the comment on a "---" line holds a line
+//     break other than LF before text that is not a comment,
+//   - a document names no string kind or an apiVersion that does not parse,
+//   - a list's items field is neither null nor a sequence,
+//   - a list item is not an object, has a sequence for its items field or
+//     still names no string kind.
+//
+// Helm reads a document that starts on the line of its "---" marker, and a
+// line that starts with "---" directly followed by text. It rejects a %YAML
+// directive in a raw rendering, such as Flux delivers, and reads one only
+// once a yaml.v3 round trip has dropped it, as in the local bundle formats.
+// No object the deployment would carry is left out of a successful read.
+func ReadObjects(rendered []byte, opts ...ReadOption) ([]map[string]any, error) {
+	var o readOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	documents := decodedDocuments
+	if o.yamlRoundTrip {
+		documents = roundTrippedDocuments
+	} else if line := textInMarkerComment(streamLines(rendered)); line != 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"failed to parse a rendered manifest document, line %d follows the comment on a \"---\" line after a line break other than LF", line))
+	}
+	var out []map[string]any
+	for doc, err := range documents(rendered) {
+		if err != nil {
+			return nil, err
+		}
+		objects, err := documentObjects(doc)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, objects...)
+	}
+	return out, nil
+}
+
+// decodedDocuments yields each document of rendered that is neither empty
+// nor null, as JSON.
+func decodedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
+	return func(yield func(json.RawMessage, error) bool) {
+		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(rendered), decodeBufferSize)
+		for {
+			var doc json.RawMessage
+			err := decoder.Decode(&doc)
+			if stderrors.Is(err, io.EOF) {
+				return
+			}
+			if err != nil {
+				yield(nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse a rendered manifest document", err))
+				return
+			}
+			if len(doc) == 0 || bytes.Equal(doc, []byte("null")) {
+				continue
+			}
+			if !yield(doc, nil) {
+				return
+			}
+		}
+	}
+}
+
+// yamlLineBreak matches each line break that yaml.v3 counts in a node's Line.
+var yamlLineBreak = regexp.MustCompile(`\r\n|[\r\n\x{85}\x{2028}\x{2029}]`)
+
+// streamLine is a line of a stream as yaml.v3 counts lines. Helm and kubectl
+// split a stream into documents only at a line that afterLF marks.
+type streamLine struct {
+	text string
+	// afterLF reports whether the line starts the stream or follows an LF.
+	afterLF bool
+}
+
+// streamLines returns the lines of rendered, in order.
+func streamLines(rendered []byte) []streamLine {
+	s := string(rendered)
+	breaks := yamlLineBreak.FindAllStringIndex(s, -1)
+	lines := make([]streamLine, 0, len(breaks)+1)
+	start, afterLF := 0, true
+	for _, b := range breaks {
+		lines = append(lines, streamLine{text: s[start:b[0]], afterLF: afterLF})
+		start, afterLF = b[1], s[b[1]-1] == '\n'
+	}
+	return append(lines, streamLine{text: s[start:], afterLF: afterLF})
+}
+
+// textInMarkerComment returns the 1-based number of the first line that
+// follows the comment on a "---" line after a line break other than LF and
+// holds text that is not a comment, or 0. Kubectl reads such a line as part
+// of the comment, where Helm reads it as YAML.
+func textInMarkerComment(lines []streamLine) int {
+	marker, commented := false, false
+	for i, l := range lines {
+		text := l.text
+		if l.afterLF {
+			text, marker = strings.CutPrefix(text, "---")
+			commented = false
+		}
+		switch t := strings.TrimSpace(text); {
+		case !marker || t == "":
+		case !commented:
+			// Kubectl rejects a "---" line whose first text is not a comment.
+			commented = strings.HasPrefix(t, "#")
+			marker = commented
+		case !strings.HasPrefix(t, "#"):
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// roundTrippedDocuments yields each document of rendered as yaml.v3 splits
+// and re-encodes it, as decodedDocuments yields it. It fails on a key that
+// resolveGluedMarker cannot drop, and skips a document that it drops every
+// key of.
+func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
+	return func(yield func(json.RawMessage, error) bool) {
+		lines := streamLines(rendered)
+		stream := yaml.NewDecoder(bytes.NewReader(rendered))
+		for {
+			var node yaml.Node
+			err := stream.Decode(&node)
+			if stderrors.Is(err, io.EOF) {
+				return
+			}
+			if err != nil {
+				yield(nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse a rendered manifest document", err))
+				return
+			}
+			key, empty := resolveGluedMarker(&node, lines)
+			if key != nil {
+				yield(nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"failed to parse a rendered manifest document, line %d has text directly after its \"---\"", key.Line)))
+				return
+			}
+			if empty {
+				continue
+			}
+			emitted, err := yaml.Marshal(&node)
+			if err != nil {
+				yield(nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to re-emit a rendered manifest document", err))
+				return
+			}
+			for doc, derr := range decodedDocuments(emitted) {
+				if !yield(doc, derr) || derr != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+// resolveGluedMarker checks each key of the top-level block mapping of
+// document that starts with "---" at a line where Helm starts a document.
+// Helm reads that "---" as a document marker, where yaml.v3 reads the line
+// as a key. It drops such a key when Helm reads it and the rest of its
+// document as a comment. It returns the first such key it cannot drop, or
+// nil, and reports whether it dropped every key of the mapping. lines are
+// the lines of the stream that holds document.
+func resolveGluedMarker(document *yaml.Node, lines []streamLine) (*yaml.Node, bool) {
+	if len(document.Content) == 0 {
+		return nil, false
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode || root.Style&yaml.FlowStyle != 0 {
+		return nil, false
+	}
+	var anchors map[string]bool
+	kept := root.Content[:0]
+	for i := 0; i < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		// A plain scalar key with no anchor at column 1 is the first text on its line.
+		if key.Kind != yaml.ScalarNode || key.Column != 1 || key.Style != 0 || key.Anchor != "" ||
+			!strings.HasPrefix(key.Value, "---") || !lines[key.Line-1].afterLF {
+
+			kept = append(kept, key, value)
+			continue
+		}
+		if !strings.HasPrefix(key.Value, "---#") {
+			return key, false
+		}
+		if anchors == nil {
+			anchors = anchorNames(document, map[string]bool{})
+		}
+		if !lineParses(lines, key.Line, anchors) || !onlyCommentsFollow(lines, key.Line) {
+			return key, false
+		}
+	}
+	root.Content = kept
+	return nil, len(kept) == 0
+}
+
+// anchorNames adds to names the name of each anchor that node and its
+// descendants define, and returns names.
+func anchorNames(node *yaml.Node, names map[string]bool) map[string]bool {
+	if node.Anchor != "" {
+		names[node.Anchor] = true
+	}
+	for _, child := range node.Content {
+		anchorNames(child, names)
+	}
+	return names
+}
+
+// aliasName matches an alias. yaml.v3 reads its name as the run of letters,
+// digits, "_" and "-" after its "*".
+var aliasName = regexp.MustCompile(`\*([0-9A-Za-z_-]+)`)
+
+// lineParses reports whether line, a 1-based line number in lines, parses as
+// YAML with each anchor in anchors that it names as an alias defined before
+// it. It does not when a value that starts on line continues past it in a
+// quoted scalar or a flow collection.
+func lineParses(lines []streamLine, line int, anchors map[string]bool) bool {
+	if line > len(lines) {
+		return false
+	}
+	var text strings.Builder
+	text.WriteString("\"\":\n")
+	for _, alias := range aliasName.FindAllStringSubmatch(lines[line-1].text, -1) {
+		if anchors[alias[1]] {
+			text.WriteString("- &" + alias[1] + " 0\n")
+		}
+	}
+	text.WriteString(lines[line-1].text)
+	var node yaml.Node
+	return yaml.Unmarshal([]byte(text.String()), &node) == nil
+}
+
+// onlyCommentsFollow reports whether every line after line, a 1-based line
+// number in lines, is blank or a comment up to the next line that starts
+// with "---" or the end of lines.
+func onlyCommentsFollow(lines []streamLine, line int) bool {
+	for _, l := range lines[line:] {
+		if strings.HasPrefix(l.text, "---") {
+			return true
+		}
+		if t := strings.TrimSpace(l.text); t != "" && !strings.HasPrefix(t, "#") {
+			return false
+		}
+	}
+	return true
+}
+
+// documentObjects returns the object in doc, a single JSON document, or the
+// items of the list in doc. Errors are as for ReadObjects.
+func documentObjects(doc []byte) ([]map[string]any, error) {
+	obj, _, err := unstructured.UnstructuredJSONScheme.Decode(doc, nil, nil)
+	if runtime.IsMissingKind(err) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"a rendered manifest document names no kind, or an apiVersion that does not parse")
+	}
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode a rendered manifest document", err)
+	}
+	switch o := obj.(type) {
+	case *unstructured.Unstructured:
+		return []map[string]any{o.Object}, nil
+	case *unstructured.UnstructuredList:
+		out := make([]map[string]any, 0, len(o.Items))
+		for i := range o.Items {
+			item := &o.Items[i]
+			// Helm fails on a list nested in a list, so it deploys none of it.
+			if item.IsList() {
+				return nil, errors.New(errors.ErrCodeInvalidRequest,
+					"a rendered list document has an item that is itself a list")
+			}
+			// Helm fails on an item that still names no kind. Returned, it
+			// would read as absent to a consumer that skips objects by kind.
+			if item.GetKind() == "" {
+				return nil, errors.New(errors.ErrCodeInvalidRequest,
+					"a rendered list document has an item that names no kind")
+			}
+			out = append(out, item.Object)
+		}
+		return out, nil
+	default:
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("a rendered manifest document decodes to an unexpected %T", obj))
+	}
+}

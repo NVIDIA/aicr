@@ -20,17 +20,7 @@
 package derive
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	stderrors "errors"
-	"fmt"
-	"io"
-
-	"gopkg.in/yaml.v3"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
@@ -132,96 +122,16 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 	}
 }
 
-// renderedDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
-// YAML, the value kubectl uses.
-const renderedDecodeBufferSize = 4096
-
-// renderedObjects decodes rendered manifest content as a YAML stream and
-// returns its objects, with the items of a list in place of the list. A
-// leading %YAML directive is dropped, and each document is decoded as
-// Kubernetes clients decode it, so a scalar means what it means to the
-// cluster. An unquoted 2026-12-08 is a string, not a timestamp, and an
-// integer is an int64. An empty, null or comment-only document yields
-// nothing. A document whose items field is set is a list, whatever its kind,
-// and a null items field lists nothing. A list's items take its kind, less a
-// List suffix, and its apiVersion when they name neither, and a null item
-// reads as an empty object.
-//
-// Errors:
-//   - ErrCodeInternal when a document does not decode, names no string kind
-//     or names an apiVersion that does not parse, when a list's items field
-//     is neither null nor a sequence, and when a list has an item that is not
-//     an object, is itself a list or still names no string kind. Helm rejects
-//     each of these, so no object the deployment would carry is left out.
+// renderedObjects returns the objects in rendered as manifest.ReadObjects
+// reads them with manifest.WithYAMLRoundTrip. Content the reader rejects is an
+// ErrCodeInternal error.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
-	var out []map[string]any
-	stream := yaml.NewDecoder(bytes.NewReader(rendered))
-	for {
-		var node yaml.Node
-		err := stream.Decode(&node)
-		if stderrors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
-		}
-		if node.Kind != yaml.DocumentNode || len(node.Content) == 0 ||
-			(node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!null") {
-
-			continue
-		}
-		// The local bundle formats deliver each rendered document through
-		// this round-trip, which drops a leading %YAML directive. Flux
-		// delivers the template bytes as authored, and Helm renders and
-		// decodes them in the cluster as the decoder below does.
-		emitted, err := yaml.Marshal(&node)
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to re-emit a rendered manifest document", err)
-		}
-		var doc json.RawMessage
-		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(emitted), renderedDecodeBufferSize)
-		if err = decoder.Decode(&doc); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
-		}
-		objects, err := documentObjects(doc)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objects...)
-	}
-}
-
-// documentObjects returns the object in doc, a single JSON document, or the
-// items of the list in doc. Errors are as for renderedObjects.
-func documentObjects(doc []byte) ([]map[string]any, error) {
-	obj, _, err := unstructured.UnstructuredJSONScheme.Decode(doc, nil, nil)
-	if runtime.IsMissingKind(err) {
-		return nil, errors.New(errors.ErrCodeInternal,
-			"a rendered manifest document names no kind, or an apiVersion that does not parse")
-	}
+	// The local bundle formats deliver each rendered document through this
+	// round trip. Flux delivers the template bytes as authored, for Helm to
+	// decode in the cluster without it.
+	objects, err := manifest.ReadObjects(rendered, manifest.WithYAMLRoundTrip())
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode a rendered manifest document", err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read rendered manifests", err)
 	}
-	switch o := obj.(type) {
-	case *unstructured.Unstructured:
-		return []map[string]any{o.Object}, nil
-	case *unstructured.UnstructuredList:
-		out := make([]map[string]any, 0, len(o.Items))
-		for i := range o.Items {
-			item := &o.Items[i]
-			// Helm fails on a list nested in a list, so it deploys none of it.
-			if item.IsList() {
-				return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an item that is itself a list")
-			}
-			// Helm fails on an item that still names no kind. Returned, it
-			// would read as absent to a consumer that skips objects by kind.
-			if item.GetKind() == "" {
-				return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an item that names no kind")
-			}
-			out = append(out, item.Object)
-		}
-		return out, nil
-	default:
-		return nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf("a rendered manifest document decodes to an unexpected %T", obj))
-	}
+	return objects, nil
 }
