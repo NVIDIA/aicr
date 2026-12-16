@@ -146,9 +146,11 @@ node. On a single-domain NVL72 every node carries the same value, so the gang
 passes with or without the constraint, and there is no negative control on
 hardware. The Kind test below is the one that shows the constraint is enforced.
 To build one on hardware, the cluster needs two or more domains and a gang
-larger than the biggest domain but no larger than all domains together (raise
-`minCount` and add pods in a copy of `workload/tas-dranet-oversize.yaml`); it
-must then stay unscheduled.
+sized in free `mlnx-cx9` devices, since each pod claims one: more than the
+largest domain holds, and no more than all domains hold together. Raise
+`minCount` and add pods in a copy of `workload/tas-dranet-oversize.yaml`; no pod
+may then be bound. A gang counted in nodes is wrong on nodes with several NICs,
+where N+1 pods can fit in an N-node domain and bind.
 
 ## Local test on Kind (no hardware)
 
@@ -258,6 +260,12 @@ bound=$(kubectl get pods -l app=train-big -o jsonpath='{.items[*].spec.nodeName}
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml --ignore-not-found
 ```
 
+Last run (2026-12-15, `kindest/node:v1.37.0`, Topograph chart 1.2.0): the four
+`train-*` pods landed on `tas-lab-worker` and `tas-lab-worker2` with four
+allocated claims, the `PodGroup` and pods carried the constraint and
+`schedulingGroup`, and the oversize test printed `PASS: gang rejected, no pod
+scheduled` with all preconditions held.
+
 What this does and does not show:
 - It shows Topograph writing the labels and the `PodGroup` constraint keeping the
   gang in one NVLink domain, with each pod's claim allocated from the fake slices.
@@ -296,7 +304,10 @@ domain and needs a credentials Secret; `aws`/`gcp` need IAM (IRSA, Pod Identity
 or Workload Identity); for InfiniBand on Kubernetes, `infiniband-k8s` needs no
 credentials but needs a privileged node-data-broker and makes the chart grant
 the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create`, so
-a compromised Topograph pod could exec into any pod. `infiniband-bm` is not an
+a compromised Topograph pod could exec into any pod. With
+`accelerator.source: nvidia-smi` the chart also grants it to the privileged
+node-data-broker's ServiceAccount on every accelerated node, so a compromised GPU
+node's token could do the same. `infiniband-bm` is not an
 option for this leaf: it runs `pdsh -R ssh ... sudo ibnetdiscover` from the
 Topograph pod, so it needs SSH keys with passwordless sudo on every node, and
 the stock image has no `pdsh`. Topograph 1.2.0 has no
@@ -307,8 +318,9 @@ tier 0 is a leaf group before using it as the topology key.
 ## Limits
 
 - The `PodGroup`, `schedulingGroup` and `ResourceClaimTemplate` shapes in the
-  demo follow the DRANET guide and have not been applied to a Kubernetes 1.37
-  API server here. The image is an unpinned placeholder.
+  demo follow the DRANET guide and were applied to a Kubernetes 1.37 Kind cluster
+  by the walkthrough above, whose placement and enforcement checks passed. They
+  have not been applied on hardware. The image is an unpinned placeholder.
 - Not validated on hardware yet; do not promote to the public catalog before
   the issue's success criteria are met.
 - Labels are written asynchronously, so the Topograph health check asserts

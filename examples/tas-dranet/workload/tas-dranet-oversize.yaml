@@ -12,9 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Negative check for the Kind overlay: a gang of 5 that cannot fit in any one
-# accelerator.topograph.run/domain (nvl-a holds 4 fake devices; the cluster
-# holds 8 across domains). No pod may be bound to a node; if any is,
+# Negative check for the Kind overlay: a gang of 5 pods, each claiming one
+# mlnx-cx9 device, that cannot fit in any one accelerator.topograph.run/domain
+# (nvl-a holds 4 free devices; the cluster holds 8 across domains). Size a gang
+# in free devices, not nodes. No pod may be bound to a node; if any is,
 # the topology constraint is not being enforced. Delete the demo first so its
 # claims free the fake devices. Same alpha requirements as tas-dranet-demo.yaml.
 apiVersion: resource.k8s.io/v1

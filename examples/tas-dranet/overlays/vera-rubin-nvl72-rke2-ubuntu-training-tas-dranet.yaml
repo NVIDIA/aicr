@@ -52,7 +52,8 @@ spec:
   # PodGroup on fabric.topograph.run/tier-0: "netq" (NVLink domain plus switch
   # tiers, needs a credentials Secret), "infiniband-k8s" (no credentials; needs
   # a privileged node-data-broker and makes the chart grant Topograph's
-  # ServiceAccount cluster-wide pods/exec create), or on EKS/GKE
+  # ServiceAccount cluster-wide pods/exec create; with accelerator.source
+  # nvidia-smi the broker's ServiceAccount gets it too), or on EKS/GKE
   # "k8s-node-labels". Not "infiniband-bm": it needs SSH keys with passwordless
   # sudo on every node plus pdsh, which the image lacks.
   # Any provider that calls a cloud or NetQ API needs a Secret or workload
