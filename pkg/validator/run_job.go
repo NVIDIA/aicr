@@ -34,13 +34,16 @@ import (
 // panics rather than drop the partial result on the floor.
 type validatorJobHooks struct {
 	// afterCapture runs on the captured result before it is recorded, within
-	// the capture budget. It must not block on cluster work.
+	// the capture budget. It must not block on cluster work. waitErr is the
+	// completion wait's error, nil when the Job finished on its own: whether
+	// an observation of the Job still stands depends on why the wait ended,
+	// so a hook that reads one needs the cause as well as the result.
 	//
 	// It is not called when the Job never deployed: that path records a
 	// result of its own without a capture. A caller that uses this hook to
 	// stamp fields it owns rather than the pod must therefore stamp that
 	// result too, or accept an unstamped one in the report.
-	afterCapture func(result *ctrf.ValidatorResult)
+	afterCapture func(waitErr error, result *ctrf.ValidatorResult)
 
 	// afterTermination runs once the pod is terminal on the uninterrupted
 	// path, after the verdict is recorded. waitErr is the completion wait's
@@ -163,7 +166,7 @@ func (v *Validator) runValidatorJob(
 		}
 	}
 	if hooks.afterCapture != nil {
-		hooks.afterCapture(result)
+		hooks.afterCapture(waitErr, result)
 	}
 
 	builder.AddResult(result)

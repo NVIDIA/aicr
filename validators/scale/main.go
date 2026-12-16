@@ -45,8 +45,9 @@ import (
 
 // scenarioEnv names the scale scenario this Job runs. The orchestrator sets
 // it per Job: the runner type is the argument, so without this the container
-// would know how to apply load but not which load.
-const scenarioEnv = "AICR_SCALE_SCENARIO"
+// would know how to apply load but not which load. It is the orchestrator's
+// own constant, so the two ends of the contract cannot drift apart.
+const scenarioEnv = v1.ScaleScenarioEnv
 
 // runIDEnv carries the orchestrator's run ID, which names the load
 // namespaces this check creates and is what `aicr sweep` reconstructs them
@@ -75,20 +76,20 @@ func scaleRunners() map[string]validators.CheckFunc {
 var loadScenario = scenarioFromInput
 
 // scenarioFromInput returns the definition of the named scenario from the
-// validation input.
+// validation input the orchestrator mounted.
 //
-// No release writes one yet: carrying scale scenarios in the validation input
-// is the orchestrator's side of this contract, and it lands with the change
-// that runs scale scenarios as Jobs. Until then this fails closed rather than
-// inventing a definition, because the definition is what the result's digest
-// binds and what says which objects the run may create.
+// It fails closed on everything: an input too old to carry scenarios, one
+// that carries no scenario of this name, and one whose definition does not
+// digest to the value recorded beside it. The definition is what says which
+// objects the run may create and which workloads it may restart, so the pod
+// refuses rather than falls back — there is nothing to fall back to that
+// would not be invented.
 //
 // Errors:
-//   - ErrCodeInvalidRequest always, naming the missing transport.
-func scenarioFromInput(_ *validators.Context, name string) (v1.ScaleDefinition, error) {
-	return v1.ScaleDefinition{}, errors.New(errors.ErrCodeInvalidRequest,
-		"the validation input carries no scale scenario "+name+": run this image with an aicr release that "+
-			"sends scale scenarios to the validator Jobs")
+//   - ErrCodeInvalidRequest for each of the three above.
+//   - ErrCodeInternal when the definition cannot be serialized to digest.
+func scenarioFromInput(c *validators.Context, name string) (v1.ScaleDefinition, error) {
+	return v1.RequireScaleScenario(c.ValidationInput, name)
 }
 
 // observeAfterActions keeps the observers running for the window the

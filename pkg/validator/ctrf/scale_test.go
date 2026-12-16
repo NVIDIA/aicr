@@ -142,3 +142,75 @@ func TestAddResultWithoutScaleOmitsField(t *testing.T) {
 		t.Errorf("report carries a scale object for a non-scale result: %s", data)
 	}
 }
+
+// SetScaleCleanup exists because AddResult deep-copies the scale record: the
+// orchestrator learns what the load left behind only after the result was
+// recorded, once the pod is gone and the inventory can be taken.
+func TestSetScaleCleanup(t *testing.T) {
+	const phase = "scale"
+	tests := []struct {
+		name     string
+		record   *ScaleResult
+		target   string
+		wantSet  bool
+		wantKept string
+	}{
+		{"on a result that carries a record", sampleScaleResult(), "scenario", true, ""},
+		{"on a result the pod reported none on", nil, "scenario", true, ""},
+		{"on no such result", sampleScaleResult(), "another-scenario", false, ScaleCleanupResidue},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := NewBuilder("aicr", "test", phase)
+			b.AddResult(&ValidatorResult{Name: "scenario", Phase: phase, Scale: tt.record})
+
+			b.SetScaleCleanup(tt.target, phase, ScaleCleanupPending, []string{"aicr-scale-a-0001"})
+
+			got := b.Build().Results.Tests[0].Scale
+			if !tt.wantSet {
+				if got == nil || got.Cleanup != tt.wantKept {
+					t.Fatalf("cleanup = %+v, want the untouched %q", got, tt.wantKept)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("no scale record was created")
+			}
+			if got.Cleanup != ScaleCleanupPending {
+				t.Errorf("cleanup = %q, want %q", got.Cleanup, ScaleCleanupPending)
+			}
+			if len(got.Residue) != 1 || got.Residue[0] != "aicr-scale-a-0001" {
+				t.Errorf("residue = %v, want the one namespace", got.Residue)
+			}
+		})
+	}
+}
+
+// The residue list is copied, not aliased, for the same reason AddResult
+// copies: the caller owns the slice it passed and may reuse it for the next
+// scenario.
+func TestSetScaleCleanupCopiesTheResidue(t *testing.T) {
+	b := NewBuilder("aicr", "test", "scale")
+	b.AddResult(&ValidatorResult{Name: "scenario", Phase: "scale"})
+	residue := []string{"aicr-scale-a-0001"}
+
+	b.SetScaleCleanup("scenario", "scale", ScaleCleanupResidue, residue)
+	residue[0] = "mutated"
+
+	if got := b.Build().Results.Tests[0].Scale.Residue; got[0] != "aicr-scale-a-0001" {
+		t.Errorf("residue = %v, want the value at the time of the call", got)
+	}
+}
+
+// A cleanup state never changes a verdict: what a run left behind is a fact
+// about the cluster, not a judgement on the claim.
+func TestSetScaleCleanupLeavesTheStatus(t *testing.T) {
+	b := NewBuilder("aicr", "test", "scale")
+	b.AddResult(&ValidatorResult{Name: "scenario", Phase: "scale", ExitCode: 0})
+
+	b.SetScaleCleanup("scenario", "scale", ScaleCleanupUnreadable, nil)
+
+	if status := b.Build().Results.Tests[0].Status; status != StatusPassed {
+		t.Errorf("status = %q, want %q", status, StatusPassed)
+	}
+}

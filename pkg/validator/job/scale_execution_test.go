@@ -257,3 +257,19 @@ func TestExtractResultCarriesTheExecutionOfAJobThatOutlivedItsDeadline(t *testin
 		})
 	}
 }
+
+// ObservesExecution is how a caller that requires the never-started verdict
+// asserts it asked for the observation, without having to provoke one: no
+// fake cluster reproduces an established observation reliably, because the
+// observer is stopped as soon as the wait returns.
+func TestObservesExecutionReportsTheConfiguration(t *testing.T) {
+	for _, want := range []bool{true, false} {
+		d := NewDeployer(Config{Entry: testEntry(), ObserveExecution: want})
+		if got := d.ObservesExecution(); got != want {
+			t.Errorf("ObservesExecution() = %v, want %v", got, want)
+		}
+		if obs := d.Execution(); obs.SawRunning || obs.Continuous {
+			t.Errorf("Execution() = %+v before any wait, want the zero observation", obs)
+		}
+	}
+}

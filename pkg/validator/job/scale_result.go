@@ -216,6 +216,22 @@ func ClassifyExecution(sawStamp bool, obs pod.JobExecution) string {
 	}
 }
 
+// ExecutionState reports, as one of the ctrf.ScaleExecution* states, what this
+// Job's pods established about whether its validator container ever began
+// running. waitCause is the error WaitForCompletion returned, nil when the Job
+// finished on its own; it decides whether the observation's continuity still
+// stands (see observationFor).
+//
+// It is meaningful only after WaitForCompletion has returned. Without
+// Config.ObserveExecution there is no second observation, so a never-started
+// verdict is unreachable and the state is ctrf.ScaleExecutionUnknown unless
+// the container's own stamp was seen, which is the honest answer for a run
+// that did not ask. HandleTimeout renders the same classification into its message;
+// this is the value itself, for the scale record that carries it as a field.
+func (d *Deployer) ExecutionState(waitCause error) string {
+	return ClassifyExecution(d.sawResultStamp, d.observationFor(waitCause))
+}
+
 // executionSuffix renders the bounded " (execution ...)" tail appended to a
 // termination message when Config.ObserveExecution is set. A never-started
 // verdict carries the pending reason that explains it, when the observer saw

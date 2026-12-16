@@ -279,8 +279,9 @@ func LoadContext() (*Context, error) {
 // snapshotPathEnv names the file LoadContext reads the cluster snapshot
 // from. Set to the empty string it declares that the run has none, which is
 // how the scale phase runs snapshot-free; unset it falls back to the path the
-// Job's ConfigMap mount uses.
-const snapshotPathEnv = "AICR_SNAPSHOT_PATH"
+// Job's ConfigMap mount uses. It is the orchestrator's own constant, so the
+// two ends of the contract cannot drift apart.
+const snapshotPathEnv = v1.SnapshotPathEnv
 
 // defaultSnapshotPath is the mounted snapshot ConfigMap's file.
 const defaultSnapshotPath = "/data/snapshot/snapshot.yaml"
