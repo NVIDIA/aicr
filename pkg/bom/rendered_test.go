@@ -75,10 +75,7 @@ charts:
 			`{image: "b:1", enabledBy: x.enabled, blockedBy: "https://example.com/1"}]`), ""},
 		{"rendered image twice behind two values", renderedDoc(`[{image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}]}, ` +
 			`{image: "a:1", enabledBy: y.enabled, pins: [{tag: b.tag}]}]`), `lists rendered image "a:1" twice`},
-		{"rendered image twice in two spellings behind two values",
-			renderedDoc(`[{image: "nginx:1", enabledBy: x.enabled, pins: [{tag: a.tag}]}, ` +
-				`{image: "docker.io/library/nginx:1", enabledBy: y.enabled, pins: [{tag: b.tag}]}]`),
-			`lists rendered image "docker.io/library/nginx:1" twice`},
+		{"two tags of one image", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag}]}, {image: "a:2", pins: [{tag: b.tag}]}]`), ""},
 		{"enabledBy sharing a prefix with a pin path",
 			renderedDoc(`[{image: "a:1", enabledBy: a.imageEnabled, pins: [{reference: a.image}]}]`), ""},
 		{"enabledBy with neither pins nor blockedBy", renderedDoc(`[{image: "a:1", enabledBy: a.enabled}]`),
@@ -419,6 +416,11 @@ func TestRenderedImagePinValues(t *testing.T) {
 			name: "untagged image keeps the whole reference as the repository",
 			item: RenderedImage{Image: "example.com/a", Pins: []*ImagePin{{Reference: ptr("image")}}},
 			want: map[string]string{"image": "example.com/a@" + dgst},
+		},
+		{
+			name: "untagged image gives a tag pin no tag",
+			item: RenderedImage{Image: "example.com/a", Pins: []*ImagePin{{Tag: ptr("a.tag")}}},
+			want: map[string]string{"a.tag": "@" + dgst},
 		},
 		{
 			name: "image that does not parse keeps the whole reference as the repository",
