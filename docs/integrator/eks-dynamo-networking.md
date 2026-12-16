@@ -32,7 +32,10 @@ receiver, it is the pod security group.
 
 | Port | Receiver | Sender | Notes |
 |------|----------|--------|-------|
-| `4317` | Gateways and watchdog | Daemonset collectors on every node, and collector sidecars | OTLP gRPC with mTLS |
+| `4317` | Metrics gateway | Daemonset, large-target and nodeless collectors | OTLP gRPC with mTLS |
+| `4317` | Logs gateway | Daemonset and cluster-events collectors | OTLP gRPC with mTLS |
+| `4317` | Traces gateway | Daemonset collectors | OTLP gRPC with mTLS |
+| `4317` | Watchdog | Daemonset collectors and all collector sidecars except the watchdog's own | OTLP gRPC with mTLS |
 | `4317` | `lgtm` | Gateways and watchdog | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
 | `8443` | `nktp-daemonset-targetallocator` | Daemonset collectors | mTLS. Service port `443` maps to pod port `8443`. Collector startup waits for the first sync |
 | `8443` | `nktp-watchdog-targetallocator`, `nktp-large-target-metrics-targetallocator` | Watchdog and large-target collectors | mTLS, as above |
@@ -184,7 +187,11 @@ security groups exactly, whatever selects them. Pick the sender per port:
   `nktp-large-target-metrics-targetallocator`: from each watchdog and
   large-target collector pod, respectively.
 - From each `nktp-nodeless-metrics-collector` pod, probe
-  `nktp-nodeless-metrics-targetallocator` on `8443`.
+  `nktp-nodeless-metrics-targetallocator` on `8443` and each
+  `nktp-gateway-metrics-collector` address on `4317`.
+- From each large-target collector pod, probe each metrics gateway address
+  on `4317`. From the cluster-events collector, probe each logs gateway
+  address on `4317`.
 - `4317` to the `lgtm` address: from each gateway and watchdog pod.
 - `8443` to the `nktp-operator` address: from each watchdog pod.
 - `4320` to the watchdog addresses: from each target allocator pod

@@ -2,7 +2,24 @@
 
 ## Status
 
-**Proposed** — 2026-10-23.
+**Accepted** — proposed 2026-10-23. The stock recipes adopted NKTP on
+2026-11-13 in [#3555](https://github.com/NVIDIA/aicr/pull/3555).
+
+### Amendments
+
+- **2026-11-12** ([#3791](https://github.com/NVIDIA/aicr/pull/3791)) —
+  Added workload series and monitor namespaces to the runtime metrics
+  contract so conformance checks can measure their own probe workloads.
+- **2026-11-16** ([#3850](https://github.com/NVIDIA/aicr/pull/3850)) —
+  Lowered CPU requests to fit small system pools and adjusted HPA targets
+  to preserve collector scale-out thresholds.
+- **2026-11-20** ([#3851](https://github.com/NVIDIA/aicr/pull/3851)) —
+  Clarified that CPU overrides also cover Target Allocators and
+  kube-state-metrics and that the existing queue overrides still apply.
+- **2026-12-16** ([#4456](https://github.com/NVIDIA/aicr/pull/4456)) —
+  Added `nodeless_metrics` and its Target Allocator to scrape targets
+  without a node. Extended system node placement and rollout checks to
+  both workloads, bringing the totals to eight collectors and four allocators.
 
 ## Decision Summary
 
@@ -55,13 +72,15 @@ collectors, each an `OpenTelemetryCollector` resource.
 |---|---|
 | `gateway_metrics`, `gateway_logs`, `gateway_traces` | Per-signal export to the backend. Autoscaled. |
 | `daemonset` | One per node: container and host logs, host metrics, node-local scraping, OTLP ingest. |
-| `large_target_metrics` | Scrapes endpoints that belong to no node, such as the `kube-state-metrics` Deployments. |
+| `large_target_metrics` | Scrapes targets whose monitors carry the `nktp.nvidia.io/large-target: "true"` label, such as the `kube-state-metrics` Deployments. |
+| `nodeless_metrics` | Scrapes targets without a Kubernetes node, such as external URLs and static targets. |
 | `cluster_events` | Kubernetes events, once per cluster. |
 | `watchdog` | Receives the collectors' own telemetry on a separate path. |
 
-Three Target Allocators assign scrape targets. Two of them discover every
-`ServiceMonitor`, `PodMonitor`, `Probe`, and `ScrapeConfig`; the third
-serves the watchdog's own targets. NKTP bundles `kube-state-metrics`,
+Four Target Allocators assign scrape targets. The node, large-target and
+nodeless allocators discover targets from `ServiceMonitor`, `PodMonitor`,
+`Probe` and `ScrapeConfig` resources. The fourth serves the watchdog's
+own targets. NKTP bundles `kube-state-metrics`,
 `node-exporter`, `metrics-server` (off by default), and `otel-lgtm`, and it
 requires cert-manager.
 
@@ -287,7 +306,7 @@ that meet it.
 
 - NKTP's health check is read-only and fails closed. It requires:
   - the `OpenTelemetryCollector` CRD to be `Established`;
-  - the operator, all seven collector workloads, all three Target
+  - the operator, all eight collector workloads, all four Target
     Allocators, and the bundled exporters to be rolled out;
   - no release pod to be failed, pending, or crash-looping.
 - `kube-prometheus-stack`'s health check covers only the operator and the
