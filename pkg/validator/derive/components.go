@@ -22,12 +22,14 @@ package derive
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
-	"maps"
-	"strings"
 
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/bundler/deployer"
@@ -131,24 +133,26 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 }
 
 // renderedDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
-// YAML; the value kubectl uses.
+// YAML, the value kubectl uses.
 const renderedDecodeBufferSize = 4096
 
-// listKindSuffix ends the kind of a typed list such as NodeWrightList. An
-// item that names neither kind nor apiVersion takes the list's kind without it.
-const listKindSuffix = "List"
-
 // renderedObjects decodes rendered manifest content as a YAML stream and
-// returns its objects, with the items of a list, at any depth, in place of
-// the list. It reads each document as the local bundle formats deliver it:
-// they re-emit every rendered document through a YAML node round-trip, which
-// drops a leading %YAML directive. The Flux format instead writes the
-// template bytes as authored, and Helm renders them in the cluster. Either
-// way the cluster decodes the result as Kubernetes clients do (utilyaml), so
-// a scalar means what it means to the cluster: an unquoted 2026-12-08 is the
-// string a name carries, not a timestamp. A document that does not decode, or
-// a List item that is not an object, is an error, so an object the deployment
-// would carry is never silently left out.
+// returns its objects, with the items of a list in place of the list. A
+// leading %YAML directive is dropped, and each document is decoded as
+// Kubernetes clients decode it, so a scalar means what it means to the
+// cluster. An unquoted 2026-12-08 is a string, not a timestamp, and an
+// integer is an int64. An empty, null or comment-only document yields
+// nothing. A document whose items field is set is a list, whatever its kind,
+// and a null items field lists nothing. A list's items take its kind, less a
+// List suffix, and its apiVersion when they name neither, and a null item
+// reads as an empty object.
+//
+// Errors:
+//   - ErrCodeInternal when a document does not decode, names no string kind
+//     or names an apiVersion that does not parse, when a list's items field
+//     is neither null nor a sequence, and when a list has an item that is not
+//     an object, is itself a list or still names no string kind. Helm rejects
+//     each of these, so no object the deployment would carry is left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	var out []map[string]any
 	stream := yaml.NewDecoder(bytes.NewReader(rendered))
@@ -166,16 +170,20 @@ func renderedObjects(rendered []byte) ([]map[string]any, error) {
 
 			continue
 		}
+		// The local bundle formats deliver each rendered document through
+		// this round-trip, which drops a leading %YAML directive. Flux
+		// delivers the template bytes as authored, and Helm renders and
+		// decodes them in the cluster as the decoder below does.
 		emitted, err := yaml.Marshal(&node)
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to re-emit a rendered manifest document", err)
 		}
-		var doc map[string]any
+		var doc json.RawMessage
 		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(emitted), renderedDecodeBufferSize)
 		if err = decoder.Decode(&doc); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
 		}
-		objects, err := flattenList(doc)
+		objects, err := documentObjects(doc)
 		if err != nil {
 			return nil, err
 		}
@@ -183,49 +191,37 @@ func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	}
 }
 
-// flattenList returns doc, or the objects a list wraps. As in the Kubernetes
-// decoder, a document is a list when it has an items field, whatever its kind:
-// a null items field lists nothing, one that is not a sequence is an error,
-// and a resource whose kind ends in List without items is an object. A
-// document with no content returns nothing.
-func flattenList(doc map[string]any) ([]map[string]any, error) {
-	if len(doc) == 0 {
-		return nil, nil
+// documentObjects returns the object in doc, a single JSON document, or the
+// items of the list in doc. Errors are as for renderedObjects.
+func documentObjects(doc []byte) ([]map[string]any, error) {
+	obj, _, err := unstructured.UnstructuredJSONScheme.Decode(doc, nil, nil)
+	if runtime.IsMissingKind(err) {
+		return nil, errors.New(errors.ErrCodeInternal,
+			"a rendered manifest document names no kind, or an apiVersion that does not parse")
 	}
-	field, isList := doc["items"]
-	if !isList {
-		return []map[string]any{doc}, nil
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode a rendered manifest document", err)
 	}
-	if field == nil {
-		return nil, nil
-	}
-	items, ok := field.([]any)
-	if !ok {
-		return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an items field that is not a sequence")
-	}
-	kind, _ := doc["kind"].(string)
-	var out []map[string]any
-	for _, item := range items {
-		object, ok := item.(map[string]any)
-		if !ok {
-			return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
+	switch o := obj.(type) {
+	case *unstructured.Unstructured:
+		return []map[string]any{o.Object}, nil
+	case *unstructured.UnstructuredList:
+		out := make([]map[string]any, 0, len(o.Items))
+		for i := range o.Items {
+			item := &o.Items[i]
+			// Helm fails on a list nested in a list, so it deploys none of it.
+			if item.IsList() {
+				return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an item that is itself a list")
+			}
+			// Helm fails on an item that still names no kind. Returned, it
+			// would read as absent to a consumer that skips objects by kind.
+			if item.GetKind() == "" {
+				return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an item that names no kind")
+			}
+			out = append(out, item.Object)
 		}
-		// As the Kubernetes decoder does, an item of a typed list whose kind
-		// and apiVersion are both empty (absent, "", or not a string) takes
-		// the list's apiVersion and its kind without the suffix. A generic
-		// List's item gets an empty kind, as before.
-		itemKind, _ := object["kind"].(string)
-		itemAPIVersion, _ := object["apiVersion"].(string)
-		if itemKind == "" && itemAPIVersion == "" {
-			object = maps.Clone(object)
-			object["kind"] = strings.TrimSuffix(kind, listKindSuffix)
-			object["apiVersion"] = doc["apiVersion"]
-		}
-		objects, err := flattenList(object)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objects...)
+		return out, nil
+	default:
+		return nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf("a rendered manifest document decodes to an unexpected %T", obj))
 	}
-	return out, nil
 }
