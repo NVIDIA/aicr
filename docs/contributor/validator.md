@@ -1442,7 +1442,7 @@ published SHA.
 first builds every validator architecture under one run-unique candidate tag,
 resolves one authoritative digest map, and scans both platforms and attests
 those exact digests. Only then may version aliases move; a stable release
-verifies all seven version aliases before it starts updating any `:latest`
+verifies all eight version aliases before it starts updating any `:latest`
 alias. A pre-release promotes its version alias but never `:latest`, so a
 validator change merged to `main` after the last stable release is absent from
 `:latest` until the next one. Running
@@ -1455,7 +1455,7 @@ the pin and runs its compiled default, which can surface as a misleading
 result (for `nccl-benchmark-profile`, a silent skip) rather than a clear
 version error.
 
-The seven GHCR alias updates cannot be atomic across repositories. Promotion
+The eight GHCR alias updates cannot be atomic across repositories. Promotion
 performs an all-images, read-only preflight before its first write and accepts
 each `:latest` only at that image's immediate-prior or current-candidate
 digest. It also rejects an out-of-order stable release when the same or a newer

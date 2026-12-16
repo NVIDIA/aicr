@@ -459,7 +459,12 @@ jobs:
         if: inputs.aicr_version == '' && inputs.skip_tests != true && inputs.lifecycle != 'daytime-down'
         run: |
           set -euo pipefail
-          VALIDATOR_ARCHES="${BUILD_PLATFORMS//linux\//}" \
+          # UAT does not run the scale phase, so the scale binary is not built
+          # here: building it would download the kube-burner release tarballs
+          # for an image this lane never pushes (the loop below is the phase
+          # set UAT ships). Add "scale" to both when UAT gains a scale lane.
+          VALIDATOR_PHASES="deployment performance conformance" \
+            VALIDATOR_ARCHES="${BUILD_PLATFORMS//linux\//}" \
             ./tools/build-validator-binaries
           # CHAINSAW_* args dropped in #1236 — the deployment validator
           # no longer ships /usr/local/bin/chainsaw; it executes Chainsaw
@@ -471,8 +476,9 @@ jobs:
           # the Go validators. It MUST be built+pushed here too, or the AIPerf
           # pod ImagePullBackOffs on a nonexistent uat-<run_id> tag and hangs
           # until the job timeout (#1636). It uses a different Dockerfile and
-          # does not consume a prebuilt Go binary. Keep the phase set in sync with
-          # VALIDATOR_PHASES in on-push.yaml / on-tag.yaml.
+          # does not consume a prebuilt Go binary. Keep this loop in sync with the
+          # VALIDATOR_PHASES set just above, not with on-push.yaml / on-tag.yaml,
+          # which build every phase the release ships.
           #
           # buildx build --push emits a multi-arch manifest for the Grace-based
           # accelerators (BUILD_PLATFORMS=linux/amd64,linux/arm64) and a

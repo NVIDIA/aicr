@@ -323,6 +323,11 @@ jobs:
               - 'validators/performance/requirements.txt'
               - 'validators/performance/requirements-overrides.txt'
               - 'validators/performance/licenses/**'
+              # The scale image redistributes the kube-burner release binary,
+              # whose attribution is a second committed fragment the generator
+              # asserts names the pinned version. Without this filter a PR that
+              # edits only that fragment skips the gate that would catch it.
+              - 'validators/scale/licenses/**'
               # The actions that supply this job's toolchain. install-go-licenses
               # matters most: it exists to pin GOFLAGS, and a build that
               # inherits -trimpath yields a go-licenses with no GOROOT. The
@@ -702,7 +707,7 @@ jobs:
     if: needs.check-paths.outputs.settings == 'true'
     runs-on: ubuntu-24.04
     # Sized from the check's own worst case, not from how long it normally
-    # takes (~1 min). It runs 7 refreshers sequentially and each makes 2-3 curl
+    # takes (~1 min). It runs every refresher sequentially and each makes 2-3 curl
     # calls capped at --retry-max-time 180, so a sustained github.com blip can
     # legitimately burn ~45 minutes before every call has given up. The budget
     # has to clear that, because a timeout is reported as `cancelled`, the gate

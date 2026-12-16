@@ -253,6 +253,7 @@ LICENSE_IGNORES = \
 	-ignore 'recipes/evidence/*/*/*.yaml' \
 	-ignore 'THIRD_PARTY_NOTICES.md' \
 	-ignore 'validators/performance/licenses/**' \
+	-ignore 'validators/scale/licenses/**' \
 	-ignore '.licenses-cache/**' \
 	-ignore 'tools/mdx/node_modules/**' \
 	-ignore '.github/actions/setup-dgxc-goproxy/**'
@@ -985,7 +986,7 @@ image-validators: build ## Builds per-phase validator images (IMAGE_REGISTRY, IM
 	fi; \
 	echo "Building validator images for linux/$${arch}"; \
 	VALIDATOR_ARCHES="$${arch}" ./tools/build-validator-binaries; \
-	for phase in deployment performance conformance; do \
+	for phase in deployment performance conformance scale; do \
 		echo "Building validator image: $(IMAGE_REGISTRY)/aicr-validators/$${phase}:$(IMAGE_TAG)"; \
 		docker build -f validators/$${phase}/Dockerfile \
 			--platform linux/$${arch} \
@@ -1076,7 +1077,7 @@ validate-local: image-validators ## Builds validator images and runs validation 
 		exit 1; \
 	fi; \
 	echo "Loading validator images into Kind cluster..."; \
-	for phase in deployment performance conformance aiperf-bench; do \
+	for phase in deployment performance conformance scale aiperf-bench; do \
 		kind load docker-image $(IMAGE_REGISTRY)/aicr-validators/$${phase}:$(IMAGE_TAG) --name kind-aicr; \
 	done; \
 	echo "Running validation with local images..."; \

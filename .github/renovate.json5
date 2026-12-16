@@ -516,6 +516,21 @@
       },
     },
 
+    // ---- the scale validator image's load generator ----
+    // Both architectures, because the pin is consumed by the per-arch
+    // validator image builds rather than by an amd64-only runner step. The
+    // binary is redistributed inside a published image, so a bump that left
+    // the digests behind would ship unverified bytes;
+    // check-settings-checksums catches it on the PR.
+    {
+      matchDepNames: ["kube-burner/kube-burner"],
+      postUpgradeTasks: {
+        commands: ["./tools/update-kube-burner-checksums {{{newVersion}}}"],
+        fileFilters: [".settings.yaml"],
+        executionMode: "update",
+      },
+    },
+
     // ---- release image scanners refresh their pinned linux/amd64 SHA256 ----
     // Same contract as oras above. The checksum-verified installs run in the
     // release workflow and in the malware scans of the merge gate and the

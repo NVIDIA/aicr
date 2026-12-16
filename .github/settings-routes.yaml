@@ -132,6 +132,12 @@ routes:
   # UAT and the GPU lanes use them.
   - keys:
       - build_tools.git_cliff
+      # The scale validator image's load generator. Read by
+      # tools/build-validator-binaries, which the image workflows run; none of
+      # the routed workflows build that image.
+      - build_tools.kube_burner
+      - build_tools.kube_burner_sha256_linux_amd64
+      - build_tools.kube_burner_sha256_linux_arm64
       # Passed to the kwok-test action as kwok_version but never used: the
       # KWOK charts install without --version, so a bump tests nothing.
       - testing_tools.kwok
