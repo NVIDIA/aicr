@@ -23,6 +23,10 @@
 // neither the NVIDIA driver nor nvidia-smi — only Linux with sysfs mounted —
 // which is what makes day-0 detection on freshly provisioned nodes possible.
 //
+// When the module is loaded its version is read from the kernel-owned sysfs
+// and procfs files (see driver_version.go). That reads a file rather than
+// linking NVML or executing nvidia-smi, so the driver-free property holds.
+//
 // (Historically a second "smi" phase shelled out to nvidia-smi for the SKU and
 // extra telemetry; it was removed once the PCI device ID could name the SKU,
 // eliminating the CUDA-image dependency. The accelerator SKU now also comes
@@ -42,7 +46,7 @@
 //	Measurement{
 //	    Type: "GPU",
 //	    Subtypes: [
-//	        {Name: "hardware", Data: {gpu-present, gpu-count, driver-loaded, detection-source, model}},
+//	        {Name: "hardware", Data: {gpu-present, gpu-count, driver-loaded, driver-version, detection-source, model}},
 //	    ],
 //	}
 //
@@ -50,6 +54,10 @@
 //   - KeyGPUPresent: bool — true if at least one NVIDIA GPU found via PCI
 //   - KeyGPUCount: int — number of NVIDIA GPUs detected
 //   - KeyGPUDriverLoaded: bool — true if nvidia kernel module is loaded
+//   - KeyGPUDriverVersion: string — running NVIDIA kernel-module version read
+//     from sysfs/procfs (omitted when no driver is loaded or it is unreadable).
+//     Reports the driver in use whether the GPU Operator or the node image
+//     installed it, so host-managed clusters are covered too.
 //   - KeyGPUDetectionSource: string — detection method (e.g., "nfd")
 //   - KeyGPUModel: string — accelerator SKU resolved from the PCI device ID
 //     (omitted when the device ID is unknown). This is a descriptive discovery

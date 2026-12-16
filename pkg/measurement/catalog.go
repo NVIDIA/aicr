@@ -191,7 +191,8 @@ var catalog = map[Type]typeSpec{
 		subtypes: map[string]subtypeSpec{
 			// pkg/collector/gpu/gpu.go
 			"hardware": {scalar: closedKeys(
-				KeyGPUPresent, KeyGPUCount, KeyGPUDriverLoaded, KeyGPUDetectionSource, KeyGPUModel,
+				KeyGPUPresent, KeyGPUCount, KeyGPUDriverLoaded, KeyGPUDriverVersion,
+				KeyGPUDetectionSource, KeyGPUModel,
 			)},
 		},
 	},

@@ -25,6 +25,8 @@ metadata:
 #      to pin a validator to a specific version independent of the CLI.
 #   3. AICR_VALIDATOR_IMAGE_REGISTRY overrides the registry prefix.
 #      Example: AICR_VALIDATOR_IMAGE_REGISTRY=localhost:5001 replaces ghcr.io/nvidia.
+# An optional top-level `scale:` list defines scale scenarios (ADR-033); see
+# README.md. This catalog ships none.
 validators:
   # Deployment phase
   - name: operator-health
@@ -69,9 +71,9 @@ validators:
     # defaults.SecondaryNetworkProbeReportReserve (15s) and discovery and
     # setup ahead of the probes; TestSecondaryNetworkAttachmentCatalogEnvelope
     # pins it above that sum. The deployment phase's total envelope is
-    # bounded by the operator's ValidationJobDeadline
-    # (TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline), which leaves
-    # less than 6m20s for this entry.
+    # bounded by defaults.ValidateJobDeploymentDeadline
+    # (TestDeploymentPhaseEnvelopeFitsJobDeadline), which leaves less than
+    # 6m20s for this entry.
     timeout: 1m45s
     args: ["secondary-network-attachment"]
     env: []
@@ -384,6 +386,13 @@ validators:
     image: ghcr.io/nvidia/aicr-validators/conformance:latest
     timeout: 5m
     args: ["platform-health"]
+    env: []
+  - name: dynamo-snapshot-restore
+    phase: conformance
+    description: "Verify Snapshot through Dynamo: a checkpointing DynamoGraphDeployment is captured, restored and answers (skipped unless snapshot and dynamo-platform are declared)"
+    image: ghcr.io/nvidia/aicr-validators/conformance:latest
+    timeout: 35m
+    args: ["dynamo-snapshot-restore"]
     env: []
   - name: nccl-all-reduce-bw-net
     phase: performance

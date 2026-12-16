@@ -280,22 +280,25 @@ since a consumer addresses a step as (deployer, id).
 **Name a `manual` group's apply step `apply`.** In every group of a `manual`
 record, the step where the deployer applies the regenerated bundle has the id
 `apply`, exactly once: the steps before it are done first, the steps after it
-once the new version is running. The AICR Operator performs that step itself
-and holds the steps after it until an approver acknowledges them; a record that
-names no `apply` step makes it hold every step. Split a step that applies and
-then checks, and add the step where the apply is only implied.
-`TestManualRecordsNameTheirApplyStep` in `pkg/recipe` enforces this. A
-component that only one deployer can carry, such as runai-cluster, whose other
+once the new version is running. A step that recovers from a specific apply
+failure is the exception: it goes after `apply` because it is done only when
+that failure happened, so word it as conditional on that failure. The steps
+after `apply` are the group's *held* steps: tooling that applies the bundle
+itself can run everything up to `apply` and hold the rest for a person to
+confirm. A record that names no `apply` step holds every step. Split a step
+that applies and then checks, and add the step where the apply is only
+implied. `TestManualRecordsNameTheirApplyStep` in
+`pkg/recipe` enforces the single `apply` step. A component that only one
+deployer can carry, such as runai-cluster, whose other
 groups only redirect to it and apply nothing, is listed with that deployer in
 `applyStepExempt` in `pkg/recipe/upgrade_records_test.go`; only the group for
 that deployer is checked.
 
-**Keep a `manual` group's held steps within the operator's bounds.** The
-operator records at most 16 held steps per group (the steps after `apply`, or
-every step when there is none), each id at most 63 characters, and stalls an
-upgrade past either with `TransitionBlocked`.
-`TestManualRecordsFitTheOperatorsHold` checks every group, exempt ones
-included.
+**Keep a `manual` group's held steps within the authoring limits.** A group
+holds at most 16 steps (the steps after `apply`, or every step when there is
+none), each id at most 63 characters, so tooling can record them in bounded
+Kubernetes fields. `TestManualRecordsFitTheHeldStepLimits` checks every group,
+exempt ones included.
 
 The remainder is a convenience, not a default. A step written for Flux or Argo
 CD reads wrong under `terraform`, which also lands there unless a group names
@@ -479,7 +482,7 @@ aicr upgrade-check --from "${OLD_RECIPE}" --to "${NEW_RECIPE}" --deployer helm
 
 The gate runs every well-formedness rule over every record the registry
 references, checks each `manual` group's `apply` step and that its held steps
-fit the operator's bounds, then both coverage checks above against the merge
+fit the authoring limits, then both coverage checks above against the merge
 base with
 `upstream/main` when your clone has that remote, else `origin/main`; set
 `AICR_UPGRADE_BASE_REF` to compare against another ref, and fetch the base

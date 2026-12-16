@@ -210,6 +210,19 @@ per run. Per-phase containers are built from
 | `conformance` | Workload-specific requirements | DRA, gang scheduling, autoscaling |
 | `performance` | Cluster meets perf thresholds | NCCL bandwidth, AIPerf TTFT p99 |
 
+A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
+and the default run never include it, `--phase scale` must be the only phase,
+and a recipe opts in with `validation.scale.checks`. A scale check resolves to
+a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
+image or Job in this release. `Validator.PreflightScale` resolves the contract
+(opt-in, entry match, entry rules, enabled component references, and
+`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
+`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+`ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
+that retries an unavailable cluster must not retry it. `--no-cluster` reports
+the selected scenarios as skipped.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before
@@ -528,12 +541,15 @@ decided the check.
 
 The scheduler under test is resolved from the recipe (`resolveGangTarget`).
 A recipe that declares `kai-scheduler`, or neither scheduler, exercises
-AICR's KAI: namespace `kai-scheduler`, `schedulerName: kai-scheduler`, the
+AICR's KAI: namespace `kai-scheduler` (or the one the recipe's `kai-scheduler`
+componentRef names), `schedulerName: kai-scheduler`, the
 seven operand Deployments, PodGroups in `default-queue`, and a per-run
 `gang-scheduling-test-<suffix>` namespace the check creates and deletes. A
 recipe that declares `runai-cluster` (the `platform=runai` leaves, which
 disable `kai-scheduler`) exercises the KAI that Run:ai bundles instead:
-namespace `runai`, `schedulerName: runai-scheduler`, the `runai-operator` and
+namespace `runai` (fixed: the `runai-cluster` chart names it in its templates whatever
+the release namespace),
+`schedulerName: runai-scheduler`, the `runai-operator` and
 `kai-operator` Deployments plus the KAI operands `kai-operator` renders
 (`admission`, `binder`, `pod-grouper`, `podgroup-controller`,
 `queue-controller`), and at least one scheduler shard, discovered as the
@@ -590,7 +606,7 @@ restore stop-on-first-failure behavior for cost-sensitive runs.
 is **not** a container-per-validator phase. Readiness runs as
 inline constraint evaluation in
 `pkg/validator/validator.go::checkReadiness` before any phase
-container is scheduled — see [Constraints](#constraints-declarative)
+container is scheduled (every phase except `scale`, which skips it) — see [Constraints](#constraints-declarative)
 above for how the evaluator works.
 
 ### Quick start
@@ -678,6 +694,22 @@ prerequisite or an infrastructure error. The dividing line is whether the
 resolved recipe *declares* the component that supplies the capability:
 `RecipeDeclares(ctx, component)` reports true only when that componentRef is
 present **and** enabled in `ctx.ValidationInput`.
+
+A check probes an AICR-installed component in the namespace the resolved recipe
+installs it into. `resolveComponentNamespace(ctx, component, default)`
+(`validators/conformance/component_namespace.go`) returns the enabled
+componentRef's `namespace`, which recipe resolution hydrates from the registry,
+overlays and mixins; the `os-talos` mixin, for one, moves `gpu-operator` to
+`privileged-gpu-operator`. It falls back to the component's default namespace
+when the ref has none, is disabled or missing, or when the run has no recipe.
+`gpu-operator-health`, `secure-accelerator-access`, `accelerator-metrics`,
+`dra-support`, `robust-controller`, `dynamo-snapshot-restore` (for
+`dynamo-platform` and `snapshot`), the KAI target of `gang-scheduling` and the
+Slinky Slurm health check resolve their components' namespaces this way. All but
+the Slinky check record the namespace they probed and its source as an artifact;
+`dra-support` records it as `DRA driver namespace`. The Run:ai target of
+`gang-scheduling` stays on `runai`, which the `runai-cluster` chart names in its
+templates whatever the release namespace.
 
 `Require(ctx, probeErr, present)` resolves the fate from the probe outcome.
 `present` is consulted only on a clean read (`probeErr == nil`) — e.g. a `List`
@@ -1378,7 +1410,8 @@ them:
    images uniformly, including the inner `aiperf-bench` runner the
    `performance` validator launches (so both must exist at that tag).
    It does not retag the Dynamo runtime images (`vllm-runtime`,
-   `dynamo-frontend`) the inference-perf workload runs. Those take the
+   `dynamo-frontend`) the inference-perf workload runs, nor the
+   `vllm-runtime` image the dynamo-snapshot-restore check runs. Those take the
    recipe's `dynamo-platform` chart version, so they match the deployed
    operator even when an overlay or `--data` overrides the chart pin. When
    the recipe's ref carries no version they fall back to
@@ -1529,7 +1562,10 @@ Deferred cluster cleanup must use a **fresh, timeout-bounded context**, not the
 canceled check context, and should leave time to flush the termination message
 inside the pod's **60s** termination grace: the 30s cleanup grace
 (`ValidatorCleanupGrace`) plus a 30s result flush margin
-(`ValidatorResultFlushMargin`). The cleanup audit found the existing cleanup
+(`ValidatorResultFlushMargin`). A cleanup wait that may outlive the deadline but
+must stop on SIGTERM watches `validators.SignalContext(ctx.Ctx)`, which only
+SIGTERM cancels, since after a deadline the check context's error stays
+`DeadlineExceeded`. The cleanup audit found the existing cleanup
 helpers already detach from the check context. `K8sCleanupTimeout` and
 `PreflightCleanupTimeout` each consume at most the 30s cleanup grace, leaving the
 flush margin intact. Other paths are not guaranteed to complete within grace:
@@ -1555,18 +1591,24 @@ container terminated, so `ExtractResult` can report the check's own exit code an
 termination message after the Job controller deletes the pod at the deadline
 (the verdict stays `failed`; the message gains `check reported: …`). The
 arithmetic is pinned in `pkg/defaults/timeouts_test.go` and
-`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table.
+`pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table. Two
+results of that arithmetic are published limits for callers that run
+`aicr validate` in a Job: `ValidateJobDeploymentDeadline` (70m, the
+`activeDeadlineSeconds` of a caller's Job running `--phase deployment` with
+`--snapshot`) and `ValidateJobTerminationGrace` (155s), documented
+in [Running `aicr validate` in a Kubernetes Job](../user/validation.md#running-aicr-validate-in-a-kubernetes-job).
+Raising either is a deliberate change to that page.
 
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
 while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is
 `c < 65m55s`: the envelope (`c` + 4m05s) plus the 30s result capture, the 90s
-pod termination wait and, when the wait failed, the 3m workload-namespace
-cleanup described below. The embedded catalog's longest check (65m) fits. The
+pod termination wait and, when the wait failed or the check's pod was killed,
+the 3m workload-namespace cleanup described below. The embedded catalog's longest check (65m) fits. The
 75m is a total budget shared with snapshot and setup work and any earlier
 checks in the same run, so `c < 65m55s` is a necessary per-check condition, not
 a guarantee the check fits in the remaining budget. A `--data` catalog override
 above that ceiling, run through the facade without its own deadline, can reach
-the facade cap during the workload-namespace cleanup of an abandoned check: the
+the facade cap during the workload-namespace cleanup of an abandoned or killed check: the
 check's verdict is already recorded, but the cleanup is cut short and the run
 ends with a deadline error. With `c` of 68m55s or more, the cap can expire
 before the check's verdict is recorded at all.
@@ -1595,10 +1637,29 @@ A namespace that carries the labels but not such a name is left in place and
 named in the check's message. Each delete is pinned to the listed UID, and
 transient API failures are retried within the 3m. The step does not run with
 `--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
-and the check's message says nothing about them. When
+and the check's message says nothing about them.
+
+The same cleanup runs when the wait succeeds but the Job ended `Failed`
+because its pod was killed rather than exiting on its own, since the check's
+teardown never ran then either. The orchestrator classifies the pod it already
+read to record the check's result, with no further API call, and only when the
+cleanup could run (no `--no-cleanup`, no cancellation, namespace not retained).
+It treats the pod as killed when any of these hold:
+
+- it is confirmed that no terminated validator container is recorded (no pod
+  remains, or its node was lost before the kubelet reported an exit);
+- the validator container was `OOMKilled` or exited with code 137 (SIGKILL);
+- the pod was `Evicted`.
+
+A check that exited non-zero on its own, a SIGTERM included, is left to clean
+up after itself, and a `Complete` Job never triggers the step. A
+`DisruptionTarget=True` condition is not a kill signal: it can linger on a pod
+whose disruption never happened, so the recorded exit decides. When the pod
+lookup failed, so the pod's fate is unknown, nothing is deleted: the run logs
+a warning naming the check and leaves the namespaces in place. When
 `AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
 inspection, its namespace is created without the run-ID label, so no abandoned
-check in the same run deletes it.
+or killed check in the same run deletes it.
 
 The outcome is appended to the check's CTRF message, whatever its status, and
 never changes the status. A refused List, Delete or Watch appends
@@ -1609,12 +1670,11 @@ the 3m append
 the apiserver finishes them on its own.
 
 The identity running `aicr validate` needs `list`, `watch` and `delete` on
-namespaces for this step. Two supported setups do not grant them: the AICR
-Operator's validation launcher (the `aicr-validation` ServiceAccount) and a
-caller holding only the Role documented for `--validator-service-account-name`.
-In both, the List is refused first with `Forbidden`, so nothing is deleted and
-no namespace can be named: the namespaces stay until someone deletes them, and
-the abandoned check's message ends with
+namespaces for this step. A caller holding only the Role documented for
+`--validator-service-account-name` does not have them. There the List is
+refused first with `Forbidden`, so nothing is deleted and no namespace can be
+named: the namespaces stay until someone deletes them, and the abandoned or
+killed check's message ends with
 `workload namespace cleanup failed: <cause>`. When even the pod lookup fails
 after a failed wait, the message says
 `validator pod could not be read: <cause>` rather than claiming the pod never
@@ -1724,7 +1784,8 @@ point-in-time signal: with cleanup on, the validator deletes each Job right
 after its check — a foreground delete, so the Job stays visible, with a
 deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
-workload-namespace cleanup that follows a check whose wait failed and,
+workload-namespace cleanup that follows a check whose wait failed or whose
+pod was killed and,
 between phases, the result ConfigMap write, the dependency-affinity scan and
 the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped
@@ -1781,7 +1842,7 @@ return; this is one of the two CLAUDE.md-sanctioned uses of `Background()`.
 
 `pkg/validator/validator.go::checkReadiness` evaluates the recipe's
 top-level `constraints` plus any `validation.readiness.constraints`
-*before* any phase runs. A parse error or a failing constraint returns
+*before* any phase runs (a `--phase scale` run skips it). A parse error or a failing constraint returns
 `ErrCodeInvalidRequest` and aborts the entire run. **Do not** `slog.Warn; continue` on an evaluator
 error — that masquerades a broken validation YAML as a passing
 constraint, which is an explicit anti-pattern in CLAUDE.md.
@@ -2396,11 +2457,11 @@ unrecognized value, which keeps a typo'd severity non-silent.
 | `CheckNVSentinelLogCollectorCoherent` | NVSentinel's log collector can capture and upload a node's diagnostics: `fault-remediation.logCollector.enabled` and `global.inclusterFileServer.enabled` are on together, `fault-remediation` runs live (not dry run, with a boolean `global.dryRun` and `logCollector.enabled`), the file server keeps the mixin's `fullnameOverride` and the upload URL names its Service, and the collector can reach `nvidia-bug-report` (the GPU Operator installs the driver in the namespace `logCollector.gpuOperatorNamespaces` names, or GKE's managed install; not AKS or OKE at their default `gpuStack`, Kind, EKS on Amazon Linux, or the Vera Rubin NVL72 RKE2 and H200 k0s leaves). An `env` entry that replaces the upload URL or namespace is read in its place; `MOCK_MODE=true` skips the driver rule. A no-op unless either setting is on; rejects `--dynamic` on the paths it verifies. Wired at `severity: error`. |
 | `CheckNVSentinelExternalRemediationCoherent` | NVSentinel routes health events to an `ExternalRemediationRequest` only as upstream's contract allows. A request action is any `fault-remediation.maintenance.actions` entry whose `kind` is `ExternalRemediationRequest`, whatever its key, and the mixin's key `external-remediation`, whatever its `kind`. Errors: a request action while `global.faultRemediation.enabled` does not render `fault-remediation` (dry run passes); a request action whose `kind` is not `ExternalRemediationRequest`, `apiGroup` not `nvsentinel.dgxc.nvidia.com`, `version` not `v1`, `scope` not `Cluster` (unset renders as `Cluster`), `completeConditionType` not `ExternalRemediationComplete` (unset renders as `NodeReady`) or `equivalenceGroup` not `external-remediation`, that sets a non-empty `namespace` (upstream's contract says not to) or `impactedEntityScope`, or whose `templateFileName` names no non-null `fault-remediation.maintenance.templates` entry in AICR's values, or one with no line declaring `kind: ExternalRemediationRequest`, since `fault-remediation` creates the kind its template renders; with kubernetes-object-monitor enabled, any policy, enabled or not, with `recommendedAction: CUSTOM` and no `customRecommendedAction`, or whose `enabled` or `healthEvent.isFatal` does not render as `true` or `false` (unset included), either of which makes the monitor refuse its whole config; and, with a request action, or a `CUSTOM` policy under an enabled kubernetes-object-monitor, present, `--dynamic` on, under or above `fault-remediation.maintenance`, `global.faultRemediation.enabled`, `global.kubernetesObjectMonitor.enabled`, `kubernetes-object-monitor.policies` or `kubernetes-object-monitor.processingStrategy`, which is then the only finding. Warnings, with `fault-remediation` enabled (live or dry run): a request action while kubernetes-object-monitor is not enabled, or that no enabled `CUSTOM` policy names, unless its key is a built-in `recommendedAction` other than `CUSTOM` and `NONE`, since `fault-remediation` routes an event with that `recommendedAction` straight to the action of that name, with no policy naming it; an enabled policy routing to a request action (by `customRecommendedAction` for `CUSTOM`, else by its `recommendedAction` name) whose `isFatal` is `false` without `healthEvent.quarantineOverrides.force: true`, or whose effective `processingStrategy` (policy, else monitor, else `EXECUTE_REMEDIATION`; `UNSPECIFIED` counts as `EXECUTE_REMEDIATION`) is not `EXECUTE_REMEDIATION`; an enabled `CUSTOM` policy whose `customRecommendedAction` is not a non-null key of AICR's actions or one of the chart's `COMPONENT_RESET`, `RESTART_VM`, `RESTART_BM` and `REPLACE_VM` not set to null, which `fault-remediation` labels `remediation-failed` without repair. A policy is enabled only when `enabled` renders as `true`. A no-op unless a request action is present, or kubernetes-object-monitor is enabled with a `CUSTOM` policy. Wired at `severity: warning`, so its warnings stay non-blocking while its errors still block. |
 | `CheckNVSentinelFileServerStorageClass` | The in-cluster file server's report volume can bind, from snapshot evidence, by the rule `CheckNVSentinelDatastorePrerequisites` applies to the datastore: `metadata.defaultStorageClassState` `absent` and `unknown` block and `multiple` or no evidence warns, unless `--storage-class` or `incluster-file-server.persistence.storageClassName` names a class; an unrecognized state blocks either way. A no-op unless the file server renders with persistence on. Registered apart from `CheckNVSentinelLogCollectorCoherent`, at `severity: warning`, so its warnings stay non-blocking while its errors still block. |
-| `CheckNVSentinelDrainScopeCoherent` | NVSentinel's node-drainer drains with a validated scope and timing. It reads the values the bundle emits, which `aicr bundle` and `Client.BundleComponents` produce through `pkg/bundler/drainscope`: `systemNamespaces` generated from every namespace the recipe declares, and the mode defaulted to `DeleteAfterTimeout`. The scope and the drain entries are checked as emitted; the other values with bundle-time `--set`/`--set-json` applied again on top. With `global.nodeDrainer.enabled` on: the emitted `systemNamespaces` protects every declared namespace and the chart's own list and, with the operator's pattern merged in, does not match every namespace, and an operator-set pattern is a non-empty pattern that compiles and provably does not match every namespace (one too complex to check is rejected); the node has some `userNamespaces` entry, `podDrainPolicies` entry or custom drain owning every node, since with none `node-drainer` marks it drained at once (a `podDrainPolicies` list drains only the pods its selectors and owner kinds match, which the gate does not check), `userNamespaces` is not left to the chart's `AllowCompletion`, and a `userNamespaces` list has a `"*"` entry, without which `node-drainer` never drains an unlisted namespace, and no entry with a weaker mode than it, which it would override; every entry has a name and a mode node-drainer knows, every `userNamespaces` name is a valid namespace glob, and `podDrainPolicies` names are unique with a valid `namespace` glob and a `podSelector`, `ownerKinds` or both (every owner kind non-empty, with no surrounding whitespace, and none a `Deployment` or `CronJob`, which own pods only through a `ReplicaSet` or `Job`: use those), and the two lists are not both set; `deleteAfterTimeoutMinutes` is a whole number from 10 to 1440 and `evictionTimeoutInSeconds` whole seconds from 30 to 3600; `drainGPUPods` and `partialDrainEnabled` are explicit booleans, `global.partialDrainEnabled` (which overrides it in the rendered config) agrees, and partial drain is on only with fault-quarantine's copy on. Rejects `--dynamic` on the drain paths, including the `customDrain` toggle and selector, while node-drainer is on; `CheckNVSentinelRemediationPipelineCoherent` guards `global.nodeDrainer.enabled` itself. Bundling fails when a declared component has no namespace in the recipe or registry. Wired at `severity: error`. |
+| `CheckNVSentinelDrainScopeCoherent` | NVSentinel's node-drainer drains with a validated scope and timing. It reads the values the bundle emits, which `aicr bundle` and `Client.BundleComponents` produce through `pkg/bundler/drainscope`: `systemNamespaces` generated from every namespace the recipe declares, and the mode defaulted to `DeleteAfterTimeout`. The scope and the drain entries are checked as emitted; the other values with bundle-time `--set`/`--set-json` applied again on top. With `global.nodeDrainer.enabled` on: the emitted `systemNamespaces` protects every declared namespace and the chart's own list and, with the operator's pattern merged in, does not match every namespace, and an operator-set pattern is a non-empty pattern that compiles and provably does not match every namespace (one too complex to check is rejected); the node has some `userNamespaces` entry, `podDrainPolicies` entry or custom drain owning every node, since with none `node-drainer` marks it drained at once (a `podDrainPolicies` list drains only the pods its selectors and owner kinds match, which the gate does not check), `userNamespaces` is not left to the chart's `AllowCompletion`, and a `userNamespaces` list has a `"*"` entry, without which `node-drainer` never drains an unlisted namespace, and no entry with a weaker mode than it, which it would override; every entry has a name and a mode node-drainer knows, every `userNamespaces` name is a valid namespace glob, and `podDrainPolicies` names are unique with a valid `namespace` glob and a `podSelector`, `ownerKinds` or both (every owner kind non-empty, with no surrounding whitespace, and none a `Deployment` or `CronJob`, which own pods only through a `ReplicaSet` or `Job`: use those), and the two lists are not both set; `deleteAfterTimeoutMinutes` is a whole number from 10 to 1440 and `evictionTimeoutInSeconds` whole seconds from 30 to 3600; `drainGPUPods` and `partialDrainEnabled` are explicit booleans, `drainOnlyConfiguredDevicePods` must be a boolean when set, `global.partialDrainEnabled` (which overrides `partialDrainEnabled` in the rendered config) agrees, and partial drain is on only with fault-quarantine's copy on. Rejects `--dynamic` on the drain paths, including the `customDrain` toggle and selector, while node-drainer is on; `CheckNVSentinelRemediationPipelineCoherent` guards `global.nodeDrainer.enabled` itself. Bundling fails when a declared component has no namespace in the recipe or registry. Wired at `severity: error`. |
 | `CheckNVSentinelNodeValidationCoherent` | NVSentinel's new-node validation can run. With lifecycle-manager on: `fullNameOverride` leaves the Deployment named `lifecycle-manager`, as the health check expects; `controllers.validationRequest.enabled` is a boolean; with that controller on, `lifecycle-manager.config.tests` and each test in it are maps and at least one test remains once null entries are dropped, a test's `command`, when set, is a non-empty list of strings, its `image` a non-empty string, and its `provider` one the config defines, where each provider, the chart's `k8s-job-provider` merged with AICR's overrides, is a map with the fields lifecycle-manager requires at startup and condition statuses of `True`, `False` or `Unknown` (image and provider required on a test AICR adds; on the chart's `dcgm-diag-test` an explicit null deletes the chart's value and is rejected), `newNodeTests` and `defaultTests` name only defined tests, each once, and are not both empty (a null list counts as empty), and `newNodeValidation` is a map, null or false, since lifecycle-manager exits at startup on any of these; when new-node validation runs (`newNodeValidation` a map), its criteria keep one named `cordoned` with the chart's expression and one named `not-under-quarantine` with the mixin's; and when the new-node tests include `dcgm-diag-test` with the chart's command, an enabled GPU Operator runs in `gpu-operator` with `dcgm.enabled: true`. Warns when `global.dryRun` is true and new-node validation runs, since lifecycle-manager ignores dry run, and when the bundle deploys no cert-manager and `webhook.certProvider` is not `openshift-service-ca`. Rejects `--dynamic` on `global.lifecycleManager`, on any `lifecycle-manager` value while it is on, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Wired at `severity: warning`; its blocking findings are errors. |
-| `CheckNVSentinelPostRemediationValidationCoherent` | NVSentinel's post-reboot validation can release a repaired node. `fault-quarantine.validation` is a map when set and its `enabled` a boolean. When it is on with `fault-quarantine` rendering: lifecycle-manager and its ValidationRequest controller run; `node-drainer` runs, since `fault-quarantine` validates only a fully drained node; `schedulingGate` and `schedulingGate.cordon` are maps when set and `cordon.remove` is true or unset; `readinessCriteria`, when set, is a list that keeps one named `not-under-quarantine` with the chart's expression; `ruleSets` is a non-empty list of maps with at least one enabled rule set and no two rule sets, disabled ones included, sharing a name; a rule set's `enabled` is a boolean when set (the chart defaults it to true); each enabled rule set has at least one `match.all` or `match.any` rule (a null list is skipped, as the chart does), each a `HealthEvent` rule with an expression, and names tests lifecycle-manager's config defines; `dcgm-diag-test` with the chart's command has an enabled GPU Operator in `gpu-operator` with `dcgm.enabled: true`; `fault-quarantine` and lifecycle-manager share a cordon label prefix, each a non-empty string when set; every `lifecycle-manager.config.schedulingGate.taints` entry's value is a string, since lifecycle-manager decodes it as one and exits at startup otherwise, and, while a requested test renders through the chart's Job template (NVSentinel v1.34.0, unchanged since v1.28.0), which writes it unquoted, is not a string such as `true`, `yes` or `1` that turns into a bool or number there and breaks every test Job; and every `NoSchedule` or `NoExecute` taint an enabled `fault-quarantine` rule set applies has such an entry with the same key, value and effect and `remove: true`, since `fault-quarantine` keeps its taints on the hand-over (with `fault-quarantine.ruleSets` unset, the chart's NVCRE certification taint counts while `global.nvcreCertificationMonitor` is on, and cannot be released at v1.34.0). Rejects `--dynamic` on `fault-quarantine.validation.enabled`, on `fault-quarantine.validation`, `fault-quarantine.labelPrefix` and `fault-quarantine.ruleSets` while validation is on, on `global.nvcreCertificationMonitor.enabled` while validation is on and `fault-quarantine.ruleSets` is unset, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Warns, without blocking, that the release values in a test Job are unverified when a requested test renders through a `lifecycle-manager.config.templates` override, which the bundle does not render; an override no requested test uses changes nothing. Wired at `severity: warning` to carry that note; every other finding is returned as an error and blocks. |
+| `CheckNVSentinelPostRemediationValidationCoherent` | NVSentinel's post-reboot validation can release a repaired node. `fault-quarantine.validation` is a map when set and its `enabled` a boolean. When it is on with `fault-quarantine` rendering: lifecycle-manager and its ValidationRequest controller run; `node-drainer` runs, since `fault-quarantine` validates only a fully drained node; `schedulingGate` and `schedulingGate.cordon` are maps when set and `cordon.remove` is true or unset; `readinessCriteria`, when set, is a list that keeps one named `not-under-quarantine` with the chart's expression; `ruleSets` is a non-empty list of maps with at least one enabled rule set and no two rule sets, disabled ones included, sharing a name; a rule set's `enabled` is a boolean when set (the chart defaults it to true); each enabled rule set has at least one `match.all` or `match.any` rule (a null list is skipped, as the chart does), each a `HealthEvent` rule with an expression, and names tests lifecycle-manager's config defines; `dcgm-diag-test` with the chart's command has an enabled GPU Operator in `gpu-operator` with `dcgm.enabled: true`; `fault-quarantine` and lifecycle-manager share a cordon label prefix, each a non-empty string when set; every `lifecycle-manager.config.schedulingGate.taints` entry's value is a string, since lifecycle-manager decodes it as one and exits at startup otherwise, and, while a requested test renders through the chart's Job template (NVSentinel v1.36.0), which writes it unquoted, is not a string such as `true`, `yes` or `1` that turns into a bool or number there and breaks every test Job; and every `NoSchedule` or `NoExecute` taint an enabled `fault-quarantine` rule set applies has such an entry with the same key, value and effect and `remove: true`, since `fault-quarantine` keeps its taints on the hand-over (with `fault-quarantine.ruleSets` unset, the chart's NVCRE certification taint counts while `global.nvcreCertificationMonitor` is on, and cannot be released with the default Job template at v1.36.0). Rejects `--dynamic` on `fault-quarantine.validation.enabled`, on `fault-quarantine.validation`, `fault-quarantine.labelPrefix` and `fault-quarantine.ruleSets` while validation is on, on `global.nvcreCertificationMonitor.enabled` while validation is on and `fault-quarantine.ruleSets` is unset, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Warns, without blocking, that the release values in a test Job are unverified when a requested test renders through a `lifecycle-manager.config.templates` override, which the bundle does not render; an override no requested test uses changes nothing. Wired at `severity: warning` to carry that note; every other finding is returned as an error and blocks. |
 | `CheckNVSentinelMaintenanceRequestCoherent` | A MaintenanceRequest would cordon and drain its node. `lifecycle-manager.controllers.maintenanceRequest.enabled` is a boolean; when it is true, lifecycle-manager (`global.lifecycleManager.enabled`), `fault-quarantine` and `node-drainer` render, `global.dryRun` is a boolean and not true, and `fault-quarantine.ruleSets`, when set, keeps the chart's `MaintenanceRequest ruleset` shape: enabled, `cordon.shouldCordon: true`, no `match.any`, and a `match.all` holding only the chart's `HealthEvent` rule and, optionally, its `Node` rule, compared with whitespace collapsed rather than evaluated; and every rule set's `enabled`, when set, is a boolean. The datastore is `CheckNVSentinelRemediationPipelineCoherent`'s. Rejects `--dynamic` on the controller toggle and, while it is on, on `global.lifecycleManager.enabled`, `global.faultQuarantine.enabled`, `global.nodeDrainer.enabled`, `global.dryRun` and `fault-quarantine.ruleSets`. Wired at `severity: error`. |
-| `CheckNVSentinelCSPHealthMonitorCoherent` | NVSentinel's CSP Health Monitor can poll its cloud's maintenance API: `cspName` is `aws` on an `eks` recipe or `gcp` on a `gke` recipe; `processingStrategy` is `STORE_ONLY`, `--set` included, since at NVSentinel v1.28.0 `fault-quarantine` keys a maintenance quarantine by agent, check, node and instance, among other fields, never by notice, so one notice's end can release a node another notice still holds; `configToml.clusterName` is a string that is not blank; every timing value present is a whole number below 1,000,000 (Helm prints larger ones in exponent form), and the shared ones and the active provider's poll interval are at or above the monitor's startup minimum (10 for `maintenanceEventPollIntervalSeconds` and 1 for the three minute values, where 0 takes the default for each of these four; 30 for the active provider's `aws.pollingIntervalSeconds` or `gcp.apiPollingIntervalSeconds`); on aws, `accountId` is a 12-digit string, `region` is `us-east-1` or `us-east-2` (the only AWS Health API endpoints, and NVSentinel filters events by the same value), and the IRSA role name (`iamRoleName`, else `<clusterName>-nvsentinel-health-monitor-assume-role-policy`) is a valid IAM role name behind an optional IAM path, checked apart (the path printable ASCII with no leading `/`), and, without `iamRoleName`, `clusterName` has no `/`; on gcp, `targetProjectId` and `logFilter` are non-empty strings and `gcpServiceAccountName` is a service account ID. Rejects `--dynamic` on `global.cspHealthMonitor.enabled`; otherwise a no-op unless the monitor is on, then also rejects `--dynamic` on any `csp-health-monitor` value. It cannot confirm the cloud identity exists. Wired at `severity: error`. |
+| `CheckNVSentinelCSPHealthMonitorCoherent` | NVSentinel's CSP Health Monitor can poll its cloud's maintenance API: `cspName` is `aws` on an `eks` recipe or `gcp` on a `gke` recipe; `processingStrategy` is `STORE_ONLY`, `--set` included, since the v1.36.0 notifier identifies the instance rather than the notice in the fields `fault-quarantine` matches, so one notice's completion can release a hold another notice still needs; `configToml.clusterName` is a string that is not blank; every timing value present is a whole number below 1,000,000 (Helm prints larger ones in exponent form), and the shared ones and the active provider's poll interval are at or above the monitor's startup minimum (10 for `maintenanceEventPollIntervalSeconds` and 1 for the three minute values, where 0 takes the default for each of these four; 30 for the active provider's `aws.pollingIntervalSeconds` or `gcp.apiPollingIntervalSeconds`); on aws, `accountId` is a 12-digit string, `region` is `us-east-1` or `us-east-2` (the only AWS Health API endpoints, and NVSentinel filters events by the same value), and the IRSA role name (`iamRoleName`, else `<clusterName>-nvsentinel-health-monitor-assume-role-policy`) is a valid IAM role name behind an optional IAM path, checked apart (the path printable ASCII with no leading `/`), and, without `iamRoleName`, `clusterName` has no `/`; on gcp, `targetProjectId` and `logFilter` are non-empty strings and `gcpServiceAccountName` is a service account ID. Rejects `--dynamic` on `global.cspHealthMonitor.enabled`; otherwise a no-op unless the monitor is on, then also rejects `--dynamic` on any `csp-health-monitor` value. It cannot confirm the cloud identity exists. Wired at `severity: error`. |
 | `CheckNPDNotDuplicatingProviderNPD` | `node-problem-detector` is bundled only on an allowlist of verified platforms — never where the provider already runs its own NPD (GKE, AKS), on OpenShift (no privileged SCC binding), or on Talos (restricted namespace) |
 | `CheckGKETCPXOInterfacesCoherence` | The final resolved kubeflow-trainer `tcpxoInterfaces` value matches the mapping the recipe records in `configuration.gke.tcpxoInterfaces` |
 | `CheckNVSentinelDriverLabelDetectable` | Where the GPU Operator does not own the driver and no driver pod exists (driver ships in the node image), NVSentinel sets `labeler.assumeDriverInstalled`, so its driver-label-gated DaemonSets do not come up half-rolled-out |

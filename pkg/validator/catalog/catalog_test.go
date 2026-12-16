@@ -17,14 +17,18 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/defaults"
-	operatordefaults "aicr.run/pkg/operator/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	v1 "aicr.run/pkg/validator/v1"
@@ -36,12 +40,13 @@ import (
 // the orchestrator wait (v1.WaitEnvelopeFor, which already covers the Job
 // deadline and the SIGTERM window), the post-wait result capture
 // (K8sCleanupTimeout), the pod termination wait
-// (K8sPodTerminationWaitTimeout) and, when the wait failed, the cleanup of
-// the run's workload namespaces (ValidatorWorkloadNamespaceCleanupTimeout).
+// (K8sPodTerminationWaitTimeout) and, when the wait failed or the check's pod
+// was killed, the cleanup of the run's workload namespaces
+// (ValidatorWorkloadNamespaceCleanupTimeout).
 // Otherwise a controller/library caller (which gets that facade deadline when
 // no explicit timeout is set) could hit the top-level "context deadline
 // exceeded" before the per-check Job reaches its own verdict or, on the
-// abandon path, after the verdict is recorded but while the namespace
+// abandon or killed path, after the verdict is recorded but while the namespace
 // cleanup is still running, ending the run with a deadline error.
 func TestCatalogTimeoutsFitFacadeBudget(t *testing.T) {
 	catalog, err := LoadWithDataProvider(context.Background(), nil, "", "")
@@ -85,15 +90,16 @@ func TestCatalogTimeoutsFitSweepMinAge(t *testing.T) {
 	}
 }
 
-// TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline asserts that the
-// operator's `aicr validate --phase deployment` Job can run every deployment
-// check to the end of its wait envelope (v1.WaitEnvelopeFor) plus the result
-// capture (K8sCleanupTimeout) inside its own activeDeadlineSeconds. Otherwise a
-// run in which every check hangs is SIGTERMed by the operator Job's deadline
-// instead of reporting each check's result (issue #1632). The pod termination
-// wait is not counted: by the time the envelope elapses the pod has already
-// had its full SIGTERM window, so that wait returns without blocking.
-func TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline(t *testing.T) {
+// TestDeploymentPhaseEnvelopeFitsJobDeadline asserts that a Job running
+// `aicr validate --phase deployment` with the published
+// ValidateJobDeploymentDeadline as its activeDeadlineSeconds can run every
+// deployment check to the end of its wait envelope (v1.WaitEnvelopeFor) plus
+// the result capture (K8sCleanupTimeout). Otherwise a run in which every check
+// hangs is SIGTERMed by the Job's deadline instead of reporting each check's
+// result (issue #1632). The pod termination wait is not counted: by the time
+// the envelope elapses the pod has already had its full SIGTERM window, so
+// that wait returns without blocking.
+func TestDeploymentPhaseEnvelopeFitsJobDeadline(t *testing.T) {
 	catalog, err := LoadWithDataProvider(context.Background(), nil, "", "")
 	if err != nil {
 		t.Fatalf("Load() failed: %v", err)
@@ -114,22 +120,49 @@ func TestDeploymentPhaseEnvelopeFitsOperatorJobDeadline(t *testing.T) {
 	if checks == 0 {
 		t.Fatal("catalog has no deployment-phase validators — invariant cannot be verified")
 	}
-	if total >= operatordefaults.ValidationJobDeadline {
-		t.Errorf("sum of %d deployment-phase check envelopes %v must stay under the operator ValidationJobDeadline (%v)",
-			checks, total, operatordefaults.ValidationJobDeadline)
+	if total >= defaults.ValidateJobDeploymentDeadline {
+		t.Errorf("sum of %d deployment-phase check envelopes %v must stay under ValidateJobDeploymentDeadline (%v)",
+			checks, total, defaults.ValidateJobDeploymentDeadline)
 	}
 }
 
-// TestValidationJobTerminationGraceCoversCLICancellation pins that the grace
-// the operator gives the validation Job's pod after SIGTERM exceeds the cleanup
-// the `aicr validate` it runs is budgeted for, so the Job deadline firing does
-// not SIGKILL that cleanup (issue #1632). It lives here because the operator
-// package may not import pkg/defaults.
-func TestValidationJobTerminationGraceCoversCLICancellation(t *testing.T) {
+// TestValidateJobTerminationGraceCoversCLICancellation pins that the published
+// ValidateJobTerminationGrace covers the cleanup an interrupted
+// `aicr validate` is budgeted for plus its result flush, so a Job deadline
+// firing does not SIGKILL that cleanup (issue #1632).
+func TestValidateJobTerminationGraceCoversCLICancellation(t *testing.T) {
 	need := defaults.ValidationCancellationBudget + defaults.ValidatorResultFlushMargin
-	if operatordefaults.ValidationJobTerminationGrace < need {
-		t.Errorf("ValidationJobTerminationGrace (%v) must cover the CLI cancellation budget plus the output flush margin (%v)",
-			operatordefaults.ValidationJobTerminationGrace, need)
+	if defaults.ValidateJobTerminationGrace < need {
+		t.Errorf("ValidateJobTerminationGrace (%v) must cover the CLI cancellation budget plus the output flush margin (%v)",
+			defaults.ValidateJobTerminationGrace, need)
+	}
+}
+
+// TestValidateJobLimitsMatchTheDoc fails when the Job sizing that
+// docs/user/validation.md publishes differs from the constants the tests above
+// hold the catalog and cleanup budgets to. Job authors size from the page, and
+// no code reads it.
+func TestValidateJobLimitsMatchTheDoc(t *testing.T) {
+	docPath := filepath.Join("..", "..", "..", "docs", "user", "validation.md")
+	data, err := os.ReadFile(docPath) //nolint:gosec // fixed in-repo doc path
+	if err != nil {
+		t.Fatalf("read %s: %v", docPath, err)
+	}
+	text := strings.Join(strings.Fields(string(data)), " ")
+	deadline, grace := defaults.ValidateJobDeploymentDeadline, defaults.ValidateJobTerminationGrace
+	for _, want := range []string{
+		fmt.Sprintf("| `spec.activeDeadlineSeconds`, for `--phase deployment` | `%d` (%d minutes) |",
+			int(deadline.Seconds()), int(deadline.Minutes())),
+		fmt.Sprintf("| `spec.template.spec.terminationGracePeriodSeconds` | `%d` |", int(grace.Seconds())),
+		fmt.Sprintf("`--timeout` plus %d minute (%d minutes by default)",
+			int(defaults.SnapshotOperationGrace.Minutes()),
+			int((defaults.CLISnapshotTimeout + defaults.SnapshotOperationGrace).Minutes())),
+		fmt.Sprintf("(%d minutes for an entry without `timeout`)", int(defaults.ValidatorDefaultTimeout.Minutes())),
+		fmt.Sprintf("add %s per check", v1.WaitEnvelopeFor(0)+defaults.K8sCleanupTimeout),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not say %q", docPath, want)
+		}
 	}
 }
 
@@ -1824,4 +1857,155 @@ func TestEmbeddedCatalog_ClusterAutoscalingEntryExists(t *testing.T) {
 		}
 	}
 	t.Errorf("no embedded catalog entry named %q: the observation-only set in pkg/validator/v1 names a check that does not exist", v1.ClusterAutoscalingCheckName)
+}
+
+const scaleCatalogHeader = `apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: scale-test
+  version: "1.0.0"
+validators:
+  - name: dep-check
+    phase: deployment
+    description: d
+    image: example.com/v:latest
+    timeout: 1m
+`
+
+func TestParseScale(t *testing.T) {
+	const validEntry = `  - name: alpha
+    timeout: 30m
+    runner:
+      type: kube-burner
+      config:
+        iterations: 5
+    workload:
+      components: [node-feature-discovery]
+    disruptiveActions: []
+    measurements:
+      - name: latency
+        unit: ms
+`
+	tests := []struct {
+		name  string
+		scale string
+		want  string
+	}{
+		{"valid entry", "scale:\n" + validEntry, ""},
+		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon\n        target: node", 1), ""},
+		{"missing disruption declaration", "scale:\n" + strings.Replace(validEntry, "    disruptiveActions: []\n", "", 1), "disruptiveActions is required"},
+		{"action without target", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon", 1), "target is required"},
+		{"action without operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - target: node", 1), "operation is required"},
+		{"blank operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: ' '\n        target: node", 1), "operation is required"},
+		{"unknown field", "scale:\n" + validEntry + "    bogus: true\n", "unknown fields are not allowed"},
+		{"missing timeout", "scale:\n" + strings.Replace(validEntry, "    timeout: 30m\n", "", 1), "timeout is required"},
+		{"missing runner type", "scale:\n" + strings.Replace(validEntry, "      type: kube-burner\n", "", 1), "runner.type is required"},
+		{"duplicate scale names", "scale:\n" + validEntry + validEntry, "duplicate name"},
+		{"collides with a validator", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: dep-check", 1), "duplicate name"},
+		{"empty name", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: ''", 1), "name is required"},
+		{"integer timeout", "scale:\n" + strings.Replace(validEntry, "timeout: 30m", "timeout: 30", 1), "failed to parse catalog scale entries"},
+		{"unparsable timeout", "scale:\n" + strings.Replace(validEntry, "timeout: 30m", "timeout: soon", 1), "failed to parse catalog scale entries"},
+		{"scale as a map", "scale:\n  alpha: {}\n", "failed to parse catalog scale entries"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cat, err := Parse([]byte(scaleCatalogHeader + tt.scale))
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Parse() = %v, want nil", err)
+				}
+				if len(cat.Scale) != 1 || cat.Scale[0].Name != "alpha" {
+					t.Errorf("Scale = %+v, want one entry named alpha", cat.Scale)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+// TestParseSyntaxErrorStaysInternal pins that only a scale type error is
+// reclassified as an authoring error: malformed YAML keeps its code.
+func TestParseSyntaxErrorStaysInternal(t *testing.T) {
+	_, err := Parse([]byte(scaleCatalogHeader + "scale: [\n"))
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "failed to parse catalog YAML")
+}
+
+func TestParseScaleDisruptiveDeclarationNilVsEmpty(t *testing.T) {
+	entry := func(actions string) string {
+		return scaleCatalogHeader + "scale:\n  - name: alpha\n    timeout: 5m\n    runner: {type: kube-burner}\n" + actions
+	}
+	cat, err := Parse([]byte(entry("    disruptiveActions: []\n")))
+	if err != nil {
+		t.Fatalf("Parse() = %v", err)
+	}
+	if got := cat.Scale[0].DisruptiveActions; got == nil || len(got) != 0 {
+		t.Errorf("disruptiveActions: [] = %#v, want a non-nil empty list", got)
+	}
+	_, err = Parse([]byte(entry("")))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "disruptiveActions is required")
+}
+
+func TestParseRejectsScalePhaseValidator(t *testing.T) {
+	_, err := Parse([]byte(`validators:
+  - name: sneaky
+    phase: scale
+    description: d
+    image: example.com/v:latest
+`))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `invalid phase "scale"`)
+}
+
+func TestEmbeddedCatalogHasNoScaleEntriesYet(t *testing.T) {
+	cat, err := LoadWithDataProvider(t.Context(), nil, "", "")
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(cat.Scale) != 0 {
+		t.Errorf("embedded catalog ships %d scale entries; the first one lands with ADR-033 adoption step 5", len(cat.Scale))
+	}
+}
+
+func TestLoadWithExternalCatalogScaleMerge(t *testing.T) {
+	t.Setenv("AICR_VALIDATOR_IMAGE_REGISTRY", "")
+	t.Setenv("AICR_VALIDATOR_IMAGE_TAG", "")
+
+	// The external catalog carries scale entries and no validators.
+	external := `scale:
+  - name: alpha
+    timeout: 10m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+  - name: beta
+    timeout: 90m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+`
+	tmpDir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":           []byte(providertest.EmptyRegistryYAML),
+		"validators/catalog.yaml": []byte(external),
+	})
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	cat, err := LoadWithDataProvider(t.Context(), layered, "", "")
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	names := make([]string, 0, len(cat.Scale))
+	for _, e := range cat.Scale {
+		names = append(names, e.Name)
+	}
+	if want := []string{"alpha", "beta"}; !slices.Equal(names, want) {
+		t.Errorf("scale entries = %v, want %v from the --data catalog", names, want)
+	}
+	if len(cat.Validators) == 0 {
+		t.Error("embedded validators were lost in the merge")
+	}
+	// An oversized entry still loads; the preflight rejects it only when selected.
+	if got := v1.ScaleCheckEnvelope(cat.Scale[1].Timeout); got < defaults.ValidationOperationTimeout {
+		t.Errorf("fixture beta envelope %v should exceed the operation budget", got)
+	}
 }

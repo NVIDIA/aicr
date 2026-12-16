@@ -14,20 +14,23 @@
 
 name: 'Release Image Checks'
 description: >-
-  Run the release checks on one platform of a release image read from a local
-  OCI layout: vulnerabilities (Grype), malware (ClamAV) and secrets (Gitleaks).
+  Run the release checks on one platform of a release image: malware (ClamAV)
+  and secrets (Gitleaks) over its layers read from a local OCI layout, and
+  vulnerabilities (Grype) read from the registry by index digest.
   Writes a summary of every check and fails if any check did not pass.
 
 # Every check reads the same platform manifest. tools/image-unpack verifies
 # the layout against the expected index digest and unpacks each layer
 # separately, so ClamAV and Gitleaks read a file even when a later layer
 # deletes it, and ClamAV must read exactly the non-empty files the unpack
-# wrote. Grype catalogs the image's final filesystem and must report the
-# manifest digest the unpack verified. The three checks run to completion
+# wrote. Grype catalogs the image's final filesystem from the registry
+# (image@index), because OpenVEX statements name a product by its registry
+# repository, which Grype derives only from a registry source, and it must
+# report the manifest digest the unpack verified. The three checks run to completion
 # whatever the others conclude, so one run reports every finding, and the
 # last step fails the job if any of them did not pass.
 #
-# Callers: .github/workflows/check-images.yaml and check-operator.yaml.
+# Caller: .github/workflows/check-images.yaml.
 
 inputs:
   key:
@@ -48,13 +51,6 @@ inputs:
   clamav_database:
     description: 'ClamAV signature database directory (.github/actions/clamav-database)'
     required: true
-  grype_source:
-    description: >-
-      Where Grype reads the image: registry (image@index, for a pushed
-      candidate) or layout. OpenVEX statements name a product by its registry
-      repository, which Grype derives only from a registry source.
-    required: false
-    default: 'layout'
 
 outputs:
   summary:
@@ -72,7 +68,6 @@ runs:
         INPUT_IMAGE: ${{ inputs.image }}
         INPUT_INDEX: ${{ inputs.index }}
         INPUT_PLATFORM: ${{ inputs.platform }}
-        INPUT_GRYPE_SOURCE: ${{ inputs.grype_source }}
       run: |
         set -euo pipefail
         # shellcheck source=.github/actions/release-input-validation.sh
@@ -85,10 +80,6 @@ runs:
         case "${INPUT_PLATFORM}" in
           linux/amd64|linux/arm64) ;;
           *) echo "::error::platform must be linux/amd64 or linux/arm64"; exit 1 ;;
-        esac
-        case "${INPUT_GRYPE_SOURCE}" in
-          registry|layout) ;;
-          *) echo "::error::grype_source must be registry or layout"; exit 1 ;;
         esac
         work="${RUNNER_TEMP}/image-checks"
         if [[ -e "${work}" ]]; then
@@ -151,9 +142,8 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     # Grype's JSON report carries the raw image config (environment, labels,
-    # build history), and the operator's images are checked before they are
-    # public, so the raw report stays outside the uploaded reports and only an
-    # allowlisted projection of it is kept.
+    # build history), so the raw report stays outside the uploaded reports and
+    # only an allowlisted projection of it is kept.
     - name: Vulnerability scan
       id: cve
       continue-on-error: true
@@ -161,20 +151,14 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         INDEX: ${{ inputs.index }}
-        LAYOUT: ${{ inputs.layout }}
         PLATFORM: ${{ inputs.platform }}
-        SOURCE: ${{ inputs.grype_source }}
         MANIFEST: ${{ steps.unpack.outputs.manifest }}
         REPORTS: ${{ steps.validate.outputs.work }}/reports
         RAW: ${{ steps.validate.outputs.work }}/grype-raw.json
       run: |
         set -euo pipefail
         echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-        if [[ "${SOURCE}" == registry ]]; then
-          target="registry:${IMAGE}@${INDEX}"
-        else
-          target="oci-dir:${LAYOUT}"
-        fi
+        target="registry:${IMAGE}@${INDEX}"
         # Exit 2 means a finding at or above --fail-on; anything else non-zero
         # is an error.
         rc=0
@@ -230,7 +214,7 @@ runs:
 
     - name: Upload the vulnerability SARIF
       if: ${{ !cancelled() && steps.cve.outputs.sarif != '' }}
-      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
       with:
         sarif_file: ${{ steps.cve.outputs.sarif }}
         category: anchore-image-${{ inputs.key }}-${{ steps.validate.outputs.arch }}
@@ -327,7 +311,6 @@ runs:
         SECRET_STARTED: ${{ steps.secret.outputs.started }}
         SECRET_FINDINGS: ${{ steps.secret.outputs.findings }}
         GITLEAKS_VERSION: ${{ steps.versions.outputs.gitleaks }}
-        GRYPE_SOURCE: ${{ inputs.grype_source }}
       run: |
         set -euo pipefail
         case "${MALWARE_OUTCOME}" in
@@ -348,7 +331,7 @@ runs:
           --arg image "${IMAGE}" --arg index "${INDEX}" --arg platform "${PLATFORM}" --arg manifest "${MANIFEST}" \
           --slurpfile coverage "${REPORTS}/coverage.json" \
           --slurpfile grype "${grype_json}" \
-          --arg cve_result "${CVE_RESULT}" --arg cve_started "${CVE_STARTED}" --arg grype_source "${GRYPE_SOURCE}" \
+          --arg cve_result "${CVE_RESULT}" --arg cve_started "${CVE_STARTED}" \
           --arg grype_config "$(digest .grype.yaml)" --arg openvex "$(digest .openvex.json)" \
           --arg malware_result "${malware_result}" --arg malware_started "${MALWARE_STARTED}" \
           --arg malware_version "${MALWARE_VERSION}" \
@@ -364,7 +347,7 @@ runs:
             checks: [
               {name: "image-vulnerability-scan", result: $cve_result, startedAt: $cve_started,
                 scanner: {name: "grype", version: ($g.descriptor.version // null)},
-                source: $grype_source,
+                source: "registry",
                 database: {schema: ($g.descriptor.db.status.schemaVersion // null),
                   built: ($g.descriptor.db.status.built // null), source: ($g.descriptor.db.status.from // null)},
                 policy: {failOn: "high", onlyFixed: true, config: $grype_config, vex: $openvex},

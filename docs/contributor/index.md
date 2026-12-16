@@ -68,22 +68,14 @@ AICR is not a deployment engine. The boundary matters: half of all
 The deployment tool that consumes AICR's output (Helm, Argo CD, Flux,
 Helmfile, Terraform) owns release reconciliation and lifecycle.
 
-This boundary holds for the CLI, API server, SDK and bundler, with one
-exception:
-
-> The AICR Operator ([ADR-027](https://github.com/NVIDIA/aicr/blob/main/docs/design/027-aicr-operator.md)) is an opt-in
-> in-cluster component under `pkg/operator`. It orders the engine objects it
-> writes, gates them on readiness and approval, and repairs drift only in
-> those objects; installing charts and reconciling what they deploy stay with
-> the engine.
+This boundary holds for the CLI, API server, SDK and bundler.
 
 **On terminology.** Code under `pkg/bundler/deployer` includes things
 we call *deployers*. They are **output adapters** that serialize a
 bundle in a tool-specific format. They do not perform deployment.
 
-Apart from that opt-in operator, the only in-cluster component is the
-**snapshot agent** — a one-shot Kubernetes Job that captures state into a
-ConfigMap and exits. It is an input collector, not a runtime component, and
+The only in-cluster component is the **snapshot agent** — a one-shot
+Kubernetes Job that captures state into a ConfigMap and exits. It is an input collector, not a runtime component, and
 is not part of the deployed system.
 
 ## Is My Change In Scope?
@@ -104,8 +96,6 @@ review will not get past `make qualify` regardless of code quality.
 A rule of thumb: if a feature requires AICR to keep running after
 artifact generation, or to drive `kubectl` and direct API calls to
 deploy what it produces, it belongs in a deployment tool — not AICR.
-The AICR Operator is the one exception, scoped by
-[ADR-027](https://github.com/NVIDIA/aicr/blob/main/docs/design/027-aicr-operator.md); changes to it follow that ADR.
 
 ## Where Does My Change Go?
 
@@ -204,7 +194,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/constraints` | Declarative constraint operators (`>=`, `<=`, tolerance) and evaluation |
 | `pkg/measurement` | Schema for collector output and validator input |
 | `pkg/serializer` | Deterministic YAML/JSON for evidence and bundles |
-| `pkg/config` | CLI/server config file (`--config`) loader |
+| `pkg/config` | Schema and loader for the CLI `--config` file (snapshot, recipe, bundle, validate, verify) |
 | `pkg/upgrade` | ADR-021 component upgrade transition records: schema, fail-closed loader, well-formedness rules. [upgrade-records.md](upgrade-records.md) |
 | `pkg/allocpolicy` | GPU allocation-policy descriptor (#1327) with its shared advertiser vocabulary and tuple-coherence rules (ADR-015) |
 | `pkg/health` | Per-recipe structural health across the criteria matrix (ADR-009) |
@@ -227,7 +217,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, chart inspection, BOM extraction |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |
-| `pkg/oci` | OCI artifact push/pull for evidence and bundles |
+| `pkg/oci` | OCI artifact push/pull for evidence and bundles, and image tag to digest lookup |
 | `pkg/mirror` | Air-gap mirror for charts and images |
 | `pkg/trust` | Sigstore trust root management |
 | `pkg/corroborate` | Recipe corroboration consensus over distinct verified signers; emits the interim evidence dashboard |
@@ -235,10 +225,10 @@ This boundary is enforced mechanically by a CI gate — see
 | **Cross-cutting** | |
 | `pkg/k8s/client` | Singleton Kubernetes clientset (in-cluster + kubeconfig) |
 | `pkg/k8s/pod` | Shared K8s Job/Pod helpers (wait, logs, ConfigMap URI parsing) |
-| `pkg/errors` | Structured errors with codes; HTTP and exit-code mapping |
+| `pkg/errors` | Structured errors with codes; exit-code mapping (HTTP status mapping lives in `pkg/server`) |
 | `pkg/defaults` | Centralized timeouts, limits, configuration constants |
 | `pkg/logging` | Structured slog setup with TTY / `NO_COLOR` detection |
-| `pkg/header`, `pkg/version`, `pkg/diff` | API negotiation headers, build version, snapshot/recipe diff |
+| `pkg/header`, `pkg/version`, `pkg/diff` | Document header (`kind`, `apiVersion`, `metadata`) and apiVersion support gates for AICR artifacts, build version, snapshot/recipe diff |
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |

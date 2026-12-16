@@ -16,6 +16,8 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"sort"
@@ -25,7 +27,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -125,6 +126,16 @@ func (c *Component) namespaces() []string {
 	return out
 }
 
+// fluxTargetNamespaces is the target namespaces fluxReleaseName composes
+// c's release name with: "" alone when c has none, since helm-controller then
+// uses the bare name.
+func (c *Component) fluxTargetNamespaces() []string {
+	if namespaces := c.namespaces(); len(namespaces) > 0 {
+		return namespaces
+	}
+	return []string{""}
+}
+
 // Options is one inventory read.
 type Options struct {
 	// Kubeconfig is the path to read both clients from. Empty uses the
@@ -134,7 +145,7 @@ type Options struct {
 
 	// Client supplies the Helm reader's Kubernetes client. DynamicClient
 	// supplies the Argo CD reader's client, including named-destination Secret
-	// and operator-plan reads. If either is supplied, no ambient client is
+	// reads. If either is supplied, no ambient client is
 	// built; the client required by Deployer must be supplied. Callers own
 	// their clients' transport, credentials and lifetime.
 	Client        kubernetes.Interface
@@ -142,7 +153,7 @@ type Options struct {
 
 	// Namespaces restricts Helm release and Argo CD Application reads to these
 	// storage/Application namespaces. It does not filter a release's install
-	// destination or operator-plan reads. When non-empty, Argo CD cluster Secret
+	// destination. When non-empty, Argo CD cluster Secret
 	// reads use only ArgoNamespaces (default "argocd"). Empty preserves
 	// cluster-wide reads. Entries must be distinct, nonempty namespace names.
 	// Unresolved named destinations fail confident matches and leave loose
@@ -168,22 +179,6 @@ type Options struct {
 
 	// Components is the set the read answers for.
 	Components []Component
-
-	// OperatorNamespace is where the AICR Operator keeps the plans that
-	// version the Argo CD Applications it writes. Empty is
-	// defaults.AICROperatorNamespace. Plans are read nowhere else: only that
-	// namespace is guarded by the operator's admission policy. It need not
-	// appear in Namespaces and does not add Application or Helm reads there.
-	OperatorNamespace string
-}
-
-// operatorNamespace is OperatorNamespace with its default applied.
-func (o Options) operatorNamespace() string {
-	if o.OperatorNamespace == "" {
-		return defaults.AICROperatorNamespace
-	}
-
-	return o.OperatorNamespace
 }
 
 // Result is the installed inventory: the version table an upgrade comparison
@@ -363,7 +358,7 @@ func read(ctx context.Context, typed kubernetes.Interface, dyn dynamic.Interface
 		if helmRead, err = helmReleases(ctx, typed, within); err != nil {
 			return Result{}, err
 		}
-	} else if argoRead, err = argoApplications(ctx, dyn, within, opts.operatorNamespace()); err != nil {
+	} else if argoRead, err = argoApplications(ctx, dyn, within); err != nil {
 		return Result{}, err
 	}
 
@@ -431,12 +426,6 @@ func (o Options) validate() error {
 			}
 			seenNamespaces[namespace] = struct{}{}
 		}
-	}
-
-	if problems := validation.IsDNS1123Label(o.operatorNamespace()); len(problems) > 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("the AICR Operator namespace %q is not a namespace name: %s",
-				o.OperatorNamespace, strings.Join(problems, "; ")))
 	}
 
 	if len(o.Components) == 0 {
@@ -799,18 +788,14 @@ func matchComponent(d Deployer, c *Component, record installedRelease) (matchKin
 // namespace the caller did not name, such as one the registry default has
 // since moved away from.
 func matchFlux(c *Component, record installedRelease) (matchKind, string) {
-	namespaces := c.namespaces()
-	if len(namespaces) == 0 {
-		// No target namespace, so helm-controller uses the bare name.
-		namespaces = []string{""}
-	}
+	namespaces := c.fluxTargetNamespaces()
 	if ns := record.installNamespace(); ns != "" {
 		namespaces = append(namespaces, ns)
 	}
 	best, matched := matchNone, ""
 	for _, namespace := range namespaces {
-		if kind, want := matchName(record.Name, fluxReleaseName(c.Name, namespace), false); kind > best {
-			best, matched = kind, want
+		if kind := matchFluxName(record.Name, c.Name, namespace); kind > best {
+			best, matched = kind, fluxReleaseName(c.Name, namespace)
 		}
 	}
 	// A record that could not be read has no target namespace to compose
@@ -849,17 +834,46 @@ func matchArgo(c *Component, record installedRelease) (matchKind, string) {
 	}
 }
 
+// helm-controller's shortening of a release name: Helm's 53-character limit,
+// and the 40 characters and 12 hex digits a longer name is cut to.
+const (
+	helmReleaseNameLimit = 53
+	fluxShortenedHash    = 12
+	fluxShortenedPrefix  = helmReleaseNameLimit - fluxShortenedHash - len(nameSeparator)
+)
+
 // fluxReleaseName is the release name helm-controller composes for a
 // HelmRelease the flux deployer wrote. The deployer always sets
 // spec.targetNamespace and never spec.releaseName, so this reproduces
 // HelmRelease.GetReleaseName: "<targetNamespace>-<name>", falling back to the
-// bare name when no target namespace is set.
+// bare name when no target namespace is set. Either name over Helm's limit is
+// cut to fluxShortenedPrefix characters and a hash of the whole.
 func fluxReleaseName(name, namespace string) string {
-	if namespace == "" {
-		return name
+	composed := name
+	if namespace != "" {
+		composed = namespace + nameSeparator + name
+	}
+	if len(composed) <= helmReleaseNameLimit {
+		return composed
+	}
+	sum := sha256.Sum256([]byte(composed))
+
+	return composed[:fluxShortenedPrefix] + nameSeparator + hex.EncodeToString(sum[:])[:fluxShortenedHash]
+}
+
+// matchFluxName is matchName for a name helm-controller composed. A phase is
+// composed on before the name is, because the shortening hashes the whole.
+func matchFluxName(recordName, component, namespace string) matchKind {
+	if recordName == fluxReleaseName(component, namespace) {
+		return matchPrimary
+	}
+	for _, phase := range injectedFolderPhases {
+		if recordName == fluxReleaseName(component+nameSeparator+phase, namespace) {
+			return matchInjected
+		}
 	}
 
-	return namespace + nameSeparator + name
+	return matchNone
 }
 
 // matchName reads a record name as want, or as one of want's injected folders.

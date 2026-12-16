@@ -60,6 +60,10 @@
 #
 apiVersion: aicr.run/v1beta1
 kind: ComponentRegistry
+# The catalog's declared name. The built-in catalog is "nvidia"; the name is
+# reserved for it. A catalog passed to --with must declare its own.
+metadata:
+  name: nvidia
 
 components:
   - name: nfd
@@ -637,7 +641,7 @@ components:
       defaultRepository: oci://ghcr.io/nvidia
       defaultChart: nvsentinel
       # renovate: datasource=docker depName=ghcr.io/nvidia/nvsentinel
-      defaultVersion: v1.34.0
+      defaultVersion: v1.36.0
       defaultNamespace: nvsentinel
     nodeScheduling:
       system:
@@ -1197,7 +1201,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.4.2
+      defaultVersion: 5.4.3
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -2479,7 +2483,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.4.2
+      defaultVersion: 5.4.3
       defaultNamespace: monitoring
     nodeScheduling:
       system:

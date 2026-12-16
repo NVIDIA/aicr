@@ -193,6 +193,6 @@ Provenance is marked `metadata-only`.
 It records the supplied identities and composition, not publisher authentication, chart archive verification or runtime image completeness.
 Mirror discovery guards final identities but its version-fetched renders are not verified against the pinned archive.
 A binding that moves a component with a `components/<name>/images.yaml` to another chart version needs a catalog copy of that file with an entry for that version.
-Otherwise `aicr mirror list` warns and omits that component's declared images.
+Otherwise `aicr mirror list` warns and omits that component's declared images, unless no entry in the file lists `launched` images, since then no declared image is omitted.
 Terraform and Fleet GitRepo verify registry chart archive digest pins when vendoring is enabled ([issue 3653](https://github.com/NVIDIA/aicr/issues/3653)); non-vendored installation does not verify an archive.
 For the complete format and trust boundary, see [ADR-031](https://github.com/NVIDIA/aicr/blob/main/docs/design/031-artifact-inventory-and-bindings.md).

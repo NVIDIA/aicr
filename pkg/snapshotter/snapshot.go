@@ -342,7 +342,7 @@ func verifyGPUCollected(snap *Snapshot) error {
 		return nil
 	}
 	return errors.New(errors.ErrCodeNotFound,
-		"--require-gpu was set but no GPU was detected (neither NFD PCI enumeration nor nvidia-smi found GPUs)")
+		"--require-gpu was set but no GPU was detected (NFD PCI enumeration found no NVIDIA GPU or failed)")
 }
 
 // hasGPUNodesInTopology returns true when any topology label key starts with
@@ -391,7 +391,7 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 		slog.String("fix_1", "--node-selector nvidia.com/gpu.present=true (after GPU Operator/NFD)"),
 		slog.String("fix_2", "--node-selector kubernetes.io/hostname=<gpu-node> (before GPU Operator)"),
 		slog.String("fix_3", "--require-gpu (requests nvidia.com/gpu resource; needs Device Plugin)"),
-		slog.String("fix_4", "--runtime-class nvidia (nvidia-smi access without consuming a GPU slot)"),
+		slog.String("fix_4", "--runtime-class nvidia plus --node-selector (the runtime class disables auto-targeting)"),
 	)
 }
 

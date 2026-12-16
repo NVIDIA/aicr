@@ -23,6 +23,33 @@ validators:
       memory: "128Mi"
 ```
 
+## Scale Scenarios
+
+An optional top-level `scale:` list defines scale scenarios (ADR-033). A recipe
+opts into one by listing its name in `validation.scale.checks`. A name resolves
+to exactly one entry across `scale` and `validators`, and `phase: scale` is not
+a valid `validators[]` phase. The list decodes strictly, so a misspelled field
+is rejected. `--data` entries merge by name like `validators`; catalogs composed with `--with` union their entries, and a name two catalogs define is rejected. The catalog
+ships no scale entry yet.
+
+```yaml
+scale:
+  - name: example-scenario          # Unique across scale and validators
+    description: "Human-readable"
+    timeout: 30m                    # Required; below 65m55s (envelope = timeout + 9m05s, strictly below 75m)
+    runner:
+      type: kube-burner             # Required; runner-specific config follows
+      config: {}
+    workload:
+      components: [node-feature-discovery]   # Recipe components that must be present and enabled
+    disruptiveActions: []           # Required; [] declares none, else operation and target each
+    prerequisites: []
+    load: {}
+    measurements: []                # name and unit each
+    observations: []
+    passConditions: []
+```
+
 ## Image Tag Resolution
 
 Applied by `catalog.Load` (`pkg/validator/catalog/catalog.go`) in order:
@@ -92,6 +119,7 @@ Neither constraint applies to `nccl-cre-all-reduce-bw`,
 | `workload-sandboxing` | Verify a sandboxed `RuntimeClass` (gVisor, Kata; or the one `AICR_SANDBOX_RUNTIME_CLASS` names) isolates a CPU-only `ubuntu:22.04` probe pod from the host: no host daemon in `/proc`, no readable `/dev/mem` or `/dev/kmem`, no `/etc/kubernetes`, `/var/lib/kubelet` or `/var/log/pods`, no host bridge interface, and a kernel identity distinct from an unsandboxed control pod on the same node; fails with `unmet prerequisite: no sandboxed RuntimeClass` when none exists (never skips) | 10m |
 | `gpu-operator-health` | Verify GPU operator health (conformance diagnostic) | 2m |
 | `platform-health` | Verify platform component health (conformance diagnostic) | 5m |
+| `dynamo-snapshot-restore` | Verify Snapshot through Dynamo: a `DynamoGraphDeployment` with checkpointing has its vLLM worker captured, the worker restores from the checkpoint, and the frontend answers a chat completion (skipped unless the recipe declares `snapshot` and `dynamo-platform`) | 35m |
 
  `slinky-slurm-health` expects a GPU-requesting NodeSet and fails
 if none is present; for `kind` or CPU-only recipes it runs CPU-only checks and

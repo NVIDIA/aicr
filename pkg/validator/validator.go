@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -370,6 +371,15 @@ func (v *Validator) ValidatePhases(
 
 	slog.Info("running validation phases", "runID", v.RunID, "phases", phases)
 
+	// The scale phase is explicit-only and exclusive; it resolves its own
+	// contract and never reaches the readiness, catalog-input or cluster steps.
+	if slices.Contains(phases, PhaseScale) {
+		if err = requireScaleAlone(phases); err != nil {
+			return nil, err
+		}
+		return v.validateScale(ctx, validationInput)
+	}
+
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier by reading the
 	// referenced template from the --data tree. Fails fast on a bad ref before
 	// deploying any Jobs.
@@ -512,6 +522,13 @@ func (v *Validator) ValidatePhase(
 		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs, &recipe.RecipeConfiguration{Pools: validationInput.PoolConfiguration}); poolErr != nil {
 			return nil, poolErr
 		}
+	}
+	if phase == PhaseScale {
+		results, scaleErr := v.validateScale(ctx, validationInput)
+		if scaleErr != nil {
+			return nil, scaleErr
+		}
+		return results[0], nil
 	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
@@ -885,6 +902,18 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
+		// A Job that ended Failed because its pod was killed (OOM, lost
+		// node, eviction) skipped the check's own teardown just as an
+		// abandoned one did. Classified only when the reap below could run;
+		// a pod whose fate is unknown is not reaped, since the reap deletes.
+		var killed bool
+		if waitErr == nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+			var killedErr error
+			if killed, killedErr = deployer.KilledBeforeTeardown(); killedErr != nil {
+				slog.Warn("leaving workload namespaces of failed validator: could not tell whether its pod was killed",
+					"name", entry.Name, "runID", v.RunID, "error", killedErr)
+			}
+		}
 		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
@@ -934,11 +963,12 @@ func (v *Validator) runPhase(
 			termCancel()
 		}
 
-		// An abandoned check's pod died with its Job before its own cleanup
-		// ran, so its workload namespace would keep holding GPUs. Runs after
-		// the verdict is recorded, and not on the interrupted paths, which
-		// have no budget for it.
-		if waitErr != nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+		// An abandoned check's pod died with its Job, and a killed check's pod
+		// died before its teardown ran; either way the check's cleanup never
+		// ran, so its workload namespace would keep holding GPUs. Runs after the verdict is
+		// recorded, and not on the interrupted paths, which have no budget
+		// for it.
+		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
 			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 		}
 

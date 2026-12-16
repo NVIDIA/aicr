@@ -9,14 +9,14 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 > Version numbers in the sample requests and responses below (server version, chart versions, driver versions) are illustrative. The authoritative, current versions are in the [Component Catalog](component-catalog.md) and the [Container Images BOM](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md).
 
 ```
-┌──────────────┐      ┌──────────────┐
-│ GET /recipe  │─────▶│   Recipe     │
-└──────────────┘      └──────────────┘
-        │
-        ▼
-┌──────────────┐      ┌──────────────┐
-│ POST /bundle │─────▶│  bundles.zip │
-└──────────────┘      └──────────────┘
+┌─────────────────┐      ┌──────────────┐
+│ GET /v1/recipe  │─────▶│   Recipe     │
+└─────────────────┘      └──────────────┘
+         │
+         ▼
+┌─────────────────┐      ┌──────────────┐
+│ POST /v1/bundle │─────▶│  bundles.zip │
+└─────────────────┘      └──────────────┘
 ```
 
 ### API vs CLI
@@ -144,7 +144,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=mistral` is Preview**, covering `mistral / gb300 / ubuntu / training`. See [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md) for the `gpuStack` profile and provider ownership.
 
-> **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
+> **`service=nvke` is Preview**, covering the `ubuntu` `training`, `training / kubeflow`, `inference` and `inference / dynamo` coordinates on `gb200`, `gb300`, `gb10` and `vera-rubin-nvl72`. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md), [NVKE GB300 Setup](../integrator/nvke-gb300-setup.md), [NVKE GB10 Setup](../integrator/nvke-gb10-setup.md) and [NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md) for their prerequisites and known gaps.
 
 > **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
@@ -321,6 +321,8 @@ curl -s -X POST "http://localhost:8080/v1/recipe" \
 }
 ```
 
+`validation` is keyed by phase: `readiness`, `deployment`, `performance`, `conformance` and `scale`. The `scale` key (additive; no existing value changed) is explicit-only and carries `checks` only, and the response omits it for a recipe that has not opted in. `GET` and `POST /v1/query` select it with `validation.scale`; a recipe without the opt-in returns `404 Not Found` for that selector.
+
 `metadata.excludedOverlays` is optional and appears only for snapshot-driven recipes. When present, each entry includes the overlay `name` and a machine-readable `reason` such as `constraint-failed` or `mixin-constraint-failed`.
 
 `metadata.gpuDriverState` is optional and appears only for snapshot-driven recipes. It records the NVIDIA kernel driver state observed on the sampled GPU node — `preinstalled` or `absent` — and is omitted when no snapshot was provided or the snapshot carried no usable driver-loaded reading. The bundle-time `CheckDriverOwnershipCoherence` validation consumes it: a recipe whose snapshot observed no driver (`absent`) is blocked from bundling with the preinstalled-driver assumption, since that would leave GPU nodes driverless.
@@ -345,6 +347,8 @@ All GET /v1/recipe parameters are supported, plus:
 |-----------|------|----------|-------------|
 | `selector` | string | Yes | Dot-delimited path to the value to extract (e.g. `components.gpu-operator.values.driver.version`). Empty string returns the entire hydrated recipe. |
 
+`selector` also resolves `validation.<phase>` for the effective validation phases (`readiness`, `deployment`, `performance`, `conformance`, `scale`), and the whole-document response (empty `selector`) includes `validation`. A phase with nothing to report is omitted, so its selector returns `404 Not Found`; `validation.scale` is present only when the recipe opts in (see the `validation` notes under [POST /v1/recipe](#post-v1recipe) above).
+
 **Response:**
 
 - **Scalar values** (string, number, bool) are returned as plain JSON values
@@ -368,6 +372,9 @@ curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&intent=trai
 
 # Get a component subtree
 curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&selector=components.gpu-operator.values.driver" | jq '.'
+
+# Get the effective deployment validation phase
+curl -s "http://localhost:8080/v1/query?service=eks&accelerator=h100&intent=training&selector=validation.deployment" | jq '.'
 ```
 
 ---
@@ -587,7 +594,7 @@ Generate deployment bundles from a recipe.
 
 **Request Body:**
 
-The request body is the recipe (`RecipeResult`) directly. No wrapper object is
+The request body is the recipe (`RecipeResult`) directly. A recipe carrying a key other than `checks` under `validation.scale` is rejected with `INVALID_REQUEST`. No wrapper object is
 needed. This release emits `apiVersion: aicr.run/v1` or
 `aicr.run/v1beta2` and `kind: RecipeResult`, and its bundle readers accept only
 those. The profile track identifies

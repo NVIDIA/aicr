@@ -319,13 +319,14 @@ type clientDependencies struct {
 		*snapshotter.AgentConfig,
 	) (*snapshotter.Snapshot, []byte, error)
 
-	// readInventory and scanAtRisk are the two cluster reads UpgradeCheck
-	// makes. They are seams for the reason deployAndCollect is: what the
+	// readInventory, scanAtRisk and scanCRDOwners are the cluster reads
+	// UpgradeCheck makes. They are seams for the reason deployAndCollect is: what the
 	// facade decides about each call, namely the deployer the release names
 	// are mapped under and that the scan looks only for the kinds the match
 	// actually crossed, is otherwise observable only from a live apiserver.
 	readInventory func(context.Context, inventory.Options) (inventory.Result, error)
 	scanAtRisk    func(context.Context, inventory.AtRiskOptions) (inventory.AtRiskResult, error)
+	scanCRDOwners func(context.Context, inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error)
 
 	// sweepPlan and sweepApply are the validation-residue sweep's entry
 	// points. They are seams for the reason readInventory is: what the facade
@@ -348,6 +349,7 @@ func defaultClientDependencies() clientDependencies {
 		deployAndCollect: snapshotter.DeployAndCollect,
 		readInventory:    inventory.Read,
 		scanAtRisk:       inventory.ScanAtRisk,
+		scanCRDOwners:    inventory.ScanCRDOwners,
 		sweepPlan:        sweep.Plan,
 		sweepApply:       sweep.Execute,
 	}
@@ -456,7 +458,11 @@ func newClientWithContextAndDependencies(
 	// capture existed, so it keeps loading uncaptured, without an identity,
 	// until uncapturedCatalogNotice's removal release. A case-insensitive
 	// refusal is not deprecated and keeps loading after that release.
-	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
+	//
+	// A catalog composed with ComposedSource is not captured, and records no
+	// identity: the identity describes one embedded catalog, or one --data
+	// directory over it, and per-catalog digests are a later phase.
+	if layered, ok := dp.(*recipe.LayeredDataProvider); ok && !recipe.IsComposedCatalog(layered) {
 		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
 		switch {
 		case snapshotErr == nil:
@@ -529,6 +535,13 @@ func newClientWithContextAndDependencies(
 // validateSourceConfiguration validates the order-independent combination of
 // recipe-source and source-only options before any provider or registry I/O.
 func validateSourceConfiguration(c *Client) error {
+	// WithRequiredCatalogCapture promises a captured catalog, whose identity a
+	// recipe records. A composition has no captured identity yet: per-catalog
+	// digests are a later phase.
+	if c.source.kind == sourceKindComposed && c.requireCapture {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"a captured catalog is required, and a catalog composed with ComposedSource cannot be captured")
+	}
 	if c.source.kind == sourceKindOCI && c.artifactOptions != nil {
 		return artifact.Invalid("artifact-source-unsupported", "OCI catalog composition is not supported")
 	}
@@ -1725,11 +1738,85 @@ func buildDataProvider(
 		return layered, nil
 	case sourceKindEmbedded:
 		return recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."), nil
+	case sourceKindComposed:
+		return buildComposedDataProvider(ctx, s)
 	case sourceKindOCI:
 		return buildOCIDataProvider(ctx, s, sourceConfig, deps)
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
+}
+
+// buildComposedDataProvider unions the catalogs of a ComposedSource and, when
+// an override directory is set, layers it over the union with last-wins
+// precedence. The embedded catalog is read only when the composition names it.
+func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.DataProvider, error) {
+	if s.composed == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "composed source has no catalogs")
+	}
+	inputs := make([]recipe.CatalogInput, 0, len(s.composed.children))
+	for _, child := range s.composed.children {
+		switch child.kind {
+		case sourceKindEmbedded:
+			inputs = append(inputs, recipe.CatalogInput{
+				Provider: recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+				Label:    recipe.CatalogSourceEmbedded,
+				Embedded: true,
+			})
+		case sourceKindFilesystem:
+			dirPath, err := absCatalogDir(child.path)
+			if err != nil {
+				return nil, err
+			}
+			dir, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{
+				ExternalDir:  dirPath,
+				ExternalOnly: true,
+			})
+			if err != nil {
+				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("construct catalog provider for %q", child.path))
+			}
+			inputs = append(inputs, recipe.CatalogInput{Provider: dir, Label: child.path})
+		case sourceKindUnset, sourceKindOCI, sourceKindComposed:
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"only EmbeddedSource and filesystem sources can be composed")
+		}
+	}
+	composed, err := recipe.NewComposedDataProvider(ctx, inputs)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "compose catalogs")
+	}
+	override := s.composed.override
+	if override == "" {
+		return composed, nil
+	}
+	overrideDir, err := absCatalogDir(override)
+	if err != nil {
+		return nil, err
+	}
+	layered, err := recipe.NewLayeredDataProviderOver(composed, recipe.LayeredProviderConfig{ExternalDir: overrideDir})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("layer %q over the composed catalogs", override))
+	}
+	return layered, nil
+}
+
+// absCatalogDir resolves a composed catalog or override directory once, when
+// the client is built. The provider opens the directory on every read, so a
+// relative path would otherwise follow a later change of working directory.
+func absCatalogDir(dir string) (string, error) {
+	// filepath.Abs("") is the working directory, so an unset path would
+	// otherwise compose whatever directory the caller runs in.
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New(errors.ErrCodeInvalidRequest, "a composed catalog directory must not be empty")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("resolve catalog directory %q", dir), err)
+	}
+	return abs, nil
 }
 
 // layeredProviderError returns the error for a failure to open a
@@ -2715,6 +2802,76 @@ func (c *Client) PreflightSkipChecks(
 	return v.PreflightSkipChecks(ctx, internalPhases, validationInput)
 }
 
+// PreflightScale resolves the scale contract on its own, without running any
+// validation, so a caller that does cluster work of its own before
+// ValidateState can reject an unusable scale selection first. It checks that
+// the recipe opts in with validation.scale.checks, that every check names a
+// scale catalog entry, and that each selected entry is well formed, references
+// enabled recipe components and fits the operation budget. No Kubernetes call
+// is made, and the recipe and catalog reads are bounded by
+// defaults.RecipeOperationTimeout.
+//
+// The CLI is that caller: `aicr validate --phase scale` without --snapshot
+// would otherwise deploy a snapshot-capture agent before the contract is
+// judged. Pass the same options ValidateState will get; WithValidationCommit
+// matters because the catalog load resolves images against that commit.
+// ValidateState runs the same guard itself, so running both is idempotent.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the Client or recipe is nil, when recipe
+//     lacks internal state, when the Client has been Closed, or when the
+//     scale contract is not met.
+//   - The catalog loader's own structured code when the catalog cannot be
+//     loaded; ErrCodeInternal only when that failure carries no code.
+func (c *Client) PreflightScale(
+	ctx context.Context,
+	recipe *RecipeResult,
+	opts ...ValidateOption,
+) error {
+
+	if c == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	if recipe == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "nil RecipeResult")
+	}
+	if recipe.internal == nil {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"RecipeResult has no internal recipe state: call Client.ResolveRecipe to obtain a validatable RecipeResult")
+	}
+	if err := c.assertOwns(recipe); err != nil {
+		return err
+	}
+
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	dp := c.dp
+	clientVersion := c.version
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+
+	// Only recipe and catalog reads follow; bound them so a stalled provider
+	// cannot hold Close, which waits on inflight.
+	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
+	defer cancel()
+
+	valOpts := append(validateOptionsFromConfig(buildValidateConfig(opts)),
+		validator.WithDataProvider(dp),
+		validator.WithVersion(clientVersion))
+	validationInput, err := validatorv1.ToValidationInputWithContext(ctx, recipe.internal)
+	if err != nil {
+		return err
+	}
+	return validator.New(valOpts...).PreflightScale(ctx, validationInput)
+}
+
 // PreflightValidatorServiceAccount runs ValidateState's check of the
 // ServiceAccount named by WithValidatorServiceAccountName on its own, so a
 // caller that does cluster work of its own before ValidateState can fail
@@ -2767,7 +2924,12 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 // snapshot, runs the selected validation phases (by default
 // PhaseDeployment, PhaseConformance, PhasePerformance) in order, and
 // returns one PhaseResult per phase run. Pass WithValidationPhases to
-// restrict the run to a subset. On interruption, the returned results include
+// restrict the run to a subset. PhaseScale is never run by default; request
+// it alone with WithValidationPhases(PhaseScale). In this release it resolves
+// and validates the scale contract, then returns ErrCodeInvalidRequest because
+// no scale runner exists yet (not retryable: the verdict does not depend on the
+// cluster); with WithValidationNoCluster(true) it reports the
+// selected scenarios as skipped. On interruption, the returned results include
 // completed checks and the partial current phase alongside ErrCodeCanceled
 // (operator abort) or ErrCodeTimeout (deadline). If privileged RBAC revocation
 // also fails after either interruption, ErrCodeInternal preserves both causes
@@ -2805,7 +2967,8 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 //     the ServiceAccount check fails before anything is deployed, with the
 //     codes PreflightValidatorServiceAccount documents.
 //
-// All phases run by default and produce results regardless of earlier
+// Every phase in validator.PhaseOrder runs by default (PhaseScale is
+// explicit-only and never among them) and produces results regardless of earlier
 // failures. Pass WithValidationFailFast(true) to stop after the first
 // failed phase (useful for skipping expensive checks like inference-perf
 // when deployment already failed). Callers wanting per-phase control can
@@ -2874,7 +3037,8 @@ func (c *Client) ValidateState(
 	// ValidatorJobDeadlineHeadroom, the 60s SIGTERM window and 5s margin
 	// (v1.WaitEnvelopeFor, 69m05s), the 30s result capture and the 90s pod
 	// termination wait, i.e. 71m05s, plus the 3m workload-namespace cleanup
-	// after a failed wait (74m05s); the CheckExecutionTimeout fallback is
+	// after a failed wait or a killed check pod (74m05s); the
+	// CheckExecutionTimeout fallback is
 	// 55m. A single hung check therefore reaches its own verdict first and
 	// surfaces as a structured check failure
 	// rather than a wrapping deadline-exceeded that loses the per-check signal —
@@ -2906,9 +3070,11 @@ func (c *Client) ValidateState(
 	// and surface as an empty/skipped result instead of an error. Fail
 	// closed with ErrCodeInvalidRequest.
 	if len(cfg.phases) > 0 {
-		valid := make([]string, len(validator.PhaseOrder))
-		for i, p := range validator.PhaseOrder {
-			valid[i] = string(p)
+		valid := make([]string, 0, len(validator.PhaseNames))
+		for _, name := range validator.PhaseNames {
+			if name != validator.PhaseAll {
+				valid = append(valid, name)
+			}
 		}
 		for _, p := range cfg.phases {
 			if _, ok := validator.ParsePhase(string(p)); !ok {

@@ -278,3 +278,15 @@ func poolSerializedEqual(t *testing.T, a, b any) bool {
 	}
 	return string(x) == string(y)
 }
+
+func TestPoolAdditiveConflictNamesBothOwners(t *testing.T) {
+	a := ComponentRef{Name: "nfd", Overrides: map[string]any{"sources": map[string]any{"mode": "a"}}}
+	b := ComponentRef{Name: "nfd", Overrides: map[string]any{"sources": map[string]any{"mode": "b"}}}
+	_, err := composePoolComponent(a, b, poolComponentMapping{AdditiveValues: []string{"sources"}}, "pool-a", "pool-b")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "nfd.sources")
+	for _, name := range []string{"pool-a", "pool-b"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Fatal("missing conflict owner " + name)
+		}
+	}
+}

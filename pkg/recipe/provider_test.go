@@ -1342,7 +1342,9 @@ validators:
 	}
 
 	// Parse the merged result
-	var cat catalogForMerge
+	var cat struct {
+		Validators []map[string]any `yaml:"validators"`
+	}
 	if err := yaml.Unmarshal(data, &cat); err != nil {
 		t.Fatalf("failed to parse merged catalog: %v", err)
 	}
@@ -1512,7 +1514,9 @@ validators:
 		t.Fatalf("failed to read catalog: %v", err)
 	}
 
-	var cat catalogForMerge
+	var cat struct {
+		Validators []map[string]any `yaml:"validators"`
+	}
 	if err := yaml.Unmarshal(data, &cat); err != nil {
 		t.Fatalf("failed to parse merged catalog: %v", err)
 	}

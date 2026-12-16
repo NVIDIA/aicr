@@ -81,7 +81,11 @@ Each `/proc` read (sysctl, `/proc/cmdline`, `/proc/modules`) is abandoned if it 
 
 **GPU Hardware:**
 - Source: NFD/PCI enumeration via sysfs (driver-free; no `nvidia-smi`)
-- Data: GPU presence, count, kernel-module state, and the accelerator SKU resolved from the PCI device ID
+- Data: GPU presence, count, kernel-module state, the accelerator SKU resolved
+  from the PCI device ID, and — when the module is loaded — the running driver
+  version, read from `/sys/module/nvidia/version` and falling back to the NVRM
+  banner in `/proc/driver/nvidia/version`. The version is omitted when the
+  module is not loaded or neither file yields one
 
 ### Snapshot Data Structure
 
@@ -440,7 +444,7 @@ surface their measured values, see
 [Emitting recipe evidence for a PR](../user/validation.md#emitting-recipe-evidence).
 
 The readiness pre-flight is not a CTRF suite. It runs before any phase or report
-is constructed, so a readiness failure exits 2 (see below) and produces **no
+is constructed (except a `--phase scale` run, which skips it), so a readiness failure exits 2 (see below) and produces **no
 CTRF output**. Once phases run, the report carries an entry for every requested
 phase — including phases reported `skipped` (for example, all of them under
 `--no-cluster`, or phases after the first failure under `--fail-fast`).

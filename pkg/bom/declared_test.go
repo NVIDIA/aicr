@@ -15,6 +15,7 @@
 package bom
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -143,9 +144,102 @@ charts:
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{nope "A"}}', source: s}]}
 `, `image "a:1" template: template: image:1: function "nope" not defined`},
-		{"enabledBy on an image", `component: c
+		{"enabledBy on a launched image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}]}
+`, ""},
+		{"enabledBy on a launched image with a template", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{env "A"}}', enabledBy: x.enabled, source: s}]}
+`, ""},
+		{"two launched images behind one value", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled, source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
+`, ""},
+		{"enabledBy on a launched image beside an ungated one", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
+`, ""},
+		{"launched image twice behind two values", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled, source: s}, {image: "a:1", enabledBy: y.enabled, source: s}]}
+`, `chart r c@1 lists image "a:1" twice`},
+		{"image in both lists of an entry behind two values", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
+     rendered: [{image: "a:1", enabledBy: y.enabled, pins: [{tag: a.tag}]}]}
+`, ""},
+		{"enabledBy with no value on a launched image", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: null, source: s}]}
+`, ""},
+		{"enabledBy with no value on a manifest entry image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", enabledBy: null, source: s}]}
+`, ""},
+		{"empty enabledBy on a launched image", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: "", source: s}]}
+`, `chart r c@1: launched image "a:1" has an empty enabledBy. Name the chart value that turns it on, or remove the key`},
+		{"malformed enabledBy on a launched image", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: "x..enabled", source: s}]}
+`, `chart r c@1: launched image "a:1": enabledBy "x..enabled" is not a well-formed dotted path. A path names map keys ` +
+			`separated by dots, with no empty segment and no whitespace, bracket or backslash`},
+		{"enabledBy on a launched image that indexes a list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: "x[0].enabled", source: s}]}
+`, `enabledBy "x[0].enabled" is not a well-formed dotted path`},
+		{"enabledBy on a launched image equal to a pin path", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.image.tag, source: s}],
+     rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
+`, `chart r c@1: launched image "a:1": enabledBy "x.image.tag" overlaps path "x.image.tag", which rendered image "b:1" ` +
+			`pins, so the pin would overwrite the value that turns the image on`},
+		{"enabledBy on a launched image above a pin path", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.image, source: s}],
+     rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
+`, `image "a:1": enabledBy "x.image" overlaps path "x.image.tag", which rendered image "b:1" pins`},
+		{"enabledBy on a launched image below a pin path", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.image.enabled, source: s}],
+     rendered: [{image: "b:1", pins: [{reference: x.image}]}]}
+`, `image "a:1": enabledBy "x.image.enabled" overlaps path "x.image", which rendered image "b:1" pins`},
+		{"enabledBy on a launched image sharing a prefix with a pin path", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.imageEnabled, source: s}],
+     rendered: [{image: "b:1", pins: [{reference: x.image}]}]}
+`, ""},
+		{"enabledBy on a launched image equal to a pin path of an earlier chart version", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
+  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "a:1", enabledBy: x.image.tag, source: s}]}
+`, ""},
+		{"enabledBy on a launched image equal to a pin path of a later chart version", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.image.tag, source: s}]}
+  - {repository: r, chart: c, sourceVersion: "2", rendered: [{image: "b:1", pins: [{tag: x.image.tag}]}]}
+`, ""},
+		{"enabledBy on a chart entry", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", enabledBy: x.enabled, launched: [{image: "a:1", source: s}]}
+`, "field enabledBy not found"},
+		{"enabledBy on a manifest entry image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
+`, `operator image op:1: launched image "b:1" has enabledBy, which a manifests entry does not take. No chart value ` +
+			`turns on an image the operator of vendored manifests launches`},
+		{"empty enabledBy on a manifest entry image", `component: c
+manifests:
+  - {operatorImage: "op:1", launched: [{image: "a:1", enabledBy: "", source: s}]}
+`, `operator image op:1: launched image "a:1" has enabledBy, which a manifests entry does not take`},
+		{"enabledBy on a manifest entry", `component: c
+manifests:
+  - {operatorImage: "op:1", enabledBy: x.enabled, launched: [{image: "a:1", source: s}]}
 `, "field enabledBy not found"},
 		{"no component", "charts: []\n", `name component ""`},
 		{"other component", "component: d\ncharts: []\n", `of component "c" name component "d"`},
@@ -265,6 +359,8 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 	}{
 		{"listed component with launched images", "grove", entry("grove", launched), ""},
 		{"listed component with launched and rendered images", "grove", entry("grove", launched+", "+rendered), ""},
+		{"listed component with only gated launched images", "grove",
+			entry("grove", `launched: [{image: "example.com/initc:1", enabledBy: initc.enabled, source: env}]`), ""},
 		{"listed component with rendered images only", "grove", entry("grove", rendered),
 			`chart r c@1 lists no launched images, which every entry of a component in LaunchingComponents needs`},
 		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
@@ -329,6 +425,114 @@ func TestParseDeclaredImagesDecodesEntries(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseDeclaredImages() = %+v, want %+v", got, want)
+	}
+}
+
+const declaredEnabledBy = `component: c
+charts:
+  - repository: oci://example.com/charts
+    chart: c
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/c/initc:1.0.0
+        source: compiled-in default
+      - image: example.com/c/agent:1.0.0
+        enabledBy: agent.enabled
+        source: AGENT_IMAGE env of the agent operator
+      - image: example.com/c/sidecar:1.0.0
+        enabledBy:
+        source: compiled-in default
+    rendered:
+      - image: example.com/c/cache:7.2
+        enabledBy: cache.enabled
+        pins:
+          - digest: cache.image.digest
+`
+
+func TestParseDeclaredImagesDecodesEnabledBy(t *testing.T) {
+	got, err := ParseDeclaredImages("c", []byte(declaredEnabledBy))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	agent, cache, digestPath := "agent.enabled", "cache.enabled", "cache.image.digest"
+	want := &DeclaredImages{Component: "c", Charts: []DeclaredChart{{
+		Repository: "oci://example.com/charts", Chart: "c", SourceVersion: "1.0.0",
+		Launched: []DeclaredImage{
+			{Image: "example.com/c/initc:1.0.0", Source: "compiled-in default"},
+			{Image: "example.com/c/agent:1.0.0", EnabledBy: &agent, Source: "AGENT_IMAGE env of the agent operator"},
+			{Image: "example.com/c/sidecar:1.0.0", Source: "compiled-in default"},
+		},
+		Rendered: []RenderedImage{
+			{Image: "example.com/c/cache:7.2", EnabledBy: &cache, Pins: []*ImagePin{{Digest: &digestPath}}},
+		},
+	}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseDeclaredImages() = %+v, want %+v", got, want)
+	}
+}
+
+func TestDeclaredImagesLaunchedForKeepsEnabledBy(t *testing.T) {
+	d, err := ParseDeclaredImages("c", []byte(declaredEnabledBy))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	got, err := d.LaunchedFor(DeployedComponent{Type: TypeHelm, Repository: "oci://example.com/charts",
+		Chart: "c", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("LaunchedFor() error = %v", err)
+	}
+	agent := "agent.enabled"
+	want := []DeclaredImage{
+		{Image: "example.com/c/initc:1.0.0", Source: "compiled-in default"},
+		{Image: "example.com/c/agent:1.0.0", EnabledBy: &agent, Source: "AGENT_IMAGE env of the agent operator"},
+		{Image: "example.com/c/sidecar:1.0.0", Source: "compiled-in default"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("LaunchedFor() = %+v, want %+v", got, want)
+	}
+}
+
+func TestDeclaredImagesGatedImage(t *testing.T) {
+	tests := []struct {
+		name   string
+		file   string
+		want   string
+		wantOK bool
+	}{
+		{"no enabledBy", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}],
+     rendered: [{image: "b:1", pins: [{tag: b.tag}]}]}
+`, "", false},
+		{"bare enabledBy", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: , source: s}]}
+`, "", false},
+		{"manifests entries", declaredManifests, "", false},
+		{"launched before rendered", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s},
+     {image: "b:1", enabledBy: b.enabled, source: s}], rendered: [{image: "c:1", enabledBy: c.enabled,
+     pins: [{tag: c.tag}]}]}
+`, "b:1", true},
+		{"rendered of an earlier entry before launched of a later one", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [{image: "c:1", enabledBy: c.enabled,
+     pins: [{tag: c.tag}]}]}
+  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "b:1", enabledBy: b.enabled, source: s}]}
+`, "c:1", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseDeclaredImages("c", []byte(tt.file))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			got, ok := d.GatedImage()
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("GatedImage() = %q, %v, want %q, %v", got, ok, tt.want, tt.wantOK)
+			}
+		})
 	}
 }
 
@@ -634,6 +838,374 @@ charts:
 			}
 			if got.Repository != tt.wantRepository {
 				t.Errorf("ChartFor() repository = %q, want %q", got.Repository, tt.wantRepository)
+			}
+		})
+	}
+}
+
+// launchedDoc returns an images.yaml whose one charts entry has launched as
+// its launched list and rendered, when not empty, as its rendered list, each
+// written as a YAML flow sequence.
+func launchedDoc(launched, rendered string) string {
+	lists := "launched: " + launched
+	if rendered != "" {
+		lists += ", rendered: " + rendered
+	}
+	return "component: c\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
+}
+
+// launchedManifestDoc returns an images.yaml whose one manifests entry has
+// launched as its launched list, written as a YAML flow sequence.
+func launchedManifestDoc(launched string) string {
+	return "component: c\nmanifests:\n  - {operatorImage: \"op:1\", launched: " + launched + "}\n"
+}
+
+func TestParseDeclaredImagesLaunchedPins(t *testing.T) {
+	digested := "example.com/a@sha256:" + testDigest
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string // substring, empty when valid
+	}{
+		{"each pin form and a blockedBy", launchedDoc(`[
+      {image: "example.com/a:1", pins: [{reference: a.image}], source: s},
+      {image: "example.com/b:1", pins: [{digest: b.digest, clearTag: b.tag}], source: s},
+      {image: "example.com/c:1", pins: [{digest: c.digest}], source: s},
+      {image: "example.com/d:1", pins: [{tag: d.tag}, {tag: e.tag}], source: s},
+      {image: "example.com/f:1", blockedBy: "https://github.com/example/f/issues/1", source: s}]`, ""), ""},
+		{"neither pins nor blockedBy", launchedDoc(`[{image: "a:1", source: s}]`, ""), ""},
+		{"pins and blockedBy with no value", launchedDoc(`[{image: "a:1", pins: null, blockedBy: null, source: s}]`, ""), ""},
+		{"pins beside a template", launchedDoc(`[{image: "a:1", template: '{{env "A"}}', pins: [{tag: a.tag}], source: s}]`, ""), ""},
+		{"pins beside enabledBy", launchedDoc(`[{image: "a:1", enabledBy: a.enabled, pins: [{tag: a.image.tag}], source: s}]`, ""), ""},
+		{"image by digest with neither", launchedDoc(`[{image: "`+digested+`", source: s}]`, ""), ""},
+		{"launched and rendered pins that share a prefix", launchedDoc(`[{image: "a:1", pins: [{tag: app.tag}], source: s}]`,
+			`[{image: "b:1", pins: [{tag: app.tagOverride}]}]`), ""},
+		{"one path in entries of two chart versions", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", pins: [{tag: a.tag}], source: s}]}
+  - {repository: r, chart: c, sourceVersion: "2", rendered: [{image: "a:2", pins: [{tag: a.tag}]}]}
+`, ""},
+		{"blockedBy on a manifests entry", launchedManifestDoc(`[{image: "a:1", blockedBy: "https://example.com/1", source: s}]`), ""},
+		{"image by digest with neither on a manifests entry", launchedManifestDoc(`[{image: "` + digested + `", source: s}]`), ""},
+		{"one image in both lists with an identical tag pin", launchedDoc(`[{image: "example.com/a:1", pins: [{tag: a.tag}], source: s}]`,
+			`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`), ""},
+		{"one image in both lists with an identical reference pin", launchedDoc(`[{image: "example.com/a:1", pins: [{reference: a.image}], source: s}]`,
+			`[{image: "example.com/a:1", pins: [{reference: a.image}]}]`), ""},
+		{"one image in both lists with an identical digest pin and clearTag",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.tag}]}]`), ""},
+		{"one image in both lists sharing one of its rendered pins",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{tag: b.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{reference: a.image}, {tag: b.tag}]}]`), ""},
+		{"one image in both lists sharing one pin and adding another",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{tag: a.tag}, {tag: c.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`), ""},
+
+		{"both pins and blockedBy", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag}], blockedBy: "https://example.com/1", source: s}]`, ""),
+			`chart r c@1: launched image "a:1" has both pins and blockedBy. Keep one`},
+		{"empty pins", launchedDoc(`[{image: "a:1", pins: [], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" lists no pins. Give a pin for every chart value that sets the image, ` +
+				`or a blockedBy URL when no chart value can pin it`},
+		{"empty pins beside a blockedBy", launchedDoc(`[{image: "a:1", pins: [], blockedBy: "https://example.com/1", source: s}]`, ""),
+			`chart r c@1: launched image "a:1" has both pins and blockedBy`},
+		{"pin with no form", launchedDoc(`[{image: "a:1", pins: [{}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" pin 1 names no form. Give one of reference, digest or tag`},
+		{"null pin", launchedDoc(`[{image: "a:1", pins: [null], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" pin 1 names no form`},
+		{"pin with several forms", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag, reference: a.image}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" pin 1 names several forms`},
+		{"clearTag without digest", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag}, {tag: b.tag, clearTag: b.x}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" pin 2 sets clearTag without digest`},
+		{"unknown field on a pin", launchedDoc(`[{image: "a:1", pins: [{repository: a.repo}], source: s}]`, ""),
+			"field repository not found"},
+		{"malformed path", launchedDoc(`[{image: "a:1", pins: [{tag: "a..tag"}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "a..tag" is not a well-formed dotted path. A path names map keys`},
+		{"empty path", launchedDoc(`[{image: "a:1", pins: [{tag: ""}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "" is not a well-formed dotted path`},
+		{"path that indexes a list", launchedDoc(`[{image: "a:1", pins: [{tag: "a[0].tag"}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "a[0].tag" is not a well-formed dotted path`},
+		{"malformed clearTag path", launchedDoc(`[{image: "a:1", pins: [{digest: a.digest, clearTag: "a.tag."}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "a.tag." is not a well-formed dotted path`},
+		{"blockedBy that is not https", launchedDoc(`[{image: "a:1", blockedBy: "http://example.com/1", source: s}]`, ""),
+			`chart r c@1: launched image "a:1" blockedBy is not an https URL with a hostname and no credentials`},
+		{"empty blockedBy", launchedDoc(`[{image: "a:1", blockedBy: "", source: s}]`, ""),
+			`chart r c@1: launched image "a:1" blockedBy is not an https URL with a hostname and no credentials`},
+		{"digest pin whose clearTag is its own path", launchedDoc(`[{image: "a:1", pins: [{digest: a.image, clearTag: a.image}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "a.image" overlaps path "a.image", which launched image "a:1" already writes`},
+		{"pins on an image by digest", launchedDoc(`[{image: "`+digested+`", pins: [{tag: a.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "` + digested + `" is already pinned by digest, so it takes neither pins nor blockedBy`},
+		{"blockedBy on an image by tag and digest", launchedDoc(`[{image: "example.com/a:1@sha256:`+testDigest+`", `+
+			`blockedBy: "https://example.com/1", source: s}]`, ""),
+			`chart r c@1: launched image "example.com/a:1@sha256:` + testDigest + `" is already pinned by digest`},
+		{"two launched images at one path", launchedDoc(`[{image: "a:1", pins: [{tag: x.tag}], source: s},
+      {image: "b:1", pins: [{tag: x.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "b:1": path "x.tag" overlaps path "x.tag", which launched image "a:1" already writes`},
+		{"launched pin below another launched pin", launchedDoc(`[{image: "a:1", pins: [{reference: x.image}], source: s},
+      {image: "b:1", pins: [{tag: x.image.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "b:1": path "x.image.tag" overlaps path "x.image", which launched image "a:1" already writes`},
+		{"two pins of one launched image that overlap", launchedDoc(`[{image: "a:1", pins: [{reference: x.image}, {tag: x.image.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "x.image.tag" overlaps path "x.image", which launched image "a:1" already writes`},
+		{"launched clearTag at another launched pin", launchedDoc(`[{image: "a:1", pins: [{tag: x.tag}], source: s},
+      {image: "b:1", pins: [{digest: y.digest, clearTag: x.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "b:1": path "x.tag" overlaps path "x.tag", which launched image "a:1" already writes`},
+		{"launched pin equal to a rendered pin", launchedDoc(`[{image: "a:1", pins: [{tag: x.tag}], source: s}]`,
+			`[{image: "b:1", pins: [{tag: x.tag}]}]`),
+			`chart r c@1: launched image "a:1": path "x.tag" overlaps path "x.tag", which rendered image "b:1" already writes`},
+		{"launched pin below a rendered pin", launchedDoc(`[{image: "a:1", pins: [{tag: x.image.tag}], source: s}]`,
+			`[{image: "b:1", pins: [{reference: x.image}]}]`),
+			`chart r c@1: launched image "a:1": path "x.image.tag" overlaps path "x.image", which rendered image "b:1" already writes`},
+		{"launched pin above a rendered pin", launchedDoc(`[{image: "a:1", pins: [{reference: x.image}], source: s}]`,
+			`[{image: "b:1", pins: [{tag: x.image.tag}]}]`),
+			`chart r c@1: launched image "a:1": path "x.image" overlaps path "x.image.tag", which rendered image "b:1" already writes`},
+		{"launched pin at a rendered clearTag", launchedDoc(`[{image: "a:1", pins: [{tag: x.tag}], source: s}]`,
+			`[{image: "b:1", pins: [{digest: x.digest, clearTag: x.tag}]}]`),
+			`chart r c@1: launched image "a:1": path "x.tag" overlaps path "x.tag", which rendered image "b:1" already writes`},
+		{"enabledBy of a launched image at a launched pin", launchedDoc(`[{image: "a:1", pins: [{tag: x.image.tag}], source: s},
+      {image: "b:1", enabledBy: x.image.tag, source: s}]`, ""),
+			`chart r c@1: launched image "b:1": enabledBy "x.image.tag" overlaps path "x.image.tag", which launched image "a:1" pins, ` +
+				`so the pin would overwrite the value that turns the image on`},
+		{"enabledBy of a launched image above its own pin", launchedDoc(`[{image: "a:1", enabledBy: x.image, pins: [{tag: x.image.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": enabledBy "x.image" overlaps path "x.image.tag", which launched image "a:1" pins`},
+		{"enabledBy of a rendered image below a launched pin", launchedDoc(`[{image: "a:1", pins: [{reference: x.image}], source: s}]`,
+			`[{image: "b:1", enabledBy: x.image.enabled, pins: [{tag: b.tag}]}]`),
+			`chart r c@1: rendered image "b:1": enabledBy "x.image.enabled" overlaps path "x.image", which launched image "a:1" pins`},
+		{"one image in both lists pinned in two forms at one path",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{reference: a.image}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{tag: a.image}]}]`),
+			`chart r c@1: launched image "example.com/a:1": path "a.image" overlaps path "a.image", which rendered image ` +
+				`"example.com/a:1" already writes`},
+		{"one image in both lists with clearTag on the launched pin only",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{digest: a.digest}]}]`),
+			`chart r c@1: launched image "example.com/a:1": path "a.digest" overlaps path "a.digest", which rendered image`},
+		{"one image in both lists with clearTag on the rendered pin only",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{digest: a.digest}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.tag}]}]`),
+			`chart r c@1: launched image "example.com/a:1": path "a.digest" overlaps path "a.digest", which rendered image`},
+		{"one image in both lists with different clearTag paths",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{digest: a.digest, clearTag: a.version}]}]`),
+			`chart r c@1: launched image "example.com/a:1": path "a.digest" overlaps path "a.digest", which rendered image`},
+		{"one image in both lists with a launched pin below the rendered pin",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{tag: a.image.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{reference: a.image}]}]`),
+			`chart r c@1: launched image "example.com/a:1": path "a.image.tag" overlaps path "a.image", which rendered image`},
+		{"one image spelled two ways in the two lists",
+			launchedDoc(`[{image: "nginx:1.27", pins: [{tag: a.tag}], source: s}]`,
+				`[{image: "docker.io/library/nginx:1.27", pins: [{tag: a.tag}]}]`),
+			`chart r c@1: launched image "nginx:1.27": path "a.tag" overlaps path "a.tag", which rendered image ` +
+				`"docker.io/library/nginx:1.27" already writes`},
+		{"another launched image at a path one image shares across both lists",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{tag: a.tag}], source: s}, {image: "example.com/b:1", pins: [{tag: a.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`),
+			`chart r c@1: launched image "example.com/b:1": path "a.tag" overlaps path "a.tag", which launched image ` +
+				`"example.com/a:1" already writes`},
+		{"a launched pin below a path one image shares across both lists",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{reference: a.image}], source: s}, {image: "example.com/b:1", pins: [{tag: a.image.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{reference: a.image}]}]`),
+			`chart r c@1: launched image "example.com/b:1": path "a.image.tag" overlaps path "a.image", which launched image ` +
+				`"example.com/a:1" already writes`},
+		{"another launched image before the shared launched copy of a path",
+			launchedDoc(`[{image: "example.com/b:1", pins: [{tag: a.tag}], source: s}, {image: "example.com/a:1", pins: [{tag: a.tag}], source: s}]`,
+				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`),
+			`chart r c@1: launched image "example.com/b:1": path "a.tag" overlaps path "a.tag", which rendered image ` +
+				`"example.com/a:1" already writes`},
+		{"one launched image with the same pin twice", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag}, {tag: a.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1": path "a.tag" overlaps path "a.tag", which launched image "a:1" already writes`},
+		{"enabledBy at a path one image shares across both lists",
+			launchedDoc(`[{image: "example.com/a:1", pins: [{tag: a.tag}], source: s}, {image: "example.com/b:1", enabledBy: a.tag, source: s}]`,
+				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`),
+			`chart r c@1: launched image "example.com/b:1": enabledBy "a.tag" overlaps path "a.tag", which rendered image "example.com/a:1" pins`},
+
+		{"pins on a manifests entry", launchedManifestDoc(`[{image: "a:1", pins: [{tag: a.tag}], source: s}]`),
+			`operator image op:1: launched image "a:1" has pins, which a manifests entry does not take. Set the reference ` +
+				`by digest in the vendored manifest, after which the item is declared by digest and takes neither pins nor ` +
+				`blockedBy, or give a blockedBy URL when the manifest cannot set the reference`},
+		{"empty pins on a manifests entry", launchedManifestDoc(`[{image: "a:1", pins: [], source: s}]`),
+			`operator image op:1: launched image "a:1" has pins, which a manifests entry does not take`},
+		{"pins and blockedBy on a manifests entry",
+			launchedManifestDoc(`[{image: "a:1", pins: [{tag: a.tag}], blockedBy: "https://example.com/1", source: s}]`),
+			`operator image op:1: launched image "a:1" has pins, which a manifests entry does not take`},
+		{"blockedBy that is not https on a manifests entry",
+			launchedManifestDoc(`[{image: "a:1", blockedBy: "example.com/1", source: s}]`),
+			`operator image op:1: launched image "a:1" blockedBy is not an https URL with a hostname and no credentials`},
+		{"empty blockedBy on a manifests entry", launchedManifestDoc(`[{image: "a:1", blockedBy: "", source: s}]`),
+			`operator image op:1: launched image "a:1" blockedBy is not an https URL with a hostname and no credentials`},
+		{"pins on an image by digest on a manifests entry",
+			launchedManifestDoc(`[{image: "` + digested + `", pins: [{tag: a.tag}], source: s}]`),
+			`operator image op:1: launched image "` + digested + `" is already pinned by digest, so it takes neither ` +
+				`pins nor blockedBy`},
+		{"blockedBy on a malformed reference with a digest",
+			launchedDoc(`[{image: "example.com/a@sha256:short", blockedBy: "https://example.com/1", source: s}]`, ""),
+			`chart r c@1: image "example.com/a@sha256:short"`},
+		{"pins on a malformed reference with a digest on a manifests entry",
+			launchedManifestDoc(`[{image: "example.com/a@sha256:short", pins: [{tag: a.tag}], source: s}]`),
+			`operator image op:1: image "example.com/a@sha256:short"`},
+		{"blockedBy on an image by digest on a manifests entry",
+			launchedManifestDoc(`[{image: "` + digested + `", blockedBy: "https://example.com/1", source: s}]`),
+			`operator image op:1: launched image "` + digested + `" is already pinned by digest, so it takes neither ` +
+				`pins nor blockedBy`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseDeclaredImages("c", []byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseDeclaredImages() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestParseDeclaredImagesLaunchedBlockedByHidesCredentials(t *testing.T) {
+	tests := []struct {
+		name      string
+		blockedBy string
+		secrets   []string // must not appear in the error
+	}{
+		{"user and password", "https://user:pass@github.com/example/a/issues/1", []string{"user", "pass"}},
+		{"token as the user", "https://ghp_s3cr3tT0ken@github.com/example/a/issues/1", []string{"ghp_s3cr3tT0ken"}},
+		{"token in the query of an http URL", "http://github.com/example/a/issues/1?token=s3cr3t",
+			[]string{"s3cr3t", "github.com/example"}},
+		{"credentials with no scheme", "user:s3cr3t@github.com/example/a/issues/1", []string{"user", "s3cr3t"}},
+	}
+	docs := []struct {
+		name string
+		doc  func(launched string) string
+		want string
+	}{
+		{"charts entry", func(l string) string { return launchedDoc(l, "") }, `chart r c@1`},
+		{"manifests entry", launchedManifestDoc, `operator image op:1`},
+	}
+	for _, d := range docs {
+		for _, tt := range tests {
+			t.Run(d.name+"/"+tt.name, func(t *testing.T) {
+				_, err := ParseDeclaredImages("c", []byte(d.doc(`[{image: "a:1", blockedBy: "`+tt.blockedBy+`", source: s}]`)))
+				want := `[INVALID_REQUEST] declared images of component "c": ` + d.want + `: launched image "a:1" ` +
+					`blockedBy is not an https URL with a hostname and no credentials`
+				if err == nil {
+					t.Fatal("ParseDeclaredImages() error = nil, want a rejected blockedBy")
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				if err.Error() != want {
+					t.Errorf("error = %q, want %q", err, want)
+				}
+				for _, s := range tt.secrets {
+					if strings.Contains(err.Error(), s) {
+						t.Errorf("error %q contains %q", err, s)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestParseDeclaredImagesDecodesLaunchedPins(t *testing.T) {
+	got, err := ParseDeclaredImages("c", []byte(`component: c
+charts:
+  - repository: r
+    chart: c
+    sourceVersion: "1"
+    launched:
+      - image: example.com/a:1
+        template: '{{env "A"}}'
+        source: s
+        pins:
+          - reference: a.image
+      - image: example.com/b:1
+        source: s
+        pins:
+          - digest: b.digest
+            clearTag: b.tag
+          - tag: c.tag
+      - image: example.com/d:1
+        source: s
+        blockedBy: https://example.com/d/1
+      - image: example.com/e:1
+        source: s
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	want := []DeclaredImage{
+		{Image: "example.com/a:1", Template: `{{env "A"}}`, Source: "s", Pins: []*ImagePin{{Reference: new("a.image")}}},
+		{Image: "example.com/b:1", Source: "s", Pins: []*ImagePin{
+			{Digest: new("b.digest"), ClearTag: new("b.tag")}, {Tag: new("c.tag")},
+		}},
+		{Image: "example.com/d:1", Source: "s", BlockedBy: new("https://example.com/d/1")},
+		{Image: "example.com/e:1", Source: "s"},
+	}
+	if !reflect.DeepEqual(got.Charts[0].Launched, want) {
+		t.Errorf("Launched = %+v, want %+v", got.Charts[0].Launched, want)
+	}
+
+	got, err = ParseDeclaredImages("c", []byte(launchedManifestDoc(`[{image: "a:1", blockedBy: "https://example.com/1", source: s}]`)))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	if b := got.Manifests[0].Launched[0].BlockedBy; b == nil || *b != "https://example.com/1" {
+		t.Errorf("manifests entry BlockedBy = %v, want https://example.com/1", b)
+	}
+}
+
+func TestDeclaredImagePinValues(t *testing.T) {
+	dgst := "sha256:" + strings.Repeat("1", 64)
+	pinned := DeclaredImage{Image: "nvcr.io/a/agent:3.0.26", Template: `{{env "A"}}`,
+		Pins: []*ImagePin{{Tag: new("a.tag")}, {Reference: new("b.image")}}}
+	want := map[string]string{"a.tag": "3.0.26@" + dgst, "b.image": "nvcr.io/a/agent@" + dgst}
+	if got := pinned.PinValues(dgst); !maps.Equal(got, want) {
+		t.Errorf("PinValues() = %#v, want %#v", got, want)
+	}
+	blocked := DeclaredImage{Image: "example.com/a:1", BlockedBy: new("https://example.com/1")}
+	if got := blocked.PinValues(dgst); got != nil {
+		t.Errorf("PinValues() of a blocked image = %#v, want nil", got)
+	}
+}
+
+func TestParseDeclaredImagesSharedPinValues(t *testing.T) {
+	dgst := "sha256:" + strings.Repeat("1", 64)
+	for _, pin := range []string{`{reference: a.image}`, `{digest: a.digest}`, `{digest: a.digest, clearTag: a.tag}`, `{tag: a.tag}`} {
+		t.Run(pin, func(t *testing.T) {
+			got, err := ParseDeclaredImages("c", []byte(launchedDoc(
+				`[{image: "example.com/a:1", pins: [`+pin+`], source: s}]`,
+				`[{image: "example.com/a:1", pins: [`+pin+`]}]`)))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			launched := got.Charts[0].Launched[0].PinValues(dgst)
+			rendered := got.Charts[0].Rendered[0].PinValues(dgst)
+			if len(launched) == 0 || !maps.Equal(launched, rendered) {
+				t.Errorf("launched PinValues() = %#v, rendered PinValues() = %#v, want equal and not empty", launched, rendered)
+			}
+		})
+	}
+}
+
+func TestSharedPin(t *testing.T) {
+	pin := &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}
+	launched := writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}
+	tests := []struct {
+		name string
+		b    writtenPath
+		want bool
+	}{
+		{"same path, image and an equal pin in the other list",
+			writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}, label: renderedLabel,
+				image: "example.com/a:1"}, true},
+		{"another path of the same pin",
+			writtenPath{path: "a.tag", pin: pin, label: renderedLabel, image: "example.com/a:1"}, false},
+		{"same list", writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}, false},
+		{"another image", writtenPath{path: "a.digest", pin: pin, label: renderedLabel, image: "example.com/b:1"}, false},
+		{"another pin", writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest")}, label: renderedLabel,
+			image: "example.com/a:1"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sharedPin(launched, tt.b); got != tt.want {
+				t.Errorf("sharedPin() = %v, want %v", got, tt.want)
 			}
 		})
 	}

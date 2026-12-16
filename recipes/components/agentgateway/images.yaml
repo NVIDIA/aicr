@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Images this component deploys that no rendered `image:` field names. See
-# "Declared Images" in docs/contributor/component.md.
+# Images this component deploys that no rendered `image:` field names, and the
+# values paths that pin the images its chart renders. See "Declared Images" in
+# docs/contributor/component.md.
 component: agentgateway
 charts:
   - repository: oci://cr.agentgateway.dev/charts
@@ -28,3 +29,7 @@ charts:
           sets AGW_PROXY_IMAGE_TAG only when proxy.image.tag or image.tag is
           set, so the controller uses its linker-set version with a v prefix,
           which the v1.7.0 release builds as 1.7.0.
+    rendered:
+      - image: cr.agentgateway.dev/controller:v1.7.0
+        pins:
+          - tag: controller.image.tag

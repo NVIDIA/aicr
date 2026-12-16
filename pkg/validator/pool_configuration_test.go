@@ -56,6 +56,10 @@ func TestPoolConfigurationRejectedBeforeValidation(t *testing.T) {
 		if result != nil {
 			t.Fatal("unsupported recipe produced a phase result")
 		}
+		_, scaleErr := v.ValidatePhase(t.Context(), PhaseScale, input, nil)
+		errorstest.WantError(t, scaleErr, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+		_, scaleErr = v.ValidatePhases(t.Context(), []Phase{PhaseScale}, input, nil)
+		errorstest.WantError(t, scaleErr, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
 		if clientCalls != 0 {
 			t.Fatalf("guard reached client creation %d times", clientCalls)
 		}

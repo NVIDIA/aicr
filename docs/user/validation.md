@@ -34,7 +34,7 @@ a later wave than the operator) that is absent fails `expected-resources`
 immediately instead of waiting for the sync to deliver it.
 
 Readiness pre-flight constraints (K8s version, OS, kernel) run implicitly before
-any phase. If pre-flight fails, no validator Jobs are deployed. A submission run
+every phase except `scale`. If pre-flight fails, no validator Jobs are deployed. A submission run
 (`--cncf-submission`) adds two pre-flights of its own once the snapshot is
 loaded or captured and before any validator Job: the cluster's Kubernetes minor
 must match a carried checklist exactly (1.34 and 1.38 are refused alike, since
@@ -1212,10 +1212,58 @@ aicr validate --recipe ./bundles/recipe.yaml --snapshot snapshot.yaml
 # equivalent to: --phase deployment --phase conformance --phase performance
 ```
 
+The scale phase is not part of this run. See
+[Scale checks](#scale-checks-preview).
+
 Phases run sequentially. By default all phases run and produce results
 regardless of earlier failures. Pass `--fail-fast` to stop after the first
 phase that fails (e.g., to skip a 65-minute inference-perf run when deployment
 already failed).
+
+## Scale checks (preview)
+
+The `scale` phase validates the scale scenarios a recipe names from the validator catalog. A recipe opts in
+with `validation.scale.checks`; nothing in the default run, `all` included,
+executes it, and `--phase scale` must be the only phase requested
+(see [ADR-033](https://github.com/NVIDIA/aicr/blob/main/docs/design/033-scale-claims.md)).
+
+```yaml
+validation:
+  scale:
+    checks: [example-scenario]
+```
+
+A leaf recipe clears an inherited opt-in with `checks: []`. Only `checks` is
+accepted under `validation.scale`; `constraints`, `infrastructure`, `timeout`
+and `nodeSelection` are rejected.
+
+In this release the phase validates the contract and does not run scenarios.
+Before any cluster object is created it checks that the recipe opts in, that
+every check names a scale entry in the validator catalog (including entries
+from `--data`), that each entry declares its disruptive actions, that every
+component it references is present and enabled in the recipe, and that its
+timeout envelope (the timeout plus 9m05s of Job, termination and cleanup
+overhead) stays strictly below the 75-minute operation budget, so the timeout
+must be below 65m55s. A failure is reported as `INVALID_REQUEST`. A recipe that
+passes then stops: a live run
+also exits with `INVALID_REQUEST` (exit code 2), with a message saying the scale
+runner is not available in this build. Retrying does not help, because the
+result does not depend on the cluster. `--no-cluster` reports each selected
+scenario as skipped and exits 0, which is how to check a scale contract in this
+release. The phase never reports a scenario as passed. It does not evaluate
+readiness constraints either, so a `--no-cluster` exit 0 says nothing about
+readiness; run another phase to check them.
+
+The shipped catalog defines no scale entry yet, so the scenario a recipe names
+must come from a `--data` directory whose `validators/catalog.yaml` defines it
+(entry format in
+[the validator catalog README](https://github.com/NVIDIA/aicr/blob/main/recipes/validators/README.md#scale-scenarios)):
+
+```shell
+aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster \
+  --data ./my-data
+aicr query --recipe recipe.yaml --selector validation.scale --data ./my-data
+```
 
 ## Skipping checks a run cannot satisfy
 
@@ -1768,25 +1816,60 @@ aicr validate \
   `list pods` there, the run logs a lookup-failure warning and continues.
 - When the run gives up waiting on a check (a timeout, or a lost API
   connection), it records the check as `other`, or with its own verdict if the
-  validator container had already exited, and then tries to delete the
+  validator container had already exited. It then tries to delete the
   workload namespaces the run's performance checks created: those labeled with
   the run ID and the checks' ownership labels and named for the run
-  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). That needs
-  `list`, `watch` and `delete` on `namespaces`. Neither the Role above nor the
-  AICR Operator's validation launcher grants them, so under either one the
-  List is refused (`Forbidden`) before anything is deleted, the namespaces stay
-  until you delete them, and `workload namespace cleanup failed: <cause>` is
-  appended to the check's message. The message never changes the check's
-  status, and cannot name the namespaces it could not list. The cleanup does
-  not run at all when the run is interrupted (canceled) or `--no-cleanup` is
-  set: the namespaces then stay, and the check's message says nothing about
-  them.
+  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). The same
+  deletion runs when a check's Job fails because its pod was killed
+  (OOMKilled, exited 137 from SIGKILL, evicted, or lost with its node)
+  instead of exiting on its own.
+  That needs
+  `list`, `watch` and `delete` on `namespaces`. The Role above does not grant
+  them, so under it the List is refused (`Forbidden`) before anything is
+  deleted, the namespaces stay until you delete them, and
+  `workload namespace cleanup failed: <cause>` is appended to the check's
+  message. The message never changes the check's status, and cannot name the
+  namespaces it could not list. The cleanup does not run at all when the run
+  is interrupted (canceled) or `--no-cleanup` is set: the namespaces then
+  stay, and the check's message says nothing about them. Nor does it run for
+  a check whose Job ended Failed and whose pod termination record could not
+  be read: the
+  namespaces stay, the run logs a warning naming the check, and the check's
+  message says nothing about them.
 - This changes who grants the validators' access, and when. It does not make
   the caller less powerful: an identity that can create Jobs in the validation
   namespace can run any image as that ServiceAccount, and one that can write
   its ConfigMaps can change what the validators read. Keep the namespace
   dedicated to validation, and let only the intended caller create workloads
   or write ConfigMaps in it.
+
+## Running `aicr validate` in a Kubernetes Job
+
+A Job that runs `aicr validate` can stop the run before it reports, through
+its deadline or through the SIGKILL that follows its termination grace. Size
+the Job with at least these values:
+
+| Job field | At least | What it protects |
+|---|---|---|
+| `spec.activeDeadlineSeconds`, for `--phase deployment` | `4200` (70 minutes) | Every embedded deployment-phase check can run to the end of its wait and still report its result |
+| `spec.template.spec.terminationGracePeriodSeconds` | `155` | An interrupted run deletes the per-run resources it created and writes its results before SIGKILL |
+
+These values assume:
+
+- One attempt: `backoffLimit: 0` and `restartPolicy: Never`. The deadline
+  spans every attempt, so a retry runs in whatever time the first one left.
+- `--snapshot` supplies the snapshot. Without it, the run first captures one,
+  which can take its `--timeout` plus 1 minute (6 minutes by default); add
+  that to the deadline.
+- `aicr` receives the SIGTERM itself: run it as the container's command, not
+  under a shell that does not pass signals on.
+
+AICR's tests fail when the embedded catalog or the cleanup budgets outgrow
+these values, so a release that needs more raises them here. A `--data`
+catalog that adds checks or lengthens their timeouts can need a longer
+deadline: sum its deployment-phase check timeouts (5 minutes for an entry
+without `timeout`), add 4m35s per check for startup, cleanup and result
+capture, and leave headroom for the run's own setup.
 
 ## CI/CD integration
 
@@ -1901,7 +1984,8 @@ pre-flight — if a readiness constraint
 (K8s version, OS, kernel) is not met, the run still fails closed with exit 2
 before any phase executes. In `--no-cluster` mode this is the dominant path,
 since all phase checks report `skipped` and readiness is the only inline
-constraint evaluation.
+constraint evaluation. `--phase scale` is the exception: it evaluates no
+readiness constraints (see [Scale checks](#scale-checks-preview)).
 
 ## Troubleshooting
 
@@ -2105,6 +2189,99 @@ mirroring the Ubuntu image is the simplest choice. The two probe pods carry
 the `--image-pull-secret` Secrets, copied into the per-run namespace as for
 the other probe pods (see the `driver-runtime-management` note above), so a
 mirror that needs credentials is served the same way as the validator image.
+
+### `dynamo-snapshot-restore` fails
+
+The check proves that [Snapshot](https://github.com/ai-dynamo/snapshot) (GPU
+checkpoint and restore) works through Dynamo. The deployment-phase
+`snapshot-requirements` check covers the prerequisites. It skips unless the
+recipe declares both `snapshot` and `dynamo-platform`. No embedded recipe lists
+it, so add `dynamo-snapshot-restore` to `spec.validation.conformance.checks` in a
+recipe copy that selects both.
+
+It deploys a `DynamoGraphDeployment` with a frontend and one vLLM worker serving
+Qwen/Qwen3-0.6B, with checkpointing on, on the vLLM runtime image of the recipe's
+`dynamo-platform` version. It passes when:
+
+1. The graph reports `status.checkpoints.VllmDecodeWorker.ready`.
+2. The worker pod is Ready, has `nvidia.com/Restored=True`, and its
+   `nvidia.com/restore-from` annotation names that checkpoint.
+3. The graph is Ready and the frontend answers a chat completion with the
+   capital of France.
+
+A cold run takes minutes: the capture pulls the runtime image (about 10 GB),
+downloads the model, starts the engine and takes the checkpoint. The catalog
+timeout is 35 minutes. The worker needs one free `nvidia.com/gpu` on a
+device-plugin node, and the cluster needs egress to Hugging Face. The model is
+downloaded anonymously, so its rate limits apply. It is loaded from the model
+repository's main branch, not a pinned revision, so a change there can change
+the answer and the result without any AICR change. Snapshot refuses a restore onto
+a node that differs from the capture node in GPU model, driver, kernel or CPU
+architecture, so the graph runs only on one group of device-plugin GPU nodes
+alike in those, read from the `nvidia.com/gpu.product` and
+`nvidia.com/cuda.driver-version.full` labels (or the older
+`nvidia.com/cuda.driver.major`, `.minor` and `.rev` labels) and the kubelet's
+node info. A
+node missing any of these, as one without GPU Feature Discovery labels is, forms
+a group of its own, since it may differ in the value it lacks. Snapshot also
+refuses a restore into an image of another digest, so a node that holds an
+older pull of the runtime image's tag can refuse it. Only
+nodes that match `--node-selector` and carry no `NoSchedule` or `NoExecute`
+taint that `--toleration` leaves uncovered are grouped (without `--toleration`
+the graph tolerates every taint), and the check picks the group with the most
+unallocated `nvidia.com/gpu`. It fails before creating anything when no
+device-plugin GPU node matches `--node-selector`, when every matching node has
+such a taint, or when every GPU on the matching nodes that the graph tolerates
+is allocated; that error also names the nodes left out for a taint that have a
+free GPU, each with every taint `--toleration` leaves uncovered. The evidence
+names the nodes left out. Within
+that group the restore can land on another node, which needs a shared
+checkpoint store. DRA-allocated GPUs and backends
+other than vLLM are not covered. The graph runs without Grove
+(`nvidia.com/enable-grove: "false"`), so a pass covers the non-Grove path only,
+also on recipes that install Grove.
+
+The check is not supported on GKE with the managed device plugin, which the
+`gke-cos` overlays use by default. The worker runs Dynamo's entrypoint
+unwrapped, so the `LD_LIBRARY_PATH` wrapper `inference-perf` uses cannot be
+applied, and vLLM fails with `Failed to infer device type`.
+
+It evidences no CNCF requirement, so in an `aicr validate --cncf-submission` run
+a failure stays a failure in the exported `junit.xml`, as for `platform-health`.
+
+The artifacts (`DynamoGraphDeployment after capture`, `Checkpoint`, `Restored
+worker`, `Frontend answer`) name the failing step:
+
+| Verdict excerpt | Meaning and fix |
+|-----------------|-----------------|
+| `... is not available`, `... is not ready`, `the DynamoGraphDeployment API is not served` | A component is not running. Look at the pods in the namespaces `dynamo-platform` and `snapshot` install into |
+| `the Dynamo operator has checkpointing disabled` | Set `dynamo-operator.checkpoint.enabled` to `true` on `dynamo-platform` (the `dynamo-snapshot` mixin does) |
+| `no device-plugin GPU node for the Dynamo worker` | The worker asks for `nvidia.com/gpu` and no node advertises it |
+| `none of the device-plugin GPU nodes ... matches --node-selector` | The `--node-selector` you passed selects no GPU node the worker can use. Fix the selector, for example `kubernetes.io/hostname=<gpu-node>` |
+| `every device-plugin GPU node ... carries a NoSchedule or NoExecute taint --toleration does not cover` | The `--toleration` you passed replaces the default tolerate-all, and misses the taints named for each node. Add a toleration for each |
+| `no device-plugin GPU node ... has an unallocated nvidia.com/gpu` | Other workloads hold every GPU on the matching nodes the graph tolerates. With `--node-selector`, the message names it, and only nodes that match it count. The message lists each group of alike nodes, and any node with a free GPU left out for a taint `--toleration` does not cover. Free a GPU, point `--node-selector` at a node with one, or add a `--toleration` for every taint of a named node |
+| `the Dynamo worker of this check is allocated through the device plugin ... but the recipe's GPU allocation policy is ...` | The recipe allocates GPUs through DRA, which the check does not cover |
+| `the Dynamo checkpoint did not complete: ...` | The message names the pod, SnapshotJob or graph state that failed. For an image pull see the image note below; for a SnapshotJob, read the `snapshot-agent` log on that node |
+| `Dynamo did not report the worker's checkpoint ready` | The capture did not finish in time. The message lists the graph and every pod, so look for a slow image pull or model download, or a pod waiting for a GPU. If it adds that the SnapshotJobs could not be listed, a failed SnapshotJob may be hidden, so read the `snapshot-agent` log |
+| `... did not restore from checkpoint ...` | The agent refused or lost the restore. Read the agent log on that node. A CRIU failure such as `cgroupd: recv req error` has needed `config.criu.mntnsCompatMode` ([ai-dynamo/snapshot#144](https://github.com/ai-dynamo/snapshot/issues/144)) |
+| `the Dynamo graph did not come up from the checkpoint: ...` | The message names the failing pod (frontend included), SnapshotJob or graph state, for example an image pull or a crash loop |
+| `the Dynamo graph was not Ready with a restored worker` | The worker did not become Ready, was not marked `Restored`, or was restored from another checkpoint. An empty `restore-from` means it started without a restore |
+| `the restored Dynamo graph answered ... want "paris"`, `the frontend gave no answer` | The graph is Ready but the answer is wrong or missing. Read the worker's log |
+
+The runtime image is `nvcr.io/nvidia/ai-dynamo/vllm-runtime` at the recipe's
+`dynamo-platform` version, the same image `inference-perf` uses.
+`AICR_VALIDATOR_IMAGE_REGISTRY` redirects it (see the
+[air-gapped mirror guide](air-gap-mirror.md)), and the `--image-pull-secret`
+Secrets are copied into the per-run namespace. The capture pod also runs the
+Snapshot agent image (`ghcr.io/ai-dynamo/snapshot/agent`) as an init container
+that Snapshot injects. That image follows the `snapshot` chart, not
+`AICR_VALIDATOR_IMAGE_REGISTRY`. On a private registry, mirror it through the
+chart and pass a Secret that can pull it with `--image-pull-secret`. The
+frontend runs on the same GPU nodes as the worker, since it runs the same image.
+
+The check deletes the graph and waits until its pods are gone, which frees the
+GPU, then deletes the per-run namespace. A canceled check stops waiting and
+deletes the namespace at once.
 
 ### `pod-autoscaling` fails with "Prometheus did not load the PodMonitor"
 

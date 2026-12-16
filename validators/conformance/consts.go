@@ -94,6 +94,13 @@ const (
 	// recipe's componentRefs: when the recipe excludes or disables this
 	// component (e.g. recipes/overlays/ocp.yaml), DRA is out of scope.
 	draDriverComponentName = "nvidia-dra-driver-gpu"
+	// gpuOperatorComponent, kubeflowTrainerComponent and dynamoPlatformComponent
+	// are the recipe components whose namespaces the GPU operator, secure access,
+	// accelerator metrics, robust-controller and dynamo-snapshot-restore checks
+	// resolve with resolveComponentNamespace.
+	gpuOperatorComponent     = "gpu-operator"
+	kubeflowTrainerComponent = "kubeflow-trainer"
+	dynamoPlatformComponent  = "dynamo-platform"
 	// draDriverNamespace is the namespace the NVIDIA DRA driver deploys into.
 	draDriverNamespace = "nvidia-dra-driver"
 	// draControllerDeployment is the NVIDIA DRA driver controller Deployment name.
@@ -170,6 +177,7 @@ const (
 //	robust-controller:         6m30s work + 30s cleanup + 60s margin =  8m catalog timeout
 //	inference-gateway:        13m30s work + 30s cleanup + 60s margin = 15m catalog timeout
 //	workload-sandboxing:       8m30s work + 30s cleanup + 60s margin = 10m catalog timeout
+//	dynamo-snapshot-restore:  30m30s work + 3m DGD teardown + 30s cleanup + 60s margin = 35m catalog timeout
 //
 // dra-support can run TWO namespace-creating behavioral subtests in sequence
 // (the MNNVL IMEX channel probe, then the full-GPU DRA probe). The reserve

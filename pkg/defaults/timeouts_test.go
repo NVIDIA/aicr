@@ -60,6 +60,7 @@ func TestTimeoutConstants(t *testing.T) {
 		// HTTP client timeouts
 		{"HTTPClientTimeout", HTTPClientTimeout, 10 * time.Second, 60 * time.Second},
 		{"HTTPConnectTimeout", HTTPConnectTimeout, 1 * time.Second, 15 * time.Second},
+		{"ImageDigestLookupTimeout", ImageDigestLookupTimeout, 10 * time.Second, 2 * time.Minute},
 
 		// Validation phase timeouts
 		{"ResourceVerificationTimeout", ResourceVerificationTimeout, 5 * time.Second, 30 * time.Second},
@@ -81,6 +82,8 @@ func TestTimeoutConstants(t *testing.T) {
 		{"ValidatorCleanupGrace", ValidatorCleanupGrace, 10 * time.Second, 60 * time.Second},
 		{"ValidatorResultFlushMargin", ValidatorResultFlushMargin, 10 * time.Second, 60 * time.Second},
 		{"ValidationCancellationBudget", ValidationCancellationBudget, 1 * time.Minute, 5 * time.Minute},
+		{"ValidateJobTerminationGrace", ValidateJobTerminationGrace, 1 * time.Minute, 5 * time.Minute},
+		{"ValidateJobDeploymentDeadline", ValidateJobDeploymentDeadline, 30 * time.Minute, 2 * time.Hour},
 		{"ValidatorWorkloadNamespaceCleanupTimeout", ValidatorWorkloadNamespaceCleanupTimeout, 2 * time.Minute, 3 * time.Minute},
 		{"ValidatorJobDeadlineHeadroom", ValidatorJobDeadlineHeadroom, 1 * time.Minute, 10 * time.Minute},
 		{"ValidatorDefaultTimeout", ValidatorDefaultTimeout, 1 * time.Minute, 15 * time.Minute},
@@ -369,7 +372,8 @@ func TestValidationSweepMinAgeInvariant(t *testing.T) {
 
 // TestValidationSweepSettleWindowInvariant pins the floor of the `aicr
 // sweep` settle observation — at least one pod-termination wait, the
-// workload-namespace cleanup after a failed wait, and one bounded API call.
+// workload-namespace cleanup after a failed wait or a killed check pod, and
+// one bounded API call.
 // The real between-checks gap adds unbudgeted work (the phase-boundary result
 // write, the dependency-affinity scan, the Job apply), so the window is a
 // conservative margin and this test pins a floor, not a derivation.

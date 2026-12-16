@@ -41,11 +41,6 @@ var releaseImages = map[string]string{
 	"performance":  "ghcr.io/nvidia/aicr-validators/performance",
 }
 
-// operatorGateKeys are the releaseImages the operator gate reads by version
-// tag: the validators the operator pins and the gate image AICR's bundles
-// name. Their version aliases alone precede release-check (#3859).
-var operatorGateKeys = []string{"conformance", "deployment", "gate", "performance"}
-
 func TestReleaseCandidateBuildPolicy(t *testing.T) {
 	doc := loadYAML(t, ".github/workflows/on-tag.yaml")
 	jobs := mapValue(t, doc, "jobs")
@@ -71,6 +66,117 @@ func TestReleaseCandidateBuildPolicy(t *testing.T) {
 		}
 		if !strings.Contains(text, "candidate_tag") {
 			t.Errorf("%s must consume detect.outputs.candidate_tag", name)
+		}
+	}
+}
+
+// TestReleaseDetectAcceptsTheScriptsTags runs detect's tag check over the tags
+// release-images.sh accepts and rejects, so a tag that passes detect is never
+// refused later by the script after the tests and candidate builds have run,
+// and the reverse.
+func TestReleaseDetectAcceptsTheScriptsTags(t *testing.T) {
+	t.Parallel()
+	steps := sliceValue(t, mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs"), "detect"), "steps")
+	index := stepIndex(steps, "Check tag for pre-release suffix")
+	if index < 0 {
+		t.Fatal("detect has no tag check step")
+	}
+	script := stringValue(t, steps[index].(map[string]any), "run")
+
+	assignment := func(text, name string) string {
+		t.Helper()
+		match := regexp.MustCompile(`(?m)^\s*(?:readonly )?` + name + `='([^']+)'$`).FindStringSubmatch(text)
+		if match == nil {
+			t.Fatalf("no %s assignment", name)
+		}
+		return match[1]
+	}
+	if got, want := assignment(script, "SEMVER_TAG_PATTERN"),
+		assignment(string(readFile(t, ".github/scripts/release-images.sh")), "RELEASE_TAG_PATTERN"); got != want {
+		t.Errorf("detect SEMVER_TAG_PATTERN = %q, want release-images.sh RELEASE_TAG_PATTERN %q", got, want)
+	}
+
+	tests := []struct {
+		tag        string
+		prerelease string
+	}{
+		{tag: "v1.6.0", prerelease: "false"},
+		{tag: "v0.0.0", prerelease: "false"},
+		{tag: "v1.6.0-rc.1", prerelease: "true"},
+		{tag: "v1.6.0-alpha.beta-1.0", prerelease: "true"},
+		{tag: "v01.2.3"},
+		{tag: "v1.02.3"},
+		{tag: "v1.2.03"},
+		{tag: "v1.2.3-01"},
+		{tag: "v1.2.3-rc..1"},
+		{tag: "v1.2.3-"},
+		{tag: "v1.2.3+build.1"},
+		{tag: "1.2.3"},
+		{tag: "v1.2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.tag, func(t *testing.T) {
+			t.Parallel()
+			outputs, log, err := runStep(t, script, t.TempDir(),
+				"TAG="+tt.tag, "GITHUB_RUN_ID=12345", "GITHUB_RUN_ATTEMPT=2")
+			if tt.prerelease == "" {
+				if err == nil {
+					t.Fatalf("detect accepted %q:\n%s", tt.tag, log)
+				}
+				if !strings.Contains(log, "release tag is not valid SemVer") {
+					t.Errorf("detect rejected %q without the SemVer error:\n%s", tt.tag, log)
+				}
+				if len(outputs) != 0 {
+					t.Errorf("detect wrote outputs %v for rejected %q", outputs, tt.tag)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("detect rejected %q: %v\n%s", tt.tag, err, log)
+			}
+			if outputs["is_prerelease"] != tt.prerelease {
+				t.Errorf("is_prerelease = %q, want %q", outputs["is_prerelease"], tt.prerelease)
+			}
+			if outputs["candidate_tag"] != "candidate-12345-2" {
+				t.Errorf("candidate_tag = %q, want candidate-12345-2", outputs["candidate_tag"])
+			}
+		})
+	}
+}
+
+// TestReleaseCheckFailsClosed runs release-check's gate over every result its
+// three upstream jobs can report: it passes only when all three succeeded. It
+// is the last gate before any public alias moves, so promote-images and publish
+// must not override the implicit success() with an if of their own.
+func TestReleaseCheckFailsClosed(t *testing.T) {
+	t.Parallel()
+	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
+	steps := sliceValue(t, mapValue(t, jobs, "release-check"), "steps")
+	index := stepIndex(steps, "Check release security gates")
+	if index < 0 {
+		t.Fatal("release-check has no gate step")
+	}
+	script := stringValue(t, steps[index].(map[string]any), "run")
+	for _, name := range []string{"promote-images", "publish"} {
+		if condition, ok := mapValue(t, jobs, name)["if"]; ok {
+			t.Errorf("%s has if %v; it must run only when release-check succeeded", name, condition)
+		}
+	}
+
+	results := []string{"success", "failure", "cancelled", "skipped"}
+	for _, resolve := range results {
+		for _, checks := range results {
+			for _, attest := range results {
+				t.Run(resolve+"/"+checks+"/"+attest, func(t *testing.T) {
+					t.Parallel()
+					_, log, err := runStep(t, script, t.TempDir(), "TAG=v1.6.0",
+						"RESOLVE_RESULT="+resolve, "IMAGE_CHECKS_RESULT="+checks, "ATTEST_RESULT="+attest)
+					want := resolve == "success" && checks == "success" && attest == "success"
+					if (err == nil) != want {
+						t.Fatalf("release-check passed = %v, want %v\n%s", err == nil, want, log)
+					}
+				})
+			}
 		}
 	}
 }
@@ -124,16 +230,9 @@ func TestReleaseUsesSingleDigestMap(t *testing.T) {
 	gateEnv := mapValue(t, gateStep, "env")
 	gateRun := fmt.Sprint(gateStep["run"])
 	for gate, variable := range map[string]string{
-		"resolve-candidates":     "RESOLVE_RESULT",
-		"image-checks":           "IMAGE_CHECKS_RESULT",
-		"attest":                 "ATTEST_RESULT",
-		"promote-versions":       "PROMOTE_VERSIONS_RESULT",
-		"operator-candidate":     "OPERATOR_CANDIDATE_RESULT",
-		"operator-checks":        "OPERATOR_CHECKS_RESULT",
-		"operator-check-results": "OPERATOR_CHECK_RESULTS_RESULT",
-		"operator-reproducible":  "OPERATOR_REPRODUCIBLE_RESULT",
-		"operator-lifecycle":     "OPERATOR_LIFECYCLE_RESULT",
-		"operator-validation":    "OPERATOR_VALIDATION_RESULT",
+		"resolve-candidates": "RESOLVE_RESULT",
+		"image-checks":       "IMAGE_CHECKS_RESULT",
+		"attest":             "ATTEST_RESULT",
 	} {
 		if !containsString(stringSlice(releaseCheck["needs"]), gate) ||
 			fmt.Sprint(gateEnv[variable]) != "${{ needs."+gate+".result }}" ||
@@ -141,27 +240,6 @@ func TestReleaseUsesSingleDigestMap(t *testing.T) {
 
 			t.Errorf("release-check must fail closed on %s", gate)
 		}
-	}
-	// The operator publishes only after the integrity check, and the release
-	// waits for it.
-	for _, dependency := range []string{"release-check", "promote-images"} {
-		if !containsString(stringSlice(mapValue(t, jobs, "operator-publish")["needs"]), dependency) {
-			t.Errorf("operator-publish must wait for %s", dependency)
-		}
-	}
-	for _, dependency := range []string{"operator-publish", "operator-attest"} {
-		if !containsString(stringSlice(mapValue(t, jobs, "publish")["needs"]), dependency) {
-			t.Errorf("publish must wait for %s", dependency)
-		}
-	}
-	// The plugin binaries are scanned before release-check, so a finding
-	// stops promotion and every push.
-	candidateSteps := sliceValue(t, mapValue(t, jobs, "operator-candidate"), "steps")
-	build := stepIndex(candidateSteps, "Build the operator candidate")
-	scan := stepIndex(candidateSteps, "Malware scan the kubectl-aicr binaries")
-	upload := stepIndex(candidateSteps, "Upload the candidate")
-	if build < 0 || scan < 0 || upload < 0 || scan < build || scan > upload {
-		t.Error("operator-candidate must malware-scan the kubectl-aicr binaries after building and before uploading them")
 	}
 }
 
@@ -1270,171 +1348,24 @@ func TestReleasePublicAliasWritesExistOnlyInPromotion(t *testing.T) {
 	jobs := mapValue(t, doc, "jobs")
 	for name, raw := range jobs {
 		text := marshalYAML(t, raw)
-		if name != "promote-images" && name != "promote-versions" && strings.Contains(text, "release-images.sh promote") {
+		if name != "promote-images" && strings.Contains(text, "release-images.sh promote") {
 			t.Errorf("job %s invokes public-alias promotion", name)
 		}
 	}
 	if !jobTransitivelyDependsOn(jobs, "promote-images", "release-check") {
 		t.Error("latest promotion must be a descendant of release-check")
 	}
-	// The operator gate's version aliases come before it, so the operator can
-	// qualify this tag's AICR, but only after AICR's own gates. The rest wait
-	// for release-check (#3859).
-	if !jobTransitivelyDependsOn(jobs, "promote-versions", "aicr-check") {
-		t.Error("version promotion must be a descendant of aicr-check")
-	}
-	for job, want := range map[string]string{
-		"promote-versions": ".github/scripts/release-images.sh promote validated-digests.json operator-versions",
-		"promote-images":   ".github/scripts/release-images.sh promote validated-digests.json",
-	} {
-		var commands []string
-		for _, raw := range sliceValue(t, mapValue(t, jobs, job), "steps") {
-			step, _ := raw.(map[string]any)
-			for line := range strings.SplitSeq(fmt.Sprint(step["run"]), "\n") {
-				if strings.Contains(line, "release-images.sh promote") {
-					commands = append(commands, strings.TrimSpace(line))
-				}
-			}
-		}
-		if !slices.Equal(commands, []string{want}) {
-			t.Errorf("%s must run exactly %q, runs %q", job, want, commands)
-		}
-	}
-	assertConcurrency(t, mapValue(t, jobs, "promote-versions"), "aicr-release-image-alias-promotion")
-}
-
-// AICR's own gates fail closed before its version aliases are published.
-func TestReleaseAICRCheckFailsClosed(t *testing.T) {
-	doc := loadYAML(t, ".github/workflows/on-tag.yaml")
-	jobs := mapValue(t, doc, "jobs")
-	check := mapValue(t, jobs, "aicr-check")
-	steps := sliceValue(t, check, "steps")
-	gateIndex := stepIndex(steps, "Check AICR security gates")
-	if gateIndex < 0 {
-		t.Fatal("aicr-check must check AICR's security gates")
-	}
-	gateStep, ok := steps[gateIndex].(map[string]any)
-	if !ok {
-		t.Fatal("aicr-check's gate step is not a map")
-	}
-	gateEnv := mapValue(t, gateStep, "env")
-	gateRun := fmt.Sprint(gateStep["run"])
-	for gate, variable := range map[string]string{
-		"resolve-candidates": "RESOLVE_RESULT",
-		"image-checks":       "IMAGE_CHECKS_RESULT",
-		"attest":             "ATTEST_RESULT",
-	} {
-		if !containsString(stringSlice(check["needs"]), gate) ||
-			fmt.Sprint(gateEnv[variable]) != "${{ needs."+gate+".result }}" ||
-			!strings.Contains(gateRun, `"${`+variable+`}" != "success"`) {
-
-			t.Errorf("aicr-check must fail closed on %s", gate)
-		}
-	}
-}
-
-// The operator candidate defaults to this tag's AICR images, pinned from the
-// resolved digest map, and is qualified only once their version aliases exist
-// (#3560).
-func TestReleaseOperatorQualifiesTheTagsAICR(t *testing.T) {
-	doc := loadYAML(t, ".github/workflows/on-tag.yaml")
-	jobs := mapValue(t, doc, "jobs")
-	resolveText := marshalYAML(t, mapValue(t, jobs, "resolve-candidates"))
-	for _, want := range []string{"pin aicr ghcr.io/nvidia/aicr", "pin deployment ghcr.io/nvidia/aicr-validators/deployment",
-		"pin conformance ghcr.io/nvidia/aicr-validators/conformance", "pin performance ghcr.io/nvidia/aicr-validators/performance"} {
-		if !strings.Contains(resolveText, want) {
-			t.Errorf("resolve-candidates must pin the operator's AICR images from the digest map: missing %q", want)
-		}
-	}
-	for _, job := range []string{"operator-candidate", "operator-reproducible"} {
-		text := marshalYAML(t, mapValue(t, jobs, job))
-		for _, want := range []string{
-			"CANDIDATE_AICR_VERSION: ${{ github.ref_name }}",
-			"CANDIDATE_AICR_IMAGE: ${{ needs.resolve-candidates.outputs.aicr_image }}",
-			"CANDIDATE_AICR_VALIDATOR_IMAGES: ${{ needs.resolve-candidates.outputs.aicr_validator_images }}",
-		} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s must build with this tag's AICR: missing %q", job, want)
+	var commands []string
+	for _, raw := range sliceValue(t, mapValue(t, jobs, "promote-images"), "steps") {
+		step, _ := raw.(map[string]any)
+		for line := range strings.SplitSeq(fmt.Sprint(step["run"]), "\n") {
+			if strings.Contains(line, "release-images.sh promote") {
+				commands = append(commands, strings.TrimSpace(line))
 			}
 		}
 	}
-	if !jobTransitivelyDependsOn(jobs, "operator-lifecycle", "promote-versions") {
-		t.Error("operator-lifecycle must wait for the version aliases its AICR resolves")
-	}
-
-	// Deployment validation runs this tag's AICR and validator images, by the
-	// version aliases, before anything else publishes.
-	validation := mapValue(t, jobs, "operator-validation")
-	validationText := marshalYAML(t, validation)
-	for _, want := range []string{
-		"AICR_E2E_VERSION: ${{ github.ref_name }}",
-		"AICR_E2E_IMAGE: ${{ needs.resolve-candidates.outputs.aicr_image }}",
-		"AICR_E2E_VALIDATOR_IMAGES: ${{ needs.resolve-candidates.outputs.aicr_validator_images }}",
-		"make operator-e2e",
-	} {
-		if !strings.Contains(validationText, want) {
-			t.Errorf("operator-validation must run the e2e suite with this tag's AICR: missing %q", want)
-		}
-	}
-	if !jobTransitivelyDependsOn(jobs, "operator-validation", "promote-versions") {
-		t.Error("operator-validation must wait for the version aliases its validators resolve")
-	}
-	if _, conditional := validation["if"]; conditional {
-		t.Error("operator-validation must not run when version promotion did not succeed")
-	}
-}
-
-// The operator candidate fetches the main module's graph, then ko's on a
-// refreshed token, drops the proxy credential, and builds with no module
-// proxy, so no fetch can outlive the token it runs under (#3860).
-func TestReleaseOperatorCandidateBuildsOffline(t *testing.T) {
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
-	for job, target := range map[string]string{
-		"operator-candidate":    "make operator-candidate",
-		"operator-reproducible": "make operator-candidate-verify",
-	} {
-		steps := sliceValue(t, mapValue(t, jobs, job), "steps")
-		runs := func(command string) int {
-			return slices.IndexFunc(steps, func(s any) bool {
-				step, ok := s.(map[string]any)
-				return ok && strings.TrimSpace(fmt.Sprint(step["run"])) == command
-			})
-		}
-		download := runs("go mod download")
-		warm := runs("make operator-candidate-deps")
-		removal := runs(`rm -f "${RUNNER_TEMP}/dgxc-goauth"`)
-		build := runs("GOPROXY=off " + target)
-		if warm < 0 || build < 0 || warm >= build {
-			t.Errorf("%s must run %q with GOPROXY=off after make operator-candidate-deps", job, target)
-			continue
-		}
-		if refresh, _ := steps[warm-1].(map[string]any); download < 0 || download >= warm-1 ||
-			fmt.Sprint(refresh["uses"]) != "./.github/actions/setup-dgxc-goproxy" {
-
-			t.Errorf("%s must refresh the proxy credential between go mod download and make operator-candidate-deps", job)
-		}
-		if removal != warm+1 {
-			t.Errorf("%s must remove the proxy credential right after the warm step", job)
-			continue
-		}
-		if step, _ := steps[removal].(map[string]any); fmt.Sprint(step["if"]) != "always()" {
-			t.Errorf("%s must remove the proxy credential even when the warm step fails", job)
-		}
-	}
-}
-
-// operator-lifecycle runs the qualify suite in lifecycle-only mode, which
-// skips fault scenarios, so the candidate operator's own deployment
-// validation must be a regular scenario for the release to gate on it
-// (#3646).
-func TestReleaseLifecycleRunsOperatorDrivenValidation(t *testing.T) {
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
-	if !strings.Contains(marshalYAML(t, mapValue(t, jobs, "operator-lifecycle")), "make operator-qualify-published") {
-		t.Fatal("operator-lifecycle must run the qualify suite")
-	}
-	suite := string(readFile(t, "tests/operator/qualify/qualify_test.go"))
-	if !regexp.MustCompile(`t\.Run\("[^"]+", func\(t \*testing\.T\) \{\s*deploymentValidation\(`).MatchString(suite) {
-		t.Error("the qualify suite must run deploymentValidation as a regular scenario, not a fault the lifecycle-only run skips")
+	if want := ".github/scripts/release-images.sh promote validated-digests.json"; !slices.Equal(commands, []string{want}) {
+		t.Errorf("promote-images must run exactly %q, runs %q", want, commands)
 	}
 }
 
@@ -1786,7 +1717,6 @@ func TestReleaseRunnableJobsHaveTimeouts(t *testing.T) {
 		".github/workflows/on-tag.yaml",
 		".github/workflows/attest-images.yaml",
 		".github/workflows/check-images.yaml",
-		".github/workflows/check-operator.yaml",
 		".github/workflows/build-attested.yaml",
 		".github/workflows/packaging.yaml",
 		".github/workflows/release-reverify.yaml",
@@ -1802,6 +1732,49 @@ func TestReleaseRunnableJobsHaveTimeouts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A release job that configures the DGXC Go proxy without a static token
+// mints its credential through GitHub OIDC, so it needs id-token: write; a
+// job-level permissions block withholds every scope it does not list.
+func TestReleaseGoProxyJobsCanMintOIDC(t *testing.T) {
+	t.Parallel()
+	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
+	checked := 0
+	for name, raw := range jobs {
+		job, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, step := range jobUses(t, job, "./.github/actions/setup-dgxc-goproxy") {
+			with, _ := step["with"].(map[string]any)
+			if _, static := with["token"]; static {
+				continue
+			}
+			checked++
+			permissions, _ := job["permissions"].(map[string]any)
+			if fmt.Sprint(permissions["id-token"]) != "write" {
+				t.Errorf("on-tag.yaml job %s configures the Go proxy through OIDC but lacks id-token: write", name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no on-tag.yaml job configures the Go proxy; the policy checks nothing")
+	}
+}
+
+// jobUses reports the steps of job that use the local action at path.
+func jobUses(t *testing.T, job map[string]any, path string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	steps, _ := job["steps"].([]any)
+	for _, s := range steps {
+		step, ok := s.(map[string]any)
+		if ok && fmt.Sprint(step["uses"]) == path {
+			out = append(out, step)
+		}
+	}
+	return out
 }
 
 func loadYAML(t *testing.T, relative string) map[string]any {

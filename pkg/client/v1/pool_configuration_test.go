@@ -72,6 +72,8 @@ func TestTypedPoolDeclarationRejectsValidationAndEvidence(t *testing.T) {
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
 	_, err = client.ValidateState(t.Context(), rec, nil, WithValidationNoCluster(true))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+	err = client.PreflightScale(t.Context(), rec, WithValidationPhases(PhaseScale))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
 	err = client.CollectCNCFEvidence(t.Context(), rec, CNCFCollectOptions{Dir: filepath.Join(t.TempDir(), "evidence"), Kubeconfig: filepath.Join(t.TempDir(), "missing")})
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
 }

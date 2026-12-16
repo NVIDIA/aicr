@@ -353,7 +353,7 @@ func composePoolComponent(a, b ComponentRef, mapping poolComponentMapping, first
 		}
 		combined, err := unionPoolValue(x, y)
 		if err != nil {
-			return ComponentRef{}, errors.Wrap(errors.ErrCodeInvalidRequest, "incompatible additive pool field "+field, err)
+			return ComponentRef{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("pools %q and %q request incompatible additive field %s.%s", first, second, a.Name, field), err)
 		}
 		setPoolPath(av, field, combined)
 		setPoolPath(bv, field, combined)

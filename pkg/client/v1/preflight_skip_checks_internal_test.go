@@ -152,3 +152,108 @@ func TestPreflightSkipChecks_EmptyListIsANoOp(t *testing.T) {
 		t.Errorf("an explicitly empty skip list must be a no-op, got %v", err)
 	}
 }
+
+func TestPreflightScale_RejectsBadInput(t *testing.T) {
+	t.Parallel()
+
+	validClient := newClientForBundleTest(t)
+	validRecipe := newRecipeResultForBundleTest(validClient,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	closed := newClientForBundleTest(t)
+	closedRecipe := newRecipeResultForBundleTest(closed,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// The c1 recipe fails GPU allocation resolution before the opt-in rule,
+	// so the opt-in case needs a device-plugin advertiser to reach it.
+	noOptIn := newRecipeResultForBundleTest(validClient,
+		[]recipe.ComponentRef{{Name: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "gpu-operator", Kind: "Helm"}},
+	)
+	noOptIn.internal = noOptIn.internal.WithResolvedValues(map[string]map[string]any{
+		"gpu-operator": {"devicePlugin": map[string]any{"enabled": true}},
+	})
+
+	tests := []struct {
+		name    string
+		client  *Client
+		recipe  *RecipeResult
+		wantMsg string
+		opts    []ValidateOption
+	}{
+		{"nil client", nil, validRecipe, "", nil},
+		{"nil recipe", validClient, nil, "", nil},
+		{"recipe missing internal", validClient, &RecipeResult{Name: "no-internal"}, "", nil},
+		{"closed client", closed, closedRecipe, "", nil},
+		{"recipe without a scale opt-in", validClient, noOptIn, "explicit opt-in", nil},
+		// The validator rejects a skip list before the opt-in rule, so this
+		// message proves the options reach it.
+		{"options are forwarded", validClient, noOptIn, "skipChecks is not supported with the scale phase",
+			[]ValidateOption{WithValidationSkipChecks("x")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.client.PreflightScale(context.Background(), tt.recipe, tt.opts...)
+			if tt.wantMsg == "" {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+
+	t.Run("nil context", func(t *testing.T) {
+		t.Parallel()
+		//nolint:staticcheck // SA1012: a nil context is the case under test.
+		err := validClient.PreflightScale(nil, validRecipe)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	})
+
+	// A foreign recipe would also fail the missing-opt-in rule with the same
+	// code, so only the message proves the ownership guard fired.
+	t.Run("recipe owned by another client", func(t *testing.T) {
+		t.Parallel()
+		other := newClientForBundleTest(t)
+		err := other.PreflightScale(context.Background(), validRecipe)
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "different Client")
+	})
+}
+
+// TestPreflightScale_BoundsProviderIO pins the deadline PreflightScale puts on
+// its catalog read: a provider that fails without a deadline must not be the
+// reported failure when the caller passes an unbounded context.
+func TestPreflightScale_BoundsProviderIO(t *testing.T) {
+	t.Parallel()
+
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ".")
+	dp := &deadlineRequiredProvider{underlying: embedded}
+	c := &Client{
+		builder: recipe.NewBuilder(recipe.WithDataProvider(dp)),
+		dp:      dp,
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	// A device-plugin advertiser lets the GPU allocation policy resolve, so
+	// the facade reaches the catalog read; pinning its values keeps that
+	// resolution off the provider.
+	r := newRecipeResultForBundleTest(c,
+		[]recipe.ComponentRef{{Name: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "gpu-operator", Kind: "Helm"}},
+	)
+	r.internal = r.internal.WithResolvedValues(map[string]map[string]any{
+		"gpu-operator": {"devicePlugin": map[string]any{"enabled": true}},
+	})
+
+	err := c.PreflightScale(context.Background(), r)
+	if dp.calls.Load() == 0 {
+		t.Fatalf("PreflightScale() did not exercise provider I/O (err = %v)", err)
+	}
+	// The catalog read succeeds under the bound, so the recipe's missing
+	// scale opt-in is what fails, not the provider's ErrCodeInternal.
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "explicit opt-in")
+}

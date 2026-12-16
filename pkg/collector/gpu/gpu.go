@@ -109,6 +109,12 @@ func hardwareSubtype(info *HardwareInfo) measurement.Subtype {
 	if info.SKU != "" {
 		data[measurement.KeyGPUModel] = measurement.Str(info.SKU)
 	}
+	// Same rule for the driver version: absent reads as "not determined",
+	// which is what an unloaded or unreadable driver means.
+	if info.DriverVersion != "" {
+		data[measurement.KeyGPUDriverVersion] = measurement.Str(info.DriverVersion)
+	}
+
 	return measurement.Subtype{
 		Name: subtypeHardware,
 		Data: data,

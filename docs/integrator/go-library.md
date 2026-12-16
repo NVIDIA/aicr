@@ -439,8 +439,15 @@ results, err := client.ValidateState(ctx, result, snap,
 	aicr.WithValidationPhases(aicr.PhaseDeployment, aicr.PhaseConformance))
 ```
 
-Valid phase values are `PhaseDeployment`, `PhaseConformance`, and
-`PhasePerformance` (canonical execution order). An unrecognized phase is rejected with
+Valid phase values are `PhaseDeployment`, `PhaseConformance`,
+`PhasePerformance` (canonical execution order) and `PhaseScale`. `PhaseScale`
+is explicit-only: the default run never includes it, and it must be requested
+alone. In this release it resolves and validates the recipe's scale contract and
+then returns `ErrCodeInvalidRequest`, because no scale runner exists yet (the
+verdict does not depend on the cluster, so retrying it never helps); with
+`WithValidationNoCluster(true)` it reports the selected scenarios as skipped.
+`Client.PreflightScale` runs the same contract check without a cluster, for a
+caller that does cluster work of its own first. An unrecognized phase is rejected with
 `ErrCodeInvalidRequest` before any cluster work, so a typo cannot
 silently degrade to an empty run.
 
@@ -815,7 +822,7 @@ or earlier either; `RenderCNCFEvidenceWithResult`,
 
 ## Recipe sources
 
-AICR exposes three production recipe sources; pick one via
+AICR exposes four production recipe sources; pick one via
 `aicr.WithRecipeSource`:
 
 | Source | Constructor | Status |
@@ -823,6 +830,7 @@ AICR exposes three production recipe sources; pick one via
 | Embedded | `aicr.EmbeddedSource()` | Production. Uses only AICR's built-in recipe data with no external overlay. |
 | Local filesystem | `aicr.FilesystemSource(path)` | Production. Use a directory containing a `registry.yaml` (layered over the embedded recipe data). |
 | OCI registry | `aicr.OCISource(repository, digest)` | Production. Pulls one immutable, digest-pinned recipe catalog into a private per-Client workspace. |
+| Composed catalogs | `aicr.ComposedSource(catalogs...)` | Production. Unions several named catalogs by graph; see below. |
 
 `EmbeddedSource` resolves against the recipe data compiled into the
 AICR binary — no filesystem path required. Use it when you want AICR's
@@ -842,6 +850,35 @@ active artifact inventory, it is read as files are needed and records no
 (`recipe.IsCatalogCaseInsensitive`) is not deprecated and stays after
 v2.0.0. See
 [Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
+
+### Composed catalogs
+
+`ComposedSource` unions several named catalogs, the SDK form of the repeatable
+`--with` flag. Each argument is one catalog: `aicr.EmbeddedSource()` is the
+built-in catalog, named `nvidia`, and `aicr.ExternalFilesystemSource(dir)` is a
+directory catalog whose `registry.yaml` declares `metadata.name`.
+`aicr.CatalogSource(ref)` maps a `--with` value (`"nvidia"` or a directory) to
+the right source.
+
+```go
+client, err := aicr.NewClientContext(ctx,
+	aicr.WithRecipeSource(aicr.ComposedSource(
+		aicr.EmbeddedSource(),
+		aicr.ExternalFilesystemSource("/etc/aicr/partner-catalog"),
+	)),
+)
+```
+
+The result does not depend on argument order. Two catalogs that declare the
+same name, or define the same component, validator, overlay, mixin or file,
+fail `NewClientContext` with an error naming both; so does an overlay whose
+`spec.base` or `spec.mixins` entry no composed catalog defines. Leave
+`EmbeddedSource` out to compose only directory catalogs, in which case no
+embedded file is read. `ComposedSource(...).WithOverride(dir)` layers one more
+directory over the composition with last-wins precedence, as `--data` does.
+Only the embedded and filesystem sources can be composed in this release.
+`Config.RecipeSource` returns a `ComposedSource` when `spec.recipe.catalogs` is
+set. See [Composing catalogs](data-extension.md#composing-catalogs).
 
 ### Digest-pinned OCI recipe sources
 
@@ -1130,17 +1167,20 @@ if report.FailsRun() {
 - Object names are compared only when `From` is a bundle directory, because
   only a bundle records the merged values. `report.ObjectNamesCompared` says
   whether they were, and `ObjectNamesSkipped` says why not.
-- `ScanAtRisk` (`*bool`) controls the advisory scan for objects the crossed
-  records name that carry no deployer ownership marker. Nil scans only on a
-  cluster read, a pointer to `true` scans for any source, and a pointer to
-  `false` suppresses it even on a cluster read.
-- `OperatorNamespace` is where a cluster read finds the AICR Operator's plans,
-  which version the Argo CD `Application`s the operator wrote. Empty selects
-  `aicr-system`, where the operator's chart installs.
+- `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
+  for objects the crossed records name that carry no deployer ownership
+  marker, and the CRD owner check, which lists the CRDs the target installs
+  from manifest files that another Helm release, or no release, owns, and
+  reads every CRD on the cluster to do so; `upgrade.CRDOwnersReport` says
+  which CRDs it covers. Nil runs them only on a cluster
+  read, a pointer to `true` runs them for any source, and a pointer to
+  `false` suppresses both even on a cluster read. A failure of either is
+  reported in its section rather than returned as an error, unless the
+  caller's own context ended, which returns `ErrCodeCanceled` or
+  `ErrCodeTimeout`.
 
 `aicr.FromCluster`, `ScanAtRisk`, and `ObjectNamesCompared`/`ObjectNamesSkipped`
 are not in v0.22.0 or earlier; pin a later release to use them.
-`OperatorNamespace` is not in v1.2.0 or earlier.
 
 `*UpgradeReport` is a transparent alias of `pkg/upgrade.Report`. Verdicts are
 data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
@@ -1512,7 +1552,8 @@ derive step rather than the load step.
 | `CNCFEvidenceOptions()` | `spec.validate.evidence.cncf` |
 | `SnapshotAgentConfig()` | `spec.snapshot.agent` + `.execution` (**not** `.output`) |
 | `SnapshotOutputOptions()` | `spec.snapshot.output` |
-| `RecipeSource()` | `spec.recipe.data` |
+| `RecipeSource()` | `spec.recipe.catalogs` (a `ComposedSource` of `CatalogSource` values), else `spec.recipe.data` |
+| `CatalogList()` | `spec.recipe.catalogs`, each entry whole (`nil` when unset) |
 | `RecipeCriteria(reg)` | `spec.recipe.criteria` |
 | `RecipeResolveOptions()` | `spec.recipe.profile`, `spec.recipe.configuration.slurm.accounting.mode`, `spec.recipe.configuration.runtimeInventory.mode`, `spec.recipe.configuration.gke.tcpxoInterfaces` |
 | `RecipeProfile()` / `RecipeAccountingMode()` / `RecipeRuntimeInventoryMode()` / `RecipeGKETCPXOInterfaces()` | the same four, raw, for callers applying their own precedence first |
@@ -2451,7 +2492,13 @@ Versioning][semver]:
 Nothing in `pkg/client/v1` is removed without first being marked deprecated for
 the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-— two minor releases before v1.0, and after v1.0 the next major.
+— two minor releases before v1.0, and after v1.0 the next major. The one
+exception is an identifier that belongs to a preview component and acts only on
+state that component wrote: it may go in the release that removes the
+component, announced in
+[`docs/user/deprecations.md`](https://github.com/NVIDIA/aicr/blob/main/docs/user/deprecations.md)
+and the release notes rather than by a `// Deprecated:` marker (see
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
 
 A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 

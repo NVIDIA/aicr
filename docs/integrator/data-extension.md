@@ -88,6 +88,140 @@ needs an `aicr` built from the same or a later commit.
 Artifact-signing commands that specifically sign the shipped
 catalog do not accept `--data` or `--external-only`.
 
+## Composing catalogs
+
+`--data` layers one directory over the embedded catalog. To bring in several
+catalogs, each published by whoever owns it (a cloud provider, an ISV, a
+partner), compose them with the repeatable `--with`:
+
+```bash
+# the built-in catalog plus a partner catalog
+aicr recipe --with nvidia --with ./partner-catalog --service my-cloud --accelerator h100 --intent inference
+
+# two catalogs and no built-in catalog at all
+aicr recipe list --with ./base-catalog --with ./partner-catalog
+```
+
+Each value is `nvidia`, the built-in catalog, or the path of a catalog
+directory. Repeat the flag to add a catalog. Each value is taken whole, so a
+directory whose path contains a comma can be named. `--with` is available
+wherever `--external-only` is, except `recipe validate`, which checks one
+directory and rejects it. Give `--with`, `--data`, `--external-only` and
+`--config` after the subcommand that reads them: `aicr recipe --with ./a list`
+is rejected, because `recipe list` reads only its own flags; use
+`aicr recipe list --with ./a`. In an `AICRConfig`,
+list the catalogs under `spec.recipe.catalogs`; each entry is also taken whole.
+`--with` on the command line replaces that list. With neither `--with` nor
+`spec.recipe.catalogs`, nothing changes: the built-in catalog is used, and
+`--data` and `--external-only` behave as described above.
+
+**A catalog has a name.** Every catalog passed to `--with` declares it in its
+`registry.yaml`:
+
+```yaml
+apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+metadata:
+  name: partner
+components: []
+```
+
+The built-in catalog declares `nvidia`, and the name is reserved: no other
+catalog may declare it. Two catalogs in one composition may not share a name.
+A catalog without `metadata.name` is rejected. The field is optional for a
+`--data` directory.
+
+A name is a lowercase DNS label: lowercase letters, digits and `-`, starting
+and ending with a letter or digit, at most 63 characters. `NVIDIA` is
+rejected rather than treated as a second spelling of `nvidia`, because names
+appear in error messages and in the provenance of what a composition built.
+
+**Composition is a union of graphs, not a stack of layers.** The catalogs are
+sorted by declared name, so the result is the same whatever order they are
+given in. A catalog's overlays and mixins can reference the other catalogs':
+a partner overlay can name an `nvidia` overlay as its `spec.base`. A reference
+that no composed catalog defines fails when the composition is built, naming
+the missing overlay or mixin and the catalog and file that referenced it:
+
+```text
+catalog "partner": overlays/partner-leaf.yaml references overlay "h100-eks-ubuntu-training",
+which no composed catalog defines (composed: partner); add the catalog that provides it with --with
+```
+
+**Every collision fails.** Two catalogs that define the same node are an
+error that names both, never a silent override:
+
+| Collision | Where it is found |
+|---|---|
+| The same component name | `registry.yaml` |
+| The same override key: a component name or a `valueOverrideKeys` alias that another catalog's component also uses | `registry.yaml` |
+| The same validator name | `validators/catalog.yaml` |
+| The same overlay name, or the same mixin name; an overlay name is compared under its current spelling, so `vr200-x` collides with `vera-rubin-nvl72-x` | any `.yaml` file, at any path |
+| The same file path (values, manifests, health checks, upgrade records); a manifest renamed with the accelerator counts under both its earlier and current path | any |
+| A second base recipe | a `base.yaml` in any `overlays/` directory, at any depth |
+| An overlay other than the base recipe named `base` | any `.yaml` file, at any path |
+
+A composition has exactly one base recipe, the resolution root of every
+overlay that does not name another overlay as its `spec.base`. Two base
+files fail, even when one catalog ships both. A composition in which no
+catalog supplies one fails too, naming the first overlay that needs it, or
+saying that no catalog provides a base when no overlay names one:
+
+```text
+catalog "partner": overlays/leaf.yaml extends the base recipe, which no composed catalog provides (composed: partner);
+add the catalog that supplies overlays/base.yaml, such as nvidia, with --with
+```
+
+So the `--with ./base-catalog --with ./partner-catalog` example above works
+because `./base-catalog` ships an `overlays/base.yaml`.
+
+Only files that a loader reads take part: `.yaml` files, any file under
+`components/`, any file that the catalog's `registry.yaml` names by path
+(`healthCheck.assertFile`, `upgrades.file` or `manifestFiles`), and any file
+an overlay, base or mixin names in a `componentRef` (`valuesFile`,
+`manifestFiles` or `preManifestFiles`), whatever its extension or directory.
+Other files, such as a catalog's `README.md` or `LICENSE`, are not compared
+or walked, so two catalogs may each ship one. A file only a `--data` overlay
+or registry names is read from the one composed catalog that ships it; if
+several ship it, reading it fails as a collision.
+
+**Identity is never silently overridden; behavior can still be extended.**
+Composition protects what a node is called. It does not stop a partner
+overlay whose `criteria` match a request from being selected next to the
+`nvidia` overlays and changing the version or values of a component that
+`nvidia` defines, which is the point of an overlay. Read a catalog's overlays
+before composing it, as you would read any dependency.
+
+**Where the result comes from.** `aicr recipe list` reports each overlay's
+`source` as `embedded` for the built-in catalog and `external` for a catalog
+directory, so a partner overlay stays `external` whether or not `--data` is
+also given.
+
+**Limits.**
+
+- `aicr bundle --attest` is rejected when the composition includes a catalog
+  directory or a `--data` layer. A bundle carries `data/` only for a single
+  `--data` directory, captured once so the files rendered are the files
+  copied. A composed directory is not copied, and a `--data` layer over a
+  composition is not captured. Remove `--attest`, or build the bundle from one
+  `--data` catalog.
+- `--require-evidence` fails for any composed source, like `--data`.
+- Capturing a catalog artifact from a composed catalog is not supported, and a
+  catalog directory that ships `artifacts/inventory.yaml` is rejected by
+  `--with`. Apply an inventory to a single catalog with `--data` and
+  `--external-only`.
+- A recipe resolved from a composition carries no `metadata.catalog`, and
+  `WithRequiredCatalogCapture` refuses a composed source. A digest per declared
+  catalog is a later phase.
+
+**`--data` stays the override.** `--data <dir>` is still one override
+directory applied last, with last-wins precedence, now on top of the composed
+catalogs. `--with` and `--external-only` cannot be combined: external-only
+composes nothing.
+
+When `nvidia` is not selected, no embedded catalog file is read.
+`--debug` logs the catalog that owns each file read through the composition.
+
 ## Use cases
 
 | Need | How `--data` helps |
@@ -163,7 +297,11 @@ version leaves that component unchecked, and overlays cannot carry a digest
 If the component has a `components/<name>/images.yaml`, copy it into your
 directory and add an entry for the new version. When the file
 `aicr mirror list` reads has no entry for that version, it warns and omits the
-images the component's operator launches. With `--external-only`, a directory without the
+images the component's operator launches. A file whose entries list no
+`launched` images, only `rendered` images, omits no declared image, so it does
+not warn. It cannot list an image the new chart version starts to launch, so
+check the new chart for one and declare it in the entry you add.
+With `--external-only`, a directory without the
 file omits them with no warning. The copy replaces the embedded file, so keep
 the entries your other recipes still use.
 [Declared Images](../contributor/component.md#declared-images) describes how
@@ -758,8 +896,9 @@ Two limits remain:
 ## Catalog identity in recipes
 
 A recipe records which catalog it was resolved from, in `metadata.catalog`.
-Recipes resolved from an OCI catalog source carry no `metadata.catalog` yet,
-so do not rely on the field being present.
+Recipes resolved from an OCI catalog source or from a composition of catalogs
+(`--with`) carry no `metadata.catalog` yet, so do not rely on the field being
+present.
 
 ```yaml
 metadata:

@@ -1001,3 +1001,85 @@ transitions:
     references:
       - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.33.0
       - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.34.0
+  - from: ">=1.34.0 <1.36.0"
+    to: "1.36.0"
+    verdict: manual
+    verifiedBy: >-
+      Upstream v1.35.0 and v1.36.0 upgrade notes and a comparison of the
+      published v1.34.0 and v1.36.0 chart archives. NodeHealth is the only
+      new CRD; the existing CRD files are byte-identical.
+    summary: >-
+      NVSentinel no longer runs GPU health monitoring on nodes labeled
+      for DCGM 3.x. Upgrading with stale Helm defaults can enable the
+      NVHV subchart without its required image and fail rendering.
+    precondition: >-
+      Before applying v1.36.0, complete the DCGM migration for your mode
+      and verify that each monitored GPU node has
+      nvsentinel.dgxc.nvidia.com/dcgm.version=4.x.
+    stepsByDeployer:
+      - deployers: [helmfile, fleet, terraform]
+        steps:
+          - &nvsentinel136MigrateDCGM
+            id: migrate-dcgm
+            description: >-
+              Find GPU nodes labeled nvsentinel.dgxc.nvidia.com/dcgm.version=3.x
+              and follow the NVSentinel guide "GPU Health Monitor: DCGM 3.x
+              Support Removal" for your global.dcgm.mode. Find the guide
+              in the References section of the regenerated bundle's
+              UPGRADING.md. In operator-service mode, follow the guide's
+              GPU Driver and GPU Operator Upgrades runbook before restarting
+              DCGM pods to avoid unintended quarantine. Preserve existing
+              NVSentinel opt-outs, move the GPU Operator to DCGM 4.x, and
+              let nvidia-labeler update the label. In external-hostengine
+              mode, remove the 3.x label, confirm no GPU Health Monitor pod
+              remains on the node, upgrade the hostengine to DCGM 4.x, then
+              label the node 4.x. In embedded-mode, relabel the node 4.x to
+              select the monitor image that includes DCGM 4.x. Verify the 4.x
+              label on every monitored GPU node before upgrading NVSentinel.
+            reason: >-
+              The DCGM 3.x DaemonSet is gone. An old monitor left running
+              during an external hostengine upgrade can report a fatal
+              connection failure and quarantine the node.
+          - id: apply-nodehealth-crd
+            description: >-
+              Before applying the regenerated bundle, apply the chart CRDs
+              using the instructions under "Upgrading components that own CRDs" in
+              docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/nvidia/nvsentinel, VERSION=v1.36.0 and
+              EXCLUDE_SUBCHARTS=mongodb-store. For Terraform set
+              MANAGER=terraform-provider-helm.
+            reason: >-
+              These deployers do not apply chart CRD additions on upgrade;
+              applying the CRDs keeps the cluster at the pinned chart's
+              definitions, including the new NodeHealth CRD.
+          - &nvsentinel136Apply
+            id: apply
+            description: >-
+              Regenerate the bundle with the new pin and apply its values.
+              Do not reuse old chart defaults. If applying a direct Helm
+              upgrade with existing user overrides, use
+              helm upgrade --reset-then-reuse-values (Helm 3.14 or later).
+            reason: >-
+              The new defaults disable the optional NVHV monitor; retaining
+              the old defaults can enable it without an image.
+          - &nvsentinel136CheckHealth
+            id: check-health
+            description: >-
+              After applying the bundle, verify gpu-health-monitor-dcgm-4.x
+              is ready on every monitored GPU node and initializes DCGM in
+              the configured mode. If a repaired GPU remains quarantined,
+              check the recovery event's entities against the original fault
+              before returning its node to service.
+            reason: >-
+              DaemonSet readiness alone does not prove that the monitor
+              initialized DCGM. Recovery now requires the healthy event's
+              entities to be a subset of the fault's, so some faults recorded
+              before the upgrade can persist after repair.
+      - steps:
+          - *nvsentinel136MigrateDCGM
+          - *nvsentinel136Apply
+          - *nvsentinel136CheckHealth
+    references:
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.35.0
+      - https://github.com/NVIDIA/NVSentinel/releases/tag/v1.36.0
+      - https://github.com/NVIDIA/NVSentinel/blob/v1.36.0/docs/deprecations/gpu-health-monitor-dcgm-3-support-removal.md

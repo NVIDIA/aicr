@@ -74,6 +74,18 @@ type fakeCluster struct {
 	scanResult inventory.AtRiskResult
 	scanErr    error
 
+	crdOpts   []inventory.CRDOwnersOptions
+	crdResult inventory.CRDOwnersResult
+	crdErr    error
+	// onCRDs runs inside the CRD owner read, as onScan does inside the scan.
+	onCRDs func()
+	// crdRead answers the CRD owner read in place of crdResult and crdErr.
+	crdRead func(context.Context, inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error)
+
+	// source is where the client reads recipe data; the zero value is the
+	// embedded catalog.
+	source *RecipeSourceOption
+
 	// onScan runs inside the scan, which is the only place a test can make
 	// the caller's context die while the scan is the operation in flight.
 	onScan func()
@@ -97,8 +109,23 @@ func (f *fakeCluster) client(t *testing.T) *Client {
 
 		return f.scanResult, f.scanErr
 	}
-	client, err := newClientWithContextAndDependencies(
-		context.Background(), deps, WithRecipeSource(EmbeddedSource()))
+	deps.scanCRDOwners = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
+		f.calls = append(f.calls, "crds")
+		f.crdOpts = append(f.crdOpts, opts)
+		if f.onCRDs != nil {
+			f.onCRDs()
+		}
+		if f.crdRead != nil {
+			return f.crdRead(ctx, opts)
+		}
+
+		return f.crdResult, f.crdErr
+	}
+	source := EmbeddedSource()
+	if f.source != nil {
+		source = *f.source
+	}
+	client, err := newClientWithContextAndDependencies(context.Background(), deps, WithRecipeSource(source))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -156,11 +183,10 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 	client := f.client(t)
 
 	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
-		From:              FromCluster,
-		To:                to,
-		Deployer:          "HELM", // folded by ParseDeployerType; the read must get the canonical name
-		Kubeconfig:        kubeconfig,
-		OperatorNamespace: "aicr-ops",
+		From:       FromCluster,
+		To:         to,
+		Deployer:   "HELM", // folded by ParseDeployerType; the read must get the canonical name
+		Kubeconfig: kubeconfig,
 	})
 	if err != nil {
 		t.Fatalf("UpgradeCheck: %v", err)
@@ -176,9 +202,6 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 	}
 	if opts.Kubeconfig != kubeconfig {
 		t.Errorf("read Kubeconfig = %q, want %q", opts.Kubeconfig, kubeconfig)
-	}
-	if opts.OperatorNamespace != "aicr-ops" {
-		t.Errorf("read OperatorNamespace = %q, want %q", opts.OperatorNamespace, "aicr-ops")
 	}
 	if len(opts.Components) == 0 {
 		t.Fatal("read got no components, so it could only report that nothing is installed")

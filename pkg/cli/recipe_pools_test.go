@@ -70,6 +70,8 @@ func TestRecipeCmdPoolConfig(t *testing.T) {
 			// The saved artifact alone must reject validation before reading a kubeconfig.
 			err = validateCmd().Run(t.Context(), []string{"validate", "--recipe", output, "--kubeconfig", filepath.Join(dir, "missing-kubeconfig")})
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+			err = validateCmd().Run(t.Context(), []string{"validate", "--recipe", output, "--phase", "scale", "--no-cluster", "--kubeconfig", filepath.Join(dir, "missing-kubeconfig")})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
 		})
 	}
 }

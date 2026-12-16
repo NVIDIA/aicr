@@ -17,7 +17,12 @@ package pod_test
 import (
 	"context"
 	stderrors "errors"
+	"net"
+	"net/url"
+	"os"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -509,11 +514,55 @@ func TestWaitForJobCompletion_FatalWatchErrorReturns(t *testing.T) {
 	}
 }
 
-// TestWaitForJobCompletion_ResumeReListTransientUnavailable pins F5: when the
-// post-close resync List fails with a transient (non-context) error, the wait
-// surfaces ErrCodeUnavailable — distinguishing an apiserver hiccup from the
-// caller's own deadline.
-func TestWaitForJobCompletion_ResumeReListTransientUnavailable(t *testing.T) {
+// TestWaitForJobCompletion_ResumeReListRidesOutOutage pins issue #4390 through
+// the production entry point: the watch closes, the resync List is refused
+// twice while the apiserver is down, and the wait still completes when the
+// Job finishes instead of failing on the first refused List.
+func TestWaitForJobCompletion_ResumeReListRidesOutOutage(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewSimpleClientset(&batchv1.Job{ //nolint:staticcheck
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"},
+	})
+
+	var lists atomic.Int32
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		if lists.Add(1) <= 2 {
+			return true, nil, &url.Error{Op: "Get", URL: "https://apiserver/apis/batch/v1/namespaces/default/jobs",
+				Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
+		}
+		return true, &batchv1.JobList{
+			ListMeta: metav1.ListMeta{ResourceVersion: "5"},
+			Items: []batchv1.Job{{
+				ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "5"},
+				Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
+					{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+				}},
+			}},
+		}, nil
+	})
+
+	w := watch.NewFake()
+	client.PrependWatchReactor("jobs", k8stesting.DefaultWatchReactor(w, nil))
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		w.Stop()
+	}()
+
+	if err := pod.WaitForJobCompletion(context.Background(), client, "default", "j", 5*time.Second); err != nil {
+		t.Fatalf("expected the wait to ride out the outage, got: %v", err)
+	}
+	if got := lists.Load(); got != 3 {
+		t.Errorf("List calls = %d, want 3 (two refused, then the completed Job)", got)
+	}
+}
+
+// TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline pins that an
+// apiserver that stays unavailable is bounded by the wait's own deadline: the
+// resume keeps retrying, and when the deadline ends it the wait reports the
+// outage as ErrCodeUnavailable carrying the apiserver's error, not as a
+// timeout of the Job itself.
+func TestWaitForJobCompletion_ResumeReListUnavailableUntilDeadline(t *testing.T) {
 	t.Parallel()
 
 	client := fake.NewSimpleClientset(&batchv1.Job{ //nolint:staticcheck
@@ -531,9 +580,9 @@ func TestWaitForJobCompletion_ResumeReListTransientUnavailable(t *testing.T) {
 		w.Stop()
 	}()
 
-	err := pod.WaitForJobCompletion(context.Background(), client, "default", "j", 2*time.Second)
+	err := pod.WaitForJobCompletion(context.Background(), client, "default", "j", 500*time.Millisecond)
 	if err == nil {
-		t.Fatal("expected error from transient resync List failure")
+		t.Fatal("expected an error once the deadline passes")
 	}
 	var sErr *aicrerrors.StructuredError
 	if !stderrors.As(err, &sErr) {
@@ -542,6 +591,53 @@ func TestWaitForJobCompletion_ResumeReListTransientUnavailable(t *testing.T) {
 	if sErr.Code != aicrerrors.ErrCodeUnavailable {
 		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeUnavailable)
 	}
+	assertOutageNamed(t, err, "apiserver down")
+}
+
+// assertOutageNamed fails unless err names the apiserver failure wantText and
+// nothing in its chain matches context.DeadlineExceeded, which would make
+// callers report a timeout.
+func assertOutageNamed(t *testing.T, err error, wantText string) {
+	t.Helper()
+	if !strings.Contains(err.Error(), wantText) {
+		t.Errorf("error %q does not name the apiserver failure %q", err, wantText)
+	}
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error %v matches context.DeadlineExceeded, so callers would report a timeout", err)
+	}
+}
+
+// TestWaitForJobTerminal_ResumeReListUnavailableUntilDeadline is the
+// WaitForJobTerminal twin of the WaitForJobCompletion test above; the
+// validator waits through this entry point.
+func TestWaitForJobTerminal_ResumeReListUnavailableUntilDeadline(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewSimpleClientset(&batchv1.Job{ //nolint:staticcheck
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", ResourceVersion: "1"},
+	})
+	client.PrependReactor("list", "jobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
+	})
+	w := watch.NewFake()
+	client.PrependWatchReactor("jobs", k8stesting.DefaultWatchReactor(w, nil))
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		w.Stop()
+	}()
+
+	_, err := pod.WaitForJobTerminal(context.Background(), client, "default", "j", 500*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected an error once the deadline passes")
+	}
+	var sErr *aicrerrors.StructuredError
+	if !stderrors.As(err, &sErr) {
+		t.Fatalf("expected *errors.StructuredError, got %T", err)
+	}
+	if sErr.Code != aicrerrors.ErrCodeUnavailable {
+		t.Errorf("error code = %v, want %v", sErr.Code, aicrerrors.ErrCodeUnavailable)
+	}
+	assertOutageNamed(t, err, "apiserver down")
 }
 
 func TestWaitForJobCompletion_WatchClosedAfterTimeout(t *testing.T) {

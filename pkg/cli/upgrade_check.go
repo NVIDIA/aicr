@@ -54,13 +54,16 @@ Two flags do read a cluster. --from cluster takes the source side from what
 Helm and Argo CD each recorded they last applied. That answers which version
 is installed and answers nothing else: a resource somebody edited by hand
 leaves the record untouched, and reading the record will not say so. It is not
-a view of live state. An Application the AICR Operator wrote pins its chart by
-digest, so its version is read from the operator's plans in
---operator-namespace.
+a view of live state.
 
 --scan-cluster is an advisory pass for objects an upgrade could disturb that
-carry no deployer ownership marker. It warns and never changes the exit code.
---from cluster implies it; pass --scan-cluster=false there to skip it.
+carry no deployer ownership marker, and for CRDs the target's manifest files
+install that another Helm release, or no release, owns; CRDs from an upstream
+chart or a Kustomize build are not checked, nor a CRD inside a List document
+or whose kind is a template action or spelled with escape sequences, and a
+manifest file that names a CRD and holds a template action leaves the CRD
+check unrun. It warns and never changes the exit code. --from cluster implies
+it; pass --scan-cluster=false there to skip both.
 
 Pass the deployed bundle as --from where you have it. Object names
 (fullnameOverride, nameOverride) are compared only from a bundle, because a
@@ -130,15 +133,12 @@ func upgradeCheckCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name: "scan-cluster",
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
-				"ownership marker. Implied by --from %s; pass --scan-cluster=false there to skip the scan",
+				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
+				"or no release, owns (not CRDs from an upstream chart or a Kustomize build, nor a CRD inside a List "+
+				"document or whose kind is a template action or spelled with escape sequences; a manifest file that "+
+				"names a CRD and holds a template action leaves the CRD check unrun). Implied by --from %s; "+
+				"pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
-			Category: catInput,
-		},
-		&cli.StringFlag{
-			Name:  "operator-namespace",
-			Value: defaults.AICROperatorNamespace,
-			Usage: fmt.Sprintf("namespace of the AICR Operator, whose plans version the Argo CD Applications it "+
-				"wrote; read only with --from %s", aicr.FromCluster),
 			Category: catInput,
 		},
 		&cli.BoolFlag{
@@ -160,7 +160,7 @@ func upgradeCheckCmdFlags() []cli.Flag {
 // runUpgradeCheckCmd executes the upgrade-check command.
 func runUpgradeCheckCmd(ctx context.Context, cmd *cli.Command) error {
 	if err := validateSingleValueFlags(cmd,
-		"from", "to", "deployer", "scan-cluster", "operator-namespace", "output", "format", "kubeconfig"); err != nil {
+		"from", "to", "deployer", "scan-cluster", "output", "format", "kubeconfig"); err != nil {
 		return err
 	}
 
@@ -235,11 +235,10 @@ func runUpgradeCheckCmd(ctx context.Context, cmd *cli.Command) error {
 // scan --from cluster implies on every run that never mentioned it.
 func upgradeCheckRequestFrom(cmd *cli.Command) aicr.UpgradeCheckRequest {
 	req := aicr.UpgradeCheckRequest{
-		From:              cmd.String("from"),
-		To:                cmd.String("to"),
-		Deployer:          cmd.String("deployer"),
-		Kubeconfig:        cmd.String("kubeconfig"),
-		OperatorNamespace: cmd.String("operator-namespace"),
+		From:       cmd.String("from"),
+		To:         cmd.String("to"),
+		Deployer:   cmd.String("deployer"),
+		Kubeconfig: cmd.String("kubeconfig"),
 	}
 	if cmd.IsSet("scan-cluster") {
 		scan := cmd.Bool("scan-cluster")

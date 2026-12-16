@@ -90,8 +90,14 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			content: "apiVersion: v1\nkind: List\nitems:\n" +
 				"- kind: ConfigMap\n  metadata:\n    name: my-cm\n" +
 				"- kind: NodeWright\n  metadata:\n    name: tuning\n" +
+				"- kind: Skyhook\n  metadata:\n    name: second\n",
+			want: []string{"tuning", "second"},
+		},
+		{
+			name: "CR in a List nested in a List",
+			content: "apiVersion: v1\nkind: List\nitems:\n" +
 				"- kind: List\n  items:\n  - kind: Skyhook\n    metadata:\n      name: nested\n",
-			want: []string{"tuning", "nested"},
+			wantErr: true,
 		},
 		{name: "empty List", content: "kind: List\nitems: []\n"},
 		{
@@ -105,9 +111,11 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			want:    []string{"tuning"},
 		},
 		{
-			name:    "generic List item without kind is not given one",
+			name:    "generic List item without kind",
 			content: "kind: List\nitems:\n- metadata:\n    name: tuning\n",
+			wantErr: true,
 		},
+		{name: "null item in a generic List", content: "kind: List\nitems:\n- null\n", wantErr: true},
 		{name: "List with a nameless CR", content: "kind: List\nitems:\n- kind: Skyhook\n  metadata: {}\n", wantErr: true},
 		{name: "List with a scalar item", content: "kind: List\nitems:\n- not-an-object\n", wantErr: true},
 		{name: "name that is not a string", content: "kind: Skyhook\nmetadata:\n  name: [a, b]\n", wantErr: true},

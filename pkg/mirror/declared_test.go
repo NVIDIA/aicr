@@ -52,12 +52,49 @@ charts:
       - image: mirror.example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
 `
+	renderedOnlyFixture = `component: op
+charts:
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    rendered:
+      - image: example.com/op/rendered:1.0.0
+        pins:
+          - tag: image.tag
+`
+	renderedOnlySecondRepoEntry = `  - repository: oci://mirror.example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    rendered:
+      - image: mirror.example.com/op/rendered:1.0.0
+        pins:
+          - tag: image.tag
+`
+	launchedOtherVersionEntry = `  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.1.0
+    launched:
+      - image: example.com/op/initc:1.1.0
+        source: INIT_IMAGE env of the operator
+`
 	manifestsFixture = `component: op
 manifests:
   - operatorImage: example.com/op/operator:1.0.0
     launched:
       - image: example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
+`
+	gatedFixture = `component: op
+charts:
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+      - image: example.com/op/agent:1.0.0
+        enabledBy: agent.enabled
+        source: AGENT_IMAGE env of the operator
 `
 	defaultPod = `apiVersion: v1
 kind: Pod
@@ -285,6 +322,27 @@ func TestDeclaredImages(t *testing.T) {
 			wantWarns: [][]string{{`component "op": no entry for chart oci://example.com/charts op@2.0.0`}},
 		},
 		{
+			name: "no entry for the deployed version of a file with only rendered images declares nothing silently",
+			ref:  declaredHelmRef("oci://example.com/charts", "2.0.0"),
+			file: renderedOnlyFixture,
+		},
+		{
+			name: "entry for the deployed version with only rendered images declares nothing",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: renderedOnlyFixture,
+		},
+		{
+			name: "relocated chart declared with only rendered images under two other repositories declares nothing silently",
+			ref:  declaredHelmRef("oci://registry.internal/charts", "1.0.0"),
+			file: renderedOnlyFixture + renderedOnlySecondRepoEntry,
+		},
+		{
+			name:      "no entry for the deployed version warns when another version's entry lists launched images",
+			ref:       declaredHelmRef("oci://example.com/charts", "2.0.0"),
+			file:      renderedOnlyFixture + launchedOtherVersionEntry,
+			wantWarns: [][]string{{"declared images omitted: ", "op@2.0.0"}},
+		},
+		{
 			name:      "relocated chart declared under two other repositories warns",
 			ref:       declaredHelmRef("oci://registry.internal/charts", "1.0.0"),
 			file:      declaredFixture + secondRepoEntry,
@@ -317,6 +375,27 @@ func TestDeclaredImages(t *testing.T) {
 				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+		},
+		{
+			name:     "enabledBy on a Helm ref",
+			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" gates image example.com/op/agent:1.0.0 with enabledBy in images.yaml, ` +
+				`which mirror list does not read yet`,
+		},
+		{
+			name: "bare enabledBy lists the image as ungated",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: strings.Replace(gatedFixture, "enabledBy: agent.enabled", "enabledBy:", 1),
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
+			name: "enabledBy on a kustomize ref",
+			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
+				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
 		},
 		{
 			name: "manifests entries on a manifest-only ref",
@@ -553,6 +632,12 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			wantWarns: []string{"op@2.0.0"},
 		},
 		{
+			name:    "no entry for the deployed version of a file with only rendered images keeps the render with no warning",
+			version: "2.0.0",
+			file:    renderedOnlyFixture,
+			want:    []string{"example.com/op/rendered:1.0.0"},
+		},
+		{
 			name:      "read failure keeps the rendered images",
 			version:   "1.0.0",
 			readFail:  true,
@@ -570,6 +655,12 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			version:  "1.0.0",
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+		},
+		{
+			name:     "enabledBy on a Helm component fails discovery",
+			version:  "1.0.0",
+			file:     gatedFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
 		},
 	}
 	for _, tt := range tests {

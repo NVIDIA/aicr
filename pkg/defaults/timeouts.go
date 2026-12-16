@@ -45,8 +45,14 @@ const (
 	// reading from sysfs/procfs, so a short timeout is sufficient.
 	NFDDetectionTimeout = 5 * time.Second
 
-	// HostReadTimeout is how long the OS collector waits on one procfs read
-	// before skipping the file. A healthy read returns in microseconds.
+	// GPUDriverVersionMaxBytes bounds a driver-version read. The sysfs file
+	// holds one short line and the procfs banner two; procfs reports size 0, so
+	// the cap is the only bound available.
+	GPUDriverVersionMaxBytes = int64(4 << 10)
+
+	// HostReadTimeout is how long a collector waits on one sysfs or procfs read
+	// before skipping the file — the OS collector's sysctl sweep and the GPU
+	// collector's driver-version read. A healthy read returns in microseconds.
 	HostReadTimeout = 1 * time.Second
 
 	// MaxStalledHostReads is how many procfs reads the sysctl sweep abandons
@@ -182,7 +188,8 @@ const (
 	// (65m, which covers the model-cache populate + cold-start benchmark
 	// phases): 65m + 3m headroom + 60s grace + 5s margin + 30s capture + 90s
 	// termination wait = 71m05s, plus 3m of workload-namespace cleanup
-	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed =
+	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed or the
+	// check's pod was killed =
 	// 74m05s — not CheckExecutionTimeout (55m, the fallback when no catalog
 	// timeout is set). 75m keeps margin above that for orchestration overhead
 	// (snapshot agent, RBAC, namespace setup). The catalog-vs-facade
@@ -242,7 +249,7 @@ const (
 	// timestamp, while its pods terminate — and the next check's Job appears
 	// only after the remaining pod-termination wait
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
-	// follows a check whose wait failed
+	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
 	// result ConfigMap write, the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
@@ -324,6 +331,16 @@ const (
 
 	// K8sCleanupTimeout is the timeout for cleanup operations.
 	K8sCleanupTimeout = 30 * time.Second
+
+	// K8sRBACDeleteRetryBudget bounds how long one per-run RBAC delete (the
+	// ClusterRoleBinding, then the ServiceAccount) keeps retrying a transient
+	// apiserver failure during validation cleanup. Two of them fit inside
+	// K8sCleanupTimeout, so the ServiceAccount delete still gets its turn
+	// after a binding delete that used its whole budget.
+	K8sRBACDeleteRetryBudget = 12 * time.Second
+
+	// K8sRBACDeleteRetryInterval paces retries of a per-run RBAC delete.
+	K8sRBACDeleteRetryInterval = time.Second
 
 	// ClusterCleanupHelmUninstallTimeout bounds one helm uninstall --wait
 	// issued by tools/cleanup.
@@ -1562,14 +1579,31 @@ const (
 	// keeps per-run RBAC alive through the validator pod's SIGTERM grace
 	// (ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin), and
 	// the separate privileged RBAC/data teardown window (K8sCleanupTimeout).
-	// A Job running the CLI needs terminationGracePeriodSeconds above it.
+	// A Job running the CLI needs ValidateJobTerminationGrace, which covers it.
 	ValidationCancellationBudget = 2*K8sCleanupTimeout +
 		ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin
 
+	// ValidateJobTerminationGrace is the terminationGracePeriodSeconds that
+	// lets an interrupted `aicr validate` running in a Job finish its cleanup
+	// (ValidationCancellationBudget) and flush its result
+	// (ValidatorResultFlushMargin) before SIGKILL. It is a published limit
+	// for callers: pkg/validator/catalog fails when those budgets outgrow it,
+	// so raising it is a deliberate, documented change.
+	ValidateJobTerminationGrace = 155 * time.Second
+
+	// ValidateJobDeploymentDeadline is the activeDeadlineSeconds that lets a
+	// Job running `aicr validate --phase deployment --snapshot` receive every
+	// embedded check's result even when each check runs to the end of its wait
+	// envelope. A run that captures its own snapshot needs that capture's
+	// budget on top. It is a published limit for callers: pkg/validator/catalog
+	// fails when the embedded deployment phase outgrows it.
+	ValidateJobDeploymentDeadline = 70 * time.Minute
+
 	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
 	// deletion of, and wait for, the namespaces labeled with a run's ID after
-	// it abandons a check whose wait failed: the check's pod is killed with
-	// its Job, so its own namespace cleanup never runs. It covers the 2-3
+	// it abandons a check whose wait failed, or finds a check's Job failed
+	// because its pod was killed: either way the pod died before its own
+	// namespace cleanup ran. It covers the 2-3
 	// minute Dynamo finalizer cascade InferenceNamespaceTerminationWait
 	// allows for, but stays shorter so the longest embedded check's
 	// abandon-path envelope fits under ValidationOperationTimeout (asserted
@@ -1710,10 +1744,6 @@ const (
 
 	// KubeSystemNamespace is the standard kube-system namespace.
 	KubeSystemNamespace = "kube-system"
-
-	// AICROperatorNamespace is where the AICR Operator's chart installs it
-	// and keeps its plans, and kubectl aicr's --operator-namespace default.
-	AICROperatorNamespace = "aicr-system"
 )
 
 // Attestation file size limits.
@@ -1898,22 +1928,8 @@ const HelmInventoryTimeout = 2 * time.Minute
 // retained, so paging bounds the response rather than the peak.
 const ArgoApplicationListPageSize int64 = 200
 
-// OperatorPlanListPageSize caps how many AICR Operator plan ConfigMaps one
-// List pulls while versioning the Applications the operator writes. A plan is
-// bounded by the ~1 MiB a ConfigMap can hold, the ceiling that sizes
-// HelmReleaseListPageSize, and only each plan's release digests and versions
-// are kept past its page.
-const OperatorPlanListPageSize int64 = 100
-
-// OperatorPlanVersionLimit is the longest chart version an AICR Operator plan
-// may record before the plan is set aside as unreadable. Chart versions are
-// semantic versions; the bound keeps a corrupt plan from carrying an
-// arbitrarily long string into an error message.
-const OperatorPlanVersionLimit = 128
-
 // ArgoInventoryTimeout bounds the whole read of the Applications Argo CD
-// deploys: one paged cluster-wide List, plus the projection of each item and,
-// when the AICR Operator wrote some, one paged List of its plans.
+// deploys: one paged cluster-wide List, plus the projection of each item.
 // Shorter than HelmInventoryTimeout, which makes two such walks over objects
 // carrying rendered manifests and decompresses one record per release.
 //
@@ -2071,6 +2087,33 @@ const (
 	MaxOCIRecipeFiles = 4096
 )
 
+// Image digest lookup bounds.
+const (
+	// ImageDigestLookupTimeout bounds one tag-to-digest lookup against a
+	// registry, from the credential read to the manifest requests, retries
+	// included. A lookup in a retry wait ends when that wait does.
+	ImageDigestLookupTimeout = 30 * time.Second
+
+	// ImageDigestLookupConcurrency caps the lookups one list resolves at
+	// once, so a long list of images neither sends a registry a burst of
+	// requests nor holds many connections open.
+	ImageDigestLookupConcurrency = 8
+
+	// ImageManifestMaxBytes caps each registry response body read while
+	// looking up a digest, the manifest included. The OCI distribution
+	// specification asks registries to accept manifests of at least 4 MiB.
+	ImageManifestMaxBytes int64 = 4 << 20
+
+	// ImageLookupErrorBodyMaxBytes is where a lookup cuts off an error
+	// response's body. It must not exceed go-containerregistry's own 64 KiB
+	// cap on error bodies, past which the response's status is lost.
+	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
+
+	// ImageLookupMaxRedirects is the most redirects one registry request
+	// follows.
+	ImageLookupMaxRedirects = 10
+)
+
 // Secondary-network attachment probe budget (the deployment-phase
 // secondary-network-attachment check). Both sit inside the check's catalog
 // timeout, which TestSecondaryNetworkAttachmentCatalogEnvelope in
@@ -2099,3 +2142,8 @@ const AtRiskStepTimeout = 60 * time.Second
 // row, with no page served between them, that the at-risk scan resumes from
 // before it fails the list.
 const AtRiskExpiredContinueRetries = 3
+
+// CRDOwnersListRestarts is the most times the CRD owner scan reads the CRD
+// list again from its first page after the apiserver expires its continue
+// token, before it fails the scan.
+const CRDOwnersListRestarts = 3

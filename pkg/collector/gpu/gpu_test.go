@@ -49,6 +49,36 @@ func TestHardwareSubtype(t *testing.T) {
 		}
 	})
 
+	t.Run("with driver version emits it", func(t *testing.T) {
+		st := hardwareSubtype(&HardwareInfo{
+			GPUPresent:      true,
+			GPUCount:        4,
+			DriverLoaded:    true,
+			DriverVersion:   "620.70.10",
+			DetectionSource: "nfd",
+			SKU:             "vera-rubin-nvl72",
+		})
+		if len(st.Data) != 6 {
+			t.Errorf("expected 6 data entries, got %d", len(st.Data))
+		}
+		v, ok := st.Data[measurement.KeyGPUDriverVersion]
+		if !ok || v.Any().(string) != "620.70.10" {
+			t.Errorf("expected driver-version=620.70.10, got %v", st.Data[measurement.KeyGPUDriverVersion])
+		}
+	})
+
+	t.Run("without driver version omits it", func(t *testing.T) {
+		st := hardwareSubtype(&HardwareInfo{
+			GPUPresent:      true,
+			GPUCount:        1,
+			DriverLoaded:    true,
+			DetectionSource: "nfd",
+		})
+		if _, ok := st.Data[measurement.KeyGPUDriverVersion]; ok {
+			t.Error("expected no driver-version entry when the version is empty")
+		}
+	})
+
 	t.Run("without SKU omits model", func(t *testing.T) {
 		st := hardwareSubtype(&HardwareInfo{
 			GPUPresent:      true,
