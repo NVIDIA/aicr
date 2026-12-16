@@ -205,6 +205,29 @@ func (d *Deployer) applyLogSentinels(result *ctrf.ValidatorResult, logs, podName
 	}
 }
 
+// observationFor returns the execution observation as the given wait cause
+// leaves it standing.
+//
+// An interrupted run is reported as discontinuous however whole the
+// observation looked: the operator ended it, so the window it covers is not
+// the Job's lifetime but however much of it had elapsed, and a pod that had
+// not started yet may simply have been seconds away. Continuity is what
+// licenses the never-started claim, so without this a Ctrl-C two seconds in
+// renders "canceled: validation run was interrupted ... (execution
+// never-started)" — the orchestrator blaming the cluster for a run it
+// stopped itself.
+//
+// A deadline expiry is NOT interrupted in this sense: the orchestrator
+// waited exactly as long as it promised to, so a pod that never started in
+// that window never started.
+func (d *Deployer) observationFor(waitCause error) pod.JobExecution {
+	obs := d.execution
+	if isCanceledCause(waitCause) {
+		obs.Continuous = false
+	}
+	return obs
+}
+
 // parseInputVersion returns the ValidationInput version a stamp reports, and
 // zero for a value that is not a canonical positive decimal.
 func parseInputVersion(stamp string) int {
@@ -592,8 +615,9 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
 	result := d.handleTimeout(ctx, waitCause)
 	if d.config.ObserveExecution {
+		obs := d.observationFor(waitCause)
 		result.TerminationMsg = appendExecution(result.TerminationMsg,
-			ClassifyExecution(d.sawResultStamp, d.execution), d.execution)
+			ClassifyExecution(d.sawResultStamp, obs), obs)
 	}
 	return result
 }
