@@ -235,6 +235,140 @@ func validateFlagCombinations(cncfSubmission bool, evidenceDir string, noCluster
 	return nil
 }
 
+// resolveValidateShared gathers the fields the snapshot agent and the validator
+// Jobs share, from flags over config.
+func resolveValidateShared(
+	cmd *cli.Command,
+	opts aicr.ValidateSettings,
+	validatePresent bool,
+) (validateSharedResolved, error) {
+
+	tolerations, err := resolveValidateTolerations(cmd, opts)
+	if err != nil {
+		return validateSharedResolved{}, err
+	}
+	nodeSelector, err := resolveValidateNodeSelector(cmd, opts)
+	if err != nil {
+		return validateSharedResolved{}, err
+	}
+	cleanupFallback := validateCleanupFallback(opts, validatePresent)
+	return validateSharedResolved{
+		namespace:        stringFlagOrConfig(cmd, "namespace", opts.Namespace),
+		imagePullSecrets: stringSliceFlagOrConfig(cmd, "image-pull-secret", opts.ImagePullSecrets),
+		nodeSelector:     nodeSelector,
+		tolerations:      tolerations,
+		// cleanupFallback is cleanup-polarity (adjusted for absence above);
+		// invert it to noCleanup-polarity to merge with --no-cleanup, which is
+		// the polarity validateSharedResolved.noCleanup stores.
+		noCleanup: boolFlagOrConfig(cmd, "no-cleanup", !cleanupFallback),
+	}, nil
+}
+
+// scalePreflight resolves a scale-only run's contract against the recipe
+// before the snapshot/agent branch can touch the cluster. This release has no
+// scale runner, so a live run stops here, after the contract is judged;
+// --no-cluster continues and reports the selected scenarios as skipped. Any
+// other selection is left alone.
+func scalePreflight(
+	ctx context.Context,
+	client *aicr.Client,
+	rec *aicr.RecipeResult,
+	phases []validator.Phase,
+	noCluster bool,
+) error {
+
+	if !isScaleOnly(phases) {
+		return nil
+	}
+	if err := client.PreflightScale(ctx, rec,
+		aicr.WithValidationPhases(aicr.PhaseScale), aicr.WithValidationCommit(commit)); err != nil {
+		return err
+	}
+	if !noCluster {
+		return validator.ScaleRunnerAbsent()
+	}
+	return nil
+}
+
+// validateScaleFlags rejects, before any cluster contact, the options a
+// scale-only run cannot honor: recipe evidence (scale results are not recipe
+// evidence), a skip list (a scenario is removed from validation.scale.checks
+// instead), the generic scheduling inputs, which scale neither forwards to
+// load nor uses for capture, and --bundle, which only feeds a check scale
+// never runs. A selection that is not scale-only is left alone.
+func validateScaleFlags(
+	phases []validator.Phase,
+	explicitAttest bool,
+	evidence *recipeEvidenceConfig,
+	skipChecks []string,
+	nodeSelector map[string]string,
+	tolerations []corev1.Toleration,
+	bundleDir string,
+) error {
+
+	if !isScaleOnly(phases) {
+		return nil
+	}
+	if explicitAttest || evidence != nil {
+		return scaleEvidenceRejected()
+	}
+	if len(skipChecks) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--skip-check cannot be combined with --phase scale (nor can spec.validate.execution.skipChecks): remove the scenario from validation.scale.checks instead")
+	}
+	if len(nodeSelector) > 0 || len(tolerations) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--node-selector/--toleration do not apply to --phase scale (nor do spec.validate.agent.nodeSelector/tolerations) and are not forwarded to scale load or capture")
+	}
+	if bundleDir != "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--bundle does not apply to --phase scale: it only feeds the secondary-network-attachment check, which the scale phase never runs")
+	}
+	return nil
+}
+
+// validateScaleEvidenceFlags is the part of validateScaleFlags that
+// prepareRecipeEvidence must not precede: an --image-refs target is probed
+// with a write when evidence is prepared, and a scale-only run can never emit
+// recipe evidence, so the flags that ask for it are rejected first.
+func validateScaleEvidenceFlags(phases []validator.Phase, explicitAttest, imageRefs bool) error {
+	if isScaleOnly(phases) && (explicitAttest || imageRefs) {
+		return scaleEvidenceRejected()
+	}
+	return nil
+}
+
+// resolveValidatePhases parses the phase selection (flag over config) and
+// applies the phase guards that must run before evidence preparation.
+func resolveValidatePhases(
+	cmd *cli.Command,
+	opts aicr.ValidateSettings,
+	cncfSubmission bool,
+	explicitAttest bool,
+) ([]validator.Phase, error) {
+
+	phases, err := validator.ParsePhaseSelection(stringSliceFlagOrConfig(cmd, "phase", phaseStringsFallback(opts)))
+	if err != nil {
+		return nil, err
+	}
+	if err = validateSubmissionPhases(cncfSubmission, phases); err != nil {
+		return nil, err
+	}
+	if err = validateScaleEvidenceFlags(phases, explicitAttest, cmd.IsSet(flagImageRefs)); err != nil {
+		return nil, err
+	}
+	return phases, nil
+}
+
+func scaleEvidenceRejected() error {
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"--emit-attestation/--push/--image-refs cannot be combined with --phase scale (nor can spec.validate.evidence.attestation): scale results are not recipe evidence")
+}
+
+func isScaleOnly(phases []validator.Phase) bool {
+	return len(phases) == 1 && phases[0] == validator.Phase(aicr.PhaseScale)
+}
+
 // validateSubmissionPhases refuses a submission run whose phase selection
 // leaves the conformance phase out: the submission evidence is rendered from
 // that phase's checks, so without it the run would write a directory in
@@ -242,6 +376,10 @@ func validateFlagCombinations(cncfSubmission bool, evidenceDir string, noCluster
 func validateSubmissionPhases(cncfSubmission bool, phases []validator.Phase) error {
 	if !cncfSubmission || phases == nil || slices.Contains(facadePhases(phases), aicr.PhaseConformance) {
 		return nil
+	}
+	if isScaleOnly(phases) {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--cncf-submission cannot be combined with --phase scale: scale results are not conformance evidence, and scale runs alone")
 	}
 	return errors.New(errors.ErrCodeInvalidRequest,
 		"--cncf-submission requires the conformance phase: add --phase conformance (or --phase all)")
@@ -969,8 +1107,9 @@ func validateCmdFlags() []cli.Flag {
 		&cli.StringSliceFlag{
 			Name: "phase",
 			Usage: `Validation phase(s) to run (can be repeated).
-	Options: "deployment", "performance", "conformance", "all".
-	Default: all phases.
+	Options: "deployment", "performance", "conformance", "scale", "all".
+	Default: all phases except scale. Scale is an explicit opt-in: the recipe must
+	declare validation.scale.checks, and it must be the only phase requested.
 	Example: --phase deployment --phase conformance`,
 			Category: catValidationControl,
 		},
@@ -1326,6 +1465,12 @@ Run specific phases:
   aicr validate -r recipe.yaml -s snapshot.yaml \
     --phase deployment --phase conformance
 
+Check a recipe's scale contract offline (scale is explicit, never part of the
+default run, and not yet executed against a cluster). The embedded catalog
+ships no scale entry, so the scenario must come from a --data catalog:
+  aicr validate -r recipe.yaml -s snapshot.yaml --phase scale --no-cluster \
+    --data ./my-data
+
 Save CTRF report to file:
   aicr validate -r recipe.yaml -s snapshot.yaml --output report.json
 
@@ -1374,6 +1519,11 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
+			phases, err := resolveValidatePhases(cmd, opts, cncfSubmission, explicitAttest)
+			if err != nil {
+				return err
+			}
+
 			evidenceCfg, imageRefs, err := prepareRecipeEvidence(ctx, cmd, cfg, noCluster)
 			if err != nil {
 				return err
@@ -1381,14 +1531,6 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			defer closeEvidenceImageRefs(imageRefs)
 
 			recipeFilePath := stringFlagOrConfig(cmd, "recipe", input.RecipePath)
-
-			phases, err := validator.ParsePhaseSelection(stringSliceFlagOrConfig(cmd, "phase", phaseStringsFallback(opts)))
-			if err != nil {
-				return err
-			}
-			if err = validateSubmissionPhases(cncfSubmission, phases); err != nil {
-				return err
-			}
 
 			snapshotFilePath := stringFlagOrConfig(cmd, "snapshot", input.SnapshotPath)
 			warnIgnoredProjections(cmd, snapshotFilePath)
@@ -1408,24 +1550,12 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// CLI-overrides-config log lines fire exactly once per field even
 			// when both the agent-deploy path and the validator Job want the
 			// same value.
-			tolerations, err := resolveValidateTolerations(cmd, opts)
+			shared, err := resolveValidateShared(cmd, opts, validatePresent)
 			if err != nil {
 				return err
 			}
-			nodeSelector, err := resolveValidateNodeSelector(cmd, opts)
-			if err != nil {
+			if err = validateScaleFlags(phases, explicitAttest, evidenceCfg, skipChecks, shared.nodeSelector, shared.tolerations, cmd.String(flagBundle)); err != nil {
 				return err
-			}
-			cleanupFallback := validateCleanupFallback(opts, validatePresent)
-			shared := validateSharedResolved{
-				namespace:        stringFlagOrConfig(cmd, "namespace", opts.Namespace),
-				imagePullSecrets: stringSliceFlagOrConfig(cmd, "image-pull-secret", opts.ImagePullSecrets),
-				nodeSelector:     nodeSelector,
-				tolerations:      tolerations,
-				// cleanupFallback is cleanup-polarity (adjusted for absence above);
-				// invert it to noCleanup-polarity to merge with --no-cleanup, which is
-				// the polarity validateSharedResolved.noCleanup stores.
-				noCleanup: boolFlagOrConfig(cmd, "no-cleanup", !cleanupFallback),
 			}
 
 			// Build the Client from the resolved data source (--data flag,
@@ -1445,6 +1575,10 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 
 			rec, err := client.LoadRecipe(ctx, recipeFilePath, kubeconfig)
 			if err != nil {
+				return err
+			}
+
+			if err = scalePreflight(ctx, client, rec, phases, noCluster); err != nil {
 				return err
 			}
 
