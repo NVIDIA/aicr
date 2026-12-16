@@ -64,7 +64,13 @@ type ScaleDefinition struct {
 }
 
 // ScaleDefinitionVersion is the current ScaleDefinition.Version. Bump it
-// whenever the hashed material changes shape.
+// whenever the same definition would hash differently, or different
+// definitions could hash alike: a field that is renamed, re-ordered, given a
+// new meaning, or dropped. Adding an optional field that is omitted when
+// unset is not such a change — content written before it hashes to what it
+// always did, and content that uses it hashes to something new — so the
+// bump is owed for what a change does to existing digests, not for the
+// struct having gained a member.
 const ScaleDefinitionVersion = 1
 
 // NewScaleDefinition returns the definition of entry with the given resolved

@@ -31,6 +31,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -101,24 +102,86 @@ func scenarioFromInput(_ *validators.Context, name string) (v1.ScaleDefinition, 
 // it had not yet happened. ScaleEntry.Validate requires a positive window of
 // any scenario that declares an action, so there is no silent zero here.
 //
-// The wait ends early when the check's context does: an interrupted run has
-// no verdict to protect.
-func (r *scaleRun) observeAfterActions() {
+// A window the check's context ends early is a failure, not a short wait.
+// The observers are in-memory counters that no context cancels, so they go
+// on reporting a complete observation of a period that stopped before the
+// effect arrived: "0 restarts" from a run that stopped watching one second
+// after issuing the restart reads exactly like a cluster that held. The
+// error is what keeps that from being reported as a pass.
+//
+// Errors:
+//   - ErrCodeTimeout when the window did not run its course.
+func (r *scaleRun) observeAfterActions() error {
 	window := r.def.Entry.ObservationWindow
-	if window <= 0 || len(r.result.Actions) == 0 {
-		return
+	if window <= 0 || !issuedAny(r.result.Actions) {
+		return nil
 	}
 	slog.Info("watching for the effect of the disruptive actions", "window", window)
 	timer := time.NewTimer(window)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
+		return nil
 	case <-r.ctx.Ctx.Done():
-		slog.Warn("the observation window was cut short", "error", r.ctx.Ctx.Err())
+		return errors.WrapCtxErr(r.ctx.Ctx.Err(), errors.ErrCodeTimeout,
+			"the "+window.String()+" observation window was cut short, so the conditions would cover "+
+				"a period that ended before the disruption they were declared to watch for")
 	}
 }
 
-// runKubeBurner runs one scale scenario with the kube-burner load generator.// runKubeBurner runs one scale scenario with the kube-burner load generator.
+// targetsMatchActions checks the resolved targets against the actions they
+// were resolved from.
+//
+// Entry.Validate covers the entry. It cannot cover Targets, which is a peer
+// field the orchestrator fills in, and the two are what decide between them
+// whether a disruption happens: issueActions walks Targets, so a definition
+// whose Targets were emptied or truncated disrupts less than its entry
+// declares, waits out no observation window for what it did not do, and
+// reaches the conditions with a cluster that was never touched. That reads
+// as a pass. The digest binds both fields, so a mismatch here is a
+// definition that changed after it was resolved.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when a target is missing, extra, or names
+//     something other than the action in its position.
+func targetsMatchActions(def v1.ScaleDefinition) error {
+	actions := def.Entry.DisruptiveActions
+	if len(def.Targets) != len(actions) {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the definition resolves %d disruptive targets for %d declared actions: "+
+				"the run would disrupt something other than what the scenario declares",
+			len(def.Targets), len(actions)))
+	}
+	for i, action := range actions {
+		declared, err := v1.ParseScaleTarget(action.Target)
+		if err != nil {
+			return err
+		}
+		got := def.Targets[i]
+		if got.Operation != action.Operation || got.ComponentRef != declared.ComponentRef ||
+			got.Kind != declared.Kind || got.Name != declared.Name {
+
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"resolved target %d is %s %s/%s/%s, but disruptiveActions[%d] declares %s %s",
+				i, got.Operation, got.ComponentRef, got.Kind, got.Name, i, action.Operation, action.Target))
+		}
+	}
+	return nil
+}
+
+// issuedAny reports whether at least one disruptive action reached the
+// apiserver. Nothing was disrupted when none did, so there is no effect for
+// a window to wait on.
+func issuedAny(actions []ctrf.ScaleActionResult) bool {
+	for _, a := range actions {
+		if a.IssuedAt != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// runKubeBurner runs one scale scenario with the kube-burner load generator.
 //
 // It emits the scenario's ctrf.ScaleResult on every path that reaches a
 // cluster, including the failing ones: what the run created, observed and
@@ -153,6 +216,9 @@ func runKubeBurner(c *validators.Context) error {
 	// further down reason about a well-formed entry.
 	if invalid := def.Entry.Validate(); invalid != nil {
 		return invalid
+	}
+	if mismatch := targetsMatchActions(def); mismatch != nil {
+		return mismatch
 	}
 	if len(def.Entry.PassConditions) == 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
@@ -264,6 +330,7 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 	defer r.cleanup()
 
 	started := time.Now().UTC()
+	var windowErr error
 	loadErr := r.applyLoad(plan)
 	if loadErr != nil && !r.owns {
 		// The load namespace was refused, so there is nothing of this run's
@@ -278,7 +345,7 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		// measurement of a failed load is void either way, so restarting
 		// real workloads for it would be disruption bought for nothing.
 		r.result.Actions = issueActions(r.ctx, r.def.Targets)
-		r.observeAfterActions()
+		windowErr = r.observeAfterActions()
 	}
 	r.sampleLoad(started)
 	observers.stop()
@@ -287,6 +354,12 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 	r.result.Conditions = evaluateConditions(r.def.Entry.PassConditions, observers.readings())
 	if loadErr != nil {
 		return r.result, loadErr
+	}
+	// Ordered ahead of the conditions because a cut-short window is why the
+	// conditions read the way they do: reporting them as the reason would
+	// name a symptom of the run having stopped watching.
+	if windowErr != nil {
+		return r.result, windowErr
 	}
 	return r.result, unmetConditionsError(r.result.Conditions)
 }

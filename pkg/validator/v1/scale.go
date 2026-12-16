@@ -415,9 +415,16 @@ func (e ScaleEntry) windowProblems() []string {
 	case len(e.DisruptiveActions) > 0 && e.ObservationWindow <= 0:
 		problems = append(problems,
 			"observationWindow is required and must be positive when the scenario declares a disruptive action")
-	case e.ObservationWindow > e.Timeout:
+	case e.ObservationWindow >= e.Timeout:
+		// Equal is rejected, not only longer. The window starts once the
+		// load is in and the actions are issued, so a window given the
+		// whole timeout cannot run its course however fast the cluster is.
+		// Nothing here can know how long the load will take, so this rules
+		// out the one case that is impossible by arithmetic rather than
+		// promising the rest will fit.
 		problems = append(problems, fmt.Sprintf(
-			"observationWindow %s is longer than the scenario's own timeout %s", e.ObservationWindow, e.Timeout))
+			"observationWindow %s leaves nothing of the scenario's own timeout %s to reach it in",
+			e.ObservationWindow, e.Timeout))
 	}
 	return problems
 }

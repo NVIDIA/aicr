@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator/ctrf"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 )
@@ -296,5 +297,128 @@ func readyPod(namespace, name string) *corev1.Pod {
 			Phase:      corev1.PodRunning,
 			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
 		},
+	}
+}
+
+// TestObserveAfterActions covers the wait that makes a disruption
+// measurable, including the case the window exists to rule out: a run that
+// stopped watching before the effect could arrive must not reach the
+// conditions, because the observers would report a complete observation of a
+// period in which nothing had happened yet.
+func TestObserveAfterActions(t *testing.T) {
+	issued := []ctrf.ScaleActionResult{{Operation: "restart", Target: "ns/Deployment/d", IssuedAt: "2026-01-01T00:00:00Z"}}
+	refused := []ctrf.ScaleActionResult{{Operation: "restart", Target: "ns/Deployment/d"}}
+
+	tests := []struct {
+		name     string
+		window   time.Duration
+		actions  []ctrf.ScaleActionResult
+		dead     bool
+		wantErr  bool
+		wantCode errors.ErrorCode
+	}{
+		{"a window with an issued action is waited out", time.Millisecond, issued, false, false, ""},
+		{"no window is not waited on", 0, issued, false, false, ""},
+		{"no action issued is nothing to wait for", time.Hour, refused, false, false, ""},
+		{"no action at all is nothing to wait for", time.Hour, nil, false, false, ""},
+		{"an expired deadline cuts the window short", time.Hour, issued, true, true, errors.ErrCodeTimeout},
+		{"an interrupted run cuts the window short", time.Hour, issued, true, true, errors.ErrCodeCanceled},
+		// A dead context must not turn a run with nothing to watch into a
+		// failure: the guard is read before the wait, not after it.
+		{"a dead context with no action issued is still no wait", time.Hour, refused, true, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.dead {
+				if tt.wantCode == errors.ErrCodeTimeout {
+					// A deadline that has already passed, which is what the
+					// check's own timeout expiring looks like from here.
+					var deadlined context.CancelFunc
+					ctx, deadlined = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+					defer deadlined()
+				} else {
+					cancel()
+				}
+			}
+			r := &scaleRun{
+				ctx:    &validators.Context{Ctx: ctx, Cancel: cancel},
+				def:    v1.ScaleDefinition{Entry: v1.ScaleEntry{ObservationWindow: tt.window}},
+				result: &ctrf.ScaleResult{Actions: tt.actions},
+			}
+			err := r.observeAfterActions()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("observeAfterActions() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			}
+		})
+	}
+}
+
+// TestTargetsMatchActions covers the gate between the entry the pod
+// validates and the targets it actually disrupts. The dangerous direction is
+// a definition that disrupts LESS than it declares: that run reaches the
+// conditions with an untouched cluster, which reads as a pass.
+func TestTargetsMatchActions(t *testing.T) {
+	action := v1.DisruptiveAction{
+		Operation: v1.ScaleOperationRestart,
+		Target:    "component:nfd/Deployment/nfd-master",
+	}
+	resolved := v1.ResolvedScaleTarget{
+		Operation:    v1.ScaleOperationRestart,
+		ComponentRef: "nfd",
+		Namespace:    "node-feature-discovery",
+		Kind:         v1.ScaleTargetDeployment,
+		Name:         "nfd-master",
+	}
+	second := action
+	second.Target = "component:nfd/Deployment/nfd-worker"
+	secondResolved := resolved
+	secondResolved.Name = "nfd-worker"
+
+	tests := []struct {
+		name    string
+		actions []v1.DisruptiveAction
+		targets []v1.ResolvedScaleTarget
+		want    string
+	}{
+		{"a matching pair", []v1.DisruptiveAction{action}, []v1.ResolvedScaleTarget{resolved}, ""},
+		{"no actions and no targets", nil, nil, ""},
+		{"in declaration order", []v1.DisruptiveAction{action, second},
+			[]v1.ResolvedScaleTarget{resolved, secondResolved}, ""},
+		{"an action with no target resolved", []v1.DisruptiveAction{action}, nil,
+			"resolves 0 disruptive targets for 1 declared actions"},
+		{"a truncated target list", []v1.DisruptiveAction{action, second},
+			[]v1.ResolvedScaleTarget{resolved}, "resolves 1 disruptive targets for 2 declared actions"},
+		{"a target the entry never declared", nil, []v1.ResolvedScaleTarget{resolved},
+			"resolves 1 disruptive targets for 0 declared actions"},
+		{"a target swapped for another workload", []v1.DisruptiveAction{action},
+			[]v1.ResolvedScaleTarget{secondResolved}, "disruptiveActions[0] declares"},
+		{"targets out of declaration order", []v1.DisruptiveAction{action, second},
+			[]v1.ResolvedScaleTarget{secondResolved, resolved}, "resolved target 0 is"},
+		{"a target under another component", []v1.DisruptiveAction{action},
+			[]v1.ResolvedScaleTarget{{
+				Operation: v1.ScaleOperationRestart, ComponentRef: "other",
+				Namespace: "other", Kind: v1.ScaleTargetDeployment, Name: "nfd-master",
+			}}, "resolved target 0 is"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			def := v1.ScaleDefinition{
+				Entry:   v1.ScaleEntry{DisruptiveActions: tt.actions},
+				Targets: tt.targets,
+			}
+			err := targetsMatchActions(def)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("targetsMatchActions() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
 	}
 }

@@ -1239,7 +1239,9 @@ and `nodeSelection` are rejected.
 In this release the phase validates the contract and does not run scenarios.
 Before any cluster object is created it checks that the recipe opts in, that
 every check names a scale entry in the validator catalog (including entries
-from `--data`), that each entry declares its disruptive actions, that every
+from `--data`), that each entry declares its disruptive actions, that an
+entry declaring any of them also declares the `observationWindow` it watches
+for their effect in and that one declaring none does not, that every
 component it references is present and enabled in the recipe, and that its
 timeout envelope (the timeout plus 9m05s of Job, termination and cleanup
 overhead) stays strictly below the 75-minute operation budget, so the timeout
@@ -1262,9 +1264,9 @@ the preflight aggregates every problem and returns before it logs. On a live run
 the blocks are preceded by a warning that no runner ships in
 this build, because the run prints its plan and then fails closed without
 performing any of it. The block itself holds the scenario name, its
-effective-definition digest, the runner and interpretation version, and each
-operation with the namespace, kind and name it would act on (a scenario that
-declares none says so). The declaration describes intended writes without
+effective-definition digest, the runner and interpretation version, the
+observation window, and each operation with the namespace, kind and name it
+would act on (a scenario that declares none says so, and prints no window). The declaration describes intended writes without
 restricting them, so read it before running a scenario on a cluster you care
 about. The digest is `sha256:<hex>` over a versioned serialization of the entry, the
 content of any referenced runner config and the resolved targets; editing a
