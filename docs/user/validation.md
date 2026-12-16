@@ -1310,7 +1310,7 @@ It narrows the **run**, not the recipe: every other consumer of that recipe
 still gets the check, which is why this is not expressed as a recipe edit.
 
 The scale phase does not accept it. `--skip-check` with `--phase scale` is
-rejected with `INVALID_REQUEST` before anything else, because a scale scenario
+rejected with `INVALID_REQUEST` before any cluster contact, because a scale scenario
 is opted into by name and withholding one leaves the phase nothing to narrow;
 remove it from `validation.scale.checks` instead (see
 [Scale checks](#scale-checks-preview)).

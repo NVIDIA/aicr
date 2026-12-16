@@ -150,11 +150,16 @@ func planCheckNamespaces(
 			// under its run; a candidate with no RunID would wait under the
 			// empty key and never be kept by a Job that appears.
 			obj.RunID = ns.Labels[labels.RunID]
-			if live[obj.RunID] {
-				// Age says nothing while the run is still going, and the pod
-				// guard below is vacuous for a namespace holding no pods, so
-				// this is the only thing standing between a running scale
-				// scenario and the deletion of the load it is measuring.
+			if waitsForQuiet(&obj) && live[obj.RunID] {
+				// Scale load namespaces only. Age says nothing while the run
+				// is still going, and the pod guard below is vacuous for a
+				// namespace holding no pods, so this is the only thing
+				// standing between a running scale scenario and the deletion
+				// of the load it is measuring. Every other check namespace
+				// keeps the age-and-pods guard alone: the deployment probe
+				// stamps a run ID on its namespace too, and a Job that has
+				// finished but not yet aged out of its TTL would otherwise
+				// pin leaked residue this sweep exists to reclaim.
 				obj.Status = StatusSkipped
 				obj.Reason = "run " + obj.RunID + " still has a validator Job"
 				break

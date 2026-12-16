@@ -116,7 +116,10 @@ of `Deployment`, `StatefulSet` or `DaemonSet`. The namespace is never written
 in the target: it is resolved from the recipe's `componentRefs`, so a scenario
 cannot name a namespace the recipe does not deploy into. The preflight
 resolves every target offline and rejects a component that is missing,
-disabled, or has no resolved namespace.
+disabled, or has no resolved namespace. A `componentReady` prerequisite and a
+`podLifecycle` or `readyTransition` observation resolve by the same rule, for
+the same reason: readiness is read from the component's workload, and a
+component the recipe never gave a namespace is one nothing can look for.
 
 When every selected scenario passes, the run logs one block per scenario
 before any Job exists: the scenario name, its definition digest, the runner and
@@ -129,7 +132,7 @@ preflight aggregates every problem and returns before it logs.
 
 Each scenario has an effective-definition digest, `sha256:<hex>` over a
 versioned deterministic serialization of the catalog entry, the content of
-`runner.configRef` (the bytes, never the path), and the resolved targets. The
+`runner.configRef` (the bytes, not only the path), and the resolved targets. The
 version stamp is hashed with them, so a later change to what a definition
 contains cannot produce the old digest for new content. It
 is stable across runs and processes, and it changes whenever any of those
