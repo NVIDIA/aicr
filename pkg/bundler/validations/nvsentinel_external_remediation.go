@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -315,12 +316,12 @@ func extRemediationActionViolations(key string, action, templates map[string]any
 			fail("%s action %q has %s %q, not %q -- %s", extRemediationKind, key, r.field, got, r.want, r.why)
 		}
 	}
-	if ns := action["namespace"]; helmTruthy(ns) {
+	if ns := action["namespace"]; helm.Truthy(ns) {
 		fail("%s action %q sets namespace %q -- the CRD is cluster-scoped, and NVSentinel's external remediation "+
 			"contract says not to set namespace for this action (docs/tutorials/integrating-external-remediation.md). "+
 			"Remove it", extRemediationKind, key, renderedString(ns))
 	}
-	if scope := action["impactedEntityScope"]; helmTruthy(scope) {
+	if scope := action["impactedEntityScope"]; helm.Truthy(scope) {
 		fail("%s action %q sets impactedEntityScope %q -- the release taint covers the whole node, so one "+
 			"request per entity would conflict on it. Remove it", extRemediationKind, key, renderedString(scope))
 	}
@@ -431,10 +432,10 @@ func objectMonitorPolicies(ctx context.Context, values map[string]any) ([]object
 		if p.label == `""` {
 			p.label = fmt.Sprintf("%s[%d]", objectMonitorPoliciesPath, i)
 		}
-		if action := event["customRecommendedAction"]; helmTruthy(action) {
+		if action := event["customRecommendedAction"]; helm.Truthy(action) {
 			p.action = renderedString(action)
 		}
-		if strategy := event["processingStrategy"]; helmTruthy(strategy) {
+		if strategy := event["processingStrategy"]; helm.Truthy(strategy) {
 			p.strategy = renderedString(strategy)
 		}
 		if p.strategy == processingStrategyUnspecified {

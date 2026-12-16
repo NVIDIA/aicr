@@ -562,6 +562,12 @@ func TestCheckNVSentinelSlurmCustomDrainCoherent(t *testing.T) {
 			wantBlocked: "accounting.podSpec.nodeSelector renders no node selector",
 		},
 		{
+			name: "accounting enabled by a non-bool value Helm treats as true, its selector opted out → blocked",
+			recipeResult: result(ok, slinkyWith(map[string]any{"accounting": map[string]any{
+				"enabled": "true", "podSpec": map[string]any{"nodeSelector": map[string]any{}}}}), plugin("slurm")),
+			wantBlocked: "accounting.podSpec.nodeSelector renders no node selector",
+		},
+		{
 			name: "MariaDB in the Slurm namespace opted out → blocked",
 			recipeResult: result(ok, slinky, plugin("slurm"), recipe.ComponentRef{Name: slurmAccountingMariaDBComponent,
 				Namespace: "slurm", Overrides: map[string]any{"mariadb": map[string]any{"nodeSelector": map[string]any{}}}}),

@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/bundler/drainscope"
 	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -132,7 +133,7 @@ func CheckNVSentinelSlurmCustomDrainCoherent(ctx context.Context, componentName 
 	slinky := union.GetComponentRef(slinkySlurmComponent)
 	slinkyDeployed := slinky != nil && !componentDisabled(slinky, bundlerConfig, slinkyKeys)
 	customDrainRaw, _ := component.GetValueByPath(values, nodeDrainerCustomDrainEnabledPath)
-	customDrain := helmTruthy(customDrainRaw)
+	customDrain := helm.Truthy(customDrainRaw)
 	if slinky == nil && !customDrain {
 		return nil, nil
 	}
@@ -341,7 +342,7 @@ func slurmControlPlacementViolations(ctx context.Context, union *recipe.RecipeRe
 	var control []placed
 	for _, path := range slinkySlurmControlSelectorPaths {
 		if path == slurmAccountingSelectorPath {
-			if raw, _ := component.GetValueByPath(slinkyValues, slinkySlurmAccountingEnabledPath); !helmTruthy(raw) {
+			if raw, _ := component.GetValueByPath(slinkyValues, slinkySlurmAccountingEnabledPath); !helm.Truthy(raw) {
 				continue
 			}
 		}
