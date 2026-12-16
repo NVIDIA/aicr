@@ -275,7 +275,6 @@ func resolveValidateShared(
 // actions, with a warning that the run executes them. There is no interactive
 // confirmation and no --allow-disruptive, because a prompt breaks every CI
 // lane that would run this.
-// ASSUMED, NOT SETTLED (plan Q5).
 func scalePreflight(
 	ctx context.Context,
 	client *aicr.Client,
@@ -328,13 +327,8 @@ type scaleRunOptions struct {
 //
 // That an omitted environment is allowed at all under --no-cluster is the
 // validator's rule, not this one: a run that measures nothing records nothing.
-// ASSUMED, NOT SETTLED (plan Q2).
 func resolveScaleRunOptions(cmd *cli.Command, opts aicr.ValidateSettings) (scaleRunOptions, error) {
 	environment := stringFlagOrConfig(cmd, flagEnvironment, opts.ScaleEnvironment)
-	if environment != "" && strings.TrimSpace(environment) == "" {
-		return scaleRunOptions{}, errors.New(errors.ErrCodeInvalidRequest,
-			"--environment (or spec.validate.scale.environment) is blank: it names the cluster the scale run is measured on")
-	}
 	selector, err := resolveNodeSelector(cmd, flagScaleRunnerNodeSelector, opts.ScaleRunnerNodeSelector)
 	if err != nil {
 		return scaleRunOptions{}, err
@@ -391,6 +385,15 @@ type scaleFlagInputs struct {
 func validateScaleFlags(phases []validator.Phase, in scaleFlagInputs) error {
 	if !isScaleOnly(phases) {
 		return scaleOnlyFlagsRejected(in)
+	}
+	// After the phase gate, so a blank value on another phase is diagnosed as
+	// the wrong phase rather than as a bad environment. The validator owns
+	// the rest of the rule (length, single line, control characters); this
+	// one is here because a value the shell expanded to spaces is the typo a
+	// scale operator makes, and an unset environment means something else.
+	if in.environment != "" && strings.TrimSpace(in.environment) == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--environment (or spec.validate.scale.environment) is blank: it names the cluster the scale run is measured on")
 	}
 	if in.explicitAttest || in.evidence != nil {
 		return scaleEvidenceRejected()

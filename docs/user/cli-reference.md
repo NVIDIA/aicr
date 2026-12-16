@@ -1605,10 +1605,10 @@ spec:
       noCluster: false
       noCleanup: false
       timeout: 10m                       # live-capture agent Job only; inert when input.snapshot is set
-    scale:                               # --phase scale only; rejected for any other selection
-      environment: "eks us-east-1 aicr-scale-lab"  # --environment; required for a live scale run
-      runnerNodeSelector:                # --scale-runner-node-selector; places the runner pod alone
-        my-org/scale-runner: "true"
+    # scale:                           # --phase scale only; a non-empty value here is
+    #   environment: "eks us-east-1 aicr-scale-lab"  # rejected for any other selection, so it
+    #   runnerNodeSelector:              # cannot share a document with the phases above.
+    #     my-org/scale-runner: "true"    # See the scale-lane example below.
     evidence:
       cncf:                              # --evidence-dir / --cncf-submission; the two require each other
         dir: ./out/cncf                  # absent or empty; written only when the submission is complete

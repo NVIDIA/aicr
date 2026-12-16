@@ -483,8 +483,14 @@ and name before the first Job starts.
   exists to keep a disruptive runner off the nodes under test. It places the
   runner pod alone; the load is scheduled by the cluster, which is what makes a
   scenario a measurement of the cluster rather than of one node. The scale
-  phase ignores `WithValidationNodeSelector` and `WithValidationTolerations`,
-  which it never forwards to generated load.
+  phase *rejects* `WithValidationNodeSelector` with `ErrCodeInvalidRequest`
+  rather than ignoring it, so a caller that meant the runner selector is told
+  so. `WithValidationTolerations` is ignored: it reaches no scale pod, and
+  cannot be checked for the same reason, since the client defaults it to
+  tolerate-all and a non-empty value does not say the caller set one. The
+  runner pod itself carries no tolerations, unlike every other validator Job:
+  a disruptive runner must not land on a tainted node by accident, and a
+  Pending Job on a fully tainted cluster is the honest failure.
 
 `WithValidationPhases` is accepted only as `PhaseScale`; anything else is
 `ErrCodeInvalidRequest`. The returned status is the phase's, not a scenario's
