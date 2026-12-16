@@ -146,6 +146,13 @@ scale:
     prerequisites:
       - kind: componentReady
         componentRef: absent
+  - name: needs-nons-ready
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+    prerequisites:
+      - kind: componentReady
+        componentRef: nons
   - name: restarts-alpha
     timeout: 30m
     runner: {type: kube-burner}
@@ -267,6 +274,8 @@ func TestPreflightScale(t *testing.T) {
 		{"satisfiable prerequisite", scaleRecipeInput("needs-alpha-ready"), nil, ""},
 		{"prerequisite on a component the recipe lacks", scaleRecipeInput("needs-absent-ready"), nil,
 			`componentReady prerequisite on component "absent" which is not in the recipe`},
+		{"prerequisite on a component with no resolved namespace", scaleRecipeInput("needs-nons-ready"), nil,
+			`componentReady prerequisite on component "nons" which has no resolved namespace`},
 		{"resolvable disruptive target", scaleRecipeInput("restarts-alpha"), nil, ""},
 		{"target component missing from the recipe", scaleRecipeInput("restarts-absent"), nil,
 			`disruptiveActions[0] targets component "absent" which is not in the recipe`},

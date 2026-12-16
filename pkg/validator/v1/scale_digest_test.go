@@ -52,7 +52,15 @@ func digestEntry() ScaleEntry {
 		{Name: "nodes", Unit: "count", Source: ScaleMeasurementFromObservation},
 		{Name: "podLatencyP99", Unit: "ms", Source: ScaleMeasurementFromRunner},
 	}
-	e.Observations = []ScaleObservation{{Name: "o", Kind: ScaleObservationPodLifecycle, ComponentRef: "nfd"}}
+	e.Observations = []ScaleObservation{
+		{
+			Name:         "o",
+			Kind:         ScaleObservationPodLifecycle,
+			ComponentRef: "nfd",
+			PodSelector:  map[string]string{"app": "nfd-master"},
+		},
+		{Name: "m", Kind: ScaleObservationRunnerMeasurement, Measurement: "podLatencyP99"},
+	}
 	e.PassConditions = []ScaleCondition{{Observation: "o", Field: "oomKills", Value: "== 0"}}
 	e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
 	return e
@@ -108,6 +116,8 @@ func TestScaleDefinitionDigestCoversEveryInput(t *testing.T) {
 		{"pass condition threshold", func(d *ScaleDefinition) { d.Entry.PassConditions[0].Value = "<= 1" }},
 		{"pass condition field", func(d *ScaleDefinition) { d.Entry.PassConditions[0].Field = "restarts" }},
 		{"observation kind", func(d *ScaleDefinition) { d.Entry.Observations[0].Kind = ScaleObservationReadyTransition }},
+		{"observation pod selector", func(d *ScaleDefinition) { d.Entry.Observations[0].PodSelector["app"] = "nfd-worker" }},
+		{"observation measurement", func(d *ScaleDefinition) { d.Entry.Observations[1].Measurement = "nodes" }},
 		{"inlined runner config content", func(d *ScaleDefinition) { d.RunnerConfig = "qps: 21\n" }},
 		{"inline runner config value", func(d *ScaleDefinition) { d.Entry.Runner.Config["a"] = 9 }},
 		{"load", func(d *ScaleDefinition) { d.Entry.Load["qps"] = 21 }},
@@ -171,5 +181,26 @@ func TestScaleDefinitionBytesIsWhatTheDigestHashes(t *testing.T) {
 	}
 	if string(raw) != string(again) {
 		t.Errorf("serialization is not byte-stable:\n%s\n---\n%s", raw, again)
+	}
+}
+
+// TestNewScaleDefinitionClonesTheEntry pins that a definition cannot drift
+// from the digest taken over it. The entry's free-form maps are shared with
+// the loaded catalog, so a definition holding the caller's entry would
+// describe whatever that entry became, while the digest beside it still
+// described what it was.
+func TestNewScaleDefinitionClonesTheEntry(t *testing.T) {
+	entry := digestEntry()
+	def := NewScaleDefinition(entry, "qps: 20\n", digestTargets())
+	before := digestOf(t, def)
+
+	entry.Load["qps"] = 21
+	entry.Observations[0].PodSelector["app"] = "nfd-worker"
+
+	if got := digestOf(t, def); got != before {
+		t.Errorf("digest changed to %q after mutating the caller's entry, want %q", got, before)
+	}
+	if got := def.Entry.Load["qps"]; got != 20 {
+		t.Errorf("definition load qps = %v, want 20: the definition aliases the caller's entry", got)
 	}
 }

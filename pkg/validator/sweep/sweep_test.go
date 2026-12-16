@@ -2243,7 +2243,7 @@ func TestAcceptScaleLoadNamespace(t *testing.T) {
 		{"a trailing iteration of zero", owned + "-0", nil, false},
 		{"a zero-padded iteration", owned + "-01", nil, false},
 		{"a non-numeric iteration", owned + "-x", nil, false},
-		{"an over-long iteration", owned + "-1234567", nil, false},
+		{"an iteration past the label limit", owned + "-1" + strings.Repeat("0", v1.ScaleMaxIterationDigits), nil, false},
 		{"a nested name", owned + "-1-2", nil, false},
 	}
 	for _, tt := range tests {
@@ -2286,6 +2286,20 @@ func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
 // pods, so namespaceHasLivePods reports false for a namespace a run is at that
 // moment measuring; without the run-liveness check the sweeper would delete
 // the load out from under it.
+// TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted scopes the Job guard
+// above to the scale family. The deployment probe stamps a run ID on its own
+// namespace too, and liveRunIDs counts a Job that has finished but not yet
+// aged out of its TTL, so extending the guard to every check namespace would
+// hold back the leaked residue this sweep exists to reclaim — and hold it
+// back under a reason that says the run is still going.
+func TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(defaults.GPUTestNamespacePrefix+hexToken32a, hexToken32a, old)
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", ns.Labels[labels.RunID])})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+}
+
 func TestScaleLoadNamespaceOfALiveRunIsNeverDeleted(t *testing.T) {
 	noSettle(t)
 	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)

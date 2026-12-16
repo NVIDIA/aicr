@@ -474,6 +474,15 @@ func (e ScaleEntry) prerequisiteProblems() []string {
 			if p.ComponentRef != "" {
 				problems = append(problems, fmt.Sprintf("prerequisites[%d]: kind %s does not take a componentRef", i, p.Kind))
 			}
+			// Nothing resolves an API group offline, and a prerequisite a
+			// cluster does not meet makes the scenario skipped rather than
+			// failed, so a misspelled group would read as a cluster that
+			// lacks it instead of as the typo it is. Empty stays legal: it
+			// names the core group.
+			if p.APIGroup != "" && !scaleName(p.APIGroup) {
+				problems = append(problems, fmt.Sprintf(
+					"prerequisites[%d]: kind %s requires an apiGroup that is a lowercase RFC 1123 subdomain", i, p.Kind))
+			}
 		case ScalePrerequisiteSnapshot:
 			if p.ComponentRef != "" || p.APIGroup != "" {
 				problems = append(problems, fmt.Sprintf(

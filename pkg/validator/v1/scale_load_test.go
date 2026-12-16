@@ -16,7 +16,9 @@ package v1
 
 import (
 	"maps"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,7 +119,8 @@ func TestIsScaleLoadNamespace(t *testing.T) {
 		{"zero iteration spelled out", owned + "-0", loadRunID, loadCheck, false},
 		{"zero-padded iteration", owned + "-007", loadRunID, loadCheck, false},
 		{"iteration with a sign", owned + "--1", loadRunID, loadCheck, false},
-		{"over-long iteration", owned + "-1234567", loadRunID, loadCheck, false},
+		{"an iteration past the label limit", owned + "-1" + strings.Repeat("0", ScaleMaxIterationDigits), loadRunID, loadCheck, false},
+		{"an iteration no sane scenario reaches but the producer can emit", owned + "-1234567", loadRunID, loadCheck, true},
 		{"two iterations", owned + "-1-2", loadRunID, loadCheck, false},
 		{"uppercase", strings.ToUpper(owned), loadRunID, loadCheck, false},
 		{"empty name", "", loadRunID, loadCheck, false},
@@ -207,5 +210,24 @@ func TestScaleLoadNamespaceLabelsAreComplete(t *testing.T) {
 	long := ScaleLoadNamespaceLabels(loadRunID, token, strings.Repeat("a", 500))
 	if len(long[labels.ScaleCheck]) != ScaleCheckHashLen {
 		t.Errorf("scale-check label = %q, want %d characters", long[labels.ScaleCheck], ScaleCheckHashLen)
+	}
+}
+
+// TestEveryProducedScaleLoadNamespaceIsRecognized pins the asymmetry that
+// matters most on this path: a name ScaleLoadNamespace emits but
+// IsScaleLoadNamespace refuses belongs to a namespace no guard accepts, so
+// the run that created it can never reclaim it.
+func TestEveryProducedScaleLoadNamespaceIsRecognized(t *testing.T) {
+	iterations := []int{0, 1, 9, 10, 999999, 1000000, 1 << 40, math.MaxInt64}
+	for _, iteration := range iterations {
+		t.Run(strconv.Itoa(iteration), func(t *testing.T) {
+			name := ScaleLoadNamespace(loadRunID, loadCheck, iteration)
+			if len(name) > 63 {
+				t.Fatalf("namespace %q is %d characters, past the DNS label limit", name, len(name))
+			}
+			if !IsScaleLoadNamespace(name, loadRunID, loadCheck) {
+				t.Errorf("IsScaleLoadNamespace(%q) = false, want true: the run cannot reclaim its own namespace", name)
+			}
+		})
 	}
 }
