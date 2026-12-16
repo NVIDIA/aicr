@@ -392,7 +392,7 @@ func firstPoolDifference(a, b ComponentRef) string {
 	return differentPoolPath(a.Overrides, b.Overrides, "")
 }
 func differentPoolPath(a, b map[string]any, prefix string) string {
-	keys := make([]string, 0, len(a)+len(b))
+	keys := make([]string, 0, len(a))
 	for k := range a {
 		keys = append(keys, k)
 	}
