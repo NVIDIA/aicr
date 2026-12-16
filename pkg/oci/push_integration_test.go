@@ -31,10 +31,9 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// TestOCIPackagingIntegration packs the output of the real DefaultBundler into an
-// OCI layout with the test packaging helper. It checks that the bundler wrote the
-// bundle files, then the manifest's artifact type, its single layer and the
-// bundle files it holds.
+// TestOCIPackagingIntegration packages the output of the real DefaultBundler with
+// Package. It checks the files the bundler wrote, the manifest's artifact type,
+// its single layer and the files that layer holds.
 func TestOCIPackagingIntegration(t *testing.T) {
 	ctx := context.Background()
 
@@ -85,14 +84,23 @@ func TestOCIPackagingIntegration(t *testing.T) {
 
 	t.Logf("Bundler created %d files in %s", output.TotalFiles, bundleOutputDir)
 
-	tag := "v1.0.0-integration-test"
-	ociResult := oci.PackageToOCILayoutForTest(t, ctx, bundleOutputDir, tag)
-
-	if ociResult.Digest == "" {
-		t.Error("Pushed manifest has empty digest")
+	ociResult, err := oci.Package(ctx, oci.PackageOptions{
+		SourceDir:  bundleOutputDir,
+		OutputDir:  t.TempDir(),
+		Registry:   "ghcr.io",
+		Repository: "test/repo",
+		Tag:        "v1.0.0-integration-test",
+	})
+	if err != nil {
+		t.Fatalf("Package() error = %v", err)
 	}
 
-	manifestData, err := os.ReadFile(ociResult.ManifestPath)
+	if ociResult.Digest == "" || ociResult.Descriptor.Digest.String() != ociResult.Digest {
+		t.Fatalf("Package() result digest = %q, descriptor digest = %q", ociResult.Digest, ociResult.Descriptor.Digest)
+	}
+
+	manifestPath := filepath.Join(ociResult.StorePath, "blobs", "sha256", ociResult.Descriptor.Digest.Encoded())
+	manifestData, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("Failed to read manifest: %v", err)
 	}
@@ -102,15 +110,16 @@ func TestOCIPackagingIntegration(t *testing.T) {
 		t.Fatalf("Failed to unmarshal manifest: %v", unmarshalErr)
 	}
 
-	if manifest.ArtifactType != oci.ArtifactTypeForTest {
-		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, oci.ArtifactTypeForTest)
+	const wantArtifactType = "application/vnd.nvidia.aicr.artifact"
+	if manifest.ArtifactType != wantArtifactType {
+		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, wantArtifactType)
 	}
 
 	if len(manifest.Layers) != 1 {
 		t.Fatalf("Manifest has %d layers, want 1", len(manifest.Layers))
 	}
 
-	extractedFiles := oci.ExtractFilesFromOCIArtifactForTest(t, ociResult.LayoutDir, ociResult.Digest)
+	extractedFiles := oci.ExtractFilesFromOCIArtifactForTest(t, ociResult.StorePath, ociResult.Digest)
 
 	fileNames := make([]string, 0, len(extractedFiles))
 	for name := range extractedFiles {

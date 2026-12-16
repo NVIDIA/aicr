@@ -14,12 +14,6 @@
 
 package oci
 
-// PackageToOCILayoutForTest exposes packageToOCILayout to the external test package.
-var PackageToOCILayoutForTest = packageToOCILayout
-
 // ExtractFilesFromOCIArtifactForTest exposes extractFilesFromOCIArtifact to the
 // external test package.
 var ExtractFilesFromOCIArtifactForTest = extractFilesFromOCIArtifact
-
-// ArtifactTypeForTest is the OCI artifact type of AICR artifacts.
-const ArtifactTypeForTest = artifactType
