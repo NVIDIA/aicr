@@ -10,6 +10,10 @@
 - **2026-11-12** ([#3791](https://github.com/NVIDIA/aicr/pull/3791)) —
   Added workload series and monitor namespaces to the runtime metrics
   contract so conformance checks can measure their own probe workloads.
+- **2026-11-13** ([#3555](https://github.com/NVIDIA/aicr/pull/3555)) —
+  Clarified that by default, runtime Prometheus loads no rules, probes,
+  or scrape configurations and stores only declared and bundle-supplied
+  series.
 - **2026-11-16** ([#3850](https://github.com/NVIDIA/aicr/pull/3850)) —
   Lowered CPU requests to fit small system pools and adjusted HPA targets
   to preserve collector scale-out thresholds.
