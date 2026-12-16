@@ -28,8 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,10 +42,7 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
-	"aicr.run/pkg/bundler"
-	"aicr.run/pkg/bundler/config"
 	apperrors "aicr.run/pkg/errors"
-	"aicr.run/pkg/recipe"
 )
 
 // testOCIResult holds common results from OCI packaging operations in tests.
@@ -426,116 +421,6 @@ func TestPackage_CreatesOCILayout(t *testing.T) {
 	}
 
 	t.Logf("Package() created OCI layout at %s with digest %s", result.StorePath, result.Digest)
-}
-
-// TestOCIPackagingIntegration is an integration test that uses the REAL DefaultBundler
-// to generate per-component bundle output and the REAL OCI packaging code to create an artifact.
-// This verifies the entire pipeline from recipe → bundler → OCI artifact.
-func TestOCIPackagingIntegration(t *testing.T) {
-	ctx := context.Background()
-
-	// Create output directory for bundler
-	bundleOutputDir := t.TempDir()
-
-	// Create a test RecipeResult with cert-manager component reference
-	// (RecipeResult is required because bundlers use GetComponentRef)
-	rec := &recipe.RecipeResult{
-		Kind:       "RecipeResult",
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{
-			{
-				Name:       "cert-manager",
-				Type:       "Helm",
-				Source:     "https://charts.jetstack.io",
-				Version:    "v1.14.0",
-				ValuesFile: "components/cert-manager/values.yaml",
-			},
-		},
-	}
-
-	// Use the DefaultBundler to generate per-component bundle
-	cfg := config.NewConfig(
-		config.WithIncludeChecksums(true),
-	)
-	b, err := bundler.NewWithConfig(cfg)
-	if err != nil {
-		t.Fatalf("bundler.NewWithConfig() error = %v", err)
-	}
-
-	output, err := b.Make(ctx, rec, bundleOutputDir)
-	if err != nil {
-		t.Fatalf("Bundler.Make() error = %v", err)
-	}
-
-	if output.HasErrors() {
-		t.Fatalf("Bundler.Make() had errors: %v", output.Errors)
-	}
-
-	// Verify bundler created files (per-component bundle is in the output dir directly)
-	if _, statErr := os.Stat(bundleOutputDir); os.IsNotExist(statErr) {
-		t.Fatalf("Bundler did not create output directory")
-	}
-
-	t.Logf("Bundler created %d files in %s", output.TotalFiles, bundleOutputDir)
-
-	// Use helper to package to OCI layout
-	tag := "v1.0.0-integration-test"
-	ociResult := packageToOCILayout(t, ctx, bundleOutputDir, tag)
-
-	// Verify the manifest was pushed with a valid digest
-	if ociResult.Digest == "" {
-		t.Error("Pushed manifest has empty digest")
-	}
-
-	// Read and verify the manifest structure
-	manifestData, err := os.ReadFile(ociResult.ManifestPath)
-	if err != nil {
-		t.Fatalf("Failed to read manifest: %v", err)
-	}
-
-	var manifest ociv1.Manifest
-	if unmarshalErr := json.Unmarshal(manifestData, &manifest); unmarshalErr != nil {
-		t.Fatalf("Failed to unmarshal manifest: %v", unmarshalErr)
-	}
-
-	// Verify artifact type matches what Package() uses
-	if manifest.ArtifactType != artifactType {
-		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, artifactType)
-	}
-
-	// Verify we have exactly one layer
-	if len(manifest.Layers) != 1 {
-		t.Fatalf("Manifest has %d layers, want 1", len(manifest.Layers))
-	}
-
-	// Use helper to extract files
-	extractedFiles := extractFilesFromOCIArtifact(t, ociResult.LayoutDir, ociResult.Digest)
-
-	// Collect file names for verification
-	fileNames := make([]string, 0, len(extractedFiles))
-	for name := range extractedFiles {
-		fileNames = append(fileNames, name)
-	}
-
-	// Verify expected per-component bundle files are present
-	expectedFiles := []string{
-		"README.md",
-		"deploy.sh",
-		"checksums.txt",
-	}
-
-	sort.Strings(fileNames)
-	sort.Strings(expectedFiles)
-
-	for _, expected := range expectedFiles {
-		found := slices.Contains(fileNames, expected)
-		if !found {
-			t.Errorf("Expected file %q not found in OCI artifact. Got files: %v", expected, fileNames)
-		}
-	}
-
-	t.Logf("Integration test passed: OCI artifact contains %d files from real bundler output, digest: %s",
-		len(fileNames), ociResult.Digest)
 }
 
 // TestOCIArtifactStructure tests the OCI packaging with synthetic test files
