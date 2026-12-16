@@ -50,7 +50,7 @@ case "$1 $2" in
         case "$4" in
             */recipe.yaml)
                 [[ -f "$4" ]] || { echo "stub: no such file $4" >&2; exit 2; }
-                if [[ -n "${STUB_BUNDLE_DIGEST_FAIL:-}" ]]; then echo "stub bundle digest failure" >&2; exit 2; fi
+                if [[ -n "${STUB_BUNDLE_DIGEST_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO digest early line $n" >&2; done; echo "stub bundle digest failure" >&2; exit 2; fi
                 echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
             *)
                 if [[ -n "${STUB_OVERLAY_FAIL:-}" ]]; then echo "stub overlay digest failure" >&2; exit 2; fi
@@ -274,12 +274,24 @@ STUB_BUNDLE_DIGEST_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_DIGEST_FAILS}
 expect "a failed bundle digest is warned about" "${BUNDLE_DIGEST_FAILS}/log.txt" 'bundle digest failed'
 expect "the warning quotes the digest error" "${BUNDLE_DIGEST_FAILS}/log.txt" 'stub bundle digest failure'
 expect "a failed bundle digest falls back to the overlay" "${BUNDLE_DIGEST_FAILS}/report.md" 'compared: overlay only \(bundle digest failed\)'
+expect "a failed bundle digest prints n/a for the bundle recipe" "${BUNDLE_DIGEST_FAILS}/report.md" 'bundle recipe `n/a`'
+expect_not "the bundle digest warning leaves out the start of the error output" "${BUNDLE_DIGEST_FAILS}/log.txt" 'INFO digest early line 1( |$)'
 
 BUNDLE_NOFILE="${TMP}/bundle-nofile"
 new_repo_edit "${BUNDLE_NOFILE}" site-x
 STUB_BUNDLE_NOFILE=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_NOFILE}"
 expect "a bundle without recipe.yaml is reported as failed" "${BUNDLE_NOFILE}/log.txt" 'bundle failed for'
 expect "a bundle without recipe.yaml falls back to the overlay" "${BUNDLE_NOFILE}/report.md" 'compared: overlay only \(bundle failed\)'
+
+BOTH_FAIL="${TMP}/both-fail"
+new_repo_edit "${BOTH_FAIL}" site-x
+STUB_OVERLAY_FAIL=1 STUB_BUNDLE_DIGEST_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${BOTH_FAIL}"
+expect "no computable digest is reported as such" "${BOTH_FAIL}/report.md" ':warning: could not compute current digest'
+
+FLAG="${TMP}/bundle-flag"
+new_repo_edit "${FLAG}" site-x
+STUB_LOG="${FLAG}/calls.log" run_ok "${FLAG}"
+expect "the default bundle passes the toleration the AKS overlays need" "${FLAG}/calls.log" '^bundle -r .* --accelerated-node-toleration nvidia\.com/gpu:NoSchedule( |$)'
 
 if [[ "${failures}" -ne 0 ]]; then
     echo "recipe-evidence-check: ${failures} case(s) failed" >&2

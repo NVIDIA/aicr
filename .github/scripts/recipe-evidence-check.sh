@@ -5,7 +5,8 @@
 # Recipe-evidence gate: discover leaf overlays affected by a PR diff,
 # then per affected recipe check for an evidence pointer, verify the
 # bundle, and compare its signed digest against the current recipe's
-# canonical digest. Writes a Markdown report; never blocks the PR.
+# canonical digest (the hydrated overlay digest or, for an unprofiled
+# pointer, the default bundle recipe.yaml digest; either counts as current). Writes a Markdown report; never blocks the PR.
 #
 # A recipe is "affected" when the PR touches its overlay, an ancestor
 # overlay in its base chain, a referenced component values file, a
@@ -654,7 +655,7 @@ while IFS= read -r slug; do
         bundle_note_by_profile[$profile_key]="overlay only (profiled pointer)"
       else
         bundle_tmp=$(mktemp -d)
-        if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
+        if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${bundle_tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule >/dev/null 2>"${bundle_tmp}/err" && [[ -f "${bundle_tmp}/bundle/recipe.yaml" ]]; then
           if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${bundle_tmp}/bundle/recipe.yaml" 2>"${bundle_tmp}/derr"); then
             bundle_by_profile[$profile_key]="$b_out"
             bundle_note_by_profile[$profile_key]="overlay and bundle"

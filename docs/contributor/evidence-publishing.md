@@ -422,35 +422,24 @@ signer lands the pointer under a different `<src>` directory.
 The gate reads the committed pointers under `recipes/evidence/`. A pointer carries the
 digest of the recipe its signer validated:
 
-- A pointer made with `aicr validate -r recipes/overlays/<slug>.yaml` (the contributor
-  path above) carries the hydrated overlay digest.
-- A pointer that records a `profile:` signs a snapshot-hydrated recipe. The gate
-  compares it against the overlay hydrated with that profile.
-- A UAT lane validates the bundle's `recipe.yaml` (#2848) and signs that digest. Its
-  evidence is ingested by reference and is not committed, so no committed pointer is
-  known to carry the bundle digest today; the gate accepts it so that such a pointer
-  is not read as stale.
+- A pointer made with `aicr validate -r recipes/overlays/<slug>.yaml` (the contributor path above) carries the hydrated overlay digest.
+- A pointer that records a `profile:` signs a snapshot-hydrated recipe. The gate compares it against the overlay hydrated with that profile.
+- A UAT lane validates the bundle's `recipe.yaml` (#2848) and signs that digest, but lane evidence is ingested by reference and never reaches this gate, so no committed pointer is known to carry the bundle digest today.
 
-The gate computes the hydrated overlay digest (`aicr evidence digest -r <overlay>`) and,
-for an unprofiled pointer, the default bundle's `recipe.yaml` digest (`aicr bundle -r
-<overlay>`), and treats a row as current when the signed digest equals either one. A
-change to the hydrated recipe changes both digests, so the row reads as stale. An edit
-inside a file the recipe references does not: the recipe records `valuesFile` and
-`manifestFiles` as paths, so neither digest changes and the row still reads as a match.
-The report cell names the digest that matched. A stale row prints both digests by name
-and what was compared.
+For every pointer the gate computes the hydrated overlay digest with `aicr evidence digest -r <overlay>`.
+For a pointer without a recorded `profile:` it also bundles the overlay with `aicr bundle -r <overlay>` and
+computes the digest of the bundle's `recipe.yaml`. A row is current when the signed digest equals either digest.
 
-- A profiled pointer is compared against the overlay digest only (with its `--profile`),
-  because `aicr bundle` takes no `--profile`. No warning is logged for it.
-- If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a
-  warning with the tail of the error output and compares the overlay digest only.
-- If the overlay digest cannot be computed but the bundle digest can, the row is
-  compared against the bundle digest only, and the cell says so.
-- The bundle is built with default settings. A lane that bundles with settings that
-  change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as
-  stale, and a bundle-digest match proves currentness only for the default bundle,
-  not for such a lane. An overlay-digest match says only that the evidence matches
-  the hydrated overlay.
+A change to the hydrated recipe changes both digests, so the row reads as stale. An edit inside a file the
+recipe references does not: the recipe records `valuesFile` and `manifestFiles` as paths, so neither digest
+changes and the row still reads as a match. A match cell names the digest that matched. A stale cell prints
+both digests by name and what was compared.
+
+- A pointer with a recorded `profile:` (for example the AKS and GKE `gpuStack` families) is compared against the overlay digest only, because `aicr bundle` takes no `--profile`. No warning is logged for it.
+- The bundle is built with default settings plus `--accelerated-node-toleration nvidia.com/gpu:NoSchedule`, because the AKS overlays fail bundle validation on the wildcard default toleration.
+- If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a warning with the tail of the error output and compares the overlay digest only.
+- If the overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched.
+- A lane that bundles with settings that change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as stale. A bundle-digest match proves currentness only for the default bundle, and an overlay-digest match says only that the evidence matches the hydrated overlay.
 
 ## See also
 
