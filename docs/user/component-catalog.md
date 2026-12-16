@@ -3149,9 +3149,13 @@ helm uninstall nktp -n "${NAMESPACE}" --no-hooks
 ```
 
 After uninstall, wait for the corresponding cert-manager `Certificate`
-resources to disappear so cert-manager cannot recreate the Secrets. Before
-reinstalling, delete the listed Secrets that still belong to this release
-with `kubectl delete secret -n "${NAMESPACE}" --ignore-not-found <name>`.
+resources to disappear so cert-manager cannot recreate the Secrets. Confirm
+the saved list belongs to the release you just uninstalled. Delete all
+listed Secrets as part of uninstall, even if you are retiring NKTP.
+
+```shell
+xargs kubectl delete secret -n "${NAMESPACE}" --ignore-not-found < nktp-cert-secrets.txt
+```
 
 Other deployers remove `nktp` through their own resource. Follow step 2 of the
 [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) with
