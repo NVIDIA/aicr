@@ -5158,3 +5158,32 @@ with no steps: the operator replaces the Prometheus pod once, and its
   works.
 
 A cluster below `84.5.0` also follows the steps in the section above.
+
+### `kube-prometheus-stack`: `96.2.1` drops the operator's wildcard RBAC
+
+From `96.2.1`, the stack runs prometheus-operator `v0.95.2` and Prometheus
+`v3.17.0`, still distroless, with `prometheus-operator-crds` `33.0.2`. A
+cluster on `88.6.5` upgrades in place with no steps, `prometheus-operator-crds`
+first, as the bundle's dependency order already does. What changes:
+
+- The `kube-prometheus-operator` ClusterRole names its verbs for each resource
+  instead of granting `*` (upstream `91.0.0`), which clears its CIS Kubernetes
+  Benchmark 5.1.3 finding. It no longer grants `delete` on pods (upstream
+  `93.0.0`). It still reads and writes ConfigMaps and Secrets in every
+  namespace, with named verbs.
+- The operator and Prometheus carry a `kubernetes.io/os: linux` nodeSelector
+  (upstream `92.0.0`), so each restarts once and Prometheus's `emptyDir`
+  history starts again. A nodeSelector you set keeps its keys and gains this
+  one.
+- From upstream `90.0.0` the chart creates a non-expiring service account
+  token Secret by default, for its control-plane ServiceMonitors to
+  authenticate with. AICR turns those ServiceMonitors off, and its values set
+  `prometheus.serviceAccount.createTokenSecret: false`, so no token Secret is
+  created. An overlay that turns `kubernetesServiceMonitors` back on fails to
+  render until it sets `createTokenSecret: true` or gives each control-plane
+  ServiceMonitor an `authorization` of its own, as the chart's
+  [UPGRADE.md](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md#from-89x-to-90x)
+  describes.
+- A private registry that mirrors the stack's images needs the new tags before
+  the upgrade. [`aicr mirror list`](air-gap-mirror.md) run against the new
+  recipe includes them.

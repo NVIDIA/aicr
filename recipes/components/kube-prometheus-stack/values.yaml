@@ -75,6 +75,13 @@ prometheusOperator:
       memory: 512Mi
 
 prometheus:
+  # From 90.0.0 the chart creates a non-expiring service account token Secret
+  # for the Kubernetes component ServiceMonitors to authenticate with.
+  # kubernetesServiceMonitors is off, so nothing reads it. Turning those
+  # ServiceMonitors back on needs this set to true, or the chart fails to
+  # render.
+  serviceAccount:
+    createTokenSecret: false
   serviceMonitor:
     # The pod-autoscaling validator finds this Prometheus by the
     # self-monitor: "true" label this sets on its Service.

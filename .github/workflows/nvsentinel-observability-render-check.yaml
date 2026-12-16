@@ -43,9 +43,10 @@
 # rule sets the Run:ai leaves restate still match the chart's, apart from the
 # runai/gpu-fault taint beside each cordon, and the CRD exclusion one asserts
 # every component's ownsCRDsExcludeSubcharts (nvsentinel's and nktp's) still
-# matches its pinned chart. One more test (pkg/bundler) renders
-# kube-prometheus-stack with a stock bundle's values and asserts the
-# Prometheus CR carries the bundler's PromQL scrape scope.
+# matches its pinned chart. Two more tests (pkg/bundler) render
+# kube-prometheus-stack with stock bundles' values: one asserts the
+# Prometheus CR carries the bundler's PromQL scrape scope, the other that the
+# operator's ClusterRole grants no wildcard in any stock recipe family.
 # All are gated on testing.Short() -- `make
 # test`/`make qualify`/every other CI job run with -short, so this is the only
 # place they execute. There is no PR-blocking trigger here on purpose: these
@@ -148,3 +149,9 @@ jobs:
         run: |
           go test ./pkg/bundler/ -run '^TestPromQLScrapeScopeRendersOnChart$' -v -count=1 | tee "${RUNNER_TEMP}/promql-render.log"
           grep -q -- '--- PASS: TestPromQLScrapeScopeRendersOnChart' "${RUNNER_TEMP}/promql-render.log"
+
+      - name: Render kube-prometheus-stack's operator ClusterRole
+        if: ${{ !cancelled() }}
+        run: |
+          go test ./pkg/bundler/ -run '^TestPrometheusOperatorClusterRoleHasNoWildcards$' -v -count=1 | tee "${RUNNER_TEMP}/operator-rbac-render.log"
+          grep -q -- '--- PASS: TestPrometheusOperatorClusterRoleHasNoWildcards' "${RUNNER_TEMP}/operator-rbac-render.log"
