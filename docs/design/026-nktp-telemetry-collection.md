@@ -255,11 +255,11 @@ that meet it.
   on upgrade wherever the deployer supports a CRD step, and neither the step
   nor the release applies the monitoring CRDs bundled inside NKTP's chart,
   which belong to `prometheus-operator-crds`.
-- Uninstall keeps the CRDs but deletes every collector, through a
-  `pre-delete` hook on the deployers that run Helm hooks. That hook's Job takes
-  no tolerations, so where it cannot schedule, the documented uninstall deletes
-  the collectors while the operator still runs, then removes the release
-  without hooks.
+- Uninstall keeps the CRDs. On deployers that run Helm hooks, the
+  `pre-delete` Job deletes NKTP's collectors and the `post-delete` Job
+  removes their certificate Secrets. Neither Job tolerates taints. If the
+  Jobs cannot schedule, follow the [manual cleanup procedure](../user/component-catalog.md#nktp-telemetry-pipeline)
+  before uninstalling.
 
 **Scheduling and resources.**
 
@@ -312,9 +312,9 @@ that meet it.
 - `kube-prometheus-stack`'s health check covers only the operator and the
   runtime Prometheus server.
 - The adapter's health check requires its metrics APIs to be `Available`.
-- When `otel-lgtm` is disabled, the bundle fails if any of NKTP's five
-  exporters (three gateways, the watchdog, and the watchdog's sidecar) still
-  targets it.
+- When `otel-lgtm` is disabled, the bundle requires endpoints for the three
+  gateways, the watchdog and its sidecar. Operators can supply them at install
+  time with `--dynamic`. The check does not verify the destinations.
 
 **Migration and rollback.**
 

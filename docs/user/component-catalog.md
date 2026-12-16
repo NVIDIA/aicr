@@ -3130,22 +3130,31 @@ it from each node after the collector stops if you are retiring NKTP.
 
 Uninstall keeps the CRDs. The pre-delete Job deletes collectors and the
 post-delete Job removes certificate Secrets. Neither Job tolerates taints.
-For `helm` and `helmfile` bundles where the Jobs cannot schedule, first
-list the Secret names from the release's `nktp-cert-cleanup` Role with
-`yq` v4. Save the list before uninstalling. It includes `nktp-internal-ca`,
+For NKTP 0.4.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
+use Bash and `yq` v4 to save the release's collector names and the Secret
+names from its `nktp-cert-cleanup` Role. The Secret list includes `nktp-internal-ca`,
 the client and server TLS Secrets, and the allocator and operator certificates.
-Delete the collectors while the operator still runs, then uninstall without
-hooks.
+The block stops if either list is missing or empty. It deletes only the
+release's collectors while the operator still runs, then uninstalls without
+hooks. NKTP 0.2.0 has no certificate cleanup Role.
 
 ```shell
 NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
 
-helm get hooks nktp -n "${NAMESPACE}" |
-  yq 'select(.kind == "Role" and .metadata.name == "nktp-cert-cleanup") |
+(
+  set -eo pipefail
+  helm get manifest nktp -n "${NAMESPACE}" |
+    yq -Ner 'select(.kind == "OpenTelemetryCollector") | .metadata.name' > nktp-collectors.txt
+  helm get hooks nktp -n "${NAMESPACE}" |
+    yq -Ner 'select(.kind == "Role" and .metadata.name == "nktp-cert-cleanup") |
       .rules[] | select(.resources[] == "secrets") | .resourceNames[]' > nktp-cert-secrets.txt
 
-kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" --all --wait --timeout=5m
-helm uninstall nktp -n "${NAMESPACE}" --no-hooks
+  test -s nktp-collectors.txt
+  test -s nktp-cert-secrets.txt
+  xargs kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" \
+    --ignore-not-found --wait --timeout=5m < nktp-collectors.txt
+  helm uninstall nktp -n "${NAMESPACE}" --no-hooks
+)
 ```
 
 After uninstall, wait for the corresponding cert-manager `Certificate`

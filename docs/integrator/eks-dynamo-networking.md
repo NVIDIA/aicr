@@ -15,8 +15,8 @@ networking with an allowlist per group. It covers:
 Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
 namespace. Its node collectors talk to receivers on other nodes:
 
-- `nktp-daemonset-collector` runs on every node. It exports OTLP to the
-  `nktp-gateway-{metrics,logs,traces}-collector` gateways, and its sidecar
+- `nktp-daemonset-collector` runs on every node. It exports OTLP to the headless
+  `nktp-gateway-{metrics,logs,traces}-collector-headless` Services. Its sidecar
   exports the collector's own telemetry to `nktp-watchdog-collector`.
 - Each node collector fetches its scrape targets from
   `nktp-daemonset-targetallocator`.
@@ -80,9 +80,9 @@ for kube-proxy on `10249`.
 
 **Kubelet probes.** The kubelet probes each collector's `health_check`
 extension on `13133` and its sidecar's on `13134`, from the node that hosts the
-pod. This is not traffic between pods. It matters only when pod security groups
-differ from node security groups: then allow `13133`-`13134` from the node
-security group into the pod security group.
+pod. It also probes target allocators on `8080`. When pod and node security
+groups differ, allow these probes from the node security group to the respective
+pod security groups. These probes stay on the hosting node.
 
 ### Use the pod security groups
 
@@ -139,14 +139,14 @@ Startup probe failed: HTTP probe failed with statuscode: 503
 Its log may show OTLP exports to a gateway or watchdog Service timing out:
 
 ```text
-dial tcp <gateway ClusterIP>:4317: i/o timeout
+dial tcp <gateway pod IP>:4317: i/o timeout
 ```
 
 A timeout like this shows that the export path to at least one replica is
-blocked. The ClusterIP spreads connections across replicas, so only those to a
-replica behind a restrictive security group fail. Whether a cluster hits it
-depends on where replicas are scheduled, so a passing install does not prove
-the rules are in place.
+blocked. NKTP 0.4.0 resolves the headless gateway Services to pod IPs and uses
+gRPC round-robin across ready connections. The watchdog still uses a ClusterIP.
+Check every replica because a restrictive security group can block just the
+replicas on one node group.
 
 For a startup 503, also check whether the collector finished its initial sync
 with the target allocator on `8443`. The pinned collector's `health_check`
@@ -160,8 +160,9 @@ List the ready backends of each receiver Service. Every address listed is a
 real backend for that Service's ports:
 
 ```shell
-for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
-  nktp-gateway-traces-collector nktp-watchdog-collector lgtm \
+for SVC in nktp-gateway-metrics-collector-headless \
+  nktp-gateway-logs-collector-headless nktp-gateway-traces-collector-headless \
+  nktp-watchdog-collector lgtm \
   nktp-daemonset-targetallocator nktp-watchdog-targetallocator \
   nktp-large-target-metrics-targetallocator nktp-nodeless-metrics-targetallocator \
   nktp-operator; do
@@ -171,7 +172,8 @@ for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
 done
 ```
 
-If a Service lists no ready address, check why its pods are not ready
+Skip `lgtm` if the bundled backend is disabled. If a Service lists no
+ready address, check why its pods are not ready
 (`kubectl get pods -n nktp -o wide`, then `kubectl describe pod`) before
 looking at security groups.
 
@@ -188,7 +190,7 @@ security groups exactly, whatever selects them. Pick the sender per port:
   large-target collector pod, respectively.
 - From each `nktp-nodeless-metrics-collector` pod, probe
   `nktp-nodeless-metrics-targetallocator` on `8443` and each
-  `nktp-gateway-metrics-collector` address on `4317`.
+  `nktp-gateway-metrics-collector-headless` address on `4317`.
 - From each large-target collector pod, probe each metrics gateway address
   on `4317`. From the cluster-events collector, probe each logs gateway
   address on `4317`.
