@@ -174,3 +174,78 @@ func TestEmitImage(t *testing.T) {
 		t.Errorf("round-trip = %+v, want %+v", got, in)
 	}
 }
+
+// TestEmitScaleResult pins the one thing the orchestrator needs from this
+// side of the pod boundary: the line carries the result nonce, so a record
+// this process wrote can be told from one it relayed. A binary that never
+// stamped emits a nonce-less line, which the orchestrator drops — the
+// fail-closed direction.
+func TestEmitScaleResult(t *testing.T) {
+	origNonce := scaleNonce
+	defer func() { scaleNonce = origNonce }()
+
+	tests := []struct {
+		name      string
+		nonce     string
+		record    *ctrf.ScaleResult
+		wantEmpty bool
+		wantNonce string
+	}{
+		{name: "a nil record writes nothing", nonce: "n1", wantEmpty: true},
+		{
+			name:      "a stamped binary carries its nonce",
+			nonce:     "n1",
+			record:    &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean},
+			wantNonce: "n1",
+		},
+		{
+			name:      "an unstamped binary carries none",
+			nonce:     "",
+			record:    &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean},
+			wantNonce: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			orig := extrasOut
+			extrasOut = &buf
+			defer func() { extrasOut = orig }()
+			scaleNonce = tt.nonce
+
+			if err := EmitScaleResult(tt.record); err != nil {
+				t.Fatalf("EmitScaleResult() = %v", err)
+			}
+			if tt.wantEmpty {
+				if buf.Len() != 0 {
+					t.Fatalf("nil record must be a no-op, wrote %q", buf.String())
+				}
+				return
+			}
+
+			line := strings.TrimSuffix(buf.String(), "\n")
+			payload, ok := strings.CutPrefix(line, ctrf.ScaleLinePrefix)
+			if !ok {
+				t.Fatalf("line %q lacks the scale prefix", line)
+			}
+			nonce, record, found := strings.Cut(payload, " ")
+			if !found {
+				t.Fatalf("payload %q carries no nonce field", payload)
+			}
+			if nonce != tt.wantNonce {
+				t.Errorf("nonce = %q, want %q", nonce, tt.wantNonce)
+			}
+			var got ctrf.ScaleResult
+			if err := json.Unmarshal([]byte(record), &got); err != nil {
+				t.Fatalf("record %q does not decode: %v", record, err)
+			}
+			if got.Cleanup != ctrf.ScaleCleanupClean {
+				t.Errorf("Cleanup = %q, want %q", got.Cleanup, ctrf.ScaleCleanupClean)
+			}
+			if strings.Contains(record, "\n") {
+				t.Error("the record must occupy exactly one line")
+			}
+		})
+	}
+}
