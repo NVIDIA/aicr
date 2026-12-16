@@ -1359,8 +1359,11 @@ reads `unknown` rather than `never-started`.
 `residue` when a namespace carrying this run's labels remains whose name the
 run cannot reconstruct, so it will not delete it and leaves it for a person,
 `pending` when deletion was accepted but had not finished — `aicr sweep`
-completes it — and `unreadable` when the inventory read itself failed. Not
-knowing is never reported as nothing. The cleanup state never changes a
+completes it — and `unreadable` when the run could not establish what
+remained, because the list, a delete or the wait failed, or the cleanup budget
+ran out first. The `residue` list beside the state names what remained in any
+state but `clean`, deletions still in flight included. Not knowing is never
+reported as nothing. The cleanup state never changes a
 verdict: what a run left behind is a fact about the cluster, not a judgement
 on the claim.
 
