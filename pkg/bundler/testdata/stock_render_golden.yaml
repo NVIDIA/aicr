@@ -4266,7 +4266,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   011-dra-node-labeler/Chart.yaml: 58bb63cbcd76f8077189545c72d0bbad4503ea392e67cd533d5f91435635dc50
   011-dra-node-labeler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-dra-node-labeler/install.sh: 4acbd445011c41fbcdda9381a33c61b1711b1ac9a14902d865a67a0b650233e2
-  011-dra-node-labeler/templates/dra-node-labeler.yaml: 2658cfd64517f4bad1d07eedfa503522dc64afdbc0042efa2c66df11bff0fbe2
+  011-dra-node-labeler/templates/dra-node-labeler.yaml: 04df709b989227ecb8f4e02f7b3bfba625649df8f8b253bac978ef318e7b1974
   011-dra-node-labeler/values.yaml: b031d0171f8e9b9ebf4a83a60e961eb48a29e1cd2d6c255d134e5139f4508e27
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
@@ -4307,7 +4307,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   README.md: 28d05ad984a928a223e6c6fefc02ab5a56a110578dca913ae32f1ba2d3eb511b
   UPGRADING.md: fdbcd598eda65805dd5c5c747291fde81303c60c6a376f040c9ce9e0e61fa216
   bundle-info.yaml: 7a764d0d261932e56db533140d63d15e48570f2bc4aeafc44a33da8b40ca53b3
-  checksums.txt: 312edb46edceff3bdaa49458906de97d15fa7e04f3fcbb7b84266ce63bbfb94e
+  checksums.txt: 61d5fc076690886fb19181f0ce64c6ef2caa4782ad28f407acb173b8dba61a1d
   deploy.sh: 403426dbf471048b197cd538e70f1211f2c8e8dc99db45356cb5218b3a77c5df
   recipe.yaml: 3b6da1e07bd2d03f6d36b8e18a4ffaf1377d0eefee1a6632d9a1ca0b9005eca5
 h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
