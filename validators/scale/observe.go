@@ -208,14 +208,47 @@ type podObserver struct {
 // Errors:
 //   - ErrCodeInternal when the watch cannot be established.
 func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace string) (observation, error) {
-	selector := labels.Set(decl.PodSelector).String()
-	ctx, cancel := context.WithCancel(validators.SignalContext(c.Ctx))
 	o := &podObserver{
 		pods:     map[string]*podState{},
 		started:  time.Now().UTC(),
 		complete: true,
 		counters: map[string]float64{},
 	}
+	// No resourceVersion: the watch replays a synthetic Added event per
+	// existing pod, and seedPodState is what keeps that history out of the
+	// counters.
+	stop, err := watchPods(c, namespace, labels.Set(decl.PodSelector).String(), "",
+		"the pods of "+decl.ComponentRef, o)
+	if err != nil {
+		return observation{}, err
+	}
+	return observation{name: decl.Name, stop: stop, read: o.reading}, nil
+}
+
+// podEventSink is what a pod watch feeds. Two observers read the same stream
+// for different things — the declared observations count lifecycle events,
+// and a disruptive action's record counts replacements — and both are held
+// to the same continuity rule, so the loop that enforces it is written once.
+type podEventSink interface {
+	record(eventType watch.EventType, pod *corev1.Pod)
+	markIncomplete(detail string)
+}
+
+// watchPods starts a watch over the pods selector selects in namespace and
+// feeds every event to sink. The watch is established before the function
+// returns, so the caller can rely on the observation covering everything
+// after it. what names the watched set for error messages. from is the
+// resourceVersion to start at: empty replays the existing pods, and a
+// resourceVersion from a preceding List continues from that List without a
+// replay. The returned function stops the watch and waits for the consumer.
+//
+// Errors:
+//   - ErrCodeInternal when the watch cannot be established.
+func watchPods(
+	c *validators.Context, namespace, selector, from, what string, sink podEventSink,
+) (func(), error) {
+
+	ctx, cancel := context.WithCancel(validators.SignalContext(c.Ctx))
 	open := func(resourceVersion string) (watch.Interface, error) {
 		w, err := c.Clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{
 			LabelSelector:   selector,
@@ -224,14 +257,14 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 		})
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal,
-				"failed to watch the pods of "+decl.ComponentRef+" in "+namespace, err)
+				"failed to watch "+what+" in "+namespace, err)
 		}
 		return w, nil
 	}
-	w, err := open("")
+	w, err := open(from)
 	if err != nil {
 		cancel()
-		return observation{}, err
+		return nil, err
 	}
 
 	var mu sync.Mutex
@@ -239,7 +272,7 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(ctx, w, func(rv string) (watch.Interface, error) {
+		consumePodWatch(ctx, w, from, func(rv string) (watch.Interface, error) {
 			next, err := open(rv)
 			if err != nil {
 				return nil, err
@@ -248,23 +281,19 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 			current = next
 			mu.Unlock()
 			return next, nil
-		})
+		}, sink)
 	}()
-	return observation{
-		name: decl.Name,
-		stop: func() {
-			cancel()
-			mu.Lock()
-			w := current
-			mu.Unlock()
-			w.Stop()
-			<-done
-		},
-		read: o.reading,
+	return func() {
+		cancel()
+		mu.Lock()
+		w := current
+		mu.Unlock()
+		w.Stop()
+		<-done
 	}, nil
 }
 
-// consume drains the watch until the context ends, re-opening it from the
+// consumePodWatch drains the watch until the context ends, re-opening it from the
 // last resourceVersion it saw when the apiserver closes it.
 //
 // A closed channel is NOT by itself lost history. The apiserver ends every
@@ -274,8 +303,12 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 // resourceVersion already seen continues the same history. The observation is
 // marked incomplete only when the continuation is refused (a 410 Expired, the
 // one case where events really were missed) or cannot be re-established.
-func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen func(string) (watch.Interface, error)) {
-	var lastRV string
+func consumePodWatch(
+	ctx context.Context, w watch.Interface, from string,
+	reopen func(string) (watch.Interface, error), sink podEventSink,
+) {
+
+	lastRV := from
 	for {
 		select {
 		case <-ctx.Done():
@@ -299,7 +332,7 @@ func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen fun
 					if ctx.Err() != nil {
 						return
 					}
-					o.markIncomplete(
+					sink.markIncomplete(
 						"the pod watch closed and could not be re-opened, so transitions may be missing")
 					return
 				}
@@ -313,10 +346,10 @@ func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen fun
 				if apierrors.IsResourceExpired(apierrors.FromObject(event.Object)) ||
 					apierrors.IsGone(apierrors.FromObject(event.Object)) {
 
-					o.markIncomplete("the pod watch history expired, so transitions may be missing")
+					sink.markIncomplete("the pod watch history expired, so transitions may be missing")
 					return
 				}
-				o.markIncomplete("the pod watch reported an error, so transitions may be missing")
+				sink.markIncomplete("the pod watch reported an error, so transitions may be missing")
 				continue
 			}
 			pod, isPod := event.Object.(*corev1.Pod)
@@ -326,7 +359,7 @@ func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen fun
 			if rv := pod.ResourceVersion; rv != "" {
 				lastRV = rv
 			}
-			o.record(event.Type, pod)
+			sink.record(event.Type, pod)
 		}
 	}
 }

@@ -15,8 +15,10 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -598,5 +600,105 @@ func TestExecutionStateRespectsAnInterruptedRun(t *testing.T) {
 				t.Errorf("execution = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A replacement record is pod-supplied like everything else in the result:
+// the UID sample is capped, its strings are bounded, and a count that is not
+// a quantity of pods is floored. The nil case is the load-bearing one — it
+// is how the pod says nothing watched for a replacement, and bounding must
+// not turn it into an observation of none.
+func TestSanitizeScaleResultBoundsTheReplacement(t *testing.T) {
+	uids := make([]string, 0, defaults.ScaleMaxReplacementPodUIDs+10)
+	// The first two carry what the per-UID bounding is for: a terminal
+	// escape, and a UID past the field cap. A sample of short clean strings
+	// would pass whether the bounding ran or not.
+	uids = append(uids,
+		"uid\x1b[2K",
+		strings.Repeat("u", defaults.ScaleMaxResultFieldBytes*2))
+	for i := range defaults.ScaleMaxReplacementPodUIDs + 8 {
+		uids = append(uids, strconv.Itoa(i))
+	}
+	in := &ctrf.ScaleResult{
+		Cleanup: ctrf.ScaleCleanupClean,
+		Actions: []ctrf.ScaleActionResult{
+			{Operation: "restart", Target: "ns/Deployment/a", Replacement: &ctrf.ScaleReplacement{
+				Count: -5, PodUIDs: uids, Detail: "lost\x1b[2Kcontinuity",
+				ObservedAt: "2026-01-01T00:00:00Z",
+			}},
+			{Operation: "restart", Target: "ns/Deployment/b"},
+		},
+	}
+
+	_, s := parseSentinels(scaleLine(t, in), testScaleNonce)
+	if s.scale == nil || len(s.scale.Actions) != 2 {
+		t.Fatalf("scale = %+v, want both actions", s.scale)
+	}
+
+	got := s.scale.Actions[0].Replacement
+	if got == nil {
+		t.Fatal("replacement = nil, want the bounded record")
+	}
+	if got.Count != 0 {
+		t.Errorf("count = %d, want a negative count floored to 0", got.Count)
+	}
+	if len(got.PodUIDs) != defaults.ScaleMaxReplacementPodUIDs {
+		t.Errorf("len(podUIDs) = %d, want the cap %d",
+			len(got.PodUIDs), defaults.ScaleMaxReplacementPodUIDs)
+	}
+	if strings.Contains(got.Detail, "\x1b") {
+		t.Errorf("detail = %q, still carries a terminal escape", got.Detail)
+	}
+	if strings.Contains(got.PodUIDs[0], "\x1b") {
+		t.Errorf("podUIDs[0] = %q, still carries a terminal escape", got.PodUIDs[0])
+	}
+	// boundScaleField keeps the cap's worth and then says what it dropped,
+	// so a bounded field is the cap plus that marker -- shorter than the
+	// input, but not itself under the cap.
+	if oversized := got.PodUIDs[1]; !strings.Contains(oversized, "truncated") ||
+		len(oversized) >= defaults.ScaleMaxResultFieldBytes*2 {
+
+		t.Errorf("len(podUIDs[1]) = %d, want the %d-byte UID truncated at %d with a marker",
+			len(oversized), defaults.ScaleMaxResultFieldBytes*2, defaults.ScaleMaxResultFieldBytes)
+	}
+	if got.ObservedAt != "2026-01-01T00:00:00Z" {
+		t.Errorf("observedAt = %q, want the instant unchanged", got.ObservedAt)
+	}
+	if s.scale.Actions[1].Replacement != nil {
+		t.Errorf("replacement = %+v, want nil kept as nil", s.scale.Actions[1].Replacement)
+	}
+}
+
+// The number of actions in a record, and of records in a run, are both the
+// pod's to choose. Warning once per action would hand the operator's log to
+// the pod -- the same reason parseSentinels reports its first drop and
+// counts the rest.
+func TestSanitizeScaleResultWarnsOncePerRecordNotPerAction(t *testing.T) {
+	const actions = 20
+	uids := make([]string, 0, defaults.ScaleMaxReplacementPodUIDs+5)
+	for i := range defaults.ScaleMaxReplacementPodUIDs + 5 {
+		uids = append(uids, strconv.Itoa(i))
+	}
+	in := &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean}
+	for range actions {
+		in.Actions = append(in.Actions, ctrf.ScaleActionResult{
+			Operation: "restart", Target: "ns/Deployment/a",
+			Replacement: &ctrf.ScaleReplacement{Count: -1, PodUIDs: uids},
+		})
+	}
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	_, s := parseSentinels(scaleLine(t, in), testScaleNonce)
+	slog.SetDefault(prev)
+
+	if s.scale == nil || len(s.scale.Actions) != actions {
+		t.Fatalf("scale = %+v, want all %d actions", s.scale, actions)
+	}
+	for _, phrase := range []string{"negative replacement count", "replacement pod UIDs"} {
+		if got := strings.Count(buf.String(), phrase); got != 1 {
+			t.Errorf("logged %q %d times for %d actions, want once for the record", phrase, got, actions)
+		}
 	}
 }

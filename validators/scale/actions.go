@@ -37,6 +37,73 @@ import (
 // the pods, and the scenario's observers record what that did.
 const restartedAtAnnotation = "kubectl.kubernetes.io/restartedAt"
 
+// issuedActions is one scenario's disruptive actions: the record of each,
+// and the observer still watching for the replacement each one caused.
+//
+// The two are separate because they finish at different times. Issuing ends
+// when the apiserver accepts the patch; the replacement arrives over the
+// scenario's observation window, so the records are completed by finish()
+// once that window has closed.
+type issuedActions struct {
+	// records is one entry per declared action, in declaration order.
+	records []ctrf.ScaleActionResult
+	// watchers holds a running observer per action that has one, each
+	// naming the record index it completes. An action that failed to issue,
+	// or whose target's pods could not be watched, has none.
+	watchers []*replacementWatch
+}
+
+// replacementWatch is one running replacement observer and the record it
+// belongs to.
+type replacementWatch struct {
+	index int
+	obs   *replacementObserver
+	stop  func()
+}
+
+// markIncomplete tells every running replacement observer that the window it
+// is watching did not run to term.
+//
+// It cannot live in the watch loop. A clean stop() cancels the same context
+// an interruption does, so from inside the loop the two are indistinguishable
+// -- only the caller that owns the window knows which one happened.
+func (a *issuedActions) markIncomplete(detail string) {
+	if a == nil {
+		return
+	}
+	for _, w := range a.watchers {
+		w.obs.markIncomplete(detail)
+	}
+}
+
+// stopAll stops any observer finish() has not already consumed, so a path
+// that leaves execute() between issuing and finishing does not leak a watch
+// and its goroutine. It is a no-op on the ordinary path, where finish() has
+// emptied the list.
+func (a *issuedActions) stopAll() {
+	if a == nil {
+		return
+	}
+	for _, w := range a.watchers {
+		w.stop()
+	}
+	a.watchers = nil
+}
+
+// finish stops every replacement observer and records what it observed. It
+// is safe to call more than once; the second call has nothing left to stop.
+func (a *issuedActions) finish() []ctrf.ScaleActionResult {
+	if a == nil {
+		return nil
+	}
+	for _, w := range a.watchers {
+		w.stop()
+		a.records[w.index].Replacement = w.obs.result()
+	}
+	a.watchers = nil
+	return a.records
+}
+
 // issueActions performs every declared disruptive action, in declaration
 // order, and records each as issued.
 //
@@ -48,13 +115,19 @@ const restartedAtAnnotation = "kubectl.kubernetes.io/restartedAt"
 // An action that fails to issue is recorded without an issue time and logged.
 // The run continues, because the remaining actions and the observations are
 // still what the scenario asked for, and a half-performed disruption that is
-// reported as such is more useful than one that aborts the measurement.
-func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) []ctrf.ScaleActionResult {
+// reported as such is more useful than one that aborts the measurement. Such
+// an action gets no replacement record: nothing was disrupted, so there is
+// nothing to have observed.
+//
+// The caller must call finish() on the result once the observation window has
+// closed, which is what fills in each action's observed replacement.
+func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) *issuedActions {
+	out := &issuedActions{}
 	if len(targets) == 0 {
-		return nil
+		return out
 	}
 	allowed := declaredNamespaces(c)
-	out := make([]ctrf.ScaleActionResult, 0, len(targets))
+	out.records = make([]ctrf.ScaleActionResult, 0, len(targets))
 	for _, target := range targets {
 		record := ctrf.ScaleActionResult{
 			Operation: string(target.Operation),
@@ -75,17 +148,31 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) []ctr
 			// and the scenario is partly user-authored.
 			slog.Error("refusing a disruptive action: the target's namespace is not where the recipe puts its component",
 				"operation", target.Operation, "target", record.Target, "componentRef", target.ComponentRef)
-			out = append(out, record)
+			out.records = append(out.records, record)
 			continue
 		}
+		// Started before the patch, never after: a replacement that arrives
+		// while the observer is still being set up is a replacement the
+		// record would otherwise miss and report as none.
+		watcher := watchReplacement(c, target)
 		issuedAt, err := issueAction(c, target)
 		if err != nil {
 			slog.Error("failed to issue a disruptive action",
 				"operation", target.Operation, "target", record.Target, "error", err)
+			if watcher != nil {
+				// Nothing was disrupted, so nothing the observer goes on to
+				// see belongs to this action.
+				watcher.stop()
+				watcher = nil
+			}
 		} else {
 			record.IssuedAt = issuedAt.UTC().Format(time.RFC3339)
 		}
-		out = append(out, record)
+		if watcher != nil {
+			watcher.index = len(out.records)
+			out.watchers = append(out.watchers, watcher)
+		}
+		out.records = append(out.records, record)
 	}
 	return out
 }

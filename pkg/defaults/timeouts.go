@@ -1794,6 +1794,14 @@ const (
 	// that residue remains.
 	ScaleMaxResidueEntries = 32
 
+	// ScaleMaxReplacementPodUIDs bounds the replacement pod UIDs one
+	// disruptive action's record carries. Like residue it is a sample, not
+	// an inventory: the observed count is the quantity, and the UIDs are
+	// there to make the count checkable against the cluster. It is small
+	// because every action in a scenario carries its own list and the whole
+	// record must stay under ScaleResultMaxBytes.
+	ScaleMaxReplacementPodUIDs = 8
+
 	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
 	// result, and the pending-execution reason and message appended to a
 	// termination message. A truncated field carries a note saying so, so
