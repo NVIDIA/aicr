@@ -2542,6 +2542,9 @@ func TestFilterEnabledComponents_ExcludedToolkitHardeningWarning(t *testing.T) {
 				if len(r.warnings) != 0 {
 					t.Fatalf("warnings = %v, want none", r.warnings)
 				}
+				if len(r.warningRecords) != 0 {
+					t.Fatalf("warningRecords = %v, want none", r.warningRecords)
+				}
 				return
 			}
 			joined := strings.Join(r.warnings, "\n")

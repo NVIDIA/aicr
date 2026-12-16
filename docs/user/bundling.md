@@ -300,6 +300,8 @@ it (absent for a bundle-wide warning), and a `message` for people. Automation
 keys on `code`; `message` may be reworded in any release and is not for
 parsing. The list is sorted by code, component and message, an exact
 duplicate appears once, and a bundle with no warnings has no `warnings` key.
+Because every `VALIDATION_WARNING` carries the same fixed message, several
+of them on one component are recorded as one entry.
 Upgrade notices and deployer instructions in the `Note:` block are not
 warnings and are not recorded. Warnings are advisory: they never fail a
 bundle or change its exit status. If recording them would take
@@ -460,7 +462,7 @@ before rendering it as HTML or Markdown.
 | `STORAGE_CLASS_UNRESOLVED` | the component that renders the PVC | A PVC renders without `storageClassName` and relies on the cluster default; set `--storage-class`, and remove any blank storage class override on the component, which takes precedence. One entry per value path. | v1.6.0 |
 | `TOOLKIT_HARDENING_EXCLUDED` | the excluded component | The component that delivers the NVIDIA container toolkit device-isolation hardening is excluded from this bundle. | v1.6.0 |
 | `UPGRADE_GUIDANCE_UNAVAILABLE` | none (bundle-wide) | A transition record could not be read, so the bundle carries no upgrade guidance; the console note gives the read error. Fix the record, for example in a `--data` overlay, and bundle again. | v1.6.0 |
-| `VALIDATION_WARNING` | the validated component | A component validation without its own code reported a warning, such as a custom one; the record carries a fixed message. For directory output the `Note:` block has the full text; OCI output keeps only the fixed message. | v1.6.0 |
+| `VALIDATION_WARNING` | the validated component | A component validation without its own code reported a warning, such as a custom one; the record carries a fixed message, so several on one component are recorded once. For directory output the `Note:` block has each one's full text; OCI output keeps only the one fixed entry. | v1.6.0 |
 
 ### Generated chart versions
 
