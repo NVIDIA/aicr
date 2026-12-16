@@ -601,7 +601,7 @@ manifests:
 		{"another tag of a declared operator", d, []string{"example.com/c/op:v2"}, nil,
 			"no entry for operator image example.com/c/op:v2, which its manifests deploy. Add a manifests entry"},
 		{"another digest of a declared operator", d, []string{"example.com/c/op:v1@sha256:" + strings.Repeat("0", 64)},
-			nil, "no entry for operator image example.com/c/op:v1@sha256:"},
+			nil, "no entry for operator image example.com/c/op:v1@sha256:0000"},
 		{"another version beside a declared one", d, []string{"example.com/c/helper:v2", op}, nil,
 			"no entry for operator image example.com/c/helper:v2"},
 		{"another spelling of a declared Docker Hub operator", hub, []string{"docker.io/library/op:1"}, nil,
