@@ -16,6 +16,8 @@ package v1
 
 import (
 	"testing"
+
+	"aicr.run/pkg/recipe"
 )
 
 func TestFilterEntriesByValidation_NilValidation(t *testing.T) {
@@ -271,6 +273,8 @@ func TestUnmatchedChecks(t *testing.T) {
 				vi.Config.Performance = &ValidationPhase{Checks: tt.checks}
 			case PhaseConformance:
 				vi.Config.Conformance = &ValidationPhase{Checks: tt.checks}
+			case PhaseScale:
+				vi.Config.Scale = &recipe.ScalePhase{Checks: tt.checks}
 			}
 
 			got := catalog.UnmatchedChecks(tt.phase, vi)
@@ -342,6 +346,8 @@ func TestDuplicateChecks(t *testing.T) {
 				vi.Config.Performance = &ValidationPhase{Checks: tt.checks}
 			case PhaseConformance:
 				vi.Config.Conformance = &ValidationPhase{Checks: tt.checks}
+			case PhaseScale:
+				vi.Config.Scale = &recipe.ScalePhase{Checks: tt.checks}
 			}
 
 			got := DuplicateChecks(tt.phase, vi)
@@ -372,5 +378,25 @@ func TestUnmatchedChecks_NilReceiverAndNoChecks(t *testing.T) {
 	cat := &ValidatorCatalog{Validators: []ValidatorEntry{{Name: "v1", Phase: "deployment"}}}
 	if got := cat.UnmatchedChecks(PhaseDeployment, nil); got != nil {
 		t.Errorf("UnmatchedChecks(nil validationInput) = %v, want nil", got)
+	}
+}
+
+// TestUnmatchedChecksHintsScaleEntry pins the misplacement hint for a scale
+// entry declared under another phase, mirroring UnmatchedScaleChecks.
+func TestUnmatchedChecksHintsScaleEntry(t *testing.T) {
+	cat := &ValidatorCatalog{
+		Validators: []ValidatorEntry{{Name: "operator-health", Phase: "deployment"}},
+		Scale:      []ScaleEntry{{Name: "churn"}},
+	}
+	vi := &ValidationInput{Config: ValidationConfig{Deployment: &ValidationPhase{Checks: []string{"churn"}}}}
+	got := cat.UnmatchedChecks(PhaseDeployment, vi)
+	if len(got) != 1 || got[0].Name != "churn" || got[0].OtherPhase != PhaseScale {
+		t.Errorf("UnmatchedChecks = %+v, want churn found under phase scale", got)
+	}
+
+	scaleInput := &ValidationInput{Config: ValidationConfig{Scale: &recipe.ScalePhase{Checks: []string{"churn", "operator-health"}}}}
+	got = cat.UnmatchedChecks(PhaseScale, scaleInput)
+	if len(got) != 1 || got[0].Name != "operator-health" || got[0].OtherPhase != PhaseDeployment {
+		t.Errorf("UnmatchedChecks(scale) = %+v, want only operator-health, found under phase deployment", got)
 	}
 }

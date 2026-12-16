@@ -17,6 +17,7 @@ package validator
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
@@ -34,10 +35,12 @@ const (
 	PhaseDeployment  = v1.PhaseDeployment
 	PhasePerformance = v1.PhasePerformance
 	PhaseConformance = v1.PhaseConformance
+	PhaseScale       = v1.PhaseScale
 )
 
 // PhaseOrder defines the execution order for ValidatePhases.
-// All phases run by default; set Validator.FailFast to stop after the
+// All phases in it run by default; PhaseScale is not in it because it is
+// explicit-only (ADR-033); set Validator.FailFast to stop after the
 // first phase that reports StatusFailed.
 //
 // Order rationale: deployment (cheap install/health checks) → conformance
@@ -55,20 +58,21 @@ var PhaseOrder = []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 
 // PhaseAll is the wildcard string accepted by both the `aicr validate
 // --phase` CLI flag and the spec.validate.execution.phases config field
-// to mean "run every phase." It is not a Phase value — the CLI parser
-// collapses it into a nil selection that ValidatePhases interprets as
-// "run all phases."
+// to mean "run every phase in PhaseOrder", never PhaseScale, which is
+// explicit-only. It is not a Phase value — the CLI parser collapses it into a
+// nil selection that ValidatePhases interprets as "run PhaseOrder."
 const PhaseAll = "all"
 
 // PhaseNames is the canonical user-facing vocabulary accepted by the
 // --phase flag and spec.validate.execution.phases. The typed Phase
-// constants in PhaseOrder plus the PhaseAll wildcard. Single source of
-// truth so the CLI parser and the config-load validator stay in sync
-// when a phase is added or removed.
+// constants in PhaseOrder, the explicit-only PhaseScale, and the PhaseAll
+// wildcard. Single source of truth so the CLI parser and the config-load
+// validator stay in sync when a phase is added or removed.
 var PhaseNames = []string{
 	string(PhaseDeployment),
 	string(PhasePerformance),
 	string(PhaseConformance),
+	string(PhaseScale),
 	PhaseAll,
 }
 
@@ -76,9 +80,9 @@ var PhaseNames = []string{
 // Returns false for PhaseAll (the wildcard, which has no Phase value)
 // and for unrecognized inputs. Callers that want to accept the wildcard
 // handle it separately, typically by collapsing the whole selection to
-// nil (= run every phase).
+// nil (= run PhaseOrder).
 func ParsePhase(s string) (Phase, bool) {
-	for _, p := range PhaseOrder {
+	for _, p := range append([]Phase{PhaseScale}, PhaseOrder...) {
 		if string(p) == s {
 			return p, true
 		}
@@ -89,11 +93,14 @@ func ParsePhase(s string) (Phase, bool) {
 // ParsePhaseSelection parses a list of user-facing phase names (from the
 // `--phase` CLI flag or the spec.validate.execution.phases config field)
 // into typed Phase values. The PhaseAll wildcard collapses the whole
-// selection to nil (= run every phase), matching the documented "Default:
-// all phases" behavior. PhaseAll is exclusive: combining it with any
-// specific phase is a hard error rather than silently treating the
-// selection as wildcard, so a typo like `--phase deployment --phase all`
+// selection to nil (= run every phase in PhaseOrder), matching the
+// documented "Default: all phases" behavior. PhaseAll is exclusive:
+// combining it with any specific phase is a hard error rather than silently
+// treating the selection as wildcard, so a typo like `--phase deployment --phase all`
 // does not mask the user's mistake.
+//
+// PhaseScale is explicit-only and exclusive: it never runs as part of the
+// wildcard, and combining it with another phase is a hard error.
 //
 // Every entry is parsed before the wildcard collapse, so an invalid
 // phase name surfaces an error even when "all" is also present.
@@ -128,10 +135,26 @@ func ParsePhaseSelection(phaseStrs []string) ([]Phase, error) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("phase %q cannot be combined with other phases", PhaseAll))
 	}
+	if err := requireScaleAlone(phases); err != nil {
+		return nil, err
+	}
 	if sawAll {
 		return nil, nil
 	}
 	return phases, nil
+}
+
+// requireScaleAlone rejects a selection that combines PhaseScale with another
+// phase. Scale runs in its own invocation with its own preconditions; listing
+// PhaseScale more than once is still scale alone.
+func requireScaleAlone(phases []Phase) error {
+	if slices.Contains(phases, PhaseScale) &&
+		slices.ContainsFunc(phases, func(p Phase) bool { return p != PhaseScale }) {
+
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("phase %q cannot be combined with other phases: run it as its own invocation", PhaseScale))
+	}
+	return nil
 }
 
 // WarnPhasesAgainstRecipe warns when a requested phase has no checks
@@ -160,6 +183,9 @@ func WarnPhasesAgainstRecipe(phases []Phase, rec *recipe.RecipeResult) {
 	}
 	if rec.Validation.Conformance != nil && len(rec.Validation.Conformance.Checks) > 0 {
 		defined[PhaseConformance] = true
+	}
+	if rec.Validation.Scale != nil && len(rec.Validation.Scale.Checks) > 0 {
+		defined[PhaseScale] = true
 	}
 
 	for _, p := range phases {
