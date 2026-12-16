@@ -660,8 +660,10 @@ recovering a killed run while two decoy namespaces survive, the resolved
 disruptive target printed before the Job and bound into the definition digest,
 and an oversized `--data` entry rejected before any Job exists. Run
 `bash tests/fixtures/scale/lane.sh setup` once against a prepared cluster,
-then one case at a time with `bash tests/fixtures/scale/lane.sh <case>`; `.github/workflows/scale-validation-kwok.yaml`
-runs them on matching paths. See
+then one case at a time with `bash tests/fixtures/scale/lane.sh <case>`. Both
+need `AICR_BIN` and `KIND_CLUSTER_NAME` set, and `jq` and `yq` on PATH.
+`.github/workflows/scale-validation-kwok.yaml` runs them on matching paths,
+advisory like the other KWOK lanes rather than in the required merge gate. See
 [Test Surfaces](docs/contributor/tests.md#test-surfaces).
 
 ## AICR Operator

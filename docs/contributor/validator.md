@@ -1658,7 +1658,9 @@ creates load outside the Job. `Validator.reclaimScaleLoad` runs from the
 `afterTermination` hook of the shared per-entry Job loop. That hook is gated
 on cleanup being enabled and the context still being live, so on an interrupt
 it does not run at all: the `onInterrupt` hook performs the same reclaim
-instead, inside the **same detached cleanup budget** the Job deletion uses.
+instead, inside a **detached cleanup budget** of its own — the Job deletion
+shares that budget on the path that is cut short before the wait, and has
+already run under the capture budget on the path that is cut short after it.
 An interrupted destructive run still owes the operator a reading of what it
 left. The reading is recorded on the scenario's `scale.cleanup` as one of
 `clean`, `residue`, `pending` or `unreadable`, with a bounded `residue` list,
