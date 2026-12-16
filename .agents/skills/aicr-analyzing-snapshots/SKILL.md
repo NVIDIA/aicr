@@ -373,7 +373,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | NodeTopology.label.nvidia.com/gpu.product, else GPU.hardware.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72 |
+| accelerator | NodeTopology.label.nvidia.com/gpu.product, else GPU.hardware.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, a40, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72 |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |
