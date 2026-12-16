@@ -197,9 +197,9 @@ type Result struct {
 	// stamp. A stamp records that the release came through AICR's wrapper
 	// writer, but it is chart metadata anyone publishing or installing the
 	// chart can set, so it is recorded provenance, not verified ownership.
-	// A stamped injected folder in the component's namespace also counts
-	// toward it when a chosen install exists, though it never supplies
-	// the version. Provenance follows the chosen record because the
+	// A stamped injected folder in the chosen install's namespace also
+	// counts toward it when a chosen install exists, though it never
+	// supplies the version. Provenance follows the chosen record because the
 	// version came from
 	// it: a stamped install in one namespace does not stamp a version
 	// another namespace's unstamped record supplied. Where every attributed record was
@@ -603,10 +603,11 @@ type mappingCounts struct {
 func installedVersions(d Deployer, comps []Component, records []installedRelease) (mapping, error) {
 	var counts mappingCounts
 	candidates := make(map[int][]installedRelease, len(comps))
-	// injectedStamped marks components with a stamped injected folder in
-	// one of their namespaces. It records provenance only: an injected
-	// folder never supplies the component version.
-	injectedStamped := make(map[int]bool)
+	// injectedStampedNS lists, per component, the namespaces of its stamped
+	// injected folders that were not uninstalled. It records provenance
+	// only: an injected folder never supplies the component version, and
+	// it counts only beside a chosen install in the same namespace.
+	injectedStampedNS := make(map[int][]string)
 	for _, record := range records {
 		index, kind := attributeRecord(d, comps, record)
 		switch {
@@ -621,10 +622,10 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 			// Absorbed for versioning: an injected folder's chart is
 			// AICR-authored scaffolding stamped with the AICR release
 			// version, never the component's payload version. A stamped
-			// one in the component's namespace still records that AICR
-			// installed the component there.
-			if stamped(record) && slices.Contains(comps[index].namespaces(), record.installNamespace()) {
-				injectedStamped[index] = true
+			// one still records that AICR installed the component where
+			// the folder sits, beside a chosen install there.
+			if stamped(record) && record.Status != helmStatusUninstalled {
+				injectedStampedNS[index] = append(injectedStampedNS[index], record.installNamespace())
 			}
 		case record.Source == sourceHelm && record.Status == helmStatusUninstalled:
 			counts.uninstalled++
@@ -654,7 +655,7 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// to choose between when none of them establishes one.
 		if allUnproven(found) {
 			out.versions[comps[i].Name] = ""
-			if anyStamped(found) || injectedStamped[i] {
+			if anyStamped(found) {
 				out.markStamped(comps[i].Name)
 			}
 			out.markUnproven(comps[i].Name, found)
@@ -667,12 +668,12 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		}
 		// Provenance follows the chosen record, which supplied the version
 		// below, with one addition: a stamped injected folder in the
-		// component's namespace counts with it, without supplying the
+		// chosen install's namespace counts with it, without supplying the
 		// version. A stamped install in another namespace must not stamp
 		// a version an unstamped record supplied. Stamped candidates it
 		// passed over are kept beside that denial, naming a stamped
 		// install somewhere without authenticating this version.
-		if stamped(found[chosen]) || injectedStamped[i] {
+		if stamped(found[chosen]) || slices.Contains(injectedStampedNS[i], found[chosen].installNamespace()) {
 			out.markStamped(comps[i].Name)
 		} else {
 			for j, record := range found {

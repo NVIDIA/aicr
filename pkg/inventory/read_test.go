@@ -568,6 +568,28 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{"cert-manager": "1.20.2"},
 		},
 		{
+			// The mirror case: the stamp sits in the component's namespace,
+			// but the chosen install is a lone one elsewhere, so the folder
+			// records nothing about the record that supplied the version.
+			name: "a stamped injected folder in the component namespace does not stamp an install chosen elsewhere", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "team-x", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// An uninstalled folder left its record behind like any other
+			// uninstalled release, so its stamp records no install beside
+			// the chosen one in the same namespace.
+			name: "an uninstalled stamped injected folder does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "uninstalled", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
 			name: "two tenants resolve against the component namespace", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("gpu-operator", "tenant-a", "deployed", "v24.9.0", nil),
@@ -743,6 +765,23 @@ func TestInstalledVersions(t *testing.T) {
 			},
 			want:        map[string]string{"cert-manager": ""},
 			wantStamped: map[string]bool{"cert-manager": true},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+			}},
+		},
+		{
+			// No install could be chosen here, and an injected folder never
+			// supplies one, so its stamp cannot take the all-unproven
+			// fallback either: only attributed candidates can.
+			name: "a stamped injected folder does not stamp an all-unproven component", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{
+					Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system",
+					Unproven: true, UnprovenReason: UnprovenDualDriver,
+				},
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+			},
+			want: map[string]string{"cert-manager": ""},
 			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
 				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
 			}},
