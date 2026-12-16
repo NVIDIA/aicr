@@ -1,0 +1,75 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package manifest
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+)
+
+func TestCRDNames(t *testing.T) {
+	crd := func(name string) string {
+		return "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " + name + "\n"
+	}
+	tests := []struct {
+		name     string
+		rendered string
+		want     []string
+		wantCode errors.ErrorCode
+	}{
+		{name: "nothing rendered"},
+		{name: "no CRD", rendered: "kind: ConfigMap\nmetadata:\n  name: a\n"},
+		{
+			name:     "CRDs among other objects, in order",
+			rendered: crd("b.example.io") + "---\nkind: ConfigMap\nmetadata:\n  name: a\n---\n" + crd("a.example.io"),
+			want:     []string{"b.example.io", "a.example.io"},
+		},
+		{
+			name:     "a CRD inside a List",
+			rendered: "apiVersion: v1\nkind: List\nitems:\n- " + strings.ReplaceAll(strings.TrimSuffix(crd("l.example.io"), "\n"), "\n", "\n  ") + "\n",
+			want:     []string{"l.example.io"},
+		},
+		{
+			name:     "a CRD without a name",
+			rendered: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {}\n",
+			wantCode: errors.ErrCodeInvalidRequest,
+		},
+		{
+			name:     "a CRD whose name is not a string",
+			rendered: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: [a]\n",
+			wantCode: errors.ErrCodeInvalidRequest,
+		},
+		{name: "a document that does not parse", rendered: "kind: [unclosed\n", wantCode: errors.ErrCodeInternal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := CRDNames([]byte(tt.rendered))
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("CRDNames() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("CRDNames() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

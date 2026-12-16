@@ -47,7 +47,7 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 
-	renderInput := componentRenderInput(ref, values)
+	renderInput := ref.ManifestRenderInput(values)
 
 	seen := make(map[string]bool)
 	var names []string

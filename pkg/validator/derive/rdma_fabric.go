@@ -182,7 +182,7 @@ func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref 
 		return nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load %s manifest %s for component %s", kind, path, ref.Name))
 	}
-	rendered, err := manifest.Render(content, componentRenderInput(ref, values))
+	rendered, err := manifest.Render(content, ref.ManifestRenderInput(values))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to render %s manifest %s for component %s", kind, path, ref.Name), err)

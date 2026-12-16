@@ -22,9 +22,7 @@ package derive
 import (
 	"context"
 
-	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/helm"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
@@ -105,21 +103,6 @@ func catalogReadError(ctx context.Context, err error, message string) error {
 		return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, message)
 	}
 	return errors.Wrap(errors.ErrCodeInternal, message, err)
-}
-
-// componentRenderInput is the context the bundler renders ref's manifests in
-// (renderInputFor in pkg/bundler/deployer/localformat): the chart the ref
-// resolves to, and its version as deployed, with the default the bundler
-// uses when the ref pins none. A manifest that names an object after
-// .Chart.Version then derives the name the deployed object carries.
-func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manifest.RenderInput {
-	return manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     ref.EffectiveChart(),
-		ChartVersion:  deployer.NormalizeVersionWithDefault(helm.ChartVersion(ref.Source, ref.Version)),
-		Values:        values,
-	}
 }
 
 // renderedObjects returns the objects in rendered as manifest.ReadObjects
