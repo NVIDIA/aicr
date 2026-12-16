@@ -665,3 +665,18 @@ func TestEmit_NilCatalogPasses(t *testing.T) {
 		t.Fatalf("Emit with nil catalog: %v", err)
 	}
 }
+
+func TestEmit_RejectsScaleResults(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Emit(context.Background(), EmitOptions{
+		OutDir:       dir,
+		Recipe:       emitRecipe(),
+		Snapshot:     snapshotWithSensitiveData(),
+		AICRVersion:  "v0.0.0-test",
+		PhaseResults: []*validator.PhaseResult{{Phase: validator.PhaseScale}},
+	})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `phase "scale" results cannot be emitted as recipe evidence`)
+	if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
+		t.Errorf("a rejected emit wrote %d entries (%v), want none", len(entries), readErr)
+	}
+}

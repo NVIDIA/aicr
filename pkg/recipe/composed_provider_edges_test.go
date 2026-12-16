@@ -457,6 +457,60 @@ func TestComposedProviderValidatorNamesAsStrings(t *testing.T) {
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
 }
 
+// TestComposedProviderMergesScaleEntries pins that a composition serves the
+// scale entries of every catalog, scalars as written, and fails closed when
+// two catalogs define the same scale entry.
+func TestComposedProviderMergesScaleEntries(t *testing.T) {
+	t.Parallel()
+
+	scaleDoc := func(name string) string {
+		return "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators: []\nscale:\n" +
+			"  - name: " + name + "\n    timeout: 30m\n    runner:\n      type: kube-burner\n      config:\n        mode: 0644\n" +
+			"    disruptiveActions: []\n"
+	}
+	acme := mapCatalog("./acme", false, map[string]string{
+		"registry.yaml": registryDoc("acme"),
+		catalogFileName: scaleDoc("acme-churn"),
+	})
+
+	t.Run("served with scalars as written", func(t *testing.T) {
+		t.Parallel()
+		p, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), acme})
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		data, err := p.ReadFile(t.Context(), catalogFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Scale []struct {
+				Name   string `yaml:"name"`
+				Runner struct {
+					Config map[string]string `yaml:"config"`
+				} `yaml:"runner"`
+			} `yaml:"scale"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Scale) != 1 || doc.Scale[0].Name != "acme-churn" || doc.Scale[0].Runner.Config["mode"] != "0644" {
+			t.Errorf("scale = %+v, want acme-churn with runner.config.mode 0644", doc.Scale)
+		}
+	})
+
+	t.Run("collision fails closed", func(t *testing.T) {
+		t.Parallel()
+		beta := mapCatalog("./beta", false, map[string]string{
+			"registry.yaml": registryDoc("beta"),
+			catalogFileName: scaleDoc("acme-churn"),
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), acme, beta})
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+			`scale entry "acme-churn" is defined by both catalog "acme" and catalog "beta"`)
+	})
+}
+
 // TestComposedValidatorNamesKeepTheirSpelling pins that a validator name YAML
 // would read as a number, such as 010, stays the string the loader reads.
 func TestComposedValidatorNamesKeepTheirSpelling(t *testing.T) {

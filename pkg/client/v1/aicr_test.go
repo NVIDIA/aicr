@@ -2466,6 +2466,43 @@ func TestValidateState_RejectsInvalidPhase(t *testing.T) {
 	}
 }
 
+// TestValidateState_ScalePhase proves the explicit scale phase is accepted by
+// the facade, must be requested alone, and fails closed when the recipe has
+// not opted in. The test recipe declares no validation.scale.checks.
+func TestValidateState_ScalePhase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		phases  []aicr.Phase
+		wantMsg string
+	}{
+		{name: "alone without an opt-in", phases: []aicr.Phase{aicr.PhaseScale}, wantMsg: "declares no validation.scale.checks"},
+		{name: "combined with another phase", phases: []aicr.Phase{aicr.PhaseScale, aicr.PhaseDeployment}, wantMsg: "cannot be combined"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, result := loadTestRecipe(t)
+			_, err := client.ValidateState(t.Context(), result,
+				k8sVersionSnapshot(),
+				aicr.WithValidationNoCluster(true),
+				aicr.WithValidationPhases(tt.phases...))
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+
+	t.Run("invalid phase message lists scale", func(t *testing.T) {
+		t.Parallel()
+
+		client, result := loadTestRecipe(t)
+		_, err := client.ValidateState(t.Context(), result, k8sVersionSnapshot(),
+			aicr.WithValidationNoCluster(true), aicr.WithValidationPhases(aicr.Phase("bogus")))
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "scale")
+	})
+}
+
 // TestRecipeResult_Resolved proves Resolved() exposes the full underlying
 // recipe.RecipeResult after LoadRecipe — including the resolution
 // constraints and validation config the lossy facade shape omits — so

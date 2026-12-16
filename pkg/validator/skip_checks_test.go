@@ -373,3 +373,28 @@ func TestPreflightSkipChecksExported_EmptyListSkipsTheCatalogLoad(t *testing.T) 
 		t.Error("a non-empty skip list read nothing from the data provider; the load was not reached")
 	}
 }
+
+// TestPreflightSkipChecksScaleMatchesValidatePhases pins that the skip-check
+// preflight rejects a scale selection the way ValidatePhases does, without a
+// catalog load, so running both stays idempotent.
+func TestPreflightSkipChecksScaleMatchesValidatePhases(t *testing.T) {
+	tests := []struct {
+		name   string
+		phases []Phase
+		want   string
+	}{
+		{"scale alone", []Phase{PhaseScale}, "skipChecks is not supported with the scale phase"},
+		{"scale with deployment", []Phase{PhaseScale, PhaseDeployment}, "cannot be combined with other phases"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			broken := &fakeDataProvider{readErr: errors.New(errors.ErrCodeNotFound, "no catalog here")}
+			v := New(WithVersion("1.0.0"), WithDataProvider(broken), WithSkipChecks("operator-health"))
+			err := v.PreflightSkipChecks(t.Context(), tt.phases, validationWithChecks(nil))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+			if len(broken.reads) != 0 {
+				t.Errorf("read %v from the data provider; the scale verdict needs no catalog", broken.reads)
+			}
+		})
+	}
+}
