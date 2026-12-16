@@ -73,7 +73,7 @@ scale:
     timeout: 2562047h40m
     runner: {type: kube-burner}
     disruptiveActions: []
-  - name: default-timeout
+  - name: no-components
     timeout: 5m
     runner: {type: kube-burner}
     disruptiveActions: []
@@ -104,7 +104,7 @@ func TestPreflightScale(t *testing.T) {
 	}{
 		{"valid", scaleRecipeInput("ok"), nil, ""},
 		{"largest envelope that fits", scaleRecipeInput("fits-65m54s"), nil, ""},
-		{"zero-config default timeout", scaleRecipeInput("default-timeout"), nil, ""},
+		{"entry without workload components or disruptive actions", scaleRecipeInput("no-components"), nil, ""},
 		{"nil input", nil, nil, "declares no validation.scale.checks"},
 		{"no opt-in", v1.NewValidationInput(), nil, "declares no validation.scale.checks"},
 		{"empty opt-in", scaleRecipeInput(), nil, "declares no validation.scale.checks"},

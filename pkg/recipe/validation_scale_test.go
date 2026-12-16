@@ -315,6 +315,7 @@ func TestScaleFieldClosure(t *testing.T) {
 		"nodeSelection":  "      nodeSelection:\n        maxNodes: 2\n",
 		"bogus":          "      bogus: true\n",
 		"null":           "      ~: true\n",
+		"1":              "      1: true\n",
 	}
 	for field, body := range fields {
 		t.Run("overlay v1beta1/"+field, func(t *testing.T) {
@@ -424,6 +425,18 @@ func TestValidateScaleStructure(t *testing.T) {
 			Deployment: &ValidationPhase{Checks: []string{"a"}},
 			Scale:      &ScalePhase{Checks: []string{"a"}},
 		}, "also declared in validation.deployment"},
+		{"also in readiness", &ValidationConfig{
+			Readiness: &ValidationPhase{Checks: []string{"a"}},
+			Scale:     &ScalePhase{Checks: []string{"a"}},
+		}, "also declared in validation.readiness"},
+		{"also in performance", &ValidationConfig{
+			Performance: &ValidationPhase{Checks: []string{"a"}},
+			Scale:       &ScalePhase{Checks: []string{"a"}},
+		}, "also declared in validation.performance"},
+		{"also in conformance", &ValidationConfig{
+			Conformance: &ValidationPhase{Checks: []string{"a"}},
+			Scale:       &ScalePhase{Checks: []string{"a"}},
+		}, "also declared in validation.conformance"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1214,7 +1214,7 @@ already failed).
 
 ## Scale checks (preview)
 
-The `scale` phase runs named scale scenarios from the validator catalog. A recipe opts in
+The `scale` phase validates the scale scenarios a recipe names from the validator catalog. A recipe opts in
 with `validation.scale.checks`; nothing in the default run, `all` included,
 executes it, and `--phase scale` must be the only phase requested
 (see [ADR-033](https://github.com/NVIDIA/aicr/blob/main/docs/design/033-scale-claims.md)).
@@ -1254,7 +1254,7 @@ must come from a `--data` directory whose `validators/catalog.yaml` defines it
 ```shell
 aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster \
   --data ./my-data
-aicr query --recipe recipe.yaml --selector validation.scale
+aicr query --recipe recipe.yaml --selector validation.scale --data ./my-data
 ```
 
 ## Skipping checks a run cannot satisfy

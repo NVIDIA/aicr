@@ -612,7 +612,7 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 		Kind:       RecipeResultKind,
 		APIVersion: RecipeResultAPIVersion,
 		Validation: &ValidationConfig{
-			Deployment: &ValidationPhase{Timeout: "5m", Checks: []string{"dep"}},
+			Deployment: &ValidationPhase{Timeout: "5m", Checks: []string{"dep"}, NodeSelection: &NodeSelection{}},
 			Performance: &ValidationPhase{NodeSelection: &NodeSelection{
 				Selector: map[string]string{"pool": "gpu"},
 			}},
@@ -625,7 +625,7 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 				},
 				Infrastructure: "nccl-doctor",
 			},
-			Readiness: &ValidationPhase{},
+			Readiness: &ValidationPhase{Constraints: []Constraint{{Name: "K8s.server.version", Value: ">= 1.30"}}},
 			Scale:     &ScalePhase{Checks: []string{"alpha", "beta"}},
 		},
 	}
@@ -656,6 +656,9 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 		"validation.conformance.constraints": []map[string]any{
 			{"name": "K8s.server.version", "value": ">= 1.32"},
 		},
+		"validation.readiness.constraints": []map[string]any{
+			{"name": "K8s.server.version", "value": ">= 1.30"},
+		},
 	} {
 		if got, err := Select(hydrated, selector); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s = %#v, %v; want %#v", selector, got, err, want)
@@ -664,7 +667,15 @@ func TestHydrateResultValidationProjection(t *testing.T) {
 	if _, err := Select(hydrated, "validation.performance.nodeSelection.maxNodes"); err == nil {
 		t.Error("an unset maxNodes must be omitted")
 	}
-	if _, err := Select(hydrated, "validation.readiness"); err == nil {
+	if _, err := Select(hydrated, "validation.deployment.nodeSelection"); err == nil {
+		t.Error("an empty nodeSelection must be omitted")
+	}
+	empty, err := HydrateResult(&RecipeResult{Kind: RecipeResultKind, APIVersion: RecipeResultAPIVersion,
+		Validation: &ValidationConfig{Readiness: &ValidationPhase{}, Deployment: &ValidationPhase{Checks: []string{"dep"}}}})
+	if err != nil {
+		t.Fatalf("HydrateResult: %v", err)
+	}
+	if _, err := Select(empty, "validation.readiness"); err == nil {
 		t.Error("a phase with nothing to project must be omitted")
 	}
 
