@@ -143,11 +143,10 @@ run_validate() {
 # ---------------------------------------------------------------------------
 
 cmd_setup() {
-    : "${AICR_BIN:?set AICR_BIN to the aicr binary}"
-    : "${KIND_CLUSTER_NAME:?set KIND_CLUSTER_NAME to the kind cluster}"
+    # The binary, the cluster name and the context are main's business now,
+    # because every subcommand needs them, not only this one.
     command -v jq >/dev/null || fail "jq is required by every assertion in this lane"
     command -v yq >/dev/null || fail "yq is required by the digest case"
-    require_context
     rm -rf "${WORK}"
     mkdir -p "${WORK}"
 
@@ -260,12 +259,17 @@ HEAD
 
 # Case 1 — placement isolation.
 #
-# Runs with --no-cleanup so the runner pod and the generated load survive the
-# run and can be read back. Cases 3 and 6 read this run's artifacts.
+# Runs with --no-cleanup so the runner pod survives the run and can be read
+# back. The generated load does not: --no-cleanup gates the orchestrator's
+# reclaim, while the runner pod deletes its own load unconditionally from a
+# deferred cleanup (validators/scale, scaleRun.cleanup), and nothing plumbs a
+# no-cleanup signal into the pod. So the load is snapshotted while the run is
+# still in flight, as cases 4 and 5 do. Cases 3 and 6 read this run's
+# artifacts.
 cmd_case1() {
     note "case 1: placement isolation"
-    RC=0
     LOG="${WORK}/case1.log"
+    local load_json="${WORK}/case1-load-pods.json"
     "${AICR_BIN}" validate \
         --recipe "${RECIPE}" \
         --data "${DATA_DIR}" \
@@ -274,9 +278,23 @@ cmd_case1() {
         --scale-runner-node-selector "${RUNNER_SELECTOR}" \
         --no-cleanup \
         --output "${WORK}/case1.json" \
-        >"${LOG}" 2>&1 || RC=$?
+        >"${LOG}" 2>&1 &
+    local pid=$!
+
+    local load_ns=""
+    if wait_for "the generated load namespace" 300 run_alive_and_load_exists "${pid}"; then
+        load_ns="$(load_namespaces | awk 'NR==1')"
+        # Immediately, before the churn check finishes and the pod's deferred
+        # cleanup deletes the namespace out from under the read.
+        kubectl get pods -n "${load_ns}" -o json >"${load_json}" || true
+        echo "${load_ns}" >"${WORK}/case1-load-ns"
+    fi
+
+    RC=0
+    wait "${pid}" || RC=$?
     cat "${LOG}"
     ((RC == 0)) || fail "the churn scenario did not pass (exit ${RC}); see ${LOG}"
+    [[ -n "${load_ns}" ]] || fail "no scale load namespace carried the ownership labels while the run was in flight"
 
     local report="${WORK}/case1.json"
     local status execution
@@ -293,22 +311,21 @@ cmd_case1() {
     # unique, so this selects exactly this scenario's pod.
     local runner_node want_node pod_count
     want_node="$(cat "${WORK}/runner-node")"
-    pod_count="$(kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" \
-        -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -c . || true)"
-    ((pod_count == 1)) || fail "expected exactly one scale runner pod, found ${pod_count}"
-    runner_node="$(kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" \
-        -o jsonpath='{.items[0].spec.nodeName}')"
+    # Failed and terminating pods are filtered out: a single Job backoff
+    # retry would otherwise leave two pods and fail the count, and
+    # .items[0] would be whichever the apiserver listed first.
+    local runner_json="${WORK}/case1-runner-pods.json"
+    kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" -o json >"${runner_json}"
+    jq '[.items[] | select(.status.phase != "Failed" and .metadata.deletionTimestamp == null)]' \
+        "${runner_json}" >"${runner_json}.live"
+    pod_count="$(jq 'length' "${runner_json}.live")"
+    ((pod_count == 1)) || fail "expected exactly one live scale runner pod, found ${pod_count}"
+    runner_node="$(jq -r '.[0].spec.nodeName // ""' "${runner_json}.live")"
     [[ "${runner_node}" == "${want_node}" ]] ||
         fail "the runner pod landed on ${runner_node}, not the selected node ${want_node}"
 
-    # (b) The generated load exists and landed on KWOK fake nodes.
-    local load_ns
-    load_ns="$(load_namespaces | awk 'NR==1')"
-    [[ -n "${load_ns}" ]] || fail "no scale load namespace carries the ownership labels"
-    echo "${load_ns}" >"${WORK}/case1-load-ns"
-
-    local load_json="${WORK}/case1-load-pods.json"
-    kubectl get pods -n "${load_ns}" -o json >"${load_json}"
+    # (b) The generated load landed on KWOK fake nodes.
+    require_file "${load_json}" "the load pod snapshot"
     local load_count
     load_count="$(jq '.items | length' "${load_json}")"
     ((load_count > 0)) || fail "the load namespace ${load_ns} holds no pod"
@@ -377,8 +394,11 @@ cmd_case6() {
     # "running validator" is the first line runValidatorJob logs. The first
     # must precede the first occurrence of the second.
     local action_line job_line
-    action_line="$(grep -n 'scale scenario disruptive action' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}')"
-    job_line="$(grep -n 'running validator' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}')"
+    # || true on both: with pipefail a grep that matches nothing would make
+    # the substitution fail and set -e would kill the case before it could
+    # name what was missing, which is the whole point of the two checks below.
+    action_line="$(grep -n 'scale scenario disruptive action' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}' || true)"
+    job_line="$(grep -n 'running validator' "${WORK}/case1.log" | awk -F: 'NR==1{print $1}' || true)"
     [[ -n "${action_line}" ]] || fail "the run printed no disruptive action"
     [[ -n "${job_line}" ]] || fail "the run never started a validator Job; the ordering proves nothing"
     ((action_line < job_line)) ||
@@ -565,10 +585,22 @@ cmd_case5() {
         -o jsonpath='{.items[0].metadata.name}')"
     [[ -n "${job_ns}" && -n "${job_name}" ]] ||
         fail "the killed run left no validator Job carrying run ID ${run_id}"
-    kubectl delete job -n "${job_ns}" "${job_name}" --wait=true
+    # The runner pod goes first, forcibly and without a grace period, and the
+    # Job is then orphaned rather than cascaded. kubectl's default background
+    # cascade would garbage-collect the pod, the kubelet would SIGTERM it, and
+    # the runner's deferred cleanup would delete the load namespace itself --
+    # leaving the sweep nothing to recover and this case asserting on the
+    # runner's cleanup instead. A force-deleted pod never runs that defer,
+    # which is the killed-run residue the case is about.
+    kubectl delete pod -n "${job_ns}" -l "aicr.run/run-id=${run_id}" \
+        --grace-period=0 --force --wait=true 2>/dev/null || true
+    kubectl delete job -n "${job_ns}" "${job_name}" --cascade=orphan --wait=true
 
-    # DECOY 1: the name shape of a load namespace, no labels at all. A sweeper
-    # that matched on the name alone would delete a user's namespace.
+    # DECOY 1: the name shape of a load namespace, no labels at all. It is
+    # the weaker of the two: Plan lists namespaces with a label selector, so
+    # an unlabeled namespace is never even a candidate, and this catches only
+    # a mutation that widens both the server-side selector and the predicate.
+    # Decoy 2 is the one that tests the predicate itself.
     local decoy_unlabeled
     decoy_unlabeled="aicr-scale-$(printf '%s' "${run_id}" | sha256sum | cut -c1-8)-dead"
     # A perfectly shaped name for this run, right down to the run suffix and a
@@ -620,11 +652,11 @@ cmd_case5() {
     # generous.
     sleep 10
 
-    # Re-checked here, not only before the Job deletion: a SIGTERMed runner
-    # best-effort deletes its own load inside its termination grace
-    # (scale_run.go), so the namespace could be gone or Terminating by now --
-    # and then "sweep deleted it" would pass with the sweep having done
-    # nothing.
+    # Re-checked here, not only before the Job deletion: a runner that got a
+    # SIGTERM best-effort deletes its own load inside its termination grace,
+    # so the namespace could be gone or Terminating by now -- and then "sweep
+    # deleted it" would pass with the sweep having done nothing. The force
+    # delete above is what keeps that from being the normal path.
     [[ "$(kubectl get namespace "${owned}" -o jsonpath='{.status.phase}')" == "Active" ]] ||
         fail "the load namespace ${owned} was already going away before the sweep ran"
     local sweep_rc=0
@@ -641,7 +673,11 @@ cmd_case5() {
     cat "${WORK}/case5-sweep.log"
     ((sweep_rc == 0)) || fail "aicr sweep exited ${sweep_rc}; see ${WORK}/case5-sweep.log"
 
-    ! kubectl get namespace "${owned}" >/dev/null 2>&1 ||
+    # Gone or Terminating, the way the decoys are checked below: the sweep
+    # deletes with background propagation and documents that it does not await
+    # termination, so the namespace is still gettable when the command
+    # returns. Asserting absence would race the namespace controller.
+    [[ "$(kubectl get namespace "${owned}" -o jsonpath='{.status.phase}' 2>/dev/null)" != "Active" ]] ||
         fail "sweep kept the owned load namespace ${owned}"
     ! kubectl get clusterrolebinding "${rbac}" >/dev/null 2>&1 ||
         fail "sweep kept the run's ClusterRoleBinding ${rbac}"
@@ -673,9 +709,18 @@ load_namespace_exists() {
     [[ -n "$(load_namespaces | awk 'NR==1')" ]]
 }
 
-# cleanup_residue removes what an earlier case deliberately left behind, so the
-# next case's cluster-wide assertions are about its own run. Deliberately NOT
-# `aicr sweep`: the sweep is itself under test in case 5.
+# run_alive_and_load_exists is load_namespace_exists for a wait that must not
+# outlive the run it is waiting on. A run that died early — a bad image, a
+# preflight rejection — can never create the load, and waiting the full
+# envelope for it buries the real failure under a timeout.
+run_alive_and_load_exists() {
+    local pid="$1"
+    if ! kill -0 "${pid}" 2>/dev/null; then
+        return 0
+    fi
+    load_namespace_exists
+}
+
 # require_context pins kubectl to the lane's own cluster. Without it the
 # cluster-wide negatives ("no scale Job", "no snapshot ConfigMap") are
 # assertions about whichever cluster the runner happens to point at, which
@@ -689,6 +734,9 @@ require_context() {
     [[ "${got}" == "${want}" ]] || fail "kube context is ${got}, want ${want}"
 }
 
+# cleanup_residue removes what an earlier case deliberately left behind, so the
+# next case's cluster-wide assertions are about its own run. Deliberately NOT
+# `aicr sweep`: the sweep is itself under test in case 5.
 cleanup_residue() {
     # kubectl delete takes no --all-namespaces, so the Jobs are deleted one by
     # one from an explicit namespace/name listing.
@@ -715,6 +763,11 @@ cleanup_residue() {
 main() {
     [[ $# -eq 1 ]] || { echo "Usage: $0 <setup|case1|case2|case3|case4|case5|case6|case7>" >&2; exit 1; }
     : "${AICR_BIN:?set AICR_BIN to the aicr binary}"
+    : "${KIND_CLUSTER_NAME:?set KIND_CLUSTER_NAME to the kind cluster the lane runs against}"
+    # Every subcommand, not only setup: a maintainer running one case by hand
+    # would otherwise have its cluster-wide negatives evaluated against
+    # whatever context kubectl points at, which is what this prevents.
+    require_context
     case "$1" in
         setup) cmd_setup ;;
         case1) cmd_case1 ;;
