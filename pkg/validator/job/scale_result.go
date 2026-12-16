@@ -37,21 +37,28 @@ import (
 //
 // ok is false when the payload carries no nonce field, is over
 // defaults.ScaleResultMaxBytes or does not decode, in which case the line is
-// logged and dropped: the exit code, not the record, is the verdict.
-func parseScaleSentinel(payload string) (*ctrf.ScaleResult, string, bool) {
+// dropped: the exit code, not the record, is the verdict. verbose asks for the
+// reason to be logged; the caller passes false once it has reported one, since
+// the number of these lines is the pod's to choose.
+func parseScaleSentinel(payload string, verbose bool) (*ctrf.ScaleResult, string, bool) {
+	warn := func(msg string, args ...any) {
+		if verbose {
+			slog.Warn(msg, args...)
+		}
+	}
 	if len(payload) > defaults.ScaleResultMaxBytes {
-		slog.Warn("dropping oversized validator scale sentinel",
+		warn("dropping oversized validator scale sentinel",
 			"bytes", len(payload), "cap", defaults.ScaleResultMaxBytes)
 		return nil, "", false
 	}
 	nonce, record, found := strings.Cut(payload, " ")
 	if !found {
-		slog.Warn("dropping validator scale sentinel without a nonce field")
+		warn("dropping validator scale sentinel without a nonce field")
 		return nil, "", false
 	}
 	var parsed ctrf.ScaleResult
 	if err := json.Unmarshal([]byte(record), &parsed); err != nil {
-		slog.Warn("failed to parse validator scale sentinel; dropping", "error", err)
+		warn("failed to parse validator scale sentinel; dropping", "error", err)
 		return nil, "", false
 	}
 	return sanitizeScaleResult(&parsed), nonce, true
