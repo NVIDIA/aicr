@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 // hasErrorCode checks if an error contains a StructuredError with the given code.
@@ -702,6 +703,53 @@ func TestNewTemplateFileWriter_KeepsExistingFileUntilSerialize(t *testing.T) {
 	}
 	if string(got) != "new" {
 		t.Errorf("file after Serialize = %q, want %q", got, "new")
+	}
+}
+
+// A template that cannot be loaded or parsed leaves an existing output file
+// as it was.
+func TestNewTemplateFileWriter_KeepsExistingFileWhenTheTemplateFails(t *testing.T) {
+	tests := []struct {
+		name     string
+		template *string
+		code     errors.ErrorCode
+	}{
+		{name: "unparsable template", template: ptr("{{ .Name"), code: errors.ErrCodeInvalidRequest},
+		{name: "missing template", code: errors.ErrCodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			templatePath := filepath.Join(dir, "out.tmpl")
+			if tt.template != nil {
+				if err := os.WriteFile(templatePath, []byte(*tt.template), 0o600); err != nil {
+					t.Fatalf("WriteFile() error = %v", err)
+				}
+			}
+			outputPath := filepath.Join(dir, "out.txt")
+			const previous = "the previous document"
+			if err := os.WriteFile(outputPath, []byte(previous), 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+
+			writer, err := NewTemplateFileWriter(templatePath, outputPath)
+			if err != nil {
+				t.Fatalf("NewTemplateFileWriter() error = %v", err)
+			}
+			err = writer.Serialize(context.Background(), map[string]string{})
+			errorstest.WantReportedCode(t, err, tt.code)
+			if err = writer.Close(); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+
+			got, err := os.ReadFile(outputPath)
+			if err != nil {
+				t.Fatalf("ReadFile() error = %v", err)
+			}
+			if string(got) != previous {
+				t.Errorf("file after a failed Serialize = %q, want the previous content", got)
+			}
+		})
 	}
 }
 

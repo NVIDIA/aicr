@@ -416,7 +416,8 @@ flag.
   and DaemonSet in it, and the ClusterRole and ClusterRoleBinding
   `k8s-launch-kit-nic-config-daemon` are created and deleted by fixed name,
   without a run-ID suffix. In place of the suffix, the bootstrap refuses to
-  start when any of the three cluster-scoped names already exists.
+  start when any of them exists without the `nic-configuration-daemon`
+  DaemonSet.
 - **Decision 6, UID-pinned cleanup.** Only the CRDs are pinned: the bootstrap
   records the UID of each CRD it created and deletes with that precondition,
   and leaves a CRD that predates it, was replaced, or still has objects. The

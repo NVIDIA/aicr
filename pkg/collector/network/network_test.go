@@ -369,3 +369,22 @@ func TestCollect_FileMode_OversizeRejected(t *testing.T) {
 		t.Fatalf("expected ErrCodeInvalidRequest, got %v", err)
 	}
 }
+
+func TestCollector_Active(t *testing.T) {
+	tests := []struct {
+		name      string
+		collector Collector
+		want      bool
+	}{
+		{"no source", Collector{KubeconfigPath: "/kubeconfig"}, false},
+		{"cluster-config file", Collector{ClusterConfigPath: "cluster-config.yaml"}, true},
+		{"live discovery", Collector{DiscoverNetwork: true}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.collector.Active(); got != tt.want {
+				t.Errorf("Active() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

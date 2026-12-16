@@ -1080,6 +1080,52 @@ func TestTearDownNICDaemon_StepOrderAndDeadlines(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The label step's deadline is sized to the nodes it restores.
+func TestTearDownNICDaemon_LabelStepDeadlineGrowsWithTheNodes(t *testing.T) {
+	const nodeCount = 100
+	h := newNICDaemonHarness(t, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"Node","apiVersion":"v1","metadata":{"name":"n"}}`))
+	}))
+	t.Cleanup(server.Close)
+	var longest atomic.Int64
+	clientset, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		QPS:  -1,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if deadline, ok := r.Context().Deadline(); ok && r.Method == http.MethodPatch {
+					if left := int64(time.Until(deadline)); left > longest.Load() {
+						longest.Store(left)
+					}
+				}
+				return rt.RoundTrip(r)
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewForConfig: %v", err)
+	}
+	waitLabels := make(map[string]*string, nodeCount)
+	for i := range nodeCount {
+		waitLabels[fmt.Sprintf("n%d", i)] = nil
+	}
+
+	if err = tearDownNICDaemon(h.crClient, clientset, h.devices, nil, waitLabels); err != nil {
+		t.Fatalf("tearDownNICDaemon() = %v", err)
+	}
+
+	want := nicDaemonLabelRemovalTimeout(nodeCount)
+	if got := time.Duration(longest.Load()); got > want || got < want-5*time.Second {
+		t.Errorf("node patches started with %v to their deadline, want about %v", got, want)
+	}
+}
+
 // The clientset keeps client-go's default rate limit, so the removal's
 // deadline has to cover every patch at that rate.
 func TestNICDaemonLabelRemovalTimeout(t *testing.T) {
@@ -1857,10 +1903,13 @@ func TestAwaitCluster_RetriesAFailedList(t *testing.T) {
 // Requests that keep failing end with the wait's deadline, not sooner.
 func TestAwaitCluster_FailingListEndsAtTheDeadline(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	const deadline = 100 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
+	lists := 0
 	err := awaitCluster(ctx,
 		func(context.Context) (string, bool, error) {
+			lists++
 			return "", false, apierrors.NewServiceUnavailable("apiserver unavailable")
 		},
 		func(context.Context, string) (watch.Interface, error) { return nil, stderrors.New("unexpected watch") },
@@ -1868,6 +1917,9 @@ func TestAwaitCluster_FailingListEndsAtTheDeadline(t *testing.T) {
 	)
 	if !stderrors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("awaitCluster() = %v, want the deadline", err)
+	}
+	if limit := int(deadline/defaults.NICDaemonWatchRetryDelay) + 1; lists > limit {
+		t.Errorf("listed %d times in %v, want at most %d: retries are spaced by NICDaemonWatchRetryDelay", lists, deadline, limit)
 	}
 }
 

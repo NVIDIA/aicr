@@ -349,17 +349,24 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 	// collectNetwork runs the network collector, which is inactive unless
 	// --cluster-config or --discover-network asked for it. Its failure, or
 	// its reporting no topology, fails the snapshot only when
-	// requireNetworkTopologyEnv is set.
+	// requireNetworkTopologyEnv is set; otherwise either one warns.
 	collectNetwork := func(ctx context.Context, c collector.Collector) func() error {
 		const name = "network"
 		if parseRequireNetworkTopologyEnv() {
 			return func() error { return collect(ctx, name, requiredTopology{c}) }
 		}
 		return func() error {
-			if err := collect(ctx, name, c); err != nil {
+			observed := &observedTopology{Collector: c}
+			err := collect(ctx, name, observed)
+			switch {
+			case err != nil:
 				slog.Warn("failed to collect "+name+" - skipping",
 					slog.String("collector", name),
 					slog.String("error", err.Error()))
+				warnDeprecated(networkTopologySkipNotice)
+			case observed.none && isActive(c):
+				slog.Warn("network collector found no east-west NIC group - skipping",
+					slog.String("collector", name))
 				warnDeprecated(networkTopologySkipNotice)
 			}
 			return nil
@@ -389,6 +396,25 @@ func (r requiredTopology) Collect(ctx context.Context) (*measurement.Measurement
 				"discovery found no east-west NIC group on the selected nodes")
 	}
 	return m, err
+}
+
+// observedTopology records whether the network collector returned nothing.
+type observedTopology struct {
+	collector.Collector
+	none bool
+}
+
+func (o *observedTopology) Collect(ctx context.Context) (*measurement.Measurement, error) {
+	m, err := o.Collector.Collect(ctx)
+	o.none = err == nil && m == nil
+	return m, err
+}
+
+// isActive reports whether c was configured to collect. A collector with no
+// Active method cannot be configured off.
+func isActive(c collector.Collector) bool {
+	a, ok := c.(interface{ Active() bool })
+	return !ok || a.Active()
 }
 
 // hasGPUData returns true when snap contains a GPU measurement with gpu-count > 0.
@@ -490,7 +516,7 @@ func checkNetworkTopology(config *AgentConfig, snap *Snapshot) error {
 				"network discovery failed or found no east-west NIC group, and the agent did not fail the snapshot, "+
 				"which an agent image older than this CLI does because it ignores "+requireNetworkTopologyEnv)
 	}
-	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent")
+	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent or found no east-west NIC group")
 	warnDeprecated(networkTopologySkipNotice)
 	return nil
 }

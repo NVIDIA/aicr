@@ -114,6 +114,12 @@ type Collector struct {
 	KubeconfigPath string
 }
 
+// Active reports whether a source is configured. An active collector that
+// returns no Measurement found no group data in its source.
+func (c *Collector) Active() bool {
+	return c.ClusterConfigPath != "" || c.DiscoverNetwork
+}
+
 // Collect runs the configured source mode and returns a NetworkTopology
 // Measurement, or (nil, nil) when the collector is inactive.
 func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, error) {

@@ -206,7 +206,7 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		ser := &mockSerializer{}
 		snapshotter := &NodeSnapshotter{
 			Version:    "1.0.0",
-			Factory:    &mockFactory{networkInactive: true},
+			Factory:    &mockFactory{networkNoTopology: true},
 			Serializer: ser,
 		}
 
@@ -217,21 +217,30 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		}
 	})
 
-	t.Run("a network collector that reports no topology is skipped when not required", func(t *testing.T) {
-		ser := &mockSerializer{}
-		snapshotter := &NodeSnapshotter{
-			Version:    "1.0.0",
-			Factory:    &mockFactory{networkInactive: true},
-			Serializer: ser,
-		}
+	for _, tt := range []struct {
+		name        string
+		factory     *mockFactory
+		wantNotices int
+	}{
+		{"an active network collector that reports no topology warns when not required", &mockFactory{networkNoTopology: true}, 1},
+		{"an inactive network collector is skipped silently", &mockFactory{networkInactive: true}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			notices := captureDeprecations(t)
+			ser := &mockSerializer{}
+			snapshotter := &NodeSnapshotter{Version: "1.0.0", Factory: tt.factory, Serializer: ser}
 
-		if err := snapshotter.Measure(context.Background()); err != nil {
-			t.Fatalf("Measure() = %v, want nil", err)
-		}
-		if ser.data == nil {
-			t.Error("no snapshot was serialized")
-		}
-	})
+			if err := snapshotter.Measure(context.Background()); err != nil {
+				t.Fatalf("Measure() = %v, want nil", err)
+			}
+			if ser.data == nil {
+				t.Error("no snapshot was serialized")
+			}
+			if len(*notices) != tt.wantNotices {
+				t.Errorf("deprecation notices = %v, want %d", *notices, tt.wantNotices)
+			}
+		})
+	}
 }
 
 // captureDeprecations records the notices passed to warnDeprecated until t
@@ -550,6 +559,8 @@ type mockFactory struct {
 	networkMeasurement  *measurement.Measurement
 
 	networkInactive bool
+	// networkNoTopology makes an active network collector report nothing.
+	networkNoTopology bool
 }
 
 func (m *mockFactory) CreateKubernetesCollector() collector.Collector {
@@ -579,14 +590,18 @@ func (m *mockFactory) CreateNodeTopologyCollector() collector.Collector {
 
 func (m *mockFactory) CreateNetworkCollector() collector.Collector {
 	m.networkCalled = true
-	return &mockCollector{err: m.networkError, result: m.networkMeasurement, inactive: m.networkInactive}
+	return &mockCollector{err: m.networkError, result: m.networkMeasurement,
+		inactive: m.networkInactive || m.networkNoTopology, configuredOff: m.networkInactive}
 }
 
 type mockCollector struct {
-	err      error
-	result   *measurement.Measurement
-	inactive bool
+	err           error
+	result        *measurement.Measurement
+	inactive      bool
+	configuredOff bool
 }
+
+func (m *mockCollector) Active() bool { return !m.configuredOff }
 
 func (m *mockCollector) Collect(ctx context.Context) (*measurement.Measurement, error) {
 	if m.err != nil {
