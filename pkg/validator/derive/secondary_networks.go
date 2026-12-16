@@ -713,8 +713,8 @@ type networkManifestDoc struct {
 // deployment applies them. releaseNamespace is the namespace an object
 // without metadata.namespace is applied to, and sriovPrefix the prefix the
 // SR-IOV operator gives an unprefixed resourceName. Objects of other kinds,
-// or of a recognized kind in another API group, are skipped; a document that
-// does not decode is an error.
+// or of a recognized kind in another API group, are skipped. Content
+// renderedObjects rejects is an error.
 func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
 	objects, err := renderedObjects(rendered)
 	if err != nil {

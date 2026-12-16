@@ -192,8 +192,8 @@ func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref 
 
 // nicClusterPolicyResources extracts every "<prefix>/<name>" extended resource
 // declared by the NicClusterPolicy document(s) in rendered manifest content.
-// Non-NicClusterPolicy documents are skipped; a document that fails to decode
-// is an error (fail closed — a malformed policy must not read as "no fabric").
+// Objects of other kinds are skipped. Content renderedObjects rejects is an
+// error, so a malformed policy does not read as no fabric.
 func nicClusterPolicyResources(rendered []byte) ([]string, error) {
 	objects, err := renderedObjects(rendered)
 	if err != nil {
@@ -245,9 +245,10 @@ func nicClusterPolicyResources(rendered []byte) ([]string, error) {
 }
 
 // sriovNodePolicyResources extracts the "<prefix>/<name>" extended resource of
-// every SriovNetworkNodePolicy document in rendered manifest content. Other
-// documents (the IPPool and SriovIBNetwork that accompany a policy) are
-// skipped; a policy without resourceName is an error (fail closed).
+// every SriovNetworkNodePolicy document in rendered manifest content. Objects
+// of other kinds, such as the IPPool and SriovIBNetwork that accompany a
+// policy, are skipped. Content renderedObjects rejects, or a policy without
+// resourceName, is an error.
 func sriovNodePolicyResources(rendered []byte, prefix string) ([]string, error) {
 	objects, err := renderedObjects(rendered)
 	if err != nil {
