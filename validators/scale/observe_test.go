@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -37,10 +38,14 @@ import (
 func TestPodObserverCounters(t *testing.T) {
 	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
 
+	// The first event about a pod is its baseline and is not counted, so
+	// every pod below is introduced before the change under test.
 	o.record(watch.Added, pod("a", corev1.PodRunning, false, 0, ""))
 	o.record(watch.Modified, pod("a", corev1.PodRunning, true, 0, ""))
 	o.record(watch.Modified, pod("a", corev1.PodRunning, false, 2, "OOMKilled"))
+	o.record(watch.Added, pod("b", corev1.PodRunning, false, 0, ""))
 	o.record(watch.Modified, pod("b", corev1.PodFailed, false, 0, ""))
+	o.record(watch.Added, pod("c", corev1.PodRunning, false, 0, ""))
 	o.record(watch.Modified, evictedPod("c"))
 
 	got := o.reading()
@@ -55,6 +60,51 @@ func TestPodObserverCounters(t *testing.T) {
 	}
 	if got.fields["readySeconds"] <= 0 {
 		t.Errorf("readySeconds = %v, want the time to the first Ready transition", got.fields["readySeconds"])
+	}
+}
+
+// A watch opened without a resourceVersion replays a synthetic Added event
+// for every pod that already exists. None of that history belongs to this
+// run: counting it would let a scenario report a recovery it never caused,
+// which is the unearned pass ADR-033 exists to prevent.
+func TestPreExistingPodStateIsNotCounted(t *testing.T) {
+	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
+
+	// A pod that has been Ready for a week, restarted seven times and was
+	// OOM-killed at some point before this run started.
+	old := pod("a", corev1.PodRunning, true, 0, "")
+	old.Status.ContainerStatuses = []corev1.ContainerStatus{oomContainer("main", 7)}
+	o.record(watch.Added, old)
+	// A pod that failed before the run.
+	o.record(watch.Added, pod("b", corev1.PodFailed, false, 0, ""))
+	// A pod that was evicted before the run.
+	o.record(watch.Added, evictedPod("c"))
+
+	got := o.reading()
+	for field, value := range got.fields {
+		switch field {
+		case "restarts", "oomKills", "failures", "evictions", "transitions":
+			if value != 0 {
+				t.Errorf("%s = %v, want 0: it happened before the run", field, value)
+			}
+		}
+	}
+	if got.fields["readySeconds"] != 0 {
+		t.Errorf("readySeconds = %v, want 0: no Ready transition was observed",
+			got.fields["readySeconds"])
+	}
+	if got.fields["unreadySeconds"] <= 0 {
+		t.Error("unreadySeconds = 0: a pod that was already Ready must not read as having just recovered")
+	}
+
+	// The baseline is what change is measured against, so a restart after it
+	// still counts, and counts once.
+	after := pod("a", corev1.PodRunning, true, 0, "")
+	after.Status.ContainerStatuses = []corev1.ContainerStatus{oomContainer("main", 8)}
+	o.record(watch.Modified, after)
+	if got := o.reading(); got.fields["restarts"] != 1 || got.fields["oomKills"] != 1 {
+		t.Errorf("restarts = %v, oomKills = %v, want 1 and 1 after the baseline",
+			got.fields["restarts"], got.fields["oomKills"])
 	}
 }
 
@@ -76,7 +126,8 @@ func TestPodObserverLosesContinuity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
-			o.record(watch.Added, pod("a", corev1.PodRunning, true, 0, ""))
+			o.record(watch.Added, pod("a", corev1.PodRunning, false, 0, ""))
+			o.record(watch.Modified, pod("a", corev1.PodRunning, true, 0, ""))
 			tt.mark(o)
 
 			got := o.reading()
@@ -201,12 +252,13 @@ func TestUnreadySecondsIsFixedAtTheFirstRead(t *testing.T) {
 func TestPodObserverCountsOOMKillsPerContainer(t *testing.T) {
 	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
 
+	o.record(watch.Added, pod("a", corev1.PodRunning, false, 0, ""))
 	p := pod("a", corev1.PodRunning, false, 0, "")
 	p.Status.ContainerStatuses = []corev1.ContainerStatus{
 		oomContainer("main", 2),
 		oomContainer("sidecar", 2),
 	}
-	o.record(watch.Added, p)
+	o.record(watch.Modified, p)
 
 	if got := o.reading().fields["oomKills"]; got != 4 {
 		t.Errorf("oomKills = %v, want 4: two containers killed twice each", got)
@@ -301,7 +353,7 @@ func TestCleanStopKeepsTheObservationComplete(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			o.consume(ctx, w)
+			o.consume(ctx, w, failToReopen)
 		}()
 
 		cancel()
@@ -315,16 +367,21 @@ func TestCleanStopKeepsTheObservationComplete(t *testing.T) {
 	}
 }
 
+func failToReopen(string) (watch.Interface, error) {
+	return nil, errors.New(errors.ErrCodeInternal, "no")
+}
+
 // TestLostWatchStillMarksIncomplete guards the repair above from being
-// over-broad: a watch that closes on its own, with the context still alive,
-// is genuinely lost history and must still invalidate the observation.
+// over-broad: a watch that closes with the context still alive, and that
+// cannot be re-opened, is genuinely lost history and must still invalidate
+// the observation.
 func TestLostWatchStillMarksIncomplete(t *testing.T) {
 	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
 	w := watch.NewFake()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(context.Background(), w)
+		o.consume(context.Background(), w, failToReopen)
 	}()
 
 	w.Stop()
@@ -334,7 +391,80 @@ func TestLostWatchStillMarksIncomplete(t *testing.T) {
 	if got.complete {
 		t.Error("a watch that closed on its own left the observation looking whole")
 	}
-	if !strings.Contains(got.detail, "closed before the scenario ended") {
+	if !strings.Contains(got.detail, "could not be re-opened") {
 		t.Errorf("reason = %q, want it to name the lost watch", got.detail)
+	}
+}
+
+// The apiserver ends every watch after its own request timeout, minutes at a
+// time, which is far shorter than a scale scenario. A watch re-opened at the
+// resourceVersion already seen continues the same history, so the run must
+// not be failed for it — and must keep counting across the seam.
+func TestAReopenedWatchKeepsTheObservationWhole(t *testing.T) {
+	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
+	first, second := watch.NewFake(), watch.NewFake()
+
+	var gotRV string
+	reopened := make(chan struct{})
+	calls := 0
+	reopen := func(rv string) (watch.Interface, error) {
+		calls++
+		if calls > 1 {
+			// The second watcher's own close ends the run.
+			return nil, errors.New(errors.ErrCodeInternal, "no")
+		}
+		gotRV = rv
+		close(reopened)
+		return second, nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		o.consume(context.Background(), first, reopen)
+	}()
+
+	baseline := pod("a", corev1.PodRunning, false, 0, "")
+	baseline.ResourceVersion = "17"
+	first.Modify(baseline)
+	first.Stop()
+	<-reopened
+
+	restarted := pod("a", corev1.PodRunning, false, 1, "OOMKilled")
+	restarted.ResourceVersion = "18"
+	second.Modify(restarted)
+	second.Stop()
+	<-done
+
+	if gotRV != "17" {
+		t.Errorf("the watch was re-opened at %q, want the last resourceVersion seen, 17", gotRV)
+	}
+	got := o.reading()
+	if got.fields["restarts"] != 1 || got.fields["oomKills"] != 1 {
+		t.Errorf("restarts = %v, oomKills = %v, want 1 and 1 counted across the re-open",
+			got.fields["restarts"], got.fields["oomKills"])
+	}
+}
+
+// An expired resourceVersion is the one watch error that really did lose
+// events: nothing can continue from a history the apiserver has dropped.
+func TestAnExpiredWatchHistoryMarksIncomplete(t *testing.T) {
+	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
+	w := watch.NewFake()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		o.consume(context.Background(), w, failToReopen)
+	}()
+
+	w.Error(&metav1.Status{
+		Status: metav1.StatusFailure,
+		Code:   http.StatusGone,
+		Reason: metav1.StatusReasonExpired,
+	})
+	w.Stop()
+	<-done
+
+	if got := o.reading(); !strings.Contains(got.detail, "history expired") {
+		t.Errorf("reason = %q, want it to name the expired history", got.detail)
 	}
 }

@@ -48,6 +48,13 @@ trap 'rm -rf "${WORKROOT}"' EXIT
 fetch_kube_burner() {
   local arch="$1" version asset_arch sha url workdir actual
   version="$(setting kube_burner)"
+  # Checked before it is interpolated into the URL, as the refresher checks
+  # its own argument: the pin decides what a published image contains, and a
+  # download must never be aimed at a guess.
+  if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "the kube_burner pin '${version}' is not a release version (want X.Y.Z)" >&2
+    exit 1
+  fi
   sha="$(setting "kube_burner_sha256_linux_${arch}")"
   case "${arch}" in
     amd64) asset_arch="x86_64" ;;   # upstream names the amd64 asset x86_64

@@ -119,6 +119,17 @@ func runKubeBurner(c *validators.Context) error {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"the scenario definition is for "+def.Entry.Name+", not the "+name+" this Job was given")
 	}
+	// The definition is input. The catalog validates it before a run is
+	// planned, but the pod is what creates objects and restarts workloads,
+	// so it checks for itself rather than trusting the sender: the gates
+	// further down reason about a well-formed entry.
+	if invalid := def.Entry.Validate(); invalid != nil {
+		return invalid
+	}
+	if len(def.Entry.PassConditions) == 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"the scenario declares no pass condition, so nothing it could observe would make it pass")
+	}
 	run, err := newScaleRun(c, def)
 	if err != nil {
 		return err
@@ -234,7 +245,12 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		observers.stop()
 		return r.result, loadErr
 	}
-	r.result.Actions = issueActions(r.ctx, r.def.Targets)
+	if loadErr == nil {
+		// Only a run whose load actually went in may disrupt anything. The
+		// measurement of a failed load is void either way, so restarting
+		// real workloads for it would be disruption bought for nothing.
+		r.result.Actions = issueActions(r.ctx, r.def.Targets)
+	}
 	r.sampleLoad(started)
 	observers.stop()
 	r.collectMeasurements(plan, observers)

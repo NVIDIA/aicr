@@ -149,20 +149,24 @@ func (r *scaleRun) componentReady(component string) (string, bool, error) {
 	defer cancel()
 	pods, err := r.ctx.Clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", false, errors.Wrap(errors.ErrCodeInternal,
-			"failed to read the pods of "+component+" in "+namespace, err)
+		return "", false, clusterErr(ctx, "failed to read the pods of "+component+" in "+namespace, err)
 	}
-	if len(pods.Items) == 0 {
-		return component + " has no pod in " + namespace, true, nil
-	}
+	// Terminating pods are skipped, so they are also not evidence that the
+	// component is there: a component every one of whose pods is being
+	// evicted must not read as ready because the loop skipped them all.
+	live := 0
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
+		live++
 		if !podReady(pod) {
 			return component + " pod " + pod.Name + " is not ready", true, nil
 		}
+	}
+	if live == 0 {
+		return component + " has no pod that is not terminating in " + namespace, true, nil
 	}
 	return "", false, nil
 }

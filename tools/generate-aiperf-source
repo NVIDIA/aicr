@@ -19,10 +19,13 @@ component added on top of an approved base image to be retrievable by whoever
 pulls the image, regardless of license. Attribution (THIRD_PARTY_NOTICES.md) is
 a separate obligation and does not satisfy this one.
 
-The six Go images already satisfy it: the GitHub release source archive names
-every module at an immutable version in go.mod/go.sum, and those exact sources
-are retrievable from the public Go module proxy. Only aiperf-bench installs from
-wheels (built distributions), leaving nothing that holds its source.
+The seven other images already satisfy it: the GitHub release source archive
+names every module at an immutable version in go.mod/go.sum, and those exact
+sources are retrievable from the public Go module proxy. The scale image's one
+non-Go component, the kube-burner release binary, is redistributed unmodified
+from the pinned upstream tag .settings.yaml records, so that tag is where its
+source is. Only aiperf-bench installs from wheels (built distributions),
+leaving nothing that holds its source.
 
 Why a referrer rather than baking it into the image
 ---------------------------------------------------

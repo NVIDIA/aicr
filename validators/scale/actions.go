@@ -60,7 +60,12 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) []ctr
 			Operation: string(target.Operation),
 			Target:    target.Namespace + "/" + string(target.Kind) + "/" + target.Name,
 		}
-		if !allowed[target.Namespace] {
+		// Matched against the target's OWN component, not against the union
+		// of declared namespaces. The orchestrator resolves the two
+		// consistently, so a target naming component A in component B's
+		// namespace is a definition that changed between resolution and
+		// here — which is the case this gate exists for.
+		if ns, declared := allowed[target.ComponentRef]; !declared || ns != target.Namespace {
 			// Checked here even though the orchestrator resolved it. This is
 			// the only path that mutates an object the run did not create,
 			// and it reaches pre-existing workloads with the pod's own
@@ -68,8 +73,8 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) []ctr
 			// namespace and to namespaced kinds; leaving the disruptive path
 			// ungated would put the weaker check on the stronger capability,
 			// and the scenario is partly user-authored.
-			slog.Error("refusing a disruptive action outside the recipe's declared namespaces",
-				"operation", target.Operation, "target", record.Target)
+			slog.Error("refusing a disruptive action: the target's namespace is not where the recipe puts its component",
+				"operation", target.Operation, "target", record.Target, "componentRef", target.ComponentRef)
 			out = append(out, record)
 			continue
 		}
@@ -92,14 +97,14 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) []ctr
 // An empty set disables every action, which is the fail-closed direction: a
 // run that cannot tell what the recipe deploys cannot tell what it may
 // disrupt either.
-func declaredNamespaces(c *validators.Context) map[string]bool {
-	out := make(map[string]bool)
+func declaredNamespaces(c *validators.Context) map[string]string {
+	out := make(map[string]string)
 	for _, ref := range c.ValidationInput.GetComponentRefs() {
 		if !ref.IsEnabled() {
 			continue
 		}
 		if ns := strings.TrimSpace(ref.Namespace); ns != "" {
-			out[ns] = true
+			out[ref.Name] = ns
 		}
 	}
 	return out
@@ -152,7 +157,7 @@ func patchWorkload(ctx context.Context, client kubernetes.Interface, target v1.R
 		return errors.New(errors.ErrCodeInvalidRequest, "this runner cannot target kind "+string(target.Kind))
 	}
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal,
+		return clusterErr(ctx,
 			"failed to restart "+target.Namespace+"/"+string(target.Kind)+"/"+target.Name, err)
 	}
 	return nil

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -145,13 +146,41 @@ func (r *scaleRun) componentNamespace(component string) (string, error) {
 
 // podState is what the observer remembers about one pod between events.
 type podState struct {
-	ready    bool
-	restarts int32
-	// oomKills is per container, not per pod: every container of a pod
-	// restarts on its own count, so one counter would let a second
-	// container's kills hide behind a first container's higher count.
-	oomKills   map[string]int
+	ready bool
+	// restarts is per container, not per pod: every container restarts on
+	// its own count, so one counter would let a second container's restarts
+	// hide behind a first container's higher count. It also carries the
+	// previous count, which is what lets an OOM kill be attributed to the
+	// restarts THIS event reports rather than to a container's whole
+	// history.
+	restarts   map[string]int32
 	terminated bool
+}
+
+// seedPodState records what a pod already was when this observer first saw
+// it, counting none of it.
+//
+// A watch opened without a resourceVersion replays a synthetic Added event
+// for every pod that already exists, so the first event about a pod carries
+// its whole history: last week's restarts, an OOM kill from before the run,
+// a Failed phase, a Ready condition that was already true. Folding those into
+// the counters would let a scenario report a recovery it never caused — the
+// Ready transition alone would satisfy a readySeconds bound microseconds
+// after the observer starts, before any load exists. The baseline is the
+// state to measure CHANGE against, so it is remembered and not counted.
+func seedPodState(pod *corev1.Pod) *podState {
+	state := &podState{restarts: map[string]int32{}}
+	for _, cs := range pod.Status.ContainerStatuses {
+		state.restarts[cs.Name] = cs.RestartCount
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			state.ready = cond.Status == corev1.ConditionTrue
+			break
+		}
+	}
+	state.terminated = pod.Status.Phase == corev1.PodFailed
+	return state
 }
 
 // podObserver watches one component's pods and counts what the closed
@@ -165,7 +194,6 @@ type podObserver struct {
 	detail    string
 	counters  map[string]float64
 	firstPod  time.Time
-	anyReady  bool
 	readySeen bool
 	// readAt freezes the elapsed time the first reading uses, so a second
 	// reading of the same observer cannot report a larger unreadySeconds
@@ -188,24 +216,47 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 		complete: true,
 		counters: map[string]float64{},
 	}
-	w, err := c.Clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{
-		LabelSelector: selector,
-		FieldSelector: fields.Everything().String(),
-	})
+	open := func(resourceVersion string) (watch.Interface, error) {
+		w, err := c.Clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{
+			LabelSelector:   selector,
+			FieldSelector:   fields.Everything().String(),
+			ResourceVersion: resourceVersion,
+		})
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal,
+				"failed to watch the pods of "+decl.ComponentRef+" in "+namespace, err)
+		}
+		return w, nil
+	}
+	w, err := open("")
 	if err != nil {
 		cancel()
-		return observation{}, errors.Wrap(errors.ErrCodeInternal,
-			"failed to watch the pods of "+decl.ComponentRef+" in "+namespace, err)
+		return observation{}, err
 	}
+
+	var mu sync.Mutex
+	current := w
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.consume(ctx, w)
+		o.consume(ctx, w, func(rv string) (watch.Interface, error) {
+			next, err := open(rv)
+			if err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			current = next
+			mu.Unlock()
+			return next, nil
+		})
 	}()
 	return observation{
 		name: decl.Name,
 		stop: func() {
 			cancel()
+			mu.Lock()
+			w := current
+			mu.Unlock()
 			w.Stop()
 			<-done
 		},
@@ -213,12 +264,18 @@ func startPodObserver(c *validators.Context, decl v1.ScaleObservation, namespace
 	}, nil
 }
 
-// consume drains the watch until the context ends. A channel that closes on
-// its own means the watch history was lost — an apiserver 410, a load
-// balancer drop, a rolling restart — and the observation can no longer say
-// how many transitions it saw, so it is marked incomplete rather than
-// relisted into a number that looks whole.
-func (o *podObserver) consume(ctx context.Context, w watch.Interface) {
+// consume drains the watch until the context ends, re-opening it from the
+// last resourceVersion it saw when the apiserver closes it.
+//
+// A closed channel is NOT by itself lost history. The apiserver ends every
+// watch after its own request timeout — minutes, randomized, far shorter
+// than a scale scenario — so treating that as lost history would fail a long
+// scenario for a reason that is not the cluster's. A watch re-opened at the
+// resourceVersion already seen continues the same history. The observation is
+// marked incomplete only when the continuation is refused (a 410 Expired, the
+// one case where events really were missed) or cannot be re-established.
+func (o *podObserver) consume(ctx context.Context, w watch.Interface, reopen func(string) (watch.Interface, error)) {
+	var lastRV string
 	for {
 		select {
 		case <-ctx.Done():
@@ -234,16 +291,34 @@ func (o *podObserver) consume(ctx context.Context, w watch.Interface) {
 				if ctx.Err() != nil {
 					return
 				}
-				o.markIncomplete("the pod watch closed before the scenario ended, so transitions may be missing")
-				return
+				next, err := reopen(lastRV)
+				if err != nil {
+					o.markIncomplete(
+						"the pod watch closed and could not be re-opened, so transitions may be missing")
+					return
+				}
+				w = next
+				continue
 			}
 			if event.Type == watch.Error {
+				// Expired is the one error that means events were missed:
+				// the resourceVersion asked for is no longer in the
+				// apiserver's history, so nothing can continue from it.
+				if apierrors.IsResourceExpired(apierrors.FromObject(event.Object)) ||
+					apierrors.IsGone(apierrors.FromObject(event.Object)) {
+
+					o.markIncomplete("the pod watch history expired, so transitions may be missing")
+					return
+				}
 				o.markIncomplete("the pod watch reported an error, so transitions may be missing")
 				continue
 			}
 			pod, isPod := event.Object.(*corev1.Pod)
 			if !isPod {
 				continue
+			}
+			if rv := pod.ResourceVersion; rv != "" {
+				lastRV = rv
 			}
 			o.record(event.Type, pod)
 		}
@@ -266,10 +341,16 @@ func (o *podObserver) record(eventType watch.EventType, pod *corev1.Pod) {
 	key := string(pod.UID)
 	state, known := o.pods[key]
 	if !known {
-		state = &podState{}
+		state = seedPodState(pod)
 		o.pods[key] = state
 		if o.firstPod.IsZero() {
 			o.firstPod = time.Now().UTC()
+		}
+		if eventType != watch.Deleted {
+			// Nothing to count yet: see seedPodState. A pod this run
+			// creates seeds to no restarts and not Ready, so the
+			// transitions it then makes are still counted in full.
+			return
 		}
 	}
 	if eventType == watch.Deleted {
@@ -282,24 +363,27 @@ func (o *podObserver) record(eventType watch.EventType, pod *corev1.Pod) {
 }
 
 func (o *podObserver) recordRestarts(state *podState, pod *corev1.Pod) {
-	var restarts int32
+	if state.restarts == nil {
+		state.restarts = map[string]int32{}
+	}
 	for _, cs := range pod.Status.ContainerStatuses {
-		restarts += cs.RestartCount
+		previous := state.restarts[cs.Name]
+		if cs.RestartCount <= previous {
+			continue
+		}
+		delta := cs.RestartCount - previous
+		state.restarts[cs.Name] = cs.RestartCount
+		o.counters["restarts"] += float64(delta)
+		// Only the restarts this event reports may be attributed to the
+		// termination reason it carries. Counting up to RestartCount
+		// instead would charge every earlier restart to OOM as well, so a
+		// container that crash-looped on a config error and was then
+		// OOM-killed once would report every one of those as an OOM kill.
 		if cs.LastTerminationState.Terminated != nil &&
 			cs.LastTerminationState.Terminated.Reason == "OOMKilled" {
-			// Count each container's OOM kill once per restart it caused.
-			if state.oomKills == nil {
-				state.oomKills = map[string]int{}
-			}
-			if int(cs.RestartCount) > state.oomKills[cs.Name] {
-				o.counters["oomKills"] += float64(int(cs.RestartCount) - state.oomKills[cs.Name])
-				state.oomKills[cs.Name] = int(cs.RestartCount)
-			}
+
+			o.counters["oomKills"] += float64(delta)
 		}
-	}
-	if restarts > state.restarts {
-		o.counters["restarts"] += float64(restarts - state.restarts)
-		state.restarts = restarts
 	}
 }
 
@@ -333,7 +417,6 @@ func (o *podObserver) recordReady(state *podState, pod *corev1.Pod) {
 	if !ready {
 		return
 	}
-	o.anyReady = true
 	if !o.readySeen {
 		o.readySeen = true
 		o.counters["readySeconds"] = time.Since(o.started).Seconds()
@@ -503,11 +586,11 @@ func (r *scaleRun) collectMeasurements(_ *loadPlan, set *observerSet) {
 // every scale scenario's observed load carries.
 //
 // Errors:
-//   - ErrCodeInternal when the nodes cannot be listed.
+//   - ErrCodeTimeout when ctx is already dead, ErrCodeInternal otherwise.
 func describeCluster(ctx context.Context, client kubernetes.Interface) (float64, error) {
 	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return 0, errors.Wrap(errors.ErrCodeInternal, "failed to list nodes", err)
+		return 0, clusterErr(ctx, "failed to list nodes", err)
 	}
 	var ready float64
 	for i := range nodes.Items {
