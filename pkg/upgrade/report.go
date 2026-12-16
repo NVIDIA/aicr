@@ -515,7 +515,8 @@ func unprovenPhrase(records []ReportUnproven) string {
 }
 
 // passedOverPhrase renders a row's passed-over stamped records for its
-// notes cell, in the same words the unproven channel used for them.
+// notes cell, in the unproven notes format with the reason
+// stamped-passed-over.
 func passedOverPhrase(records []ReportPassedOver) string {
 	unproven := make([]ReportUnproven, len(records))
 	for i, record := range records {
