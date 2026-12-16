@@ -23,7 +23,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
@@ -405,11 +404,11 @@ func isOCI(repository string) bool {
 // validImageRef rejects a reference that does not parse or that names neither
 // a tag nor a digest, which a runtime would resolve to a moving latest tag.
 func validImageRef(ref string) error {
-	named, err := reference.ParseNormalizedNamed(ref)
+	n, err := ParseNormalizedImageRef(ref)
 	if err != nil {
-		return err
+		return stderrors.Unwrap(err)
 	}
-	if reference.IsNameOnly(named) {
+	if n.LatestAdded {
 		return stderrors.New("needs a tag or digest")
 	}
 	return nil
@@ -562,14 +561,14 @@ func (d *DeclaredImages) GatedImage() (image string, ok bool) {
 // colon, since a repository path holds none, before it is normalized.
 func imageRepository(ref string) string {
 	ref = strings.ToLower(ref)
-	if named, err := reference.ParseNormalizedNamed(ref); err == nil {
-		return named.Name()
+	if n, err := ParseNormalizedImageRef(ref); err == nil {
+		return n.Name
 	}
 	r := ParseImageRef(ref)
 	repository, _, _ := strings.Cut(r.Repository, ":")
 	name := r.Registry + "/" + repository
-	if named, err := reference.ParseNormalizedNamed(name); err == nil {
-		return named.Name()
+	if n, err := ParseNormalizedImageRef(name); err == nil {
+		return n.Name
 	}
 	return name
 }
