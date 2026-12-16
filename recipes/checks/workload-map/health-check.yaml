@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 NVIDIA Corporation
+
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: workload-map-health-check
+spec:
+  timeouts:
+    assert: 5m
+  steps:
+    - name: validate-exporter-rollout
+      try:
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: dsx-workload-exporter
+                namespace: karta-system
+              ((spec.replicas || `0`) > `0`): true
+              ((status.replicas || `0`) == spec.replicas): true
+              ((status.availableReplicas || `0`) == spec.replicas): true
+              ((status.updatedReplicas || `0`) == spec.replicas): true
+              ((status.observedGeneration || `0`) == metadata.generation): true
+    - name: validate-servicemonitor
+      try:
+        - assert:
+            resource:
+              apiVersion: monitoring.coreos.com/v1
+              kind: ServiceMonitor
+              metadata:
+                name: dsx-workload-exporter
+                namespace: karta-system
+              spec:
+                (endpoints[?port == 'metrics' && path == '/metrics' && honorLabels == `true`] | length(@) > `0`): true
