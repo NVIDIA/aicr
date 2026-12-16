@@ -1154,3 +1154,45 @@ func TestCTRFRuntimeProvenancePathBounds(t *testing.T) {
 		t.Errorf("paths failing the key grammar must drop to nil, got %v", got.InheritedPaths)
 	}
 }
+
+// TestCTRFOmitsScaleRecord pins the fail-closed treatment of the per-test
+// scale record: it is a pod's own account of a disruptive run, naming the
+// namespaces and workloads it touched, and no minimal-evidence policy decides
+// yet what of it may be published. The rule must also be announced, because
+// the applied-rule list is signed into the predicate and a verifier reads it
+// to learn which scrubs ran.
+func TestCTRFOmitsScaleRecord(t *testing.T) {
+	in := sampleReport()
+	in.Results.Tests[0].Scale = &ctrf.ScaleResult{
+		Execution:    ctrf.ScaleExecutionStarted,
+		Cleanup:      ctrf.ScaleCleanupResidue,
+		Residue:      []string{"ns/aicr-scale-0001"},
+		ObservedLoad: []ctrf.ScaleQuantity{{Name: "ready-nodes", Unit: "nodes", Value: 300}},
+	}
+
+	out, rules := redact.CTRF(in)
+
+	for i, tr := range out.Results.Tests {
+		if tr.Scale != nil {
+			t.Errorf("test[%d] scale must be omitted, got %+v", i, tr.Scale)
+		}
+	}
+	if !slices.Contains(rules, "ctrf.tests.omit:scale") {
+		t.Errorf("applied rules must announce the scale scrub, got %v", rules)
+	}
+	// The scrub must not reach back into the caller's report: the redacted
+	// copy shares the pointer until it is cleared.
+	if in.Results.Tests[0].Scale == nil {
+		t.Error("redaction cleared the caller's scale record")
+	}
+}
+
+// TestPolicyVersionTracksTheRuleSet pins that the signed policy version and
+// the signed rule list move together. A scrub added without a bump leaves
+// verifiers unable to tell which rules produced a bundle.
+func TestPolicyVersionTracksTheRuleSet(t *testing.T) {
+	_, rules := redact.CTRF(sampleReport())
+	if slices.Contains(rules, "ctrf.tests.omit:scale") && redact.PolicyVersion == "v15" {
+		t.Error("the scale scrub shipped without a PolicyVersion bump past v15")
+	}
+}

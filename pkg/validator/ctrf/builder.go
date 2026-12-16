@@ -46,6 +46,11 @@ type ValidatorResult struct {
 	// container's ProvenanceLinePrefix sentinel line; nil when none was emitted.
 	RuntimeProvenance *RuntimeProvenance
 
+	// Scale is the scale scenario outcome parsed from the container's
+	// ScaleLinePrefix sentinel line, with the orchestrator-owned fields
+	// stripped and then set by the orchestrator; nil when none was emitted.
+	Scale *ScaleResult
+
 	// Images lists the validator image and the images the check reports
 	// (see TestResult.Images).
 	Images []PodImage
@@ -196,6 +201,11 @@ func (b *Builder) AddResult(r *ValidatorResult) {
 		p.OverriddenPaths = append([]string(nil), p.OverriddenPaths...)
 		p.InheritedPaths = append([]string(nil), p.InheritedPaths...)
 		tr.RuntimeProvenance = &p
+	}
+	if r.Scale != nil {
+		// Same defensive copy: every slice and the Window pointer are
+		// caller-owned.
+		tr.Scale = r.Scale.Clone()
 	}
 	if len(r.Images) > 0 {
 		tr.Images = append([]PodImage(nil), r.Images...)

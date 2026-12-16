@@ -1704,6 +1704,28 @@ const (
 	// this bounds it defensively at the source regardless of upstream behavior.
 	ValidatorMaxTerminationMsgBytes = 4096
 
+	// ScaleResultMaxBytes bounds the JSON payload of one scale sentinel line
+	// (ctrf.ScaleLinePrefix) the orchestrator will parse. The record is
+	// pod-supplied and flows into ConfigMaps and rendered reports, so an
+	// oversized line is dropped rather than decoded.
+	ScaleResultMaxBytes = 16384
+
+	// ScaleMaxResultEntries bounds each repeated list of a parsed scale
+	// result — observed quantities, condition results and action results.
+	// Entries past it are dropped.
+	ScaleMaxResultEntries = 64
+
+	// ScaleMaxResidueEntries bounds the residue list of a parsed scale
+	// result. It is smaller than ScaleMaxResultEntries because residue is a
+	// diagnostic sample, not an inventory: the cleanup state already says
+	// that residue remains.
+	ScaleMaxResidueEntries = 32
+
+	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
+	// result, and the pending-execution reason and message appended to a
+	// termination message.
+	ScaleMaxResultFieldBytes = 512
+
 	// ValidatorLogReadAttempts is how many times the orchestrator reads a
 	// finished validator pod's logs before reporting the result output
 	// unavailable: one read plus one retry, enough for a transient apiserver
