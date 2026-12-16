@@ -1236,8 +1236,11 @@ A leaf recipe clears an inherited opt-in with `checks: []`. Only `checks` is
 accepted under `validation.scale`; `constraints`, `infrastructure`, `timeout`
 and `nodeSelection` are rejected.
 
-In this release the phase validates the contract and does not run scenarios.
-Before any cluster object is created it checks that the recipe opts in, that
+The scenarios run as validator Jobs, one per scenario, but the `aicr` CLI
+cannot start one yet: a live run must record the environment it ran against,
+and no flag carries that value, so from the CLI the phase validates the
+contract and stops. Before any cluster object is created it checks that the
+recipe opts in, that
 every check names a scale entry in the validator catalog (including entries
 from `--data`), that each entry declares its disruptive actions, that an
 entry declaring any of them also declares the `observationWindow` it watches
@@ -1261,12 +1264,12 @@ rejected outright with `--phase scale`; remove the scenario from
 When every selected scenario passes, the run logs one block per scenario
 before any Job could exist; if any scenario is rejected, none is printed, because
 the preflight aggregates every problem and returns before it logs. On a live run
-the blocks are preceded by a warning that no runner ships in
-this build, because the run prints its plan and then fails closed without
-performing any of it. The block itself holds the scenario name, its
-effective-definition digest, the runner and interpretation version, the
-observation window, and each operation with the namespace, kind and name it
-would act on (a scenario that declares none says so, and prints no window). The declaration describes intended writes without
+the blocks are preceded by a warning that a live run executes the scenarios
+below, disrupting the workloads they name. The block itself holds the scenario
+name, its effective-definition digest, the runner and interpretation version,
+the observation window, and each operation with the namespace, kind and name
+it would act on (a scenario that declares none says so, and prints no
+window). The declaration describes intended writes without
 restricting them, so read it before running a scenario on a cluster you care
 about. The digest is `sha256:<hex>` over a versioned serialization of the entry, the
 content of any referenced runner config and the resolved targets; editing a
@@ -1274,12 +1277,12 @@ threshold, operation or target changes it, and so does a later change to what a
 definition contains.
 
 A recipe that passes then stops: a live run
-also exits with `INVALID_REQUEST` (exit code 2), with a message saying the scale
-runner is not available in this build. Retrying does not help, because the
-result does not depend on the cluster. `--no-cluster` reports each selected
+also exits with `INVALID_REQUEST` (exit code 2), with a message saying a live
+scale run must record the environment it ran against. Retrying does not help,
+because the result does not depend on the cluster. `--no-cluster` reports each selected
 scenario as skipped and exits 0, which is how to check a scale contract in this
-release, and each skipped scenario carries its definition digest. The phase
-never reports a scenario as passed. It does not evaluate
+release, and each skipped scenario carries its definition digest. No run the
+CLI can start today reports a scenario as passed. The phase does not evaluate
 readiness constraints either, so a `--no-cluster` exit 0 says nothing about
 readiness; run another phase to check them.
 

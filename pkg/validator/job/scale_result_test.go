@@ -593,7 +593,7 @@ func TestExecutionStateRespectsAnInterruptedRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := &Deployer{execution: tt.observed, sawResultStamp: tt.stamped}
-			got := ClassifyExecution(d.sawResultStamp, d.observationFor(tt.cause))
+			got := d.ExecutionState(tt.cause)
 			if got != tt.want {
 				t.Errorf("execution = %q, want %q", got, tt.want)
 			}

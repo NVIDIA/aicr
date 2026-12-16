@@ -15,6 +15,7 @@
 package validator
 
 import (
+	"maps"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
@@ -173,5 +174,26 @@ func WithFailFast(failFast bool) Option {
 func WithSkipChecks(names ...string) Option {
 	return func(v *Validator) {
 		v.SkipChecks = slices.Clone(names)
+	}
+}
+
+// WithScaleEnvironment records the cluster a scale run is measured on. The
+// value is a single line, trimmed, at most defaults.ScaleEnvironmentMaxBytes
+// long; a live scale run is rejected without one. It has no effect on any
+// other phase. Default: empty.
+func WithScaleEnvironment(environment string) Option {
+	return func(v *Validator) {
+		v.ScaleEnvironment = environment
+	}
+}
+
+// WithScaleRunnerNodeSelector confines the scale runner pod to nodes carrying
+// every one of these labels, as a hard scheduling requirement. It applies to
+// the runner pod alone: the load it generates is scheduled by the cluster, so
+// that what a scenario measures is the cluster and not one node. Default:
+// none.
+func WithScaleRunnerNodeSelector(selector map[string]string) Option {
+	return func(v *Validator) {
+		v.ScaleRunnerNodeSelector = maps.Clone(selector)
 	}
 }
