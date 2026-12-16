@@ -51,7 +51,7 @@ scale:
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
       # config: {}                  # Workload's own surface; free-form
-    observationWindow: 2m           # Required with disruptiveActions, rejected without them
+    observationWindow: 2m           # Required with disruptiveActions, rejected without them; < timeout
     disruptiveActions:              # Required; write `disruptiveActions: []` to declare none
       - operation: restart          # One of: restart
         target: component:node-feature-discovery/Deployment/nfd-master
@@ -90,7 +90,11 @@ make the scenario permanently unpassable rather than rejected.
 | `runnerMeasurement` | `value` |
 
 These field names are provisional: no runner produces them yet, and the PR
-that introduces one reconciles the two sides.
+that introduces one reconciles the two sides. `readySeconds` and
+`unreadySeconds` are measured from when the observer started, which is before
+the load is applied, so today they are run-elapsed times and not the recovery
+time after a disruptive action. A condition on them is a condition on the
+whole run.
 
 ### Runners
 
@@ -132,6 +136,13 @@ Ready all happen afterwards. The window is how long the run keeps watching
 after it has issued its actions, so the conditions are read over a period
 that contains the effect they are about. Without it a scenario would report
 a verdict on a disruption it could not have seen.
+
+The window must be shorter than the scenario's own `timeout`, which it is
+spent inside: a window given the whole timeout cannot run its course, because
+applying the load and issuing the actions come first. A run whose window is
+cut short by its timeout fails rather than reporting the conditions, since
+the observers would otherwise report a complete observation of a period that
+ended before the effect arrived.
 
 When every selected scenario passes, the run logs one block per scenario
 before any Job exists: the scenario name, its definition digest, the runner and

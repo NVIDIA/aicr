@@ -80,7 +80,11 @@ func TestScaleEntryValidate(t *testing.T) {
 		{"an observation window longer than the scenario", func(e *ScaleEntry) {
 			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
 			e.ObservationWindow = e.Timeout + time.Second
-		}, "longer than the scenario's own timeout"},
+		}, "leaves nothing of the scenario's own timeout"},
+		{"an observation window that is the whole scenario", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: ScaleOperationRestart, Target: "component:nfd/Deployment/nfd-master"}}
+			e.ObservationWindow = e.Timeout
+		}, "leaves nothing of the scenario's own timeout"},
 		{"action without operation", func(e *ScaleEntry) {
 			e.DisruptiveActions = []DisruptiveAction{{Target: "component:nfd/Deployment/nfd-master"}}
 		}, "disruptiveActions[0]: operation is required"},
