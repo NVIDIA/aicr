@@ -145,8 +145,9 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 // process logger, naming the removed components whose ownership it cannot
 // establish from a stamp, with `components`, `reason`, and `remedy`
 // attributes. The report carries no field for that set, so a caller that
-// discards or replaces the logger loses it unknowingly; the deployed
-// bundle or recipe remains the record of what AICR installed.
+// replaces the logger still receives it; only a handler that drops WARN
+// records loses it. The deployed bundle or recipe remains the record of
+// what AICR installed.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil or closed, ctx is nil, From
