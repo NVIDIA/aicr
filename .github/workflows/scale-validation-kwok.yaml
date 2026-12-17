@@ -67,6 +67,12 @@ on:
       - 'pkg/logging/**'
       - 'pkg/k8s/labels/**'
       - 'pkg/header/**'
+      # The two packages validators/scale imports that live outside
+      # pkg/validator: the expression evaluator every pass condition is
+      # decided by, and the deterministic serializer behind the definition
+      # digest case 6 asserts on.
+      - 'pkg/constraints/**'
+      - 'pkg/serializer/**'
       - 'go.mod'
       - 'go.sum'
       - 'tools/build-validator-binaries'
@@ -119,8 +125,11 @@ jobs:
     # Above any realistic run (~55 min) and above the two or three steps that
     # can plausibly approach their own caps at once, so a slow case fails by
     # name rather than taking the job down unnamed. It is deliberately below
-    # the sum of every step cap (135): that sum is reachable only if nearly
-    # every step runs pathologically long, which is a lane to cancel.
+    # the sum of every step cap (215): that sum is reachable only if nearly
+    # every step runs pathologically long, which is a lane to cancel. The
+    # job cap can therefore still fire while a step is inside its own
+    # budget -- that is the trade, not an oversight: capping the job at 215
+    # would let one wedged step hold a runner for three and a half hours.
     timeout-minutes: 110
     steps:
       - name: Checkout
@@ -186,19 +195,26 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          # Retried like run-all-recipes.sh's ensure_cluster does: a chart
-          # pull is a network call, and a blip here would otherwise fail the
-          # whole lane under set -e.
+          # The same 5 attempts with doubling backoff retry_command in
+          # kwok/scripts/run-all-recipes.sh uses, and for the reason it
+          # records: the transient GitHub releases CDN 502s on the
+          # kwok-stage-fast chart fetch observably persist 30-60s, which a
+          # three-attempt flat-sleep shape sits inside. 5+10+20+40 = 75s.
           retry() {
-              local attempt
-              for attempt in 1 2 3; do
+              local attempt=1 delay=5
+              while true; do
                   if "$@"; then
                       return 0
                   fi
-                  echo "attempt ${attempt} of 3 failed: $*"
-                  sleep 10
+                  if ((attempt >= 5)); then
+                      echo "failed after ${attempt} attempts: $*"
+                      return 1
+                  fi
+                  echo "attempt ${attempt} of 5 failed, retrying in ${delay}s: $*"
+                  sleep "${delay}"
+                  attempt=$((attempt + 1))
+                  delay=$((delay * 2))
               done
-              return 1
           }
           retry helm repo add kwok https://kwok.sigs.k8s.io/charts/ --force-update
           retry helm upgrade --install kwok-controller kwok/kwok \
@@ -247,10 +263,13 @@ jobs:
           set -euo pipefail
           {
             echo "AICR_VALIDATOR_IMAGE_REGISTRY=ko.local"
-            # The binary is stamped with a real commit, so catalog.ResolveImage
-            # would otherwise rewrite :latest to :sha-<commit> -- a tag that was
-            # never loaded into the cluster, giving an ImagePullBackOff that
-            # reads like a product bug.
+            # Set explicitly so the tag does not depend on how the binary was
+            # built: catalog.ResolveImage rewrites :latest to :sha-<commit>
+            # for any binary carrying a real commit, and that tag was never
+            # loaded into the cluster -- an ImagePullBackOff reading like a
+            # product bug. build-cli.sh passes no -ldflags today, so nothing
+            # is stamped and the rewrite does not fire; this keeps the lane
+            # correct if it ever does.
             echo "AICR_VALIDATOR_IMAGE_TAG=latest"
             echo "AICR_BIN=${GITHUB_WORKSPACE}/aicr"
           } >> "$GITHUB_ENV"
