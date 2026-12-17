@@ -82,6 +82,7 @@ func parseScaleSentinel(payload string, verbose bool) (*ctrf.ScaleResult, string
 // defaults.ScaleMaxResultFieldBytes, because the record flows into ConfigMaps
 // and rendered reports.
 func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
+	warn := slog.Warn
 	out := in.Clone()
 	if out == nil {
 		return nil
@@ -97,20 +98,20 @@ func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
 		out.Window.End = boundScaleField(out.Window.End)
 	}
 
-	out.ObservedLoad = capEntries(out.ObservedLoad, defaults.ScaleMaxResultEntries, "observedLoad")
+	out.ObservedLoad = capEntries(out.ObservedLoad, defaults.ScaleMaxResultEntries, "observedLoad", warn)
 	for i := range out.ObservedLoad {
 		q := &out.ObservedLoad[i]
 		q.Name, q.Unit, q.ObservedAt = boundScaleField(q.Name), boundScaleField(q.Unit), boundScaleField(q.ObservedAt)
 	}
 
-	out.Conditions = capEntries(out.Conditions, defaults.ScaleMaxResultEntries, "conditions")
+	out.Conditions = capEntries(out.Conditions, defaults.ScaleMaxResultEntries, "conditions", warn)
 	for i := range out.Conditions {
 		c := &out.Conditions[i]
 		c.Observation, c.Field = boundScaleField(c.Observation), boundScaleField(c.Field)
 		c.Value, c.Detail = boundScaleField(c.Value), boundScaleField(c.Detail)
 	}
 
-	out.Actions = capEntries(out.Actions, defaults.ScaleMaxResultEntries, "actions")
+	out.Actions = capEntries(out.Actions, defaults.ScaleMaxResultEntries, "actions", warn)
 	var negativeCounts, droppedUIDs int
 	for i := range out.Actions {
 		a := &out.Actions[i]
@@ -119,17 +120,18 @@ func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
 		negativeCounts += clamped
 		droppedUIDs += dropped
 	}
-	// One line per record, not per action. A record carries up to
-	// ScaleMaxResultEntries actions and the pod chooses how many sentinel
-	// lines to print, so warning per action would put the operator's log at
-	// the pod's disposal -- which is the same reason parseSentinels reports
-	// its own drops once and counts the rest.
+	// One line per record, not per action: a record carries up to
+	// ScaleMaxResultEntries actions. The count is bounded because the caller
+	// sanitizes only the one record the Job credits, so a pod cannot multiply
+	// these lines by printing more sentinels. They are deliberately not gated
+	// on whether earlier lines were dropped: that count is the pod's to
+	// choose, and gating would let it suppress the clamping it caused.
 	if negativeCounts > 0 {
-		slog.Warn("validator scale record claimed a negative replacement count",
+		warn("validator scale record claimed a negative replacement count",
 			"actions", negativeCounts)
 	}
 	if droppedUIDs > 0 {
-		slog.Warn("dropped replacement pod UIDs over the cap",
+		warn("dropped replacement pod UIDs over the cap",
 			"dropped", droppedUIDs, "cap", defaults.ScaleMaxReplacementPodUIDs)
 	}
 
@@ -139,12 +141,12 @@ func sanitizeScaleResult(in *ctrf.ScaleResult) *ctrf.ScaleResult {
 	// the honest reading of a pod that did not say.
 	if !slices.Contains(scaleCleanupStates, out.Cleanup) {
 		if out.Cleanup != "" {
-			slog.Warn("validator scale record claimed an unknown cleanup state",
+			warn("validator scale record claimed an unknown cleanup state",
 				"state", strconv.Quote(boundScaleField(out.Cleanup)))
 		}
 		out.Cleanup = ctrf.ScaleCleanupUnreadable
 	}
-	out.Residue = capEntries(out.Residue, defaults.ScaleMaxResidueEntries, "residue")
+	out.Residue = capEntries(out.Residue, defaults.ScaleMaxResidueEntries, "residue", warn)
 	for i := range out.Residue {
 		out.Residue[i] = boundScaleField(out.Residue[i])
 	}
@@ -167,26 +169,48 @@ func sanitizeScaleReplacement(r *ctrf.ScaleReplacement) (clamped, droppedUIDs in
 	if r == nil {
 		return 0, 0
 	}
-	if r.Count < 0 {
-		r.Count = 0
+	uids := r.PodUIDs
+	if over := len(uids) - defaults.ScaleMaxReplacementPodUIDs; over > 0 {
+		uids, droppedUIDs = uids[:defaults.ScaleMaxReplacementPodUIDs], over
+	}
+	for i := range uids {
+		uids[i] = boundScaleField(uids[i])
+	}
+	count := r.Count
+	switch {
+	case count < 0:
+		// Garbage, so the sample beside it is not evidence of anything
+		// either: zero is the honest floor, and Complete still says whether
+		// what is left is a measurement or a lower bound.
+		count = 0
 		clamped = 1
+	case count < len(uids):
+		// A count the pod's own sample contradicts. Raising it rather than
+		// cutting the sample keeps the record self-consistent and keeps the
+		// half an operator can check against the cluster: a record claiming
+		// nothing rolled while naming the pods that did is the one shape a
+		// reader cannot resolve for themselves.
+		count = len(uids)
 	}
-	r.ObservedAt, r.Detail = boundScaleField(r.ObservedAt), boundScaleField(r.Detail)
-	if over := len(r.PodUIDs) - defaults.ScaleMaxReplacementPodUIDs; over > 0 {
-		r.PodUIDs, droppedUIDs = r.PodUIDs[:defaults.ScaleMaxReplacementPodUIDs], over
-	}
-	for i := range r.PodUIDs {
-		r.PodUIDs[i] = boundScaleField(r.PodUIDs[i])
+	// Rebuilt from the permitted fields rather than bounded where it lies,
+	// so a field added to ScaleReplacement later reaches signed evidence
+	// only once someone has listed it here.
+	*r = ctrf.ScaleReplacement{
+		Count:      count,
+		PodUIDs:    uids,
+		ObservedAt: boundScaleField(r.ObservedAt),
+		Complete:   r.Complete,
+		Detail:     boundScaleField(r.Detail),
 	}
 	return clamped, droppedUIDs
 }
 
-// capEntries truncates list to limit, logging what it dropped.
-func capEntries[T any](list []T, limit int, what string) []T {
+// capEntries truncates list to limit, reporting what it dropped through warn.
+func capEntries[T any](list []T, limit int, what string, warn func(string, ...any)) []T {
 	if len(list) <= limit {
 		return list
 	}
-	slog.Warn("dropping validator scale entries over the cap",
+	warn("dropping validator scale entries over the cap",
 		"field", what, "dropped", len(list)-limit, "cap", limit)
 	return list[:limit]
 }

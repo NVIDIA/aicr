@@ -1351,7 +1351,9 @@ resolved `target`, and `issuedAt` when the apiserver accepted it) and, under
 `replacement`, what the run then observed of the pods that workload replaced:
 `count`, a bounded `podUIDs` sample of them, the `observedAt` instant of the
 first (absent when none was seen), `complete`, and a `detail` explaining an
-incomplete one. Like the rest of the scale record these are the pod's own
+incomplete one. No pass condition reads any of it: the replacement record
+says what the run observed of the disruption, not whether the scenario
+held. Like the rest of the scale record these are the pod's own
 account; only the definition digest, the runner, the interpretation version
 and the execution state are the orchestrator's.
 
@@ -1365,8 +1367,9 @@ a `0` in it proves nothing. Even a complete `count` is bounded by the
 scenario's observation window: a controller still rolling when the window
 closes is reported at the number seen by then.
 
-A scenario whose prerequisites were not met reports `skipped`, not `failed`: the claim was never evaluated, and a cluster
-that cannot run it has not disproved it. A run interrupted mid-scenario writes a
+A scenario whose prerequisites were not met reports `skipped`, not `failed`:
+the claim was never evaluated, and a cluster that cannot run it has not
+disproved it. A run interrupted mid-scenario writes a
 partial report, which is the only record of what it did to the cluster;
 `aicr sweep` recovers anything it left behind.
 

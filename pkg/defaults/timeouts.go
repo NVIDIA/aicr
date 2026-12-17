@@ -1798,8 +1798,10 @@ const (
 	// disruptive action's record carries. Like residue it is a sample, not
 	// an inventory: the observed count is the quantity, and the UIDs are
 	// there to make the count checkable against the cluster. It is small
-	// because every action in a scenario carries its own list and the whole
-	// record must stay under ScaleResultMaxBytes.
+	// because every action in a scenario carries its own list, and at
+	// ScaleMaxResultEntries actions even this sample does not fit under
+	// ScaleResultMaxBytes -- which is why EmitScaleResult sheds the samples
+	// rather than let the orchestrator drop the whole record.
 	ScaleMaxReplacementPodUIDs = 8
 
 	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
