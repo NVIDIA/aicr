@@ -23,22 +23,21 @@ on:
       - '.github/actions/prep-kind-runner/**'
       - '.github/actions/setup-build-tools/**'
       - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.settings.yaml'
       - '.go-version'
       - 'go.mod'
       - 'go.sum'
-      - 'pkg/bundler/readiness.go'
-      - 'pkg/bundler/gatemanifest/**'
-      - 'pkg/bundler/deployer/argocd/**'
-      - 'pkg/bundler/deployer/argocdhelm/**'
-      - 'pkg/bundler/deployer/localformat/**'
+      - 'cmd/aicr/**'
+      - 'pkg/bundler/**'
+      - 'pkg/cli/**'
+      - 'pkg/recipe/**'
       - 'recipes/registry.yaml'
       - 'recipes/components/gpu-operator/**'
       - 'recipes/overlays/base.yaml'
       - 'recipes/overlays/eks.yaml'
       - 'recipes/overlays/eks-training.yaml'
+      - 'recipes/overlays/eks-ubuntu.yaml'
+      - 'recipes/overlays/h100-any.yaml'
       - 'recipes/overlays/h100-eks-training.yaml'
       - 'recipes/overlays/h100-eks-ubuntu-training.yaml'
       - 'recipes/mixins/os-ubuntu.yaml'
@@ -52,8 +51,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   route:

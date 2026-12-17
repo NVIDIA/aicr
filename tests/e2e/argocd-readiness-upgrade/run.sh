@@ -15,13 +15,14 @@
 
 # Run on a disposable Kind cluster with the Argo CD chart from .settings.yaml
 # installed in argocd. Pass the built AICR binary and the test kubeconfig.
-# PREREQUISITES: Bash 4.4+, kubectl, helm, yq, jq, git.
+# PREREQUISITES: Bash 4.4+, kubectl, helm, yq, jq, git, shasum.
 set -euo pipefail
 shopt -s inherit_errexit
 
 aicr="$(cd "$(dirname "${1:?usage: run.sh AICR_BIN KUBECONFIG}")" && pwd)/$(basename "$1")"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 export KUBECONFIG="${2:?pass the disposable Kind kubeconfig}"
-for tool in kubectl helm yq jq git; do
+for tool in kubectl helm yq jq git shasum; do
   if ! command -v "$tool" >/dev/null; then
     printf 'Required tool not found: %s\n' "$tool" >&2
     exit 1
@@ -59,30 +60,46 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$aicr" recipe --service eks --accelerator h100 --os ubuntu --intent training -o "$work/recipe.yaml"
+criteria=(--service eks --accelerator h100 --os ubuntu --intent training)
+"$aicr" recipe "${criteria[@]}" -o "$work/recipe.yaml"
+stock_test="$root/recipes/components/gpu-operator/readiness.yaml"
+catalog="$work/catalog"
+replacement_test="$catalog/components/gpu-operator/readiness.yaml"
+mkdir -p "$(dirname "$replacement_test")"
+printf 'apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n' > "$catalog/registry.yaml"
+yq eval '.metadata.name = "gpu-operator-readiness-upgraded"' "$stock_test" > "$replacement_test"
+"$aicr" recipe "${criteria[@]}" --data "$catalog" -o "$work/payload-recipe.yaml"
+stock_digest="$(shasum -a 256 < "$stock_test")"
+replacement_digest="$(shasum -a 256 < "$replacement_test")"
+stock_digest="${stock_digest%% *}"
+replacement_digest="${replacement_digest%% *}"
+[[ "$stock_digest" != "$replacement_digest" ]]
+
 git init -q "$work/source"
 git -C "$work/source" config user.name "AICR test"
 git -C "$work/source" config user.email "aicr-test@example.invalid"
 
 # Keep the generated Job, volume and Application policy. The stub checks that
-# the test file is mounted without requiring GPU hardware or the gate image.
+# the mounted bytes match the source test without GPU hardware or the gate image.
 render_gate() {
-  local bundle="$1" variant="$2" mode="$3"
+  local bundle="$1" variant="$2" mode="$3" digest="$4"
   local folder
   folder="$(printf '%s\n' "$bundle"/*-gpu-operator-readiness/)"
   [[ -d "$folder" ]]
   local -a values=()
-  if [[ "$mode" == broken || "$mode" == fixed ]]; then
+  if [[ "$mode" == broken || "$mode" == fixed || "$mode" == payload ]]; then
     values=(--set 'operator.nodeSelector.kubernetes\.io/os=linux')
   fi
   helm template readiness "$folder" --namespace "$TEST_NS" "${values[@]}" |
-    MODE="$mode" VARIANT="$variant" yq eval '
+    MODE="$mode" VARIANT="$variant" TEST_DIGEST="$digest" yq eval '
       select(.kind == "Job" or .kind == "ConfigMap") |
       .metadata.namespace = strenv(TEST_NS) |
       .metadata.name = strenv(VARIANT) + "-" + .metadata.name |
       with(select(.kind == "Job");
         .spec.template.spec.containers[0].image = strenv(TEST_IMAGE) |
-        .spec.template.spec.containers[0].command = ["/bin/sh", "-ec", "test -s /bundle/gpu-operator.yaml"] |
+        .spec.template.spec.containers[0].command = ["python", "-c",
+          "import hashlib, pathlib, sys; actual = hashlib.sha256(pathlib.Path(\"/bundle/gpu-operator.yaml\").read_bytes()).hexdigest(); assert actual == sys.argv[1], actual",
+          strenv(TEST_DIGEST)] |
         del(.spec.template.spec.containers[0].args) |
         .spec.template.spec.serviceAccountName = "default" |
         .spec.template.spec.volumes[0].configMap.name = strenv(VARIANT) + "-" + .spec.template.spec.volumes[0].configMap.name) |
@@ -100,6 +117,8 @@ render_gate() {
 
 for variant in "${deployers[@]}"; do
   "$aicr" bundle -r "$work/recipe.yaml" -o "$work/$variant" --deployer "$variant" --readiness-hooks
+  "$aicr" bundle -r "$work/payload-recipe.yaml" --data "$catalog" -o "$work/payload-$variant" \
+    --deployer "$variant" --readiness-hooks
   mkdir -p "$work/source/$variant"
   if [[ "$variant" == argocd ]]; then
     yq eval '.' "$work/$variant"/*-gpu-operator-readiness/application.yaml > "$work/$variant-app.yaml"
@@ -110,10 +129,14 @@ for variant in "${deployers[@]}"; do
 done
 
 commit() {
-  local mode="$1" variant
+  local mode="$1" variant prefix="" digest="$stock_digest"
+  if [[ "$mode" == payload ]]; then
+    prefix="payload-"
+    digest="$replacement_digest"
+  fi
   if [[ "$mode" != unchanged ]]; then
     for variant in "${deployers[@]}"; do
-      render_gate "$work/$variant" "$variant" "$mode" > "$work/source/$variant/gate.yaml"
+      render_gate "$work/$prefix$variant" "$variant" "$mode" "$digest" > "$work/source/$variant/gate.yaml"
       yq -e 'select(.kind == "Job") | .metadata.name' "$work/source/$variant/gate.yaml" >/dev/null
       yq -e 'select(.kind == "ConfigMap") | .metadata.name' "$work/source/$variant/gate.yaml" >/dev/null
     done
@@ -127,6 +150,7 @@ legacy="$(commit legacy)"
 broken="$(commit broken)"
 migrated="$(commit migrated)"
 fixed="$(commit fixed)"
+payload="$(commit payload)"
 unchanged="$(commit unchanged)"
 git clone -q --bare "$work/source" "$work/gates.git"
 git -C "$work/gates.git" update-server-info
@@ -174,14 +198,32 @@ sync_again() {
     "application/$app" --timeout=120s
 }
 
+gate_name() {
+  local revision="$1" variant="$2" kind="$3"
+  git -C "$work/source" show "${revision}:${variant}/gate.yaml" |
+    KIND="$kind" yq -er 'select(.kind == strenv(KIND)) | .metadata.name' -
+}
+
+job_config() {
+  kubectl -n "$TEST_NS" get "job/$1" -o jsonpath='{.spec.template.spec.volumes[0].configMap.name}'
+}
+
+immutable_uid() {
+  kubectl -n "$TEST_NS" get "configmap/$1" -o json |
+    jq -er 'select(.immutable == true) | .metadata.uid'
+}
+
 for variant in "${deployers[@]}"; do
   app="${TEST_NS}-${variant}"
   old_job="${variant}-gpu-operator-readiness-gate"
   old_config="${variant}-gpu-operator-readiness-bundle"
-  migrated_job="$(git -C "$work/source" show "${migrated}:${variant}/gate.yaml" | yq -er 'select(.kind == "Job") | .metadata.name' -)"
-  new_job="$(yq -er 'select(.kind == "Job") | .metadata.name' "$work/source/$variant/gate.yaml")"
-  new_config="$(yq -er 'select(.kind == "ConfigMap" and .immutable == true) | .metadata.name' "$work/source/$variant/gate.yaml")"
-  [[ "$old_job" != "$migrated_job" && "$migrated_job" != "$new_job" ]]
+  migrated_job="$(gate_name "$migrated" "$variant" Job)"
+  fixed_job="$(gate_name "$fixed" "$variant" Job)"
+  payload_job="$(gate_name "$payload" "$variant" Job)"
+  stock_config="$(gate_name "$migrated" "$variant" ConfigMap)"
+  payload_config="$(gate_name "$payload" "$variant" ConfigMap)"
+  [[ "$old_job" != "$migrated_job" && "$migrated_job" != "$fixed_job" && "$fixed_job" != "$payload_job" ]]
+  [[ "$stock_config" == "$(gate_name "$fixed" "$variant" ConfigMap)" && "$stock_config" != "$payload_config" ]]
 
   apply_revision "$variant" "$legacy"
   wait_healthy "$app" "$legacy"
@@ -198,17 +240,28 @@ for variant in "${deployers[@]}"; do
   kubectl -n "$TEST_NS" wait --for=delete "job/$old_job" --timeout=120s
   kubectl -n "$TEST_NS" wait --for=delete "configmap/$old_config" --timeout=120s
   kubectl -n "$TEST_NS" wait --for=condition=Complete "job/$migrated_job" --timeout=120s
+  [[ "$(job_config "$migrated_job")" == "$stock_config" ]]
+  stock_uid="$(immutable_uid "$stock_config")"
 
   apply_revision "$variant" "$fixed"
   wait_healthy "$app" "$fixed"
   kubectl -n "$TEST_NS" wait --for=delete "job/$migrated_job" --timeout=120s
-  kubectl -n "$TEST_NS" wait --for=condition=Complete "job/$new_job" --timeout=120s
-  [[ "$(kubectl -n "$TEST_NS" get "job/$new_job" -o jsonpath='{.spec.template.spec.volumes[0].configMap.name}')" == "$new_config" ]]
-  identity="$(kubectl -n "$TEST_NS" get "job/$new_job" -o jsonpath='{.metadata.uid}:{.status.succeeded}')"
+  kubectl -n "$TEST_NS" wait --for=condition=Complete "job/$fixed_job" --timeout=120s
+  [[ "$(job_config "$fixed_job")" == "$stock_config" && "$(immutable_uid "$stock_config")" == "$stock_uid" ]]
+
+  apply_revision "$variant" "$payload"
+  wait_healthy "$app" "$payload"
+  kubectl -n "$TEST_NS" wait --for=delete "job/$fixed_job" --timeout=120s
+  kubectl -n "$TEST_NS" wait --for=delete "configmap/$stock_config" --timeout=120s
+  kubectl -n "$TEST_NS" wait --for=condition=Complete "job/$payload_job" --timeout=120s
+  [[ "$(job_config "$payload_job")" == "$payload_config" ]]
+  payload_uid="$(immutable_uid "$payload_config")"
+  identity="$(kubectl -n "$TEST_NS" get "job/$payload_job" -o jsonpath='{.metadata.uid}:{.status.succeeded}')"
 
   apply_revision "$variant" "$unchanged"
   wait_healthy "$app" "$unchanged"
   sync_again "$app" "$unchanged"
-  [[ "$identity" == "$(kubectl -n "$TEST_NS" get "job/$new_job" -o jsonpath='{.metadata.uid}:{.status.succeeded}')" ]]
-  printf '%s: reproduced immutable Job failure, upgraded and pruned, explicit resync kept the completed Job\n' "$variant"
+  [[ "$identity" == "$(kubectl -n "$TEST_NS" get "job/$payload_job" -o jsonpath='{.metadata.uid}:{.status.succeeded}')" ]]
+  [[ "$(immutable_uid "$payload_config")" == "$payload_uid" ]]
+  printf '%s: reproduced immutable Job failure, verified placement reuse and upgraded payload, explicit resync kept both objects\n' "$variant"
 done
