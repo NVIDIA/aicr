@@ -27,15 +27,15 @@ const crdKind = "CustomResourceDefinition"
 const noValue = "<no value>"
 
 // CRDNames returns the metadata.name of every CustomResourceDefinition in
-// rendered manifest content, in order, reading it as ReadObjects does with
-// WithYAMLRoundTrip, the round trip the local bundle formats deliver each
-// rendered document through. Content the reader rejects is an ErrCodeInternal
-// error. A CRD without a string name is an ErrCodeInvalidRequest error, since
-// the CRDs a deployment installs would otherwise be listed short.
+// rendered manifest content, in order. It first removes every "<no value>",
+// the text text/template renders for an unset key, because Helm strips it
+// from everything it installs and a name built from one installs without it;
+// it then reads the content as ReadObjects does with WithYAMLRoundTrip, the
+// round trip the local bundle formats deliver each rendered document through.
+// Content the reader rejects is an ErrCodeInternal error. A CRD without a
+// string name is an ErrCodeInvalidRequest error, since the CRDs a deployment
+// installs would otherwise be listed short.
 func CRDNames(rendered []byte) ([]string, error) {
-	// Helm strips the "<no value>" text/template renders for an unset key
-	// from everything it installs, so a name built from one installs without
-	// it.
 	rendered = bytes.ReplaceAll(rendered, []byte(noValue), nil)
 	objects, err := ReadObjects(rendered, WithYAMLRoundTrip())
 	if err != nil {

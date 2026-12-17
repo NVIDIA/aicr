@@ -1012,11 +1012,11 @@ func appendFile(t *testing.T, name, text string) {
 // one pre and one post manifest file and installCRDs set false, and returns
 // what the check reads for a Flux target: the recipe itself or, with bundled,
 // the Flux bundle built from it by AICR fluxBundleVersion.
-func fluxTarget(t *testing.T, client *Client, bundled bool) string {
+func fluxTarget(t *testing.T, client *Client, bundled bool, namespace string) string {
 	t.Helper()
 	recipePath := filepath.Join(t.TempDir(), "to.yaml")
 	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
-		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: " + namespace + "\n" +
 		"    overrides:\n      installCRDs: false\n" +
 		"    preManifestFiles:\n      - " + fluxPreManifest + "\n" +
 		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
@@ -1069,7 +1069,7 @@ func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 			f := &fakeCluster{version: "v1.2.3", source: manifestSource(t, map[string][]byte{
 				fluxPreManifest: contextual, crdsOnlyManifest: contextual})}
 			client := f.client(t)
-			to := fluxTarget(t, client, bundled)
+			to := fluxTarget(t, client, bundled, "example-system")
 			report, err := client.UpgradeCheck(t.Context(),
 				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "flux"})
 			if err != nil {
@@ -1108,12 +1108,17 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		bundled bool
 		// chart replaces the bundle's Chart.yaml for the example-crds
 		// release; remove deletes it.
-		chart      []byte
-		remove     bool
+		chart  []byte
+		remove bool
+		// namespace is the component's, written into the recipe as is;
+		// empty means example-system.
+		namespace  string
 		wantReason string
 	}{
 		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release"},
 		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name"},
+		{name: "recipe component without a namespace", file: crdManifest("widgets.example.io"),
+			namespace: `""`, wantReason: "bundle's Flux namespace"},
 		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release"},
 		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name"},
 		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
@@ -1135,7 +1140,11 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
 				fluxPreManifest: crdManifest("early.example.io"), crdsOnlyManifest: catalog})}
 			client := f.client(t)
-			to := fluxTarget(t, client, tt.bundled)
+			namespace := tt.namespace
+			if namespace == "" {
+				namespace = "example-system"
+			}
+			to := fluxTarget(t, client, tt.bundled, namespace)
 			if tt.bundled {
 				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds", "templates", crdsOnlyManifest))
 				if len(copies) != 1 {
@@ -1175,14 +1184,18 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 	}
 }
 
-// Every embedded leaf's manifest files render as a Flux bundle would have
+// Every embedded overlay's manifest files render as a Flux bundle would have
 // helm-controller render them, which TestEveryLeafManifestCRDsRender in
 // pkg/recipe does not cover: it renders each file on its own, as the other
-// deployers do.
+// deployers do. Intermediate overlays are kept, as that test keeps them,
+// because a query can resolve to one.
 func TestEveryLeafManifestCRDsRenderUnderFlux(t *testing.T) {
 	t.Parallel()
 
-	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v1.0.0"})
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{
+		Version:       "v1.0.0",
+		RetainNonLeaf: func(recipe.CatalogEntry) bool { return true },
+	})
 	if err != nil {
 		t.Fatalf("ResolveLeaves: %v", err)
 	}
