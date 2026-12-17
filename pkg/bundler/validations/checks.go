@@ -35,6 +35,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // overrideValueFalse and overrideValueTrue are the string forms of boolean
@@ -1961,34 +1962,22 @@ const defaultRuntimeClassName = "nvidia"
 // Chart.yaml), so the override path is subchart-scoped.
 const nvsentinelMetadataCollectorRuntimeClassPath = "metadata-collector.runtimeClassName"
 
-// resolvedStringValue walks a dot-separated path through values and
+// resolvedStringValue looks up a dot-separated path in values and
 // returns the string found there. ok is false when the path is absent
 // or any intermediate step is not a map — the caller then applies the
 // chart default. A present-but-non-string leaf returns ok=false with
 // valid=false so callers can distinguish "absent → default" from
 // "present but unreadable → cannot verify".
 func resolvedStringValue(values map[string]any, path string) (value string, ok bool, valid bool) {
-	cur := values
-	parts := strings.Split(path, ".")
-	for i, part := range parts {
-		raw, present := cur[part]
-		if !present {
-			return "", false, true
-		}
-		if i == len(parts)-1 {
-			s, isString := raw.(string)
-			if !isString {
-				return "", false, false
-			}
-			return s, true, true
-		}
-		next, isMap := raw.(map[string]any)
-		if !isMap {
-			return "", false, true
-		}
-		cur = next
+	raw, present := valuepath.Get(values, path)
+	if !present {
+		return "", false, true
 	}
-	return "", false, true
+	s, isString := raw.(string)
+	if !isString {
+		return "", false, false
+	}
+	return s, true, true
 }
 
 // nvsentinelDriverLabelConsumerDisabled reports whether the resolved
@@ -2877,14 +2866,14 @@ func nvsentinelMultipleRemediationsViolations(componentName string, values map[s
 				"analyzer's MultipleRemediations rule reports a node repaired again and again without the fault "+
 				"going away. Compose the nvsentinel-health-events-analyzer mixin", componentName))}
 	}
-	if _, present := component.GetValueByPath(values, nvsentinelAnalyzerConfigPath); present {
+	if _, present := valuepath.Get(values, nvsentinelAnalyzerConfigPath); present {
 		return []error{aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component %q: fault-remediation is live with %s replacing the analyzer's rule config, "+
 				"which AICR cannot verify still evaluates MultipleRemediations, the only signal that remediation "+
 				"is not fixing a node. Keep the chart's rule config and choose rules with its "+
 				"health-events-analyzer.enable<Rule>Rule toggles", componentName, nvsentinelAnalyzerConfigPath))}
 	}
-	raw, present := component.GetValueByPath(values, nvsentinelMultipleRemediationsPath)
+	raw, present := valuepath.Get(values, nvsentinelMultipleRemediationsPath)
 	if !present {
 		return nil
 	}
@@ -2987,12 +2976,8 @@ func nvsentinelResetServiceManagerViolations(gpuOpName, gpuOpNamespace string, g
 				fmt.Sprintf(" -- set %s.spec to the operands %s runs", nvsentinelResetServiceManagerPath, gpuOpName))
 	}
 
-	spec, hasSpec := values, true
-	for _, key := range strings.Split(nvsentinelResetServiceManagerPath+".spec", ".") {
-		if spec, hasSpec = spec[key].(map[string]any); !hasSpec {
-			break
-		}
-	}
+	rawSpec, _ := valuepath.Get(values, nvsentinelResetServiceManagerPath+".spec")
+	spec, hasSpec := rawSpec.(map[string]any)
 	apps := make([]string, 0, len(gpuOperatorOperands))
 	namespace := gpuOperatorServiceManager
 	if hasSpec {

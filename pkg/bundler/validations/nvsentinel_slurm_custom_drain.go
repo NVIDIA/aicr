@@ -26,6 +26,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Paths and names CheckNVSentinelSlurmCustomDrainCoherent reads. The
@@ -132,7 +133,7 @@ func CheckNVSentinelSlurmCustomDrainCoherent(ctx context.Context, componentName 
 	slinkyKeys := componentOverrideKeys(slinkySlurmComponent, provider)
 	slinky := union.GetComponentRef(slinkySlurmComponent)
 	slinkyDeployed := slinky != nil && !componentDisabled(slinky, bundlerConfig, slinkyKeys)
-	customDrainRaw, _ := component.GetValueByPath(values, nodeDrainerCustomDrainEnabledPath)
+	customDrainRaw, _ := valuepath.Get(values, nodeDrainerCustomDrainEnabledPath)
 	customDrain := helm.Truthy(customDrainRaw)
 	if slinky == nil && !customDrain {
 		return nil, nil
@@ -257,14 +258,14 @@ func customDrainContractViolations(componentName string, values map[string]any, 
 	// A scope cannot be checked against slurmd's placement (AICR labels no
 	// node as a Slurm worker), and a slurmd node outside it would have its
 	// pods evicted, so only the unscoped form is accepted.
-	if raw, _ := component.GetValueByPath(values, nodeDrainerCustomDrainSelectorPath); raw != nil {
+	if raw, _ := valuepath.Get(values, nodeDrainerCustomDrainSelectorPath); raw != nil {
 		if s, isString := raw.(string); !isString || strings.TrimSpace(s) != "" {
 			fail("%s is %v: a Slurm node outside the scope would have its jobs evicted instead of drained through "+
 				"Slurm -- leave it empty so every node goes through slinky-drainer", nodeDrainerCustomDrainSelectorPath, raw)
 		}
 	}
-	userNS, userSet := component.GetValueByPath(values, nodeDrainerUserNamespacesPath)
-	policies, _ := component.GetValueByPath(values, nodeDrainerPodDrainPoliciesPath)
+	userNS, userSet := valuepath.Get(values, nodeDrainerUserNamespacesPath)
+	policies, _ := valuepath.Get(values, nodeDrainerPodDrainPoliciesPath)
 	// The chart defaults userNamespaces to a catch-all entry and
 	// podDrainPolicies to empty, so an absent userNamespaces is non-empty.
 	if !userSet || !listEmpty(userNS) || !listEmpty(policies) {
@@ -342,7 +343,7 @@ func slurmControlPlacementViolations(ctx context.Context, union *recipe.RecipeRe
 	var control []placed
 	for _, path := range slinkySlurmControlSelectorPaths {
 		if path == slurmAccountingSelectorPath {
-			if raw, _ := component.GetValueByPath(slinkyValues, slinkySlurmAccountingEnabledPath); !helm.Truthy(raw) {
+			if raw, _ := valuepath.Get(slinkyValues, slinkySlurmAccountingEnabledPath); !helm.Truthy(raw) {
 				continue
 			}
 		}
@@ -417,7 +418,7 @@ func renderedSelectors(ctx context.Context, union *recipe.RecipeResult, bundlerC
 		delete(typed, config.ComponentEnabledKey)
 	}
 	for path, selector := range injected {
-		raw, overlaid := component.GetValueByPath(ref.Overrides, path)
+		raw, overlaid := valuepath.Get(ref.Overrides, path)
 		optOut := overlaid && (raw == nil || listEmpty(raw) || isEmptyMap(raw))
 		if !optOut && len(selector) > 0 {
 			component.ApplyNodeSelectorOverrides(values, selector, path)
@@ -431,7 +432,7 @@ func renderedSelectors(ctx context.Context, union *recipe.RecipeResult, bundlerC
 	}
 	out := make(map[string]map[string]string, len(injected))
 	for path := range injected {
-		raw, _ := component.GetValueByPath(values, path)
+		raw, _ := valuepath.Get(values, path)
 		if m, isMap := raw.(map[string]any); isMap && len(m) > 0 {
 			sel := make(map[string]string, len(m))
 			for k, v := range m {
