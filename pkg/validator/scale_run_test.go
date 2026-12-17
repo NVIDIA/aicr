@@ -915,11 +915,11 @@ func TestScalePhaseStatus(t *testing.T) {
 // record would otherwise carry a scale claim backed by nothing.
 func TestRequireScaleRecord(t *testing.T) {
 	tests := []struct {
-		name         string
-		exit         int32
-		fromContaner bool
-		emitted      bool
-		wantExit     int32
+		name          string
+		exit          int32
+		fromContainer bool
+		emitted       bool
+		wantExit      int32
 	}{
 		{"a pass with no record is withheld", 0, true, false, -1},
 		{"a pass with a record stands", 0, true, true, 0},
@@ -930,13 +930,25 @@ func TestRequireScaleRecord(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := &ctrf.ValidatorResult{ExitCode: tt.exit, FromContainer: tt.fromContaner}
+			const own = "the runner said why"
+			result := &ctrf.ValidatorResult{
+				ExitCode:       tt.exit,
+				FromContainer:  tt.fromContainer,
+				TerminationMsg: own,
+			}
 			requireScaleRecord(result, tt.emitted)
 			if result.ExitCode != tt.wantExit {
 				t.Errorf("exit code = %d, want %d", result.ExitCode, tt.wantExit)
 			}
-			if tt.wantExit == -1 && tt.exit == 0 && result.TerminationMsg == "" {
-				t.Error("a withheld verdict carries no reason")
+			// A row that is left alone must be left alone whole. Without
+			// this the already-withheld row would hold either way, since
+			// re-withholding lands on the same exit code.
+			withheld := tt.exit == 0 && tt.wantExit == -1
+			if !withheld && result.TerminationMsg != own {
+				t.Errorf("message = %q, want the result's own %q untouched", result.TerminationMsg, own)
+			}
+			if withheld && (result.TerminationMsg == "" || result.TerminationMsg == own) {
+				t.Errorf("message = %q, want a reason the verdict was withheld", result.TerminationMsg)
 			}
 		})
 	}
@@ -1020,5 +1032,24 @@ func TestRunScalePhaseStopsAfterAnApplyThatFailed(t *testing.T) {
 	}
 	if tests[1].Status != ctrf.StatusSkipped {
 		t.Errorf("%s status = %q, want %q: it was never run", tests[1].Name, tests[1].Status, ctrf.StatusSkipped)
+	}
+}
+
+// awaitRunnerGone runs on the interrupt path, where the caller's context is
+// already dead and its remaining budget is shorter than the grace the runner
+// is entitled to. Spending that budget here would leave the reclaim which
+// follows a dead context, deleting nothing: the wait takes a budget of its
+// own and does not inherit the caller's cancellation.
+func TestAwaitRunnerGoneDoesNotInheritTheCallersCancellation(t *testing.T) {
+	s := resolvedScaleScenario(t, "ok")
+	v := scaleValidator(t, WithRunID("scale-wait"))
+	deployer := v.scaleDeployer(fake.NewSimpleClientset(), nil, s)
+
+	dead, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if !awaitRunnerGone(dead, deployer, s.entry.Name) {
+		t.Error("the wait reported the runner still terminating, " +
+			"when it only inherited the caller's cancellation")
 	}
 }

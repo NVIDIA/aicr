@@ -229,7 +229,10 @@ func (v *Validator) runScalePhase(
 				"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
 					": cleanup is disabled, so the orchestrator took no inventory of what the load left behind")
 		}
-		if !deployed {
+		// JobName is set before the apply and stays empty when planning
+		// failed, so it separates an apply that may have persisted from a
+		// Job that was never named. Only the first leaves anything behind.
+		if !deployed && deployer.JobName() != "" {
 			// The apply failed, but it may have persisted first, so a
 			// runner may be applying load right now. Scenarios run one
 			// after another because two applying load at once measure each
@@ -301,7 +304,12 @@ func (v *Validator) abandonScalePhase(
 			"not run: an earlier scale scenario's Job could not be applied, and scenarios run one at a time")
 	}
 	report := builder.Build()
-	v.writeCTRFReport(cleanupCtx, clientset, PhaseScale, report)
+	// A fresh budget for the report, as the interrupt path takes: reclaiming
+	// a namespace full of generated objects can consume the whole cleanup
+	// budget, and the report is the only record of what the run did.
+	reportCtx, cancelReport := detachedCleanupContext(ctx)
+	defer cancelReport()
+	v.writeCTRFReport(reportCtx, clientset, PhaseScale, report)
 	return &PhaseResult{
 		Phase:    PhaseScale,
 		Status:   scalePhaseStatus(report),
@@ -318,8 +326,16 @@ func (v *Validator) abandonScalePhase(
 // a namespace that is still filling. The caller reclaims either way — load
 // left behind is worse than a reading that admits what it does not know —
 // and reports an unreadable state when this returns false.
-func awaitRunnerGone(ctx context.Context, deployer *job.Deployer, name string) bool {
-	waitCtx, cancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
+//
+// The wait takes a budget of its own rather than the caller's. A detached
+// cleanup budget is K8sCleanupTimeout, and the runner is entitled to
+// ValidatorTerminationGracePeriod, which is longer: waiting inside the
+// caller's budget would consume all of it and leave the reclaim that
+// follows a dead context, deleting nothing. parent is read for its values
+// only, so an already-canceled one still gets its full wait.
+func awaitRunnerGone(parent context.Context, deployer *job.Deployer, name string) bool {
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(parent),
+		defaults.ValidatorTerminationGracePeriod+defaults.ValidatorTerminationWaitMargin)
 	defer cancel()
 	if err := deployer.WaitForPodTermination(waitCtx); err != nil {
 		slog.Warn("could not confirm the scale runner had terminated before taking its load inventory",

@@ -245,7 +245,13 @@ func (v *Validator) resolveScaleScenarios(
 	// that refusal lands inside prepareCluster, after the namespace, the
 	// service account and the cluster-admin binding already exist. This is
 	// the check that promises nothing is created first.
-	if written, marshalErr := yaml.Marshal(withScaleScenarioInputs(validationInput, scenarios)); marshalErr != nil {
+	// Stamped as ensureDataConfigMaps stamps it, so the bytes measured here
+	// are the bytes written there rather than those bytes less a line.
+	written := withScaleScenarioInputs(validationInput, scenarios)
+	if written != nil {
+		written.InputVersion = v1.ValidationInputVersion
+	}
+	if written, marshalErr := yaml.Marshal(written); marshalErr != nil {
 		problems = append(problems, "selected scale scenarios could not be serialized: "+marshalErr.Error())
 	} else if len(written) > defaults.ConfigMapMaxBytes {
 		problems = append(problems, fmt.Sprintf(
