@@ -44,7 +44,7 @@ const (
 // ComposeArtifacts activates only for an explicit or external default inventory.
 // Without one, it returns the exact original provider without reading bindings.
 func ComposeArtifacts(ctx context.Context, provider DataProvider, options artifact.Options) (DataProvider, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, defaults.ArtifactCompositionTimeout)
 	defer cancel()
 	active, activeErr := artifactInventoryActive(provider, options)
 	if activeErr != nil {
