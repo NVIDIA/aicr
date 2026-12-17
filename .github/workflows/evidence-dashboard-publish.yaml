@@ -83,9 +83,10 @@ jobs:
             echo "::error::EVIDENCE_WIF_PROVIDER must be a full provider resource name"
             exit 1
           fi
-          if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ ^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$ ||
+          account='^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$'
+          if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ $account || ! "$EVIDENCE_WRITER" =~ $account ||
                 "$GCS_READ_SERVICE_ACCOUNT" == "$EVIDENCE_WRITER" ]]; then
-            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT must be a service account other than the ingest writer"
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT and EVIDENCE_WRITE_SERVICE_ACCOUNT must be different service account emails"
             exit 1
           fi
           label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'

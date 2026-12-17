@@ -285,6 +285,8 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		{"reader as writer", write, provider, reader, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
 		{"missing reader", read, provider, "", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
 		{"missing writer", write, provider, reader, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
+		{"padded writer", read, provider, writer, writer + " ", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
+		{"uppercase reader", write, provider, strings.ToUpper(writer), writer, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
 		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER"},
 		{"bucket path", write, provider, reader, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET"},
 		{"domain URL", read, provider, reader, writer, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN"},
@@ -366,6 +368,9 @@ func TestEvidenceWorkflowGates(t *testing.T) {
 		slices.Sort(got)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("triggers = %v, want %v", got, tt.want)
+		}
+		if push, _ := tt.wf.On["push"].(map[string]any); !reflect.DeepEqual(push["branches"], []any{"main"}) {
+			t.Errorf("push branches = %v, want [main]", push["branches"])
 		}
 	}
 	for _, tt := range []struct {

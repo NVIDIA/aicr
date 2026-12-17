@@ -75,7 +75,7 @@ review as a merge to `main`.
 | `EVIDENCE_BUCKET` | `aicr-testgrid-staging` | Bare GCS bucket name. Both workflows use the `results/` prefix. |
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
-| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer. |
+| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer. The check compares only these two variables, so IAM must keep the reader read-only. |
 | `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. |
 | `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
 | `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
@@ -85,9 +85,17 @@ review as a merge to `main`.
 For example, to use `lab-results` with `lab.example.org`, grant
 `lab-reader@lab-project.iam.gserviceaccount.com` only
 `roles/storage.objectViewer` on that bucket. Grant a separate writer access
-to sync runs. Restrict WIF impersonation to the canonical repository and
-trusted refs. Set the bucket, provider and both account variables together.
-Configure DNS and the Pages custom domain before setting
+to sync runs, and make sure no other principal can write the `results/`
+prefix. The generator re-derives each source class from the signer recorded
+at ingest but does not re-verify attestations, so anything written there
+can appear on the dashboard. Restrict WIF impersonation to the canonical
+repository and trusted refs.
+
+To switch buckets, wait for in-flight ingest runs to finish, then set the
+bucket, provider and both account variables together and dispatch this
+workflow. Evidence ingested into the old bucket after that point does not
+appear on the dashboard; re-run ingest for it against the new bucket. The
+same applies when switching back. Configure DNS and the Pages custom domain before setting
 `EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
 provision resources, move historical evidence or change Pages settings.
 
