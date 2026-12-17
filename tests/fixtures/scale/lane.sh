@@ -38,6 +38,29 @@ set -euo pipefail
 FIXTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="${WORK:-/tmp/aicr-scale-lane}"
 
+# Several assertions grep slog.Info records out of the run's own output, so
+# the lane pins the level rather than inherit whatever the runner exports: at
+# warn a correct run prints none of them and the lane reports that the
+# disruption never happened.
+export AICR_LOG_LEVEL="${AICR_LOG_LEVEL:-info}"
+
+# The PID of the background `aicr validate` a case currently has in flight,
+# empty between cases. Three cases launch a run and then assert against the
+# cluster, and an assertion that fails in between would leave that run
+# writing to the cluster for the rest of the lane -- every later case
+# asserts cluster-wide, so the interference would land somewhere else
+# entirely. The EXIT trap below ends it. EXIT, not RETURN: RETURN does not
+# fire on the exit() that fail() performs.
+BACKGROUND_RUN_PID=""
+
+reap_background_run() {
+    [[ -n "${BACKGROUND_RUN_PID}" ]] || return 0
+    kill -KILL "${BACKGROUND_RUN_PID}" 2>/dev/null || true
+    wait "${BACKGROUND_RUN_PID}" 2>/dev/null || true
+    BACKGROUND_RUN_PID=""
+}
+trap reap_background_run EXIT
+
 # The --data overlay. Only validators/catalog.yaml lives under it, so the
 # layered provider sees exactly the scale entries and nothing else.
 DATA_DIR="${FIXTURES}/data"
@@ -67,6 +90,22 @@ LOAD_NS_SELECTOR='app.kubernetes.io/component=scale-load,app.kubernetes.io/manag
 # the pod template carries name, component and validator, so the check name is
 # what identifies the runner pod.
 RUNNER_POD_SELECTOR='app.kubernetes.io/name=aicr,app.kubernetes.io/component=validation,aicr.run/validator=fixture-scale-churn'
+
+# assert_gone_or_terminating fails unless the object is absent or already
+# being deleted. It is deliberately not `! kubectl get`: a denial, a throttled
+# apiserver or a dead context is also non-zero, and reading any of those as
+# "the sweep recovered it" is how a recovery check reports green without the
+# sweep having done anything. Only a NotFound counts as absent.
+assert_gone_or_terminating() {
+    local kind="${1}" name="${2}" message="${3}" out rc
+    out="$(kubectl get "${kind}" "${name}" -o jsonpath='{.metadata.deletionTimestamp}' 2>&1)" && rc=0 || rc=$?
+    if ((rc == 0)); then
+        [[ -n "${out}" ]] || fail "${message}"
+        return 0
+    fi
+    grep -qF 'NotFound' <<<"${out}" ||
+        fail "cannot tell whether ${kind}/${name} survived: kubectl exited ${rc}: ${out}"
+}
 
 fail() {
     echo "::error::${*}" >&2
@@ -147,6 +186,9 @@ cmd_setup() {
     # because every subcommand needs them, not only this one.
     command -v jq >/dev/null || fail "jq is required by every assertion in this lane"
     command -v yq >/dev/null || fail "yq is required by the digest case"
+    # WORK is caller-supplied; :- only guards the empty case.
+    [[ "${WORK}" == /* && "${WORK}" != / ]] ||
+        fail "refusing to rm -rf ${WORK}: WORK must be an absolute path below the root"
     rm -rf "${WORK}"
     mkdir -p "${WORK}"
 
@@ -280,6 +322,7 @@ cmd_case1() {
         --output "${WORK}/case1.json" \
         >"${LOG}" 2>&1 &
     local pid=$!
+    BACKGROUND_RUN_PID="${pid}"
 
     local load_ns=""
     if wait_for "the generated load namespace" 300 run_alive_and_load_exists "${pid}"; then
@@ -292,6 +335,7 @@ cmd_case1() {
 
     RC=0
     wait "${pid}" || RC=$?
+    BACKGROUND_RUN_PID=""
     cat "${LOG}"
     ((RC == 0)) || fail "the churn scenario did not pass (exit ${RC}); see ${LOG}"
     [[ -n "${load_ns}" ]] || fail "no scale load namespace carried the ownership labels while the run was in flight"
@@ -342,14 +386,21 @@ cmd_case1() {
     # (c) The runner's selector never reached the load. Both directions:
     #     no load pod carries the selector key, and no load pod carries the
     #     required node affinity BuildScaleJobPlan gives the runner.
-    if jq -e --arg k "${RUNNER_LABEL_KEY}" \
-        '[.items[] | select(.spec.nodeSelector[$k] != null)] | length > 0' "${load_json}" >/dev/null; then
-        fail "a load pod carries the runner node selector key ${RUNNER_LABEL_KEY}"
-    fi
-    if jq -e '[.items[] | select(.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution != null)] | length > 0' \
-        "${load_json}" >/dev/null; then
-        fail "a load pod carries a required node affinity; the runner constraint reached the load"
-    fi
+    # Counted rather than tested with jq -e: -e exits 1 for a false result
+    # and >= 2 for a jq error, and `if jq -e` reads both as "the constraint
+    # did not reach the load". A malformed snapshot would pass both
+    # directions of an isolation check without either being evaluated.
+    local leaked_selector leaked_affinity
+    leaked_selector="$(jq --arg k "${RUNNER_LABEL_KEY}" \
+        '[.items[] | select(.spec.nodeSelector[$k] != null)] | length' "${load_json}")" ||
+        fail "cannot read ${load_json} to check the runner selector did not reach the load"
+    ((leaked_selector == 0)) ||
+        fail "${leaked_selector} load pod(s) carry the runner node selector key ${RUNNER_LABEL_KEY}"
+    leaked_affinity="$(jq '[.items[] | select(.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution != null)] | length' \
+        "${load_json}")" ||
+        fail "cannot read ${load_json} to check the runner affinity did not reach the load"
+    ((leaked_affinity == 0)) ||
+        fail "${leaked_affinity} load pod(s) carry a required node affinity; the runner constraint reached the load"
     note "case 1 passed (runner on ${want_node}, ${load_count} load pod(s) in ${load_ns})"
 }
 
@@ -489,6 +540,7 @@ cmd_case4() {
         --output "${out}" \
         >"${log}" 2>&1 &
     local pid=$!
+    BACKGROUND_RUN_PID="${pid}"
 
     # Waits for the generated load, not merely for a Job object: a Job exists
     # the instant it is applied, before the runner is scheduled and before
@@ -497,12 +549,16 @@ cmd_case4() {
     if ! wait_for "the generated load namespace" 300 load_namespace_exists; then
         kill -KILL "${pid}" 2>/dev/null || true
         wait "${pid}" 2>/dev/null || true
+        BACKGROUND_RUN_PID=""
         cat "${log}"
         fail "the run created no load, so there was nothing to interrupt"
     fi
-    kill -INT "${pid}"
+    # The run may have exited in the window since wait_for returned; let the
+    # assertions below report that rather than dying here with no diagnostic.
+    kill -INT "${pid}" 2>/dev/null || true
     local rc=0
     wait "${pid}" || rc=$?
+    BACKGROUND_RUN_PID=""
     cat "${log}"
     ((rc != 0)) || fail "an interrupted run reported success"
 
@@ -543,15 +599,20 @@ cmd_case5() {
         --output "${WORK}/case5.json" \
         >"${log}" 2>&1 &
     local pid=$!
+    BACKGROUND_RUN_PID="${pid}"
 
     if ! wait_for "the generated load namespace" 300 load_namespace_exists; then
         kill -KILL "${pid}" 2>/dev/null || true
         wait "${pid}" 2>/dev/null || true
+        BACKGROUND_RUN_PID=""
         cat "${log}"
         fail "the run created no load namespace, so there is no residue to recover"
     fi
-    kill -KILL "${pid}"
+    # As above: an exit in the race window is not this case's failure, and a
+    # bare kill would abort it under set -e with nothing printed.
+    kill -KILL "${pid}" 2>/dev/null || true
     wait "${pid}" 2>/dev/null || true
+    BACKGROUND_RUN_PID=""
 
     local owned run_id token check_hash
     owned="$(load_namespaces | awk 'NR==1')"
@@ -579,10 +640,13 @@ cmd_case5() {
     # Job must be there to delete, or the SIGKILL did not leave what this
     # case is about.
     local job_ns job_name
+    # The range form, not .items[0]: an index into an empty list is an error
+    # kubectl exits 1 on, which under set -e kills the case before the fail()
+    # below can say what was actually missing.
     job_ns="$(kubectl get jobs --all-namespaces -l "aicr.run/run-id=${run_id}" \
-        -o jsonpath='{.items[0].metadata.namespace}')"
+        -o jsonpath='{range .items[0:1]}{.metadata.namespace}{end}')"
     job_name="$(kubectl get jobs --all-namespaces -l "aicr.run/run-id=${run_id}" \
-        -o jsonpath='{.items[0].metadata.name}')"
+        -o jsonpath='{range .items[0:1]}{.metadata.name}{end}')"
     [[ -n "${job_ns}" && -n "${job_name}" ]] ||
         fail "the killed run left no validator Job carrying run ID ${run_id}"
     # The runner pod goes first, forcibly and without a grace period, and the
@@ -592,8 +656,18 @@ cmd_case5() {
     # leaving the sweep nothing to recover and this case asserting on the
     # runner's cleanup instead. A force-deleted pod never runs that defer,
     # which is the killed-run residue the case is about.
-    kubectl delete pod -n "${job_ns}" -l "aicr.run/run-id=${run_id}" \
-        --grace-period=0 --force --wait=true 2>/dev/null || true
+    # By the pod's own labels, not the run ID: the run ID is on the Job, and
+    # the pod template carries only name, component and validator (see
+    # RUNNER_POD_SELECTOR). A selector matching nothing exits 0, so this step
+    # would silently delete no pod and the case would credit the sweep for a
+    # namespace the still-running runner removed itself.
+    local runner_pods
+    runner_pods="$(kubectl get pods -n "${job_ns}" -l "${RUNNER_POD_SELECTOR}" -o name)" ||
+        fail "cannot list the runner pod of run ${run_id}; the force delete would be a no-op"
+    [[ -n "${runner_pods}" ]] ||
+        fail "the killed run left no runner pod to force-delete; the sweep would have nothing to recover"
+    kubectl delete pod -n "${job_ns}" -l "${RUNNER_POD_SELECTOR}" \
+        --grace-period=0 --force --wait=true
     kubectl delete job -n "${job_ns}" "${job_name}" --cascade=orphan --wait=true
 
     # DECOY 1: the name shape of a load namespace, no labels at all. It is
@@ -643,7 +717,10 @@ cmd_case5() {
         fail "cannot list the load pods in ${owned}; the sweep assertion would be about nothing"
     [[ -n "${load_pods}" ]] || fail "the load namespace ${owned} holds no pods, so this case tests nothing"
     kubectl delete pods -n "${owned}" --all --wait=true
-    [[ -z "$(kubectl get pods -n "${owned}" -o name)" ]] ||
+    local load_pods_after
+    load_pods_after="$(kubectl get pods -n "${owned}" -o name)" ||
+        fail "cannot list the load pods in ${owned} after deleting them"
+    [[ -z "${load_pods_after}" ]] ||
         fail "the load pods in ${owned} outlived their deletion"
 
     # --older-than is the age floor; 5s with a short wait keeps the lane
@@ -677,10 +754,10 @@ cmd_case5() {
     # deletes with background propagation and documents that it does not await
     # termination, so the namespace is still gettable when the command
     # returns. Asserting absence would race the namespace controller.
-    [[ "$(kubectl get namespace "${owned}" -o jsonpath='{.status.phase}' 2>/dev/null)" != "Active" ]] ||
-        fail "sweep kept the owned load namespace ${owned}"
-    ! kubectl get clusterrolebinding "${rbac}" >/dev/null 2>&1 ||
-        fail "sweep kept the run's ClusterRoleBinding ${rbac}"
+    assert_gone_or_terminating namespace "${owned}" \
+        "sweep kept the owned load namespace ${owned}"
+    assert_gone_or_terminating clusterrolebinding "${rbac}" \
+        "sweep kept the run's ClusterRoleBinding ${rbac}"
     # Active, not merely gettable: the sweep deletes with background
     # propagation and does not wait, so a decoy it had just deleted would
     # still answer a plain `get` for a second or two -- caught in the act and

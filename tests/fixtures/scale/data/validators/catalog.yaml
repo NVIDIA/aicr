@@ -76,21 +76,40 @@ scale:
     disruptiveActions:
       - operation: restart
         target: component:gpu-operator/Deployment/scale-fixture-target
-    observationWindow: 30s
+    # 90s, not the 30s a KWOK rollout usually needs: the floor condition
+    # below only holds if the replacements became ready inside this window,
+    # so a window sized to the typical case turns a slow runner into a
+    # failed scale claim. Still well inside the entry's own 5m timeout.
+    observationWindow: 90s
     observations:
       - name: target-pods
         kind: podLifecycle
         componentRef: gpu-operator
         podSelector:
           app: scale-fixture-target
+      # The same pods, read as transitions rather than as bad events. It is
+      # here because a ceiling alone cannot prove the observation happened:
+      # every podLifecycle field is a counter of something going wrong, so a
+      # selector matching NOTHING reports zero of each with complete: true
+      # and satisfies any ceiling. This one is zero in exactly that case.
+      - name: target-ready
+        kind: readyTransition
+        componentRef: gpu-operator
+        podSelector:
+          app: scale-fixture-target
     passConditions:
       # A rollout restart REPLACES pods; it does not restart containers in
-      # place. So the honest assertion is a ceiling, not a floor: the condition
-      # fails if the replacement pods crash-looped, and missing data never
-      # satisfies it (ADR-033), so it still proves the observation was made.
+      # place, so the assertion about the replacements is a ceiling: it fails
+      # if they crash-looped.
       - observation: target-pods
         field: restarts
         value: "<= 5"
+      # The floor that makes the ceiling mean something: pods really became
+      # ready during the window, so the scenario disrupted a workload that
+      # was there rather than resolving to an empty set.
+      - observation: target-ready
+        field: transitions
+        value: ">= 1"
 
   # The scenario the conflicting-selector case runs. It declares no disruptive
   # action and no observation, so the only thing under test is that a runner
