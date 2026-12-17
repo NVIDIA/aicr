@@ -23,7 +23,7 @@
 # its lgtm Service exists, which the chart renders only then. Deleting both
 # that Service and its Deployment by hand passes.
 #
-# Names assume release and namespace nktp, chart 0.2.0. A recipe that
+# Names assume release and namespace nktp, chart 0.4.0. A recipe that
 # relocates the namespace, renames workloads, or disables a bundled exporter
 # must supply matching healthCheckAsserts.
 #
@@ -116,6 +116,14 @@ spec:
               apiVersion: apps/v1
               kind: StatefulSet
               metadata:
+                name: nktp-nodeless-metrics-collector
+                namespace: nktp
+              <<: *statefulset-rollout
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: StatefulSet
+              metadata:
                 name: nktp-cluster-events-collector
                 namespace: nktp
               <<: *statefulset-rollout
@@ -151,6 +159,14 @@ spec:
               kind: Deployment
               metadata:
                 name: nktp-large-target-metrics-targetallocator
+                namespace: nktp
+              <<: *deployment-rollout
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: nktp-nodeless-metrics-targetallocator
                 namespace: nktp
               <<: *deployment-rollout
         - assert:

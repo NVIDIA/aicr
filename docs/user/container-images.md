@@ -81,7 +81,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nfd | helm | node-feature-discovery | 0.20.1 | 1 |
 | nfd-ocp | manifest | — | — | 0 |
 | nfd-ocp-olm | manifest | — | — | 0 |
-| nktp | helm | nktp | 0.2.0 | 8 |
+| nktp | helm | nktp | 0.4.0 | 8 |
 | node-problem-detector | helm | node-problem-detector | 2.4.2 | 1 |
 | nodewright-customizations | manifest | — | — | 8 |
 | nodewright-operator | helm | nodewright | v0.22.0 | 3 |
@@ -355,13 +355,13 @@ _No images extracted._
 ### nktp
 
 - `busybox:latest`
-- `docker.io/grafana/otel-lgtm:0.38.0`
-- `docker.io/otel/opentelemetry-collector-k8s:0.164.0`
-- `ghcr.io/open-telemetry/opentelemetry-operator/opentelemetry-operator:0.161.0`
-- `ghcr.io/open-telemetry/opentelemetry-operator/target-allocator:0.161.0`
-- `quay.io/prometheus/node-exporter:v1.12.1`
-- `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0`
-- `registry.k8s.io/kubectl:v1.35.10`
+- `docker.io/grafana/otel-lgtm:0.42.0`
+- `ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.166.0`
+- `ghcr.io/open-telemetry/opentelemetry-operator/opentelemetry-operator:0.162.0`
+- `ghcr.io/open-telemetry/opentelemetry-operator/target-allocator:0.162.0`
+- `quay.io/prometheus/node-exporter:v1.13.1`
+- `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0`
+- `registry.k8s.io/kubectl:v1.35.11`
 
 ### node-problem-detector
 
