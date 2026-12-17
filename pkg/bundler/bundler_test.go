@@ -52,6 +52,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 type closedWorldTestDeployer struct {
@@ -2915,7 +2916,7 @@ func TestMake_TypedOverrideWinsOverSet(t *testing.T) {
 		t.Fatalf("unmarshal values.yaml: %v", err)
 	}
 
-	got, _ := component.GetValueByPath(values, path)
+	got, _ := valuepath.Get(values, path)
 	if got != "from-json" {
 		t.Errorf("%s = %#v, want \"from-json\" (typed --set-json must win over scalar --set)", path, got)
 	}
@@ -3623,7 +3624,7 @@ func TestApplyNodeSchedulingOverrides_StorageClass(t *testing.T) {
 
 			b.applyNodeSchedulingOverrides("slurm-accounting-mariadb", values, nil, schedulingPathPolicy{})
 
-			got, ok := component.GetValueByPath(values, scPath)
+			got, ok := valuepath.Get(values, scPath)
 			if ok != tt.wantPresent {
 				t.Fatalf("storageClassName present = %v, want %v", ok, tt.wantPresent)
 			}
@@ -3770,7 +3771,7 @@ func TestApplyNodeSchedulingOverrides_RespectsRecipeSetPaths(t *testing.T) {
 
 			b.applyNodeSchedulingOverrides("gpu-operator", tt.initial, nil, tt.policy)
 
-			got, ok := component.GetValueByPath(tt.initial, tolPath)
+			got, ok := valuepath.Get(tt.initial, tolPath)
 			if !ok {
 				t.Fatalf("%s: %s not present after injection", tt.description, tolPath)
 			}
@@ -3827,7 +3828,7 @@ func TestApplyNodeSchedulingOverrides_NFDWorkerGetsSystemAndAcceleratedToleratio
 		map[string]any{"key": "nvidia.com/gpu", "operator": "Equal", "value": "present", "effect": "NoSchedule"},
 	}
 	for _, p := range sharedPaths {
-		got, ok := component.GetValueByPath(values, p)
+		got, ok := valuepath.Get(values, p)
 		if !ok {
 			t.Fatalf("%s not present after injection", p)
 		}
@@ -3837,7 +3838,7 @@ func TestApplyNodeSchedulingOverrides_NFDWorkerGetsSystemAndAcceleratedToleratio
 	}
 
 	// A system-only path is unaffected by the shared-path union.
-	got, ok := component.GetValueByPath(values, "master.tolerations")
+	got, ok := valuepath.Get(values, "master.tolerations")
 	if !ok {
 		t.Fatalf("master.tolerations not present after injection")
 	}
@@ -3957,7 +3958,7 @@ func TestApplyNodeSchedulingOverrides_SharedPathUnion(t *testing.T) {
 			}
 			b.applyNodeSchedulingOverrides("nfd", tt.initial, nil, tt.policy)
 
-			got, ok := component.GetValueByPath(tt.initial, workerPath)
+			got, ok := valuepath.Get(tt.initial, workerPath)
 			if !ok {
 				t.Fatalf("%s not present after injection", workerPath)
 			}
@@ -3965,7 +3966,7 @@ func TestApplyNodeSchedulingOverrides_SharedPathUnion(t *testing.T) {
 				t.Errorf("%s:\n  got  = %#v\n  want = %#v", workerPath, got, tt.wantWorker)
 			}
 			if tt.wantMaster != nil {
-				gotMaster, ok := component.GetValueByPath(tt.initial, masterPath)
+				gotMaster, ok := valuepath.Get(tt.initial, masterPath)
 				if !ok {
 					t.Fatalf("%s not present after injection", masterPath)
 				}
@@ -3998,14 +3999,14 @@ func TestApplyNodeSchedulingOverrides_SharedPathDynamicOptOut(t *testing.T) {
 	}
 	b.applyNodeSchedulingOverrides("nfd", values, nil, policy)
 
-	if val, ok := component.GetValueByPath(values, "worker.tolerations"); ok {
+	if val, ok := valuepath.Get(values, "worker.tolerations"); ok {
 		t.Errorf("worker.tolerations should not be baked in when declared dynamic, got: %v", val)
 	}
 	want := []any{
 		map[string]any{"key": "CriticalAddonsOnly", "operator": "Exists", "effect": "NoSchedule"},
 		map[string]any{"key": "nvidia.com/gpu", "operator": "Equal", "value": "present", "effect": "NoSchedule"},
 	}
-	got, ok := component.GetValueByPath(values, "topologyUpdater.tolerations")
+	got, ok := valuepath.Get(values, "topologyUpdater.tolerations")
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("topologyUpdater.tolerations:\n  got  = %#v\n  want = %#v", got, want)
 	}
@@ -4127,7 +4128,7 @@ func TestApplyNodeSchedulingOverrides_RequireNodeSelector(t *testing.T) {
 		if err := b.validateRequiredNodeSelectors(requireNodeSelectorFixtureComponent, values, provider, schedulingPathPolicy{}); err != nil {
 			t.Fatalf("unexpected error with --system-node-selector set: %v", err)
 		}
-		got, ok := component.GetValueByPath(values, "controller.podSpec.nodeSelector")
+		got, ok := valuepath.Get(values, "controller.podSpec.nodeSelector")
 		if !ok {
 			t.Fatal("controller.podSpec.nodeSelector not injected")
 		}
@@ -4595,7 +4596,7 @@ func TestClassifySchedulingPaths(t *testing.T) {
 		},
 		{
 			name: "explicit nil leaf → opt-out (matches empty-slice semantics)",
-			// GetValueByPath returns (nil, true) for an explicit nil leaf,
+			// valuepath.Get returns (nil, true) for an explicit nil leaf,
 			// e.g. `tolerations: ~` in YAML. Helm collapses nil to "unset",
 			// so this is a deliberate opt-out gesture.
 			overrides: map[string]any{
@@ -4743,7 +4744,7 @@ func TestApplyNodeSchedulingOverrides_BoundProvider(t *testing.T) {
 	// With a nil provider the lookup must miss (component unknown to global registry).
 	nilValues := map[string]any{}
 	b.applyNodeSchedulingOverrides(uniqueComponent, nilValues, nil, schedulingPathPolicy{})
-	if got, ok := component.GetValueByPath(nilValues, nodeSelectorPath); ok {
+	if got, ok := valuepath.Get(nilValues, nodeSelectorPath); ok {
 		t.Fatalf("nil-provider call unexpectedly populated %s = %v; component must be unknown to global registry", nodeSelectorPath, got)
 	}
 
@@ -4752,7 +4753,7 @@ func TestApplyNodeSchedulingOverrides_BoundProvider(t *testing.T) {
 	values := map[string]any{}
 	b.applyNodeSchedulingOverrides(uniqueComponent, values, layered, schedulingPathPolicy{})
 
-	got, ok := component.GetValueByPath(values, nodeSelectorPath)
+	got, ok := valuepath.Get(values, nodeSelectorPath)
 	if !ok {
 		t.Fatalf("nodeSelector not injected at %s; bound provider was not consulted", nodeSelectorPath)
 	}
@@ -6289,7 +6290,7 @@ func TestDynamicTolerationPathExcludedFromBakeIn(t *testing.T) {
 		}
 	}
 	b.applyNodeSchedulingOverrides("gpu-operator", values, nil, policy)
-	if val, ok := component.GetValueByPath(values, "daemonsets.tolerations"); ok {
+	if val, ok := valuepath.Get(values, "daemonsets.tolerations"); ok {
 		t.Errorf("daemonsets.tolerations should not be baked in when declared dynamic, got: %v", val)
 	}
 }
@@ -7147,7 +7148,7 @@ func TestMakeMistralOperatorManaged(t *testing.T) {
 					if err := yaml.Unmarshal(data, &values); err != nil {
 						t.Fatalf("unmarshal %s: %v", rel, err)
 					}
-					labels, _ := component.GetValueByPath(values, "operator.labels")
+					labels, _ := valuepath.Get(values, "operator.labels")
 					if got := labels.(map[string]any)["aicr.run/installed-by"]; got != "aicr" {
 						t.Errorf("%s operator.labels installed-by = %v, want aicr", rel, got)
 					}

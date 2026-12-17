@@ -20,8 +20,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/valuepath"
 )
 
 // The nfd component name, values paths, stripped feature key, and label
@@ -111,7 +111,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 // recipes/registry.yaml pins: a pattern ending in "*" matches by prefix, any
 // other pattern exactly.
 func nfdStripsFeature(nfdValues map[string]any, feature string) bool {
-	patterns, _ := component.GetValueByPath(nfdValues, nfdNoPublishFeaturesValuePath)
+	patterns, _ := valuepath.Get(nfdValues, nfdNoPublishFeaturesValuePath)
 	list, _ := patterns.([]any)
 	for _, p := range list {
 		pattern, ok := p.(string)
@@ -130,7 +130,7 @@ func nfdStripsFeature(nfdValues map[string]any, feature string) bool {
 }
 
 func nfdLabelsMellanoxNIC(nfdValues map[string]any) bool {
-	rules, _ := component.GetValueByPath(nfdValues, nfdCustomSourcesValuePath)
+	rules, _ := valuepath.Get(nfdValues, nfdCustomSourcesValuePath)
 	list, _ := rules.([]any)
 	for _, r := range list {
 		rule, ok := r.(map[string]any)
@@ -168,15 +168,15 @@ func nfdJSONShapedValues(nfdValues map[string]any) (map[string]any, bool) {
 // that nfdLabelsMellanoxNIC cannot evaluate: any worker.extraArgs, any
 // sources.pci configuration, or a sources.custom rule with a labelsTemplate.
 func nfdHasUnreplayedLabelInputs(nfdValues map[string]any) bool {
-	args, _ := component.GetValueByPath(nfdValues, nfdWorkerExtraArgsValuePath)
+	args, _ := valuepath.Get(nfdValues, nfdWorkerExtraArgsValuePath)
 	if list, _ := args.([]any); len(list) > 0 {
 		return true
 	}
-	pciSource, _ := component.GetValueByPath(nfdValues, nfdPCISourceValuePath)
+	pciSource, _ := valuepath.Get(nfdValues, nfdPCISourceValuePath)
 	if cfg, _ := pciSource.(map[string]any); len(cfg) > 0 {
 		return true
 	}
-	rules, _ := component.GetValueByPath(nfdValues, nfdCustomSourcesValuePath)
+	rules, _ := valuepath.Get(nfdValues, nfdCustomSourcesValuePath)
 	list, _ := rules.([]any)
 	for _, r := range list {
 		rule, ok := r.(map[string]any)

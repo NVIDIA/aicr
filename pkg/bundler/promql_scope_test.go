@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/recipetest"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 )
 
 const (
@@ -376,7 +377,7 @@ func TestInjectPromQLScrapeScope_Deterministic(t *testing.T) {
 func assertScrapeScope(t *testing.T, values map[string]any, paths scopePaths, wantNamespaces []string, wantRegex string) {
 	t.Helper()
 	get := func(path string) any {
-		raw, ok := component.GetValueByPath(values, path)
+		raw, ok := valuepath.Get(values, path)
 		if !ok {
 			t.Fatalf("%s not set", path)
 		}

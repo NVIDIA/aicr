@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/sizing"
+	"aicr.run/pkg/valuepath"
 )
 
 // sizedField is one memory request or limit that sizing lowered.
@@ -271,7 +272,7 @@ func dropUndercutLimits(applied []sizedField, merged map[string]any) []sizedFiel
 		if !isLimit {
 			return false
 		}
-		reqV, ok := component.GetValueByPath(merged, base+"."+sizing.Requests+".memory")
+		reqV, ok := valuepath.Get(merged, base+"."+sizing.Requests+".memory")
 		if !ok {
 			return false
 		}
@@ -307,7 +308,7 @@ func applySizing(values map[string]any, skip func(string) bool, sz *sizing.File,
 				slog.Debug("sizing skipped a path set by the recipe or an override", "path", path)
 				continue
 			}
-			existing, found := component.GetValueByPath(values, path)
+			existing, found := valuepath.Get(values, path)
 			if !found || existing == nil {
 				continue
 			}
@@ -345,8 +346,8 @@ func checkRequestsWithinLimits(values map[string]any, applied []sizedField) erro
 			continue
 		}
 		checked = append(checked, base)
-		reqV, hasReq := component.GetValueByPath(values, base+"."+sizing.Requests+".memory")
-		limV, hasLim := component.GetValueByPath(values, base+"."+sizing.Limits+".memory")
+		reqV, hasReq := valuepath.Get(values, base+"."+sizing.Requests+".memory")
+		limV, hasLim := valuepath.Get(values, base+"."+sizing.Limits+".memory")
 		if !hasReq || !hasLim || reqV == nil || limV == nil {
 			continue
 		}
@@ -392,13 +393,13 @@ func setsPathOrAncestor(m map[string]any, path string) bool {
 		if path[i] != '.' {
 			continue
 		}
-		if v, ok := component.GetValueByPath(m, path[:i]); ok {
+		if v, ok := valuepath.Get(m, path[:i]); ok {
 			if _, isMap := v.(map[string]any); !isMap {
 				return true
 			}
 		}
 	}
-	_, ok := component.GetValueByPath(m, path)
+	_, ok := valuepath.Get(m, path)
 	return ok
 }
 

@@ -51,6 +51,7 @@ import (
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 // update regenerates goldens under testdata/ when set via `go test -update`.
@@ -686,10 +687,10 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 	if err := yaml.Unmarshal(readBundleFile(t, outputDir, "values.yaml"), &root); err != nil {
 		t.Fatalf("parse root defaults: %v", err)
 	}
-	if _, present := component.GetValueByPath(root, "gpuoperator.operator.priorityClassName"); !present {
+	if _, present := valuepath.Get(root, "gpuoperator.operator.priorityClassName"); !present {
 		t.Fatal("dynamic sibling missing from root defaults; the null-ancestor cases would not exercise coalescing")
 	}
-	if _, present := component.GetValueByPath(root, "gpuoperator.operator.runtimeClass"); present {
+	if _, present := valuepath.Get(root, "gpuoperator.operator.runtimeClass"); present {
 		t.Fatal("profile-owned path leaked into root defaults")
 	}
 
@@ -1344,7 +1345,7 @@ func TestHelmTemplate_DriverOwnershipLockDynamicSiblings(t *testing.T) {
 				t.Fatalf("parse root defaults: %v", err)
 			}
 			for _, path := range tc.paths {
-				if _, present := component.GetValueByPath(root, tc.overrideKey+"."+path); present {
+				if _, present := valuepath.Get(root, tc.overrideKey+"."+path); present {
 					t.Fatalf("guarded path %s leaked into root defaults", path)
 				}
 			}

@@ -21,10 +21,10 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Snapshot chart value paths for its checkpoint claim.
@@ -64,7 +64,7 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 		return nil, nil
 	}
 	createDeferred := dynamicOnOrAbove(bundlerConfig, keys, snapshotPVCCreatePath)
-	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helm.Truthy(create) && !createDeferred {
+	if create, set := valuepath.Get(values, snapshotPVCCreatePath); set && !helm.Truthy(create) && !createDeferred {
 		return nil, nil
 	}
 	if class, ok, _ := resolvedStringValue(values, snapshotPVCClassPath); ok && strings.TrimSpace(class) != "" {

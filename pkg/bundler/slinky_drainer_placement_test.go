@@ -21,8 +21,8 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/validations"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 	"k8s.io/apimachinery/pkg/labels"
 )
 
@@ -191,7 +191,7 @@ func controlPodCanShareSlurmdNode(values map[string]any) bool {
 }
 
 func selectorAt(values map[string]any, path string) map[string]string {
-	raw, _ := component.GetValueByPath(values, path)
+	raw, _ := valuepath.Get(values, path)
 	m, _ := raw.(map[string]any)
 	out := make(map[string]string, len(m))
 	for k, v := range m {

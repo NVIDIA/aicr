@@ -22,10 +22,10 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Value paths CheckNVSentinelLogCollectorCoherent reads, under nvsentinel and
@@ -105,7 +105,7 @@ func CheckNVSentinelLogCollectorCoherent(ctx context.Context, componentName stri
 		return nil, []error{err}
 	}
 
-	collectorRaw, _ := component.GetValueByPath(values, logCollectorEnabledPath)
+	collectorRaw, _ := valuepath.Get(values, logCollectorEnabledPath)
 	collector := helm.Truthy(collectorRaw)
 	fileServer := nvsentinelSubchartRenders(values, "inclusterFileServer")
 	mockMode, _ := logCollectorEnvValue(values, logCollectorMockModePath)
@@ -168,7 +168,7 @@ func CheckNVSentinelLogCollectorCoherent(ctx context.Context, componentName stri
 		case logCollectorFileServerName:
 			host := fmt.Sprintf("%s.%s.svc.cluster.local", name, componentNamespace(recipeResult, componentName))
 			// A null or 80 port is the chart's default, which the URL may omit.
-			if port, ok := component.GetValueByPath(values, fileServerPortPath); ok && port != nil && fmt.Sprint(port) != "80" {
+			if port, ok := valuepath.Get(values, fileServerPortPath); ok && port != nil && fmt.Sprint(port) != "80" {
 				host += ":" + fmt.Sprint(port)
 			}
 			want := "http://" + host + "/upload"
@@ -268,7 +268,7 @@ func logCollectorDriverViolations(ctx context.Context, recipeResult *recipe.Reci
 	if !valid {
 		// The chart quotes whatever it is given, so a list renders as the
 		// literal "[gpu-operator]" and names no namespace.
-		raw, _ := component.GetValueByPath(values, logCollectorNamespacesPath)
+		raw, _ := valuepath.Get(values, logCollectorNamespacesPath)
 		return []error{aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component %q: %s is %v, not a string, so the collector searches a namespace that does "+
 				"not exist and every collection fails -- set it to %q", componentName, logCollectorNamespacesPath,
@@ -290,7 +290,7 @@ func logCollectorDriverViolations(ctx context.Context, recipeResult *recipe.Reci
 // Job template renders it: any scalar is quoted into a string, and null into
 // the empty string.
 func logCollectorEnvValue(values map[string]any, envPath string) (string, bool) {
-	raw, ok := component.GetValueByPath(values, envPath)
+	raw, ok := valuepath.Get(values, envPath)
 	if !ok {
 		return "", false
 	}
@@ -364,7 +364,7 @@ func CheckNVSentinelFileServerStorageClass(ctx context.Context, componentName st
 	}
 	// The chart renders the claim only under persistence.enabled, which
 	// defaults to true.
-	if enabled, set := component.GetValueByPath(values, "incluster-file-server.persistence.enabled"); set && !helm.Truthy(enabled) {
+	if enabled, set := valuepath.Get(values, "incluster-file-server.persistence.enabled"); set && !helm.Truthy(enabled) {
 		return nil, nil
 	}
 	warning, findingErr := storageClassFinding(ctx, componentName, recipeResult, bundlerConfig, keys, fileServerClaim)

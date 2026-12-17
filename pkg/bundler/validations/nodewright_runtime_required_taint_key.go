@@ -22,9 +22,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -82,7 +82,7 @@ func CheckNodewrightRuntimeRequiredTaintKey(ctx context.Context, componentName s
 			return nil, []error{valuesErr}
 		}
 		for _, p := range paths {
-			if raw, ok := component.GetValueByPath(values, p); ok {
+			if raw, ok := valuepath.Get(values, p); ok {
 				if s, isString := raw.(string); isString && s != "" {
 					taintKeys = append(taintKeys, taintStringKey(s))
 				}
