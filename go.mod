@@ -47,7 +47,7 @@ require (
 	k8s.io/client-go v0.37.4
 	k8s.io/component-helpers v0.37.4
 	k8s.io/kubernetes v1.37.4
-	k8s.io/utils v0.0.0-20261203222508-229abab9d2c4
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	oras.land/oras-go/v2 v2.7.1
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/kustomize/api v0.21.2
