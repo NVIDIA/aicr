@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
@@ -566,8 +567,19 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 					"the bundle records no release for the manifest files of component %s", ref.Name))
 			}
 			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
+			var input *manifest.RenderInput
+			if d == inventory.DeployerFlux {
+				rendering, unrendered, err := fluxRenderInput(dir, release, ref.Name)
+				if err != nil {
+					return nil, "", err
+				}
+				if unrendered != "" {
+					return nil, unrendered, nil
+				}
+				input = rendering
+			}
 			for _, file := range files {
-				names, err := bundledCRDNames(ctx, dir, d, release, ref.Name, file)
+				names, err := bundledCRDNames(ctx, dir, d, release, ref.Name, file, input)
 				if err != nil {
 					return nil, "", err
 				}
@@ -582,14 +594,61 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	return owners, "", nil
 }
 
+// fluxRenderInput is the context helm-controller renders the templates of a
+// Flux bundle's release in: the values its HelmRelease states, the name and
+// version of the chart the bundle wrote for it, and Helm's default. reason is
+// set, with no input, for a release whose HelmRelease also takes values
+// through valuesFrom: a ConfigMap completes them at install time, and the
+// bundler does not render such a release ahead of helm-controller either.
+func fluxRenderInput(dir string, release *bundleinfo.Release, component string) (
+	input *manifest.RenderInput, reason string, err error) {
+
+	values, err := bundleinfo.ReadHelmReleaseValues(dir, release.Manifest)
+	if stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")) {
+		return nil, fmt.Sprintf("release %s takes values through spec.valuesFrom, which a ConfigMap completes "+
+			"at install time, so the CRDs its manifest files install are not known until it renders", release.Name), nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "Chart.yaml"))
+	if err != nil {
+		return nil, "", err
+	}
+	if !exists {
+		return nil, "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the bundle holds no Chart.yaml for release %s; the bundle is incomplete", release.Name))
+	}
+	var chart struct {
+		Name    string `yaml:"name"`
+		Version string `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(data, &chart); err != nil {
+		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("failed to parse the Chart.yaml of release %s", release.Name), err)
+	}
+	// The bundler nests a component's values under its name, where its
+	// manifests read them.
+	componentValues, _ := values[component].(map[string]any)
+	return &manifest.RenderInput{
+		ComponentName: component,
+		Namespace:     release.Namespace,
+		ChartName:     chart.Name,
+		ChartVersion:  chart.Version,
+		Values:        componentValues,
+		SprigDefault:  true,
+	}, "", nil
+}
+
 // bundledCRDNames returns the CRD names in the bundle's copy of a manifest
 // file that the recipe lists under component and release renders. Flux writes
 // the file into the release's templates directory under its whole catalog
-// path, every file unrendered, and the other deployers under its file name,
-// leaving out a file whose render is empty, so a file missing from a release
-// that is there installs no CRD.
+// path, every file unrendered, and helm-controller renders it with input; the
+// other deployers write it rendered under its file name, leaving out a file
+// whose render is empty, so a file missing from a release that is there
+// installs no CRD. input is nil for a rendered bundle.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
-	component, file string) ([]string, error) {
+	component, file string, input *manifest.RenderInput) ([]string, error) {
 
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD owner check canceled")
@@ -607,7 +666,23 @@ func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, rele
 		return nil, err
 	}
 	if exists {
-		return recipe.ManifestCRDNames(data, file)
+		if input != nil {
+			if manifest.IsHelmPartial(file) || manifest.IsHelmNotes(file) {
+				// Helm renders neither on its own, so neither installs anything.
+				return nil, nil
+			}
+			if data, err = manifest.Render(data, *input); err != nil {
+				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"manifest file %s of component %s does not render with release %s's values, "+
+						"so the CRDs it installs are unknown", file, component, release.Name), err)
+			}
+		}
+		names, readErr := manifest.CRDNames(data)
+		if readErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the CRDs manifest file %s of component %s installs cannot be read", file, component), readErr)
+		}
+		return names, nil
 	}
 
 	folder, err := os.Stat(filepath.Join(dir, filepath.FromSlash(release.Path)))
