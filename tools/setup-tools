@@ -718,10 +718,12 @@ if [[ "${SKIP_GO}" == "false" ]]; then
     echo "════════════════════════════════════════════════════════"
 
     if command_exists go; then
-        CURRENT_GO=$(go version | grep -o 'go[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/go//' || echo "unknown")
+        # GOTOOLCHAIN=local reports the Go on PATH. Under make, the exported
+        # GOTOOLCHAIN would switch to the pinned toolchain and report that.
+        CURRENT_GO=$(GOTOOLCHAIN=local go version | grep -o 'go[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/go//' || echo "unknown")
         log_info "Current Go version: ${CURRENT_GO}"
 
-        if go_version_satisfies "${CURRENT_GO}" "${GO_VERSION}"; then
+        if [[ "${CURRENT_GO}" == "${GO_VERSION}" ]]; then
             log_success "Go ${GO_VERSION} already installed"
         else
             log_warning "Go version mismatch (current: ${CURRENT_GO}, target: ${GO_VERSION})"

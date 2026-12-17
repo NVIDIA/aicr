@@ -57,8 +57,6 @@ fi
 #   - strict_exact: Full version must match; missing/unverifiable/mismatch fails the check
 #   - major: Only major version must match
 #   - major_minor: Major.minor must match
-#   - go_toolchain: Matched by go_version_satisfies, so an X.Y.Z pin needs that
-#     exact version and an X.Y pin accepts any X.Y.Z patch
 #   - presence: Only check if installed (no version comparison)
 #
 # To add a new tool:
@@ -70,9 +68,10 @@ fi
 get_tool_metadata() {
     local yaml_key="$1"
     case "$yaml_key" in
-        # Go toolchain
+        # Go toolchain. GOTOOLCHAIN=local reports the Go on PATH. Under make,
+        # the exported GOTOOLCHAIN would switch to the pinned toolchain.
         go)
-            echo "go:::go version 2>/dev/null | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/go//':::go_toolchain"
+            echo "go:::GOTOOLCHAIN=local go version 2>/dev/null | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/go//':::exact"
             ;;
         # Build tools
         goreleaser)
@@ -198,9 +197,6 @@ compare_versions() {
             exp_mm=$(get_major_minor "$expected")
             inst_mm=$(get_major_minor "$installed")
             [[ "$exp_mm" == "$inst_mm" ]]
-            ;;
-        go_toolchain)
-            go_version_satisfies "$installed" "$expected"
             ;;
         presence)
             # Any version is acceptable

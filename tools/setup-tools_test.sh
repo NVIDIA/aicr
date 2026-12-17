@@ -282,8 +282,14 @@ if ! grep -qE '^[[:space:]]+exit 1$' <<<"${go_target_block}"; then
     echo "FAIL: setup-tools no longer exits when .go-version does not resolve" >&2
     exit 1
 fi
-if ! grep -qE '^[[:space:]]+if go_version_satisfies "\$\{CURRENT_GO\}" "\$\{GO_VERSION\}"; then$' "${SETUP_TOOLS}"; then
-    echo "FAIL: setup-tools no longer compares the installed Go through go_version_satisfies" >&2
+# Under make, the exported GOTOOLCHAIN makes a bare `go version` report the pin,
+# so the check would pass whatever Go is on PATH.
+if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(GOTOOLCHAIN=local go version \|' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer probes the installed Go with GOTOOLCHAIN=local" >&2
+    exit 1
+fi
+if ! grep -qE '^[[:space:]]+if \[\[ "\$\{CURRENT_GO\}" == "\$\{GO_VERSION\}" \]\]; then$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer requires the installed Go to equal the .go-version pin" >&2
     exit 1
 fi
 
@@ -304,32 +310,21 @@ check_go_toolchain_version() {
         printf '1.27.5\n' > "${scratch}/patch"
         [[ "$(go_toolchain_version "${scratch}/patch")" == "1.27.5" ]] ||
             { echo "an X.Y.Z version with a trailing newline was not read"; exit 1; }
-        printf '1.27' > "${scratch}/minor"
-        [[ "$(go_toolchain_version "${scratch}/minor")" == "1.27" ]] ||
-            { echo "an X.Y version with no trailing newline was not read"; exit 1; }
+        printf '1.27.5' > "${scratch}/no-newline"
+        [[ "$(go_toolchain_version "${scratch}/no-newline")" == "1.27.5" ]] ||
+            { echo "an X.Y.Z version with no trailing newline was not read"; exit 1; }
 
         : > "${scratch}/empty"
         printf '\n' > "${scratch}/blank"
         printf 'null\n' > "${scratch}/null"
         printf 'go1.27.5\n' > "${scratch}/prefixed"
         printf '1.27.5\n1.26.0\n' > "${scratch}/two-lines"
-        for bad in missing empty blank null prefixed two-lines; do
+        printf '1.27\n' > "${scratch}/minor"
+        for bad in missing empty blank null prefixed two-lines minor; do
             if got=$(go_toolchain_version "${scratch}/${bad}" 2>&1); then
                 echo "the '${bad}' file resolved to '${got}' instead of failing"
                 exit 1
             fi
-        done
-
-        # current|target pairs. An X.Y target accepts its patches, and no
-        # target accepts a version that only shares its leading characters.
-        for pair in 1.27.5\|1.27.5 1.27.3\|1.27 1.27\|1.27; do
-            go_version_satisfies "${pair%|*}" "${pair#*|}" ||
-                { echo "installed ${pair%|*} did not satisfy target ${pair#*|}"; exit 1; }
-        done
-        for pair in 1.27.3\|1.2 1.27.3\|1.27.5 1.27.50\|1.27.5 1.26.9\|1.27 \
-            1.27\|1.27.5 \|1.27.5 1.27.5\| unknown\|1.27.5; do
-            ! go_version_satisfies "${pair%|*}" "${pair#*|}" ||
-                { echo "installed '${pair%|*}' satisfied target '${pair#*|}'"; exit 1; }
         done
     )
 }
@@ -338,7 +333,7 @@ if ! reason=$(check_go_toolchain_version); then
     echo "FAIL: ${reason}" >&2
     exit 1
 fi
-echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty or malformed, matched by whole components"
+echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty, X.Y or malformed, probed with GOTOOLCHAIN=local, matched exactly"
 
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through

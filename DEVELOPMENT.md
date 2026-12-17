@@ -17,7 +17,7 @@ alias aicrup='curl -sfL https://get.aicr.run | bash -s -- -d ~/.local/bin'
 #    instead, then: git remote add upstream https://github.com/NVIDIA/aicr.git
 git clone https://github.com/NVIDIA/aicr.git && cd aicr
 make tools-setup    # Install all required tools (first-time)
-make tools-update   # Upgrade existing tools to versions in .settings.yaml
+make tools-update   # Upgrade existing tools to the pinned versions
 make tools-check    # Verify versions match .go-version, go.mod and .settings.yaml
 
 # 2. Develop
@@ -245,7 +245,7 @@ make tools-setup
 # Or skip prompts for CI/scripts
 AUTO_MODE=true make tools-setup
 
-# Upgrade existing tools to the pinned versions in .settings.yaml
+# Upgrade existing tools to the pinned versions
 # (run periodically — see "Keeping the toolchain in sync" below)
 make tools-update
 
@@ -737,7 +737,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 |--------|-------------|
 | `make tools-check` | Check tools and compare versions |
 | `make tools-setup` | Install all development tools (first-time) |
-| `make tools-update` | Upgrade existing tools to versions pinned in `.settings.yaml` |
+| `make tools-update` | Upgrade existing tools to the pinned versions |
 
 ### Utilities
 
@@ -756,7 +756,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows version mismatch | Run `make tools-update` to upgrade tools to versions pinned in `.settings.yaml` |
+| `make tools-check` shows version mismatch | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | Tests fail with race conditions | Ensure `context.Done()` is checked in loops |
 | Linter errors about `errors.Is()` | Use `errors.Is()` instead of `==` for error comparison |

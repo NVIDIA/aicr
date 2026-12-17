@@ -85,7 +85,7 @@ tools-setup: ## Setup development environment (installs all required tools). Use
 	@AUTO_MODE=$(AUTO_MODE) bash tools/setup-tools
 
 .PHONY: tools-update
-tools-update: ## Reinstall/upgrade all tools to versions in .settings.yaml (non-interactive)
+tools-update: ## Reinstall/upgrade all tools to the pinned versions (non-interactive)
 	@echo "Updating tools to .settings.yaml..."
 	@AUTO_MODE=true bash tools/setup-tools --upgrade
 
@@ -1628,7 +1628,7 @@ help-full: ## Displays commands grouped by category
 	@echo "\033[1m=== Tools ===\033[0m"
 	@echo "  make tools-check    Check tools and compare versions"
 	@echo "  make tools-setup    Install all development tools"
-	@echo "  make tools-update   Upgrade all tools to .settings.yaml"
+	@echo "  make tools-update   Upgrade all tools to the pinned versions"
 	@echo ""
 	@echo "\033[1m=== Utilities ===\033[0m"
 	@echo "  make info           Print project info"

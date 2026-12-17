@@ -161,29 +161,19 @@ go_mod_required_version() {
 }
 
 # Print the Go toolchain version pinned in a .go-version file. Returns non-zero
-# when the file is missing or does not hold a bare X.Y or X.Y.Z version, so no
-# caller compares an installed Go against an empty or "null" target.
+# when the file is missing or does not hold a bare X.Y.Z version, so no caller
+# compares an installed Go against an empty or "null" target. X.Y is rejected
+# because the Makefile exports GOTOOLCHAIN=go<version>, which cmd/go refuses
+# for a version with no patch.
 go_toolchain_version() {
     local version_file="$1"
     local version
 
     [[ -f "${version_file}" && -r "${version_file}" ]] || return 1
     version=$(<"${version_file}")
-    [[ "${version}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || return 1
+    [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
 
     printf '%s\n' "${version}"
-}
-
-# Whether an installed Go version satisfies a .go-version target. Matches whole
-# components, so an X.Y.Z target needs that exact version, an X.Y target accepts
-# any X.Y.Z patch, and 1.2 does not accept 1.27.3. An empty current or target
-# never matches.
-go_version_satisfies() {
-    local current="$1"
-    local target="$2"
-
-    [[ -n "${current}" && -n "${target}" ]] || return 1
-    [[ "${current}" == "${target}" || "${current}" == "${target}".* ]]
 }
 
 # Print the SHA-256 of a file as a bare lowercase hex digest.
