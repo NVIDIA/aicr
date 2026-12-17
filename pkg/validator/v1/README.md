@@ -413,15 +413,19 @@ It differs from `BuildJobPlan` in four ways, each a property of the phase:
   tolerations are not rejected, because `New` defaults them to tolerate-all
   and a non-empty value therefore does not say the caller set one.
 - **`RunnerNodeSelector` becomes a required node affinity** on the runner pod,
-  replacing the prefer-CPU default. It places the orchestrator pod alone.
+  replacing the prefer-CPU default. It constrains the orchestrator pod alone
+  — it never reaches the generated load, and it is a node affinity, so other
+  pods still share the node.
 - **No tolerations.** A disruptive runner must not land on a tainted node by
   accident; a Pending Job on a fully tainted cluster is the honest failure.
 
 Returns `ErrCodeInvalidRequest` when the entry is not well formed, its name
 cannot name a Job (`ScaleJobNameProblem` — a scale check name may be an RFC
 1123 subdomain, while a Job name is a single DNS label of at most 63
-characters), no image is given, or `RunnerNodeSelector` carries a key or value
-Kubernetes would reject.
+characters), a required option is unset (`Image`, `Namespace`,
+`ServiceAccount`, `RunID` — each decides something about a pod that patches
+real workloads and each has a harmful default rather than an obvious one), or
+`RunnerNodeSelector` carries a key or value Kubernetes would reject.
 
 **`ScaleJobEntry(e ScaleEntry, image string) ValidatorEntry`**
 
