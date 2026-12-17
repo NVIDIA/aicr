@@ -339,17 +339,20 @@ IMAGE=ghcr.io/nvidia/aicr-validators/aiperf-bench
 
 # Either the latest main build...
 /tmp/grype-vex "${IMAGE}:edge-amd64" \
-  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
+  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan-aiperf-bench.json
 
 # ...or the commit the last scheduled weekly scan ran on (no image if that push was docs-only)
 SHA=$(gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml \
       --branch main --event schedule \
       --limit 1 --json headSha --jq '.[0].headSha')
 /tmp/grype-vex "${IMAGE}:sha-${SHA}-amd64" \
-  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
+  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan-aiperf-bench.json
 ```
 
-Repeat with `-arm64`, the platform the release check scans. Two limits:
+Both write `/tmp/scan-aiperf-bench.json`, the per-image path the stale
+audit reads; to run the recipe's steps 4 and 5 on it, give them that path
+instead of `/tmp/scan.json`. Repeat with `-arm64`, the platform the
+release check scans. Two limits:
 
 - aiperf-bench resolves its Python closure when the image is built, and
   on-push builds it at a different time than the weekly scan does. Two
@@ -488,27 +491,29 @@ subcomponents are gone or ignored by `wont-fix`, remove just those
 subcomponents and keep the statement, so the suppression for the packages that
 still match is not lost.
 
-After deleting, re-run the scans for **all** covered images and confirm
-the vex-suppressed counts still match the latest CI run for the
-statements that remain (deleting must be count-neutral).
+After deleting, re-scan the same images with the edited document and
+confirm each one's vex-suppressed count is unchanged (deleting must be
+count-neutral). Compare an image only with itself: the on-push and weekly
+images can carry different findings, so their counts can differ for
+reasons that have nothing to do with the edit.
 
-When the scans are of on-push images, a matching count does not make a
-deletion safe. An on-push image can lack a finding the weekly scan's
-image still has, and a swap (the weekly image suppressing one finding,
-the on-push image another) leaves the count unchanged. So confirm every
-deletion made on on-push evidence, for each architecture:
+When the audit ran on on-push images, count-neutral still does not make a
+deletion safe. A newer build can carry a finding the on-push image lacks,
+and a swap (one image suppressing one finding, another image a different
+one) leaves a count unchanged. So before deleting on on-push evidence,
+build the image with the recipe above twice, with `--platform
+linux/amd64` and with `--platform linux/arm64`, and scan each with the
+edited document. Delete only when each shows the VEX-suppressed rows you
+predicted and none of the removed IDs among its matches. Build arm64 even
+though the weekly scan reads only amd64
+(`arm64-aiperf-bench-is-never-scanned` in `vex-state.yaml`): the release
+check scans both.
 
-- **amd64:** dispatch the scan on the branch carrying the deletion
-  (`gh workflow run "Weekly Image Vulnerability Scan" --repo NVIDIA/aicr
-  --ref <branch>`). Delete only when its job summary shows the
-  VEX-suppressed rows you predicted and none of the removed IDs among
-  its HIGH+ findings.
-- **arm64:** the weekly scan reads only the amd64 image
-  (`arm64-aiperf-bench-is-never-scanned` in `vex-state.yaml`), so its
-  summary says nothing about arm64. Build the image with the recipe above
-  using `--platform linux/arm64`, scan it, and delete only when it shows
-  the same: the predicted VEX-suppressed rows and none of the removed IDs
-  among its matches.
+Then dispatch the scan on the branch carrying the deletion (`gh workflow
+run "Weekly Image Vulnerability Scan" --repo NVIDIA/aicr --ref <branch>`)
+and confirm its job summary shows the predicted VEX-suppressed rows for
+the image. The summary lists only HIGH+ IDs, so it is the local scans,
+not this run, that rule out every removed ID.
 
 The workflow counts suppressed **rows**, not statements: a statement
 whose CVE matches two packages counts twice. Revision 14's 18 statements
