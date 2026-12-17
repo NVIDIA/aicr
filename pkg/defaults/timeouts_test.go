@@ -31,6 +31,7 @@ func TestTimeoutConstants(t *testing.T) {
 		{"CollectorK8sTimeout", CollectorK8sTimeout, 30 * time.Second, 120 * time.Second},
 		{"NFDDetectionTimeout", NFDDetectionTimeout, 1 * time.Second, 15 * time.Second},
 		{"HostReadTimeout", HostReadTimeout, 100 * time.Millisecond, 5 * time.Second},
+		{"ControlPlaneNodeLookupTimeout", ControlPlaneNodeLookupTimeout, 1 * time.Second, 15 * time.Second},
 		{"CollectorTopologyTimeout", CollectorTopologyTimeout, 60 * time.Second, 180 * time.Second},
 
 		// Handler timeouts
@@ -372,15 +373,16 @@ func TestValidationSweepMinAgeInvariant(t *testing.T) {
 
 // TestValidationSweepSettleWindowInvariant pins the floor of the `aicr
 // sweep` settle observation — at least one pod-termination wait, the
-// workload-namespace cleanup after a failed wait or a killed check pod, and
-// one bounded API call.
+// workload-namespace cleanup after a failed wait or a killed check pod, one
+// bounded API call and the between-phase node lookup.
 // The real between-checks gap adds unbudgeted work (the phase-boundary result
 // write, the dependency-affinity scan, the Job apply), so the window is a
 // conservative margin and this test pins a floor, not a derivation.
 func TestValidationSweepSettleWindowInvariant(t *testing.T) {
-	floor := K8sPodTerminationWaitTimeout + ValidatorWorkloadNamespaceCleanupTimeout + K8sCleanupTimeout
+	floor := K8sPodTerminationWaitTimeout + ValidatorWorkloadNamespaceCleanupTimeout + K8sCleanupTimeout +
+		ControlPlaneNodeLookupTimeout
 	if ValidationSweepSettleWindow < floor {
-		t.Errorf("ValidationSweepSettleWindow (%v) must cover a pod-termination wait, the workload-namespace cleanup and a bounded API call (%v)",
+		t.Errorf("ValidationSweepSettleWindow (%v) must cover a pod-termination wait, the workload-namespace cleanup, a bounded API call and the between-phase node lookup (%v)",
 			ValidationSweepSettleWindow, floor)
 	}
 }
@@ -504,5 +506,21 @@ func TestOCIRecipeResourceLimitInvariants(t *testing.T) {
 	if MaxOCIRecipeRetryTrafficBytes != wantTraffic {
 		t.Fatalf("OCI recipe retry traffic limit = %d, want %d",
 			MaxOCIRecipeRetryTrafficBytes, wantTraffic)
+	}
+}
+
+// The node lookup runs before a phase deploys its first Job; it must stay a
+// short best-effort probe, no longer than the other preflight lookups.
+func TestControlPlaneNodeLookupTimeoutBounds(t *testing.T) {
+	if ControlPlaneNodeLookupTimeout != 5*time.Second {
+		t.Errorf("ControlPlaneNodeLookupTimeout = %v, want 5s", ControlPlaneNodeLookupTimeout)
+	}
+	for name, sibling := range map[string]time.Duration{
+		"PodAffinitySelectorLookupTimeout": PodAffinitySelectorLookupTimeout,
+		"GPUNodeDetectionTimeout":          GPUNodeDetectionTimeout,
+	} {
+		if ControlPlaneNodeLookupTimeout > sibling {
+			t.Errorf("ControlPlaneNodeLookupTimeout (%v) must not exceed %s (%v)", ControlPlaneNodeLookupTimeout, name, sibling)
+		}
 	}
 }

@@ -807,6 +807,8 @@ func (v *Validator) runPhase(
 		}
 	}
 
+	excludeCP := len(entries) > 0 && excludeControlPlaneNodes(ctx, clientset, phase)
+
 	// TODO(perf): entries within a phase are independent Jobs and can be
 	// fan-out with errgroup + a small worker pool. Deferred from the
 	// principal-review sweep because parallelism interacts with shared-
@@ -822,20 +824,21 @@ func (v *Validator) runPhase(
 		slog.Info("running validator", "name", entry.Name, "phase", phase)
 
 		deployer := job.NewDeployer(job.Config{
-			Clientset:             clientset,
-			Factory:               factory,
-			Namespace:             v.Namespace,
-			RunID:                 v.RunID,
-			ServiceAccountName:    v.ServiceAccountName,
-			Entry:                 entry,
-			CLIVersion:            v.Version,
-			CLICommit:             v.Commit,
-			ImagePullSecrets:      v.ImagePullSecrets,
-			Tolerations:           v.Tolerations,
-			NodeSelector:          v.NodeSelector,
-			ImageRegistryOverride: v.ImageRegistryOverride,
-			ImageTagOverride:      v.ImageTagOverride,
-			ComponentRefs:         validationInput.GetComponentRefs(),
+			Clientset:                clientset,
+			Factory:                  factory,
+			Namespace:                v.Namespace,
+			RunID:                    v.RunID,
+			ServiceAccountName:       v.ServiceAccountName,
+			Entry:                    entry,
+			CLIVersion:               v.Version,
+			CLICommit:                v.Commit,
+			ImagePullSecrets:         v.ImagePullSecrets,
+			Tolerations:              v.Tolerations,
+			NodeSelector:             v.NodeSelector,
+			ImageRegistryOverride:    v.ImageRegistryOverride,
+			ImageTagOverride:         v.ImageTagOverride,
+			ComponentRefs:            validationInput.GetComponentRefs(),
+			ExcludeControlPlaneNodes: excludeCP,
 		})
 
 		// Deploy
