@@ -1563,6 +1563,27 @@ func TestBuildApplicationData_PreserveSlinkyAuthKeys(t *testing.T) {
 }
 
 func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
+	result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+		Service:     recipe.CriteriaServiceEKS,
+		Accelerator: recipe.CriteriaAcceleratorH100,
+		Intent:      recipe.CriteriaIntentTraining,
+		OS:          recipe.CriteriaOSUbuntu,
+		Platform:    recipe.CriteriaPlatformSlurm,
+	})
+	if err != nil {
+		t.Fatalf("build embedded Slurm recipe: %v", err)
+	}
+	slurm := result.GetComponentRef("slinky-slurm")
+	operator := result.GetComponentRef("slinky-slurm-operator")
+	if slurm == nil || operator == nil {
+		t.Fatal("embedded Slurm recipe no longer selects the Slinky cluster and operator")
+	}
+	// Keep the rendered fixture limited to the two Slinky charts.
+	refs := []recipe.ComponentRef{*slurm, *operator}
+	for i := range refs {
+		refs[i].DependencyRefs = nil
+	}
+
 	for _, tt := range []struct {
 		name, repo   string
 		inlineValues bool
@@ -1572,12 +1593,7 @@ func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rr := &recipe.RecipeResult{
-				ComponentRefs: []recipe.ComponentRef{
-					{Name: "slinky-slurm", Type: recipe.ComponentTypeHelm, Chart: "slurm",
-						Namespace: "slurm", Source: "oci://ghcr.io/slinkyproject/charts", Version: "1.2.5"},
-					{Name: "slinky-slurm-operator", Type: recipe.ComponentTypeHelm, Chart: "slurm-operator",
-						Namespace: "slinky", Source: "oci://ghcr.io/slinkyproject/charts", Version: "1.2.5"},
-				},
+				ComponentRefs:   refs,
 				DeploymentOrder: []string{"slinky-slurm-operator", "slinky-slurm"},
 			}
 			rr.Metadata.Version = testVersion
