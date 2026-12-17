@@ -262,6 +262,8 @@ SERVE_FRONTEND_PORT="${SERVE_FRONTEND_PORT:-8000}"
 # engine warmup on a cold GPU node. Generous; fails closed if exceeded.
 SERVE_READY_TIMEOUT_SECONDS="${SERVE_READY_TIMEOUT_SECONDS:-1800}" # 30 min
 SERVE_REQUEST_TIMEOUT_SECONDS="${SERVE_REQUEST_TIMEOUT_SECONDS:-120}" # 2 min
+# The stock GKE Dynamo lane requires inventory for the graph it serves.
+SERVE_REQUIRE_AIBOM="${SERVE_REQUIRE_AIBOM:-false}"
 
 # cloud_refresh_credentials: hook to refresh cloud credentials mid-run. Default
 # no-op — AWS/GCP sessions either outlast the job or are refreshed by the
@@ -1678,6 +1680,14 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: ${SERVE_NAMESPACE}
+EOF
+  if [[ "${SERVE_REQUIRE_AIBOM}" == true ]]; then
+    cat <<'EOF'
+  labels:
+    aibom.k8saibom.dev/enabled: "true"
+EOF
+  fi
+  cat <<EOF
 ---
 apiVersion: nvidia.com/v1beta1
 kind: DynamoGraphDeployment
@@ -1754,6 +1764,45 @@ spec:
                 limits:
                   nvidia.com/gpu: 1
 EOF
+}
+
+serve_wait_for_aibom() {
+  local graph_uid aibom deadline=$(( SECONDS + 120 ))
+  if ! graph_uid="$(kubectl -n "${SERVE_NAMESPACE}" --request-timeout=10s \
+    get dynamographdeployments.nvidia.com "${SERVE_NAME}" -o jsonpath='{.metadata.uid}')" || [[ -z "${graph_uid}" ]]; then
+    echo "::error::Could not read the UID of DynamoGraphDeployment ${SERVE_NAMESPACE}/${SERVE_NAME}" >&2
+    return 1
+  fi
+
+  # Match the current graph's UID so an AIBOM from an earlier run cannot pass.
+  while (( SECONDS < deadline )); do
+    if aibom="$(kubectl -n "${SERVE_NAMESPACE}" --request-timeout=10s get aiboms.aibom.k8saibom.dev -o json \
+      | jq -er --arg name "${SERVE_NAME}" --arg uid "${graph_uid}" '
+        first(.items[] | select(
+          .spec.workloadRef.kind == "DynamoGraphDeployment"
+          and .spec.workloadRef.name == $name
+          and any(.metadata.ownerReferences[]?; .uid == $uid and .controller == true)
+          and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+        ) | .metadata.name // empty)')"; then
+      echo "inventory OK: AIBOM ${SERVE_NAMESPACE}/${aibom} is Ready for DynamoGraphDeployment ${SERVE_NAME}"
+      return 0
+    fi
+    sleep 5
+  done
+
+  echo "::error::No Ready AIBOM for DynamoGraphDeployment ${SERVE_NAMESPACE}/${SERVE_NAME} within 120s" >&2
+  echo "::group::AIBOM failure debug"
+  mkdir -p serve-logs || true
+  {
+    echo "--- AIBOMs for ${SERVE_NAMESPACE}/${SERVE_NAME} (expected graph UID ${graph_uid}) ---"
+    kubectl -n "${SERVE_NAMESPACE}" --request-timeout=10s \
+      get aiboms.aibom.k8saibom.dev -o yaml 2>&1 || true
+    echo "--- k8s-aibom controller logs ---"
+    kubectl -n k8s-aibom-system --request-timeout=10s \
+      logs deployment/k8s-aibom --tail=200 2>&1 || true
+  } | tee "serve-logs/${SERVE_NAME}-aibom.log" || true
+  echo "::endgroup::"
+  return 1
 }
 
 phase_serve() {
@@ -1922,6 +1971,13 @@ phase_serve() {
     exit 1
   fi
   echo "served inference OK: /v1/chat/completions returned a non-empty completion"
+
+  if [[ "${SERVE_REQUIRE_AIBOM}" == true ]] && ! serve_wait_for_aibom; then
+    echo "::group::Serve failure debug"
+    serve_debug
+    echo "::endgroup::"
+    exit 1
+  fi
 
   echo "::group::Capture serve logs"
   serve_debug >/dev/null

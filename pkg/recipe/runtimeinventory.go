@@ -103,7 +103,8 @@ func (r *RecipeResult) RuntimeInventoryMode() (RuntimeInventoryMode, bool) {
 
 // grantRuntimeInventoryComponent adds the component to a recipe that does not
 // declare it, mirroring what h100-gke-cos-inference declares by hand: name,
-// type, and the shared values file, with everything else from the registry.
+// type, and the shared values file. The grant also orders k8s-aibom after
+// lws when the recipe enables lws. Other defaults come from the registry.
 //
 // Only reached for GKE recipes that neither declare nor decline the component
 // (#2962). The registry is the single source for chart, repository and
@@ -125,8 +126,6 @@ func grantRuntimeInventoryComponent(result *RecipeResult) error {
 		Type:       ComponentTypeHelm,
 		ValuesFile: runtimeInventoryValuesFile,
 	}
-	// Keep the same ordering as the Run:ai overlay until late LeaderWorkerSet
-	// discovery has been verified on GKE.
 	const lwsComponentName = "lws"
 	if lws := result.GetComponentRef(lwsComponentName); lws != nil && lws.IsEnabled() {
 		ref.DependencyRefs = []string{lwsComponentName}
