@@ -18,8 +18,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
+	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/validator/ctrf"
 )
@@ -87,8 +89,46 @@ func setScaleNonce(nonce string) { scaleNonce = nonce }
 // it owns — the definition digest, the runner identity, the interpretation
 // version and the execution state — and bounding every list and string, so a
 // check only reports what it observed. A nil record is a no-op.
+//
+// A line the orchestrator judges oversized is dropped whole, taking the
+// window, the observed load, every condition result and the cleanup state
+// with it -- and the exit code, not the record, is the verdict, so the run
+// would report a pass with no evidence behind it. Only the replacement pod
+// UIDs are shed to avoid that: of everything the record carries they alone
+// are a sample rather than a quantity, since the replacement count says how
+// many pods rolled and the UIDs only make that count checkable against the
+// cluster.
 func EmitScaleResult(s *ctrf.ScaleResult) error {
-	return emitSentinel(ctrf.ScaleLinePrefix+scaleNonce+" ", s, s == nil, "scale result")
+	return emitSentinel(ctrf.ScaleLinePrefix+scaleNonce+" ", shedUIDsIfOversized(s), s == nil, "scale result")
+}
+
+// shedUIDsIfOversized returns s without its replacement pod UIDs when the
+// line it would produce exceeds defaults.ScaleResultMaxBytes, and s itself
+// otherwise. A record that is still oversized without them is emitted as it
+// is: nothing else in it is a sample, so there is nothing left to shed that
+// would not cost the orchestrator an observation.
+func shedUIDsIfOversized(s *ctrf.ScaleResult) *ctrf.ScaleResult {
+	if s == nil {
+		return nil
+	}
+	data, err := json.Marshal(s)
+	// A record that cannot be marshaled is emitSentinel's error to report.
+	if err != nil || len(scaleNonce)+1+len(data) <= defaults.ScaleResultMaxBytes {
+		return s
+	}
+	out := s.Clone()
+	shed := 0
+	for i := range out.Actions {
+		if r := out.Actions[i].Replacement; r != nil {
+			shed += len(r.PodUIDs)
+			r.PodUIDs = nil
+		}
+	}
+	if shed > 0 {
+		slog.Warn("shed replacement pod UIDs to keep the scale record inside the sentinel cap",
+			"uids", shed, "cap", defaults.ScaleResultMaxBytes)
+	}
+	return out
 }
 
 func emitSentinel(prefix string, payload any, empty bool, what string) error {

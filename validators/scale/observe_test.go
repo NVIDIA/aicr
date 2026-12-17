@@ -481,16 +481,24 @@ func TestAReopenedWatchContinuesFromTheStartingVersion(t *testing.T) {
 	o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
 	first := watch.NewFake()
 	reopened := make(chan string, 1)
+	// Kept so the test can stop it: consumePodWatch blocks on the reopened
+	// watch's channel, and an unstopped one leaves this goroutine alive for
+	// the rest of the binary -- which assertNoLingeringGoroutines in
+	// replacement_test.go would then read as somebody else's leak.
+	var second *watch.FakeWatcher
 	//nolint:unparam // consumePodWatch's reopen takes an error; this one never fails.
 	reopen := func(rv string) (watch.Interface, error) {
 		reopened <- rv
-		return watch.NewFake(), nil
+		second = watch.NewFake()
+		return second, nil
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		consumePodWatch(context.Background(), first, "77", reopen, o)
+		consumePodWatch(ctx, first, "77", reopen, o)
 	}()
 	first.Stop()
 
@@ -501,5 +509,14 @@ func TestAReopenedWatchContinuesFromTheStartingVersion(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watch was never reopened")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("consumePodWatch did not return after its context ended")
+	}
+	if second != nil {
+		second.Stop()
 	}
 }

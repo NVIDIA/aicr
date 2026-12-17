@@ -252,13 +252,16 @@ many pods with unseen UIDs appeared, a bounded sample of those UIDs
 (`defaults.ScaleMaxReplacementPodUIDs`), when the first arrived, whether the
 watch kept continuity, and a `detail` naming what broke it. The count is
 bounded by the window as well as by continuity: a controller still rolling
-when the window closes is recorded at the number seen by then. The record is
-absent, not zero, for an action that
-failed to issue or whose target declares no pod selector — an empty selector
-would match the whole namespace, so it is refused rather than widened. A
-record whose `complete` is false lost watch history, or had its window cut
-short by an interrupted run: its count is a lower bound, which is the ADR-033
-rule that an incomplete observation may not support a pass.
+when the window closes is recorded at the number seen by then. The record is absent,
+not zero, for an action whose pods could not be watched at all — it failed
+to issue, its workload is of an unsupported kind, the apiserver refused the
+read, or the controller declares no pod selector, an empty one matching the
+whole namespace being refused rather than widened. A record whose `complete`
+is false lost watch history, or had its window cut short by an interrupted
+run, so its count is a lower bound. The replacement record is informational:
+no pass condition reads it, and `evaluateConditions` sees only the
+observers' readings, so a `complete` of false here does not by itself fail
+the scenario.
 
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA

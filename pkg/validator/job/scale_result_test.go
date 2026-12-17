@@ -689,9 +689,12 @@ func TestSanitizeScaleResultWarnsOncePerRecordNotPerAction(t *testing.T) {
 
 	var buf bytes.Buffer
 	prev := slog.Default()
+	// Deferred, not restored inline: scaleLine calls t.Fatalf on a marshal
+	// failure, and a Goexit from here would leave every later test in the
+	// package writing into this buffer.
+	defer slog.SetDefault(prev)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	_, s := parseSentinels(scaleLine(t, in), testScaleNonce)
-	slog.SetDefault(prev)
 
 	if s.scale == nil || len(s.scale.Actions) != actions {
 		t.Fatalf("scale = %+v, want all %d actions", s.scale, actions)
@@ -700,5 +703,77 @@ func TestSanitizeScaleResultWarnsOncePerRecordNotPerAction(t *testing.T) {
 		if got := strings.Count(buf.String(), phrase); got != 1 {
 			t.Errorf("logged %q %d times for %d actions, want once for the record", phrase, got, actions)
 		}
+	}
+}
+
+// TestSanitizeScaleReplacementReconcilesTheCountWithItsSample pins the one
+// shape a reader cannot resolve for themselves: a record claiming fewer
+// replacements than the UIDs it names. The sample is the half an operator
+// can check against the cluster, so the count is raised to meet it rather
+// than the sample cut to meet the count.
+func TestSanitizeScaleReplacementReconcilesTheCountWithItsSample(t *testing.T) {
+	tests := []struct {
+		name        string
+		in          *ctrf.ScaleReplacement
+		wantCount   int
+		wantUIDs    int
+		wantClamped int
+	}{
+		{
+			name:      "a count below its own sample is raised to it",
+			in:        &ctrf.ScaleReplacement{Count: 0, PodUIDs: []string{"a", "b", "c"}},
+			wantCount: 3, wantUIDs: 3,
+		},
+		{
+			name:      "a count above its sample is left alone: the sample is a sample",
+			in:        &ctrf.ScaleReplacement{Count: 40, PodUIDs: []string{"a", "b"}},
+			wantCount: 40, wantUIDs: 2,
+		},
+		{
+			// Not raised to the sample: a pod that sent a negative count is
+			// not one whose sample vouches for a positive one.
+			name:        "a negative count is floored, not raised to its sample",
+			in:          &ctrf.ScaleReplacement{Count: -7, PodUIDs: []string{"a", "b"}},
+			wantCount:   0,
+			wantUIDs:    2,
+			wantClamped: 1,
+		},
+		{
+			name:        "a negative count with no sample is the honest floor",
+			in:          &ctrf.ScaleReplacement{Count: -7},
+			wantCount:   0,
+			wantClamped: 1,
+		},
+		{
+			name:      "a watched action that saw nothing stays a zero, not a nil",
+			in:        &ctrf.ScaleReplacement{Count: 0, Complete: true},
+			wantCount: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clamped, _ := sanitizeScaleReplacement(tt.in)
+			if tt.in.Count != tt.wantCount {
+				t.Errorf("Count = %d, want %d", tt.in.Count, tt.wantCount)
+			}
+			if len(tt.in.PodUIDs) != tt.wantUIDs {
+				t.Errorf("PodUIDs = %d, want %d", len(tt.in.PodUIDs), tt.wantUIDs)
+			}
+			if clamped != tt.wantClamped {
+				t.Errorf("clamped = %d, want %d", clamped, tt.wantClamped)
+			}
+		})
+	}
+
+	// A count the sample cannot vouch for still survives the rebuild, and
+	// so does every other field: the rebuild is a filter on which fields
+	// may pass, not on their values.
+	full := &ctrf.ScaleReplacement{
+		Count: 9, PodUIDs: []string{"a"}, ObservedAt: "2026-01-01T00:00:00Z",
+		Complete: true, Detail: "watched",
+	}
+	sanitizeScaleReplacement(full)
+	if full.ObservedAt == "" || !full.Complete || full.Detail != "watched" || full.Count != 9 {
+		t.Errorf("rebuild dropped a permitted field: %+v", full)
 	}
 }
