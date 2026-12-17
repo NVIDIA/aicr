@@ -25,6 +25,8 @@ metadata:
 #      to pin a validator to a specific version independent of the CLI.
 #   3. AICR_VALIDATOR_IMAGE_REGISTRY overrides the registry prefix.
 #      Example: AICR_VALIDATOR_IMAGE_REGISTRY=localhost:5001 replaces ghcr.io/nvidia.
+# An optional top-level `scale:` list defines scale scenarios (ADR-033); see
+# README.md. This catalog ships none.
 validators:
   # Deployment phase
   - name: operator-health
@@ -255,7 +257,7 @@ validators:
     # Best-effort co-location: prefer the same node as NKTP's otel-lgtm, which
     # the check queries, so the dial is loopback / same-node and avoids
     # cross-Security-Group ingress filtering. Uses requirement: preferred —
-    # schedule still falls back to any node if otel-lgtm is unschedulable.
+    # schedule still falls back to any eligible node if otel-lgtm is unschedulable.
     # Motivated by multi-SG clusters (e.g., DGXC EKS with separate
     # customer/system ENI subnets) where pod-to-pod reachability is asymmetric.
     # See https://github.com/NVIDIA/aicr/issues/933.

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/validators/helper"
 )
@@ -354,10 +356,17 @@ func TestRDMAFabricResourcesFollowsLists(t *testing.T) {
 func TestRDMAParsersFollowLists(t *testing.T) {
 	policyList := "apiVersion: v1\nkind: List\nitems:\n" +
 		"- kind: SriovNetworkNodePolicy\n  spec:\n    resourceName: rail_a\n" +
-		"- kind: List\n  items:\n  - kind: SriovNetworkNodePolicy\n    spec:\n      resourceName: rail_b\n"
+		"- kind: SriovNetworkNodePolicy\n  spec:\n    resourceName: rail_b\n"
 	got, err := sriovNodePolicyResources([]byte(policyList), SriovOperatorResourcePrefix)
 	if err != nil || !slices.Equal(got, []string{"nvidia.com/rail_a", "nvidia.com/rail_b"}) {
 		t.Errorf("sriovNodePolicyResources(List) = %v, %v", got, err)
+	}
+	nested := "apiVersion: v1\nkind: List\nitems:\n" +
+		"- kind: List\n  items:\n  - kind: SriovNetworkNodePolicy\n    spec:\n      resourceName: rail_b\n"
+	got, err = sriovNodePolicyResources([]byte(nested), SriovOperatorResourcePrefix)
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "itself a list")
+	if got != nil {
+		t.Errorf("sriovNodePolicyResources(nested List) = %v with an error, want none", got)
 	}
 	ncpList := "kind: List\nitems:\n- kind: NicClusterPolicy\n  spec:\n    rdmaSharedDevicePlugin:\n" +
 		"      config: '{\"configList\":[{\"resourceName\":\"hca\"}]}'\n"

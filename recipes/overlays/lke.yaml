@@ -47,6 +47,7 @@ spec:
         metrics-server:
           enabled: true
           args:
+            - --disable-http2-serving
             - --kubelet-insecure-tls
 
   validation:

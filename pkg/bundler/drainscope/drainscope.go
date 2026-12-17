@@ -32,9 +32,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/template"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -180,7 +180,7 @@ func Apply(ctx context.Context, values map[string]any, namespaces []string) erro
 	if CustomDrainOwnsEveryNode(drainer) || drainer["userNamespaces"] != nil {
 		return nil
 	}
-	if HelmTruthy(drainer["podDrainPolicies"]) {
+	if helm.Truthy(drainer["podDrainPolicies"]) {
 		drainer["userNamespaces"] = []any{}
 		return nil
 	}
@@ -427,13 +427,13 @@ func SubchartRenders(values map[string]any, key string) bool {
 // blank one is no selector.
 func CustomDrainOwnsEveryNode(drainer map[string]any) bool {
 	custom, ok := drainer["customDrain"].(map[string]any)
-	if !ok || !HelmTruthy(custom["enabled"]) {
+	if !ok || !helm.Truthy(custom["enabled"]) {
 		return false
 	}
 	if selector, isString := custom["nodeSelector"].(string); isString {
 		return strings.TrimSpace(selector) == ""
 	}
-	return !HelmTruthy(custom["nodeSelector"])
+	return !helm.Truthy(custom["nodeSelector"])
 }
 
 func nodeDrainerSection(values map[string]any) (map[string]any, error) {
@@ -449,10 +449,4 @@ func nodeDrainerSection(values map[string]any) (map[string]any, error) {
 			fmt.Sprintf("nvsentinel %s must be an object, got %T", NodeDrainerKey, raw))
 	}
 	return drainer, nil
-}
-
-// HelmTruthy reports whether a Helm template would treat value as true.
-func HelmTruthy(value any) bool {
-	truth, ok := template.IsTrue(value)
-	return ok && truth
 }

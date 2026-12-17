@@ -257,6 +257,7 @@ Only use this pattern when the content is truly uniform across the wildcard dime
 - Constraints: same-named overridden, new added
 - ComponentRefs: same-named merged field-by-field, new added
 - `validation.<phase>` blocks merge per-field: `checks` and `constraints` union and deduplicate when non-empty (`constraints` by name, overlay wins on same-name); an explicit empty list (`checks: []` / `constraints: []`) **clears** the inherited list, while an omitted/null field **inherits** it; `nodeSelection` replaced wholesale when set; `timeout`/`infrastructure` overlay-wins-if-non-empty
+- `validation.scale` takes only `checks`, with the same inherit/clear/union rule; any other key is rejected. A leaf opts out of an inherited scale opt-in with `checks: []`
 - Criteria: not inherited (each recipe defines its own)
 - Mixin constraints/components must not conflict with the inheritance chain or other mixins
 
@@ -496,6 +497,17 @@ The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-
 - `kueue` `healthCheckAsserts`: required whenever `manifestFiles` is overridden, since the registry check pins `default-flavor`. Assert existence and ClusterQueue `Active`, never node labels; Topograph labels nodes after install.
 
 `default-flavor` stays topology-free, so recipes that do not select `platform: kueue` render as before. See [Topology-aware scheduling](../user/component-catalog.md#topology-aware-scheduling-with-kueue-and-topograph) for IAM requirements and a sample Job.
+
+### External topology-aware scheduling recipe
+
+`examples/tas-dranet` shows how to ship an opt-in recipe as an external `--data` tree layered on the embedded catalog, with no change to default recipes. Its `registry.yaml` declares only what the embedded registry lacks (the Kind-only `tas-dranet-sim` manifest component); `topograph` and `dranet` are reused. Its overlays register a new `platform` value (`tas-dranet`, `tas-dranet-sim`) through `spec.criteria`, so no Go change is needed. A single demo workload (a `PodGroup` constrained on `accelerator.topograph.run/domain`, with per-pod `ResourceClaimTemplate` claims) serves both the hardware overlay and the Kind overlay; the Kind overlay selects Topograph's built-in `tas-lab-multitier.yaml` model so that label exists without hardware.
+
+Two points to note:
+
+- The hardware overlay declares `topograph` and inherits `dranet` from its base leaf (Vera Rubin NVL72 RKE2); another base needs `dranet` added first.
+- A leaf for `service: kind` inherits the `kind` base overlay and its GPU stack; to drop components from the bundle use `--set <component>:enabled=false` (only ones nothing else in the recipe depends on), or install only the per-component bundle directories you need.
+
+Native `PodGroup` topology constraints are alpha (Kubernetes 1.37 gates), so the overlays carry `K8s.server.version >= 1.37.0`. See [Topograph with DRANET](../user/component-catalog.md#topograph-with-dranet-external-recipe) and the [example README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md).
 
 ## Preview recipes
 
@@ -1233,7 +1245,9 @@ validation:
     checks: [nccl-all-reduce-bw]
 ```
 
-**Phases:** `deployment`, `performance`, `conformance` (readiness constraints are evaluated implicitly)
+**Phases:** `deployment`, `performance`, `conformance` (readiness constraints are evaluated implicitly), and the explicit-only `scale`, which carries `checks` only and never runs as part of the default validation.
+
+An older `aicr` rejects `validation.scale` with an unknown-field error wherever it decodes strictly: in profile-bearing recipes (`aicr.run/v1beta2`), and in every overlay under `aicr recipe validate`. Only when resolving or validating a default-track recipe (`aicr recipe`, `aicr validate`) does it ignore the field. Add `validation.scale` to a profile-bearing overlay only after a release that reads it has shipped, and to a default-track overlay only after that or where only such a release runs `aicr recipe validate`.
 
 ### Testing
 

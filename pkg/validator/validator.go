@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -364,6 +365,15 @@ func (v *Validator) ValidatePhases(
 
 	slog.Info("running validation phases", "runID", v.RunID, "phases", phases)
 
+	// The scale phase is explicit-only and exclusive; it resolves its own
+	// contract and never reaches the readiness, catalog-input or cluster steps.
+	if slices.Contains(phases, PhaseScale) {
+		if err = requireScaleAlone(phases); err != nil {
+			return nil, err
+		}
+		return v.validateScale(ctx, validationInput)
+	}
+
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier by reading the
 	// referenced template from the --data tree. Fails fast on a bad ref before
 	// deploying any Jobs.
@@ -502,6 +512,14 @@ func (v *Validator) ValidatePhase(
 	snap *snapshotter.Snapshot,
 ) (result *PhaseResult, err error) {
 
+	if phase == PhaseScale {
+		results, scaleErr := v.validateScale(ctx, validationInput)
+		if scaleErr != nil {
+			return nil, scaleErr
+		}
+		return results[0], nil
+	}
+
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
 	// phase runs (or is skipped), so a bad ref fails fast even offline.
 	if refErr := v.resolveBenchmarkRuntimeRef(ctx, validationInput); refErr != nil {
@@ -563,6 +581,9 @@ func (v *Validator) ValidatePhase(
 type catalogSelection struct {
 	// identity is the catalog's recorded identity, nil when it records none.
 	identity *ctrf.CatalogIdentity
+	// artifacts identifies the artifact inventory and bindings composed over
+	// that catalog, nil when no inventory is active.
+	artifacts *ctrf.ArtifactComposition
 	// external reports a catalog whose files can differ from the catalog
 	// built into a validator image: a layered or standalone catalog, one
 	// that records no identity, or one composed with an artifact inventory.
@@ -597,14 +618,24 @@ func (v *Validator) selectedCatalogIdentity() catalogSelection {
 	if cmp.Selected == nil {
 		return catalogSelection{external: true}
 	}
-	// An artifact inventory rewrites chart pins and image values in the
-	// files the caller reads, so they can differ from an image's built-in
-	// catalog even when the base, which the mode names, is embedded.
-	_, composed := v.dataProvider.(*recipe.ArtifactProvider)
-	return catalogSelection{
+	selected := catalogSelection{
 		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
-		external: composed || cmp.Selected.Mode != recipe.CatalogModeEmbedded,
+		external: cmp.Selected.Mode != recipe.CatalogModeEmbedded,
 	}
+	if composed, ok := v.dataProvider.(*recipe.ArtifactProvider); ok {
+		// An artifact inventory rewrites chart pins and image values in the
+		// files the caller reads, so they can differ from an image's built-in
+		// catalog even when the base, which the mode names, is embedded. The
+		// base digest leaves the inventory and bindings out, so the report
+		// names them as a recipe's metadata.artifacts does.
+		provenance := composed.ArtifactProvenance()
+		selected.external = true
+		selected.artifacts = &ctrf.ArtifactComposition{
+			InventoryDigest: provenance.InventoryDigest,
+			BindingsDigest:  provenance.BindingsDigest,
+		}
+	}
+	return selected
 }
 
 // requireCatalogInputVersion withholds the verdict of check, the check the
@@ -740,7 +771,9 @@ func (v *Validator) runPhase(
 
 	builder := ctrf.NewBuilder("aicr", v.Version, string(phase))
 	if selected.identity != nil {
-		builder.SetEnvironment(&ctrf.Environment{Extra: &ctrf.EnvironmentExtra{Catalog: selected.identity}})
+		builder.SetEnvironment(&ctrf.Environment{Extra: &ctrf.EnvironmentExtra{
+			Catalog: selected.identity, Artifacts: selected.artifacts,
+		}})
 	}
 
 	// Filter catalog entries by checks declared in the validation for this
@@ -774,6 +807,8 @@ func (v *Validator) runPhase(
 		}
 	}
 
+	excludeCP := len(entries) > 0 && excludeControlPlaneNodes(ctx, clientset, phase)
+
 	// TODO(perf): entries within a phase are independent Jobs and can be
 	// fan-out with errgroup + a small worker pool. Deferred from the
 	// principal-review sweep because parallelism interacts with shared-
@@ -789,20 +824,21 @@ func (v *Validator) runPhase(
 		slog.Info("running validator", "name", entry.Name, "phase", phase)
 
 		deployer := job.NewDeployer(job.Config{
-			Clientset:             clientset,
-			Factory:               factory,
-			Namespace:             v.Namespace,
-			RunID:                 v.RunID,
-			ServiceAccountName:    v.ServiceAccountName,
-			Entry:                 entry,
-			CLIVersion:            v.Version,
-			CLICommit:             v.Commit,
-			ImagePullSecrets:      v.ImagePullSecrets,
-			Tolerations:           v.Tolerations,
-			NodeSelector:          v.NodeSelector,
-			ImageRegistryOverride: v.ImageRegistryOverride,
-			ImageTagOverride:      v.ImageTagOverride,
-			ComponentRefs:         validationInput.GetComponentRefs(),
+			Clientset:                clientset,
+			Factory:                  factory,
+			Namespace:                v.Namespace,
+			RunID:                    v.RunID,
+			ServiceAccountName:       v.ServiceAccountName,
+			Entry:                    entry,
+			CLIVersion:               v.Version,
+			CLICommit:                v.Commit,
+			ImagePullSecrets:         v.ImagePullSecrets,
+			Tolerations:              v.Tolerations,
+			NodeSelector:             v.NodeSelector,
+			ImageRegistryOverride:    v.ImageRegistryOverride,
+			ImageTagOverride:         v.ImageTagOverride,
+			ComponentRefs:            validationInput.GetComponentRefs(),
+			ExcludeControlPlaneNodes: excludeCP,
 		})
 
 		// Deploy

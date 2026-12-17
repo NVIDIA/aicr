@@ -488,7 +488,7 @@ func TestCoherenceGateRejectsBundleInstallerIncoherentTuples(t *testing.T) {
 // second whole-GPU advertiser (#1327 dual advertisement). The gate must
 // reject the ambiguous state, mirroring the validation-time resolver. The
 // absence is forged via an explicit null leaf: mergeValues deletes a key
-// whose source value is nil, so the hydrated observation is PathAbsent —
+// whose source value is nil, so the hydrated observation is valuepath.Absent,
 // the same reading a custom --data values file that omits the pin
 // produces.
 func TestCoherenceGateRejectsAbsentDRAGPUsEnabled(t *testing.T) {

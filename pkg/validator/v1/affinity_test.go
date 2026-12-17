@@ -311,3 +311,34 @@ func TestValidateDependencyAffinity_MatchesBuildSemantics(t *testing.T) {
 		})
 	}
 }
+
+// AICR's deployer sets the control-plane exclusion as the only required node
+// term, which is safe only while no successful result carries a required node
+// term it would overwrite.
+func TestBuildOrchestratorAffinity_NoRequiredNodeTerm(t *testing.T) {
+	refs := []recipe.ComponentRef{{Name: "kube-prometheus-stack", Namespace: "monitoring"}}
+	sel := map[string]string{"app.kubernetes.io/name": "prometheus"}
+	tests := []struct {
+		name string
+		deps []DependencyAffinity
+	}{
+		{"no deps", nil},
+		{"resolvable preferred dep", []DependencyAffinity{{ComponentRef: "kube-prometheus-stack", PodLabelSelector: sel, Requirement: DependencyRequirementPreferred}}},
+		{"resolvable required dep", []DependencyAffinity{{ComponentRef: "kube-prometheus-stack", PodLabelSelector: sel, Requirement: DependencyRequirementRequired}}},
+		{"unresolvable preferred dep", []DependencyAffinity{{ComponentRef: "absent", PodLabelSelector: sel, Requirement: DependencyRequirementPreferred}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := BuildOrchestratorAffinity(tt.deps, refs)
+			if err != nil {
+				t.Fatalf("BuildOrchestratorAffinity() error = %v", err)
+			}
+			if got == nil || got.NodeAffinity == nil {
+				t.Fatal("BuildOrchestratorAffinity() returned nil Affinity or NodeAffinity")
+			}
+			if got.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+				t.Errorf("required node term = %+v, want nil", got.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution)
+			}
+		})
+	}
+}

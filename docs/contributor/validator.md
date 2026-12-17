@@ -210,6 +210,19 @@ per run. Per-phase containers are built from
 | `conformance` | Workload-specific requirements | DRA, gang scheduling, autoscaling |
 | `performance` | Cluster meets perf thresholds | NCCL bandwidth, AIPerf TTFT p99 |
 
+A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
+and the default run never include it, `--phase scale` must be the only phase,
+and a recipe opts in with `validation.scale.checks`. A scale check resolves to
+a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
+image or Job in this release. `Validator.PreflightScale` resolves the contract
+(opt-in, entry match, entry rules, enabled component references, and
+`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
+`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+`ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
+that retries an unavailable cluster must not retry it. `--no-cluster` reports
+the selected scenarios as skipped.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before
@@ -593,7 +606,7 @@ restore stop-on-first-failure behavior for cost-sensitive runs.
 is **not** a container-per-validator phase. Readiness runs as
 inline constraint evaluation in
 `pkg/validator/validator.go::checkReadiness` before any phase
-container is scheduled — see [Constraints](#constraints-declarative)
+container is scheduled (every phase except `scale`, which skips it) — see [Constraints](#constraints-declarative)
 above for how the evaluator works.
 
 ### Quick start
@@ -1061,10 +1074,22 @@ continues.
 
 With an artifact inventory, this is the identity of the catalog before the
 bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
-not identify the inventory or the bindings, so do not read equal values as
-the same inventory. The recipe's `metadata.artifacts` records the inventory
-and bindings digests; the report does not. For which files the digest
-covers, see
+not identify the inventory or the bindings, so the report also records
+`results.environment.extra.artifacts`:
+
+- **`inventoryDigest`** and **`bindingsDigest`** are taken from the
+  provider's artifact provenance, so they equal the recipe's
+  `metadata.artifacts` values for a recipe resolved under the same
+  inventory and bindings.
+- **Two runs over one base catalog** with different inventories or bindings
+  report the same `catalog` and different `artifacts`.
+- **Without an active inventory** `artifacts` is absent, so the report is
+  unchanged.
+
+Minimal evidence keeps `artifacts` only beside a kept `catalog` and only
+when both values are sha256 digests (rule
+`ctrf.environment.extra.artifacts.bound`, policy `v16`). For which files the
+catalog digest covers, see
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ### Structured evidence that survives redaction
@@ -1773,8 +1798,8 @@ deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
 workload-namespace cleanup that follows a check whose wait failed or whose
 pod was killed and,
-between phases, the result ConfigMap write, the dependency-affinity scan and
-the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
+between phases, the result ConfigMap write, the node lookup, the
+dependency-affinity scan and the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped
 candidates remain, lists the run-labeled Jobs and watches from the list's
 ResourceVersion for the settle window
@@ -1829,7 +1854,7 @@ return; this is one of the two CLAUDE.md-sanctioned uses of `Background()`.
 
 `pkg/validator/validator.go::checkReadiness` evaluates the recipe's
 top-level `constraints` plus any `validation.readiness.constraints`
-*before* any phase runs. A parse error or a failing constraint returns
+*before* any phase runs (a `--phase scale` run skips it). A parse error or a failing constraint returns
 `ErrCodeInvalidRequest` and aborts the entire run. **Do not** `slog.Warn; continue` on an evaluator
 error — that masquerades a broken validation YAML as a passing
 constraint, which is an explicit anti-pattern in CLAUDE.md.
@@ -2394,7 +2419,7 @@ components:
 | Field | Required | Notes |
 |-------|----------|-------|
 | `function` | yes | Must match a name registered in `pkg/bundler/validations/checks.go::init()` |
-| `severity` | yes | `error` stops the bundle; `warning` (the default for any unrecognized value) appends to the deployment notes; `info` logs only |
+| `severity` | no | `error` stops the bundle; `warning` (the default for an empty or unrecognized value) appends to the deployment notes and records a coded `bundle-info.yaml` warning; `info` logs only |
 | `conditions` | no | Keys are criteria fields from `pkg/recipe/criteria.go`. Empty = always runs |
 | `message` | no | Actionable detail appended to function output |
 
@@ -2410,7 +2435,7 @@ check — a returned `error` is never silently dropped:
 | Severity | Warnings become | Errors become |
 |----------|-----------------|---------------|
 | `error` | blocking errors | blocking errors |
-| `warning` | deployment notes | blocking errors |
+| `warning` | deployment notes and coded `bundle-info.yaml` warnings | blocking errors |
 | `info` | `slog.Info` only | `slog.Info` only |
 
 `info` is for an advisory that is true of a valid configuration — something the
@@ -2485,6 +2510,17 @@ type ValidationFunc func(
 1. Implement in `pkg/bundler/validations/checks.go` matching `ValidationFunc`.
 2. Register: `registerCheck("CheckMyCondition", CheckMyCondition)` in `init()`.
 3. Wire into a component's `validations:` block in `registry.yaml`.
+   A check wired at `warning` severity, or with an empty or unrecognized
+   one, also needs its own code: add the
+   constant and its `warningCatalog` description and map the function in
+   `builtInValidationCodes` (all in `pkg/bundler/warnings.go`), list the code
+   in `wantWarningCodes` and the function and code in the `builtIns` table of
+   `TestRecordValidationFindings` (both in `pkg/bundler/warnings_test.go`),
+   and add a row to
+   [Bundle warning codes](../user/bundling.md#bundle-warning-codes).
+   `TestStockWarningValidationsHaveCodes`, `TestWarningCatalog`,
+   `TestRecordValidationFindings` and `TestBundleWarningCodesDocumented` each
+   fail until their own part is done.
 4. Add a table-driven test in `checks_test.go` exercising every condition branch with synthetic `RecipeResult` and `bundlerConfig`. No cluster, no network.
 
 ### Common pitfalls

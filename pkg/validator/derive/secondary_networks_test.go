@@ -1323,6 +1323,9 @@ func TestDiscoverSecondaryNetworks_ProbeDecodeFailure(t *testing.T) {
 	garbled := func(prefix string) string {
 		return `{{- if eq (printf "%.1s" .Chart.Version) "` + prefix + `" }}` + "\ndata: [unclosed\n{{- end }}\n"
 	}
+	kindless := func(prefix string) string {
+		return `{{- if eq (printf "%.1s" .Chart.Version) "` + prefix + `" }}` + "\n---\nmetadata:\n  name: stray\n{{- end }}\n"
+	}
 	for _, tt := range []struct {
 		name, template string
 		wantKeys       string
@@ -1331,6 +1334,8 @@ func TestDiscoverSecondaryNetworks_ProbeDecodeFailure(t *testing.T) {
 		{"network manifest garbled only under a probe version", configMap + garbled("0") + "---\n" + nad, "apps/rdma-net", false},
 		{"manifest without a network garbled only under a probe version", configMap + garbled("0"), "", false},
 		{"garbled under the local version", configMap + garbled("1") + "---\n" + nad, "", true},
+		{"network manifest naming no kind only under a probe version", configMap + kindless("0") + "---\n" + nad, "apps/rdma-net", false},
+		{"naming no kind under the local version", configMap + kindless("1") + "---\n" + nad, "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

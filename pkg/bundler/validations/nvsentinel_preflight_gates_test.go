@@ -252,6 +252,48 @@ func TestCheckNVSentinelPreflightGangSchedulerRequired(t *testing.T) {
 			wantBlocked: true,
 		},
 		{
+			name: "preflight enabled by a non-bool value Helm treats as true, KAI GVR, kai absent -> blocked",
+			recipeResult: result(sentinel(map[string]any{
+				"global": map[string]any{"preflight": map[string]any{"enabled": "true"}},
+				"preflight": map[string]any{
+					"gangDiscovery": map[string]any{
+						"podGroupGVR": map[string]any{
+							"group": "scheduling.run.ai", "version": "v2alpha2", "resource": "podgroups",
+						},
+					},
+				},
+			})),
+			wantBlocked: true,
+		},
+		{
+			name: "preflight explicitly false, KAI GVR, kai absent -> skipped",
+			recipeResult: result(sentinel(map[string]any{
+				"global": map[string]any{"preflight": map[string]any{"enabled": false}},
+				"preflight": map[string]any{
+					"gangDiscovery": map[string]any{
+						"podGroupGVR": map[string]any{
+							"group": "scheduling.run.ai", "version": "v2alpha2", "resource": "podgroups",
+						},
+					},
+				},
+			})),
+		},
+		{
+			name: "KAI GVR with gangCoordination enabled by a non-bool value Helm treats as true, kai absent -> blocked",
+			recipeResult: result(sentinel(map[string]any{
+				"global": map[string]any{"preflight": map[string]any{"enabled": true}},
+				"preflight": map[string]any{
+					"gangCoordination": map[string]any{"enabled": "true"},
+					"gangDiscovery": map[string]any{
+						"podGroupGVR": map[string]any{
+							"group": "scheduling.run.ai", "version": "v2alpha2", "resource": "podgroups",
+						},
+					},
+				},
+			})),
+			wantBlocked: true,
+		},
+		{
 			// Only an explicit false disables it.
 			name: "KAI GVR with gangCoordination explicitly false -> skipped",
 			recipeResult: result(sentinel(map[string]any{

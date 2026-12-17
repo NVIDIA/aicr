@@ -831,52 +831,6 @@ func TestNVSentinelDriverLabelPlatformMatrix(t *testing.T) {
 	}
 }
 
-func TestHelmTruthy(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		value any
-		want  bool
-	}{
-		{"nil", nil, false},
-		{"bool true", true, true},
-		{"bool false", false, false},
-		{"empty string", "", false},
-		// Helm's `if` treats any non-empty string as true, so a bundle
-		// spelled --set-json ...='"false"' really would deploy with the
-		// flag set; rejecting it would be a false positive.
-		{"string false", "false", true},
-		{"string true", "true", true},
-		{"zero int", 0, false},
-		{"nonzero int", 1, true},
-		{"zero float", float64(0), false},
-		{"nonzero float", float64(1), true},
-		// Go's template `if` (text/template isTrue, which Helm uses)
-		// treats empty collections as FALSE — an empty map here
-		// renders the labeler WITHOUT --assume-driver-installed, so
-		// the gate must not count it as the remedy (the F2 fail-open:
-		// --set-json nv-sentinel:labeler.assumeDriverInstalled={}
-		// used to pass the gate and ship the silent 0-desired state).
-		{"empty map", map[string]any{}, false},
-		{"non-empty map", map[string]any{"a": 1}, true},
-		{"empty slice", []any{}, false},
-		{"non-empty slice", []any{"x"}, true},
-		{"zero int32", int32(0), false},
-		{"zero uint", uint(0), false},
-		{"zero float32", float32(0), false},
-		{"nonzero int32", int32(3), true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := helmTruthy(tt.value); got != tt.want {
-				t.Errorf("helmTruthy(%#v) = %v, want %v", tt.value, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestCheckNVSentinelDriverLabelDetectable_NilConfigRuns pins the
 // values-only SDK path (Client.BundleComponents passes a nil bundler
 // config). The gate used to no-op there because its only remedy was a

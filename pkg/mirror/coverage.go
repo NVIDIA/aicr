@@ -15,13 +15,13 @@
 package mirror
 
 import (
+	stderrors "errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
-	"github.com/distribution/reference"
-
+	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 )
 
@@ -114,17 +114,14 @@ type image struct {
 // ErrCodeInvalidRequest error naming ref as a what when ref is not an image
 // reference.
 func parseImage(what, ref string) (image, error) {
-	named, err := reference.ParseNormalizedNamed(ref)
+	n, err := bom.ParseNormalizedImageRef(ref)
 	if err != nil {
-		return image{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s %q", what, ref), err)
+		// The cause, not err, so the message names ref once.
+		return image{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s %q", what, ref), stderrors.Unwrap(err))
 	}
-	named = reference.TagNameOnly(named)
-	img := image{normalized: named.String(), name: named.Name()}
-	if t, ok := named.(reference.Tagged); ok {
-		img.tag = named.Name() + ":" + t.Tag()
-	}
-	if d, ok := named.(reference.Digested); ok {
-		img.digest = d.Digest().String()
+	img := image{normalized: n.Normalized, name: n.Name, digest: n.Digest}
+	if n.Tag != "" {
+		img.tag = n.Name + ":" + n.Tag
 	}
 	return img, nil
 }

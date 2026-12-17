@@ -59,6 +59,13 @@ client that switches exhaustively on it, so it is announced but owes no window.
 Adding a value to a *request* enum is always additive; removing one is always
 breaking.
 
+Bundle warning codes (`bundle-info.yaml` `warnings[].code`) follow the same
+rule as a response enum: adding a code is additive and announced in the
+release notes, and renaming, removing, splitting or repurposing one is
+breaking. A retired code is never reused. A warning's `message` is not part of
+the contract and may be reworded in any release. Warnings are advisory and
+never change whether a bundle succeeds or its exit status.
+
 ### Criteria enums name recognized values, not covered ones
 
 The recipe criteria enums (`service`, `accelerator`, `os`, `intent`,

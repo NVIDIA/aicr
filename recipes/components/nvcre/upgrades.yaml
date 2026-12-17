@@ -491,3 +491,78 @@ transitions:
       - https://github.com/NVIDIA/cluster-readiness-engine/pull/533
       - https://github.com/NVIDIA/cluster-readiness-engine/pull/531
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#enabling-nvcre
+  - from: ">=0.12.0 <0.16.0"
+    to: "0.16.0"
+    verdict: manual
+    verifiedBy: >-
+      Compared helm show crds for v0.12.0 and v0.16.0. The same seven CRDs
+      remain on v1alpha1 with no conversion change. The schema adds optional
+      spec.gpuResourceName on WorkloadRun and status.failureLog.containerID
+      on Job without changing the Certification schema. Helm template with
+      AICR values still renders nvcre-manager and all seven CRDs, with the
+      ServiceMonitor disabled. Fresh-install UAT on EKS H100 passed NCCL and
+      training goodput; an in-place upgrade was not tested.
+    summary: >-
+      With old CRDs still installed, Kubernetes prunes WorkloadRun's
+      spec.gpuResourceName, so a run intended for a custom GPU resource
+      instead uses nvidia.com/gpu. The old Job schema also discards the
+      failed container ID used for retry log recovery. Remeasure multi-worker
+      training goodput measured before v0.14.0 with profiles that set
+      logInterval: the fix changes how merged log intervals contribute to
+      the ratio.
+    reversible: false
+    reversibleNotes: >-
+      A controller-only rollback has not been qualified for the generated
+      bundles. Do not reapply an older bundle as a rollback: it can replace
+      the CRDs and cause Kubernetes to prune the new fields. If recovering the
+      older controller separately, finish runs using a custom GPU resource
+      and stop submitting that field first. Keep the v0.16.0 CRDs installed
+      and verify both fields below before resuming runs.
+    affectedResources:
+      - group: nvcre.nvidia.com
+        kinds:
+          - Job
+          - WorkloadRun
+    stepsByDeployer:
+      - deployers: [helmfile, terraform, fleet]
+        steps:
+          - id: apply-new-crds
+            description: >-
+              Before applying the regenerated bundle, follow "Upgrading
+              components that own CRDs" in docs/user/component-catalog.md with
+              CHART=oci://ghcr.io/nvidia/cluster-readiness-engine,
+              VERSION=v0.16.0, and the installed CRDs' field manager
+              (normally helm for Helmfile and terraform-provider-helm for
+              Terraform). Apply to every Fleet downstream cluster.
+            reason: >-
+              The controller chart puts CRDs in a crds subchart. These
+              deployers do not update its crds/ on Helm upgrade.
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: Roll out the v0.16.0 controller.
+          - id: verify-crds
+            description: >-
+              Run kubectl explain workloadruns.nvcre.nvidia.com.spec.gpuResourceName
+              and kubectl explain jobs.nvcre.nvidia.com.status.failureLog.containerID.
+              If either field is missing, apply the v0.16.0 CRDs as above and
+              repeat both checks. Confirm the nvcre-manager Deployment is Ready.
+            reason: Neither controller readiness nor one CRD proves the other CRD was updated.
+      - steps:
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: Roll out the v0.16.0 controller and CRDs.
+          - id: verify-crds
+            description: >-
+              Run kubectl explain workloadruns.nvcre.nvidia.com.spec.gpuResourceName
+              and kubectl explain jobs.nvcre.nvidia.com.status.failureLog.containerID.
+              If either field is missing, apply the v0.16.0 CRDs using the command under
+              "Upgrading components that own CRDs" in
+              docs/user/component-catalog.md and repeat both checks.
+              Confirm the nvcre-manager Deployment is Ready.
+            reason: Neither controller readiness nor one CRD proves the other CRD was updated.
+    references:
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.13.0
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.14.0
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.15.0
+      - https://github.com/NVIDIA/cluster-readiness-engine/releases/tag/v0.16.0
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#upgrading-components-that-own-crds

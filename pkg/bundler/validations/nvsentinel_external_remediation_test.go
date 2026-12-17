@@ -23,6 +23,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // TestCheckNVSentinelExternalRemediationCoherent covers every rule, an ERR
@@ -607,7 +608,8 @@ func TestExtRemediationTemplateKind(t *testing.T) {
 	var shipped string
 	for _, ref := range mixin.Spec.ComponentRefs {
 		if ref.Name == nvsentinelComponent {
-			shipped = renderedString(mapValue(ref.Overrides, extRemediationTemplatesPath+"."+extRemediationMixinActionKey))
+			raw, _ := valuepath.Get(ref.Overrides, extRemediationTemplatesPath+"."+extRemediationMixinActionKey)
+			shipped = renderedString(raw)
 		}
 	}
 	if shipped == "" {

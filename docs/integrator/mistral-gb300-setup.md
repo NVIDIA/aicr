@@ -188,7 +188,7 @@ replaces the whole list, so pass every argument you want to keep:
 ```bash
 aicr bundle --recipe recipe.yaml --deployer argocd \
   --accelerated-node-selector "${GB300_NODES}" \
-  --set-json 'nktp:metrics-server.args=[]' \
+  --set-json 'nktp:metrics-server.args=["--disable-http2-serving"]' \
   --output ./bundle
 ```
 

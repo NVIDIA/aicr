@@ -147,6 +147,17 @@ linters:
           deny:
             - pkg: github.com/NVIDIA/aicr  # module-rename:keep
               desc: "Pre-rename import path of AICR's Go module; import aicr.run instead (#3834)."
+        # Every package of this module may import pkg/valuepath, so it imports
+        # none of them but the leaf pkg/errors.
+        valuepath-leaf:
+          list-mode: lax
+          files:
+            - "**/pkg/valuepath/*.go"
+          allow:
+            - aicr.run/pkg/errors
+          deny:
+            - pkg: aicr.run
+              desc: "pkg/valuepath may import only pkg/errors from this module, so that every package can import it without a cycle."
 
   exclusions:
     generated: lax

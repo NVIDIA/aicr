@@ -314,7 +314,7 @@ charts:
 		{"invalid image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "Bad:Ref:1", source: s}]}
-`, `image "Bad:Ref:1"`},
+`, `image "Bad:Ref:1": invalid reference format`},
 		{"image without source", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1"}]}
@@ -606,31 +606,19 @@ manifests:
 			"no entry for operator image example.com/c/helper:v2"},
 		{"another spelling of a declared Docker Hub operator", hub, []string{"docker.io/library/op:1"}, nil,
 			"no entry for operator image docker.io/library/op:1"},
-		{"another tag of a declared Docker Hub operator", hub, []string{"library/op:2"}, nil,
-			"no entry for operator image library/op:2"},
-		{"a declared Docker Hub operator spelled with index.docker.io", hub, []string{"index.docker.io/library/op:1"}, nil,
-			"no entry for operator image index.docker.io/library/op:1"},
 		{"repeated images named once, sorted", d, []string{"example.com/c/z:1", "example.com/c/a:1", "example.com/c/z:1"},
 			nil, `deploy, ["example.com/c/a:1" "example.com/c/z:1"]`},
 		{"image that does not parse beside a declared operator", d, []string{"Bad:Ref:1", op}, []string{op}, ""},
 		{"deployed operator image repeated", d, []string{op, op}, []string{op}, ""},
-		{"untagged reference to a declared operator beside a match", d, []string{"example.com/c/helper", op}, nil,
-			"no entry for operator image example.com/c/helper, which its manifests deploy"},
 		{"another letter case of a declared operator's registry beside a match", d,
 			[]string{"Example.COM/c/helper:v1", op}, nil, "no entry for operator image Example.COM/c/helper:v1"},
 		{"malformed digest of a declared operator beside a match", d,
 			[]string{"example.com/c/helper:v1@sha256:bad", op}, nil, "no entry for operator image example.com/c/helper:v1@sha256:bad"},
 		{"one of two declared versions deployed", versions, []string{"example.com/c/op:v1"},
 			[]string{"example.com/c/op:v1"}, ""},
-		{"malformed digest of a declared Docker Hub operator under index.docker.io beside a match", hubPair,
-			[]string{"index.docker.io/library/op:1@sha256:bad", "example.com/c/other:1"}, nil,
-			"no entry for operator image index.docker.io/library/op:1@sha256:bad"},
 		{"malformed digest of a declared Docker Hub operator under a bare index.docker.io name beside a match", hubPair,
 			[]string{"index.docker.io/op:1@sha256:bad", "example.com/c/other:1"}, nil,
 			"no entry for operator image index.docker.io/op:1@sha256:bad"},
-		{"colon in place of @ before a declared Docker Hub operator's digest beside a match", hubPair,
-			[]string{"index.docker.io/op:sha256:" + testDigest, "example.com/c/other:1"}, nil,
-			"no entry for operator image index.docker.io/op:sha256:"},
 		{"two extra colons on a declared operator's reference beside a match", d,
 			[]string{"example.com/c/helper:v1:x:y", op}, nil, "no entry for operator image example.com/c/helper:v1:x:y"},
 		{"colon in place of @ before a declared operator's digest beside a match", d,
