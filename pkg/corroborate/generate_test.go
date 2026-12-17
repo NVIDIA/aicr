@@ -174,9 +174,9 @@ func TestGenerateEndToEnd(t *testing.T) {
 		t.Errorf("schema = %q, want %q", idx.Schema, SchemaVersion)
 	}
 
-	// Meta: additive presentation metadata. Links are the baked constants; counts
-	// match the data; GeneratedAt is derived from the newest run AttestedAt.
-	if idx.Meta.Links.GitHub != LinkGitHub || idx.Meta.Links.Docs != LinkDocs || idx.Meta.Links.Install != LinkInstall {
+	// Meta: additive presentation metadata. Links default to the Link* constants;
+	// counts match the data; GeneratedAt is derived from the newest run AttestedAt.
+	if idx.Meta.Links != (Links{GitHub: LinkGitHub, Docs: LinkDocs, Install: LinkInstall, CommitBase: LinkCommitBase}) {
 		t.Errorf("meta.links = %+v, want the Link* constants", idx.Meta.Links)
 	}
 	if idx.Meta.Counts.Recipes != 2 || idx.Meta.Counts.Sources != 3 || idx.Meta.Counts.CSPs != len(idx.Groups) {

@@ -3247,7 +3247,7 @@ function commitRow(c){
   if (!isCommit(c)) return "";
   // Older indexes supplied only the GitHub repository URL.
   const links = META.links || {};
-  const base = links.commitBase ?? `${links.github}/commit/`;
+  const base = links.commitBase ?? `${String(links.github).replace(/\/+$/, "")}/commit/`;
   if (typeof base !== "string" || !/^https?:\/\//i.test(base)) return "";
   return `<div class="tt-row"><span class="tt-k">commit</span>` +
     `<a class="tt-commit mono" href="${esc(base)}${c}" target="_blank" rel="noopener noreferrer" title="${c}">${c.slice(0, 7)}</a></div>`;

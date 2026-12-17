@@ -120,6 +120,8 @@ test('commit links support legacy indexes and reject non-web targets', async () 
   const links = { github: 'https://github.com/NVIDIA/aicr' };
   const { context } = await renderer({ ...fixture('eks'), meta: { links } });
   assert.ok(context.commitRow('abc1234').includes('href="https://github.com/NVIDIA/aicr/commit/abc1234"'));
+  links.github = 'https://github.com/NVIDIA/aicr/';
+  assert.ok(context.commitRow('abc1234').includes('href="https://github.com/NVIDIA/aicr/commit/abc1234"'));
   links.commitBase = 'javascript:alert(1)';
   assert.equal(context.commitRow('abc1234'), '');
   links.commitBase = 'https://git.example.org/a"b/';

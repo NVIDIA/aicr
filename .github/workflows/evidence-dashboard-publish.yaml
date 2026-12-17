@@ -68,6 +68,7 @@ jobs:
     env:
       GCP_WIF_PROVIDER: ${{ vars.EVIDENCE_WIF_PROVIDER || 'projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider' }}
       GCS_READ_SERVICE_ACCOUNT: ${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}
+      EVIDENCE_WRITER: ${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}
       BUCKET: ${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}
       DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}
     steps:
@@ -78,9 +79,13 @@ jobs:
             echo "::error::EVIDENCE_BUCKET must be a bare bucket name"
             exit 1
           fi
-          # Ingest rejects this reserved family of reader identities.
-          if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ ^([a-z][a-z0-9-]*-)?evidence-read@[a-z0-9-]+\.iam\.gserviceaccount\.com$ ]]; then
-            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT must name a dedicated evidence-read account"
+          if [[ ! "$GCP_WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]; then
+            echo "::error::EVIDENCE_WIF_PROVIDER must be a full provider resource name"
+            exit 1
+          fi
+          if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ ^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$ ||
+                "$GCS_READ_SERVICE_ACCOUNT" == "$EVIDENCE_WRITER" ]]; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT must be a service account other than the ingest writer"
             exit 1
           fi
           label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
@@ -181,8 +186,8 @@ jobs:
   deploy:
     name: Deploy to Pages
     needs: build
-    # Publish only from main. A workflow_dispatch run on a non-main branch still
-    # builds with the read identity, but must never
+    # Publish only from main. A workflow_dispatch run on a non-main branch may
+    # run the build (the default provider refuses non-main refs), but must never
     # overwrite the single live Pages site with a branch build.
     if: github.repository == 'nvidia/aicr' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

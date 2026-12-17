@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"aicr.run/pkg/evidence/attestation"
 
@@ -117,8 +118,9 @@ func (l Links) resolve() (Links, error) {
 		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "commit base URL must not contain a query or fragment")
 	}
 	l.CommitBase = strings.TrimRight(l.CommitBase, "/") + "/"
-	if strings.ContainsAny(l.Install, "\r\n") || strings.TrimSpace(l.Install) == "" {
-		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "install command must be one nonblank line")
+	// Control and bidi characters could make the copied command differ from the displayed one.
+	if strings.IndexFunc(l.Install, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 || strings.TrimSpace(l.Install) == "" {
+		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "install command must be one nonblank line of printable text")
 	}
 	return l, nil
 }

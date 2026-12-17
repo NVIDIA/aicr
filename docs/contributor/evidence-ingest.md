@@ -60,7 +60,7 @@ By default, `publish` writes to `gs://aicr-testgrid-staging/results` as
 `github-actions@eidosx.iam.gserviceaccount.com`. Set `EVIDENCE_BUCKET`,
 `EVIDENCE_WIF_PROVIDER` and `EVIDENCE_WRITE_SERVICE_ACCOUNT` in the
 [deployment settings](evidence-dashboard-publish.md#deployment-settings).
-Ingest rejects dashboard reader accounts before authentication. Only the
+Ingest fails before authentication when the writer equals the dashboard reader. Only the
 canonical repository can publish, and only after `verify` produces a tree.
 
 ## Triggers

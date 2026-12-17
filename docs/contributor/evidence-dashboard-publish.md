@@ -66,14 +66,16 @@ checked manually in a browser.
 Set repository variables under **Settings → Secrets and variables → Actions → Variables**.
 Unset or empty values keep the defaults below. Ingest and the dashboard use
 the same bucket and Workload Identity Federation (WIF) provider. These
-settings do not change TestGrid or the OCI registry.
+settings do not change TestGrid or the OCI registry. A variable edit changes
+the live site without a pull request, so give these variables the same
+review as a merge to `main`.
 
 | Repository variable | Default | Purpose |
 | --- | --- | --- |
 | `EVIDENCE_BUCKET` | `aicr-testgrid-staging` | Bare GCS bucket name. Both workflows use the `results/` prefix. |
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
-| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Reserve `evidence-read` or a name ending in `-evidence-read` for this role. |
+| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer. |
 | `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. |
 | `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
 | `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
@@ -81,7 +83,7 @@ settings do not change TestGrid or the OCI registry.
 | `EVIDENCE_COMMIT_BASE_URL` | `https://github.com/NVIDIA/aicr/commit/` | The renderer appends the commit SHA. Set this separately from the project URL. |
 
 For example, to use `lab-results` with `lab.example.org`, grant
-`lab-evidence-read@lab-project.iam.gserviceaccount.com` only
+`lab-reader@lab-project.iam.gserviceaccount.com` only
 `roles/storage.objectViewer` on that bucket. Grant a separate writer access
 to sync runs. Restrict WIF impersonation to the canonical repository and
 trusted refs. Set the bucket, provider and both account variables together.
@@ -101,8 +103,8 @@ Two jobs, neither holding the other's scope:
 - **`build`** authenticates to GCS with a **read-only** (`objectViewer`)
   identity through WIF, syncs the tree, runs the generator, and uploads the Pages
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
-  Before authentication, the build requires a reader account name and
-  ingest rejects reader names. Cloud IAM enforces the actual permissions.
+  Before authentication, both workflows fail when the reader and writer
+  are the same account. Cloud IAM enforces the actual permissions.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
   access to the evidence bucket.
 - **`deploy`** holds `pages: write` + `id-token: write` and deploys the
@@ -126,9 +128,10 @@ in `merge-gate.yaml`.
 
 ## Forward limitations
 
-- The default read SA's impersonation is repository-scoped (the shared
-  `github-actions-pool` provider, owned by `infra/gcp-shared`, maps only
-  the repository attribute). It is least-privilege on the resource side
+- The default read SA's impersonation is repository-scoped. The shared
+  `github-actions-pool` provider, owned by `infra/gcp-shared`, accepts only
+  this repository on `main` or a tag, so a branch dispatch builds but cannot
+  authenticate. It is least-privilege on the resource side
   (`objectViewer` on one bucket). Tightening the subject condition further
   was part of GP3 (#1403), which was closed as not planned.
 - The build passes `-allowlist recipes/evidence/allowlist.yaml` to the

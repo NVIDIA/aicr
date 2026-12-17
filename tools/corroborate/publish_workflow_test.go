@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ const siteDir = "_site"
 // linter cannot express: the publish identity is read-only and the Pages
 // permissions are scoped to the job that needs them.
 type publishWorkflow struct {
+	On          map[string]any         `yaml:"on"`
 	Permissions map[string]string      `yaml:"permissions"`
 	Jobs        map[string]workflowJob `yaml:"jobs"`
 }
@@ -202,18 +204,23 @@ func TestEvidenceWorkflowDestinations(t *testing.T) {
 	if build.Env["DASHBOARD_DOMAIN"] != "${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}" {
 		t.Error("unexpected Pages domain setting")
 	}
+	const (
+		readerSetting = "${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}"
+		writerSetting = "${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}"
+	)
 	for _, tt := range []struct {
-		name, account, setting string
-		job                    workflowJob
+		name, account, setting, other, otherSetting string
+		job                                         workflowJob
 	}{
-		{"reader", "GCS_READ_SERVICE_ACCOUNT", "${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}", build},
-		{"writer", "GCP_WIF_SERVICE_ACCOUNT", "${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}", publish},
+		{"reader", "GCS_READ_SERVICE_ACCOUNT", readerSetting, "EVIDENCE_WRITER", writerSetting, build},
+		{"writer", "GCP_WIF_SERVICE_ACCOUNT", writerSetting, "EVIDENCE_READER", readerSetting, publish},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for key, want := range map[string]string{
 				"BUCKET":           "${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}",
 				"GCP_WIF_PROVIDER": "${{ vars.EVIDENCE_WIF_PROVIDER || 'projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider' }}",
 				tt.account:         tt.setting,
+				tt.other:           tt.otherSetting,
 			} {
 				if got := tt.job.Env[key]; got != want {
 					t.Errorf("%s = %q, want %q", key, got, want)
@@ -259,24 +266,28 @@ func (j workflowJob) step(t *testing.T, name string) workflowStep {
 func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 	build := loadPublishWorkflow(t).job(t, "build")
 	publish := loadWorkflow(t, ingestPath).job(t, "publish")
-	const reader = "lab-evidence-read@lab-project.iam.gserviceaccount.com"
-	const writer = "lab-writer@lab-project.iam.gserviceaccount.com"
+	const (
+		provider = "projects/42/locations/global/workloadIdentityPools/lab-pool/providers/lab-provider"
+		reader   = "lab-reader@lab-project.iam.gserviceaccount.com"
+		writer   = "lab-writer@lab-project.iam.gserviceaccount.com"
+	)
 	read := build.step(t, "Check evidence destination").Run + "\nmkdir _site\n" +
 		build.step(t, "Assert custom domain").Run + "\n" + build.step(t, "Sync evidence tree from GCS").Run
 	write := publish.step(t, "Check evidence destination").Run + "\nmkdir -p out/results/run\n: > out/results/run/meta.json\n" +
 		publish.step(t, "Sync source-keyed tree to GCS").Run
 	for _, tt := range []struct {
-		name, script, account, bucket, domain string
-		wantSync, wantError                   string
+		name, script, provider, reader, writer, bucket, domain string
+		wantSync, wantError                                    string
 	}{
-		{"read", read, reader, "lab-results", "lab.example.org", "gs://lab-results/results evidence/results", ""},
-		{"write", write, writer, "lab-results", "", "out/results/run gs://lab-results/results/run", ""},
-		{"writer as reader", read, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"shared as reader", read, "github-actions@eidosx.iam.gserviceaccount.com", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"reader as writer", write, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
-		{"missing writer", write, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
-		{"bucket path", write, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET"},
-		{"domain URL", read, reader, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN"},
+		{"read", read, provider, reader, writer, "lab-results", "lab.example.org", "gs://lab-results/results evidence/results", ""},
+		{"write", write, provider, reader, writer, "lab-results", "", "out/results/run gs://lab-results/results/run", ""},
+		{"writer as reader", read, provider, writer, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
+		{"reader as writer", write, provider, reader, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
+		{"missing reader", read, provider, "", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
+		{"missing writer", write, provider, reader, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
+		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER"},
+		{"bucket path", write, provider, reader, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET"},
+		{"domain URL", read, provider, reader, writer, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			script := "gcloud() { echo \"sync: $*\"; }\n" + tt.script
@@ -285,7 +296,9 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 			cmd := exec.CommandContext(ctx, "bash", "-c", script)
 			cmd.Dir = t.TempDir()
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
-				"GCS_READ_SERVICE_ACCOUNT=" + tt.account, "GCP_WIF_SERVICE_ACCOUNT=" + tt.account}
+				"GCP_WIF_PROVIDER=" + tt.provider,
+				"GCS_READ_SERVICE_ACCOUNT=" + tt.reader, "EVIDENCE_READER=" + tt.reader,
+				"GCP_WIF_SERVICE_ACCOUNT=" + tt.writer, "EVIDENCE_WRITER=" + tt.writer}
 			out, err := cmd.CombinedOutput()
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(string(out), "::error::"+tt.wantError) || strings.Contains(string(out), "sync:") {
@@ -337,6 +350,23 @@ func TestEvidenceWorkflowGates(t *testing.T) {
 	ingest := loadWorkflow(t, ingestPath)
 	if len(dashboard.Jobs) != 2 || len(ingest.Jobs) != 3 {
 		t.Fatal("check repository and credential gates for every job")
+	}
+	// A pull_request_target or workflow_run trigger would run with repository variables.
+	for _, tt := range []struct {
+		wf   publishWorkflow
+		want []string
+	}{
+		{dashboard, []string{"push", "workflow_dispatch"}},
+		{ingest, []string{"push", "workflow_call", "workflow_dispatch"}},
+	} {
+		got := make([]string, 0, len(tt.wf.On))
+		for k := range tt.wf.On {
+			got = append(got, k)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("triggers = %v, want %v", got, tt.want)
+		}
 	}
 	for _, tt := range []struct {
 		wf                publishWorkflow

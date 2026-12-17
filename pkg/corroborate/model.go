@@ -73,7 +73,7 @@ type Links struct {
 	Install    string `json:"install"`
 	Docs       string `json:"docs"`
 	GitHub     string `json:"github"`
-	CommitBase string `json:"commitBase,omitempty"`
+	CommitBase string `json:"commitBase"`
 }
 
 // Counts are the landing-page summary tallies (validated recipes, CSPs, and
