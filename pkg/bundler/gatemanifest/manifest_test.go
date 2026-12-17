@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -35,7 +36,7 @@ metadata:
 `
 
 func TestRender(t *testing.T) {
-	manifest, err := Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:v1.2.3", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
+	manifest, err := Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:v1.2.3", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -77,7 +78,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
-	got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
+	got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
 func TestRender_HelmHooks(t *testing.T) {
 	for _, deployer := range []config.DeployerType{config.DeployerHelm, config.DeployerTerraform} {
 		t.Run(string(deployer), func(t *testing.T) {
-			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), deployer, Placement{})
+			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), deployer, Placement{}, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -147,7 +148,7 @@ func TestRender_ArgoCDSyncOptions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), tt.deployer, Placement{})
+			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), tt.deployer, Placement{}, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -168,8 +169,77 @@ func TestRender_ArgoCDSyncOptions(t *testing.T) {
 }
 
 func TestRender_EmptyComponentName(t *testing.T) {
-	if _, err := Render("", "img:tag", []byte("x"), config.DeployerHelm, Placement{}); err == nil {
+	if _, err := Render("", "img:tag", []byte("x"), config.DeployerHelm, Placement{}, nil); err == nil {
 		t.Fatal("expected error for empty component name")
+	}
+}
+
+func TestRender_OLMSubscriptionRead(t *testing.T) {
+	subscription := &SubscriptionRead{Name: "nfd", Namespace: "operator-ns"}
+	render := func(deployer config.DeployerType, test string) (string, string) {
+		t.Helper()
+		raw, err := Render("nfd-ocp-olm", "img:tag", []byte(test), deployer, Placement{}, subscription)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest := strings.ReplaceAll(string(raw), "{{ .Release.Namespace }}", "gate-ns")
+		position := strings.LastIndex(manifest, "\n---\n")
+		var job batchv1.Job
+		if err := yaml.UnmarshalStrict([]byte(manifest[position+5:]), &job); err != nil {
+			t.Fatal(err)
+		}
+		return manifest, job.Spec.Template.Annotations["aicr.run/readiness-test-sha256"]
+	}
+
+	for _, deployer := range []config.DeployerType{config.DeployerArgoCD, config.DeployerArgoCDHelm} {
+		t.Run(string(deployer), func(t *testing.T) {
+			manifest, digest := render(deployer, validReadinessTestYAML)
+			_, same := render(deployer, validReadinessTestYAML)
+			_, changed := render(deployer, validReadinessTestYAML+"# changed CSV\n")
+			if digest == "" || digest != same || digest == changed {
+				t.Errorf("test digest is not stable and content-dependent: %q %q %q", digest, same, changed)
+			}
+			assertSubscriptionRole(t, manifest, subscription)
+		})
+	}
+	_, digest := render(config.DeployerHelm, validReadinessTestYAML)
+	if digest != "" {
+		t.Errorf("Helm hook should not need a test digest, got %q", digest)
+	}
+}
+
+func assertSubscriptionRole(t *testing.T, manifest string, subscription *SubscriptionRead) {
+	t.Helper()
+	var role rbacv1.Role
+	var binding rbacv1.RoleBinding
+	for _, doc := range strings.Split(manifest, "\n---\n") {
+		switch {
+		case strings.Contains(doc, "\nkind: ClusterRole\n"):
+			if strings.Contains(doc, `resources: ["subscriptions"]`) {
+				t.Error("ClusterRole grants Subscription reads")
+			}
+		case strings.Contains(doc, "\nkind: Role\n"):
+			if err := yaml.UnmarshalStrict([]byte(doc), &role); err != nil {
+				t.Fatal(err)
+			}
+		case strings.Contains(doc, "\nkind: RoleBinding\n"):
+			if err := yaml.UnmarshalStrict([]byte(doc), &binding); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := []rbacv1.PolicyRule{{
+		APIGroups: []string{"operators.coreos.com"}, Resources: []string{"subscriptions"},
+		ResourceNames: []string{subscription.Name}, Verbs: []string{"get"},
+	}}
+	if role.Namespace != subscription.Namespace || !reflect.DeepEqual(role.Rules, want) {
+		t.Errorf("unexpected Subscription Role: %+v", role)
+	}
+	subjects := []rbacv1.Subject{{Kind: "ServiceAccount", Name: "nfd-ocp-olm-readiness-gate", Namespace: "gate-ns"}}
+	if binding.Namespace != role.Namespace || binding.RoleRef.Kind != "Role" ||
+		binding.RoleRef.Name != role.Name || !reflect.DeepEqual(binding.Subjects, subjects) {
+
+		t.Errorf("unexpected Subscription RoleBinding: %+v", binding)
 	}
 }
 
@@ -183,7 +253,7 @@ func renderedGateJob(t *testing.T, sched Scheduling) (batchv1.Job, string) {
 	if err != nil {
 		t.Fatalf("NewPlacement: %v", err)
 	}
-	manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, placement)
+	manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, placement, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -341,7 +411,7 @@ func TestFromValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FromValues: %v", err)
 			}
-			manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, p)
+			manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, p, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -388,7 +458,7 @@ func TestRender_NetworkOperator(t *testing.T) {
     verbs: ["get", "list", "watch"]`
 	for _, componentName := range []string{"network-operator", "network-operator-ocp"} {
 		t.Run(componentName, func(t *testing.T) {
-			got, err := Render(componentName, "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
+			got, err := Render(componentName, "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}

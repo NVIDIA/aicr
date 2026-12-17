@@ -64,7 +64,7 @@ The Operator Lifecycle Manager provides a declarative approach to managing opera
 
 ### Operator Version Pinning
 
-Three OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists (except the DCGM operands, which `gpu-operator-ocp` pins by digest whatever CSV is approved), on every cluster (#3660). NFD's does too when the bundle names the cluster's OpenShift release; see [NFD](#nfd). No AICR check verifies the installed CSV's version: the GPU Operator and cert-manager readiness gates accept any `Succeeded` CSV in their namespace, the Network Operator's and NFD's accept any `Succeeded` CSV of their own package, and a cluster already on another version, for example after an earlier Automatic install, keeps it while every deployer reports success. Confirm the installed CSV as [Existing installs](#existing-installs) describes.
+Three OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists (except the DCGM operands, which `gpu-operator-ocp` pins by digest whatever CSV is approved), on every cluster (#3660). NFD's does too when the bundle names the cluster's OpenShift release; see [NFD](#nfd). With `--readiness-hooks`, the built-in gates verify the exact CSV for Manual Subscriptions with a version pin before the operand step. Check the installed version before switching an Automatic Subscription to a pin as [Existing installs](#existing-installs) describes.
 
 | Component | Pinned CSV | Channel |
 |---|---|---|
@@ -109,7 +109,7 @@ Without `openshiftVersion` or `subscription.startingCSV`, NFD keeps following it
 
 OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the operator's CRDs can succeed until the plan is approved and the CSV is installed, so deploy in stages:
 
-1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. With NFD pinned, that is `nfd-ocp`, before any other pinned Subscription exists: approve NFD with the steps below and run `deploy.sh` again. In the stock bundle, and in the next run, it is `cert-manager-ocp`: approve cert-manager and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates every pinned Subscription; approve them all, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's gate can pass before approval: it accepts any `Succeeded` CSV in `gpu-operator`, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and `gpu-operator-ocp` fails on its missing CRD until you approve the GPU Operator plan. The Network Operator's and NFD's gates accept only the CSV OLM installed for their own package, so they wait for that operator's own plan.
+1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. With NFD pinned, that is `nfd-ocp`, before any other pinned Subscription exists: approve NFD with the steps below and run `deploy.sh` again. In the stock bundle, and in the next run, it is `cert-manager-ocp`: approve cert-manager and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates every pinned Subscription; approve them all, then run `deploy.sh` again. With `--readiness-hooks`, each Manual pinned gate waits for its own pinned CSV. Approve each matching InstallPlan before its gate times out so deployment can continue to the operand.
 2. Inspect the InstallPlan the Subscription references. Approve it only if it installs the pinned CSV, plus any dependency you expect:
 
    ```bash
@@ -126,9 +126,10 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
    oc patch installplan "${PLAN}" -n "${NAMESPACE}" --type merge -p '{"spec":{"approved":true}}'
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=create --timeout=5m
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
+   oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
    ```
 
-   Wait for the pinned CSV by name: no readiness gate checks the version, so a gate can pass on an older version of the operator, and the GPU Operator's gate, which accepts any `Succeeded` CSV in `gpu-operator`, can pass on cert-manager's copied CSV.
+   Confirm the Subscription reports `status.installedCSV` equal to `${PIN}`. With readiness hooks, the built-in gate waits for the pinned CSV to be installed by that Subscription and reach `Succeeded`.
 
 4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp`, `network-operator-ocp` and `gpu-operator-ocp`, and `nfd-ocp` when NFD is pinned, fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). Reconcile `nfd-ocp` first and `network-operator-ocp` before `gpu-operator-ocp`: the later releases depend on them, and `--force` does not bypass that dependency.
 
@@ -172,23 +173,74 @@ The check above and the switch to Manual approval are not atomic: OLM can still 
 
 ### Readiness Gates
 
-Each OLM component carries a `readiness.yaml` with Chainsaw assertions:
+The built-in Chainsaw gate for an OLM Subscription with Manual approval and a
+`startingCSV` uses the rendered Subscription's name, namespace and version.
+It waits for the named Subscription's `status.installedCSV` to match the pin and
+for that CSV to reach `Succeeded` with a reason other than `Copied`. An earlier
+CSV that is still `Succeeded` cannot unblock the operand.
 
-1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this; the Network Operator's and NFD's gates count only the CSV OLM installed for their package (`nvidia-network-operator`, `nfd`), which OLM labels `operators.coreos.com/<package>.<namespace>`. Their namespace and package are fixed in the gate. A bundle that overrides `subscription.name` times out at such a gate unless you supply a matching one as `components/<component>/readiness.yaml` in the directory you pass to `aicr bundle --data` (with the [`registry.yaml`](data-extension.md#registryyaml-is-required) that directory needs), which replaces the embedded gate, where earlier releases' gate passed on any `Succeeded` CSV in the namespace; a `namespace` override needed a matching gate before as well.
-2. **Subscription installed** — the Subscription's `status.installedCSV` is not empty. Only the cert-manager gate checks this.
+With Automatic approval or no pin, the gate checks CSV phase without binding
+it to a version. The Network Operator and NFD gates match their package labels
+in their stock namespaces. The GPU Operator and cert-manager gates can pass on
+a `Succeeded` CSV copied into the namespace they check. The cert-manager gate
+also checks that its rendered Subscription reports an installed CSV.
 
-OLM advances the CSV to `Succeeded` only once the operator's install strategy
-(its Deployment) reports available. The GPU Operator and cert-manager CSV
-checks match any `Succeeded` CSV in the namespace, not the operator's own: in
-`gpu-operator`, OLM's copy of the cert-manager CSV (cert-manager installs for
-all namespaces) can satisfy it unless CSV copying is disabled. cert-manager's
-gate also checks that its Subscription reports an `installedCSV`. The Network
-Operator's and NFD's checks match only their own package's CSV. No gate checks the pinned
-version, so an older CSV of the operator's own package still passes.
-To confirm the operator itself installed, check its CSV by name as
-[Approving the install](#approving-the-install) describes.
+For unpinned installs of GPU Operator, Network Operator or NFD with a different
+package or namespace, provide a matching gate at
+`components/<component>/readiness.yaml` through [`aicr bundle --data`](data-extension.md#registryyaml-is-required).
+A custom gate replaces the generated exact-CSV check, including for a Manual
+pin. To use the built-in check, remove the override when embedded files are
+available. With `--external-only`, replace the override with this release's
+unmodified `readiness.yaml` for the component. With no external gate file, the
+bundler skips that gate. To read a Subscription from a custom gate, assert the rendered
+Subscription by name and namespace. The gate can get that one object. A copy
+of the built-in cert-manager fallback can keep its Subscription template fields.
+They resolve to the rendered Subscription.
 
-When `--readiness-hooks` is enabled, the bundler emits a `-readiness` folder between the OLM and CR folders for each operator. The readiness Job runs with `helm install --wait --timeout`, blocking that deployment step until the gate's assertions pass or the wait times out. A passing gate does not prove the pinned CSV installed; check it by name as [Approving the install](#approving-the-install) describes.
+If an existing cluster stays on a CSV different from the Manual pin, the gate
+fails after up to 90 minutes. By default, `deploy.sh` retries that release
+once and stops if it still fails. With `--best-effort`, the script can
+continue to the operand. Check the installed version and pending InstallPlans
+as [Existing installs](#existing-installs) describes. The local OLM charts render their Subscriptions at bundle time.
+Set the Subscription values, operator namespace and NFD's `openshiftVersion`
+with `aicr bundle --set` so the chart and its gate use the same inputs.
+
+With `--readiness-hooks`, the bundler emits a `-readiness` folder between the OLM
+and CR folders. Helm waits for its Job to pass or time out. When running without
+readiness hooks, verify the installed CSV as [Approving the install](#approving-the-install)
+describes before applying the CRs.
+
+With Argo CD, selective sync can retain the readiness Job from an earlier
+pin or keep a failed Job after the InstallPlan is approved. Keep operand
+reconciliation on hold while you check the Subscription and its installed CSV
+as [Approving the install](#approving-the-install) describes. Once it reports
+the pinned CSV, delete the retained Job and sync the readiness Application
+again so the gate evaluates current state:
+
+```bash
+oc delete job "<olm-component>-readiness-gate" -n "<operator-namespace>"
+argocd app sync "<readiness-application>"
+```
+
+With Terraform, an interrupted apply can change the installed CSV while the
+readiness release still reflects the previous bundle. A later plan that
+restores that bundle can leave the readiness release unchanged. Keep operand
+changes on hold and verify the live pin, then replace the readiness release
+to rerun the Helm hook. Use the resource address from the generated bundle's
+README. To run the gate and its prerequisites first, use:
+
+```bash
+READINESS_RELEASE='module.<label>.helm_release.readiness[0]'
+terraform apply -target="${READINESS_RELEASE}" -replace="${READINESS_RELEASE}"
+```
+
+Review the targeted plan, including its prerequisite changes, before applying.
+Resume the full apply after the gate passes.
+
+Reverting the bundle keeps the installed operator at its current version. See
+[Existing installs](#existing-installs) for an installed CSV newer than the pin
+and [#4433](https://github.com/NVIDIA/aicr/issues/4433) for related readiness
+Job lifecycle work.
 
 ### Naming Convention
 
@@ -363,7 +415,7 @@ NAMESPACE="gpu-operator"  # replace with the operator's namespace
 oc get deployment -n "${NAMESPACE}"
 ```
 
-The readiness gate asserts only the first of these, the CSV phase — OLM advances a CSV to `Succeeded` only once the operator's Deployment reports available, so that one signal covers both. If you used `--readiness-hooks`, Helm waited for the gate's assertions to pass before applying CRs, but no gate checks the version, and the GPU Operator and cert-manager gates accept any `Succeeded` CSV in the namespace (see [Readiness Gates](#readiness-gates)), so check the operator's CSV by name as [Approving the install](#approving-the-install) describes.
+OLM marks a CSV `Succeeded` once its Deployment reports available. With readiness hooks and a Manual version pin, the built-in gate also checks the Subscription's installed version. See [Readiness Gates](#readiness-gates) for the checks used with other approval settings.
 
 ### 5. Monitor Component Rollout
 

@@ -4033,6 +4033,7 @@ metadata:
 `),
 		config.DeployerArgoCDHelm,
 		gatemanifest.Placement{},
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("Render: %v", err)

@@ -19,6 +19,7 @@
 package gatemanifest
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -174,6 +175,12 @@ func (s Scheduling) validate() error {
 	return nil
 }
 
+// SubscriptionRead identifies the single Subscription an OLM gate can read.
+type SubscriptionRead struct {
+	Name      string
+	Namespace string
+}
+
 // Render builds the multi-document gate chart manifest for one component. The
 // namespace is left as a {{ .Release.Namespace }} template token (resolved by
 // the localformat writer's manifest.Render against the component's resolved
@@ -187,8 +194,12 @@ func (s Scheduling) validate() error {
 // ServiceAccount, ConfigMap, and Job keep the bare component name — identical
 // names in distinct namespaces never collide.
 //
+// A named Subscription read adds a Role and RoleBinding in the Subscription's
+// namespace. For Argo CD deployers it also puts the test digest in the Pod
+// template, so a changed test causes selective sync to replace the Job.
+//
 // placement sets the gate pod's node selector and tolerations.
-func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement) ([]byte, error) {
+func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement, subscription *SubscriptionRead) ([]byte, error) {
 	if componentName == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "readiness gate: empty component name")
 	}
@@ -200,6 +211,16 @@ func Render(componentName, image string, testYAML []byte, deployer config.Deploy
 	bundleName := componentName + "-readiness-bundle"
 	jobAnnotations := jobMetadataAnnotations(deployer)
 
+	var subscriptionRBAC, podAnnotations string
+	if subscription != nil {
+		subscriptionRBAC = fmt.Sprintf(subscriptionReadRBAC, saName, subscription.Namespace, subscription.Name)
+		// Argo CD selective sync sees the changed Pod template when a new
+		// pin changes the gate test and recreates the immutable Job.
+		if deployer == config.DeployerArgoCD || deployer == config.DeployerArgoCDHelm {
+			podAnnotations = fmt.Sprintf("    metadata:\n      annotations:\n        aicr.run/readiness-test-sha256: \"%x\"\n",
+				sha256.Sum256(testYAML))
+		}
+	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, `apiVersion: v1
 kind: ServiceAccount
@@ -243,7 +264,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: %[1]s-{{ .Release.Namespace }}
----
+%[15]s---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -263,7 +284,7 @@ spec:
   backoffLimit: %[11]d
   activeDeadlineSeconds: %[14]d
   template:
-    spec:
+%[16]s    spec:
       restartPolicy: Never
       serviceAccountName: %[1]s
 %[13]s      containers:
@@ -294,23 +315,45 @@ spec:
 		defaults.ReadinessGateBackoffLimit,
 		componentClusterRoleRules(componentName),
 		scheduling,
-		int64((defaults.ReadinessGateMaxWait + defaults.ReadinessGateActiveDeadlineBuffer).Seconds()))
+		int64((defaults.ReadinessGateMaxWait + defaults.ReadinessGateActiveDeadlineBuffer).Seconds()),
+		subscriptionRBAC, podAnnotations)
 
 	return []byte(sb.String()), nil
 }
 
-// componentClusterRoleRules returns any component-specific ClusterRole rules
-// appended to the uniform base rules above. Emitting a rule only for the
-// component whose readiness Test actually reads its API group keeps unused
-// permissions off gate ServiceAccounts of unrelated components (PR #2337
-// review). Kept as a switch rather than a data-driven scan of testYAML so
-// the emitter's RBAC surface stays statically auditable — the trade-off is
-// that a new readiness gate for a new API group must be registered here.
+const subscriptionReadRBAC = `---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: %[1]s-{{ .Release.Namespace }}
+  namespace: %[2]q
+rules:
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["subscriptions"]
+    resourceNames: [%[3]q]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: %[1]s-{{ .Release.Namespace }}
+  namespace: %[2]q
+subjects:
+  - kind: ServiceAccount
+    name: %[1]s
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: %[1]s-{{ .Release.Namespace }}
+`
+
+// componentClusterRoleRules adds the NicClusterPolicy read used by Network
+// Operator gates. Any named Subscription read is granted separately by
+// subscriptionReadRBAC.
 func componentClusterRoleRules(componentName string) string {
-	switch componentName { //nolint:gocritic // one permission family today; kept as a switch so future readiness API groups remain explicitly allowlisted.
+	switch componentName { //nolint:gocritic // Keep component-specific permissions explicitly allowlisted here.
 	case "network-operator", "network-operator-ocp":
-		// See recipes/components/network-operator*/readiness.yaml — both
-		// gates assert on mellanox.com/v1alpha1 NicClusterPolicy.
 		return `  - apiGroups: ["mellanox.com"]
     resources: ["nicclusterpolicies"]
     verbs: ["get", "list", "watch"]

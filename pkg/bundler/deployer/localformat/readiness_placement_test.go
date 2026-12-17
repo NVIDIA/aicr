@@ -140,7 +140,7 @@ func TestReadinessGate_PlacementFromInstallTimeValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FromValues: %v", err)
 			}
-			gate, err := gatemanifest.Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:dev", []byte(gateTestYAML), config.DeployerHelm, placement)
+			gate, err := gatemanifest.Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:dev", []byte(gateTestYAML), config.DeployerHelm, placement, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}

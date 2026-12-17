@@ -5778,7 +5778,7 @@ func TestMake_OCP(t *testing.T) {
 	}
 
 	// Assert OLM components exist.
-	olmComponents := []string{"nfd-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm"}
+	olmComponents := []string{"nfd-ocp-olm", "cert-manager-ocp-olm", "gpu-operator-ocp-olm", "network-operator-ocp-olm"}
 	for _, c := range olmComponents {
 		if _, ok := dirByName[c]; !ok {
 			t.Errorf("missing OLM component directory: %s", c)
@@ -5855,6 +5855,7 @@ func TestMake_OCP(t *testing.T) {
 		templates := readTemplateFiles(t, dir)
 		assertKindInTemplates(t, olm, templates, "Subscription")
 		assertKindInTemplates(t, olm, templates, "OperatorGroup")
+		assertStockOLMReadiness(t, outDir, olm, templates["subscription.yaml"])
 	}
 
 	// Assert CR manifest content.

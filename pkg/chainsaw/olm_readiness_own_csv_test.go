@@ -22,7 +22,8 @@ import (
 )
 
 // TestOLMReadinessRequiresItsOwnCSV runs the committed network-operator-ocp-olm
-// and nfd-ocp-olm gates through the in-process evaluator. Only the CSV OLM
+// and nfd-ocp-olm fallback gates through the in-process evaluator. The bundler
+// supplies an exact-CSV check for Manual pins. For these fallbacks, only the CSV OLM
 // installed for the component's own package may satisfy a gate: a copied CSV,
 // such as cert-manager's all-namespaces one, or another operator's CSV must
 // not, while a pinned InstallPlan awaits approval (#3660).

@@ -7081,10 +7081,10 @@ ocp-inference-nim:
   015-prometheus-adapter-ocp-post/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
   README.md: fab619362b5185637ad0819f7269029b9cd946fe4d8a46bfca1112c1f864e765
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
-  bundle-info.yaml: 4f2919014200dc4a2db3407bb94851e13bfca08125e3d69d06ee96b6b56522e2
-  checksums.txt: 0851f343019864f19d0c6ed7c088c1513a90de87734cffdb903fc83000487ab0
+  bundle-info.yaml: 9dc9e55fa44fd9c43d1b45ea96227b320ee70c73ecbf042aa5b5f7f029813b35
+  checksums.txt: 537cada6c7e55b4e2729bc8a39c7bf96e8ad7a0f33ee976e9de4906adfdf776a
   deploy.sh: f3b36b6651e7aac7ae7ff7a24cd0a550bc55cb704f4dba6d7175b820d6a920f9
-  recipe.yaml: 56cde516d8faea5d858118b7071c7fc6323561590c3c48dcfdd1ef5becf2f73b
+  recipe.yaml: 47a5cb85cb0ec5f769048aeedf1979a115c1f3317664ac04a93705dc733291cb
 ocp-training:
   001-nfd-ocp-olm/Chart.yaml: af13850294d68e9730e11e9b15c329a1935088f4e07c0ffb65a6d8a5915b78e0
   001-nfd-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7156,10 +7156,10 @@ ocp-training:
   013-prometheus-adapter-ocp-post/templates/rbac.yaml: 92814ddf5e61c955d4552123c5f2985f788e223875ca04ee441547d8a53216ed
   013-prometheus-adapter-ocp-post/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
   README.md: 5b45bae0a3a900b1d01d228b7c9cc2ea2a77a5d98b12a7f789ad75ed1f9f1711
-  bundle-info.yaml: 1ecbd6560ad31f4be0456c2d39dfad730082e187b2b5766e3332aabd22016dcb
-  checksums.txt: ff20197b26fdcf06e6c64564153575640f45b324f0557d772c8bf189efe607d3
+  bundle-info.yaml: a20f0f5322927c939e9f1b4e09ad3a07fcdc259057c9aecf81ded8fcf85f898f
+  checksums.txt: b209ec9e96a0584deb5fa86dae4c68f40cf8ef31242d14f237957f351546b482
   deploy.sh: 67d0f79a101446d2d7cee417332f7505b089eb7ba3c99a3fd3ea9259d572c859
-  recipe.yaml: 44399aeb6539834ad1d83a3d02bc238e11665cf26c698ad1a50fba1384e79585
+  recipe.yaml: 7d8a94cfbe2495a59d3168ea038be778a2a644e339c6acf07043e873295d1a46
 rke2-sles:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7

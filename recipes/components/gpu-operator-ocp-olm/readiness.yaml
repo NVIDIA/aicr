@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# GPU Operator OCP OLM readiness gate.
+# Fallback readiness test for Automatic or unpinned Subscriptions.
+# The bundler generates the exact CSV check for Manual pins.
 #
-# Asserts the GPU Operator CSV has reached phase Succeeded.
-# The gate CLI owns the outer retry/poll loop; a single assert pass only
-# needs a short window to confirm the current state.
+# Checks for a Succeeded CSV in the stock GPU Operator namespace.
+# This fallback uses stock names. Supply a matching readiness test through
+# --data for fallback installs that override package or namespace.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:

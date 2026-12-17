@@ -158,10 +158,16 @@ func wrapCtxErr(ctx context.Context, activity string) error {
 // gate manifests (ServiceAccount, read-only ClusterRole + binding, a ConfigMap
 // carrying the chainsaw Test, and the gate Job) are synthesized with the
 // resolved namespace templated via {{ .Release.Namespace }} — the same
-// mechanism the pre/post manifests use — and the gate image baked in.
+// mechanism the pre/post manifests use — and the gate image baked in. The
+// built-in test for a Manual-pinned OLM Subscription uses the rendered post
+// manifest to bind the test to its exact CSV. For gates with a named
+// Subscription read, Render adds a namespaced Role and, for Argo CD, a
+// digest of the test to the Job's pod template.
 func (b *DefaultBundler) collectComponentReadiness(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
+	values map[string]map[string]any,
+	manifests map[string]map[string][]byte,
 ) (map[string]map[string][]byte, error) {
 
 	result := make(map[string]map[string][]byte)
@@ -214,16 +220,20 @@ func (b *DefaultBundler) collectComponentReadiness(
 			}
 		}
 
-		path := fmt.Sprintf("components/%s/%s", ref.Name, readinessFileName)
-		testYAML, err := recipe.GetManifestContentWithContext(ctx, provider, path)
+		gatePath := fmt.Sprintf("components/%s/%s", ref.Name, readinessFileName)
+		testYAML, err := recipe.GetManifestContentWithContext(ctx, provider, gatePath)
 		if err != nil {
 			if stderrors.Is(err, fs.ErrNotExist) {
 				continue // component ships no readiness gate; skip
 			}
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load readiness gate %s for component %s", path, ref.Name))
+				fmt.Sprintf("failed to load readiness gate %s for component %s", gatePath, ref.Name))
 		}
 
+		testYAML, subscriptionRead, err := pinOLMReadiness(ctx, ref, gatePath, testYAML, values[ref.Name], manifests[ref.Name])
+		if err != nil {
+			return nil, err
+		}
 		if err = validateReadinessTestYAML(ref.Name, testYAML); err != nil {
 			return nil, err
 		}
@@ -232,7 +242,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		if err != nil {
 			return nil, err
 		}
-		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement)
+		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement, subscriptionRead)
 		if genErr != nil {
 			return nil, genErr
 		}

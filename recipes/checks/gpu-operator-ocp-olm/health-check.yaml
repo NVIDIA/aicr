@@ -15,7 +15,8 @@
 # GPU Operator OCP OLM Health Check — intentionally a no-op.
 #
 # OLM operator readiness is verified at deploy time by the bundler's
-# --readiness-hooks gate (components/gpu-operator-ocp-olm/readiness.yaml).
+# --readiness-hooks gate. The bundler generates an exact-CSV check for
+# a Manual pin. The fallback is components/gpu-operator-ocp-olm/readiness.yaml.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
