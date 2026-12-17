@@ -15,7 +15,6 @@
 package recipe
 
 import (
-	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -295,21 +294,6 @@ func readManifest(ctx context.Context, provider DataProvider, file string) (data
 			"failed to read manifest file "+file)
 	}
 	return data, true, nil
-}
-
-// ManifestCRDNames returns the metadata.name of every CustomResourceDefinition
-// document in the manifest data, which file names in an error. A file that
-// holds a template action and names the CRD kind is an error: it is rendered
-// later, from values the file does not hold, so its bytes are no proof of
-// which CRDs it installs.
-func ManifestCRDNames(data []byte, file string) ([]string, error) {
-	if bytes.Contains(data, []byte("{{")) && bytes.Contains(data, []byte(crdKind)) {
-		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("manifest file %s names a CustomResourceDefinition and holds template actions, so "+
-				"which CRDs it installs is not known until it renders", file),
-			map[string]any{ctxKeyFile: file})
-	}
-	return scanCRDNames(data, file)
 }
 
 // scanCRDNames returns the metadata.name of every CustomResourceDefinition

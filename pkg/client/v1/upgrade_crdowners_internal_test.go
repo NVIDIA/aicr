@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/upgrade"
@@ -46,7 +47,9 @@ func crdManifest(name string) []byte {
 }
 
 // manifestSource is a recipe source that adds files to the embedded catalog.
-// An external directory has to carry a registry, so it copies the embedded one.
+// An external directory has to carry a registry, so it copies the embedded one,
+// with any registry entries files gives under recipe.RegistryFileName appended
+// to its component list.
 func manifestSource(t *testing.T, files map[string][]byte) *RecipeSourceOption {
 	t.Helper()
 	registry, err := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "").
@@ -54,7 +57,7 @@ func manifestSource(t *testing.T, files map[string][]byte) *RecipeSourceOption {
 	if err != nil {
 		t.Fatalf("setup: read registry: %v", err)
 	}
-	files[recipe.RegistryFileName] = registry
+	files[recipe.RegistryFileName] = append(registry, files[recipe.RegistryFileName]...)
 	source := FilesystemSource(providertest.WriteDir(t, files))
 
 	return &source
@@ -204,6 +207,25 @@ func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string, 
 		{Name: "example-gateway-post", Component: "example-gateway", Namespace: "bundled-gateway",
 			Path: "003-example-gateway-post"},
 	}
+	if deployer == "flux" {
+		// Every release of a Flux bundle has the HelmRelease and the chart
+		// helm-controller renders its templates from.
+		for i := range releases {
+			releases[i].Manifest = path.Join(releases[i].Path, "helmrelease.yaml")
+			for name, content := range map[string]string{
+				"helmrelease.yaml": "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nspec: {}\n",
+				"Chart.yaml":       "apiVersion: v2\nname: " + releases[i].Name + "\nversion: 0.0.0-dev\n",
+			} {
+				file := filepath.Join(dir, releases[i].Path, name)
+				if err = os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				if err = os.WriteFile(file, []byte(content), 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+		}
+	}
 	for i, release := range []bundleinfo.Release{releases[0], releases[2]} {
 		if files[i] == "" {
 			continue
@@ -295,8 +317,11 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		want     [2]string
 		// static gives the conditional files no template action.
 		static bool
-		// unread is a bundle holding a templated file that names a CRD.
-		unread bool
+		// dynamic hands the bundler --dynamic paths, which Flux moves into a
+		// ConfigMap the HelmRelease reads through valuesFrom.
+		dynamic map[string][]string
+		// unread is the reason a bundle leaves the section unchecked.
+		unread string
 	}{
 		{name: "helm", deployer: bundleconfig.DeployerHelm, want: [2]string{"example-crds", "example-gateway-post"}},
 		{name: "helmfile", deployer: bundleconfig.DeployerHelmfile,
@@ -306,7 +331,10 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		{name: "fleet", deployer: bundleconfig.DeployerFleet, want: [2]string{"example-crds", "example-gateway-post"}},
 		{name: "flux", deployer: bundleconfig.DeployerFlux, static: true,
 			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
-		{name: "flux with a templated CRD file", deployer: bundleconfig.DeployerFlux, unread: true},
+		{name: "flux with a templated CRD file", deployer: bundleconfig.DeployerFlux,
+			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
+		{name: "flux with values a ConfigMap supplies", deployer: bundleconfig.DeployerFlux,
+			dynamic: map[string][]string{"example-crds": {"region"}}, unread: "valuesFrom"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -317,12 +345,18 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			if tt.static {
 				conditional = []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: conditional\n")
 			}
-			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+			files := map[string][]byte{
 				crdsOnlyManifest:       crdManifest("widgets.example.io"),
 				conditionalManifest:    conditional,
 				conditionalPreManifest: conditional,
 				gatewayManifest:        crdManifest("routes.example.io"),
-			})}
+			}
+			if tt.dynamic != nil {
+				// The bundler takes --dynamic paths of registry components only.
+				files[recipe.RegistryFileName] = []byte("  - name: example-crds\n    displayName: Example CRDs\n" +
+					"    class: ops\n    helm:\n      defaultNamespace: example-system\n")
+			}
+			f := &fakeCluster{source: manifestSource(t, files)}
 			recipePath := filepath.Join(t.TempDir(), "to.yaml")
 			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
 				"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
@@ -341,7 +375,8 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			}
 			bundle := t.TempDir()
 			artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
-				Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(tt.deployer)), OutputDir: bundle,
+				Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(tt.deployer),
+					bundleconfig.WithDynamicValues(tt.dynamic)), OutputDir: bundle,
 			})
 			if err != nil || artifact.HasErrors() {
 				t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
@@ -352,12 +387,11 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
-			if tt.unread {
-				unread := !report.CRDOwners.Checked &&
-					strings.Contains(report.CRDOwners.Reason, "not known until it renders")
+			if tt.unread != "" {
+				unread := !report.CRDOwners.Checked && strings.Contains(report.CRDOwners.Reason, tt.unread)
 				if !unread || len(f.crdOpts) != 0 {
-					t.Errorf("CRDOwners = %+v after %d reads, want not checked for a templated file and no read",
-						report.CRDOwners, len(f.crdOpts))
+					t.Errorf("CRDOwners = %+v after %d reads, want not checked naming %q and no read",
+						report.CRDOwners, len(f.crdOpts), tt.unread)
 				}
 				return
 			}
@@ -575,10 +609,12 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
 		// Its bytes are no proof of which CRD it installs.
-		{name: "holding a templated file that names a CRD", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
+		// A helm bundle is rendered, so template text left in one is a file
+		// that does not parse, not one still to render.
+		{name: "holding a file that does not parse", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
 			templated: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
 				"metadata:\n  name: {{ .Values.crdName }}\n",
-			wantReason: "not known until it renders"},
+			wantReason: "example-crds installs cannot be read"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -782,12 +818,13 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 		name     string
 		deployer inventory.Deployer
 		file     string
+		input    *manifest.RenderInput
 		want     string
 	}{
 		{name: "flux reads the nested file by its catalog path", deployer: inventory.DeployerFlux,
-			file: nested, want: "nested.example.io"},
+			file: nested, input: &manifest.RenderInput{}, want: "nested.example.io"},
 		{name: "flux reads the top-level file by its catalog path", deployer: inventory.DeployerFlux,
-			file: "crds.yaml", want: "top.example.io"},
+			file: "crds.yaml", input: &manifest.RenderInput{}, want: "top.example.io"},
 		{name: "helm reads the file by its name", deployer: inventory.DeployerHelm,
 			file: nested, want: "top.example.io"},
 	}
@@ -807,7 +844,7 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 				}
 			}
 
-			got, err := bundledCRDNames(t.Context(), dir, tt.deployer, release, "example-gateway", tt.file)
+			got, err := bundledCRDNames(t.Context(), dir, tt.deployer, release, "example-gateway", tt.file, tt.input)
 			if err != nil {
 				t.Fatalf("bundledCRDNames: %v", err)
 			}

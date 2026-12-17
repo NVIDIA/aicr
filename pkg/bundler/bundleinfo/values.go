@@ -264,6 +264,15 @@ func readValuesFile(dir, relDir, name string) (map[string]any, bool, error) {
 	return values, true, nil
 }
 
+// ReadHelmReleaseValues returns spec.values of the HelmRelease (flux) at
+// manifest, a path inside the bundle at dir, failing as ReadReleaseValues
+// does for one: ErrCodeInvalidRequest for a missing or malformed manifest,
+// and ErrCodeUnavailable for one that also takes values through
+// spec.valuesFrom, which a ConfigMap completes at install time.
+func ReadHelmReleaseValues(dir, manifest string) (map[string]any, error) {
+	return readManifestValues(dir, manifest)
+}
+
 // readManifestValues pulls spec.values out of the HelmRelease (flux) the
 // record names. Only that one path is read: the manifest is a deployer
 // resource whose remaining fields this package has no business interpreting.
