@@ -23,6 +23,8 @@ import (
 	"strings"
 	"unicode"
 
+	"gopkg.in/yaml.v3"
+
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
@@ -230,11 +232,21 @@ func (v *Validator) resolveScaleScenarios(
 		}
 		byHash[hash] = s.entry.Name
 	}
-	if total > defaults.ConfigMapMaxBytes {
+	// Measured on what will actually be written, not on the definitions
+	// alone: they travel nested inside the validation input, each under a
+	// name and a digest, beside everything else the input carries. Summing
+	// the definitions passes a selection the ConfigMap then refuses — and
+	// that refusal lands inside prepareCluster, after the namespace, the
+	// service account and the cluster-admin binding already exist. This is
+	// the check that promises nothing is created first.
+	if written, marshalErr := yaml.Marshal(withScaleScenarioInputs(validationInput, scenarios)); marshalErr != nil {
+		problems = append(problems, "selected scale scenarios could not be serialized: "+marshalErr.Error())
+	} else if len(written) > defaults.ConfigMapMaxBytes {
 		problems = append(problems, fmt.Sprintf(
-			"selected scale scenarios total %d bytes, above the %d-byte ConfigMap limit a run transports them in; "+
-				"select fewer scenarios or shrink their load, runner config or referenced runner config",
-			total, defaults.ConfigMapMaxBytes))
+			"the validation input carrying the selected scale scenarios is %d bytes (the scenarios themselves %d), "+
+				"above the %d-byte ConfigMap limit a run transports them in; select fewer scenarios or shrink "+
+				"their load, runner config or referenced runner config",
+			len(written), total, defaults.ConfigMapMaxBytes))
 	}
 
 	if len(problems) > 0 {

@@ -151,9 +151,22 @@ func BuildScaleJobPlan(e ScaleEntry, opts ScaleJobOptions) (JobPlan, error) {
 		return JobPlan{}, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("scale check %q: %s", e.Name, problem))
 	}
-	if strings.TrimSpace(opts.Image) == "" {
-		return JobPlan{}, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("scale check %q: no runner image: the caller resolves the runner's image before planning its Job", e.Name))
+	// Each of these decides something about a pod that patches real
+	// workloads, and each has a harmful default rather than an obvious one:
+	// an unset service account runs the runner as the namespace's `default`
+	// identity, and an unset run ID names no load namespace the orchestrator
+	// or `aicr sweep` can reclaim afterwards. An external controller is the
+	// documented caller, so none of them may be left to a zero value.
+	for _, required := range []struct{ what, value string }{
+		{"runner image: the caller resolves the runner's image before planning its Job", opts.Image},
+		{"namespace to run in", opts.Namespace},
+		{"service account: an unset one runs the runner under the namespace's default identity", opts.ServiceAccount},
+		{"run ID: it names the load namespaces the run creates, and is how they are reclaimed", opts.RunID},
+	} {
+		if strings.TrimSpace(required.value) == "" {
+			return JobPlan{}, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("scale check %q: no %s", e.Name, required.what))
+		}
 	}
 	affinity, err := scaleRunnerAffinity(e.Name, opts.RunnerNodeSelector)
 	if err != nil {
