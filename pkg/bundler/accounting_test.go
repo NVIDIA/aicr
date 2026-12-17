@@ -177,6 +177,7 @@ func TestEnforceAccountingOwnershipWarnsForLegacyOverride(t *testing.T) {
 
 				t.Fatalf("warnings = %v, want legacy accounting deprecation", r.warnings)
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnSlurmAccountingOverrideDeprecated, component: slinkySlurmComponentName})
 		})
 	}
 }

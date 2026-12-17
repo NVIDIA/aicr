@@ -2407,7 +2407,7 @@ components:
 | Field | Required | Notes |
 |-------|----------|-------|
 | `function` | yes | Must match a name registered in `pkg/bundler/validations/checks.go::init()` |
-| `severity` | yes | `error` stops the bundle; `warning` (the default for any unrecognized value) appends to the deployment notes; `info` logs only |
+| `severity` | no | `error` stops the bundle; `warning` (the default for an empty or unrecognized value) appends to the deployment notes and records a coded `bundle-info.yaml` warning; `info` logs only |
 | `conditions` | no | Keys are criteria fields from `pkg/recipe/criteria.go`. Empty = always runs |
 | `message` | no | Actionable detail appended to function output |
 
@@ -2423,7 +2423,7 @@ check — a returned `error` is never silently dropped:
 | Severity | Warnings become | Errors become |
 |----------|-----------------|---------------|
 | `error` | blocking errors | blocking errors |
-| `warning` | deployment notes | blocking errors |
+| `warning` | deployment notes and coded `bundle-info.yaml` warnings | blocking errors |
 | `info` | `slog.Info` only | `slog.Info` only |
 
 `info` is for an advisory that is true of a valid configuration — something the
@@ -2498,6 +2498,17 @@ type ValidationFunc func(
 1. Implement in `pkg/bundler/validations/checks.go` matching `ValidationFunc`.
 2. Register: `registerCheck("CheckMyCondition", CheckMyCondition)` in `init()`.
 3. Wire into a component's `validations:` block in `registry.yaml`.
+   A check wired at `warning` severity, or with an empty or unrecognized
+   one, also needs its own code: add the
+   constant and its `warningCatalog` description and map the function in
+   `builtInValidationCodes` (all in `pkg/bundler/warnings.go`), list the code
+   in `wantWarningCodes` and the function and code in the `builtIns` table of
+   `TestRecordValidationFindings` (both in `pkg/bundler/warnings_test.go`),
+   and add a row to
+   [Bundle warning codes](../user/bundling.md#bundle-warning-codes).
+   `TestStockWarningValidationsHaveCodes`, `TestWarningCatalog`,
+   `TestRecordValidationFindings` and `TestBundleWarningCodesDocumented` each
+   fail until their own part is done.
 4. Add a table-driven test in `checks_test.go` exercising every condition branch with synthetic `RecipeResult` and `bundlerConfig`. No cluster, no network.
 
 ### Common pitfalls

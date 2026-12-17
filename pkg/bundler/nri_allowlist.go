@@ -79,7 +79,7 @@ func (r *bundleRun) warnNRIManagementAllowlist(recipeResult *recipe.RecipeResult
 	slog.Warn(warning,
 		"component", gpuOperatorComponentName,
 		"namespaces", orphaned)
-	r.appendWarning(warning)
+	r.appendWarning(warnNRIManagementNamespaceOrphaned, gpuOperatorComponentName, warning)
 }
 
 // nriManagementNamespaces returns the sorted, de-duplicated namespaces listed

@@ -95,8 +95,7 @@ func init() {
 // registerCheck is a helper to register validation functions from checks.go.
 // It's called from init() to auto-register functions.
 func registerCheck(name string, fn ValidationFunc) {
-	// Use Register which will initialize the registry if needed
-	Register(name, fn)
+	register(name, fn, true)
 }
 
 // CheckWorkloadSelectorMissing checks if workload-selector is missing when conditions are met.
