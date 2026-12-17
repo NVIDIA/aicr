@@ -66,6 +66,12 @@ prometheusOperator:
     enabled: false
   tls:
     enabled: false
+  # The 88.x default. From 90.0.0 the chart stops excluding service account
+  # token Secrets, so that a change to the token Secret the control-plane
+  # ServiceMonitors use triggers a reconcile. Those ServiceMonitors are off,
+  # so the operator keeps watching the Secrets it watched on 88.x. Drop this
+  # if they are turned back on.
+  secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=kubernetes.io/service-account-token,type!=helm.sh/release.v1"
   resources:
     requests:
       cpu: 50m

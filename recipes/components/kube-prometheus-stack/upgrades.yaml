@@ -178,7 +178,8 @@ transitions:
       with a token Secret the chart creates, which AICR's values turn off
       because those ServiceMonitors are off, renames only values under
       them, and stops the operator's Secret field selector excluding
-      service account tokens. 91.x and 93.x upgrade prometheus-operator
+      service account tokens, which AICR's values set back to the 88.x
+      default. 91.x and 93.x upgrade prometheus-operator
       (v0.94.0, v0.95.1), replace the operator ClusterRole's wildcard verbs
       with named ones, drop its delete on pods, and ask only for the
       matching CRDs to be applied first, which prometheus-operator-crds
@@ -191,10 +192,10 @@ transitions:
       v3.15.0 to v3.17.0 release notes change nothing in scraping or in the
       PromQL results prometheus-adapter reads. Rendering 88.6.5 and 96.2.1
       with the values of the Kind, EKS Run:ai, EKS, GKE, AKS and NVKE GB200
-      bundles gives the same eleven objects, differing only in the operator,
-      config-reloader, Prometheus and Thanos images, the operator
-      ClusterRole, the Secret field selector and the nodeSelector, and no
-      value path AICR sets is renamed or removed.
+      bundles gives the same eleven objects, differing, besides chart version
+      labels, only in the operator, config-reloader, Prometheus and Thanos
+      images, the operator ClusterRole and the nodeSelector, and no value
+      path AICR sets is renamed or removed.
     summary: >-
       Prometheus moves to v3.17.0 and the operator to v0.95.2. The operator's
       ClusterRole names its verbs instead of granting all of them and no

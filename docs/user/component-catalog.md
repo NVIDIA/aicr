@@ -5183,7 +5183,10 @@ first, as the bundle's dependency order already does. What changes:
   render until it sets `createTokenSecret: true` or gives each control-plane
   ServiceMonitor an `authorization` of its own, as the chart's
   [UPGRADE.md](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md#from-89x-to-90x)
-  describes.
+  describes. AICR's values also keep the operator's `88.x`
+  `secretFieldSelector`, which leaves token Secrets out of its watch; such an
+  overlay should drop it too, so that a change to the token triggers a
+  reconcile.
 - A private registry that mirrors the stack's images needs the new tags before
   the upgrade. [`aicr mirror list`](air-gap-mirror.md) run against the new
   recipe includes them.
