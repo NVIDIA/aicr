@@ -341,8 +341,9 @@ IMAGE=ghcr.io/nvidia/aicr-validators/aiperf-bench
 /tmp/grype-vex "${IMAGE}:edge-amd64" \
   --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
 
-# ...or the commit the last weekly scan ran on (no image if that push was docs-only)
+# ...or the commit the last scheduled weekly scan ran on (no image if that push was docs-only)
 SHA=$(gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml \
+      --branch main --event schedule \
       --limit 1 --json headSha --jq '.[0].headSha')
 /tmp/grype-vex "${IMAGE}:sha-${SHA}-amd64" \
   --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
@@ -491,15 +492,23 @@ After deleting, re-run the scans for **all** covered images and confirm
 the vex-suppressed counts still match the latest CI run for the
 statements that remain (deleting must be count-neutral).
 
-When the scans are of on-push images, this comparison is also what shows
-they agree with the weekly scan's image. A statement that applied to the
-weekly image but has no row in the on-push scan makes the counts
-disagree, and the on-push scan alone would have it deleted. When they
-disagree, do not delete on that evidence: dispatch the scan on the branch
-carrying the deletion (`gh workflow run "Weekly Image Vulnerability Scan"
---repo NVIDIA/aicr --ref <branch>`), and delete only when its job summary
-shows the VEX-suppressed rows you predicted and none of the removed IDs
-among its HIGH+ findings.
+When the scans are of on-push images, a matching count does not make a
+deletion safe. An on-push image can lack a finding the weekly scan's
+image still has, and a swap (the weekly image suppressing one finding,
+the on-push image another) leaves the count unchanged. So confirm every
+deletion made on on-push evidence, for each architecture:
+
+- **amd64:** dispatch the scan on the branch carrying the deletion
+  (`gh workflow run "Weekly Image Vulnerability Scan" --repo NVIDIA/aicr
+  --ref <branch>`). Delete only when its job summary shows the
+  VEX-suppressed rows you predicted and none of the removed IDs among
+  its HIGH+ findings.
+- **arm64:** the weekly scan reads only the amd64 image
+  (`arm64-aiperf-bench-is-never-scanned` in `vex-state.yaml`), so its
+  summary says nothing about arm64. Build the image with the recipe above
+  using `--platform linux/arm64`, scan it, and delete only when it shows
+  the same: the predicted VEX-suppressed rows and none of the removed IDs
+  among its matches.
 
 The workflow counts suppressed **rows**, not statements: a statement
 whose CVE matches two packages counts twice. Revision 14's 18 statements
