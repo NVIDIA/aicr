@@ -1258,10 +1258,10 @@ before any Job could exist; if any scenario is rejected, none is printed, becaus
 the preflight aggregates every problem and returns before it logs. On a live run
 the blocks are preceded by a warning that a live run executes the scenarios
 below, disrupting the workloads they name. A live run also requires the
-environment the measurement was taken in to be named, which no CLI flag sets
-yet: today the warning and the blocks are reachable from the Go SDK's
-`WithScaleEnvironment`, while `aicr validate --phase scale --no-cluster`
-prints the blocks without the warning, having performed nothing. The block itself holds the scenario
+environment the measurement was taken in to be named, with `--environment` or
+`aicr.WithValidationScaleEnvironment`; `aicr validate --phase scale
+--no-cluster` prints the same blocks without the warning, having performed
+nothing. The block itself holds the scenario
 name, its effective-definition digest, the runner and interpretation version,
 the observation window, and each operation with the namespace, kind and name
 it would act on (a scenario that declares none says so, and prints no

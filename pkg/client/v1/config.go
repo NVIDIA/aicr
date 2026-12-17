@@ -596,9 +596,10 @@ type ValidateSettings struct {
 
 	// ScaleEnvironment is spec.validate.scale.environment and
 	// ScaleRunnerNodeSelector is spec.validate.scale.runnerNodeSelector, both
-	// verbatim. They reach Client.ValidateScale through
-	// WithValidationScaleEnvironment and
-	// WithValidationScaleRunnerNodeSelector, and no other phase reads either.
+	// verbatim. They reach the run through WithValidationScaleEnvironment and
+	// WithValidationScaleRunnerNodeSelector, and the scale phase alone reads
+	// them: every entry point taking ValidateOptions forwards both, so a
+	// preflight is judged on the values the run it precedes will use.
 	ScaleEnvironment        string
 	ScaleRunnerNodeSelector map[string]string
 }

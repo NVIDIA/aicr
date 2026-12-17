@@ -201,6 +201,15 @@ func (v *Validator) resolveScaleScenarios(
 		problems = append(problems, "a scale run does not take the validator node selector: "+
 			"use the scale runner node selector, which places the runner pod alone")
 	}
+	// Rejected here as well as in the CLI, so the SDK says the same thing.
+	// A bundle only feeds the secondary-network-attachment check, which no
+	// scale run reaches, and an option that fails loudly on one surface and
+	// is dropped on the other is the asymmetry the check above exists to
+	// avoid.
+	if strings.TrimSpace(v.bundleDir) != "" {
+		problems = append(problems, "a scale run does not take a bundle: it only feeds the "+
+			"secondary-network-attachment check, which the scale phase never runs")
+	}
 	for _, u := range cat.UnmatchedScaleChecks(validationInput) {
 		if u.OtherPhase != "" {
 			problems = append(problems, fmt.Sprintf(
