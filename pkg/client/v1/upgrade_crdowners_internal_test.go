@@ -393,7 +393,7 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
 		{name: "flux with values a ConfigMap supplies", deployer: bundleconfig.DeployerFlux,
 			dynamic: map[string][]string{"example-crds": {"region"}},
-			unread:  "which a ConfigMap completes at install time"},
+			unread:  "which helm-controller reads from a ConfigMap or Secret"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
