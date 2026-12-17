@@ -15,17 +15,37 @@
 name: Argo CD Readiness Upgrade E2E
 
 on:
-  pull_request:
+  push:
     branches: [main]
-    paths:
+    paths: &paths
       - '.github/workflows/argocd-readiness-upgrade-e2e.yaml'
+      - '.github/actions/load-versions/**'
+      - '.github/actions/prep-kind-runner/**'
+      - '.github/actions/setup-build-tools/**'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.settings.yaml'
+      - '.go-version'
+      - 'go.mod'
+      - 'go.sum'
       - 'pkg/bundler/readiness.go'
       - 'pkg/bundler/gatemanifest/**'
       - 'pkg/bundler/deployer/argocd/**'
       - 'pkg/bundler/deployer/argocdhelm/**'
       - 'pkg/bundler/deployer/localformat/**'
+      - 'recipes/registry.yaml'
+      - 'recipes/components/gpu-operator/**'
+      - 'recipes/overlays/base.yaml'
+      - 'recipes/overlays/eks.yaml'
+      - 'recipes/overlays/eks-training.yaml'
+      - 'recipes/overlays/h100-eks-training.yaml'
+      - 'recipes/overlays/h100-eks-ubuntu-training.yaml'
+      - 'recipes/mixins/os-ubuntu.yaml'
       - 'tests/e2e/argocd-readiness-upgrade/**'
+  pull_request:
+    branches: [main]
+    paths: *paths
   workflow_dispatch: {}
 
 permissions:
@@ -36,7 +56,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  route:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: argocd-readiness
+
   test:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

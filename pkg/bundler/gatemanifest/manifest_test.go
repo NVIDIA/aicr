@@ -160,8 +160,46 @@ func TestRender_ArgoCDJobRevision(t *testing.T) {
 					}
 				})
 			}
-			if got := job(strings.Repeat("x", 60), "img:v1", validReadinessTestYAML, Placement{}).Name; len(got) != jobNameLimit {
-				t.Errorf("long Job name %q is not bounded to %d chars", got, jobNameLimit)
+			if got := job(strings.Repeat("x", 60), "img:v1", validReadinessTestYAML, Placement{}).Name; len(got) != defaults.MaxK8sNameLength {
+				t.Errorf("long Job name %q is not bounded to %d chars", got, defaults.MaxK8sNameLength)
+			}
+		})
+	}
+}
+
+func TestRender_ArgoCDTestPayloadIdentity(t *testing.T) {
+	const component = "gpu-operator"
+	payload := validReadinessTestYAML + "# {{ literal template syntax }}\n"
+	render := func(t *testing.T, image, test string) corev1.ConfigMap {
+		t.Helper()
+		rendered, err := Render(component, image, []byte(test), config.DeployerArgoCD, Placement{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cm := decodeGateObject[corev1.ConfigMap](t, rendered, "ConfigMap")
+		job := decodeGateJob(t, rendered)
+		if cm.Immutable == nil || !*cm.Immutable || string(cm.BinaryData[component+".yaml"]) != test {
+			t.Fatalf("ConfigMap %q does not contain the exact immutable test payload", cm.Name)
+		}
+		volumes := job.Spec.Template.Spec.Volumes
+		if len(volumes) != 1 || volumes[0].ConfigMap == nil || volumes[0].ConfigMap.Name != cm.Name {
+			t.Fatalf("Job %q does not mount ConfigMap %q: %+v", job.Name, cm.Name, volumes)
+		}
+		return cm
+	}
+	base := render(t, "img:v1", payload)
+	for _, tt := range []struct {
+		name, image, test string
+		wantSameMap       bool
+	}{
+		{name: "unchanged", image: "img:v1", test: payload, wantSameMap: true},
+		{name: "image change", image: "img:v2", test: payload, wantSameMap: true},
+		{name: "test change", image: "img:v1", test: payload + "# new revision\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render(t, tt.image, tt.test)
+			if (got.Name == base.Name) != tt.wantSameMap {
+				t.Errorf("ConfigMap %q vs %q, want same name = %v", got.Name, base.Name, tt.wantSameMap)
 			}
 		})
 	}
@@ -192,19 +230,24 @@ func renderedGateJob(t *testing.T, sched Scheduling) (batchv1.Job, string) {
 
 func decodeGateJob(t *testing.T, manifest []byte) batchv1.Job {
 	t.Helper()
+	return decodeGateObject[batchv1.Job](t, manifest, "Job")
+}
+
+func decodeGateObject[T any](t *testing.T, manifest []byte, kind string) T {
+	t.Helper()
+	var obj T
 	resolved := strings.ReplaceAll(string(manifest), "{{ .Release.Namespace }}", "gpu-operator")
 	for _, doc := range strings.Split(resolved, "\n---\n") {
-		if !strings.Contains(doc, "\nkind: Job\n") {
+		if !strings.Contains(doc, "\nkind: "+kind+"\n") {
 			continue
 		}
-		var job batchv1.Job
-		if err := yaml.UnmarshalStrict([]byte(doc), &job); err != nil {
-			t.Fatalf("decode Job: %v\n%s", err, doc)
+		if err := yaml.UnmarshalStrict([]byte(doc), &obj); err != nil {
+			t.Fatalf("decode %s: %v\n%s", kind, err, doc)
 		}
-		return job
+		return obj
 	}
-	t.Fatalf("no Job document in manifest:\n%s", manifest)
-	return batchv1.Job{}
+	t.Fatalf("no %s document in manifest:\n%s", kind, manifest)
+	return obj
 }
 
 // TestNewPlacement_SystemScheduling pins #2590: the gate Job carries the

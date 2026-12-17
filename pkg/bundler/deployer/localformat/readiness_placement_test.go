@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/gatemanifest"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/helm/helmtest"
 )
 
@@ -227,39 +228,51 @@ func TestReadinessGate_ArgoCDJobRevisionFromValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate, err := gatemanifest.Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:dev", []byte(gateTestYAML), config.DeployerArgoCDHelm, placement)
-	if err != nil {
-		t.Fatal(err)
+	writeGate := func(t *testing.T, component, image, payload string) string {
+		t.Helper()
+		gate, err := gatemanifest.Render(component, image, []byte(payload), config.DeployerArgoCDHelm, placement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outDir := t.TempDir()
+		result, err := localformat.Write(t.Context(), localformat.Options{
+			OutputDir: outDir,
+			Components: []localformat.Component{{
+				Name:       component,
+				Namespace:  "gpu-operator",
+				ChartName:  "gpu-operator",
+				Version:    "v26.7.2",
+				Repository: "https://helm.ngc.nvidia.com/nvidia",
+			}},
+			ComponentReadiness: map[string]map[string][]byte{component: {"readiness.yaml": gate}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Folders) != 2 {
+			t.Fatalf("Write: got %d folders, want 2", len(result.Folders))
+		}
+		return filepath.Join(outDir, result.Folders[1].Dir)
 	}
-	outDir := t.TempDir()
-	result, err := localformat.Write(t.Context(), localformat.Options{
-		OutputDir: outDir,
-		Components: []localformat.Component{{
-			Name:       "gpu-operator",
-			Namespace:  "gpu-operator",
-			ChartName:  "gpu-operator",
-			Version:    "v26.7.2",
-			Repository: "https://helm.ngc.nvidia.com/nvidia",
-		}},
-		ComponentReadiness: map[string]map[string][]byte{"gpu-operator": {"readiness.yaml": gate}},
-	})
-	if err != nil || len(result.Folders) != 2 {
-		t.Fatalf("Write: got %d folders, err = %v", len(result.Folders), err)
-	}
-	render := func(t *testing.T, args ...string) batchv1.Job {
+	render := func(t *testing.T, gateDir string, args ...string) batchv1.Job {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), readinessHelmTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "helm", append([]string{"template", "gate", ".", "--namespace", "gpu-operator"}, args...)...)
-		cmd.Dir = filepath.Join(outDir, result.Folders[1].Dir)
+		cmd.Dir = gateDir
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("helm template: %v\n%s", err, out)
 		}
 		return renderedJob(t, out)
 	}
-	const baseline = "operator.nodeSelector.pool=system"
-	base := render(t, "--set", baseline)
+	const (
+		component = "gpu-operator"
+		image     = "ghcr.io/nvidia/aicr-gate:dev"
+		baseline  = "operator.nodeSelector.pool=system"
+	)
+	gateDir := writeGate(t, component, image, gateTestYAML)
+	base := render(t, gateDir, "--set", baseline)
 	if base.Spec.Template.Spec.NodeSelector["pool"] != "system" || !strings.HasPrefix(base.Name, "gpu-operator-readiness-gate-") {
 		t.Fatalf("baseline gate %q has node selector %v", base.Name, base.Spec.Template.Spec.NodeSelector)
 	}
@@ -276,7 +289,7 @@ func TestReadinessGate_ArgoCDJobRevisionFromValues(t *testing.T) {
 		{name: "keyed toleration", set: baseline + ",operator.tolerations[0].key=dedicated,operator.tolerations[0].operator=Exists"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := render(t, "--set", tt.set)
+			got := render(t, gateDir, "--set", tt.set)
 			if (got.Name == base.Name) != tt.same {
 				t.Errorf("Job %q vs %q, want same name = %v", got.Name, base.Name, tt.same)
 			}
@@ -285,6 +298,30 @@ func TestReadinessGate_ArgoCDJobRevisionFromValues(t *testing.T) {
 			}
 		})
 	}
+	t.Run("empty selector matches absent", func(t *testing.T) {
+		absent := render(t, gateDir)
+		empty := render(t, gateDir, "--set-json", "operator.nodeSelector={}")
+		if empty.Name != absent.Name || !reflect.DeepEqual(empty.Spec.Template, absent.Spec.Template) {
+			t.Errorf("absent and empty selectors must render the same Job: %s vs %s", absent.Name, empty.Name)
+		}
+	})
+	for _, tt := range []struct{ name, image, test string }{
+		{name: "changed image", image: image + "-new", test: gateTestYAML},
+		{name: "changed test", image: image, test: gateTestYAML + "# new revision\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render(t, writeGate(t, component, tt.image, tt.test), "--set", baseline)
+			if got.Name == base.Name {
+				t.Errorf("changed inputs kept the Job name %q", got.Name)
+			}
+		})
+	}
+	t.Run("long name", func(t *testing.T) {
+		got := render(t, writeGate(t, strings.Repeat("x", 60), image, gateTestYAML), "--set", baseline)
+		if len(got.Name) != defaults.MaxK8sNameLength {
+			t.Errorf("Job name %q has length %d, want %d", got.Name, len(got.Name), defaults.MaxK8sNameLength)
+		}
+	})
 }
 
 func renderedJob(t *testing.T, rendered []byte) batchv1.Job {

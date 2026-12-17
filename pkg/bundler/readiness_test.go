@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
 )
 
 const validReadinessTestYAML = `apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -275,18 +276,26 @@ func TestCollectComponentReadiness(t *testing.T) {
 			t.Fatal("network-operator readiness manifest missing — recipes/components/network-operator/readiness.yaml not shipped?")
 		}
 		body := string(manifests[readinessManifestKey])
-		for _, want := range []string{
-			"kind: NicClusterPolicy",
-			"apiVersion: mellanox.com/v1alpha1",
-			"state: ready",
-			// RBAC for the NCP read must be granted by the gate ClusterRole,
-			// narrowed to the nicclusterpolicies resource (least privilege).
-			`  - apiGroups: ["mellanox.com"]
+		const ncpRule = `  - apiGroups: ["mellanox.com"]
     resources: ["nicclusterpolicies"]
-    verbs: ["get", "list", "watch"]`,
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("network-operator readiness manifest missing %q:\n%s", want, body)
+    verbs: ["get", "list", "watch"]`
+		if !strings.Contains(body, ncpRule) {
+			t.Errorf("network-operator readiness manifest missing the policy read rule")
+		}
+		_, configDoc, found := strings.Cut(body, "\nkind: ConfigMap\n")
+		if !found {
+			t.Fatal("network-operator readiness ConfigMap missing")
+		}
+		configDoc, _, _ = strings.Cut(configDoc, "\n---\n")
+		configDoc = strings.ReplaceAll(configDoc, "{{ .Release.Namespace }}", "nvidia-network-operator")
+		var cm corev1.ConfigMap
+		if err := yaml.UnmarshalStrict([]byte(configDoc), &cm); err != nil {
+			t.Fatal(err)
+		}
+		test := string(cm.BinaryData["network-operator.yaml"])
+		for _, want := range []string{"kind: NicClusterPolicy", "apiVersion: mellanox.com/v1alpha1", "state: ready"} {
+			if !strings.Contains(test, want) {
+				t.Errorf("network-operator readiness test missing %q:\n%s", want, test)
 			}
 		}
 		// Match-any-by-state design: the assert must NOT pin
@@ -297,8 +306,8 @@ func TestCollectComponentReadiness(t *testing.T) {
 		// nic-cluster-policy-aks.yaml) are not confused with the
 		// pin itself.
 		pinPattern := regexp.MustCompile(`metadata:\s*\n\s+name:\s+nic-cluster-policy\b`)
-		if pinPattern.MatchString(body) {
-			t.Errorf("network-operator readiness manifest must not pin nic-cluster-policy name:\n%s", body)
+		if pinPattern.MatchString(test) {
+			t.Errorf("network-operator readiness test must not pin nic-cluster-policy name:\n%s", test)
 		}
 	})
 

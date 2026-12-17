@@ -20,6 +20,7 @@ package gatemanifest
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -53,11 +54,10 @@ type placementField struct {
 	variable string
 }
 
-const (
-	podSpecIndent = 6
-	jobNameLimit  = 63
-	revisionWidth = 12
-)
+// podSpecIndent is the column of the gate Job's pod spec fields.
+const podSpecIndent = 6
+
+const revisionWidth = 12
 
 // NewPlacement validates sched and renders it for the gate Job's pod spec.
 // Keyless tolerations are dropped after validation: an empty key matches every
@@ -203,7 +203,8 @@ func (s Scheduling) validate() error {
 // component to different namespaces (the multi-tenant --app-name case, #1011)
 // do not overwrite each other's cluster-scoped objects. For Argo CD the Job
 // name includes a revision of its spec and test data, so changing an immutable
-// field creates a new Job instead of failing server-side diff.
+// field creates a new Job instead of failing server-side diff. The Job mounts
+// an immutable ConfigMap named for its test payload.
 //
 // placement sets the gate pod's node selector and tolerations.
 func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement) ([]byte, error) {
@@ -213,14 +214,21 @@ func Render(componentName, image string, testYAML []byte, deployer config.Deploy
 	revisioned := deployer == config.DeployerArgoCD || deployer == config.DeployerArgoCDHelm
 	scheduling := placement.nodeSelector.render("nodeSelector", revisioned) + placement.tolerations.render("tolerations", revisioned)
 
-	indented := indentBlock(string(testYAML), "    ")
-
 	saName := componentName + "-readiness-gate"
 	bundleName := componentName + "-readiness-bundle"
+	var bundleData string
+	if revisioned {
+		// Keep the payload literal across bundle-time and install-time templating.
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(componentName+"\x00"+string(testYAML))))
+		bundleName = revisionNamePrefix(bundleName) + "-" + digest[:revisionWidth]
+		bundleData = fmt.Sprintf("immutable: true\nbinaryData:\n  %s.yaml: %q", componentName, base64.StdEncoding.EncodeToString(testYAML))
+	} else {
+		bundleData = fmt.Sprintf("data:\n  %s.yaml: |\n%s", componentName, indentBlock(string(testYAML), "    "))
+	}
 	spec := renderJobSpec(saName, bundleName, image, scheduling)
 	jobName, jobHeader := saName, ""
 	if revisioned {
-		jobName, jobHeader = argoJobRevision(saName, spec, indented, placement)
+		jobName, jobHeader = argoJobRevision(saName, spec, string(testYAML), placement)
 	}
 
 	var sb strings.Builder
@@ -253,7 +261,7 @@ rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
-%[5]s---
+%[4]s---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -272,17 +280,15 @@ kind: ConfigMap
 metadata:
   name: %[2]s
   namespace: {{ .Release.Namespace }}
-data:
-  %[3]s.yaml: |
-%[4]s
+%[3]s
 ---
 apiVersion: batch/v1
-kind: Job%[6]s
+kind: Job%[5]s
 metadata:
-  name: %[7]s
+  name: %[6]s
   namespace: {{ .Release.Namespace }}
-%[8]s
-%[9]s`, saName, bundleName, componentName, indented, componentClusterRoleRules(componentName),
+%[7]s
+%[8]s`, saName, bundleName, bundleData, componentClusterRoleRules(componentName),
 		jobHeader, jobName, jobMetadataAnnotations(deployer), spec)
 
 	return []byte(sb.String()), nil
@@ -336,12 +342,16 @@ func argoJobRevision(name, spec, test string, placement Placement) (jobName, hea
 			fmt.Fprintf(&inputs, " (%s | default nil)", f.variable)
 		}
 	}
-	prefix := strings.TrimRight(name[:min(len(name), jobNameLimit-revisionWidth-1)], "-.")
+	prefix := revisionNamePrefix(name)
 	if setup.Len() == 0 {
 		return prefix + "-" + digest[:revisionWidth], ""
 	}
 	return fmt.Sprintf("%s-{{`{{ list %q%s | mustToJson | sha256sum | trunc %d }}`}}",
 		prefix, digest, inputs.String(), revisionWidth), "\n# {{`" + setup.String() + "`}}"
+}
+
+func revisionNamePrefix(name string) string {
+	return strings.TrimRight(name[:min(len(name), defaults.MaxK8sNameLength-revisionWidth-1)], "-.")
 }
 
 // componentClusterRoleRules returns any component-specific ClusterRole rules
