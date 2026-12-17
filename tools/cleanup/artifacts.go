@@ -131,11 +131,13 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 		if !s.match(obj) {
 			continue
 		}
+		var delErr error
 		deleted := c.deleteObject(ctx, s.gvr.Resource, s.namespace, obj.GetName(), func(ctx context.Context) error {
-			return res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
+			delErr = res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
+			return delErr
 		})
 		if !deleted {
-			c.skip("validator artifact sweep of "+s.where()+": deleting "+obj.GetName()+" failed", nil)
+			c.skip("validator artifact sweep of "+s.where()+": deleting "+obj.GetName()+" failed", delErr)
 		}
 	}
 }

@@ -752,6 +752,9 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 			},
 			wantErr: []string{"skipped: validator artifact sweep of jobs in " + defaults.ValidationNamespace + ": listing failed (",
 				"is forbidden"},
+			wantOutput: []string{
+				`skipped="[validator artifact sweep of jobs in ` + defaults.ValidationNamespace + `: listing failed (`,
+			},
 		},
 		{
 			name: "check namespace list fails",
@@ -1310,9 +1313,9 @@ func TestRemoveValidatorArtifactsRecordsFailedDelete(t *testing.T) {
 		want string
 	}{
 		{"cluster-scoped", object("rbac.authorization.k8s.io/v1", "ClusterRole", "", "aicr-validator-run1", nil), clusterRoleGVR,
-			"validator artifact sweep of clusterroles: deleting aicr-validator-run1 failed"},
+			"validator artifact sweep of clusterroles: deleting aicr-validator-run1 failed (apiserver restarting)"},
 		{"namespaced", object("batch/v1", "Job", defaults.GPUOperatorNamespace, "aicr-run1", agent), jobGVR,
-			"validator artifact sweep of jobs in " + defaults.GPUOperatorNamespace + ": deleting aicr-run1 failed"},
+			"validator artifact sweep of jobs in " + defaults.GPUOperatorNamespace + ": deleting aicr-run1 failed (apiserver restarting)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
