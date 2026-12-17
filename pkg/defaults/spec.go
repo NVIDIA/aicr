@@ -49,4 +49,8 @@ const (
 	// GPUPresentNodeLabelKey is the node label the GPU Operator sets to "true"
 	// on every node where NFD detects an NVIDIA GPU.
 	GPUPresentNodeLabelKey = "nvidia.com/gpu.present"
+
+	// ControlPlaneNodeLabelKey is the role label kubeadm and Cluster API set
+	// on control-plane nodes. Its presence, not its value, marks the node.
+	ControlPlaneNodeLabelKey = "node-role.kubernetes.io/control-plane"
 )
