@@ -299,11 +299,11 @@ func lineParses(lines []streamLine, line int, anchors map[string]bool) bool {
 }
 
 // onlyCommentsFollow reports whether every line after line, a 1-based line
-// number in lines, is blank or a comment up to the next line that starts
-// with "---" or the end of lines.
+// number in lines, is blank or a comment up to the next line where Helm
+// starts a document with "---", or the end of lines.
 func onlyCommentsFollow(lines []streamLine, line int) bool {
 	for _, l := range lines[line:] {
-		if strings.HasPrefix(l.text, "---") {
+		if l.afterLF && strings.HasPrefix(l.text, "---") {
 			return true
 		}
 		if t := strings.TrimSpace(l.text); t != "" && !strings.HasPrefix(t, "#") {

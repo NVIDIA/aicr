@@ -314,6 +314,12 @@ func TestReadObjects(t *testing.T) {
 			roundTrip: &result{wantErr: notParsed + ", line 2 has text directly after its"},
 		},
 		{
+			name:      "comment directly after a marker before text directly after a marker after CR",
+			content:   "kind: A\n---#c: B\r---x: y\rkind: C\n",
+			wantErr:   notParsed + ", line 3 follows the comment on a",
+			roundTrip: &result{wantErr: notParsed + ", line 2 has text directly after its"},
+		},
+		{
 			name:    "comment directly after a marker before a comment after CR",
 			content: "kind: A\n---#c: B\r# d\n",
 			want:    []map[string]any{{"kind": "A"}},
