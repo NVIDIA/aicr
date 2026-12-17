@@ -264,6 +264,23 @@ type EnvironmentExtra struct {
 	// bindings are applied, as in a recipe's metadata.catalog. Nil when that
 	// catalog records no identity.
 	Catalog *CatalogIdentity `json:"catalog,omitempty"`
+
+	// Artifacts identifies the artifact inventory and bindings composed over
+	// Catalog, as in a recipe's metadata.artifacts. Nil when no artifact
+	// inventory is active.
+	Artifacts *ArtifactComposition `json:"artifacts,omitempty"`
+}
+
+// ArtifactComposition mirrors the inventoryDigest and bindingsDigest of
+// artifact.Provenance, the value a recipe records as metadata.artifacts.
+type ArtifactComposition struct {
+	// InventoryDigest is "sha256:" followed by the hex digest of the
+	// inventory file's bytes.
+	InventoryDigest string `json:"inventoryDigest"`
+
+	// BindingsDigest is "sha256:" followed by the hex digest of the
+	// canonical bindings.
+	BindingsDigest string `json:"bindingsDigest"`
 }
 
 // CatalogIdentity mirrors recipe.CatalogIdentity, the value a recipe records
