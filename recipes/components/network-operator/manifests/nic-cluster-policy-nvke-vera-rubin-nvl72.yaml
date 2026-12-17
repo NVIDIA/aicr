@@ -24,8 +24,6 @@
 #                         doc has a section headed "Never install DOCA-OFED on
 #                         these nodes". generic-gb300's policy carries it, which
 #                         is why that pair cannot be reused here.
-#   rdmaSharedDevicePlugin  The rails expose VFs through the SR-IOV device
-#                         plugin, not a shared HCA.
 #   sriov                 Vera Rubin NVL72 is ConnectX-9 and this cluster's rail
 #                         layout is unmeasured.
 apiVersion: mellanox.com/v1alpha1
@@ -141,6 +139,25 @@ spec:
             memory: 50Mi
           limits:
             memory: 500Mi
+  # East-west for nccl-all-reduce-bw-net: the host's eight ConnectX-9 rail PFs
+  # (15b3:1025), each with its own routed address. Their VFs (15b3:101e) are
+  # not selected.
+  rdmaSharedDevicePlugin:
+    image: k8s-rdma-shared-dev-plugin
+    repository: nvcr.io/nvidia/mellanox
+    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin tag=network-operator-v26.10.0
+    version: sha256:840decfffc9948c5ee2c8596fde23a1f241eb7e679a9cc9ded97fc81165d614b
+    config: |
+      {
+        "configList": [{
+          "resourceName": "rdma_shared_rails",
+          "rdmaHcaMax": 64,
+          "selectors": {
+            "vendors": ["15b3"],
+            "deviceIDs": ["1025"]
+          }
+        }]
+      }
   tolerations:
     - key: dedicated
       operator: Exists
