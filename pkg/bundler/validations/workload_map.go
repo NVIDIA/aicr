@@ -17,7 +17,6 @@ package validations
 
 import (
 	"context"
-	"slices"
 
 	"aicr.run/pkg/bundler/config"
 	aicrerrors "aicr.run/pkg/errors"
@@ -30,12 +29,10 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, componentName string, res
 	if result == nil || !checkConditions(result, conditions) {
 		return nil, nil
 	}
+	declared := declaredUnionView(result)
 	for _, name := range []string{componentName, "runai-cluster"} {
-		ref := result.GetComponentRef(name)
-		if ref == nil || componentDisabled(ref, cfg, componentOverrideKeys(name, result.DataProvider())) {
-			return nil, nil
-		}
-		if cfg != nil && len(cfg.Bundlers()) > 0 && !slices.Contains(cfg.Bundlers(), name) {
+		ref := declared.GetComponentRef(name)
+		if ref == nil || componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
 			return nil, nil
 		}
 	}

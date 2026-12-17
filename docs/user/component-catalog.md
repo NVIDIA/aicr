@@ -3188,9 +3188,10 @@ overlay's `componentRefs`:
   dependencyRefs: [prometheus-operator-crds]
 ```
 
-The exporter and ServiceMonitor are enabled by default; NKTP discovers the
-monitor. Default RBAC grants cluster-wide list/watch access, including Secrets;
-see upstream for configuration and permission scoping.
+The referenced values file enables the exporter and ServiceMonitor. NKTP
+discovers the monitor where NKTP is installed. Default RBAC grants cluster-wide
+list/watch access, including Secrets; see upstream for configuration and
+permission scoping.
 
 It cannot be bundled with `runai-cluster`, which already provides Karta, because
 both charts install the same CRD.
