@@ -101,8 +101,10 @@ func TestWorkloadMapOptInExtendsStockDynamoRecipe(t *testing.T) {
 		t.Fatal("stock leaf selects workload-map")
 	}
 	optInOverlay := RecipeMetadata{
-		Kind:       RecipeMetadataKind,
-		APIVersion: RecipeMetadataAPIVersion,
+		RecipeMetadataHeader: RecipeMetadataHeader{
+			Kind:       RecipeMetadataKind,
+			APIVersion: RecipeMetadataAPIVersion,
+		},
 		Spec: RecipeMetadataSpec{
 			Base:     stockOverlay.Metadata.Name,
 			Criteria: stockOverlay.Spec.Criteria,

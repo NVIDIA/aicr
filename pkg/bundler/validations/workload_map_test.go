@@ -114,7 +114,11 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 			if check == nil {
 				t.Fatal("ownership check not registered")
 			}
-			warnings, errs := check(context.Background(), "workload-map", tt.recipeResult, tt.bundleConfig, nil)
+			componentName := "workload-map"
+			if tt.recipeResult != nil {
+				componentName = tt.recipeResult.ComponentRefs[0].Name
+			}
+			warnings, errs := check(context.Background(), componentName, tt.recipeResult, tt.bundleConfig, nil)
 			if len(warnings) != 0 {
 				t.Fatalf("unexpected warnings: %v", warnings)
 			}
