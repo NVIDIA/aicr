@@ -85,6 +85,63 @@ func crdOwnerCluster(t *testing.T) (f *fakeCluster, to string) {
 	return &fakeCluster{source: source}, to
 }
 
+// A recipe target is rendered as the asked deployer would render it. Flux
+// takes Helm's default, under which a false installCRDs reads as unset, and
+// names the chart of a component's manifest files after its release.
+func TestUpgradeCheckCRDOwnersRendersARecipeAsTheDeployerWould(t *testing.T) {
+	t.Parallel()
+
+	gated := []byte("{{- if default true (index .Values \"example-gateway\").installCRDs }}\n" +
+		"apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+		"metadata:\n  name: {{ .Chart.Name }}.example.io\n{{- end }}\n")
+	widgets := inventory.CRDOwner{Name: "widgets.example.io", Component: "example-crds", Namespace: "example-system"}
+	tests := []struct {
+		deployer string
+		want     []inventory.CRDOwner
+	}{
+		{deployer: "helm", want: []inventory.CRDOwner{{Name: widgets.Name, Component: widgets.Component,
+			Release: "example-crds", Namespace: widgets.Namespace}}},
+		{deployer: "flux", want: []inventory.CRDOwner{
+			{Name: widgets.Name, Component: widgets.Component, Release: "example-system-example-crds",
+				Namespace: widgets.Namespace},
+			{Name: "example-gateway-post.example.io", Component: "example-gateway",
+				Release: "gateway-system-example-gateway-post", Namespace: "gateway-system"},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.deployer, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				crdsOnlyManifest: crdManifest("widgets.example.io"),
+				gatewayManifest:  gated,
+			})}
+			to := filepath.Join(t.TempDir(), "to.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+				"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+				"    manifestFiles:\n      - " + crdsOnlyManifest + "\n" +
+				"  - name: example-gateway\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+				"    version: 1.0.0\n    namespace: gateway-system\n    overrides:\n      installCRDs: false\n" +
+				"    manifestFiles:\n      - " + gatewayManifest + "\n"
+			if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
+				t.Fatalf("setup: write %s: %v", to, err)
+			}
+
+			report, err := f.client(t).UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: tt.deployer})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.CRDOwners.Checked {
+				t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
+			}
+			if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, tt.want) {
+				t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, tt.want)
+			}
+		})
+	}
+}
+
 func TestUpgradeCheckFromClusterReportsCRDOwners(t *testing.T) {
 	t.Parallel()
 

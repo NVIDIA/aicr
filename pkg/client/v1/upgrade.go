@@ -31,6 +31,8 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/flux"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -842,6 +844,39 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 	return names, nil
 }
 
+// fluxManifestRender renders a recipe's manifest files as a Flux bundle built
+// by AICR version would have helm-controller render them: each release's
+// files as one chart, named as the bundler names it and versioned with the
+// AICR build, with Helm's default.
+func fluxManifestRender(version string) recipe.ManifestRender {
+	return func(ref *recipe.ComponentRef, pre bool, values map[string]any,
+		files map[string][]byte) (map[string][]byte, error) {
+
+		chartName := flux.ManifestChartName(*ref, pre)
+		input := ref.ManifestRenderInput(values)
+		input.ChartName = chartName
+		input.ChartVersion = deployer.NormalizeChartVersion(version)
+		input.SprigDefault = true
+		chart := make(map[string][]byte, len(files))
+		for file, data := range files {
+			chart[fluxTemplateName(chartName, file)] = data
+		}
+		rendered, err := manifest.RenderChart(chart, input)
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the manifest files of component %s do not render as Flux renders release %s, "+
+					"so the CRDs they install are unknown", ref.Name, chartName), err)
+		}
+		out := make(map[string][]byte, len(files))
+		for file := range files {
+			if data, deployed := rendered[fluxTemplateName(chartName, file)]; deployed {
+				out[file] = data
+			}
+		}
+		return out, nil
+	}
+}
+
 // fluxTemplateName is the name helm-controller gives a manifest file of a
 // Flux release: its whole catalog path under the chart's templates directory.
 func fluxTemplateName(release, file string) string {
@@ -925,7 +960,11 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequ
 		}
 		owners = bundled
 	} else {
-		comps, err := to.internal.ManifestCRDs(ctx)
+		var render recipe.ManifestRender
+		if inventory.Deployer(deployer) == inventory.DeployerFlux {
+			render = fluxManifestRender(c.version)
+		}
+		comps, err := to.internal.ManifestCRDs(ctx, render)
 		if err != nil {
 			return failed(err)
 		}

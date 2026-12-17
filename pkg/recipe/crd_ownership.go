@@ -183,25 +183,36 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 	return nil
 }
 
+// ManifestRender renders the manifest files a component installs in one
+// release, its pre-manifest files when pre is set. files maps each file the
+// recipe lists to its content, and the result maps each file that deploys to
+// its rendered output; a file the result leaves out installs nothing.
+type ManifestRender func(ref *ComponentRef, pre bool, values map[string]any,
+	files map[string][]byte) (map[string][]byte, error)
+
 // ManifestCRDs returns the CustomResourceDefinitions each enabled component
 // installs from its manifest files, in component order, leaving out the
 // components that install none. It reads the files ValidateCRDOwnership reads
-// and renders each with the component's effective values, as the validator
-// does (ManifestRenderInput), so it predicts what a bundle built without
-// --set installs: a template block the values turn off installs nothing, and
-// a templated name is the one the values give.
+// and renders them with the component's effective values through render, so
+// it predicts what a bundle built without --set installs: a template block the
+// values turn off installs nothing, and a templated name is the one the values
+// give. A nil render renders each file on its own as the local deployers do
+// (ManifestRenderInput).
 //
-// A manifest file the data does not hold, one that does not render, and a
+// A manifest file the data does not hold, files that do not render, and a
 // rendered CRD without a name are errors here, where ValidateCRDOwnership
 // skips the file: a listing without that file's CRDs would pass for a
 // complete one.
-func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCRDs, error) {
+func (r *RecipeResult) ManifestCRDs(ctx context.Context, render ManifestRender) ([]inventory.ManifestCRDs, error) {
 	if r == nil {
 		return nil, nil
 	}
 	provider := r.DataProvider()
 	if provider == nil {
 		provider = defaultEmbeddedProvider
+	}
+	if render == nil {
+		render = renderEachManifest
 	}
 	var out []inventory.ManifestCRDs
 	for i := range r.ComponentRefs {
@@ -217,12 +228,11 @@ func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCR
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve the values of component "+ref.Name)
 		}
-		input := ref.ManifestRenderInput(values)
-		pre, err := renderedCRDNames(ctx, provider, ref.Name, ref.PreManifestFiles, input)
+		pre, err := renderedCRDNames(ctx, provider, ref, true, values, render)
 		if err != nil {
 			return nil, err
 		}
-		post, err := renderedCRDNames(ctx, provider, ref.Name, ref.ManifestFiles, input)
+		post, err := renderedCRDNames(ctx, provider, ref, false, values, render)
 		if err != nil {
 			return nil, err
 		}
@@ -242,13 +252,40 @@ func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCR
 	return out, nil
 }
 
-// renderedCRDNames returns the CRD names component's files install once
-// rendered with input, in file order.
-func renderedCRDNames(ctx context.Context, provider DataProvider, component string, files []string,
-	input manifest.RenderInput) ([]string, error) {
+// renderEachManifest is the local deployers' ManifestRender: each file is
+// rendered on its own with the component's ManifestRenderInput.
+func renderEachManifest(ref *ComponentRef, _ bool, values map[string]any,
+	files map[string][]byte) (map[string][]byte, error) {
 
-	var out []string
-	for _, file := range files {
+	input := ref.ManifestRenderInput(values)
+	out := make(map[string][]byte, len(files))
+	for file, data := range files {
+		rendered, err := manifest.Render(data, input)
+		if err != nil {
+			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("manifest file %s of component %s does not render with its values, "+
+					"so the CRDs it installs are unknown", file, ref.Name),
+				err, map[string]any{ctxKeyFile: file})
+		}
+		out[file] = rendered
+	}
+	return out, nil
+}
+
+// renderedCRDNames returns the CRD names the pre- or post-manifest files of
+// ref install once render renders them, in the order the recipe lists them.
+func renderedCRDNames(ctx context.Context, provider DataProvider, ref *ComponentRef, pre bool,
+	values map[string]any, render ManifestRender) ([]string, error) {
+
+	listed := ref.ManifestFiles
+	if pre {
+		listed = ref.PreManifestFiles
+	}
+	if len(listed) == 0 {
+		return nil, nil
+	}
+	files := make(map[string][]byte, len(listed))
+	for _, file := range listed {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
 		}
@@ -259,20 +296,27 @@ func renderedCRDNames(ctx context.Context, provider DataProvider, component stri
 		if !found {
 			return nil, errors.NewWithContext(errors.ErrCodeNotFound,
 				fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read against, "+
-					"so the CRDs it installs are unknown", file, component),
+					"so the CRDs it installs are unknown", file, ref.Name),
 				map[string]any{ctxKeyFile: file})
 		}
-		rendered, err := manifest.Render(data, input)
-		if err != nil {
-			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("manifest file %s of component %s does not render with its values, "+
-					"so the CRDs it installs are unknown", file, component),
-				err, map[string]any{ctxKeyFile: file})
+		files[file] = data
+	}
+	rendered, err := render(ref, pre, values, files)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the manifest files of component %s do not render with its values, so the CRDs they install are unknown",
+			ref.Name))
+	}
+	var out []string
+	for _, file := range listed {
+		data, deployed := rendered[file]
+		if !deployed {
+			continue
 		}
-		names, err := manifest.CRDNames(rendered)
+		names, err := manifest.CRDNames(data)
 		if err != nil {
 			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read", file, component),
+				fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read", file, ref.Name),
 				err, map[string]any{ctxKeyFile: file})
 		}
 		out = append(out, names...)
