@@ -15,11 +15,16 @@
 package manifest
 
 import (
+	"bytes"
+
 	"aicr.run/pkg/errors"
 )
 
 // crdKind is the kind of the objects CRDNames reads.
 const crdKind = "CustomResourceDefinition"
+
+// noValue is what text/template renders for a key a map lacks.
+const noValue = "<no value>"
 
 // CRDNames returns the metadata.name of every CustomResourceDefinition in
 // rendered manifest content, in order, reading it as ReadObjects does with
@@ -28,6 +33,10 @@ const crdKind = "CustomResourceDefinition"
 // error. A CRD without a string name is an ErrCodeInvalidRequest error, since
 // the CRDs a deployment installs would otherwise be listed short.
 func CRDNames(rendered []byte) ([]string, error) {
+	// Helm strips the "<no value>" text/template renders for an unset key
+	// from everything it installs, so a name built from one installs without
+	// it.
+	rendered = bytes.ReplaceAll(rendered, []byte(noValue), nil)
 	objects, err := ReadObjects(rendered, WithYAMLRoundTrip())
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read rendered manifests", err)

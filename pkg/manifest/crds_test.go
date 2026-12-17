@@ -46,6 +46,12 @@ func TestCRDNames(t *testing.T) {
 			want:     []string{"l.example.io"},
 		},
 		{
+			// Helm strips every "<no value>" an unset key renders as.
+			name:     "a name built from an unset key",
+			rendered: crd("<no value>widgets.example.io"),
+			want:     []string{"widgets.example.io"},
+		},
+		{
 			name:     "a CRD without a name",
 			rendered: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {}\n",
 			wantCode: errors.ErrCodeInvalidRequest,
