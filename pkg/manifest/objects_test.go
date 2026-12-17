@@ -211,6 +211,7 @@ func TestReadObjects(t *testing.T) {
 		{name: "list naming no kind", content: "items:\n- {kind: NodeWright}\n", wantErr: noKind},
 		{name: "scalar document", content: "just text\n", wantErr: notDecoded},
 		{name: "invalid YAML", content: "kind: [unclosed\n", wantErr: notParsed},
+		{name: "a key that is not a string", content: "? [a]\n: b\n", wantErr: notParsed},
 		{name: "mapping as a key", content: "kind: Skyhook\nmetadata:\n  name: {{ .Chart.Name }}\n", wantErr: notParsed},
 		{name: "empty input", content: ""},
 		{
