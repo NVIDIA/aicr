@@ -3204,9 +3204,15 @@ overlay's `componentRefs`:
 ```
 
 The referenced values file enables the exporter and ServiceMonitor. NKTP
-discovers the monitor where NKTP is installed. Default RBAC grants cluster-wide
-list/watch access, including Secrets; see upstream for configuration and
-permission scoping.
+discovers the monitor where NKTP is installed.
+
+**Privileges.** The chart binds a ClusterRole to the `dsx-workload-exporter`
+ServiceAccount in `karta-system`. By default, it grants cluster-wide list and
+watch access to all resources, including Secrets. Treat the ServiceAccount and
+the `karta-system` namespace as highly privileged. To narrow the grant, replace
+the wildcard entries in the chart's `exporter.rbac.workloadRules` with the API
+groups and resources the exporter needs to watch, including workload roots and
+their controller owners.
 
 It cannot be bundled with `runai-cluster`, which already provides Karta, because
 both charts install the same CRD.
