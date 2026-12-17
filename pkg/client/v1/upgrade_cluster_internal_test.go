@@ -680,11 +680,12 @@ func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
 
 // TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins
 // passed-over naming on removed rows: when selection picks an unstamped record
-// in the expected namespace over a genuine stamped install elsewhere, and
-// no replacement declaration joins the component, the stamped candidate
-// must not vanish without a trace. Its row reports at the selected version
-// with the passed-over release named alongside it as a diagnostic, without
-// presenting the selected version as the stamped install's.
+// in the expected namespace over a stamped install elsewhere (recorded
+// provenance, unverified), and no replacement declaration joins the
+// component, the stamped candidate must not vanish without a trace. Its
+// row reports at the selected version with the passed-over release named
+// alongside it as a diagnostic, without presenting the selected version
+// as the stamped install's.
 func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 	t.Parallel()
 
