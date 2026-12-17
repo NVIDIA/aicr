@@ -73,7 +73,7 @@ func TestCRDOwnersNameReleasesWriteEmits(t *testing.T) {
 			ref.Namespace = ref.Name
 			result := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}}
 			result.BindDataProvider(providertest.NewMap(files))
-			comps, err := result.ManifestCRDs(context.Background())
+			comps, err := result.ManifestCRDs(context.Background(), nil)
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}

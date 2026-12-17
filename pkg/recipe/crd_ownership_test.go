@@ -1523,7 +1523,7 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 				result.BindDataProvider(providertest.NewMap(files))
 			}
 
-			got, err := result.ManifestCRDs(tt.ctx)
+			got, err := result.ManifestCRDs(tt.ctx, nil)
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantText)
 				return
@@ -1556,7 +1556,7 @@ func TestEveryLeafManifestCRDsRender(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildRecipeResult(%s): %v", name, err)
 			}
-			if _, err := result.ManifestCRDs(ctx); err != nil {
+			if _, err := result.ManifestCRDs(ctx, nil); err != nil {
 				t.Errorf("ManifestCRDs(%s): %v", name, err)
 			}
 		})

@@ -46,7 +46,7 @@ func TestCRDOwnersNameTheReleaseFluxEmits(t *testing.T) {
 			ref.Type, ref.Namespace, ref.ManifestFiles = recipe.ComponentTypeHelm, "target", []string{"post.yaml"}
 			result := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}}
 			result.BindDataProvider(providertest.NewMap(files))
-			comps, err := result.ManifestCRDs(context.Background())
+			comps, err := result.ManifestCRDs(context.Background(), nil)
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}
