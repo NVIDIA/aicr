@@ -135,8 +135,9 @@ func (w *helmWalk) tolerate(id releaseID, c confidence) bool {
 
 // poison withholds a release's version, counting the release once as
 // unreadable whatever the reason. UnprovenDualDriver replaces an earlier
-// reason, so a release with readable records under both drivers is reported
-// as such whichever record was read first; any other reason keeps the first.
+// reason, so a release with well-formed records under both drivers is reported
+// as such whichever record was read first; any other reason leaves the
+// recorded reason in place.
 func (w *helmWalk) poison(id releaseID, reason UnprovenReason) {
 	if _, already := w.poisoned[id]; !already {
 		w.unreadable++
@@ -154,7 +155,7 @@ func (w *helmWalk) poison(id releaseID, reason UnprovenReason) {
 // would beat the live Secret at revision 1 and report a chart the release has
 // since moved off. Neither driver's newest is provably the release's, so the
 // release is read as installed with no version, whatever its confidence:
-// both records are readable, and the ambiguity is the cluster's, not theirs.
+// both records are well-formed, and the ambiguity is the cluster's, not theirs.
 func (w *helmWalk) keep(record storedRecord) {
 	id := releaseID{namespace: record.namespace, name: record.release}
 	if driver, seen := w.drivers[id]; seen && driver != record.driver {

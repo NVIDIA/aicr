@@ -209,10 +209,11 @@ type Result struct {
 // version, or, for an entry of Releases.UnmatchedDualDriver, why a release
 // that Components omits could not be read. UnprovenUnreadable is a record the
 // reader found and could not decode. UnprovenDualDriver is a Helm release with
-// records under both storage drivers, whose revisions cannot be compared, so
-// neither driver's newest is provably the release's. UnprovenUnplaced is a
-// readable Argo CD Application matched by a prefixed name whose destination is
-// none of the component's namespaces.
+// a well-formed record under each storage driver: a Secret of Helm's storage
+// type, or a ConfigMap, whose revision label is an integer. Its payloads are
+// never decoded, because the drivers' revisions cannot be compared, so neither
+// driver's newest is provably the release's. UnprovenUnplaced is a readable Argo CD Application matched by
+// a prefixed name whose destination is none of the component's namespaces.
 type UnprovenReason string
 
 const (

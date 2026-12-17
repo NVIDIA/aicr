@@ -402,9 +402,9 @@ func TestHelmReleaseName(t *testing.T) {
 }
 
 // TestReadReleasesReportsUnattributedDualDriverReleases drives a release with
-// records under both storage drivers through the whole read. Its records
-// cannot be versioned, so their AICR stamp is not trusted either: one named
-// like no component cannot be told apart from a foreign release, and is
+// well-formed records under both storage drivers through the whole read. Its
+// records cannot be versioned, so their AICR stamp is not trusted either: one
+// named like no component cannot be told apart from a foreign release, and is
 // reported rather than dropped (#4462). One named like a component is still
 // attributed to it.
 func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
@@ -446,23 +446,29 @@ func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
 }
 
 // TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord keeps a
-// release with readable records under both drivers in UnmatchedDualDriver when
-// an older record of it, read first, cannot be read. A release with records
-// under both drivers of which only one is readable is not dual-driver.
+// release with well-formed records under both drivers in UnmatchedDualDriver
+// whether a malformed record of it comes before or after them. A release with
+// records under both drivers of which only one is well-formed is not
+// dual-driver.
 func TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord(t *testing.T) {
-	payload := func(revision int) string {
-		return releasePayload(t, "extras", "extras", "deployed", "extras", "v1.0.0", revision)
+	payload := func(release string, revision int) string {
+		return releasePayload(t, release, "extras", "deployed", release, "v1.0.0", revision)
 	}
-	unreadable := helmSecret("extras", "extras", 1, "superseded", payload(1))
+	unreadable := helmSecret("extras", "extras", 1, "superseded", payload("extras", 1))
 	unreadable.Type = "helm.sh/release.v2"
-	halfUnreadable := helmSecret("extras", "half", 1, "deployed", payload(1))
+	halfUnreadable := helmSecret("extras", "half", 1, "deployed", payload("half", 1))
 	halfUnreadable.Type = "helm.sh/release.v2"
+	lateUnreadable := helmConfigMap("extras", "late", 2, "deployed", payload("late", 2))
+	lateUnreadable.Labels["version"] = "two"
 	client := fake.NewSimpleClientset(
 		unreadable,
-		helmSecret("extras", "extras", 2, "deployed", payload(2)),
-		helmConfigMap("extras", "extras", 2, "deployed", payload(2)),
+		helmSecret("extras", "extras", 2, "deployed", payload("extras", 2)),
+		helmConfigMap("extras", "extras", 2, "deployed", payload("extras", 2)),
 		halfUnreadable,
-		helmConfigMap("extras", "half", 1, "deployed", payload(1)),
+		helmConfigMap("extras", "half", 1, "deployed", payload("half", 1)),
+		helmSecret("extras", "late", 1, "deployed", payload("late", 1)),
+		helmConfigMap("extras", "late", 1, "deployed", payload("late", 1)),
+		lateUnreadable,
 	)
 	got, err := readReleases(context.Background(), client, argoClient(),
 		Options{Deployer: DeployerHelm, Components: []Component{fixtureGPUOperator}})
@@ -471,6 +477,7 @@ func TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord(t *testin
 	}
 	want := []UnprovenRecord{
 		{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
+		{Source: "helm", Name: "late", Namespace: "extras", Reason: UnprovenDualDriver},
 	}
 	if !reflect.DeepEqual(got.UnmatchedDualDriver, want) {
 		t.Errorf("UnmatchedDualDriver = %+v, want %+v", got.UnmatchedDualDriver, want)

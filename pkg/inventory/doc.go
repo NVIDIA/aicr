@@ -32,17 +32,20 @@
 // A component the read places but cannot version is kept in the table with
 // no version, never dropped: an absent component reads as newly installed,
 // which drops its transition and fails nothing. That covers a record that
-// cannot be read, a release held by both storage drivers, and a loosely
-// matched Application deploying outside the component's namespaces.
+// cannot be read, a release with a well-formed record under each storage
+// driver, and a loosely matched Application deploying outside the
+// component's namespaces.
 //
 // ReadReleases reads the same source with the same naming but stops before the
 // version table, for a caller that acts on the records themselves, such as one
 // removing what AICR installed. It returns every record attributed to each
 // component, plus the AICR-stamped Helm records that match none, and the Helm
-// releases held by both storage drivers that match none or, under Flux, match
-// only by their name's suffix and so are omitted from Components; those are not
-// decoded, so they may or may not be AICR's. Its Record projection contains
-// only source, release or Application name, storage namespace or an
+// releases with a well-formed record under each storage driver that match none
+// or, under Flux, match only by their name's suffix and so are omitted from
+// Components; those are not decoded, so they may or may not be AICR's. A
+// release whose records under one driver are all malformed is not listed, so
+// absence proves nothing. Its Record projection contains only source, release
+// or Application name, storage namespace or an
 // Application's destination namespace, install namespace, status and the
 // injected-folder flag. It does not expose chart name/version, revision or app
 // version, even though the internal version reader decodes them. Neither result
