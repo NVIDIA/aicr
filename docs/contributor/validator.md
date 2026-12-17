@@ -1798,8 +1798,8 @@ deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
 workload-namespace cleanup that follows a check whose wait failed or whose
 pod was killed and,
-between phases, the result ConfigMap write, the dependency-affinity scan and
-the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
+between phases, the result ConfigMap write, the node lookup, the
+dependency-affinity scan and the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped
 candidates remain, lists the run-labeled Jobs and watches from the list's
 ResourceVersion for the settle window

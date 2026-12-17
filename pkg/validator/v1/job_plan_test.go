@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1883,4 +1884,43 @@ func TestBuildJobPlan_ForwardsImagePullSecretNames(t *testing.T) {
 			t.Errorf("ImagePullSecretsEnv = %q, want AICR_IMAGE_PULL_SECRETS (keep in sync with validators.ImagePullSecretsEnv)", ImagePullSecretsEnv)
 		}
 	})
+}
+
+// AICR's deployer edits plan.Affinity in place, which is safe only while each
+// BuildJobPlan call returns its own Affinity.
+func TestBuildJobPlanReturnsFreshAffinity(t *testing.T) {
+	entry := ValidatorEntry{Name: "gpu-operator-health", Phase: "deployment", Image: "example.com/check:v1", Timeout: time.Minute}
+	build := func() JobPlan {
+		p, err := BuildJobPlan(entry, "run1", "ns", "v1.0.0", "abc", "sa", nil, nil, nil, "", "", nil)
+		if err != nil {
+			t.Fatalf("BuildJobPlan() error = %v", err)
+		}
+		return p
+	}
+	p1, p2 := build(), build()
+	if p1.Affinity == p2.Affinity || p1.Affinity.NodeAffinity == p2.Affinity.NodeAffinity {
+		t.Fatal("BuildJobPlan returned a shared Affinity")
+	}
+	p1.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
+		NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+			Key: "node-role.kubernetes.io/control-plane", Operator: corev1.NodeSelectorOpDoesNotExist,
+		}}}},
+	}
+	required := func(j *batchv1.Job) *corev1.NodeSelector {
+		return j.Spec.Template.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	}
+	if required(RenderPlan(p1)) == nil {
+		t.Error("RenderPlan(p1) lost the required term set on p1")
+	}
+	if required(RenderPlan(p2)) != nil {
+		t.Error("mutating p1 leaked a required term into p2")
+	}
+	if required(RenderPlan(build())) != nil {
+		t.Error("mutating p1 leaked a required term into a later plan")
+	}
+	fallback := p2
+	fallback.Affinity = nil
+	if required(RenderPlan(fallback)) != nil {
+		t.Error("mutating p1 leaked a required term into the nil-Affinity fallback")
+	}
 }
