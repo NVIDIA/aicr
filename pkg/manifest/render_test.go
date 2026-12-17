@@ -405,6 +405,63 @@ func TestRenderFail(t *testing.T) {
 	}
 }
 
+func TestRenderOmitEmptyValues(t *testing.T) {
+	const tmpl = `{{ if .Values }}set{{ else }}empty{{ end }}`
+	tests := []struct {
+		name   string
+		values map[string]any
+		omit   bool
+		want   string
+	}{
+		{name: "empty values keep the component key", want: "set"},
+		{name: "empty values omitted", omit: true, want: "empty"},
+		{name: "values kept when omitting", values: map[string]any{"on": true}, omit: true, want: "set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values,
+				OmitEmptyValues: tt.omit})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("Render() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderHelmMissingKey(t *testing.T) {
+	const tmpl = `{{ default "fallback" .Values.c.missing.image }}`
+	tests := []struct {
+		name     string
+		helm     bool
+		want     string
+		wantCode errors.ErrorCode
+	}{
+		{name: "missing key reads as no value", want: "fallback"},
+		{name: "field of a missing key fails, as in Helm", helm: true, wantCode: errors.ErrCodeInternal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := RenderInput{ComponentName: "c", Values: map[string]any{}, HelmMissingKey: tt.helm}
+			got, err := Render([]byte(tmpl), input)
+			chart, chartErr := RenderChart(map[string][]byte{"c/templates/a.yaml": []byte(tmpl)}, input)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				errorstest.WantReportedCode(t, chartErr, tt.wantCode)
+				return
+			}
+			if err != nil || chartErr != nil {
+				t.Fatalf("Render() error = %v, RenderChart() error = %v", err, chartErr)
+			}
+			if string(got) != tt.want || string(chart["c/templates/a.yaml"]) != tt.want {
+				t.Errorf("Render() = %q, RenderChart() = %q, want %q", got, chart["c/templates/a.yaml"], tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderChart(t *testing.T) {
 	const define = `{{- define "x.cm" }}kind: ConfigMap
 namespace: {{ .Release.Namespace }}{{ end }}`

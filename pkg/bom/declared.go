@@ -477,8 +477,8 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 }
 
 // ManifestsFor returns, in file order, the manifest entries whose OperatorImage
-// is in images, the references a component's manifests deploy as
-// ExtractImageSetFromYAML returns them. References compare literally. It
+// is in images, the container images a component's manifests run as
+// ExtractContainerImagesFromYAML returns them. References compare literally. It
 // returns an ErrCodeInvalidRequest error when no entry matches, or when images
 // holds a reference no entry names to the repository an entry's OperatorImage
 // names, such as another tag, digest, letter case or Docker Hub spelling.
@@ -511,8 +511,8 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 // DeployedComponent describes how a component deploys, for
 // DeclaredImages.LaunchedFor. Type is TypeHelm, TypeKustomize or TypeManifest.
 // Repository, Chart and Version name the chart of a TypeHelm component.
-// ManifestImages holds the images the manifests of a TypeManifest component
-// deploy.
+// ManifestImages holds the container images the manifests of a TypeManifest
+// component run.
 type DeployedComponent struct {
 	Type           string
 	Repository     string

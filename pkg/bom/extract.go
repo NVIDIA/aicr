@@ -22,6 +22,7 @@ import (
 	// linked, so linking them here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
 	_ "crypto/sha512"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -34,6 +35,10 @@ import (
 	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
 	"aicr.run/pkg/errors"
@@ -149,6 +154,154 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 	sort.Strings(out)
 	return slices.Compact(out), nil
 }
+
+// ExtractContainerImagesFromYAML returns the sorted, de-duplicated images of
+// the named containers and init containers of the core workload objects in
+// data, a render with no template directive left, read as Kubernetes clients
+// read a manifest. An image is returned as written less surrounding blanks,
+// even with no tag or registry, since a container's image field holds nothing
+// else, and an empty one is skipped.
+//
+// It reads only the pod spec of a Pod, Deployment, StatefulSet, DaemonSet,
+// ReplicaSet, ReplicationController, Job or CronJob, in its own API group or
+// with no apiVersion, so a reference in a ConfigMap or an env value, or a
+// container list in a custom resource or a CRD's schema, is not returned. Each
+// document is decoded with the YAML decoder and the unstructured scheme Helm
+// and kubectl apply a manifest with, so a merge key, a repeated key or a
+// scalar such as a date means what it means to the cluster, and an object
+// whose items field is set is a list whose items are read in its place, with
+// the list's kind, less a List suffix, and apiVersion when they name neither.
+// An empty or null document is skipped, as kubectl skips it. Pass the bytes
+// a deployer applies.
+//
+// It returns an ErrCodeInvalidRequest error for a document that does not
+// decode, names no kind or an apiVersion that does not parse, for a list item
+// that is itself a list, which Helm rejects at install, for a workload
+// whose apiVersion does not parse or whose containers do not decode into a pod
+// spec, which Kubernetes rejects too, and for a line that starts with "---"
+// and goes on with anything but blanks or a comment. Helm's own splitter
+// reads that line as a document marker, but the decoder kubectl reads with
+// does not.
+func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
+	var images []string
+	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), manifestDecodeBufferSize)
+	for {
+		var doc json.RawMessage
+		err := dec.Decode(&doc)
+		if stderrors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
+		}
+		if len(doc) == 0 || bytes.Equal(doc, []byte("null")) {
+			continue
+		}
+		obj, _, err := unstructured.UnstructuredJSONScheme.Decode(doc, nil, nil)
+		if runtime.IsMissingKind(err) {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"decode yaml: a document names no kind, or an apiVersion that does not parse")
+		}
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
+		}
+		objects := []unstructured.Unstructured{}
+		switch o := obj.(type) {
+		case *unstructured.UnstructuredList:
+			for i := range o.Items {
+				if o.Items[i].IsList() {
+					return nil, errors.New(errors.ErrCodeInvalidRequest,
+						"decode yaml: a "+o.GetKind()+" holds a list, which Helm rejects")
+				}
+			}
+			objects = o.Items
+		case *unstructured.Unstructured:
+			objects = append(objects, *o)
+		}
+		for i := range objects {
+			found, err := workloadImages(&objects[i])
+			if err != nil {
+				return nil, err
+			}
+			images = append(images, found...)
+		}
+	}
+	var out []string
+	for _, img := range images {
+		if img = strings.TrimSpace(img); img != "" {
+			out = append(out, img)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// manifestDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
+// YAML, the value kubectl uses.
+const manifestDecodeBufferSize = 4096
+
+// workloadImages returns the images of the named containers and init
+// containers of obj when it is a workload in workloadKinds. It returns an
+// ErrCodeInvalidRequest error when its apiVersion does not parse, its pod spec
+// is not a mapping or its containers do not decode into a pod spec.
+func workloadImages(obj *unstructured.Unstructured) ([]string, error) {
+	w, ok := workloadKinds[obj.GetKind()]
+	if !ok {
+		return nil, nil
+	}
+	gv, err := schema.ParseGroupVersion(obj.GetAPIVersion())
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse the apiVersion of a "+obj.GetKind(), err)
+	}
+	if obj.GetAPIVersion() != "" && gv.Group != w.group {
+		return nil, nil
+	}
+	spec, found, err := unstructured.NestedMap(obj.Object, w.podSpec...)
+	if err == nil && !found {
+		return nil, nil
+	}
+	var pod corev1.PodSpec
+	if err == nil {
+		containers := map[string]any{"containers": spec["containers"], "initContainers": spec["initContainers"]}
+		err = runtime.DefaultUnstructuredConverter.FromUnstructured(containers, &pod)
+	}
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode the pod spec of a "+obj.GetKind(), err)
+	}
+	var images []string
+	for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
+		if c.Name != "" {
+			images = append(images, c.Image)
+		}
+	}
+	return images, nil
+}
+
+// workload is a core Kubernetes kind that runs the containers of its pod
+// spec, by its API group and the path from the object to that spec.
+type workload struct {
+	group   string
+	podSpec []string
+}
+
+// workloadKinds holds the workloads ExtractContainerImagesFromYAML reads, by
+// kind.
+var workloadKinds = func() map[string]workload {
+	const apps, batch = "apps", "batch"
+	pod := []string{keySpec}
+	template := []string{keySpec, "template", keySpec}
+	jobTemplate := slices.Concat([]string{keySpec, "jobTemplate"}, template)
+	return map[string]workload{
+		"Pod":                   {"", pod},
+		"ReplicationController": {"", template},
+		"Deployment":            {apps, template},
+		"StatefulSet":           {apps, template},
+		"DaemonSet":             {apps, template},
+		"ReplicaSet":            {apps, template},
+		"Job":                   {batch, template},
+		"CronJob":               {batch, jobTemplate},
+	}
+}()
 
 // DriverKind names an operator-built driver image whose tag the operator
 // completes on each node: DriverKindGPU (GPU Operator) as

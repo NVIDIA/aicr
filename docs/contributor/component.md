@@ -939,12 +939,23 @@ charts:
           source: Default of the operator's --init-image flag, which the vendored Deployment does not set.
   ```
 
-  Only the parser reads `manifests` today. Until the BOM,
-  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
-  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659),
-  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
-  `manifests` entries, and so does `make bom-docs` for a component in the
-  registry.
+  `make bom-docs` and `TestDeclaredImagesAnchored` look the entries up by
+  the container images the vendored manifests run, as described below. A new
+  tag or digest of a declared operator fails until the file has an entry for
+  it, and so does an operator from another repository when no other entry
+  matches. Beside another declared operator, an operator from another
+  repository passes, and the old operator's entry fails as stale once no
+  deployment runs the old operator. Add the replacement's entry before
+  deleting the stale one. A manifest component's manifests must be `.yaml`
+  or `.yml` files under
+  `recipes/components/<name>/manifests/`, the files `make bom-docs`
+  surveys, and the component needs a registry entry, since `make bom-docs`
+  surveys only registry components. A template resolves only against a chart
+  render, so neither checks one on a `manifests` entry, and both reject one.
+  `aicr mirror list` does not read `manifests` entries yet and fails on a
+  file that has them, so `TestDeclaredImagesAnchored` reports such a file
+  too. Reading them there follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, both `charts` and
   `manifests` entries, a duplicate entry or image,
@@ -990,33 +1001,142 @@ literal except that `_` and `+` are the same, so `v1.7.0` does not match
 not count either. Two entries that name the same chart version in one
 repository are duplicates.
 
+For a component with no Helm chart or Kustomize source, the BOM lists the
+`launched` images of every `manifests` entry whose `operatorImage` is among
+the images of the containers and init containers its embedded manifests run
+in the pod spec of a Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet,
+ReplicationController, Job or CronJob of its own API group, alone or as an
+item of a list. The BOM reads each manifest as the local-format deployers
+apply it, re-encoded through yaml.v3 and decoded with the YAML decoder and
+unstructured scheme Helm and kubectl apply it with. A merge key, a repeated
+key or a scalar such as a date therefore means what it means to the
+cluster, and a list is any object whose `items` is set, whatever its kind or
+API group. An item of a typed list such as `DeploymentList` that names
+neither kind nor apiVersion takes the list's kind, less its `List` suffix,
+and its apiVersion, as Helm gives them.
+The manifests are rendered first with the component's
+`values.yaml`, as the local-format deployers render them, so an image in a
+branch those values turn off does not count and one a value supplies does.
+The BOM lists those rendered images too, so an operator whose image only a
+value supplies is in it. Only a component with an `images.yaml` needs its
+manifests to render. A render may not still hold a template directive, which
+the local-format deployers render a second time at install, even one a YAML
+escape such as `\u007b` spells, since they re-encode the render first. The
+manifests may not read `.Chart` other than `.Chart.Name`, since Flux sets
+the rest to the AICR release. Nor may they use `.Release` as a whole, as
+`toString .Release` does, since Helm fills it with fields no check renders.
+For the same reason they may not use the template's root data, which holds
+both, as a value, as `$root := .` or `toYaml .` does. `.Chart.Name`,
+`.Release.Namespace` and `.Release.Service`, the only fields of `.Release`
+the check renders, any other field of the root such as `$.Values`, and
+passing the root to a named template, as `template "x" .` does, stay
+allowed. The rules apply to a named template the root reaches, through such
+a call, because no call names it, so Helm can run it as a file, or because
+it is named `manifest`, the name the local-format deployers render a file
+as. Reach is decided within each file, since the local-format deployers
+render every file alone, and that is all `make bom-docs` checks.
+`TestDeclaredImagesAnchored` also decides it within the files of each Flux
+chart, where a call from another file of the chart counts, and applies the
+rules to a named template with the name Flux runs a deployed file under,
+`<chart>/templates/<path>`, since it replaces that file. A named template
+that every call passes other data, such as a value, reads that data instead.
+Every manifest must still parse as YAML with its Helm directives replaced by
+a placeholder, since the BOM's image scan reads it that way and strict
+`make bom-docs` fails when it does not, so a directive that splits a value,
+such as one right after a quoted image, fails even when the manifest
+renders. A reference anywhere else in the manifests, such as one a ConfigMap
+or an env value holds, or a container list in a custom resource or a
+CustomResourceDefinition's schema, does not count, since it is no evidence
+the operator runs. References compare as written, so `operatorImage` must be
+spelled as the container's `image` spells it. No entry matching is an error,
+and so is a container that runs another tag or digest of a repository an
+entry's `operatorImage` names, even beside a matching one.
+
 `make bom-docs`, `make lint` (through `bom-pinning-check`) and so
 `make qualify` fail when a surveyed version has no entry, when several
-entries from other repositories match, when the file is invalid, when a
-component that deploys no Helm chart has the file, or when a component in
-`launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
-such a component that lists no `launched` images makes the file invalid.
-`make bom-docs` also fails when a template does not resolve to its
-`image`, or reads a value from one of the component's manifests.
+entries from other repositories match, when the embedded manifests of a
+manifest component run no declared operator image as a container, or
+run another tag or digest of one, when a manifest of such a component does
+not render, reads `.Chart` other than `.Chart.Name`, uses `.Release` as a
+whole or uses the root data as a value, or renders a template directive or
+YAML that Kubernetes does not decode, such as a workload whose containers
+are not a valid pod spec, when the file is invalid, when a
+`manifests` entry has a
+template, when a Kustomize component has the file, or when a component in
+`launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
+component with only `manifests` entries, and a manifest component with only
+`charts` entries, fail as a version with no entry does.
+An entry of a component in `launchingComponents` that lists no `launched`
+images makes the file invalid. `make bom-docs` also fails when a template
+does not resolve to its `image`, or reads a value from one of the
+component's manifests.
 
-`TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
-file no longer matches the chart pins AICR ships. It looks up each chart
-pin the registry or a leaf recipe deploys, and each version the BOM
-surveys, the way the BOM does. It fails when one of them resolves to no
-entry, when an entry matches none of them, when the file is invalid, or
-when a component in `launchingComponents` has no file. A pin bump
-therefore cannot merge until it adds an entry for the new pin. The test
-checks only that the entry exists and parses, not that what it lists
-matches the new version. `make bom-docs` checks which images a
-`rendered` list names and that each rendered pin pins its own image, for
-each version it surveys. Re-reading at the new pin the images the operator
-launches and the values paths their `pins` name, and confirming that no
-pin path also sets a workload of another image, are still done by hand.
-The entry for the old pin goes in the same change once nothing pins it.
-The test reads the recipes and the registry only, and renders no chart.
-In CI it runs in the `Race + coverage` job of the merge gate's `tests`
-job, which runs for every change outside `docs/`, Markdown and
-`LICENSE`, so a pin bump that touches only `recipes/` runs it.
+`TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the file
+no longer matches the chart pins and manifests AICR ships. It looks up each
+chart pin the registry or a leaf recipe deploys, and each version the BOM
+surveys, the way the BOM does. For a component with no chart or Kustomize
+source, it extracts the rendered container images of the `manifestFiles` and
+`preManifestFiles` that the registry and each leaf recipe deploy, and of the
+embedded manifests the BOM surveys, and looks each set up the same way. The
+registry's deployment renders with the component's `values.yaml`, as the
+BOM's does, and a leaf's with the values the bundler resolves for it, so
+none when it names no `valuesFile` or overrides, each in its own namespace.
+A leaf that declares or inherits a profile is also rendered under each value
+of that profile other than its default, since a value can change those
+values. Each deployment's files must also render the same container images
+as Flux renders them, since otherwise Flux could run another operator. Flux
+packages the pre-manifests and the other files each in one chart,
+`<name>-pre` and `<name>`, renders each chart's files as one template set,
+so a `define` in another file can change a named template, with Helm's
+`default`, which replaces an explicit false or zero with its fallback,
+deploys no partial, a file named with a leading underscore, and installs the
+release in the deployment's namespace. helm-controller passes each object
+of a render but its hooks through its post-renderer, which reads it into a
+kustomize resource map and writes it back, so the check passes the whole
+render through it, and a hook kustomize does not read fails the check though
+Flux would install it. That inlines the items of an object
+whose kind ends in `List`, at any depth, and rejects an object that names no
+kind or no `metadata.name`. A deployment with no values gets a
+`HelmRelease` that sets none, so `.Values` there has no key for the
+component, as the check renders it. helm-controller reads the values as
+JSON, so the check renders with each number as a float64, which prints a
+large whole number in exponent form and does not equal an int in `eq`. The
+check also reads a missing key as
+Helm does, so a field read through it, such as `.Values.op.image` with no
+`op` key, fails the check as it fails the release. A deployment must name
+its namespace, through the registry entry's `defaultNamespace` or the leaf
+recipe's `namespace`, since Flux installs one that names none in the
+namespace of its `HelmRelease`, which `aicr bundle --flux-namespace` sets,
+so a template could pick its image by a namespace no check knows. The test
+fails when a chart pin or a deployment's image set resolves to no entry,
+when an entry matches none of them or only the BOM survey, which also reads
+files no deployment selects, when an entry a deployment matches is one the
+BOM survey does not, such as one only a leaf recipe's namespace selects, so
+`make bom-docs` would omit its launched images, when a deployment's files
+render other container images as Flux renders them, or fail to render,
+post-render or decode that way, when a rendered manifest does not decode as
+Kubernetes decodes it, including a list item that is itself a list, which
+Helm rejects, and a line that starts with `---` and goes on with anything
+but blanks or a comment, which kubectl's decoder rejects though Helm splits there,
+when the file is invalid, when a manifest component deploys a
+manifest that is not a `.yaml` or `.yml` file in its own `manifests`
+directory, when a deployment of one
+names no namespace, or when a component in `launchingComponents` has no
+file. A pin bump, or a new tag or digest of a declared operator, therefore
+cannot merge until it adds an entry for the new pin or image. An operator
+from another repository fails only when no other entry matches, or, once no
+deployment runs the old operator, through the old operator's stale entry,
+whose message asks for the replacement's entry first. The test checks only
+that the entry exists and parses, not that what it lists matches.
+`make bom-docs` checks which images a `rendered` list names and that each
+rendered pin pins its own image, for each version it surveys. Re-reading the
+images the operator launches and the values paths their `pins` name, and
+confirming that no pin path also sets a workload of another image, are still
+done by hand. The entry for the old pin or image goes in the same change
+once nothing deploys it. The test reads the recipes and the registry only.
+In CI it runs in the `Race + coverage` job of the merge gate's `tests` job,
+which runs for every change outside `docs/`, Markdown and `LICENSE`, so a
+pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart

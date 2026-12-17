@@ -21,12 +21,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm/helmtest"
+	"aicr.run/pkg/manifest"
 )
 
 // declaredFixture returns an images.yaml naming component name.
@@ -56,14 +60,6 @@ charts:
 `, name)
 }
 
-const declaredManifestsFixture = `component: op
-manifests:
-  - operatorImage: example.com/op/operator:1.0.0
-    launched:
-      - image: example.com/op/initc:1.0.0
-        source: INIT_IMAGE env of the operator
-`
-
 const declaredEnabledByFixture = `component: op
 charts:
   - repository: https://charts.example.com
@@ -87,6 +83,20 @@ func declaredTree(t *testing.T, content string) string {
 	return writeRecipeTree(t, map[string]string{"components/op/images.yaml": content})
 }
 
+// declaredManifestsFixture is an images.yaml of component op with manifest
+// entries for two operator images.
+const declaredManifestsFixture = `component: op
+manifests:
+  - operatorImage: example.com/op/operator:1.0.0
+    launched:
+      - image: docker.io/library/alpine:3.10
+        source: compiled-in default
+  - operatorImage: example.com/op/helper:1.0.0
+    launched:
+      - image: example.com/op/helper-init:1.0.0
+        source: HELPER_INIT_IMAGE env
+`
+
 func helmOp() component {
 	return component{Name: "op", Helm: helmCfg{DefaultRepository: "https://charts.example.com",
 		DefaultChart: "example/op", DefaultVersion: "1.0.0"}}
@@ -94,13 +104,14 @@ func helmOp() component {
 
 func TestReadDeclaredImages(t *testing.T) {
 	tests := []struct {
-		name     string
-		root     func(t *testing.T) string
-		comp     component
-		version  string
-		want     []string
-		wantCode errors.ErrorCode // empty when no error is expected
-		wantMsg  string
+		name      string
+		root      func(t *testing.T) string
+		comp      component
+		version   string
+		manifests []string // images the component's manifests deploy
+		want      []string
+		wantCode  errors.ErrorCode // empty when no error is expected
+		wantMsg   string
 	}{
 		{
 			name:    "helm entry at the surveyed version",
@@ -132,17 +143,65 @@ func TestReadDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op": no entry for chart https://charts.example.com op@3.0.0`,
 		},
 		{
-			name:     "manifest-only component with a file",
-			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
-			comp:     component{Name: "op"},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op" declares images in images.yaml but deploys no Helm chart`,
+			name:      "manifest-only component with a matching entry",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:1.0.0", "example.com/op/sidecar:1.0.0"},
+			want:      []string{"docker.io/library/alpine:3.10"},
 		},
 		{
-			name:     "manifest-only component with manifests entries",
-			root:     func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
-			comp:     component{Name: "op"},
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  `component "op" has manifests entries in recipes/components/op/images.yaml`,
+			name:      "manifest-only component deploying both declared operators",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/helper:1.0.0", "example.com/op/operator:1.0.0"},
+			want:      []string{"docker.io/library/alpine:3.10", "example.com/op/helper-init:1.0.0"},
+		},
+		{
+			name:      "manifest-only component deploying another operator version",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:2.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg:   `component "op": no entry for operator image example.com/op/operator:2.0.0, which its manifests deploy`,
+		},
+		{
+			name:      "manifest-only component with no matching entry",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/other:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op": no entry for an operator image among the images its manifests deploy, ` +
+				`["example.com/other:1.0.0"]`,
+		},
+		{
+			name:      "manifest-only component with only chart entries",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg:   `component "op": no entry for an operator image among the images its manifests deploy`,
+		},
+		{
+			name:      "helm component with only manifest entries",
+			root:      func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
+			comp:      helmOp(),
+			version:   "1.0.0",
+			manifests: []string{"example.com/op/operator:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg:   `component "op": no entry for chart https://charts.example.com op@1.0.0`,
+		},
+		{
+			name: "manifest-only component with a template on a manifests entry",
+			root: func(t *testing.T) string {
+				return declaredTree(t, declaredManifestsFixture+
+					"  - operatorImage: example.com/op/other:1.0.0\n"+
+					"    launched: [{image: example.com/op/x:1.0.0, template: '{{env \"X\"}}', source: env}]\n")
+			},
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op": launched image example.com/op/x:1.0.0 of the recipes/components/op/images.yaml ` +
+				"entry for operator image example.com/op/other:1.0.0 has a template, which nothing resolves",
 		},
 		{
 			name:     "helm component with an enabledBy image",
@@ -154,17 +213,16 @@ func TestReadDeclaredImages(t *testing.T) {
 				`recipes/components/op/images.yaml, which neither make bom-docs nor TestDeclaredImagesAnchored reads yet`,
 		},
 		{
-			name:     "helm component with manifests entries",
-			root:     func(t *testing.T) string { return declaredTree(t, declaredManifestsFixture) },
-			comp:     helmOp(),
-			version:  "1.0.0",
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "which neither make bom-docs nor TestDeclaredImagesAnchored",
+			name:     "kustomize component with an enabledBy image reports the Kustomize source first",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredEnabledByFixture) },
+			comp:     component{Name: "op", Kustomize: kustCfg{DefaultSource: "https://github.com/example/op"}},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "which does not support a Kustomize source",
 		},
 		{
 			name:     "kustomize component with a file",
 			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
 			comp:     component{Name: "op", Kustomize: kustCfg{DefaultSource: "https://github.com/example/op"}},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "deploys no Helm chart",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "which does not support a Kustomize source",
 		},
 		{
 			name:    "absent file",
@@ -277,7 +335,12 @@ charts:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := readDeclaredImages(tt.root(t), tt.comp, tt.version)
+			got, err := readDeclaredImages(tt.root(t), tt.comp, tt.version, func() ([]string, error) {
+				if tt.comp.kind() != kindManifest {
+					t.Error("manifestImages called for a component that is not a manifest component")
+				}
+				return tt.manifests, nil
+			})
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 				return
@@ -545,6 +608,128 @@ func TestSurveyComponentVerifiesTemplates(t *testing.T) {
 	}
 }
 
+const opManifest = `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: op
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:%s
+`
+
+func TestSurveyComponentDeclaredManifestImages(t *testing.T) {
+	tests := []struct {
+		name     string
+		file     string // images.yaml content, absent when empty
+		operator string // tag of the operator image the manifest deploys
+		manifest string // the whole operator manifest, in place of opManifest at operator, when set
+		values   string // the component's values.yaml, absent when empty
+		want     []string
+		wantMsg  string // substring of the ErrCodeInvalidRequest error, empty when none
+	}{
+		{name: "entry for the deployed operator image", file: declaredManifestsFixture, operator: "1.0.0",
+			want: []string{"docker.io/library/alpine:3.10", "example.com/op/operator:1.0.0"}},
+		{name: "another tag of the declared operator", file: declaredManifestsFixture, operator: "2.0.0",
+			wantMsg: "no entry for operator image example.com/op/operator:2.0.0, which its manifests deploy"},
+		{name: "only chart entries", file: declaredFixture("op"), operator: "1.0.0",
+			wantMsg: `no entry for an operator image among the images its manifests deploy, ` +
+				`["example.com/op/operator:1.0.0"]`},
+		{name: "operator moved to another repository, its old reference kept in a ConfigMap",
+			file: declaredManifestsFixture,
+			manifest: strings.Replace(fmt.Sprintf(opManifest, "2.0.0"), "example.com/op/operator", "example.com/new/operator", 1) +
+				"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\ndata:\n  image: example.com/op/operator:1.0.0\n",
+			wantMsg: `no entry for an operator image among the images its manifests deploy, ` +
+				`["example.com/new/operator:2.0.0"]`},
+		{name: "untagged spelling of the declared operator in another container",
+			file: "component: op\nmanifests:\n  - operatorImage: docker.io/acme/operator:1.0.0\n" +
+				"    launched: [{image: docker.io/library/alpine:3.10, source: flag}]\n",
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers:\n      - {name: op, image: docker.io/acme/operator:1.0.0}\n" +
+				"      - {name: shadow, image: acme/operator}\n",
+			wantMsg: "no entry for operator image acme/operator, which its manifests deploy"},
+		{name: "operator image a value supplies, an older one in a branch the values turn off",
+			file: declaredManifestsFixture, values: "image: example.com/op/operator:1.0.0\n",
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers:\n{{- if .Values.op.legacy }}\n      - name: op\n" +
+				"        image: example.com/op/operator:0.9.0\n{{- else }}\n      - name: op\n" +
+				"        image: {{ .Values.op.image }}\n{{- end }}\n",
+			want: []string{"docker.io/library/alpine:3.10", "example.com/op/operator:0.9.0", "example.com/op/operator:1.0.0"}},
+		{name: "render that still holds a template directive", file: declaredManifestsFixture,
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers:\n      - {name: op, image: example.com/op/operator:1.0.0}\n" +
+				"      - {name: helper, image: 'example.com/op/{{ \"{{\" }} .Values.tag {{ \"}}\" }}'}\n",
+			wantMsg: "components/op/manifests/op.yaml renders a template directive"},
+		{name: "manifest that does not render, with no images.yaml", manifest: "{{ fail \"boom\" }}\n"},
+		{name: "operator image from a value the values.yaml leaves unset", file: declaredManifestsFixture,
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers: [{name: op, image: '{{ .Values.op.image }}'}]\n",
+			wantMsg: "no entry for an operator image among the images its manifests deploy, []"},
+		{name: "operator image built from the chart name, which Flux renders the same for a primary manifest",
+			file: "component: op\nmanifests:\n  - operatorImage: example.com/op/op:1.0.0\n" +
+				"    launched: [{image: docker.io/library/alpine:3.10, source: flag}]\n",
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers: [{name: op, image: 'example.com/op/{{ .Chart.Name }}:1.0.0'}]\n",
+			want: []string{"docker.io/library/alpine:3.10", "example.com/op/op:1.0.0"}},
+		{name: "operator image tagged with the chart version", file: declaredManifestsFixture,
+			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+				"      containers: [{name: op, image: 'example.com/op/operator:{{ .Chart.Version }}'}]\n",
+			wantMsg: "components/op/manifests/op.yaml reads .Chart.Version, which Flux renders differently"},
+		{name: "define of the name a file renders as, which reads the chart version and a value-only call names",
+			file: declaredManifestsFixture,
+			manifest: "{{ define \"manifest\" }}# {{ .Chart.Version }}{{ if false }}{{ template \"manifest\" .Values.op }}" +
+				"{{ end }}\n" + fmt.Sprintf(opManifest, "1.0.0") + "{{ end }}",
+			wantMsg: "components/op/manifests/op.yaml reads .Chart.Version, which Flux renders differently"},
+		{name: "manifest that does not render", file: declaredManifestsFixture, manifest: "{{ fail \"boom\" }}\n",
+			wantMsg: "render components/op/manifests/op.yaml"},
+		{name: "values that do not parse", file: declaredManifestsFixture, values: "a: [b\n",
+			manifest: fmt.Sprintf(opManifest, "1.0.0"), wantMsg: "values.yaml"},
+		{name: "manifest that does not decode", file: declaredManifestsFixture, manifest: "a: [b\n",
+			wantMsg: "extract container images from components/op/manifests/op.yaml"},
+		{name: "another tag of the declared operator outside a container", file: declaredManifestsFixture,
+			manifest: fmt.Sprintf(opManifest, "1.0.0") +
+				"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\ndata:\n  image: example.com/op/operator:0.9.0\n",
+			want: []string{"docker.io/library/alpine:3.10", "example.com/op/operator:0.9.0", "example.com/op/operator:1.0.0"}},
+	}
+	for _, tt := range tests {
+		for _, skipHelm := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, skipHelm=%v", tt.name, skipHelm), func(t *testing.T) {
+				manifest := tt.manifest
+				if manifest == "" {
+					manifest = fmt.Sprintf(opManifest, tt.operator)
+				}
+				files := map[string]string{
+					"components/op/manifests/op.yaml":  manifest,
+					"components/op/manifests/README":   "not YAML",
+					"components/op/manifests/crd.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n",
+				}
+				if tt.file != "" {
+					files["components/op/images.yaml"] = tt.file
+				}
+				if tt.values != "" {
+					files["components/op/values.yaml"] = tt.values
+				}
+				root := writeRecipeTree(t, files)
+				res, err := surveyComponent(context.Background(), root, component{Name: "op"}, &helmtest.MockRenderer{},
+					skipHelm, catalogDriverTargets{})
+				if tt.wantMsg != "" {
+					errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+					return
+				}
+				if err != nil {
+					t.Fatalf("surveyComponent() error = %v", err)
+				}
+				if !slices.Equal(res.Images, tt.want) {
+					t.Errorf("images = %v, want %v", res.Images, tt.want)
+				}
+			})
+		}
+	}
+}
+
 func TestSurveyVariantDeclaredImages(t *testing.T) {
 	root := declaredTree(t, declaredFixture("op"))
 	r := &helmtest.MockRenderer{}
@@ -561,4 +746,220 @@ func TestSurveyVariantDeclaredImages(t *testing.T) {
 	_, err = surveyVariant(context.Background(), root,
 		bom.VariantResult{Name: "op", Version: "3.0.0", Sources: []string{"aks"}}, helmOp(), r, false, catalogDriverTargets{})
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "no entry for chart https://charts.example.com op@3.0.0")
+}
+
+func TestChartRead(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string // empty when chartRead finds no read it rejects
+	}{
+		{name: "chart name", data: "image: example.com/{{ .Chart.Name }}:1\n"},
+		{name: "no chart", data: "image: {{ .Values.op.image }}\n"},
+		{name: "chart version", data: "tag: {{ .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "root chart version", data: "tag: {{ $.Chart.Version }}\n", want: "$.Chart.Version"},
+		{name: "whole chart through a variable", data: "{{ $c := .Chart }}tag: {{ $c.Version }}\n", want: ".Chart"},
+		{name: "chart by index from the root", data: "tag: {{ index . \"Chart\" }}\n", want: "."},
+		{name: "index of a values map with a Chart key", data: "{{ with .Values.op }}{{ index . \"Chart\" }}{{ end }}\n"},
+		{name: "root bound to a variable", data: "{{ $root := . }}tag: {{ $root.Chart.Version }}\n", want: "."},
+		{name: "values key named Chart through a variable", data: "{{ $v := .Values.op }}tag: {{ $v.Chart.Version }}\n"},
+		{name: "values key named Chart through a parenthesized pipeline",
+			data: "tag: {{ (.Values.op).Chart.Version }}\n"},
+		{name: "chart name from a parenthesized root", data: "tag: {{ ($).Chart.Name }}{{ (.).Chart.Name }}\n"},
+		{name: "chart version of a parenthesized pipeline that yields the root",
+			data: "tag: {{ (default . .Values.op.x).Chart.Version }}\n", want: "."},
+		{name: "root bound inside parentheses", data: "{{ ($r := .) }}tag: {{ $r.Chart.Version }}\n", want: "."},
+		{name: "parenthesized dot inside a with body", data: "{{ with .Values.op }}{{ (.).Chart.Version }}{{ end }}\n"},
+		{name: "chart version from a parenthesized dot", data: "tag: {{ (.).Chart.Version }}\n", want: "(.).Chart.Version"},
+		{name: "chart version from a parenthesized root", data: "tag: {{ ($).Chart.Version }}\n", want: "($).Chart.Version"},
+		{name: "root printed", data: "{{ toYaml . }}\n", want: "."},
+		{name: "root variable printed", data: "{{ with .Values.op }}{{ toYaml $ }}{{ end }}\n", want: "$"},
+		{name: "values key named Chart inside with and range", data: "{{ with .Values.op }}{{ .Chart.Version }}{{ end }}" +
+			"{{ range .Values.list }}{{ .Chart.Version }}{{ end }}\n"},
+		{name: "chart version inside with of the root", data: "{{ with . }}{{ .Chart.Version }}{{ end }}\n", want: "."},
+		{name: "dot inside with and range", data: "{{ with .Values.op }}{{ toYaml . }}{{ end }}" +
+			"{{ range .Values.list }}{{ . }}{{ end }}\n"},
+		{name: "root passed to a named template", data: "{{ define \"x\" }}a{{ end }}{{ template \"x\" . }}" +
+			"{{ template \"x\" $ }}\n"},
+		{name: "chart version in a helper named after its file, which the root reaches",
+			data: "{{ define \"m.yaml\" }}{{ .Chart.Version }}{{ end }}tag: {{ template \"m.yaml\" . }}\n",
+			want: ".Chart.Version"},
+		{name: "parenthesized root passed to a named template", data: "{{ define \"x\" }}{{ .Chart.Name }}{{ end }}" +
+			"{{ template \"x\" (.) }}{{ template \"x\" ($) }}\n"},
+		{name: "root bound to a variable in a template call", data: "{{ define \"x\" }}a{{ end }}" +
+			"{{ template \"x\" $r := . }}{{ toYaml $r }}\n", want: "."},
+		{name: "root variable bound in a template call", data: "{{ define \"x\" }}a{{ end }}" +
+			"{{ template \"x\" $r := $ }}{{ toYaml $r }}\n", want: "$"},
+		{name: "chart version inside a branch", data: "{{ if .Values.op.on }}{{ with .Values.op }}{{ else }}" +
+			"{{ .Chart.Version }}{{ end }}{{ end }}\n", want: ".Chart.Version"},
+		{name: "chart version in a define", data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}\n",
+			want: ".Chart.Version"},
+		{name: "named template that gets a value", data: "{{ define \"op.image\" }}{{ . }}{{ end }}" +
+			"image: {{ template \"op.image\" .Values.op.image }}\n"},
+		{name: "values key named Chart in a named template that gets values",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ $.Chart.Version }}{{ end }}{{ template \"v\" .Values.op }}\n"},
+		{name: "chart version in a named template that gets the root",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ template \"v\" $ }}\n", want: ".Chart.Version"},
+		{name: "named template that gets a value from one call and the root from another",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ template \"v\" .Values.op }}" +
+				"{{ template \"v\" . }}\n", want: ".Chart.Version"},
+		{name: "root passed on by a named template that gets the root",
+			data: "{{ define \"w\" }}{{ .Chart.Version }}{{ end }}{{ define \"v\" }}{{ template \"w\" . }}{{ end }}" +
+				"{{ template \"v\" . }}\n", want: ".Chart.Version"},
+		{name: "dot passed on by a named template that gets a value",
+			data: "{{ define \"w\" }}{{ .Chart.Version }}{{ end }}{{ define \"v\" }}{{ template \"w\" . }}{{ end }}" +
+				"{{ template \"v\" .Values.op }}\n"},
+		{name: "root passed to a named template from inside a with body",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}{{ template \"v\" $ }}{{ end }}\n",
+			want: ".Chart.Version"},
+		{name: "root passed to a named template inside an else",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ if .Values.on }}a{{ else }}{{ template \"v\" . }}{{ end }}\n",
+			want: ".Chart.Version"},
+		{name: "root passed to a named template inside an if",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ if .Values.on }}{{ template \"v\" . }}{{ end }}\n",
+			want: ".Chart.Version"},
+		{name: "root passed to a named template inside a range else",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ range .Values.list }}a{{ else }}" +
+				"{{ template \"v\" . }}{{ end }}\n", want: ".Chart.Version"},
+		{name: "root passed to a named template inside a with else",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}a{{ else }}" +
+				"{{ template \"v\" . }}{{ end }}\n", want: ".Chart.Version"},
+		{name: "dot passed to a named template from inside a range body",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ range .Values.list }}{{ template \"v\" . }}{{ end }}\n"},
+		{name: "chart read in a range pipeline", data: "{{ range $k, $v := .Chart }}{{ $k }}{{ end }}\n", want: ".Chart"},
+		{name: "values field of the root variable", data: "image: {{ $.Values.op.image }}\n"},
+		{name: "release used as a value", data: "{{ toString .Release }}\n", want: ".Release"},
+		{name: "release from the root variable used as a value", data: "{{ toYaml $.Release }}\n",
+			want: "$.Release"},
+		{name: "release namespace", data: "namespace: {{ .Release.Namespace }}\n"},
+		{name: "dot passed to a named template from inside a with body",
+			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}{{ template \"v\" . }}{{ end }}\n"},
+		{name: "values key named Chart", data: "tag: {{ .Values.op.Chart.Version }}\n"},
+		{name: "template that does not parse", data: "{{ if }}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, got := chartRead(map[string][]byte{"m.yaml": []byte(tt.data)}, nil); got != tt.want {
+				t.Errorf("chartRead() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompareFluxRender(t *testing.T) {
+	const name, p = "op", "operator.yaml"
+	const differ = "the container images of " + p + " differ when rendered as Flux renders it"
+	base := manifest.RenderInput{ComponentName: name, Namespace: "op-system", ChartName: name,
+		ChartVersion: "1.0.0", Values: map[string]any{}}
+	pod := func(containers string) string {
+		return "kind: Pod\nmetadata:\n  name: op\nspec:\n  containers:\n  - " + containers + "\n"
+	}
+	tests := []struct {
+		name    string
+		data    string
+		values  map[string]any
+		wantMsg string // substring of the error, when one is expected
+	}{
+		{name: "image the chart version does not set", data: pod("{name: op, image: example.com/op/operator:1.0.0}")},
+		{name: "image tagged with the chart version",
+			data: pod("{name: op, image: \"example.com/op/operator:{{ .Chart.Version }}\"}"), wantMsg: differ},
+		{name: "image an unset value supplies, which renders empty in both",
+			data: pod("{name: op, image: example.com/op/operator:1.0.0}\n  - {name: extra, image: \"{{ .Values.unset }}\"}")},
+		{name: "quoted merge key tagged !, which both read as a string key",
+			data: pod("{name: op, image: example.com/op/operator:1.0.0, ! \"<<\": {image: example.com/op/other:1.0.0}}")},
+		{name: "workload with no metadata.name, which Flux's post-renderer does not read",
+			data:    "kind: Pod\nspec:\n  containers: [{name: op, image: example.com/op/operator:1.0.0}]\n",
+			wantMsg: p + " does not read as Flux's post-renderer reads it"},
+		{name: "typed list whose items name no kind, which Flux's post-renderer does not read",
+			data: "apiVersion: v1\nkind: PodList\nitems:\n- metadata: {name: op}\n" +
+				"  spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}\n",
+			wantMsg: p + " does not read as Flux's post-renderer reads it: missing kind"},
+		{name: "small whole number, which prints the same as a float64",
+			data: pod("{name: op, image: \"example.com/op/operator:1.{{ .Values.op.minor }}\"}"), values: map[string]any{"minor": 7}},
+		{name: "large whole number, which Flux passes as a float64 that prints in exponent form",
+			data:   pod("{name: op, image: \"example.com/op/operator:{{ .Values.op.tag }}\"}"),
+			values: map[string]any{"tag": 20240101}, wantMsg: differ},
+		{name: "number compared with an int, which Flux passes as a float64 that eq rejects",
+			data:   pod("{name: op, image: \"example.com/op/operator:{{ if eq .Values.op.mode 2 }}2{{ else }}1{{ end }}\"}"),
+			values: map[string]any{"mode": 2}, wantMsg: "render the manifests of component op as Flux renders them"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := []byte(tt.data)
+			local := base
+			if tt.values != nil {
+				local.Values = tt.values
+			}
+			rendered, err := manifest.Render(data, local)
+			if err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+			images, err := renderedContainerImages(p, rendered)
+			if err != nil || len(images) != 1 {
+				t.Fatalf("renderedContainerImages() = %v, %v, want one image", images, err)
+			}
+			input, err := fluxRenderInput(local, name)
+			if err != nil {
+				t.Fatalf("fluxRenderInput() error = %v", err)
+			}
+			err = compareFluxRender(name, name, map[string][]byte{fluxTemplateName(name, p): data},
+				input, map[string][]string{p: images})
+			if tt.wantMsg == "" {
+				if err != nil {
+					t.Fatalf("compareFluxRender() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+}
+
+func TestRenderedContainerImagesDirective(t *testing.T) {
+	_, err := renderedContainerImages("m.yaml", []byte("image: {{ .Values.op.image\n"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "m.yaml renders a template directive")
+}
+
+func TestChartReadAcrossFiles(t *testing.T) {
+	const helpers = "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}"
+	const redefine = "{{ define \"op/templates/b.yaml\" }}{{ .Chart.Version }}{{ end }}" +
+		"# {{ template \"op/templates/b.yaml\" .Values.op }}\n"
+	tests := []struct {
+		name          string
+		files         map[string]string
+		fileTemplates []string
+		wantPath      string
+		want          string
+	}{
+		{name: "define that replaces a file a value-only call also names",
+			files:         map[string]string{"a.yaml": redefine, "b.yaml": "tag: v1\n"},
+			fileTemplates: []string{"op/templates/a.yaml", "op/templates/b.yaml"},
+			wantPath:      "a.yaml", want: ".Chart.Version"},
+		{name: "define of the name Render runs a file as, which a value-only call also names",
+			files: map[string]string{"a.yaml": "{{ define \"manifest\" }}{{ .Chart.Version }}{{ end }}",
+				"b.yaml": "{{ if false }}{{ template \"manifest\" .Values.op }}{{ end }}tag: v1\n"},
+			fileTemplates: []string{"manifest"},
+			wantPath:      "a.yaml", want: ".Chart.Version"},
+		{name: "same define when no file runs under its name",
+			files: map[string]string{"a.yaml": redefine, "b.yaml": "tag: v1\n"}},
+		{name: "template another file passes the root",
+			files:    map[string]string{"a.yaml": "tag: {{ template \"op.tag\" . }}\n", "b.yaml": helpers},
+			wantPath: "b.yaml", want: ".Chart.Version"},
+		{name: "template another file passes a value",
+			files: map[string]string{"a.yaml": "tag: {{ template \"op.tag\" .Values.op }}\n", "b.yaml": helpers}},
+		{name: "template no file calls, which Helm can run as a file",
+			files:    map[string]string{"a.yaml": "tag: v1\n", "b.yaml": helpers},
+			wantPath: "b.yaml", want: ".Chart.Version"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string][]byte{}
+			for p, data := range tt.files {
+				files[p] = []byte(data)
+			}
+			if path, got := chartRead(files, sets.New(tt.fileTemplates...)); path != tt.wantPath || got != tt.want {
+				t.Errorf("chartRead() = %q, %q, want %q, %q", path, got, tt.wantPath, tt.want)
+			}
+		})
+	}
 }

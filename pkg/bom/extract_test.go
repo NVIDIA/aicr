@@ -1772,3 +1772,455 @@ spec:
 		t.Errorf("ExtractImageSetFromYAML() error = %v, want invalid structured image descriptor", err)
 	}
 }
+
+func TestExtractContainerImagesFromYAML(t *testing.T) {
+	tests := []struct {
+		name     string
+		data     string
+		want     []string
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string           // substring of the error, when set
+	}{
+		{name: "containers and init containers of a workload", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: example.com/op/init:1.0.0}]
+      containers:
+      - {name: op, image: example.com/op/operator:1.0.0}
+      - {name: sidecar, image: example.com/op/operator:1.0.0}
+`, want: []string{"example.com/op/init:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "pod spec nested in a CronJob", data: `kind: CronJob
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers: [{name: job, image: example.com/op/job:1.0.0}]
+`, want: []string{"example.com/op/job:1.0.0"}},
+		{name: "image outside a container", data: `kind: ConfigMap
+data:
+  image: example.com/op/operator:0.9.0
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:1.0.0
+        env: [{name: INIT_IMAGE, value: example.com/op/init:1.0.0}]
+        args: [--helper-image=example.com/op/helper:1.0.0]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "unrendered directives, which do not decode", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:1.0.0
+{{- if .Values.extra }}
+      - name: extra
+        image: example.com/op/extra:1.0.0
+{{- end }}
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "container list in a CRD schema default", data: `kind: CustomResourceDefinition
+spec:
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            default:
+              template:
+                spec:
+                  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "container list in a custom resource", data: `apiVersion: example.com/v1
+kind: Example
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "List nested in a List, which Helm rejects", data: `apiVersion: v1
+kind: List
+items:
+- kind: ConfigMap
+  data: {image: example.com/op/ignored:1.0.0}
+- kind: List
+  items:
+  - kind: Pod
+    spec:
+      containers: [{name: nested, image: example.com/op/nested:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "a List holds a list"},
+		{name: "List nested in a typed list through an items field", data: `apiVersion: v1
+kind: PodList
+items:
+- kind: Pod
+  items: []
+  spec:
+    containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "a PodList holds a list"},
+		{name: "workloads in a List and a typed list", data: `apiVersion: v1
+kind: List
+items:
+- kind: Deployment
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/operator:1.0.0}]
+- kind: ConfigMap
+  data: {image: example.com/op/ignored:1.0.0}
+- kind: List
+  items: null
+---
+apiVersion: apps/v1
+kind: DeploymentList
+items:
+- spec:
+    template:
+      spec:
+        containers: [{name: helper, image: example.com/op/helper:1.0.0}]
+`, want: []string{"example.com/op/helper:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "workloads by API group, and custom resources named like them", data: `apiVersion: v1
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/pod:1.0.0}]
+---
+apiVersion: batch/v1
+kind: Job
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/job:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/custom:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: DeploymentList
+items:
+- spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/custom-item:1.0.0}]
+---
+apiVersion: v1
+kind: List
+items:
+- apiVersion: apps/v1
+  kind: DaemonSet
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/daemon:1.0.0}]
+- apiVersion: apps/v1
+  kind: Job
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/wrong-group:1.0.0}]
+`, want: []string{"example.com/op/daemon:1.0.0", "example.com/op/job:1.0.0", "example.com/op/pod:1.0.0"}},
+		{name: "StatefulSet, ReplicaSet and ReplicationController", data: `apiVersion: apps/v1
+kind: StatefulSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/stateful:1.0.0}]
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/replica:1.0.0}]
+---
+apiVersion: v1
+kind: ReplicationController
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/controller:1.0.0}]
+`, want: []string{"example.com/op/controller:1.0.0", "example.com/op/replica:1.0.0", "example.com/op/stateful:1.0.0"}},
+		{name: "custom resource with top-level items, which is a list, and an unnamed container",
+			data: `apiVersion: example.com/v1
+kind: Fleet
+items:
+- apiVersion: v1
+  kind: Pod
+  spec:
+    containers: [{name: op, image: example.com/op/fleet:1.0.0}]
+---
+kind: Pod
+spec:
+  containers:
+  - {image: example.com/op/unnamed:1.0.0}
+  - {name: op, image: example.com/op/named:1.0.0}
+`, want: []string{"example.com/op/fleet:1.0.0", "example.com/op/named:1.0.0"}},
+		{name: "aliased List items and containers", data: `kind: List
+metadata:
+  anchors:
+    pod: &pod
+      kind: Pod
+      spec:
+        containers: [{name: op, image: example.com/op/aliased-item:1.0.0}]
+    container: &container {name: op, image: example.com/op/aliased-container:1.0.0}
+items:
+- *pod
+- kind: Pod
+  spec:
+    containers: [*container]
+`, want: []string{"example.com/op/aliased-container:1.0.0", "example.com/op/aliased-item:1.0.0"}},
+		{name: "repeated keys, of which the last wins", data: `kind: ConfigMap
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/operator:v1}]
+  containers:
+  - name: op
+    image: example.com/op/operator:v2
+    image: example.com/op/operator:v3
+`, want: []string{"example.com/op/operator:v3"}},
+		{name: "workload that holds itself through an alias", data: `kind: Pod
+metadata: &meta
+  self: *meta
+spec:
+  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "null key", data: `kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/operator:1.0.0, null: x}]
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "keys that are numbers or booleans", data: `kind: Pod
+1: x
+spec:
+  true: x
+  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "container image under an aliased key", data: `kind: Pod
+metadata:
+  labels: {&img image: example.com/op/label:1.0.0}
+spec:
+  containers:
+  - {name: op, *img : example.com/op/operator:2.0.0}
+`, want: []string{"example.com/op/operator:2.0.0"}},
+		{name: "key a mapping sets itself beside the same merged key", data: `kind: Pod
+metadata:
+  base: &base {name: op, image: example.com/op/operator:1.0.0}
+spec:
+  containers:
+  - <<: *base
+    image: example.com/op/operator:2.0.0
+`, want: []string{"example.com/op/operator:2.0.0"}},
+		{name: "key set before a merge key that supplies it, which the merged value replaces", data: `kind: Pod
+spec:
+  containers:
+  - name: op
+    image: example.com/op/operator:1.0.0
+    <<: {image: example.com/op/other:1.0.0}
+`, want: []string{"example.com/op/other:1.0.0"}},
+		{name: "key set after a merge key that supplies it, and before one that does not", data: `kind: Pod
+spec:
+  containers:
+  - <<: {name: op, image: example.com/op/other:1.0.0}
+    image: example.com/op/operator:1.0.0
+  - name: helper
+    image: example.com/op/helper:1.0.0
+    <<: {args: [a]}
+`, want: []string{"example.com/op/helper:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "merged value that does not decode, which the mapping overrides", data: `kind: Pod
+metadata:
+  <<: {labels: &loop {<<: *loop}}
+  labels: {app: op}
+spec:
+  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "quoted merge key, which is a string key, and one tagged !, which is a merge key", data: `kind: Pod
+spec:
+  containers:
+  - name: op
+    image: example.com/op/operator:1.0.0
+    "<<": {image: example.com/op/quoted:1.0.0}
+  - name: tagged
+    image: example.com/op/operator:2.0.0
+    ! "<<": {image: example.com/op/tagged:1.0.0}
+`, want: []string{"example.com/op/operator:1.0.0", "example.com/op/tagged:1.0.0"}},
+		{name: "container name and image that YAML could read as a date or a number", data: `kind: Pod
+spec:
+  containers:
+  - {name: 2001-01-01, image: 2001-01-02}
+  - {name: ! 123, image: ! 456}
+`, want: []string{"2001-01-02", "456"}},
+		{name: "list item whose kind and apiVersion are booleans, and so take the list's", data: `apiVersion: v1
+kind: PodList
+items:
+- kind: no
+  apiVersion: no
+  spec:
+    containers: [{name: op, image: example.com/op/other:1.0.0}]
+`, want: []string{"example.com/op/other:1.0.0"}},
+		{name: "container image a number", data: `kind: Pod
+spec:
+  containers: [{name: op, image: 1.5}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Pod"},
+		{name: "pod spec that is not a mapping", data: `kind: Deployment
+spec:
+  template: [a]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Deployment"},
+		{name: "container name or image null or absent", data: `kind: Pod
+spec:
+  containers:
+  - {name: null, image: example.com/op/unnamed:1.0.0}
+  - {image: example.com/op/nameless:1.0.0}
+  - {name: op, image: null}
+  - {name: helper}
+  - {name: sidecar, image: example.com/op/sidecar:1.0.0}
+`, want: []string{"example.com/op/sidecar:1.0.0"}},
+		{name: "line that joins a document marker to its first line", data: `kind: ConfigMap
+data: {a: b}
+---kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "invalid Yaml document separator"},
+		{name: "document on the line of its marker, which Helm splits off and kubectl does not", data: `kind: ConfigMap
+data: {a: b}
+--- {kind: Pod, spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}}
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "invalid Yaml document separator"},
+		{name: "document markers followed by a blank, a tab, a carriage return, a comment or nothing, and null documents",
+			data: "kind: ConfigMap\n--- \nkind: ConfigMap\n---\t\nkind: ConfigMap\r\n---\r\n~\n--- # c\nkind: ConfigMap\n---\nkind: Pod\n" +
+				"spec:\n  containers: [{name: op, image: example.com/op/operator:1.0.0}]\n---",
+			want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "null value in a JSON stream", data: `{"kind": "ConfigMap"}
+null
+{"kind": "Pod", "spec": {"containers": [{"name": "op", "image": "example.com/op/operator:1.0.0"}]}}
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "document that names no kind", data: "apiVersion: v1\nspec: {}\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "a document names no kind"},
+		{name: "document whose apiVersion does not parse", data: "apiVersion: a/b/c\nkind: Pod\n" +
+			"spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "an apiVersion that does not parse"},
+		{name: "List item whose apiVersion does not parse, an error for a workload only", data: `apiVersion: v1
+kind: List
+items:
+- {apiVersion: a/b/c, kind: ConfigMap, data: {image: example.com/op/ignored:1.0.0}}
+- apiVersion: a/b/c
+  kind: Pod
+  spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse the apiVersion of a Pod"},
+		{name: "lists of a custom group, whose items name their own kind or take the list's", data: `apiVersion: example.com/v1
+kind: FleetList
+items:
+- apiVersion: v1
+  kind: Pod
+  spec:
+    containers: [{name: op, image: example.com/op/fleet:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: List
+items:
+- apiVersion: v1
+  kind: Pod
+  spec:
+    containers: [{name: op, image: example.com/op/custom-list:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: PodList
+items:
+- spec:
+    containers: [{name: op, image: example.com/op/custom-pod:1.0.0}]
+`, want: []string{"example.com/op/custom-list:1.0.0", "example.com/op/fleet:1.0.0"}},
+		{name: "workload with an items field, which is a list", data: `apiVersion: v1
+kind: Pod
+items: []
+spec:
+  containers: [{name: op, image: example.com/op/own:1.0.0}]
+---
+apiVersion: v1
+kind: Pod
+items: null
+spec:
+  containers: [{name: op, image: example.com/op/own:2.0.0}]
+---
+apiVersion: v1
+kind: Pod
+items:
+- spec:
+    containers: [{name: op, image: example.com/op/item:1.0.0}]
+spec:
+  containers: [{name: op, image: example.com/op/own:3.0.0}]
+`, want: []string{"example.com/op/item:1.0.0"}},
+		{name: "List whose items is not a sequence", data: `kind: List
+items:
+  pod: {kind: Pod, spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}}
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "containers a pod spec sets itself hide merged ones", data: `kind: Pod
+spec:
+  <<: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}
+  containers:
+  - {name: op, image: example.com/new/operator:2.0.0}
+---
+kind: Pod
+spec:
+  <<: {initContainers: [{name: init, image: example.com/op/init:1.0.0}]}
+  containers: [{name: op, image: example.com/op/main:1.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0", "example.com/op/init:1.0.0", "example.com/op/main:1.0.0"}},
+		{name: "List item whose kind a merge key supplies", data: `kind: List
+items:
+- &pod {kind: Pod}
+- <<: *pod
+  spec:
+    containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "List that holds itself through an alias", data: `&list
+kind: List
+items:
+- *list
+- kind: Pod
+  spec:
+    containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "image with no tag or registry, an empty image and a padded one", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - {name: op, image: docker.io/acme/operator:1.0.0}
+      - {name: shadow, image: acme/operator}
+      - {name: empty, image: ""}
+      - {name: helper, image: " example.com/op/helper:1.0.0 "}
+`, want: []string{"acme/operator", "docker.io/acme/operator:1.0.0", "example.com/op/helper:1.0.0"}},
+		{name: "no workload", data: "kind: ConfigMap\ndata: {a: b}\n"},
+		{name: "manifest that holds only a comment", data: "# no objects\n"},
+		{name: "document that does not decode", data: "a: [b", wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ExtractContainerImagesFromYAML([]byte(tt.data))
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExtractContainerImagesFromYAML() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ExtractContainerImagesFromYAML() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
