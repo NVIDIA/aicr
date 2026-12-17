@@ -98,9 +98,9 @@ the primary ID is usually the **GHSA**; the CVE shows up only as a
 a CVE in the VEX file will not match a GHSA primary ID even though they
 describe the same advisory.
 
-Use the ID that appears in the `HIGH+:` line of the scan artifact /
-Slack notification (which prints `<pkg> <primary-id> (<aliases>)`), or
-extract it directly from the JSON:
+Use the ID that appears in the `HIGH+:` line of the scan artifact
+(which prints `<pkg> <primary-id> (<aliases>)`) or in the Advisory column
+of the run's job summary, or extract it directly from the JSON:
 
 ```bash
 jq -r '.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")
@@ -345,8 +345,8 @@ findings, not discrepancies.
 ## Triage a new finding from the scan workflow
 
 The weekly scan (Thursdays, 06:00 UTC) emits HIGH+ identifiers in the
-per-image artifact and
-Slack notification:
+per-image artifact and the run's job summary; the Slack notification
+carries only counts and links the run:
 
 ```
 aiperf-bench: 0 critical, 2 high, 6 medium, 0 low, 0 negligible (10 VEX-suppressed)
