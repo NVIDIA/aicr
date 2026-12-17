@@ -112,14 +112,17 @@ type signerRun struct {
 	results     map[string]map[string]Result // phase -> CTRF test name -> outcome
 }
 
-// Repeated names share one cell within a phase and across phases in history.
-// A later result must not erase a failure or turn an observation into a pass.
+// mergeResult combines results for a name repeated within a phase, or across
+// phases in history, with precedence fail > observed > pass > not-run, so a
+// later result never erases a failure or turns an observation into a pass.
 func mergeResult(prev, next Result) Result {
 	switch {
 	case prev == ResultFail || next == ResultFail:
 		return ResultFail
 	case prev == ResultObserved || next == ResultObserved:
 		return ResultObserved
+	case prev == ResultPass || next == ResultPass:
+		return ResultPass
 	default:
 		return next
 	}

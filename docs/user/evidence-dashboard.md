@@ -133,11 +133,21 @@ count as a switch between pass and fail.
 
 | State | Meaning |
 |-------|---------|
-| `CONFIRMED` | At least two distinct signers passed and none failed. |
-| `SINGLE` | Exactly one signer passed and none failed. |
-| `CONTESTED` | At least one signer passed and at least one failed. |
-| `FAILING` | At least one signer failed and none passed. |
-| `UNTESTED` | No signer passed or failed. This includes rows with only observations. |
+| `CONFIRMED` | ≥ 2 distinct allowlisted signers passed the row; none failed. The strongest positive signal. |
+| `SINGLE` | Exactly 1 allowlisted signer passed the row and none failed: reported, but not yet independently corroborated. |
+| `CONTESTED` | Allowlisted signers disagree — at least 1 passed and at least 1 failed. Surfaced first-class; never averaged or hidden. |
+| `FAILING` | At least 1 allowlisted signer failed the row and none passed. |
+| `UNTESTED` | No allowlisted signer passed or failed the row, including rows with only observations. A coverage gap — visually distinct from FAILING. |
+
+`UNTESTED` and `FAILING` are different signals: `UNTESTED` means no allowlisted
+party has demonstrated a pass or reported a failure yet; `FAILING` means a
+party reported a failure and none passed. Do not read `UNTESTED` as a passing
+signal.
+
+`CONTESTED` is displayed prominently and never collapsed into a neutral
+average. When at least one allowlisted signer passes and at least one fails,
+the grid surfaces the disagreement so a reader can investigate; the only
+way a `CONTESTED` row disappears is by all signers converging on one result.
 
 The five states are computed in two grids. The **default all-versions grid**
 folds each signer's single most recent run version-blind, so `CONFIRMED` there
@@ -170,10 +180,14 @@ worst-ranked state among all its rows, in this priority order (worst first):
 A single `CONTESTED` row forces the whole phase to `CONTESTED`; a phase with
 all-`CONFIRMED` rows rolls up to `CONFIRMED`.
 
-Worst-first has one exception, `PARTIAL`. A phase with both passing
+Worst-first has one exception, `PARTIAL`. A phase with a mix of passing
 (`CONFIRMED`/`SINGLE`) and `UNTESTED` rows, including observation-only rows,
-rolls up to `PARTIAL` unless a row is `CONTESTED` or `FAILING`. Individual
-rows never carry `PARTIAL`.
+but nothing failing or contested, would be dragged all the way to `UNTESTED`
+by the precedence above, hiding the coverage it does have. That mixed state
+rolls up to `PARTIAL` instead: passing where a pass was demonstrated, but not
+every row has one. Real problems still win — `CONTESTED` and `FAILING` outrank
+`UNTESTED`, so a phase only reaches `PARTIAL` when nothing failed. (`PARTIAL`
+is a rollup state only; individual rows never carry it.)
 
 A phase with no rows — because the recipe declares no checks for it, or no
 signer has run any of them yet — rolls up to `UNTESTED` and is still shown on
