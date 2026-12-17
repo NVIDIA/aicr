@@ -18,6 +18,7 @@ import (
 	"context"
 	"testing"
 
+	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/deployertest"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/deployer/localformat/localformattest"
@@ -40,5 +41,22 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 		}
 		_, err := g.Generate(context.Background(), t.TempDir())
 		return err
+	})
+}
+
+// TestGenerate_VendorChartsRecordsProvenance proves this deployer writes
+// provenance.yaml for a vendored bundle before checksums.txt, reports it on
+// the output, and returns the error when the file cannot be written.
+func TestGenerate_VendorChartsRecordsProvenance(t *testing.T) {
+	localformattest.RunProvenanceCases(t, func(t *testing.T, dir string, vendor bool) (*deployer.Output, error) {
+		g := &Generator{
+			RecipeResult:     deployertest.DigestPinnedRecipe(t, ""),
+			ComponentValues:  map[string]map[string]any{deployertest.DigestedComponent: {}},
+			Version:          "v0.0.0-test",
+			VendorCharts:     vendor,
+			IncludeChecksums: true,
+			Puller:           localformattest.StubPuller{},
+		}
+		return g.Generate(t.Context(), dir)
 	})
 }

@@ -125,3 +125,27 @@ func WriteProvenance(ctx context.Context, outputDir string, records []VendorReco
 	}
 	return abs, int64(len(body)), nil
 }
+
+// WriteAndRecordProvenance writes provenance.yaml for records at the root of
+// outputDir, adds its path to output.Files and its size to output.TotalSize,
+// and sets output.Provenance. It does nothing when records is empty. output
+// must be non-nil.
+//
+// It returns an ErrCodeTimeout error when ctx is done, an
+// ErrCodeInvalidRequest error when outputDir cannot be resolved, and an
+// ErrCodeInternal error when the file cannot be written. On error, output is
+// unchanged.
+func WriteAndRecordProvenance(ctx context.Context, outputDir string, records []VendorRecord, output *deployer.Output) error {
+	if len(records) == 0 {
+		return nil
+	}
+	path, size, err := WriteProvenance(ctx, outputDir, records)
+	if err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to generate provenance.yaml")
+	}
+	output.Files = append(output.Files, path)
+	output.TotalSize += size
+	output.Provenance = ProvenanceFileName
+	return nil
+}
