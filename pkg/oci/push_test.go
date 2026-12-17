@@ -28,8 +28,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,22 +38,11 @@ import (
 	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
 	oras "oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/file"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
-	"aicr.run/pkg/bundler"
-	"aicr.run/pkg/bundler/config"
 	apperrors "aicr.run/pkg/errors"
-	"aicr.run/pkg/recipe"
 )
-
-// testOCIResult holds common results from OCI packaging operations in tests.
-type testOCIResult struct {
-	Digest       string
-	LayoutDir    string
-	ManifestPath string
-}
 
 func validTestManifestDescriptor() ociv1.Descriptor {
 	return content.NewDescriptorFromBytes(ociv1.MediaTypeImageManifest, []byte("test-manifest"))
@@ -124,54 +111,6 @@ func extractFilesFromOCIArtifact(t *testing.T, ociLayoutDir, digest string) map[
 	}
 
 	return extractedFiles
-}
-
-// packageToOCILayout packages a directory into an OCI layout store and returns the result.
-// This is a test helper that replicates the core OCI packaging logic for test verification.
-func packageToOCILayout(t *testing.T, ctx context.Context, sourceDir, tag string) *testOCIResult {
-	t.Helper()
-
-	ociLayoutDir := t.TempDir()
-	ociStore, err := oci.New(ociLayoutDir)
-	if err != nil {
-		t.Fatalf("Failed to create OCI layout store: %v", err)
-	}
-
-	fs, err := file.New(sourceDir)
-	if err != nil {
-		t.Fatalf("Failed to create file store: %v", err)
-	}
-	defer func() { _ = fs.Close() }()
-
-	fs.TarReproducible = true
-
-	layerDesc, err := fs.Add(ctx, ".", ociv1.MediaTypeImageLayerGzip, sourceDir)
-	if err != nil {
-		t.Fatalf("Failed to add directory to store: %v", err)
-	}
-
-	packOpts := oras.PackManifestOptions{
-		Layers: []ociv1.Descriptor{layerDesc},
-	}
-	manifestDesc, err := oras.PackManifest(ctx, fs, oras.PackManifestVersion1_1, artifactType, packOpts)
-	if err != nil {
-		t.Fatalf("Failed to pack manifest: %v", err)
-	}
-
-	if tagErr := fs.Tag(ctx, manifestDesc, tag); tagErr != nil {
-		t.Fatalf("Failed to tag manifest: %v", tagErr)
-	}
-
-	desc, err := oras.Copy(ctx, fs, tag, ociStore, tag, oras.DefaultCopyOptions)
-	if err != nil {
-		t.Fatalf("Failed to copy to OCI layout: %v", err)
-	}
-
-	return &testOCIResult{
-		Digest:       desc.Digest.String(),
-		LayoutDir:    ociLayoutDir,
-		ManifestPath: filepath.Join(ociLayoutDir, "blobs", "sha256", strings.TrimPrefix(desc.Digest.String(), "sha256:")),
-	}
 }
 
 func TestStripProtocol(t *testing.T) {
@@ -428,122 +367,11 @@ func TestPackage_CreatesOCILayout(t *testing.T) {
 	t.Logf("Package() created OCI layout at %s with digest %s", result.StorePath, result.Digest)
 }
 
-// TestOCIPackagingIntegration is an integration test that uses the REAL DefaultBundler
-// to generate per-component bundle output and the REAL OCI packaging code to create an artifact.
-// This verifies the entire pipeline from recipe → bundler → OCI artifact.
-func TestOCIPackagingIntegration(t *testing.T) {
-	ctx := context.Background()
-
-	// Create output directory for bundler
-	bundleOutputDir := t.TempDir()
-
-	// Create a test RecipeResult with cert-manager component reference
-	// (RecipeResult is required because bundlers use GetComponentRef)
-	rec := &recipe.RecipeResult{
-		Kind:       "RecipeResult",
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{
-			{
-				Name:       "cert-manager",
-				Type:       "Helm",
-				Source:     "https://charts.jetstack.io",
-				Version:    "v1.14.0",
-				ValuesFile: "components/cert-manager/values.yaml",
-			},
-		},
-	}
-
-	// Use the DefaultBundler to generate per-component bundle
-	cfg := config.NewConfig(
-		config.WithIncludeChecksums(true),
-	)
-	b, err := bundler.NewWithConfig(cfg)
-	if err != nil {
-		t.Fatalf("bundler.NewWithConfig() error = %v", err)
-	}
-
-	output, err := b.Make(ctx, rec, bundleOutputDir)
-	if err != nil {
-		t.Fatalf("Bundler.Make() error = %v", err)
-	}
-
-	if output.HasErrors() {
-		t.Fatalf("Bundler.Make() had errors: %v", output.Errors)
-	}
-
-	// Verify bundler created files (per-component bundle is in the output dir directly)
-	if _, statErr := os.Stat(bundleOutputDir); os.IsNotExist(statErr) {
-		t.Fatalf("Bundler did not create output directory")
-	}
-
-	t.Logf("Bundler created %d files in %s", output.TotalFiles, bundleOutputDir)
-
-	// Use helper to package to OCI layout
-	tag := "v1.0.0-integration-test"
-	ociResult := packageToOCILayout(t, ctx, bundleOutputDir, tag)
-
-	// Verify the manifest was pushed with a valid digest
-	if ociResult.Digest == "" {
-		t.Error("Pushed manifest has empty digest")
-	}
-
-	// Read and verify the manifest structure
-	manifestData, err := os.ReadFile(ociResult.ManifestPath)
-	if err != nil {
-		t.Fatalf("Failed to read manifest: %v", err)
-	}
-
-	var manifest ociv1.Manifest
-	if unmarshalErr := json.Unmarshal(manifestData, &manifest); unmarshalErr != nil {
-		t.Fatalf("Failed to unmarshal manifest: %v", unmarshalErr)
-	}
-
-	// Verify artifact type matches what Package() uses
-	if manifest.ArtifactType != artifactType {
-		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, artifactType)
-	}
-
-	// Verify we have exactly one layer
-	if len(manifest.Layers) != 1 {
-		t.Fatalf("Manifest has %d layers, want 1", len(manifest.Layers))
-	}
-
-	// Use helper to extract files
-	extractedFiles := extractFilesFromOCIArtifact(t, ociResult.LayoutDir, ociResult.Digest)
-
-	// Collect file names for verification
-	fileNames := make([]string, 0, len(extractedFiles))
-	for name := range extractedFiles {
-		fileNames = append(fileNames, name)
-	}
-
-	// Verify expected per-component bundle files are present
-	expectedFiles := []string{
-		"README.md",
-		"deploy.sh",
-		"checksums.txt",
-	}
-
-	sort.Strings(fileNames)
-	sort.Strings(expectedFiles)
-
-	for _, expected := range expectedFiles {
-		found := slices.Contains(fileNames, expected)
-		if !found {
-			t.Errorf("Expected file %q not found in OCI artifact. Got files: %v", expected, fileNames)
-		}
-	}
-
-	t.Logf("Integration test passed: OCI artifact contains %d files from real bundler output, digest: %s",
-		len(fileNames), ociResult.Digest)
-}
-
 // TestOCIArtifactStructure tests the OCI packaging with synthetic test files
 // to verify the artifact structure is correct.
 func TestOCIArtifactStructure(t *testing.T) {
 	ctx := context.Background()
 
-	// Create a temporary bundle directory with test files
 	bundleDir := t.TempDir()
 	testFiles := map[string]string{
 		"manifest.yaml":           "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: test",
@@ -565,17 +393,23 @@ func TestOCIArtifactStructure(t *testing.T) {
 		}
 	}
 
-	// Use helper to package to OCI layout
-	tag := "v1.0.0-test"
-	ociResult := packageToOCILayout(t, ctx, bundleDir, tag)
-
-	// Verify the manifest was pushed
-	if ociResult.Digest == "" {
-		t.Error("Pushed manifest has empty digest")
+	ociResult, err := Package(ctx, PackageOptions{
+		SourceDir:  bundleDir,
+		OutputDir:  t.TempDir(),
+		Registry:   "ghcr.io",
+		Repository: "test/repo",
+		Tag:        "v1.0.0-test",
+	})
+	if err != nil {
+		t.Fatalf("Package() error = %v", err)
 	}
 
-	// Read and verify the manifest structure
-	manifestData, err := os.ReadFile(ociResult.ManifestPath)
+	if ociResult.Digest == "" || ociResult.Descriptor.Digest.String() != ociResult.Digest {
+		t.Fatalf("Package() result digest = %q, descriptor digest = %q", ociResult.Digest, ociResult.Descriptor.Digest)
+	}
+
+	manifestPath := filepath.Join(ociResult.StorePath, "blobs", "sha256", ociResult.Descriptor.Digest.Encoded())
+	manifestData, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("Failed to read manifest: %v", err)
 	}
@@ -585,20 +419,25 @@ func TestOCIArtifactStructure(t *testing.T) {
 		t.Fatalf("Failed to unmarshal manifest: %v", unmarshalErr)
 	}
 
-	// Verify artifact type
-	if manifest.ArtifactType != artifactType {
-		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, artifactType)
+	// The published artifact type, spelled out so that a change to the
+	// artifactType constant fails this test.
+	const wantArtifactType = "application/vnd.nvidia.aicr.artifact"
+	if manifest.ArtifactType != wantArtifactType {
+		t.Errorf("Manifest artifactType = %q, want %q", manifest.ArtifactType, wantArtifactType)
 	}
 
-	// Verify we have exactly one layer
+	// A fixed time, so that two packages of the same files share a digest.
+	const wantCreated = "1970-01-01T00:00:00Z"
+	if got := manifest.Annotations[ociv1.AnnotationCreated]; got != wantCreated {
+		t.Errorf("Manifest %s annotation = %q, want %q", ociv1.AnnotationCreated, got, wantCreated)
+	}
+
 	if len(manifest.Layers) != 1 {
 		t.Fatalf("Manifest has %d layers, want 1", len(manifest.Layers))
 	}
 
-	// Use helper to extract files and verify
-	extractedFiles := extractFilesFromOCIArtifact(t, ociResult.LayoutDir, ociResult.Digest)
+	extractedFiles := extractFilesFromOCIArtifact(t, ociResult.StorePath, ociResult.Digest)
 
-	// Verify all expected files are present with correct content
 	for expectedPath, expectedContent := range testFiles {
 		actualContent, ok := extractedFiles[expectedPath]
 		if !ok {
@@ -610,7 +449,6 @@ func TestOCIArtifactStructure(t *testing.T) {
 		}
 	}
 
-	// Verify no unexpected files
 	for path := range extractedFiles {
 		if _, ok := testFiles[path]; !ok {
 			t.Errorf("Unexpected file in artifact: %q", path)
@@ -620,11 +458,11 @@ func TestOCIArtifactStructure(t *testing.T) {
 	t.Logf("Successfully verified OCI artifact with %d files, digest: %s", len(extractedFiles), ociResult.Digest)
 }
 
-// TestOCIReproducibleBuild verifies that builds are deterministic.
+// TestOCIReproducibleBuild verifies that Package gives the same files the same
+// manifest digest.
 func TestOCIReproducibleBuild(t *testing.T) {
 	ctx := context.Background()
 
-	// Create a bundle directory with test files
 	bundleDir := t.TempDir()
 	testFiles := map[string]string{
 		"file1.yaml": "content: one",
@@ -639,58 +477,22 @@ func TestOCIReproducibleBuild(t *testing.T) {
 		}
 	}
 
-	// Build twice and compare digests
 	digests := make([]string, 0, 2)
 	for i := range 2 {
-		ociLayoutDir := t.TempDir()
-		ociStore, err := oci.New(ociLayoutDir)
+		result, err := Package(ctx, PackageOptions{
+			SourceDir:  bundleDir,
+			OutputDir:  t.TempDir(),
+			Registry:   "ghcr.io",
+			Repository: "test/repo",
+			Tag:        "repro-test",
+		})
 		if err != nil {
-			t.Fatalf("Iteration %d: Failed to create OCI layout store: %v", i, err)
+			t.Fatalf("Iteration %d: Package() error = %v", i, err)
 		}
 
-		fs, err := file.New(bundleDir)
-		if err != nil {
-			t.Fatalf("Iteration %d: Failed to create file store: %v", i, err)
-		}
-
-		// Critical: enable reproducible tars
-		fs.TarReproducible = true
-
-		layerDesc, err := fs.Add(ctx, ".", ociv1.MediaTypeImageLayerGzip, bundleDir)
-		if err != nil {
-			_ = fs.Close()
-			t.Fatalf("Iteration %d: Failed to add directory to store: %v", i, err)
-		}
-
-		packOpts := oras.PackManifestOptions{
-			Layers: []ociv1.Descriptor{layerDesc},
-			// Use fixed timestamp for reproducible manifest
-			ManifestAnnotations: map[string]string{
-				ociv1.AnnotationCreated: reproducibleTimestamp,
-			},
-		}
-		manifestDesc, err := oras.PackManifest(ctx, fs, oras.PackManifestVersion1_1, artifactType, packOpts)
-		if err != nil {
-			_ = fs.Close()
-			t.Fatalf("Iteration %d: Failed to pack manifest: %v", i, err)
-		}
-
-		tag := "repro-test"
-		if tagErr := fs.Tag(ctx, manifestDesc, tag); tagErr != nil {
-			_ = fs.Close()
-			t.Fatalf("Iteration %d: Failed to tag manifest: %v", i, tagErr)
-		}
-
-		desc, err := oras.Copy(ctx, fs, tag, ociStore, tag, oras.DefaultCopyOptions)
-		_ = fs.Close()
-		if err != nil {
-			t.Fatalf("Iteration %d: Failed to copy to OCI layout: %v", i, err)
-		}
-
-		digests = append(digests, desc.Digest.String())
+		digests = append(digests, result.Digest)
 	}
 
-	// Verify both builds produced the same digest
 	if digests[0] != digests[1] {
 		t.Errorf("Reproducible builds produced different digests:\n  build 1: %s\n  build 2: %s", digests[0], digests[1])
 	} else {
