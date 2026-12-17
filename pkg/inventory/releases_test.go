@@ -445,6 +445,38 @@ func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
 	}
 }
 
+// TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord keeps a
+// release with readable records under both drivers in UnmatchedDualDriver when
+// an older record of it, read first, cannot be read. A release with records
+// under both drivers of which only one is readable is not dual-driver.
+func TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord(t *testing.T) {
+	payload := func(revision int) string {
+		return releasePayload(t, "extras", "extras", "deployed", "extras", "v1.0.0", revision)
+	}
+	unreadable := helmSecret("extras", "extras", 1, "superseded", payload(1))
+	unreadable.Type = "helm.sh/release.v2"
+	halfUnreadable := helmSecret("extras", "half", 1, "deployed", payload(1))
+	halfUnreadable.Type = "helm.sh/release.v2"
+	client := fake.NewSimpleClientset(
+		unreadable,
+		helmSecret("extras", "extras", 2, "deployed", payload(2)),
+		helmConfigMap("extras", "extras", 2, "deployed", payload(2)),
+		halfUnreadable,
+		helmConfigMap("extras", "half", 1, "deployed", payload(1)),
+	)
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerHelm, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := []UnprovenRecord{
+		{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
+	}
+	if !reflect.DeepEqual(got.UnmatchedDualDriver, want) {
+		t.Errorf("UnmatchedDualDriver = %+v, want %+v", got.UnmatchedDualDriver, want)
+	}
+}
+
 // TestReadReleasesOfAnEmptyClusterIsEmpty keeps a cluster with no release
 // reading as one: nothing is unattributed.
 func TestReadReleasesOfAnEmptyClusterIsEmpty(t *testing.T) {

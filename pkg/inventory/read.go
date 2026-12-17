@@ -265,7 +265,7 @@ type HelmInfo struct {
 	// Unreadable is releases whose version was withheld, counted once per
 	// release however many revisions were unreadable. That is a release
 	// matched loosely whose records could not be read, or a dual-driver
-	// release, whose records all decode.
+	// release, whose version is withheld even when its records decode.
 	Unreadable int
 
 	// Uninstalled is releases excluded because `helm uninstall

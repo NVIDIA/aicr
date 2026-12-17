@@ -134,12 +134,16 @@ func (w *helmWalk) tolerate(id releaseID, c confidence) bool {
 }
 
 // poison withholds a release's version, counting the release once as
-// unreadable whatever the reason, and keeping the first reason given.
+// unreadable whatever the reason. UnprovenDualDriver replaces an earlier
+// reason, so a release with readable records under both drivers is reported
+// as such whichever record was read first; any other reason keeps the first.
 func (w *helmWalk) poison(id releaseID, reason UnprovenReason) {
 	if _, already := w.poisoned[id]; !already {
-		w.poisoned[id] = reason
 		w.unreadable++
+	} else if reason != UnprovenDualDriver {
+		return
 	}
+	w.poisoned[id] = reason
 }
 
 // keep folds record into the walk, poisoning a release whose records come
