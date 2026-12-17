@@ -29,9 +29,9 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 const faultQuarantinePartialDrainPath = "fault-quarantine.validation.partialDrainEnabled"
@@ -141,7 +141,7 @@ func CheckNVSentinelDrainScopeCoherent(ctx context.Context, componentName string
 // drainScopeCoverageViolations checks the emitted systemNamespaces protects
 // every namespace the recipe declares.
 func drainScopeCoverageViolations(ctx context.Context, componentName string, recipeResult *recipe.RecipeResult, emitted map[string]any) []error {
-	raw, ok := component.GetValueByPath(emitted, drainscope.SystemNamespacesPath)
+	raw, ok := valuepath.Get(emitted, drainscope.SystemNamespacesPath)
 	pattern, isString := raw.(string)
 	if !ok || !isString || pattern == "" {
 		return []error{aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
@@ -186,7 +186,7 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 	var errs []error
 	fail := drainFailer(componentName, &errs)
 
-	minutes, present := component.GetValueByPath(values, drainscope.DeleteAfterTimeoutPath)
+	minutes, present := valuepath.Get(values, drainscope.DeleteAfterTimeoutPath)
 	if n, whole := wholeNumber(minutes); !present || !whole ||
 		n < drainscope.MinDeleteAfterTimeoutMinutes || n > drainscope.MaxDeleteAfterTimeoutMinutes {
 
@@ -197,7 +197,7 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 			drainscope.DeleteAfterTimeoutPath)
 	}
 
-	seconds, present := component.GetValueByPath(values, drainscope.EvictionTimeoutPath)
+	seconds, present := valuepath.Get(values, drainscope.EvictionTimeoutPath)
 	if n, whole := wholeSeconds(seconds); !present || !whole ||
 		n < drainscope.MinEvictionTimeoutSeconds || n > drainscope.MaxEvictionTimeoutSeconds {
 
@@ -206,18 +206,18 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 			drainscope.MinEvictionTimeoutSeconds, drainscope.MaxEvictionTimeoutSeconds, drainscope.EvictionTimeoutPath)
 	}
 
-	if raw, ok := component.GetValueByPath(values, drainscope.DrainGPUPodsPath); !ok || !isBool(raw) {
+	if raw, ok := valuepath.Get(values, drainscope.DrainGPUPodsPath); !ok || !isBool(raw) {
 		fail("%s is %v, want an explicit true or false: the chart renders it unquoted, so anything else "+
 			"either inherits the chart default or fails node-drainer's config load", drainscope.DrainGPUPodsPath,
 			describe(raw, ok))
 	}
-	if raw, ok := component.GetValueByPath(values, drainscope.DrainConfiguredDevicePodsPath); ok && !isBool(raw) {
+	if raw, ok := valuepath.Get(values, drainscope.DrainConfiguredDevicePodsPath); ok && !isBool(raw) {
 		fail("%s is %v, want true or false: the chart combines it with %s and renders the result unquoted",
 			drainscope.DrainConfiguredDevicePodsPath, describe(raw, ok), drainscope.DrainGPUPodsPath)
 	}
 	errs = append(errs, partialDrainViolations(componentName, values)...)
 
-	if raw, ok := component.GetValueByPath(values, drainscope.SystemNamespacesPath); ok {
+	if raw, ok := valuepath.Get(values, drainscope.SystemNamespacesPath); ok {
 		if _, err := drainscope.ValidSystemNamespaces(ctx, raw); err != nil && ctx.Err() != nil {
 			errs = append(errs, err)
 		} else if err != nil {
@@ -235,14 +235,14 @@ func drainScopeViolations(ctx context.Context, componentName string, values map[
 func partialDrainViolations(componentName string, values map[string]any) []error {
 	var errs []error
 	fail := drainFailer(componentName, &errs)
-	local, localSet := component.GetValueByPath(values, drainscope.PartialDrainEnabledPath)
+	local, localSet := valuepath.Get(values, drainscope.PartialDrainEnabledPath)
 	if !localSet || !isBool(local) {
 		fail("%s is %v, want an explicit true or false: the chart renders it unquoted, so anything else "+
 			"either inherits the chart default or fails node-drainer's config load", drainscope.PartialDrainEnabledPath,
 			describe(local, localSet))
 		return errs
 	}
-	global, globalSet := component.GetValueByPath(values, drainscope.GlobalPartialDrainEnabledPath)
+	global, globalSet := valuepath.Get(values, drainscope.GlobalPartialDrainEnabledPath)
 	if globalSet && global != nil {
 		if !isBool(global) {
 			fail("%s is %v, want true or false", drainscope.GlobalPartialDrainEnabledPath, describe(global, true))
@@ -257,7 +257,7 @@ func partialDrainViolations(componentName string, values map[string]any) []error
 		return errs
 	}
 	if local == true {
-		if fq, fqSet := component.GetValueByPath(values, faultQuarantinePartialDrainPath); fq != true {
+		if fq, fqSet := valuepath.Get(values, faultQuarantinePartialDrainPath); fq != true {
 			fail("%s is true but %s is %v: fault-quarantine's post-remediation validation keeps its own copy -- "+
 				"set %s=true, which sets both", drainscope.PartialDrainEnabledPath, faultQuarantinePartialDrainPath,
 				describe(fq, fqSet), drainscope.GlobalPartialDrainEnabledPath)
@@ -279,7 +279,7 @@ func drainEntryViolations(componentName string, values map[string]any) []error {
 	total := 0
 	counts := map[string]int{}
 	for _, path := range []string{drainscope.UserNamespacesPath, drainscope.PodDrainPoliciesPath} {
-		raw, ok := component.GetValueByPath(values, path)
+		raw, ok := valuepath.Get(values, path)
 		if !ok || raw == nil {
 			continue
 		}
@@ -327,7 +327,7 @@ func drainEntryViolations(componentName string, values map[string]any) []error {
 	if counts[drainscope.UserNamespacesPath] > 0 && counts[drainscope.PodDrainPoliciesPath] == 0 {
 		catchAllViolations(values, fail)
 	}
-	if user, _ := component.GetValueByPath(values, drainscope.UserNamespacesPath); user == nil && total == 0 {
+	if user, _ := valuepath.Get(values, drainscope.UserNamespacesPath); user == nil && total == 0 {
 		fail("%s is unset, so the chart's AllowCompletion applies and a drain waits on a pod with no time limit "+
 			"-- the values were not produced by the bundler's drain scope step", drainscope.UserNamespacesPath)
 	} else if total == 0 {
@@ -355,7 +355,7 @@ func modeStrength(mode string) int {
 // unlisted namespace is never drained, and rejects an entry the "*" entry
 // overrides with a stronger mode, which never takes effect.
 func catchAllViolations(values map[string]any, fail func(format string, args ...any)) {
-	raw, _ := component.GetValueByPath(values, drainscope.UserNamespacesPath)
+	raw, _ := valuepath.Get(values, drainscope.UserNamespacesPath)
 	entries, _ := raw.([]any)
 	catchAll := ""
 	for _, entry := range entries {

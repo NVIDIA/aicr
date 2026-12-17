@@ -75,7 +75,10 @@ the right order.
   Customization CRDs. The operator itself is the gate for
   privileged actions on managed nodes.
 - **nktp** — its node collector and `node-exporter` read host logs,
-  `/proc`, and `/sys` with host networking.
+  `/proc`, and `/sys` with host networking. The node collector also needs
+  write access to the hostPath `/var/lib/nktp/log-checkpoints` on each node.
+  Uninstall preserves these log checkpoints. When retiring NKTP, remove
+  that directory from each node after the collector stops.
 
 ## Pod Security Standards label set
 

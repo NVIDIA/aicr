@@ -38,6 +38,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/helm` | Internal | Helm chart rendering helpers and Helm's template truth rule. |
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
 | `pkg/netutil` | Internal | Networking utilities. |
+| `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
 | `pkg/manifest` | Internal | Helm-compatible manifest rendering. |

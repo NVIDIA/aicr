@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/valuepath"
 )
 
 const nvsentinelComponent = "nvsentinel"
@@ -180,10 +182,10 @@ func TestNVSentinelConfigurationMatrix(t *testing.T) {
 			}
 
 			for _, path := range nvsentinelRuntimeClassPaths {
-				raw, state := ValueAtPath(values, path)
+				raw, state := valuepath.Lookup(values, path)
 				runtimeClass, isString := raw.(string)
 				switch {
-				case tt.wantRuntimeClass == "" && state != PathAbsent:
+				case tt.wantRuntimeClass == "" && state != valuepath.Absent:
 					t.Fatalf("%s = %#v, want it left unset "+
 						"(the chart default already matches operator.runtimeClass)", path, raw)
 				case tt.wantRuntimeClass != "" && !isString:
@@ -234,7 +236,7 @@ func TestAKSRuntimeClassNamesAgreeUnderEveryProfileValue(t *testing.T) {
 				t.Fatalf("GetValuesForComponentWithContext(nvsentinel): %v", err)
 			}
 			for _, path := range nvsentinelRuntimeClassPaths {
-				raw, _ := ValueAtPath(sentinelValues, path)
+				raw, _ := valuepath.Lookup(sentinelValues, path)
 				sentinelClass, ok := raw.(string)
 				if !ok {
 					t.Fatalf("nvsentinel %s = %#v, want a string — the comparison would be vacuous", path, raw)

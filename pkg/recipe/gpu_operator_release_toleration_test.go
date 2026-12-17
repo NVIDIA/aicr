@@ -18,8 +18,8 @@ import (
 	"context"
 	"testing"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // TestGPUOperatorLeavesTolerateNVSentinelReleaseTaint requires every leaf that
@@ -45,7 +45,7 @@ func TestGPUOperatorLeavesTolerateNVSentinelReleaseTaint(t *testing.T) {
 			continue
 		}
 		guarded = append(guarded, leaf.Entry.Name)
-		raw, ok := component.GetValueByPath(ref.Overrides, path)
+		raw, ok := valuepath.Get(ref.Overrides, path)
 		if !ok {
 			t.Errorf("%s resolves gpu-operator without %s; the base overlay entry was lost", leaf.Entry.Name, path)
 			continue

@@ -309,17 +309,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
-	// provenance.yaml for vendored bundles, before checksums so the audit
-	// file is itself checksummed.
-	if len(g.vendorRecords) > 0 {
-		provPath, provSize, provErr := localformat.WriteProvenance(ctx, outputDir, g.vendorRecords)
-		if provErr != nil {
-			return nil, errors.PropagateOrWrap(provErr, errors.ErrCodeInternal,
-				"failed to generate provenance.yaml")
-		}
-		output.Files = append(output.Files, provPath)
-		output.TotalSize += provSize
-		output.Provenance = localformat.ProvenanceFileName
+	// Written before checksums.txt so the audit file is itself checksummed.
+	if err := localformat.WriteAndRecordProvenance(ctx, outputDir, g.vendorRecords, output); err != nil {
+		return nil, err
 	}
 
 	if g.IncludeChecksums {
