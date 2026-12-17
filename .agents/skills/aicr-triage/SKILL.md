@@ -5,7 +5,8 @@ description: |
   clean up NVIDIA/aicr issues. Reviews native issue Priority, workflow
   labels, readiness, dependencies, assignments, and roadmap milestones.
   Proposes exact changes and applies only user-confirmed actions. Triggers on
-  backlog hygiene, sprint or release planning, or triage of a newly filed issue.
+  backlog hygiene, sprint or release planning, triage of a newly filed issue,
+  unowned P1 work, or contributor comments waiting on a maintainer reply.
 ---
 
 # AICR Issue Triage
@@ -111,6 +112,69 @@ counts, and URLs.
 - Governance and release practices
 - Established capabilities
 
+Read each open issue's latest comments and linked pull requests in a second
+pass. Use 50 issues per page.
+
+```bash
+gh api graphql --paginate --slurp -f query='
+query($endCursor: String) {
+  repository(owner: "NVIDIA", name: "aicr") {
+    issues(states: OPEN, first: 50, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        comments(last: 10) {
+          nodes { author { login } authorAssociation createdAt url body }
+        }
+        blockedBy(first: 10) {
+          nodes { number state title repository { nameWithOwner } }
+        }
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
+          nodes { number state isDraft mergedAt baseRefName author { login } }
+        }
+        timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 20) {
+          nodes {
+            ... on CrossReferencedEvent {
+              willCloseTarget
+              source {
+                ... on PullRequest {
+                  number state isDraft mergedAt baseRefName author { login }
+                  repository { nameWithOwner }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}' > "$triage_dir/links.json" || exit 1
+```
+
+The last 20 cross-references can miss older PRs on a long-running epic. Read
+that issue's timeline in full before a proposal depends on it. When every
+fetched comment is from a bot, read the thread in full. To learn who added a
+label or an assignee, read the `actor` fields from
+`gh api --paginate repos/NVIDIA/aicr/issues/{number}/timeline`.
+
+Anchor a bulk run on the previous one. Use the date the user gives, or the
+last 7 days, and state the window in the report. List the issues opened and
+closed and the pull requests merged in that window. Raise `--limit` when a
+list returns exactly the limit. A placement a maintainer made inside the
+window, in an earlier run or by hand, is a standing decision. Propose changing
+it only on evidence dated after it, and list the rule matches left alone for
+that reason.
+
+```bash
+since="<YYYY-MM-DD>"
+gh issue list -R NVIDIA/aicr --state all --search "created:>=$since" \
+  --limit 200 --json number,title,author,createdAt
+gh issue list -R NVIDIA/aicr --state closed --search "closed:>=$since" \
+  --limit 200 --json number,title,stateReason,labels
+gh pr list -R NVIDIA/aicr --state merged --search "merged:>=$since" \
+  --limit 200 --json number,title,body,author,baseRefName,closingIssuesReferences
+```
+
 For a proposed closure or a change to an existing classification or assignment,
 read the full comment thread using `gh api --paginate`.
 Read formal `blockedBy` links, current blocker state and Priority, linked PRs,
@@ -155,11 +219,23 @@ Require an actionable, unblocked issue for Ready. A Ready issue also needs
 to be unassigned to show up in **Ready to pick up**. On reopen, keep the
 recorded Priority and re-evaluate the workflow status and impediments.
 
+Linked pull requests show the real state. An open non-draft PR that closes the
+issue supports In review. An open draft PR by the assignee supports In
+progress. A Ready issue with either is a queue correction. A PR merged into a
+branch other than `main` does not close its `Fixes:` issue, so check
+`baseRefName` before counting a merged PR as delivery.
+
+Read Priority from the native field only. Bots set the legacy `priority/P*`
+labels and can lag the field. Leave those labels alone.
+
 Use `needs-triage` for work awaiting a triage disposition. Consider every
 unset native Priority in the Unprioritized queue, including issues without
 `needs-triage`. Remove `needs-triage` as part of an approved, completed
 triage disposition. When clearing `blocked` or `needs-info`, verify that
-the blocker was resolved or that triage can resume.
+the blocker was resolved or that triage can resume. The intake bot adds
+`needs-triage` to every new issue, but a maintainer can also add it to hold an
+issue for a scope decision. Read the `LabeledEvent` actor before treating it
+as leftover.
 
 ## 3. Classify and propose
 
@@ -196,23 +272,79 @@ For bulk runs, audit these slices in full, including **No change** issues:
   P1 Ready status, assess its own impact and readiness. Propose P2 Backlog for
   a dependent whose Priority case rests on a blocker that does not warrant
   P1 Ready. Preserve the real workflow state of active blockers and document
-  any independent P1 case that warrants an exception.
+  any independent P1 case that warrants an exception. An upstream blocker or
+  a held PR is never P1 Ready, so judge such a dependent on its own impact.
 - **P2 Backlog.** Propose removing all assignees for any such issue, including
-  newly demoted issues. Name the exact assignees in the proposal.
+  newly demoted issues. Name the exact assignees in the proposal. When the
+  assignee claimed the issue after a maintainer offered it and the work is
+  actionable, propose Ready and keep the assignee instead.
 - **Readiness.** Check issues carrying multiple active labels, Ready with a
   verified blocker or reporter wait, and all unprioritized open issues.
+- **Pull request drift.** Compare every Ready, In progress, and In review issue
+  with its linked PRs. Flag Ready with an open PR, In review without an open
+  non-draft PR, and an issue whose merged PRs appear to deliver it. A PR that
+  says only `Related:` can still finish an issue, so scan the merged PRs in the
+  run's window too. Read the PR's own text before calling an issue done, and
+  report it under Manual Review with the finishing PRs. A direct instruction
+  from the user can close it as completed, with an approved comment.
+- **Closed with workflow labels.** List issues closed in the run's window that
+  still carry `ready`, `in-progress`, or `in-review`. Propose removing the
+  label. This edits a closed issue, so it needs its own approval.
+- **Blocked roots.** Follow each blocked issue's `blockedBy` links to the root
+  blockers. For each root, report whether it is in this repository, with its
+  workflow status, Priority, and owner, or upstream. Also flag a dependency
+  the issue body names that has since closed: a PR closed without merging, or
+  a closed issue, leaves the body's instructions out of date.
+- **Active work with no owner.** For an In progress or In review issue of any
+  Priority with no assignee, propose the author of its open PR.
+- **Unowned P0 and P1.** List open P0 and P1 issues with no assignee. Ready
+  with no assignee is the pick-up queue, so propose an owner only when the
+  evidence names one. Weigh the issue author, authors of linked or
+  related merged PRs, recent committers in the affected paths
+  (`git log --since=<date> --format=%an -- <paths>`), write access, recent
+  activity, and current load in open assigned issues and open PRs. Leave a
+  blocked issue unowned, and say so when nobody with context has room.
 
 Use the first applicable actionable verdict. Incomplete and first-time proposals
 follow the same queue rules. An issue In progress with no updates for over
 30 days may be shown as stalled. Treat this as an approximate signal because
-comments and automation can update the timestamp.
+comments, automation, and bulk label or milestone edits update the timestamp.
+Prefer the date of the last human comment or linked PR activity.
 
 Present a table for each non-empty verdict with issue, title, current workflow
-status and native Priority, exact proposed actions, and reasoning. Name every
-label addition or removal, actual native Priority option, and assignee removal.
-Include a before/after summary of the Ready queue, the P1 Backlog blocker audit,
-the reasons for retaining individual P2 Ready issues, and open issues beyond
-the triage or fix target. Report unresolved exceptions explicitly.
+status and native Priority, exact proposed actions, and reasoning. Summarize
+**No change** as issue counts by workflow status and Priority. Name every
+label addition or removal, actual native Priority option, and assignee addition
+or removal. Include the run's window with what was opened, closed, and merged
+in it, a before/after summary of the Ready queue, the P1 Backlog blocker audit,
+the blocked roots, the unowned P0 and P1 issues, the reasons for retaining
+individual P2 Ready issues, and open issues beyond the triage or fix target.
+Report unresolved exceptions explicitly.
+
+### Waiting on a maintainer
+
+In every run, list the open issues whose latest comment is still waiting for a
+maintainer reply, whether or not the run proposes a change to them. Flag an
+issue when its latest human comment comes from someone whose
+`authorAssociation` is not `OWNER`, `MEMBER`, or `COLLABORATOR`, or asks a
+named person a direct question, and nobody it was addressed to has replied
+since. Skip bots by login: `github-actions`, `coderabbitai`, and logins ending
+in `[bot]`. GraphQL reports the welcome bot as `github-actions` with the
+association `CONTRIBUTOR`.
+
+The `/assign` bot (`.github/workflows/assign.yaml`) acts only on a comment that
+starts with `/assign` or `/unassign`, and refuses `/assign` on an issue that
+already has an assignee. A bare `/assign` the bot carried out needs no reply.
+Flag a claim the bot ignored or refused, and a claim someone else later
+removed without a reply. Each shows as a commenter who is not assigned.
+
+For each issue, give the commenter, the comment's age in days, a link to the
+comment, and one line on what they are waiting for: a claim, a scope answer,
+a review, or a CI or UAT run. List offers to work first.
+
+After the report, offer to walk through these one at a time. Summarize each in
+one or two sentences and give the response options with their trade-offs.
+After the user picks one, show the reply verbatim and post it only on approval.
 
 ### Review roadmap milestones
 
@@ -232,9 +364,15 @@ on a separately requested and approved edit.
 ## 4. Confirm and apply
 
 Request explicit approval for the exact selected issue changes. Offer closures
-individually. A comment requires approval of its exact body. Include a closure
-comment explaining the reason, the surviving issue when relevant, and how to
-reopen. Apply only authorized actions and keep manual-review issues read-only.
+individually. A comment requires approval of its exact body. Propose no comment
+by default. Draft one for a closure, or when the user asks for a reply. Include
+a closure comment explaining the reason, the surviving issue when relevant, and
+how to reopen. Apply only authorized actions and keep manual-review issues
+read-only.
+
+Before posting a comment, re-read the issue's latest comments. If someone acted
+in the meantime, show what changed and ask again. After posting, read the
+comment back and compare it with the approved body.
 
 Start with the approved issue state as the expected state. Before each write,
 refresh the issue, native Priority configuration and value, labels, assignees,
@@ -294,6 +432,15 @@ replacement endpoints that accept the issue's full field list.
 - Remove only the approved assignees from a P2 Backlog issue using the targeted
   DELETE request to `repos/NVIDIA/aicr/issues/{number}/assignees` with the
   approved login list. Verify the resulting assignments.
+- Add an approved assignee with a POST to
+  `repos/NVIDIA/aicr/issues/{number}/assignees`. GitHub can assign anyone with
+  write access, organization members with read access, and anyone who has
+  commented on the issue. For anyone else the call succeeds and assigns
+  nobody, so read the assignees back. When a user cannot be assigned, offer a
+  comment inviting them to claim the issue with `/assign` at the start of a
+  comment.
+- For an approved body edit, such as ticking a checkbox, re-read the body, stop
+  if it changed since the proposal, and change only the approved line.
 - Apply a separately approved comment with `gh issue comment -R NVIDIA/aicr
   --body-file` using the approved body in a file. Post the approved closure
   reason before attempting to close. A failed comment leaves the close pending.
@@ -326,7 +473,8 @@ contradictory Ready state, and report all open issues with unset Priority.
 Confirm P2 Backlog issues are unassigned and report remaining P1 Backlog
 or P2 Ready exceptions.
 
-Report **Verified changes**, **Manual review** and **Queue summary**. Include
+Report **Verified changes**, **Manual review**, **Waiting on a maintainer**
+and **Queue summary**. Include
 the remaining unprioritized or overdue issues, Ready counts, and any approvals
 still needed. Refresh the affected milestone counts after approved writes and
 report milestone progress alongside the queue summary. If a write failed,

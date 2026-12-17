@@ -13,6 +13,9 @@ AICR version. Do not use the checked-in illustrations as deployment inputs.
 - **`aks-training.yaml`** — AKS training structure; omits `metadata.selectedProfile`, its ownership locks, profile-specific overrides, and readiness constraints. The legacy `aicr.run/v1` payload does not represent a current profiled AKS recipe.
 - **`eks-gb200-ubuntu-training-with-validation.yaml`** — Authored severity and remediation examples with selected deployment and performance checks; conformance and parts of the component graph are deliberately omitted.
 
+For an opt-in external `--data` tree that combines Topograph and DRANET for
+topology-aware scheduling, see [`../tas-dranet`](../tas-dranet/README.md).
+
 ## Generate a Recipe for Operational Use
 
 For an EKS GB200 cluster running Ubuntu, generate a recipe from explicit

@@ -21,9 +21,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -143,7 +143,7 @@ func CheckNVSentinelPostRemediationValidationCoherent(ctx context.Context, compo
 			fmt.Sprintf("component %q: ", componentName)+fmt.Sprintf(format, args...)))
 	}
 
-	if section, present := component.GetValueByPath(values, postRemediationValidationPath); present {
+	if section, present := valuepath.Get(values, postRemediationValidationPath); present {
 		if _, isMap := section.(map[string]any); !isMap {
 			fail("%s is %#v, not a map: the chart reads %s.enabled from it whenever fault-quarantine renders, so the "+
 				"bundle fails to render -- remove it or restate the section the nvsentinel-remediation mixin sets",
@@ -153,7 +153,7 @@ func CheckNVSentinelPostRemediationValidationCoherent(ctx context.Context, compo
 	}
 	enabled, wellFormed := nodeValidationBool(values, postRemediationValidationEnabled, false)
 	if !wellFormed {
-		raw, _ := component.GetValueByPath(values, postRemediationValidationEnabled)
+		raw, _ := valuepath.Get(values, postRemediationValidationEnabled)
 		fail("%s is %#v, not a boolean: the chart reads it as a template condition, so whether a repaired node is "+
 			"validated would depend on how Helm coerces it", postRemediationValidationEnabled, raw)
 		return nil, errs
@@ -164,7 +164,7 @@ func CheckNVSentinelPostRemediationValidationCoherent(ctx context.Context, compo
 			postRemediationQuarantineRules)
 		// The chart's default rule sets apply the NVCRE taint only while its
 		// monitor runs, so the toggle decides which taints must be released.
-		if _, present := component.GetValueByPath(values, postRemediationQuarantineRules); !present {
+		if _, present := valuepath.Get(values, postRemediationQuarantineRules); !present {
 			guarded = append(guarded, postRemediationNVCREMonitorPath)
 		}
 	}
@@ -215,7 +215,7 @@ func CheckNVSentinelPostRemediationValidationCoherent(ctx context.Context, compo
 		}
 	}
 	commandPath := nodeValidationTestsPath + "." + nodeValidationDCGMTest + ".command"
-	if command, _ := component.GetValueByPath(values, commandPath); command == nil && defined[nodeValidationDCGMTest] &&
+	if command, _ := valuepath.Get(values, commandPath); command == nil && defined[nodeValidationDCGMTest] &&
 		slices.Contains(tests, nodeValidationDCGMTest) {
 
 		// Prefixed so it reads apart from CheckNVSentinelNodeValidationCoherent's
@@ -239,7 +239,7 @@ func CheckNVSentinelPostRemediationValidationCoherent(ctx context.Context, compo
 // cordon.remove that is not true.
 func postRemediationSchedulingGateViolations(values map[string]any, fail func(string, ...any)) {
 	for _, path := range []string{postRemediationSchedulingGate, postRemediationCordonPath} {
-		raw, present := component.GetValueByPath(values, path)
+		raw, present := valuepath.Get(values, path)
 		if _, isMap := raw.(map[string]any); present && !isMap {
 			fail("%s is %#v, not a map: Helm drops the chart's cordon settings, so lifecycle-manager does not "+
 				"uncordon a node that passes and every repaired node stays cordoned -- remove it", path, raw)
@@ -247,7 +247,7 @@ func postRemediationSchedulingGateViolations(values map[string]any, fail func(st
 		}
 	}
 	if remove, ok := nodeValidationBool(values, postRemediationCordonRemovePath, true); !ok || !remove {
-		raw, _ := component.GetValueByPath(values, postRemediationCordonRemovePath)
+		raw, _ := valuepath.Get(values, postRemediationCordonRemovePath)
 		fail("%s is %#v: lifecycle-manager does not uncordon a node that passes, so every repaired node stays "+
 			"cordoned -- leave it at the chart's true", postRemediationCordonRemovePath, raw)
 	}
@@ -261,7 +261,7 @@ func postRemediationSchedulingGateViolations(values map[string]any, fail func(st
 // cancels the new quarantine. The chart's own criteria, used when the list is
 // absent, include it.
 func postRemediationReadinessViolations(ctx context.Context, values map[string]any, fail func(string, ...any)) error {
-	raw, present := component.GetValueByPath(values, postRemediationReadinessPath)
+	raw, present := valuepath.Get(values, postRemediationReadinessPath)
 	if !present {
 		return nil
 	}
@@ -326,7 +326,7 @@ func postRemediationTaintViolations(ctx context.Context, values map[string]any, 
 		}
 		return !kept
 	}
-	raw, _ := component.GetValueByPath(values, postRemediationReleaseTaintsPath)
+	raw, _ := valuepath.Get(values, postRemediationReleaseTaintsPath)
 	items, _ := raw.([]any)
 	releases := make([]release, 0, len(items))
 	for i, item := range items {
@@ -361,7 +361,7 @@ func postRemediationTaintViolations(ctx context.Context, values map[string]any, 
 		taint  postRemediationTaint
 	}
 	var required []applied
-	rules, present := component.GetValueByPath(values, postRemediationQuarantineRules)
+	rules, present := valuepath.Get(values, postRemediationQuarantineRules)
 	if !present && nvsentinelSubchartRenders(values, "nvcreCertificationMonitor") {
 		for _, taint := range postRemediationChartQuarantineTaints {
 			required = append(required, applied{"the chart's default " + postRemediationQuarantineRules +
@@ -440,13 +440,8 @@ func postRemediationUnquotedString(value string) bool {
 // test whose provider or template does not resolve is otherwise skipped; the
 // other checks report it.
 func postRemediationJobTemplates(values map[string]any, tests []string) (chartTemplate bool, overridden []string) {
-	mapAt := func(path string) map[string]any {
-		raw, _ := component.GetValueByPath(values, path)
-		m, _ := raw.(map[string]any)
-		return m
-	}
-	testDefs, providers, overrides := mapAt(nodeValidationTestsPath), mapAt(nodeValidationProvidersPath),
-		mapAt(postRemediationTemplatesPath)
+	testDefs, providers, overrides := mapAt(values, nodeValidationTestsPath), mapAt(values, nodeValidationProvidersPath),
+		mapAt(values, postRemediationTemplatesPath)
 	chartFile, _ := nodeValidationChartProviderDefaults["templateFile"].(string)
 	resolved := false
 	for _, test := range tests {
@@ -479,7 +474,7 @@ func postRemediationJobTemplates(values map[string]any, tests []string) (chartTe
 // can request: the chart's reboot rule set's dcgm-diag-test when ruleSets is
 // absent. It fails on a rule set list that requests none.
 func postRemediationRuleSetTests(ctx context.Context, values map[string]any, fail func(string, ...any)) ([]string, error) {
-	raw, present := component.GetValueByPath(values, postRemediationRuleSetsPath)
+	raw, present := valuepath.Get(values, postRemediationRuleSetsPath)
 	if !present {
 		return []string{nodeValidationDCGMTest}, nil
 	}
@@ -618,7 +613,7 @@ func postRemediationMatchViolations(ctx context.Context, raw any, path string, f
 // lifecycle-manager removes only its own on release.
 func postRemediationLabelPrefixViolations(values map[string]any, fail func(string, ...any)) {
 	prefix := func(path, why string) (string, bool) {
-		raw, present := component.GetValueByPath(values, path)
+		raw, present := valuepath.Get(values, path)
 		if !present {
 			return postRemediationChartLabelPrefix, true
 		}

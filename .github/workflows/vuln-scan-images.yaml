@@ -19,7 +19,8 @@ on:
     # Weekly on Thursday at 6:00 AM UTC. Every run reports the full HIGH+
     # set in its scan-* artifacts, carried-over findings included -- an open
     # vulnerability keeps being reported until it is fixed or VEX-suppressed.
-    # The Slack message summarizes it (tools/vuln-scan-summary).
+    # The Slack message carries only counts; the run's job summary, which it
+    # links, lists every finding (tools/vuln-scan-summary).
     - cron: '0 6 * * 4'
   workflow_dispatch:
     inputs:
@@ -681,10 +682,16 @@ jobs:
             INCOMPLETE_COUNT=$((INCOMPLETE_COUNT + 1))
           done <<< "${INCOMPLETE}"
 
-          # One line per image with findings, naming its first five distinct
-          # advisory IDs; the clean images collapse into one line. The full
-          # lists stay in the run's scan-* artifacts.
+          # The message counts each kind and names no image, so its length
+          # does not grow with the findings. The per-image counts and every
+          # critical and high advisory go to the job summary, which the
+          # message links, written before the post so a Slack failure cannot
+          # lose them.
           RESULTS=$(tools/vuln-scan-summary scan-results <<< "${INCOMPLETE}")
+          {
+            printf '## Vulnerability Scan: %s (%s)\n\n' "${TIMESTAMP}" "${SHORT_SHA}"
+            tools/vuln-scan-summary --markdown scan-results <<< "${INCOMPLETE}"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
           # Notify when critical or high vulnerabilities are found, or when
           # a scan did not complete and its image went unchecked.
@@ -697,8 +704,8 @@ jobs:
           MESSAGE=$(printf 'Vulnerability Scan: %s (%s)\n%s\n<%s|Full findings in the run>' \
             "${TIMESTAMP}" "${SHORT_SHA}" "${RESULTS}" "${RUN_URL}")
 
-          # Always echo the message so the run logs carry the findings,
-          # then post to Slack only when enabled for this trigger.
+          # Always echo the message so the run logs carry the counts, then
+          # post to Slack only when enabled for this trigger.
           echo "${MESSAGE}"
 
           if [[ "${POST_SLACK}" != "true" ]]; then

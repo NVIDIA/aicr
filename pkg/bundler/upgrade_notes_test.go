@@ -15,12 +15,14 @@
 package bundler
 
 import (
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
@@ -349,6 +351,38 @@ func TestMake_UpgradeRecordsNeverFailTheBundle(t *testing.T) {
 			warned := slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "upgrade-check") })
 			if warned != tt.wantWarning {
 				t.Errorf("deployment notes carry the upgrade-check warning = %v, want %v: %q", warned, tt.wantWarning, notes)
+			}
+
+			info, err := bundleinfo.Read(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("read %s: %v", bundleinfo.FileName, err)
+			}
+			var recorded []bundleinfo.Warning
+			for _, w := range info.Warnings {
+				if w.Code == string(warnUpgradeGuidanceUnavailable) {
+					recorded = append(recorded, w)
+				}
+			}
+			if !tt.wantWarning {
+				if len(recorded) != 0 {
+					t.Errorf("recorded %+v, want no %s entry", recorded, warnUpgradeGuidanceUnavailable)
+				}
+				return
+			}
+			// The record keeps only the stable text: the console line adds the
+			// load error, which carries run-specific paths.
+			stable, _ := upgradeGuidanceUnavailableWarning(stderrors.New("unused"))
+			if len(recorded) != 1 || recorded[0].Component != "" || recorded[0].Message != stable {
+				t.Fatalf("recorded %+v, want one %s entry with no component and message %q", recorded, warnUpgradeGuidanceUnavailable, stable)
+			}
+			console := ""
+			for _, n := range notes {
+				if strings.Contains(n, "upgrade-check") {
+					console = strings.TrimPrefix(n, warningNotePrefix)
+				}
+			}
+			if !strings.HasPrefix(console, stable+": ") || len(console) <= len(stable)+2 {
+				t.Errorf("console warning = %q, want the stable text followed by the load error", console)
 			}
 		})
 	}

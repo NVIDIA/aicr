@@ -746,8 +746,10 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 				t.Fatalf("warnings = %v, want warning=%v", r.warnings, tt.wantWarning)
 			}
 			if !tt.wantWarning {
+				wantRecordedWarnings(t, r)
 				return
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnPeermemReadinessGateDisabled, component: tt.wantGPUOperator})
 			warning := r.warnings[0]
 			for _, want := range []string{
 				"Warning: ", tt.wantGPUOperator, tt.wantNetworkOp,
