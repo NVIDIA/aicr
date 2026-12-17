@@ -154,7 +154,8 @@ func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 // scalePreflight. The kubeconfig points at a refused endpoint, so a run that
 // got past the preflight would fail with an unreachable API server instead.
 func TestValidateScaleLiveWithoutSnapshotNeverContactsCluster(t *testing.T) {
-	t.Setenv("KUBECONFIG", unreachableKubeconfig(t))
+	kubeconfig := unreachableKubeconfig(t)
+	t.Setenv("KUBECONFIG", kubeconfig)
 
 	tests := []struct {
 		name       string
@@ -415,9 +416,15 @@ func TestValidateScaleNoClusterRecordsTheEnvironment(t *testing.T) {
 // fails on now is the cluster, not the contract -- which an INVALID_REQUEST
 // would still mean.
 func TestValidateScaleLiveWithEnvironmentReachesTheCluster(t *testing.T) {
-	t.Setenv("KUBECONFIG", unreachableKubeconfig(t))
+	// Passed as a flag, not only as KUBECONFIG: an empty --kubeconfig takes
+	// the process-wide client, whose sync.Once is bound by whichever test in
+	// this binary reached it first. On a machine with a real ~/.kube/config
+	// that could be a live cluster, and this is the one test here that means
+	// to run past the preflight into namespace, RBAC and Job creation.
+	kubeconfig := unreachableKubeconfig(t)
+	t.Setenv("KUBECONFIG", kubeconfig)
 	_, err := runScaleValidateWithSnapshot(t, scaleOptIn, false, "--phase", "scale",
-		"--environment", "kind aicr-scale-lab")
+		"--kubeconfig", kubeconfig, "--environment", "kind aicr-scale-lab")
 	if err == nil {
 		t.Fatal("a live scale run against an unreachable cluster returned nil")
 	}
