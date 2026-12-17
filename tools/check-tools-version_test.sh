@@ -60,11 +60,14 @@ cat >"${STUB_DIR}/go" <<'STUB'
 if [[ "$#" -eq 1 && "${1}" == "version" ]]; then
     # Like cmd/go, switch to and report the toolchain GOTOOLCHAIN names, read
     # from the GOENV file that `go env -w` writes when the variable is unset.
+    # The fixture go.mod needs no newer Go, so a "+auto" suffix never switches
+    # further and a bare "auto" runs the local Go.
     toolchain="${GOTOOLCHAIN-}"
     if [[ -z "${toolchain}" && -n "${GOENV:-}" && -r "${GOENV}" ]]; then
         toolchain=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
     fi
-    if [[ -n "${toolchain}" && "${toolchain}" != "local" ]]; then
+    toolchain="${toolchain%+auto}"
+    if [[ -n "${toolchain}" && "${toolchain}" != "local" && "${toolchain}" != "auto" ]]; then
         printf 'go version %s %s/arm64\n' "${toolchain}" "${HOST_GOOS}"
         exit 0
     fi
@@ -381,6 +384,7 @@ printf 'module aicr.run\n\ngo 1.26\n\nrequire (\n\t%s %s\n\t%s %s\n)\n' \
     >"${STUB_DIR}/go.mod"
 printf '%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-version"
 printf 'GOTOOLCHAIN=go%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-env-pinned"
+printf 'GOTOOLCHAIN=go%s+auto\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-env-pinned-auto"
 
 check_helper "extracts-exact-module-version" correct 0 \
     "${APIDIFF_PINNED_VERSION}"
@@ -464,6 +468,10 @@ check_tools_row "warns-on-unreadable-go-version" go unreadable 0 \
 # bootstrap Go on PATH. Every terminal command runs the pin, so it must pass.
 check_tools_row "accepts-go-selected-by-go-env-w" go mismatch 0 \
     "${GO_PINNED_VERSION}|${GO_PINNED_VERSION}|✓" "${STUB_DIR}/go-env-pinned"
+# DEVELOPMENT.md recommends the "+auto" form on a workstation, where the setting
+# is user-wide and other modules may need a newer Go.
+check_tools_row "accepts-go-selected-by-go-env-w-auto" go mismatch 0 \
+    "${GO_PINNED_VERSION}|${GO_PINNED_VERSION}|✓" "${STUB_DIR}/go-env-pinned-auto"
 check_unresolved_go_version "fails-when-go-version-is-missing" "<missing>"
 check_unresolved_go_version "fails-when-go-version-is-empty" ""
 check_unresolved_go_version "fails-when-go-version-is-null" 'null\n'

@@ -756,7 +756,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it for every Go command you run with `go env -w GOTOOLCHAIN=go$(cat .go-version)`, as the Dev Container does |
+| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it with `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting applies to every module you build, and `+auto` still lets a module whose `go.mod` needs a newer Go switch to it. Undo it with `go env -u GOTOOLCHAIN` |
 | `make tools-check` shows a version mismatch for another tool | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | Tests fail with race conditions | Ensure `context.Done()` is checked in loops |

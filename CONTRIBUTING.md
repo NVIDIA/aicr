@@ -494,7 +494,7 @@ By making a contribution to this project, I certify that:
 
 1. Start with the [Ready queue](#issue-queues)
 2. Read existing code in the package you're modifying before writing
-3. Run `make tools-check` to verify your environment; run `make tools-update` if any tool is behind
+3. Run `make tools-check` to verify your environment; run `make tools-update` if any tool other than Go is behind. `make tools-update` does not install Go, so for a Go warning see [Common Issues](DEVELOPMENT.md#common-issues)
 4. Study the [Design Principles](#design-principles) section
 
 **Good first contributions:**
