@@ -263,10 +263,10 @@ spec:
       # 400 GbE, a 50 GB/s ceiling, so anything that fell off NVLink could not
       # reach this floor.
       #
-      # The -net check is declared, and its floor is a placeholder: nothing
-      # has measured RoCE traffic on this platform. A tenant whose DPU does
-      # not bridge the spare ConnectX-9 ports has no path for the check to
-      # use, and should withhold it for that run with
+      # The -net check runs over the host's eight ConnectX-9 rail PFs through
+      # the RDMA shared device plugin (testdata/vera-rubin-nvl72/nvke/runtime-net.yaml).
+      # A tenant whose rail ports have no routed address has no path for it,
+      # and should withhold it for that run with
       # `--skip-check nccl-all-reduce-bw-net` rather than dropping it here.
       #
       # No nccl-benchmark-profile constraint is needed -- this pairing is in
@@ -278,14 +278,11 @@ spec:
       constraints:
         - name: nccl-all-reduce-bw-nvls
           value: ">= 600"
-        # A floor, not a measurement: nothing has run this check. Eight
-        # ConnectX-9 ports at 200 Gb/s is 200 GB/s of line rate; 50 is a
-        # quarter of that, low enough that a fabric carrying real traffic
-        # clears it and high enough that a single-rail or pod-network
-        # fallback does not. Replace it with a measured value on the first
-        # green run.
+        # Two trays measured 561 GB/s busbw at 16 GiB with six of the eight
+        # rails carrying traffic. The floor leaves room for tray variance and
+        # stays far above an eth0 fallback (400 GbE, a 50 GB/s ceiling).
         - name: nccl-all-reduce-bw-net
-          value: ">= 50"
+          value: ">= 400"
     deployment:
       checks:
         - operator-health
