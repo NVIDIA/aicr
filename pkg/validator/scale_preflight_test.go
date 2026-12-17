@@ -881,3 +881,24 @@ func TestPreflightScaleRejectsANameNoJobCanCarry(t *testing.T) {
 	err := v.PreflightScale(t.Context(), scaleRecipeInput(long))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "must fit in 49")
 }
+
+// The definitions travel nested inside the validation input, each under a
+// name and a digest, beside everything else the input carries. Summing the
+// definitions alone admits a selection the ConfigMap then refuses — inside
+// prepareCluster, after the namespace, the service account and the
+// cluster-admin binding already exist, which is exactly what this preflight
+// promises happens only after it passes.
+func TestPreflightScaleMeasuresTheInputItWillWriteNotTheDefinitions(t *testing.T) {
+	// Under the limit as a definition, over it once serialized into the
+	// input: YAML indents and re-quotes every line it nests.
+	const nearly = defaults.ConfigMapMaxBytes/2 - 20000
+	files := scaleDataFiles()
+	files["scale/runner.yaml"] = bytes.Repeat([]byte("y\n"), nearly/2)
+	v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"), WithNoCluster(true))
+
+	err := v.PreflightScale(t.Context(), scaleRecipeInput("config-ref"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "ConfigMap limit")
+	if !strings.Contains(err.Error(), "the validation input carrying the selected scale scenarios") {
+		t.Errorf("error = %v, want it to name what was measured", err)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -62,6 +63,20 @@ func (v *Validator) reclaimScaleLoad(
 	builder *ctrf.Builder,
 	check string,
 ) {
+
+	if v.RunID == "" {
+		// cleanupOwnedNamespaces returns an empty result for a run with no
+		// ID rather than listing anything, and an empty result reads as
+		// clean. Nothing was looked at, so nothing may be claimed: the one
+		// state a cleanup must never report as nothing is not knowing.
+		slog.Warn("no run ID, so what the scale load left behind cannot be established", "check", check)
+		builder.SetScaleCleanup(check, string(PhaseScale), ctrf.ScaleCleanupUnreadable, nil)
+		builder.AppendMessage(check, string(PhaseScale),
+			"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
+				": the run carries no ID, which is what a scale load namespace's name is derived from, "+
+				"so no inventory of it could be taken")
+		return
+	}
 
 	nsCtx, cancel := context.WithTimeout(ctx, defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 	defer cancel()
@@ -128,7 +143,13 @@ func boundResidue(names []string) []string {
 	slices.Sort(out)
 	out = slices.Compact(out)
 	if len(out) > defaults.ScaleMaxResidueEntries {
-		out = out[:defaults.ScaleMaxResidueEntries]
+		// The last entry says how many names it stands for, rather than the
+		// list simply stopping. An operator who reads a bounded list with no
+		// mark of where it was cut reasonably takes it for everything that
+		// was left behind, and would clean up less than the run left.
+		dropped := len(out) - (defaults.ScaleMaxResidueEntries - 1)
+		out = append(out[:defaults.ScaleMaxResidueEntries-1],
+			"(and "+strconv.Itoa(dropped)+" more)")
 	}
 	return out
 }

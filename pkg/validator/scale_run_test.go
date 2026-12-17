@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -151,9 +152,12 @@ func TestRunScalePhaseStampsOrchestratorOwnedFields(t *testing.T) {
 	if record.InterpretationVersion != s.runner.InterpretationVersion {
 		t.Errorf("interpretationVersion = %d, want %d", record.InterpretationVersion, s.runner.InterpretationVersion)
 	}
-	states := []string{ctrf.ScaleExecutionStarted, ctrf.ScaleExecutionNeverStarted, ctrf.ScaleExecutionUnknown}
-	if !slices.Contains(states, record.Execution) {
-		t.Errorf("execution = %q, want one of %v", record.Execution, states)
+	// The fixture's Job never reports a pod, so the deployer saw no running
+	// container to classify. Asserted as the one value rather than as
+	// membership of the three: ClassifyExecution returns nothing else, so a
+	// membership check would hold whatever the deployer observed.
+	if record.Execution != ctrf.ScaleExecutionUnknown {
+		t.Errorf("execution = %q, want %q", record.Execution, ctrf.ScaleExecutionUnknown)
 	}
 	if tests[0].Suite[0] != string(PhaseScale) {
 		t.Errorf("suite = %v, want the scale phase", tests[0].Suite)
@@ -204,19 +208,58 @@ func TestRunScalePhaseDeploysTheScaleJobPlan(t *testing.T) {
 	if spec.Affinity == nil || spec.Affinity.NodeAffinity == nil ||
 		spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
 
-		t.Errorf("affinity = %+v, want the runner node selector as a required term", spec.Affinity)
+		t.Fatalf("affinity = %+v, want the runner node selector as a required term", spec.Affinity)
 	}
+	// Asserted down to the term: a required affinity carrying some other
+	// key would schedule the runner somewhere the operator did not choose,
+	// and a non-nil check would not notice.
+	if !requiresNodeLabel(spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution, "pool", "cpu") {
+		t.Errorf("required node affinity = %+v, want pool=cpu",
+			spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution)
+	}
+	// The settled decision is that a scale runner schedules normally. A
+	// selector constrains where it may land; it must not also gain the
+	// tolerate-all policy that lets other validator Jobs onto tainted nodes.
+	if len(spec.Tolerations) != 0 {
+		t.Errorf("tolerations = %+v, want none on a scale runner", spec.Tolerations)
+	}
+}
+
+// requiresNodeLabel reports whether every term of a required node affinity
+// is satisfied only by a node carrying key=value.
+func requiresNodeLabel(required *corev1.NodeSelector, key, value string) bool {
+	if required == nil || len(required.NodeSelectorTerms) == 0 {
+		return false
+	}
+	for _, term := range required.NodeSelectorTerms {
+		matched := false
+		for _, expr := range term.MatchExpressions {
+			if expr.Key == key && expr.Operator == corev1.NodeSelectorOpIn && slices.Contains(expr.Values, value) {
+				matched = true
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 // Every selected scenario reaches the ConfigMap the Jobs mount, with the
 // digest the pod re-derives. Without this each Job would find no scenario and
 // fail closed, which is the whole contract RequireScaleScenario enforces.
-func TestSetScaleScenarioInputsCarriesEveryScenario(t *testing.T) {
+func TestWithScaleScenarioInputsCarriesEveryScenario(t *testing.T) {
 	scenarios := []scaleScenario{resolvedScaleScenario(t, "ok"), resolvedScaleScenario(t, "restarts-alpha")}
-	in := scaleRecipeInput("ok", "restarts-alpha")
-	in.InputVersion = v1.ValidationInputVersion
-	setScaleScenarioInputs(in, scenarios)
+	caller := scaleRecipeInput("ok", "restarts-alpha")
+	caller.InputVersion = v1.ValidationInputVersion
+	in := withScaleScenarioInputs(caller, scenarios)
 
+	// The caller's own input is left as it was: a scale-only run is the one
+	// phase that writes scenarios into an input, and a caller that reuses
+	// theirs must not find them already there.
+	if got := len(caller.ScaleScenarios()); got != 0 {
+		t.Errorf("the caller's input gained %d scenarios, want 0", got)
+	}
 	if got := len(in.ScaleScenarios()); got != len(scenarios) {
 		t.Fatalf("the input carries %d scenarios, want %d", got, len(scenarios))
 	}
@@ -231,7 +274,9 @@ func TestSetScaleScenarioInputsCarriesEveryScenario(t *testing.T) {
 	}
 	// A nil input is what a caller that planned its own Jobs may pass; it
 	// must not panic on the way to a run that will fail closed in the pod.
-	setScaleScenarioInputs(nil, scenarios)
+	if got := withScaleScenarioInputs(nil, scenarios); got != nil {
+		t.Errorf("withScaleScenarioInputs(nil) = %+v, want nil", got)
+	}
 }
 
 func TestScaleCleanupState(t *testing.T) {
@@ -498,6 +543,20 @@ func TestRunScalePhaseReclaimsEachScenariosOwnLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Both namespaces are gone by the end either way, so "both deleted" does
+	// not show that each scenario reclaimed only its own. The order does: a
+	// reclaim that ignored the per-check label would take the second
+	// scenario's namespace during the first scenario, before the second Job
+	// was ever applied.
+	var events []string
+	cs.PrependReactor("delete", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		events = append(events, "delete "+a.(clienttesting.DeleteAction).GetName())
+		return false, nil, nil
+	})
+	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		events = append(events, "apply "+a.(clienttesting.PatchAction).GetName())
+		return false, nil, nil
+	})
 	v := scaleValidator(t, WithRunID(runID), WithCleanup(true))
 
 	result, err := v.runScalePhase(t.Context(), cs, nil, []scaleScenario{first, second})
@@ -524,6 +583,20 @@ func TestRunScalePhaseReclaimsEachScenariosOwnLoad(t *testing.T) {
 	}
 	for _, ns := range list.Items {
 		t.Errorf("load namespace %q survived the phase", ns.Name)
+	}
+
+	// The Job's name carries a suffix the plan derives, so the second
+	// scenario's apply is matched on its prefix.
+	secondLoad := "delete " + v1.ScaleLoadNamespace(runID, second.entry.Name, 0)
+	secondJob := "apply aicr-" + second.entry.Name + "-"
+	deletedAt := slices.Index(events, secondLoad)
+	appliedAt := slices.IndexFunc(events, func(e string) bool { return strings.HasPrefix(e, secondJob) })
+	if deletedAt < 0 || appliedAt < 0 {
+		t.Fatalf("events = %v, want %q and one starting %q", events, secondLoad, secondJob)
+	}
+	if deletedAt < appliedAt {
+		t.Errorf("events = %v: the second scenario's load was reclaimed before its own Job was applied, "+
+			"so the first scenario's cleanup reached it", events)
 	}
 
 	jobs := 0
@@ -781,7 +854,12 @@ func TestInterruptedNoCleanupRunKeepsItsLoad(t *testing.T) {
 	s := resolvedScaleScenario(t, "ok")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cs := fake.NewSimpleClientset()
+	// Seeded, so the delete assertion is load-bearing: against an empty
+	// cluster the reclaim would list nothing and delete nothing even with
+	// the --no-cleanup gate removed, and the test would pass on a bug.
+	load := scaleLoadNamespace(
+		v1.ScaleLoadNamespace("scale-keep", s.entry.Name, 0), "scale-keep", "tok", s.entry.Name, nil)
+	cs := fake.NewSimpleClientset(load)
 	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
 		cancel()
 		return true, nil, stderrors.New("apply interrupted")
@@ -803,5 +881,144 @@ func TestInterruptedNoCleanupRunKeepsItsLoad(t *testing.T) {
 	record := result.Report.Results.Tests[0].Scale
 	if record == nil || record.Cleanup != ctrf.ScaleCleanupUnreadable {
 		t.Errorf("cleanup = %v, want %q: not knowing is never reported as nothing", record, ctrf.ScaleCleanupUnreadable)
+	}
+}
+
+// TestScalePhaseStatus pins the one case the scale phase reads differently
+// from every other phase: a run in which nothing was evaluated.
+func TestScalePhaseStatus(t *testing.T) {
+	tests := []struct {
+		name    string
+		summary ctrf.Summary
+		want    string
+	}{
+		{"every scenario skipped", ctrf.Summary{Tests: 2, Skipped: 2}, ctrf.StatusSkipped},
+		{"one scenario passed", ctrf.Summary{Tests: 1, Passed: 1}, ctrf.StatusPassed},
+		{"a pass beside a skip", ctrf.Summary{Tests: 2, Passed: 1, Skipped: 1}, ctrf.StatusPassed},
+		{"a failure beside a skip", ctrf.Summary{Tests: 2, Failed: 1, Skipped: 1}, ctrf.StatusFailed},
+		{"a withheld verdict beside a skip", ctrf.Summary{Tests: 2, Other: 1, Skipped: 1}, ctrf.StatusOther},
+		{"no scenario at all", ctrf.Summary{}, ctrf.StatusSkipped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := &ctrf.Report{}
+			report.Results.Summary = tt.summary
+			if got := scalePhaseStatus(report); got != tt.want {
+				t.Errorf("scalePhaseStatus() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRequireScaleRecord pins that a passing scenario must have said what it
+// passed over. The dangerous row is the first: a runner that exits 0 with no
+// record would otherwise carry a scale claim backed by nothing.
+func TestRequireScaleRecord(t *testing.T) {
+	tests := []struct {
+		name         string
+		exit         int32
+		fromContaner bool
+		emitted      bool
+		wantExit     int32
+	}{
+		{"a pass with no record is withheld", 0, true, false, -1},
+		{"a pass with a record stands", 0, true, true, 0},
+		{"a failure with no record keeps its own reason", 1, true, false, 1},
+		{"a skip with no record stays a skip", 2, true, false, 2},
+		{"a withheld verdict is not re-withheld", -1, true, false, -1},
+		{"a result that never reached a container is left alone", 0, false, false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &ctrf.ValidatorResult{ExitCode: tt.exit, FromContainer: tt.fromContaner}
+			requireScaleRecord(result, tt.emitted)
+			if result.ExitCode != tt.wantExit {
+				t.Errorf("exit code = %d, want %d", result.ExitCode, tt.wantExit)
+			}
+			if tt.wantExit == -1 && tt.exit == 0 && result.TerminationMsg == "" {
+				t.Error("a withheld verdict carries no reason")
+			}
+		})
+	}
+}
+
+// A run with no ID derives no scale load namespace name, so
+// cleanupOwnedNamespaces lists nothing and returns an empty result — which
+// would otherwise read as a clean inventory of a cluster nobody looked at.
+func TestReclaimScaleLoadWithoutARunIDReportsUnreadable(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	v := scaleValidator(t, WithRunID(""), WithCleanup(true))
+	builder := ctrf.NewBuilder("aicr", "test", string(PhaseScale))
+	builder.AddResult(&ctrf.ValidatorResult{Name: "ok", Phase: string(PhaseScale)})
+
+	v.reclaimScaleLoad(t.Context(), cs, builder, "ok")
+
+	record := builder.Build().Results.Tests[0].Scale
+	if record == nil {
+		t.Fatal("no scale record was written")
+	}
+	if record.Cleanup != ctrf.ScaleCleanupUnreadable {
+		t.Errorf("cleanup = %q, want %q", record.Cleanup, ctrf.ScaleCleanupUnreadable)
+	}
+}
+
+// A bounded list that simply stops reads as the whole of what was left
+// behind, so an operator acting on it would clean up less than the run left.
+func TestBoundResidueSaysHowManyItDropped(t *testing.T) {
+	names := make([]string, defaults.ScaleMaxResidueEntries+5)
+	for i := range names {
+		names[i] = fmt.Sprintf("aicr-scale-0000%04d", i)
+	}
+
+	out := boundResidue(names)
+
+	if len(out) != defaults.ScaleMaxResidueEntries {
+		t.Fatalf("boundResidue() returned %d entries, want %d", len(out), defaults.ScaleMaxResidueEntries)
+	}
+	last := out[len(out)-1]
+	if !strings.Contains(last, "6 more") {
+		t.Errorf("last entry = %q, want it to account for the 6 names it stands for", last)
+	}
+	if short := boundResidue(names[:3]); len(short) != 3 || strings.Contains(short[2], "more") {
+		t.Errorf("boundResidue() of a short list = %v, want it returned whole", short)
+	}
+}
+
+// A Job apply can fail after the apiserver has written it, so the runner may
+// be applying load while the orchestrator thinks nothing deployed. Scenarios
+// run one at a time because two applying load at once measure each other,
+// and the next scenario cannot re-establish that: the phase stops instead.
+func TestRunScalePhaseStopsAfterAnApplyThatFailed(t *testing.T) {
+	first := resolvedScaleScenario(t, "ok")
+	second := resolvedScaleScenario(t, "restarts-alpha")
+	cs := completingJobClient(t)
+	applies := 0
+	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+		applies++
+		return true, nil, stderrors.New("apply refused")
+	})
+	v := scaleValidator(t, WithRunID("scale-stop"), WithCleanup(true))
+
+	result, err := v.runScalePhase(t.Context(), cs, nil, []scaleScenario{first, second})
+	if err != nil {
+		t.Fatalf("runScalePhase() = %v", err)
+	}
+	if applies != 1 {
+		t.Errorf("applied %d Jobs, want 1: the phase must not start a scenario beside a Job that may be live", applies)
+	}
+	if ctrf.IsFailingStatus(result.Status) == false {
+		t.Errorf("status = %q, want a failing status", result.Status)
+	}
+
+	tests := result.Report.Results.Tests
+	if len(tests) != 2 {
+		t.Fatalf("report lists %d tests, want one per scenario", len(tests))
+	}
+	if tests[0].Scale == nil || tests[0].Scale.Cleanup != ctrf.ScaleCleanupUnreadable {
+		t.Errorf("%s cleanup = %+v, want %q: an apply that may have persisted leaves nothing readable",
+			tests[0].Name, tests[0].Scale, ctrf.ScaleCleanupUnreadable)
+	}
+	if tests[1].Status != ctrf.StatusSkipped {
+		t.Errorf("%s status = %q, want %q: it was never run", tests[1].Name, tests[1].Status, ctrf.StatusSkipped)
 	}
 }
