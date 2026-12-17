@@ -172,6 +172,44 @@ charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
      rendered: [{image: "a:1", enabledBy: y.enabled, pins: [{tag: a.tag}]}]}
 `, ""},
+		{"enabledBy under another of the same list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled.metrics, source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
+`, `chart r c@1: launched image "b:1": enabledBy "x.enabled" overlaps enabledBy "x.enabled.metrics", which launched ` +
+			`image "a:1" has. The values that turn an entry's items on set each enabledBy to true, and a value set to ` +
+			`true cannot hold another`},
+		{"enabledBy under another of the other list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
+     rendered: [{image: "b:1", enabledBy: x.enabled.metrics, pins: [{tag: b.tag}]}]}
+`, `rendered image "b:1": enabledBy "x.enabled.metrics" overlaps enabledBy "x.enabled", which launched image "a:1" has`},
+		{"enabledBy under another of the rendered list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}]},
+      {image: "b:1", enabledBy: x.enabled.metrics, pins: [{tag: b.tag}]}]}
+`, `rendered image "b:1": enabledBy "x.enabled.metrics" overlaps enabledBy "x.enabled", which rendered image "a:1" has`},
+		{"one enabledBy in both lists", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
+     rendered: [{image: "b:1", enabledBy: x.enabled, pins: [{tag: b.tag}]}]}
+`, ""},
+		{"sibling enabledBy values", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.a, source: s}, {image: "b:1", enabledBy: x.b, source: s}]}
+`, ""},
+		{"enabledBy values sharing a prefix but no segment", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.image, source: s}, {image: "b:1", enabledBy: x.imageEnabled, source: s}]}
+`, ""},
+		{"enabledBy under another of an earlier chart version", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}]}
+  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "a:1", enabledBy: x.enabled.metrics, source: s}]}
+`, ""},
 		{"enabledBy with no value on a launched image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: null, source: s}]}
