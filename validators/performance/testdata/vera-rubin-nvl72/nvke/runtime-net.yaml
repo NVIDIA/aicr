@@ -14,41 +14,26 @@
 
 # NCCL all-reduce TrainingRuntime for Vera Rubin NVL72 on NVKE, NET/RoCE-transport variant.
 #
-# Measures the east-west fabric the vera-rubin-nvl72-nvke leaf builds: eight ConnectX-9
-# rails, each exposed as SR-IOV VFs (nvidia.com/sriov_resource_rail_<n>) and
-# attached through the roce-network-rail-<n> SriovNetworks, whose
-# NetworkAttachmentDefinitions live in the default namespace
-# (recipes/components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml). NVLS and
-# MNNVL are forced off so NCCL uses its built-in verbs transport over the VFs
-# rather than the NVLink fabric the NVLS variant measures.
+# Measures east-west over the host's eight ConnectX-9 rail PFs, each with its own
+# routed address. A worker requests one unit of rdma/rdma_shared_rails: the
+# network-operator RDMA shared device plugin
+# (recipes/components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml)
+# mounts every rail's RDMA device, and NCCL uses the host's RoCE v2 GIDs while its
+# bootstrap and MPI stay on eth0. No VFs and no secondary pod networks: the fabric
+# routes only each PF's own address. NVLS and MNNVL are forced off so traffic
+# crosses the rails rather than the NVLink fabric the NVLS variant measures.
 #
-# NO RUN HAS COMPLETED. The rails themselves are deployed and attachable --
-# a pod on the reference cluster took all eight VFs, each with an RDMA device
-# and a RoCE v2 GID at index 1, and the precheck below was run against it
-# unchanged and passed. What has not happened is a collective: the spare
-# ConnectX-9 ports have no path between workers, so NCCL has nothing to carry
-# traffic over. The floor in the overlay is a placeholder until that changes.
+# The rank precheck keeps the ACTIVE Ethernet rails it finds in sysfs and pins
+# NCCL_IB_GID_INDEX to the IPv4-mapped RoCE v2 GID, which must sit at one index on
+# every rail. A link-local v2 GID sits below it, so "lowest v2" is not enough.
 #
-# The GID index measured there was 1, not 0, which is exactly why
-# NCCL_IB_GID_INDEX has to be set: index 0 holds the RoCE v1 GID.
+# NGC PyTorch 26.11 (NCCL 2.32.6), with NCCL_NET_PLUGIN left to the image:
+# forcing the built-in transport (none) measured about half the busbw at 16 GiB
+# on these rails.
 #
-# Differences from the GB200 NET runtime, all forced by the hardware:
-#
-#   Eight rails, not four. GB200 trays carry four ConnectX-7 rails; these carry
-#   eight ConnectX-9 ports. Each supplies one VF (sriov_totalvfs is 1 on this
-#   firmware), so a worker takes all eight.
-#
-#   RoCE, not IPoIB. The VF netdevs are plain Ethernet, so the precheck looks
-#   for an IPv4 address rather than an IPoIB one.
-#
-#   NCCL_IB_GID_INDEX, not NCCL_IB_PKEY. P_Key partitions are an InfiniBand
-#   concept; on RoCE the equivalent selection is the GID table index carrying
-#   the RoCE v2 entry. NCCL defaults to index 0, which on these ports holds the
-#   RoCE v1 GID, so leaving it unset silently selects the wrong transport.
-#
-# As on GB200, a rank that fails any precheck exits with an AICR_PRECHECK_FAILED
-# line naming the rail, which the validator reports as the failure reason, so
-# the check never passes on a pod-network fallback.
+# A rank that fails the precheck exits with an AICR_PRECHECK_FAILED line naming
+# the rail, which the validator reports as the failure reason, so the check never
+# passes on a pod-network fallback.
 
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainingRuntime
@@ -74,15 +59,12 @@ spec:
         template:
           spec:
             template:
-              metadata:
-                annotations:
-                  k8s.v1.cni.cncf.io/networks: default/roce-network-rail-0,default/roce-network-rail-1,default/roce-network-rail-2,default/roce-network-rail-3,default/roce-network-rail-4,default/roce-network-rail-5,default/roce-network-rail-6,default/roce-network-rail-7
               spec:
                 tolerations:
                 - operator: Exists
                 initContainers:
                 - name: fix-ssh-perms
-                  image: nvcr.io/nvidia/pytorch:25.06-py3
+                  image: nvcr.io/nvidia/pytorch:26.11-py3
                   command:
                   - /bin/sh
                   - -c
@@ -99,11 +81,10 @@ spec:
                     mountPath: /root/.ssh
                 containers:
                 - name: node
-                  image: nvcr.io/nvidia/pytorch:25.06-py3
+                  image: nvcr.io/nvidia/pytorch:26.11-py3
                   command: ["sh", "-c"]
                   args:
-                  # sshd is installed at runtime, with iproute2 for the rank
-                  # attachment check. HTTPS and the main component only: plain-HTTP
+                  # sshd is installed at runtime. HTTPS and the main component only: plain-HTTP
                   # fetches from ports.ubuntu.com were observed to stall for
                   # minutes (#3109). ca-certificates ships in the image. Skipped for
                   # an AICR_NCCL_RUNTIME_IMAGE override without a deb822 sources file.
@@ -113,7 +94,7 @@ spec:
                              -e 's|^Components:.*|Components: main|' /etc/apt/sources.list.d/ubuntu.sources
                     fi &&
                     apt-get update &&
-                    apt-get install -y --no-install-recommends openssh-server iproute2 &&
+                    apt-get install -y --no-install-recommends openssh-server &&
                     mkdir -p /var/run/sshd &&
                     chmod 0755 /var/run/sshd &&
                     mkdir -p /root/.ssh &&
@@ -131,24 +112,10 @@ spec:
                   resources:
                     limits:
                       nvidia.com/gpu: ${GPU_COUNT_PER_NODE}
-                      nvidia.com/sriov_resource_rail_0: "1"
-                      nvidia.com/sriov_resource_rail_1: "1"
-                      nvidia.com/sriov_resource_rail_2: "1"
-                      nvidia.com/sriov_resource_rail_3: "1"
-                      nvidia.com/sriov_resource_rail_4: "1"
-                      nvidia.com/sriov_resource_rail_5: "1"
-                      nvidia.com/sriov_resource_rail_6: "1"
-                      nvidia.com/sriov_resource_rail_7: "1"
+                      rdma/rdma_shared_rails: "1"
                     requests:
                       nvidia.com/gpu: ${GPU_COUNT_PER_NODE}
-                      nvidia.com/sriov_resource_rail_0: "1"
-                      nvidia.com/sriov_resource_rail_1: "1"
-                      nvidia.com/sriov_resource_rail_2: "1"
-                      nvidia.com/sriov_resource_rail_3: "1"
-                      nvidia.com/sriov_resource_rail_4: "1"
-                      nvidia.com/sriov_resource_rail_5: "1"
-                      nvidia.com/sriov_resource_rail_6: "1"
-                      nvidia.com/sriov_resource_rail_7: "1"
+                      rdma/rdma_shared_rails: "1"
                   securityContext:
                     capabilities:
                       add: ["IPC_LOCK"]
@@ -183,7 +150,7 @@ spec:
                 - operator: Exists
                 initContainers:
                 - name: fix-ssh-perms
-                  image: nvcr.io/nvidia/pytorch:25.06-py3
+                  image: nvcr.io/nvidia/pytorch:26.11-py3
                   command:
                   - /bin/sh
                   - -c
@@ -191,8 +158,10 @@ spec:
                     mkdir -p /root/.ssh
                     cp /tmp/mpi-keys/id_rsa /root/.ssh/id_rsa
                     cp /tmp/mpi-keys/authorized_keys /root/.ssh/authorized_keys
+                    # The launcher has never seen the ranks' host keys.
+                    printf 'Host *\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n' > /root/.ssh/config
                     chmod 700 /root/.ssh
-                    chmod 600 /root/.ssh/id_rsa /root/.ssh/authorized_keys
+                    chmod 600 /root/.ssh/id_rsa /root/.ssh/authorized_keys /root/.ssh/config
                   volumeMounts:
                   - name: mpi-ssh-auth
                     mountPath: /tmp/mpi-keys
@@ -201,7 +170,7 @@ spec:
                     mountPath: /root/.ssh
                 containers:
                 - name: node
-                  image: nvcr.io/nvidia/pytorch:25.06-py3
+                  image: nvcr.io/nvidia/pytorch:26.11-py3
                   # Keeps the log tail, including any AICR_PRECHECK_FAILED line,
                   # in pod status for the validator's fallback when the launcher
                   # logs are already gone.
@@ -215,12 +184,14 @@ spec:
                   - -np
                   - "${GPU_COUNT}"
                   - --allow-run-as-root
+                  - --bind-to
+                  - none
+                  - --map-by
+                  - slot
                   - --mca
                   - plm_rsh_args
                   - -o StrictHostKeyChecking=no -o ConnectionAttempts=10
-                  # Keep MPI's own traffic on eth0. UCX would otherwise run MPI
-                  # over the pod's rail VFs and, where the IB partition is
-                  # limited, fail in MPI startup before NCCL starts.
+                  # Keep MPI's own traffic on eth0, off the rail devices.
                   - --mca
                   - pml
                   - ob1
@@ -242,61 +213,56 @@ spec:
                   - NCCL_DEBUG=INFO
                   # Force NCCL onto the NET/RoCE transport: disable NVLS (NVLink
                   # SHARP) and MNNVL (multi-node NVLink) so traffic crosses the
-                  # RoCE fabric; NCCL_NET_PLUGIN=none selects the built-in IB
-                  # verbs transport. NCCL_IB_HCA and NCCL_IB_GID_INDEX are set per rank below.
+                  # rails. NCCL_IB_HCA and NCCL_IB_GID_INDEX are set per rank below.
                   - -x
                   - NCCL_NVLS_ENABLE=0
                   - -x
                   - NCCL_MNNVL_ENABLE=0
                   - -x
-                  - NCCL_NET_PLUGIN=none
-                  - -x
                   - NCCL_SOCKET_IFNAME=eth0
                   - -x
                   - NCCL_IGNORE_DISABLED_P2P=1
-                  # Per rank: require an IPv4 address, an RDMA device and a
-                  # RoCE v2 GID (one table index across all rails) on each of
-                  # net1..net8, then pin NCCL to those VF HCAs and that index.
+                  # Per rank: every ACTIVE Ethernet rail the plugin mounted must
+                  # carry an IPv4-mapped RoCE v2 GID, at one table index across
+                  # the rails; pin NCCL to those rails and that index. Rails that
+                  # are not ACTIVE are reported and left out.
                   - /bin/sh
                   - -c
                   - |
                     hcas=""
+                    down=""
                     gidx=""
-                    for i in 1 2 3 4 5 6 7 8; do
-                      if ! ip -o -4 addr show dev "net$i" 2>/dev/null | grep -q inet; then
-                        echo "AICR_PRECHECK_FAILED: rail attachment net$i has no IPv4 address on $(hostname); check the roce-network-rail-$((i-1)) NetworkAttachmentDefinition and multus" >&2
-                        exit 1
-                      fi
-                      hca=$(ls "/sys/class/net/net$i/device/infiniband" 2>/dev/null | head -n 1)
-                      if [ -z "$hca" ]; then
-                        echo "AICR_PRECHECK_FAILED: rail attachment net$i has no RDMA device on $(hostname)" >&2
-                        exit 1
-                      fi
-                      # Lowest GID table index whose type is RoCE v2 and whose
-                      # GID is not the all-zero placeholder.
+                    for u in /dev/infiniband/uverbs*; do
+                      [ -e "$u" ] || continue
+                      hca=$(cat "/sys/class/infiniband_verbs/${u##*/}/ibdev" 2>/dev/null)
+                      [ -n "$hca" ] || continue
+                      d=/sys/class/infiniband/$hca
+                      [ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" = "Ethernet" ] || continue
+                      case "$(cat "$d/ports/1/state" 2>/dev/null)" in *ACTIVE*) ;; *) down="$down $hca"; continue ;; esac
                       idx=""
-                      for t in /sys/class/infiniband/$hca/ports/1/gid_attrs/types/*; do
+                      for t in "$d"/ports/1/gid_attrs/types/*; do
                         n=${t##*/}
-                        ty=$(cat "$t" 2>/dev/null)
-                        case "$ty" in *"RoCE v2"*) ;; *) continue ;; esac
-                        g=$(cat "/sys/class/infiniband/$hca/ports/1/gids/$n" 2>/dev/null)
-                        case "$g" in ""|0000:0000:0000:0000:0000:0000:0000:0000) continue ;; esac
+                        case "$(cat "$t" 2>/dev/null)" in *"RoCE v2"*) ;; *) continue ;; esac
+                        case "$(cat "$d/ports/1/gids/$n" 2>/dev/null)" in 0000:0000:0000:0000:0000:ffff:*) ;; *) continue ;; esac
                         if [ -z "$idx" ] || [ "$n" -lt "$idx" ]; then idx=$n; fi
                       done
                       if [ -z "$idx" ]; then
-                        echo "AICR_PRECHECK_FAILED: rail attachment net$i ($hca) exposes no RoCE v2 GID on $(hostname); the VF must carry one for the verbs transport" >&2
+                        echo "AICR_PRECHECK_FAILED: rail $hca has no IPv4-mapped RoCE v2 GID on $(hostname); the rail port needs its own IPv4 address" >&2
                         exit 1
                       fi
                       if [ -n "$gidx" ] && [ "$idx" != "$gidx" ]; then
-                        echo "AICR_PRECHECK_FAILED: rail attachment net$i ($hca) has its RoCE v2 GID at index $idx, other rails at $gidx, on $(hostname); NCCL_IB_GID_INDEX takes one index" >&2
+                        echo "AICR_PRECHECK_FAILED: rail $hca has its IPv4 RoCE v2 GID at index $idx, other rails at $gidx, on $(hostname); NCCL_IB_GID_INDEX takes one index" >&2
                         exit 1
                       fi
                       gidx=$idx
-                      hcas="$hcas,$hca"
+                      hcas="$hcas,$hca:1"
                     done
+                    if [ -z "$hcas" ]; then
+                      echo "AICR_PRECHECK_FAILED: no ACTIVE rail in the pod on $(hostname)${down:+ (not ACTIVE:$down)}; the worker needs rdma/rdma_shared_rails" >&2
+                      exit 1
+                    fi
+                    [ -z "$down" ] || echo "rails not ACTIVE on $(hostname), left out:$down" >&2
                     export NCCL_IB_HCA="=${hcas#,}"
-                    # NCCL uses GID index 0 unless told otherwise, and index 0
-                    # on these ports is the RoCE v1 GID; point it at the v2 one.
                     export NCCL_IB_GID_INDEX="$gidx"
                     exec "$@"
                   - nccl-rank
