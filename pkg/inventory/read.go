@@ -207,12 +207,12 @@ type Result struct {
 
 // UnprovenReason is why a record placed a component without establishing its
 // version, or, for an entry of Releases.UnmatchedDualDriver, why a release
-// placed on no component could not be read. UnprovenUnreadable is a record the reader found and could not
-// decode. UnprovenDualDriver is a Helm release with records under both
-// storage drivers, whose revisions cannot be compared, so neither driver's
-// newest is provably the release's. UnprovenUnplaced is a readable Argo CD
-// Application matched by a prefixed name whose destination is none of the
-// component's namespaces.
+// that Components omits could not be read. UnprovenUnreadable is a record the
+// reader found and could not decode. UnprovenDualDriver is a Helm release with
+// records under both storage drivers, whose revisions cannot be compared, so
+// neither driver's newest is provably the release's. UnprovenUnplaced is a
+// readable Argo CD Application matched by a prefixed name whose destination is
+// none of the component's namespaces.
 type UnprovenReason string
 
 const (
@@ -222,8 +222,8 @@ const (
 )
 
 // UnprovenRecord is one record that placed a component without establishing
-// its version, or a release in Releases.UnmatchedDualDriver, which placed
-// none.
+// its version, or a release in Releases.UnmatchedDualDriver, which
+// Components omits.
 type UnprovenRecord struct {
 	// Source is "helm" for a Helm release record or "argocd" for an Argo CD
 	// Application.

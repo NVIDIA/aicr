@@ -42,15 +42,14 @@ type Releases struct {
 
 	// UnmatchedDualDriver holds the Helm releases in any read namespace that
 	// have records under both storage drivers and are attributed to no
-	// component, including one whose name only ends in a component's, which
-	// Flux naming places on none. Such a
-	// release is never decoded, so neither its version nor its stamp is
-	// read, and one installed from a --data component, which only its stamp
-	// ties to AICR, cannot be told apart from a foreign release or from
-	// records whose payloads would not decode. An entry is a reason to hold:
-	// a caller removing what AICR installed keeps what the release may still
-	// use. It is no evidence that AICR owns the release, and never a reason
-	// to remove it.
+	// component, including a Flux release matched only by its name's suffix,
+	// which Components omits. Such a release is never decoded, so neither its
+	// version nor its stamp is read, and one installed from a --data component,
+	// which only its stamp ties to AICR, cannot be told apart from a foreign
+	// release or from records whose payloads would not decode. An entry is a
+	// reason to hold: a caller removing what AICR installed keeps what the
+	// release may still use. It is no evidence that AICR owns the release, and
+	// never a reason to remove it.
 	UnmatchedDualDriver []UnprovenRecord
 }
 

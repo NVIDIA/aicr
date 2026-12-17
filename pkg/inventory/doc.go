@@ -36,18 +36,19 @@
 // matched Application deploying outside the component's namespaces.
 //
 // ReadReleases reads the same source with the same naming but stops before the
-// version table. It returns every record attributed to each component, plus
-// the AICR-stamped Helm records that match none and the Helm releases that
-// match none and are held by both storage drivers, which are not decoded and
-// so may or may not be AICR's, for a caller that acts on the records
-// themselves, such as one removing what AICR installed. Its Record
-// projection contains only source, release or Application name, storage
-// namespace or an Application's destination namespace, install namespace, status
-// and the injected-folder flag. It does not expose chart
-// name/version, revision or app version, even though the internal version
-// reader decodes them. Neither result retains Secret objects, release values,
-// manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
-// transiently during newest-revision selection and discarded after decoding.
+// version table, for a caller that acts on the records themselves, such as one
+// removing what AICR installed. It returns every record attributed to each
+// component, plus the AICR-stamped Helm records that match none, and the Helm
+// releases held by both storage drivers that match none or, under Flux, match
+// only by their name's suffix and so are omitted from Components; those are not
+// decoded, so they may or may not be AICR's. Its Record projection contains
+// only source, release or Application name, storage namespace or an
+// Application's destination namespace, install namespace, status and the
+// injected-folder flag. It does not expose chart name/version, revision or app
+// version, even though the internal version reader decodes them. Neither result
+// retains Secret objects, release values, manifests, hooks or arbitrary
+// annotations. Encoded Helm payloads are held transiently during
+// newest-revision selection and discarded after decoding.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
 // same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:

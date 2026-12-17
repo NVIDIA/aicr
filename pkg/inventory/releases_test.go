@@ -459,13 +459,16 @@ func TestReadReleasesOfAnEmptyClusterIsEmpty(t *testing.T) {
 }
 
 // TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent keeps a
-// dual-driver release whose name only ends in a component's from vanishing
-// under Flux naming, which places it on no component.
+// dual-driver Flux record matched only by its name's suffix, which Components
+// omits, from vanishing.
 func TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent(t *testing.T) {
 	payload := releasePayload(t, "gpu-operator", "extras", "deployed", "gpu-operator", "v25.3.3", 1)
 	client := fake.NewSimpleClientset(
 		helmSecret("extras", "custom-gpu-operator", 1, "deployed", payload),
 		helmConfigMap("extras", "custom-gpu-operator", 1, "deployed", payload),
+		// A corrupt release named the same way is no reason to hold, so it
+		// is listed nowhere.
+		helmSecret("extras", "other-gpu-operator", 1, "deployed", undecodablePayload),
 	)
 	got, err := readReleases(context.Background(), client, argoClient(),
 		Options{Deployer: DeployerFlux, Components: []Component{fixtureGPUOperator}})
