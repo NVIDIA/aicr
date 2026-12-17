@@ -321,26 +321,49 @@ A new statement is correct **only** when step 4 returns `[]` for the
 vulnerability it targets and step 5 lists it under `appliedIgnoreRules`
 with `namespace = "vex"`.
 
-### Shortcut: scan CI's exact images instead of building
+### Shortcut: scan CI-built images instead of building
 
-The scan workflow builds and pushes every image with tag
-`scan-<full-head-sha>` before scanning. Those tags stay on GHCR, so you
-can scan the **exact bytes CI scanned** — all seven matrix images, not
-just aiperf-bench — without a local docker build:
+The images the weekly scan reads do not outlive the run. It pushes them
+as `scan-<full-head-sha>` and `scan-<full-head-sha>-<arch>`, and its last
+job, `Cleanup Scan Images`, deletes every one whether the scan passed or
+failed. Its `scan-*` artifacts keep only the text summary, for one day.
+
+On Push Qualification (`on-push.yaml`) publishes images that stay. On
+every push to `main` except docs-only ones, it builds the four validator
+images, aiperf-bench included, and tags each
+`ghcr.io/nvidia/aicr-validators/<phase>:sha-<full-commit-sha>-<arch>`
+and `:edge-<arch>`. Scan those without a local docker build:
 
 ```bash
+IMAGE=ghcr.io/nvidia/aicr-validators/aiperf-bench
+
+# Either the latest main build...
+/tmp/grype-vex "${IMAGE}:edge-amd64" \
+  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
+
+# ...or the commit the last weekly scan ran on (no image if that push was docs-only)
 SHA=$(gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml \
       --limit 1 --json headSha --jq '.[0].headSha')
-/tmp/grype-vex "ghcr.io/nvidia/aicr-validators/aiperf-bench:scan-${SHA}" \
+/tmp/grype-vex "${IMAGE}:sha-${SHA}-amd64" \
   --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
 ```
 
-Use this for triage and the stale audit (it covers `aicr-gate` and
-`aicr`, which have no local Dockerfile build path). Use the docker-build
-recipe above only when validating a Dockerfile change before it is
-pushed. Caveat: a local grype DB newer than this morning's CI run can
-surface advisories CI hasn't seen yet — treat those as *incoming*
-findings, not discrepancies.
+Repeat with `-arm64`, the platform the release check scans. Two limits:
+
+- aiperf-bench resolves its Python closure when the image is built, and
+  on-push builds it at a different time than the weekly scan does. Two
+  images of the same commit can carry different transitive versions, and
+  so different findings: compare the matched package versions before
+  calling a difference a discrepancy.
+- `aicr`, `aicrd` and `aicr-gate` are not built on push. Their only
+  CI-built images that persist are release tags, such as
+  `ghcr.io/nvidia/aicr-gate:<release-tag>`.
+
+Use this for triage and the stale audit. Use the docker-build recipe
+above only when validating a Dockerfile change before it is pushed.
+Caveat: a local grype DB newer than the weekly scan's can surface
+advisories CI hasn't seen yet — treat those as *incoming* findings, not
+discrepancies.
 
 ## Triage a new finding from the scan workflow
 
@@ -410,8 +433,8 @@ rule found 12 dead statements out of 70.)
 Scan every image the document has product entries for (only
 `aiperf-bench` since the `aicr-gate` and `aicr` statements were retired
 at revisions 12 and earlier; a document with no statements has nothing
-to audit) using the `scan-<sha>` shortcut above, then diff declared
-statements against applied rules:
+to audit) using the CI-built images from the shortcut above, then diff
+declared statements against applied rules:
 
 ```bash
 # Applied: unique vuln IDs suppressed via the vex namespace
