@@ -25,7 +25,9 @@ import (
 // at-risk scan, which the check runs with, and three that scanned the cluster
 // all the same. A run that never asked for a cluster gives the at-risk
 // section's reason. The rest are composed as the check runs: a bundle built for
-// another deployer, and a read that failed, which carries its error.
+// another deployer, a manifest file that does not render, a flux release that
+// takes values through valuesFrom, and a read that failed, which carries its
+// error.
 const (
 	CRDOwnersDeclined       = "the CRD owner check runs with the at-risk scan, which was explicitly turned off"
 	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
@@ -46,7 +48,8 @@ const (
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, read from each file's render, not
 // those an upstream chart or a Kustomize build carries. A manifest file that
-// does not render leaves the check unrun.
+// does not render leaves the check unrun, as does a flux release that takes
+// values through valuesFrom, which a ConfigMap completes at install time.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.

@@ -60,8 +60,8 @@ a view of live state.
 carry no deployer ownership marker, and for CRDs the target's manifest files
 install that another Helm release, or no release, owns, read from each file
 rendered with its component's values; CRDs from an upstream chart or a
-Kustomize build are not checked, and a manifest file that does not render
-leaves the CRD check unrun. It warns and never changes the exit code. --from cluster implies
+Kustomize build are not checked, and a manifest file that does not render, or a
+flux release that takes values through valuesFrom, leaves the CRD check unrun. It warns and never changes the exit code. --from cluster implies
 it; pass --scan-cluster=false there to skip both.
 
 Pass the deployed bundle as --from where you have it. Object names
@@ -134,7 +134,8 @@ func upgradeCheckCmdFlags() []cli.Flag {
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
 				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
 				"or no release, owns (not CRDs from an upstream chart or a Kustomize build; a manifest file that "+
-				"does not render with its component's values leaves the CRD check unrun). Implied by --from %s; "+
+				"does not render with its component's values, or a flux release that takes values through "+
+				"valuesFrom, leaves the CRD check unrun). Implied by --from %s; "+
 				"pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,

@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundleconfig "aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -392,7 +393,8 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		{name: "flux with a templated CRD file", deployer: bundleconfig.DeployerFlux,
 			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
 		{name: "flux with values a ConfigMap supplies", deployer: bundleconfig.DeployerFlux,
-			dynamic: map[string][]string{"example-crds": {"region"}}, unread: "valuesFrom"},
+			dynamic: map[string][]string{"example-crds": {"region"}},
+			unread:  "which a ConfigMap completes at install time"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1004,5 +1006,192 @@ func appendFile(t *testing.T, name, text string) {
 	}
 	if err = f.Close(); err != nil {
 		t.Fatalf("setup: close %s: %v", name, err)
+	}
+}
+
+// fluxTarget writes a recipe whose manifest-only example-crds component has
+// one pre and one post manifest file and installCRDs set false, and returns
+// what the check reads for a Flux target: the recipe itself or, with bundled,
+// the Flux bundle built from it.
+func fluxTarget(t *testing.T, client *Client, bundled bool) string {
+	t.Helper()
+	recipePath := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    overrides:\n      installCRDs: false\n" +
+		"    preManifestFiles:\n      - " + fluxPreManifest + "\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
+	if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", recipePath, err)
+	}
+	if !bundled {
+		return recipePath
+	}
+	loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("setup: LoadRecipe: %v", err)
+	}
+	dir := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerFlux)), OutputDir: dir,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+	}
+	return dir
+}
+
+const fluxPreManifest = "components/example-crds/manifests/crds-pre.yaml"
+
+// A Flux target renders each release's files in the context helm-controller
+// renders them in: the release's chart name (-pre for the pre-manifests),
+// the AICR build's chart version, the release namespace, and Helm's default.
+func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
+	t.Parallel()
+
+	contextual := []byte("{{- if default true (index .Values \"example-crds\").installCRDs }}\n" +
+		"apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+		"metadata:\n  name: {{ .Chart.Name }}.{{ .Chart.Version }}.{{ .Release.Namespace }}.example.io\n{{- end }}\n")
+	for _, bundled := range []bool{false, true} {
+		name := "recipe"
+		if bundled {
+			name = "bundle"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				fluxPreManifest: contextual, crdsOnlyManifest: contextual})}
+			client := f.client(t)
+			to := fluxTarget(t, client, bundled)
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "flux"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.CRDOwners.Checked || len(f.crdOpts) != 1 {
+				t.Fatalf("CRDOwners = %+v after %d reads, want checked", report.CRDOwners, len(f.crdOpts))
+			}
+			version := deployer.NormalizeChartVersion(client.version)
+			got := make([]string, 0, len(f.crdOpts[0].Owners))
+			for _, owner := range f.crdOpts[0].Owners {
+				got = append(got, owner.Name)
+			}
+			want := []string{
+				"example-crds-pre." + version + ".example-system.example.io",
+				"example-crds." + version + ".example-system.example.io",
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("CRDs read = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A Flux target whose files do not render, or render a CRD without a name,
+// and a Flux bundle whose chart cannot be read leave the section unchecked
+// and read no CRD, where swallowing the failure would read as no CRDs.
+func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
+	t.Parallel()
+
+	fails := []byte("{{ fail \"not configured\" }}\n")
+	nameless := []byte("{{- /* rendered */ -}}\napiVersion: apiextensions.k8s.io/v1\n" +
+		"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n")
+	tests := []struct {
+		name    string
+		file    []byte
+		bundled bool
+		// chart replaces the bundle's Chart.yaml for the example-crds
+		// release; remove deletes it.
+		chart      []byte
+		remove     bool
+		wantReason string
+	}{
+		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release"},
+		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name"},
+		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release"},
+		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "cannot be read"},
+		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
+			remove: true, wantReason: "holds no Chart.yaml"},
+		{name: "bundle with an unparsable Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
+			chart: []byte("name: [unclosed\n"), wantReason: "failed to parse the Chart.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The bundler refuses to write a file that does not render, so
+			// a bundle case builds from a valid file and then holds tt.file
+			// in its place, as a bundle edited after it was built does.
+			catalog := tt.file
+			if tt.bundled {
+				catalog = crdManifest("widgets.example.io")
+			}
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				fluxPreManifest: crdManifest("early.example.io"), crdsOnlyManifest: catalog})}
+			client := f.client(t)
+			to := fluxTarget(t, client, tt.bundled)
+			if tt.bundled {
+				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds", "templates", crdsOnlyManifest))
+				if len(copies) != 1 {
+					t.Fatalf("setup: bundled copies of %s = %v, want one", crdsOnlyManifest, copies)
+				}
+				if err := os.WriteFile(copies[0], tt.file, 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			if tt.remove || tt.chart != nil {
+				charts, _ := filepath.Glob(filepath.Join(to, "*example-crds", "Chart.yaml"))
+				if len(charts) != 1 {
+					t.Fatalf("setup: Chart.yaml of the example-crds release = %v, want one", charts)
+				}
+				var err error
+				if tt.remove {
+					err = os.Remove(charts[0])
+				} else {
+					err = os.WriteFile(charts[0], tt.chart, 0o600)
+				}
+				if err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "flux"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if report.CRDOwners.Checked || len(f.crdOpts) != 0 ||
+				!strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
+
+				t.Errorf("CRDOwners = %+v after %d reads, want not checked naming %q and no read",
+					report.CRDOwners, len(f.crdOpts), tt.wantReason)
+			}
+		})
+	}
+}
+
+// Every embedded leaf's manifest files render as a Flux bundle would have
+// helm-controller render them, which TestEveryLeafManifestCRDsRender in
+// pkg/recipe does not cover: it renders each file on its own, as the other
+// deployers do.
+func TestEveryLeafManifestCRDsRenderUnderFlux(t *testing.T) {
+	t.Parallel()
+
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v1.0.0"})
+	if err != nil {
+		t.Fatalf("ResolveLeaves: %v", err)
+	}
+	if len(leaves) == 0 {
+		t.Fatal("no leaves resolved")
+	}
+	render := fluxManifestRender("v1.0.0")
+	for _, leaf := range leaves {
+		if leaf.Err != nil {
+			t.Errorf("leaf %s failed to resolve: %v", leaf.Entry.Name, leaf.Err)
+			continue
+		}
+		if _, err := leaf.Result.ManifestCRDs(t.Context(), render); err != nil {
+			t.Errorf("ManifestCRDs(%s) under Flux: %v", leaf.Entry.Name, err)
+		}
 	}
 }
