@@ -1575,10 +1575,11 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 }
 
 // TestEveryLeafManifestCRDsRender renders the manifest files of every embedded
-// leaf with its values, as upgrade-check does for a recipe target under every
-// deployer but flux, whose renderer TestEveryLeafManifestCRDsRenderUnderFlux
-// in pkg/client/v1 sweeps. A file that fails to render there leaves the CRD
-// owner check unrun for that recipe.
+// overlay with criteria, intermediates included, with its values, as
+// upgrade-check does for a recipe target under every deployer but flux, whose
+// renderer TestEveryLeafManifestCRDsRenderUnderFlux in pkg/client/v1 sweeps. A
+// file that fails to render there leaves the CRD owner check unrun for that
+// recipe.
 func TestEveryLeafManifestCRDsRender(t *testing.T) {
 	ctx := context.Background()
 	store, err := loadMetadataStore(ctx)
