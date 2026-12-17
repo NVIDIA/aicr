@@ -122,7 +122,12 @@ Service.
   All key/value pairs must match.
 - `requirement` *(optional, default `preferred`)* — `required` emits
   `requiredDuringSchedulingIgnoredDuringExecution`; the scheduler will refuse
-  to place the orchestrator anywhere else. `preferred` emits
+  to place the orchestrator anywhere else. When the run's node lookup
+  succeeds and finds a usable node without the
+  `node-role.kubernetes.io/control-plane` label, the orchestrator is also
+  kept off control-plane nodes, so a `required`
+  dependency whose pods run only on control-plane nodes leaves the Job
+  pending unless another eligible node shares its topology domain. `preferred` emits
   `preferredDuringSchedulingIgnoredDuringExecution` with weight 100; the
   scheduler treats it as the dominant scoring signal but can fall back to
   another node if the dependency is unschedulable.

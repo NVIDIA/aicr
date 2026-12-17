@@ -34,7 +34,8 @@ import (
 // JobPlan contains all components needed to build a validator Job.
 // External controllers can use these components to build custom Jobs
 // or call RenderPlan() to get the Job AICR builds. The AICR deployer also
-// sets ResultNonceEnv, which no plan carries.
+// sets ResultNonceEnv, which no plan carries, and may require a node without
+// the control-plane label.
 type JobPlan struct {
 	// ValidatorName is the unique validator identifier
 	ValidatorName string
@@ -105,7 +106,7 @@ type JobPlan struct {
 	// Labels are labels to apply to the Job and Pod
 	Labels map[string]string
 
-	// Affinity is the orchestrator pod's full affinity (NodeAffinity for
+	// Affinity is the orchestrator pod's planned affinity (NodeAffinity for
 	// prefer-CPU plus any PodAffinity terms derived from the catalog entry's
 	// DependencyAffinity). If nil, the renderer falls back to the default
 	// prefer-CPU NodeAffinity.
@@ -290,7 +291,8 @@ func OrchestratorWaitFor(observedStart, now time.Time, checkTimeout time.Duratio
 // and gets affinity from BuildOrchestratorAffinity (prefer-CPU NodeAffinity, plus
 // PodAffinity per entry.DependencyAffinity if any). componentRefs is the resolved
 // recipe's component list and is used to resolve dependencyAffinity componentRefs
-// to namespaces.
+// to namespaces. The plan has no cluster input, so its Affinity carries no
+// node-affinity rule excluding control-plane nodes.
 //
 // Returns ErrCodeInvalidRequest when entry.DependencyAffinity declares a
 // "required" component that is not present in componentRefs, or when the
@@ -377,7 +379,8 @@ func BuildJobPlan(
 
 // RenderPlan renders a complete Kubernetes Job from a JobPlan.
 // The returned Job spec matches what the current deployer produces, except
-// that the deployer also sets ResultNonceEnv, which no plan carries.
+// that the deployer also sets ResultNonceEnv, which no plan carries, and may
+// add a required node affinity excluding control-plane nodes.
 func RenderPlan(plan JobPlan) *batchv1.Job {
 	// Build image pull secrets
 	imagePullSecrets := make([]corev1.LocalObjectReference, 0, len(plan.ImagePullSecrets))
