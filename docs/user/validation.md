@@ -1772,6 +1772,36 @@ subjects:
     namespace: ci
 ```
 
+Optionally, also let the caller list nodes. Without it, each phase that runs a
+check logs a warning and the validator Jobs are not kept off control-plane nodes, which
+matters on clusters whose admission policy rejects pods that tolerate the
+control-plane taint without such a requirement (see
+[Non-standard GPU labels or taints](#non-standard-gpu-labels-or-taints)):
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aicr-validate-caller-nodes
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aicr-validate-caller-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aicr-validate-caller-nodes
+subjects:
+  - kind: ServiceAccount
+    name: ci-runner
+    namespace: ci
+```
+
 Then validate against a captured snapshot:
 
 ```bash
@@ -2026,6 +2056,8 @@ aicr validate \
 ```
 
 These flags affect the inner benchmark pods that run on GPU nodes (NCCL workers, Dynamo workers). The NCCL `mpirun` launcher follows the workers' final node selector and tolerations, so it runs on a node that already holds the benchmark image; a recipe-supplied `nccl-benchmark-runtime` keeps its own launcher placement. The example above supplies `--snapshot`, so it does not launch the live snapshot agent. When `--snapshot` is omitted, the flags also configure that preliminary agent. With no toleration override, the agent tolerates all taints; an explicit `spec.validate.agent.tolerations: []` clears that default. Neither flag affects the validator orchestrator Job itself.
+
+The orchestrator Job tolerates every taint and prefers nodes without `nvidia.com/gpu.present`. Before a phase deploys its first Job, `aicr validate` checks whether any Ready, uncordoned node lacks the `node-role.kubernetes.io/control-plane` label. If one does, that phase's Jobs also carry a required node affinity that keeps them off nodes with that label, which satisfies admission policies that identify control-plane nodes by that label and require a pod tolerating the control-plane taint to stay off them. The preference for non-GPU nodes still applies among the remaining nodes, so when every node without the label is a GPU node, the Jobs run on GPU nodes. Because the Job tolerates every taint, it can also run on a cordoned node. When no Ready, uncordoned node lacks the label, as on a single-node cluster whose node is a control-plane node or a cluster whose nodes are all control-plane nodes, the Job carries no such requirement and can run on a control-plane node. When the nodes cannot be listed, the phase logs a warning and its Jobs carry no such requirement. A check whose catalog entry declares a `required` `dependencyAffinity` cannot schedule once the requirement applies if no eligible node shares the dependency's topology domain, as with the default `kubernetes.io/hostname` key and a dependency that runs only on control-plane nodes; the embedded catalog declares only `preferred` dependencies.
 
 For `inference-perf` specifically, `--node-selector` narrows the pool of candidate GPU nodes — the validator then picks the candidate with the most free GPUs (subtracting same-ledger occupancy only — DRA allocations from DRA capacity, device-plugin requests from device-plugin capacity — and skipping DRA candidates that carry scalar `nvidia.com/gpu` workloads) and pins all Dynamo Frontend + worker pods to that node via `kubernetes.io/hostname`. The AIPerf benchmark runner pod is CPU-only, uses a tolerate-all / no-nodeSelector pod spec, and is unaffected by these flags.
 
