@@ -26,6 +26,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
@@ -33,6 +34,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/recipetest"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 )
 
 const (
@@ -376,7 +378,7 @@ func TestInjectPromQLScrapeScope_Deterministic(t *testing.T) {
 func assertScrapeScope(t *testing.T, values map[string]any, paths scopePaths, wantNamespaces []string, wantRegex string) {
 	t.Helper()
 	get := func(path string) any {
-		raw, ok := component.GetValueByPath(values, path)
+		raw, ok := valuepath.Get(values, path)
 		if !ok {
 			t.Fatalf("%s not set", path)
 		}
@@ -579,6 +581,15 @@ func TestMake_PromQLScrapeScope(t *testing.T) {
 					warned := slices.ContainsFunc(notes, func(w string) bool { return strings.Contains(w, tt.wantWarning) })
 					if tt.wantWarning != "" && !warned {
 						t.Errorf("deployment notes = %v, want one containing %q", notes, tt.wantWarning)
+					}
+					if tt.wantWarning != "" {
+						info, readErr := bundleinfo.Read(t.Context(), dir)
+						if readErr != nil {
+							t.Fatalf("read %s: %v", bundleinfo.FileName, readErr)
+						}
+						if !slices.ContainsFunc(info.Warnings, bundleinfoWarningFor(warnPromQLSeriesEmpty, testPromQLServer)) {
+							t.Errorf("recorded warnings = %+v, want a %s entry for %s", info.Warnings, warnPromQLSeriesEmpty, testPromQLServer)
+						}
 					}
 					if tt.wantRegex == "" {
 						assertNoScrapeClass(t, dir)

@@ -526,9 +526,11 @@ func renderLeafFileDigests(ctx context.Context, t *testing.T, rr *recipe.RecipeR
 	}
 
 	outputDir := t.TempDir()
-	if _, err := b.Make(ctx, rr, outputDir); err != nil {
+	out, err := b.Make(ctx, rr, outputDir)
+	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "make")
 	}
+	checkRecordedWarnings(ctx, t, out.Deployment.Notes, outputDir)
 	return digestTreeFiles(outputDir)
 }
 

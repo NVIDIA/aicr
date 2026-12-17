@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/recipe/sizing"
+	"aicr.run/pkg/valuepath"
 )
 
 // Fixture tiers only; real tiers are validated empirically, not in unit tests.
@@ -207,8 +208,8 @@ func TestApplySizing(t *testing.T) {
 			if len(applied) != tt.wantSize {
 				t.Errorf("applied %d fields, want %d: %+v", len(applied), tt.wantSize, applied)
 			}
-			gotReq, _ := component.GetValueByPath(tt.values, "operator.resources.requests.memory")
-			gotLim, _ := component.GetValueByPath(tt.values, "operator.resources.limits.memory")
+			gotReq, _ := valuepath.Get(tt.values, "operator.resources.requests.memory")
+			gotLim, _ := valuepath.Get(tt.values, "operator.resources.limits.memory")
 			if !reflect.DeepEqual(gotReq, tt.wantReq) || !reflect.DeepEqual(gotLim, tt.wantLim) {
 				t.Errorf("got %v/%v, want %v/%v", gotReq, gotLim, tt.wantReq, tt.wantLim)
 			}
@@ -311,12 +312,12 @@ func TestExtractComponentValuesSizing(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := values[sizingFixtureComponent]
-			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
-			gotLim, _ := component.GetValueByPath(v, "operator.resources.limits.memory")
+			gotReq, _ := valuepath.Get(v, "operator.resources.requests.memory")
+			gotLim, _ := valuepath.Get(v, "operator.resources.limits.memory")
 			if gotReq != tt.wantReq || gotLim != tt.wantLim {
 				t.Errorf("got %v/%v, want %s/%s", gotReq, gotLim, tt.wantReq, tt.wantLim)
 			}
-			if cpu, _ := component.GetValueByPath(v, "operator.resources.requests.cpu"); tt.typed == nil && cpu != "100m" {
+			if cpu, _ := valuepath.Get(v, "operator.resources.requests.cpu"); tt.typed == nil && cpu != "100m" {
 				t.Errorf("cpu request = %v, want it untouched", cpu)
 			}
 		})
@@ -370,8 +371,8 @@ func TestExtractComponentValuesSizingSkipsSetPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := values[sizingFixtureComponent]
-			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
-			gotLim, _ := component.GetValueByPath(v, limitPath)
+			gotReq, _ := valuepath.Get(v, "operator.resources.requests.memory")
+			gotLim, _ := valuepath.Get(v, limitPath)
 			if gotReq != "256Mi" || gotLim != tt.wantLim {
 				t.Errorf("got %v/%v, want 256Mi/%v", gotReq, gotLim, tt.wantLim)
 			}
@@ -554,7 +555,7 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if gotLim, _ := component.GetValueByPath(values[sizingFixtureComponent], "operator.resources.limits.memory"); gotLim != tt.wantLim {
+			if gotLim, _ := valuepath.Get(values[sizingFixtureComponent], "operator.resources.limits.memory"); gotLim != tt.wantLim {
 				t.Errorf("static limit = %v, want %v", gotLim, tt.wantLim)
 			}
 			rows, err := b.installSizing(context.Background(), rr, values)
@@ -719,8 +720,8 @@ func TestNodeCountAloneDoesNotSizeMemory(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := values[sizingFixtureComponent]
-			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
-			gotLim, _ := component.GetValueByPath(v, "operator.resources.limits.memory")
+			gotReq, _ := valuepath.Get(v, "operator.resources.requests.memory")
+			gotLim, _ := valuepath.Get(v, "operator.resources.limits.memory")
 			if gotReq != "300Mi" || gotLim != "8Gi" {
 				t.Errorf("got %v/%v, want the values file's 300Mi/8Gi", gotReq, gotLim)
 			}
@@ -800,7 +801,7 @@ func TestBuildRowsSharesBoundsAcrossResources(t *testing.T) {
 		t.Fatalf("rows = %+v, want one row per bound 250 and 450", rows)
 	}
 	for _, path := range []string{"a.resources.limits.memory", "b.resources.limits.memory"} {
-		if _, ok := component.GetValueByPath(rows[0].Values, path); !ok {
+		if _, ok := valuepath.Get(rows[0].Values, path); !ok {
 			t.Errorf("row 250 is missing %s", path)
 		}
 	}

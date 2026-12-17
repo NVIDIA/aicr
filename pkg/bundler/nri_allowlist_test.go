@@ -85,6 +85,7 @@ func TestWarnNRIManagementAllowlist(t *testing.T) {
 				if len(r.warnings) != 0 {
 					t.Fatalf("warnings = %v, want none", r.warnings)
 				}
+				wantRecordedWarnings(t, r)
 				return
 			}
 			if len(r.warnings) != 1 {
@@ -95,6 +96,7 @@ func TestWarnNRIManagementAllowlist(t *testing.T) {
 					t.Errorf("warning %q does not mention %q", r.warnings[0], want)
 				}
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnNRIManagementNamespaceOrphaned, component: gpuOperatorComponentName})
 		})
 	}
 }

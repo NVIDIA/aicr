@@ -1549,7 +1549,8 @@ up to 16 well-formed image records, unaliased, including any mirror registry
 host. A record with no digest does not prove the image ran, and a digest
 identifies an image only together with its platform. A report's
 `environment.extra.catalog`, when present, keeps the mode and digest of the
-recipe catalog selected for the run. The signed predicate
+recipe catalog selected for the run, and `environment.extra.artifacts`, with
+an artifact inventory, keeps its inventory and bindings digests. The signed predicate
 records the applied policy in a `redaction` block, and the bundle self-verifies
 exactly like a full one. Pass `--full` to publish the raw payloads instead.
 

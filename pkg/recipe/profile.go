@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 )
 
 // RecipeProfileAPIVersion is the emitter version for RecipeMetadata and
@@ -992,7 +993,7 @@ func (r *RecipeResult) validateProfileValuesWithContext(
 			if err != nil {
 				return nil, err
 			}
-			if observation.State == PathBlocked {
+			if observation.State == valuepath.Blocked {
 				return nil, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("profile-owned recipe path %s.%s is blocked by a non-map ancestor", component, path))
 			}
@@ -1107,19 +1108,19 @@ func (r *RecipeResult) checkAdvertiserCoherence(hydrated map[string]map[string]a
 // the path is absent; a present non-bool or a blocking ancestor fails
 // closed.
 func profileBoolAtPath(values map[string]any, component, path string) (value, known bool, err error) {
-	raw, state := ValueAtPath(values, path)
+	raw, state := valuepath.Lookup(values, path)
 	switch state {
-	case PathPresent:
+	case valuepath.Present:
 		b, ok := raw.(bool)
 		if !ok {
 			return false, false, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("component %q value %s must be a boolean, got %T", component, path, raw))
 		}
 		return b, true, nil
-	case PathBlocked:
+	case valuepath.Blocked:
 		return false, false, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component %q value %s is blocked by a non-map ancestor", component, path))
-	case PathAbsent:
+	case valuepath.Absent:
 		return false, false, nil
 	default:
 		return false, false, errors.New(errors.ErrCodeInternal,
@@ -1143,29 +1144,29 @@ func profileBoolAtPath(values map[string]any, component, path string) (value, kn
 // survive the selection and then be locked and attested as if the profile had
 // qualified it. An explicit null is an assignment and stays valid.
 //
-// The check requires PathPresent, not merely "not absent". A blocking ancestor
-// cannot be deferred to the hydrated-values check, because the two states
-// collapse into each other across the merge: overrides of {"driver": nil} block
-// the owned path driver.version inline, and mergeValues deletes a key whose
-// source value is nil, so the hydrated observation is PathAbsent rather than
-// PathBlocked and neither check fires. Rejecting anything non-present inline
-// closes that gap; an explicit null at the owned leaf itself is still an
-// assignment and stays valid.
+// The check requires valuepath.Present, not merely "not absent". A blocking
+// ancestor cannot be deferred to the hydrated-values check, because the two
+// states collapse into each other across the merge. Overrides of
+// {"driver": nil} block the owned path driver.version inline, and mergeValues
+// deletes a key whose source value is nil, so the hydrated observation is
+// valuepath.Absent rather than valuepath.Blocked and neither check fires.
+// Rejecting anything non-present inline closes that gap. An explicit null at
+// the owned leaf itself is still an assignment and stays valid.
 func validateProfileInlineOwnership(overrides map[string]any, component string, paths []string) error {
 	for _, path := range paths {
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		switch _, state := ValueAtPath(overrides, path); state {
-		case PathPresent:
-		case PathBlocked:
+		switch _, state := valuepath.Lookup(overrides, path); state {
+		case valuepath.Present:
+		case valuepath.Blocked:
 			// Same defect the hydrated check reports, caught one step earlier;
 			// the wording is shared so the surface does not depend on which
 			// observation happens to fire first.
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned recipe path %s.%s is blocked by a non-map ancestor",
 					component, path))
-		case PathAbsent:
+		case valuepath.Absent:
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned path %s.%s is not assigned by the component overrides; "+
 					"an owned path may not be inherited from the baseline values",
@@ -1183,8 +1184,8 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		value, state := ValueAtPath(values, path)
-		if state != PathPresent {
+		value, state := valuepath.Lookup(values, path)
+		if state != valuepath.Present {
 			continue
 		}
 		if err := validateProfileOverrideMapKeys(value, component+"."+path); err != nil {
@@ -1194,30 +1195,17 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 	return nil
 }
 
-// PathState is the three-valued observation of a dotted values path, used by
-// the profile lock.
-type PathState string
-
-const (
-	// PathPresent means the leaf key exists, including an explicit null.
-	PathPresent PathState = "present"
-	// PathAbsent means traversal reached a map where the next key was absent.
-	PathAbsent PathState = "absent"
-	// PathBlocked means a non-map ancestor prevented traversal to the leaf.
-	PathBlocked PathState = "blocked"
-)
-
 // PathObservation is the canonical state of one dotted values path.
 type PathObservation struct {
-	State PathState
+	State valuepath.State
 	Bytes []byte
 }
 
 // ObserveValuePath observes a dotted path without conflating absence with an
 // ancestor scalar/list/null that blocks traversal.
 func ObserveValuePath(values map[string]any, path string) (PathObservation, error) {
-	value, state := ValueAtPath(values, path)
-	if state != PathPresent {
+	value, state := valuepath.Lookup(values, path)
+	if state != valuepath.Present {
 		return PathObservation{State: state}, nil
 	}
 	data, err := serializer.MarshalYAMLDeterministic(value)
@@ -1225,29 +1213,7 @@ func ObserveValuePath(values map[string]any, path string) (PathObservation, erro
 		return PathObservation{}, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to serialize value at path %q", path), err)
 	}
-	return PathObservation{State: PathPresent, Bytes: data}, nil
-}
-
-// ValueAtPath returns the value at the dotted path in values and its
-// PathState. The value is nil unless the state is PathPresent.
-func ValueAtPath(values map[string]any, path string) (any, PathState) {
-	parts := strings.Split(path, ".")
-	current := values
-	for i, part := range parts {
-		value, ok := current[part]
-		if !ok {
-			return nil, PathAbsent
-		}
-		if i == len(parts)-1 {
-			return value, PathPresent
-		}
-		next, ok := value.(map[string]any)
-		if !ok {
-			return nil, PathBlocked
-		}
-		current = next
-	}
-	return nil, PathAbsent
+	return PathObservation{State: valuepath.Present, Bytes: data}, nil
 }
 
 // PathsIntersect reports exact, ancestor, or descendant path intersection.
@@ -1389,7 +1355,7 @@ func (r *RecipeResult) ValidateProfileLock(
 			if err != nil {
 				return err
 			}
-			if want.State == PathBlocked {
+			if want.State == valuepath.Blocked {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("profile-owned recipe path %s.%s is blocked", component, lockedPath))
 			}

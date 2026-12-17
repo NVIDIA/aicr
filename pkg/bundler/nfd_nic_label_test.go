@@ -293,6 +293,16 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			if !slices.Equal(r.warnings, want) {
 				t.Errorf("warnings = %q\nwant       %q", r.warnings, want)
 			}
+			switch tt.want {
+			case "":
+				wantRecordedWarnings(t, r)
+			case wantNFDNICWarningA:
+				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelRuleUnverified, component: nfdComponentName})
+			case wantNFDNICWarningB:
+				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelWithoutNetworkOperator, component: nfdComponentName})
+			default:
+				t.Fatalf("no recorded-warning expectation for %q", tt.want)
+			}
 		})
 	}
 }
