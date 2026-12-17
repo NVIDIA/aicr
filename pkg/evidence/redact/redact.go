@@ -93,7 +93,9 @@ const (
 	//   - v15 added the GPU hardware driver-version reading, so published
 	//     evidence names the driver that ran even where the node image, not
 	//     the GPU Operator, installed it.
-	PolicyVersion = "v15"
+	//   - v16 added the report environment's artifact inventory and bindings
+	//     digests (boundEnvironment).
+	PolicyVersion = "v16"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -654,6 +656,7 @@ func boundImages(in []ctrf.PodImage) []ctrf.PodImage {
 
 // ctrfAppliedRules is the static, sorted description of the CTRF scrub.
 var ctrfAppliedRules = []string{
+	"ctrf.environment.extra.artifacts.bound",
 	"ctrf.environment.extra.bound",
 	"ctrf.tests.extra.allowlist",
 	"ctrf.tests.images.bound",
@@ -784,12 +787,15 @@ func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	return &out, append([]string(nil), ctrfAppliedRules...)
 }
 
-// ctrfCatalogDigest matches the digest of a recipe.CatalogIdentity.
+// ctrfCatalogDigest matches the digest of a recipe.CatalogIdentity and the
+// inventory and bindings digests of an artifact.Provenance.
 var ctrfCatalogDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // boundEnvironment returns a copy of in whose catalog identity is kept only
 // when its mode is a recipe catalog mode and its digest is a sha256 digest,
-// so no other text is published under it. It never mutates in.
+// and whose artifact composition is kept only beside a kept catalog identity
+// and when both of its digests are sha256 digests, so no other text is
+// published under them. It never mutates in.
 func boundEnvironment(in *ctrf.Environment) *ctrf.Environment {
 	if in == nil {
 		return nil
@@ -801,8 +807,14 @@ func boundEnvironment(in *ctrf.Environment) *ctrf.Environment {
 	}
 	catalog := *in.Extra.Catalog
 	modes := []string{recipe.CatalogModeEmbedded, recipe.CatalogModeLayered, recipe.CatalogModeStandalone}
-	if slices.Contains(modes, catalog.Mode) && ctrfCatalogDigest.MatchString(catalog.Digest) {
-		out.Extra = &ctrf.EnvironmentExtra{Catalog: &catalog}
+	if !slices.Contains(modes, catalog.Mode) || !ctrfCatalogDigest.MatchString(catalog.Digest) {
+		return &out
+	}
+	out.Extra = &ctrf.EnvironmentExtra{Catalog: &catalog}
+	a := in.Extra.Artifacts
+	if a != nil && ctrfCatalogDigest.MatchString(a.InventoryDigest) && ctrfCatalogDigest.MatchString(a.BindingsDigest) {
+		artifacts := *a
+		out.Extra.Artifacts = &artifacts
 	}
 	return &out
 }

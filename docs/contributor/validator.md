@@ -1074,10 +1074,22 @@ continues.
 
 With an artifact inventory, this is the identity of the catalog before the
 bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
-not identify the inventory or the bindings, so do not read equal values as
-the same inventory. The recipe's `metadata.artifacts` records the inventory
-and bindings digests; the report does not. For which files the digest
-covers, see
+not identify the inventory or the bindings, so the report also records
+`results.environment.extra.artifacts`:
+
+- **`inventoryDigest`** and **`bindingsDigest`** are taken from the
+  provider's artifact provenance, so they equal the recipe's
+  `metadata.artifacts` values for a recipe resolved under the same
+  inventory and bindings.
+- **Two runs over one base catalog** with different inventories or bindings
+  report the same `catalog` and different `artifacts`.
+- **Without an active inventory** `artifacts` is absent, so the report is
+  unchanged.
+
+Minimal evidence keeps `artifacts` only beside a kept `catalog` and only
+when both values are sha256 digests (rule
+`ctrf.environment.extra.artifacts.bound`, policy `v16`). For which files the
+catalog digest covers, see
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ### Structured evidence that survives redaction
