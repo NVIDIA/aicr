@@ -567,26 +567,25 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 					"the bundle records no release for the manifest files of component %s", ref.Name))
 			}
 			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
-			var input *manifest.RenderInput
+			var names []string
 			if d == inventory.DeployerFlux {
-				rendering, unrendered, err := fluxRenderInput(dir, release, ref.Name)
-				if err != nil {
-					return nil, "", err
+				input, unrendered, inputErr := fluxRenderInput(dir, release, ref.Name)
+				if inputErr != nil {
+					return nil, "", inputErr
 				}
 				if unrendered != "" {
 					return nil, unrendered, nil
 				}
-				input = rendering
+				names, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, *input)
+			} else {
+				names, err = bundledCRDNames(ctx, dir, d, release, ref.Name, files)
 			}
-			for _, file := range files {
-				names, err := bundledCRDNames(ctx, dir, d, release, ref.Name, file, input)
-				if err != nil {
-					return nil, "", err
-				}
-				for _, name := range names {
-					owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
-						Release: installedAs, Namespace: release.Namespace})
-				}
+			if err != nil {
+				return nil, "", err
+			}
+			for _, name := range names {
+				owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
+					Release: installedAs, Namespace: release.Namespace})
 			}
 		}
 	}
@@ -640,15 +639,80 @@ func fluxRenderInput(dir string, release *bundleinfo.Release, component string) 
 	}, "", nil
 }
 
-// bundledCRDNames returns the CRD names in the bundle's copy of a manifest
-// file that the recipe lists under component and release renders. Flux writes
-// the file into the release's templates directory under its whole catalog
-// path, every file unrendered, and helm-controller renders it with input; the
-// other deployers write it rendered under its file name, leaving out a file
-// whose render is empty, so a file missing from a release that is there
-// installs no CRD. input is nil for a rendered bundle.
+// bundledCRDNames returns the CRD names in the bundle's copies of the
+// manifest files the recipe lists under component, which the release installs
+// as the deployer rendered them.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
-	component, file string, input *manifest.RenderInput) ([]string, error) {
+	component string, files []string) ([]string, error) {
+
+	var names []string
+	for _, file := range files {
+		data, err := bundledManifest(ctx, dir, d, release, component, file)
+		if err != nil {
+			return nil, err
+		}
+		found, err := manifest.CRDNames(data)
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the CRDs manifest file %s of component %s installs cannot be read", file, component), err)
+		}
+		names = append(names, found...)
+	}
+	return names, nil
+}
+
+// renderedFluxCRDNames returns the CRD names the release's manifest files
+// install once helm-controller renders them with input. It renders the files
+// as one chart, so a template can include a define from a partial beside it.
+func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.Release, component string,
+	files []string, input manifest.RenderInput) ([]string, error) {
+
+	chart := make(map[string][]byte, len(files))
+	for _, file := range files {
+		data, err := bundledManifest(ctx, dir, inventory.DeployerFlux, release, component, file)
+		if err != nil {
+			return nil, err
+		}
+		if data != nil {
+			chart[fluxTemplateName(release.Name, file)] = data
+		}
+	}
+	rendered, err := manifest.RenderChart(chart, input)
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the manifest files of component %s do not render with release %s's values, "+
+				"so the CRDs they install are unknown", component, release.Name), err)
+	}
+	var names []string
+	for _, file := range files {
+		data, deployed := rendered[fluxTemplateName(release.Name, file)]
+		if !deployed {
+			continue
+		}
+		found, err := manifest.CRDNames(data)
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the CRDs manifest file %s of component %s installs cannot be read", file, component), err)
+		}
+		names = append(names, found...)
+	}
+	return names, nil
+}
+
+// fluxTemplateName is the name helm-controller gives a manifest file of a
+// Flux release: its whole catalog path under the chart's templates directory.
+func fluxTemplateName(release, file string) string {
+	return path.Join(release, "templates", path.Clean(file))
+}
+
+// bundledManifest returns the bundle's copy of a manifest file the recipe
+// lists under component. Flux writes the file into the release's templates
+// directory under its whole catalog path, unrendered; the other deployers
+// write it rendered under its file name, leaving out a file whose render is
+// empty, so a file missing from a release that is there is nil and installs
+// no CRD.
+func bundledManifest(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
+	component, file string) ([]byte, error) {
 
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD owner check canceled")
@@ -666,23 +730,7 @@ func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, rele
 		return nil, err
 	}
 	if exists {
-		if input != nil {
-			if manifest.IsHelmPartial(file) || manifest.IsHelmNotes(file) {
-				// Helm renders neither on its own, so neither installs anything.
-				return nil, nil
-			}
-			if data, err = manifest.Render(data, *input); err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"manifest file %s of component %s does not render with release %s's values, "+
-						"so the CRDs it installs are unknown", file, component, release.Name), err)
-			}
-		}
-		names, readErr := manifest.CRDNames(data)
-		if readErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"the CRDs manifest file %s of component %s installs cannot be read", file, component), readErr)
-		}
-		return names, nil
+		return data, nil
 	}
 
 	folder, err := os.Stat(filepath.Join(dir, filepath.FromSlash(release.Path)))

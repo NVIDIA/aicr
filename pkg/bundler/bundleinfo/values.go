@@ -179,7 +179,7 @@ func releaseValues(dir string, info *BundleInfo, r *Release) (map[string]any, er
 				"release %q records no manifest and has no %s under %s, but every deployer writes one "+
 					"or the other; the bundle is incomplete", r.Name, valuesFileName, r.Path))
 		}
-		if values, err = readManifestValues(dir, r.Manifest); err != nil {
+		if values, err = ReadHelmReleaseValues(dir, r.Manifest); err != nil {
 			return nil, err
 		}
 	}
@@ -264,17 +264,8 @@ func readValuesFile(dir, relDir, name string) (map[string]any, bool, error) {
 	return values, true, nil
 }
 
-// ReadHelmReleaseValues returns spec.values of the HelmRelease (flux) at
-// manifest, a path inside the bundle at dir, failing as ReadReleaseValues
-// does for one: ErrCodeInvalidRequest for a missing or malformed manifest,
-// and ErrCodeUnavailable for one that also takes values through
-// spec.valuesFrom, which a ConfigMap completes at install time.
-func ReadHelmReleaseValues(dir, manifest string) (map[string]any, error) {
-	return readManifestValues(dir, manifest)
-}
-
-// readManifestValues pulls spec.values out of the HelmRelease (flux) the
-// record names. Only that one path is read: the manifest is a deployer
+// ReadHelmReleaseValues pulls spec.values out of the HelmRelease (flux) at
+// manifest, a path inside the bundle at dir. Only that one path is read: the manifest is a deployer
 // resource whose remaining fields this package has no business interpreting.
 //
 // A manifest the record names but the bundle lacks is an error, never an empty
@@ -289,7 +280,7 @@ func ReadHelmReleaseValues(dir, manifest string) (map[string]any, error) {
 // of what the release installed with, and a name key among the missing part
 // would read as unset. The bundle is well-formed; its names just are not all
 // stated where this reads.
-func readManifestValues(dir, manifest string) (map[string]any, error) {
+func ReadHelmReleaseValues(dir, manifest string) (map[string]any, error) {
 	data, found, err := readBounded(dir, manifest)
 	if err != nil {
 		return nil, err

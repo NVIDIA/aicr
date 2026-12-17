@@ -1537,3 +1537,28 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		})
 	}
 }
+
+// TestEveryLeafManifestCRDsRender renders the manifest files of every embedded
+// leaf with its values, as upgrade-check does for a recipe target. A file that
+// fails to render there leaves the CRD owner check unrun for that recipe.
+func TestEveryLeafManifestCRDsRender(t *testing.T) {
+	ctx := context.Background()
+	store, err := loadMetadataStore(ctx)
+	if err != nil {
+		t.Fatalf("loadMetadataStore: %v", err)
+	}
+	for name, overlay := range store.Overlays {
+		if overlay.Spec.Criteria == nil {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			result, err := store.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+			if err != nil {
+				t.Fatalf("BuildRecipeResult(%s): %v", name, err)
+			}
+			if _, err := result.ManifestCRDs(ctx); err != nil {
+				t.Errorf("ManifestCRDs(%s): %v", name, err)
+			}
+		})
+	}
+}
