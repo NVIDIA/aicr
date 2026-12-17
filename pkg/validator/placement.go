@@ -30,13 +30,13 @@ import (
 
 // excludeControlPlaneNodes decides whether this phase's validator Jobs must
 // avoid control-plane nodes. A failed lookup leaves them without the exclusion.
-func excludeControlPlaneNodes(ctx context.Context, cs kubernetes.Interface) bool {
+func excludeControlPlaneNodes(ctx context.Context, cs kubernetes.Interface, phase Phase) bool {
 	ok, err := hasUsableWorkerNode(ctx, cs)
 	if err != nil {
 		// A canceled run is reported by the caller; only a lookup failure
 		// under a live parent context, its own deadline included, warns.
 		if ctx.Err() == nil {
-			attrs := []any{"error", err}
+			attrs := []any{"phase", phase, "error", err}
 			if apierrors.IsForbidden(err) {
 				attrs = append(attrs, "hint", "grant the identity running aicr validate 'list' on nodes")
 			}
@@ -44,7 +44,7 @@ func excludeControlPlaneNodes(ctx context.Context, cs kubernetes.Interface) bool
 		}
 		return false
 	}
-	slog.Debug("control-plane exclusion for validator Jobs", "enabled", ok, "label", defaults.ControlPlaneNodeLabelKey)
+	slog.Debug("control-plane exclusion for validator Jobs", "phase", phase, "enabled", ok, "label", defaults.ControlPlaneNodeLabelKey)
 	return ok
 }
 

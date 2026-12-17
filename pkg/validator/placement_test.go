@@ -315,10 +315,10 @@ func TestExcludeControlPlaneNodes(t *testing.T) {
 				})
 			}
 			logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
-			if got := excludeControlPlaneNodes(t.Context(), cs); got != tt.want {
+			if got := excludeControlPlaneNodes(t.Context(), cs, PhaseDeployment); got != tt.want {
 				t.Errorf("excludeControlPlaneNodes() = %v, want %v", got, tt.want)
 			}
-			assertNodeLookupWarning(t, logs.Bytes(), tt.wantWarn, tt.wantHint)
+			assertNodeLookupWarning(t, logs.Bytes(), PhaseDeployment, tt.wantWarn, tt.wantHint)
 		})
 	}
 }
@@ -331,7 +331,7 @@ func TestExcludeControlPlaneNodesLookupDeadlineWarns(t *testing.T) {
 		cs := blockingNodeListClient{k8sfake.NewClientset()}
 		_, err := hasUsableWorkerNode(t.Context(), cs)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
-		if excludeControlPlaneNodes(t.Context(), cs) {
+		if excludeControlPlaneNodes(t.Context(), cs, PhaseDeployment) {
 			t.Error("excludeControlPlaneNodes() = true after the lookup timed out, want false")
 		}
 	})
@@ -343,7 +343,7 @@ func TestExcludeControlPlaneNodesCanceledParentIsSilent(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	cs := k8sfake.NewClientset(testNode("cp", controlPlane("")), testNode("w"))
-	if excludeControlPlaneNodes(ctx, cs) {
+	if excludeControlPlaneNodes(ctx, cs, PhaseDeployment) {
 		t.Error("excludeControlPlaneNodes() = true with a canceled parent, want false")
 	}
 	if out := strings.TrimSpace(logs.String()); out != "" {
@@ -351,7 +351,7 @@ func TestExcludeControlPlaneNodesCanceledParentIsSilent(t *testing.T) {
 	}
 }
 
-func assertNodeLookupWarning(t *testing.T, logs []byte, wantWarn, wantHint bool) {
+func assertNodeLookupWarning(t *testing.T, logs []byte, phase Phase, wantWarn, wantHint bool) {
 	t.Helper()
 	if !wantWarn {
 		if strings.Contains(string(logs), nodeLookupWarning) {
@@ -362,6 +362,9 @@ func assertNodeLookupWarning(t *testing.T, logs []byte, wantWarn, wantHint bool)
 	rec := loggingtest.FindRecord(t, logs, nodeLookupWarning)
 	if rec["level"] != "WARN" {
 		t.Errorf("level = %v, want WARN", rec["level"])
+	}
+	if rec["phase"] != string(phase) {
+		t.Errorf("phase = %v, want %q", rec["phase"], phase)
 	}
 	if _, has := rec["hint"]; has != wantHint {
 		t.Errorf("hint present = %v, want %v; record = %v", has, wantHint, rec)
@@ -484,7 +487,7 @@ func TestRunPhaseControlPlaneExclusion(t *testing.T) {
 					t.Errorf("Job %d lost the prefer-CPU term", i)
 				}
 			}
-			assertNodeLookupWarning(t, logs.Bytes(), tt.wantWarn, tt.wantWarn)
+			assertNodeLookupWarning(t, logs.Bytes(), PhaseConformance, tt.wantWarn, tt.wantWarn)
 		})
 	}
 }
@@ -536,7 +539,7 @@ func TestRunPhaseCanceledDuringNodeLookup(t *testing.T) {
 			t.Errorf("unexpected Job action after cancel: %v", a)
 		}
 	}
-	assertNodeLookupWarning(t, logs.Bytes(), false, false)
+	assertNodeLookupWarning(t, logs.Bytes(), PhaseConformance, false, false)
 }
 
 func twoCheckCatalog() *catalog.ValidatorCatalog {

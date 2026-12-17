@@ -792,7 +792,7 @@ func (v *Validator) runPhase(
 		}
 	}
 
-	excludeCP := len(entries) > 0 && excludeControlPlaneNodes(ctx, clientset)
+	excludeCP := len(entries) > 0 && excludeControlPlaneNodes(ctx, clientset, phase)
 
 	// TODO(perf): entries within a phase are independent Jobs and can be
 	// fan-out with errgroup + a small worker pool. Deferred from the
