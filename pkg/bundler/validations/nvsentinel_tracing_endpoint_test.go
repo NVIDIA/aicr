@@ -23,9 +23,8 @@ import (
 
 // setJSONOverride runs a spec through the real --set-json decode path
 // (config.ParseValueOverridesJSON) so numeric literals arrive as the
-// genuine json.Unmarshal type (float64), not a hand-constructed Go int --
-// the two are not interchangeable inputs to nvsentinelTracingEnabled's
-// helmTruthy check.
+// genuine json.Unmarshal type (float64), not a hand-constructed Go int.
+// nvsentinelTracingEnabled then sees the type a real --set-json produces.
 func setJSONOverride(t *testing.T, spec string) *config.Config {
 	t.Helper()
 	paths, err := config.ParseValueOverridesJSON([]string{spec})
@@ -40,8 +39,8 @@ func setJSONOverride(t *testing.T, spec string) *config.Config {
 // endpoint (via recipe override, plain --set, and --set-json), tracing on
 // with a missing/blank endpoint, and the non-bool-but-Helm-truthy spellings
 // (--set ...=1, --set-json numeric/string) that ConvertMapValue leaves as
-// non-bool Go values -- nvsentinelTracingEnabled must still treat these as
-// enabled the way the chart's raw `{{ if }}` does (helmTruthy).
+// non-bool Go values. nvsentinelTracingEnabled must still treat these as
+// enabled the way the chart's raw `{{ if }}` does (helm.Truthy).
 func TestCheckNVSentinelTracingEndpointRequired(t *testing.T) {
 	t.Parallel()
 

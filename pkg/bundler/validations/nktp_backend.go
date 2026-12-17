@@ -22,6 +22,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -110,5 +111,5 @@ func nktpLGTMEnabled(values map[string]any) bool {
 	if !present {
 		return true
 	}
-	return helmTruthy(enabled)
+	return helm.Truthy(enabled)
 }

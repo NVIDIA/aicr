@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -1593,24 +1594,11 @@ func declaredUnionView(recipeResult *recipe.RecipeResult) *recipe.RecipeResult {
 	return &view
 }
 
-// helmTruthy reports whether value would satisfy a Helm `{{ if }}` guard,
-// which is how the labeler chart consumes assumeDriverInstalled
-// (`{{- if .Values.assumeDriverInstalled }}` → `--assume-driver-installed`).
-// Helm inherits Go's text/template truth rule, so delegate to
-// template.IsTrue rather than re-deriving it: empty maps, slices, arrays,
-// and strings are FALSE (an empty-map value — e.g. --set-json
-// nv-sentinel:labeler.assumeDriverInstalled={} — renders WITHOUT the
-// flag, recreating the exact silent 0-desired state the gate exists to
-// block), non-empty strings are TRUE (so a --set spelling the chart
-// would honor is never rejected), numbers by non-zero, booleans by
-// value. The !ok case (no meaningful truth value) is fail-closed to
-// not-the-remedy.
-func helmTruthy(value any) bool {
-	return drainscope.HelmTruthy(value)
-}
-
 // nvsentinelAssumesDriverInstalled reports whether the effective
 // nvsentinel values enable the labeler's assume-driver-installed mode.
+// The labeler chart passes `--assume-driver-installed` under
+// `{{- if .Values.assumeDriverInstalled }}`, so the value is read with
+// Helm's truth rule.
 func nvsentinelAssumesDriverInstalled(values map[string]any) bool {
 	labeler, ok := values["labeler"].(map[string]any)
 	if !ok {
@@ -1620,7 +1608,7 @@ func nvsentinelAssumesDriverInstalled(values map[string]any) bool {
 	if !present {
 		return false
 	}
-	return helmTruthy(raw)
+	return helm.Truthy(raw)
 }
 
 // labelerObservesDriverPod reports whether some driver pod the NVSentinel
@@ -2244,7 +2232,7 @@ func CheckNVSentinelRuntimeClassCoherence(ctx context.Context, componentName str
 // nvsentinelTracingEnabled reports whether the resolved nvsentinel values
 // turn on distributed tracing. The root chart gates tracing with a raw
 // `{{- if .Values.global.tracing.enabled }}`, so this matches Helm's truth
-// rule via helmTruthy rather than a strict Go bool assertion.
+// rule via helm.Truthy rather than a strict Go bool assertion.
 func nvsentinelTracingEnabled(values map[string]any) bool {
 	global, ok := values["global"].(map[string]any)
 	if !ok {
@@ -2258,7 +2246,7 @@ func nvsentinelTracingEnabled(values map[string]any) bool {
 	if !present {
 		return false
 	}
-	return helmTruthy(raw)
+	return helm.Truthy(raw)
 }
 
 // CheckNVSentinelTracingEndpointRequired blocks a bundle that enables
@@ -2401,7 +2389,7 @@ func nicInclusionOverrideUsable(override string) bool {
 // condition at global.<key>.enabled leaves its subchart rendering.
 //
 // Dependency conditions are strictly boolean, unlike a template's
-// `{{ if }}` -- helmTruthy is the wrong reader here. Helm resolves the
+// `{{ if }}`, so helm.Truthy is the wrong reader here. Helm resolves the
 // path and, on anything that is not a Go bool, logs "returned non-bool
 // value", ignores the condition, and renders the subchart anyway
 // (verified against chart v1.28.0: `--set global.nicHealthMonitor.enabled=0`
@@ -3608,7 +3596,7 @@ func nvsentinelPreflightEnabled(values map[string]any) bool {
 	if !present {
 		return false
 	}
-	return helmTruthy(raw)
+	return helm.Truthy(raw)
 }
 
 // kaiPodGroupGVR is the complete GroupVersionResource the preflight controller
@@ -3651,7 +3639,7 @@ func nvsentinelPreflightGangTarget(values map[string]any) (target preflightGangT
 	// turns coordination off. Treating an absent key as off would skip the
 	// kai-scheduler requirement for values that still build a KAI discoverer.
 	if coordination, isMap := preflight["gangCoordination"].(map[string]any); isMap {
-		if raw, present := coordination["enabled"]; present && !helmTruthy(raw) {
+		if raw, present := coordination["enabled"]; present && !helm.Truthy(raw) {
 			return gangTargetNone, "", ""
 		}
 	}

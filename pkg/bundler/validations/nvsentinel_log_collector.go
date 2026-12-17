@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -105,7 +106,7 @@ func CheckNVSentinelLogCollectorCoherent(ctx context.Context, componentName stri
 	}
 
 	collectorRaw, _ := component.GetValueByPath(values, logCollectorEnabledPath)
-	collector := helmTruthy(collectorRaw)
+	collector := helm.Truthy(collectorRaw)
 	fileServer := nvsentinelSubchartRenders(values, "inclusterFileServer")
 	mockMode, _ := logCollectorEnvValue(values, logCollectorMockModePath)
 	mock := mockMode == "true"
@@ -363,7 +364,7 @@ func CheckNVSentinelFileServerStorageClass(ctx context.Context, componentName st
 	}
 	// The chart renders the claim only under persistence.enabled, which
 	// defaults to true.
-	if enabled, set := component.GetValueByPath(values, "incluster-file-server.persistence.enabled"); set && !helmTruthy(enabled) {
+	if enabled, set := component.GetValueByPath(values, "incluster-file-server.persistence.enabled"); set && !helm.Truthy(enabled) {
 		return nil, nil
 	}
 	warning, findingErr := storageClassFinding(ctx, componentName, recipeResult, bundlerConfig, keys, fileServerClaim)
