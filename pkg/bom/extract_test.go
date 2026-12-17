@@ -2087,10 +2087,21 @@ spec:
   containers:
   - {name: null, image: example.com/op/unnamed:1.0.0}
   - {image: example.com/op/nameless:1.0.0}
-  - {name: op, image: null}
-  - {name: helper}
   - {name: sidecar, image: example.com/op/sidecar:1.0.0}
 `, want: []string{"example.com/op/sidecar:1.0.0"}},
+		{name: "named container with a null image", data: "kind: Pod\nspec:\n  containers: [{name: op, image: null}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
+		{name: "named container with no image", data: "kind: Pod\nspec:\n  containers: [{name: helper}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container helper has no image"},
+		{name: "init container with an empty image", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: ""}]
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Deployment container init has no image"},
+		{name: "container whose image is only blanks", data: "kind: Pod\nspec:\n  containers: [{name: op, image: \"  \"}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
 		{name: "line that joins a document marker to its first line", data: `kind: ConfigMap
 data: {a: b}
 ---kind: Pod
@@ -2194,14 +2205,13 @@ items:
   spec:
     containers: [{name: op, image: example.com/op/operator:1.0.0}]
 `, wantCode: errors.ErrCodeInvalidRequest},
-		{name: "image with no tag or registry, an empty image and a padded one", data: `kind: Deployment
+		{name: "image with no tag or registry, and a padded one", data: `kind: Deployment
 spec:
   template:
     spec:
       containers:
       - {name: op, image: docker.io/acme/operator:1.0.0}
       - {name: shadow, image: acme/operator}
-      - {name: empty, image: ""}
       - {name: helper, image: " example.com/op/helper:1.0.0 "}
 `, want: []string{"acme/operator", "docker.io/acme/operator:1.0.0", "example.com/op/helper:1.0.0"}},
 		{name: "no workload", data: "kind: ConfigMap\ndata: {a: b}\n"},

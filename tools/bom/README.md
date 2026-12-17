@@ -89,8 +89,9 @@ supply-chain dashboards without conversion.
   or digest of one, a manifest of such a component that reads `.Chart`
   other than `.Chart.Name`, uses `.Release` as a whole, or uses the
   template's root data as a value, as `toYaml .` does (`$.Values` and
-  `template "x" .` stay allowed), a rendered
-  manifest of such a component that Kubernetes does not decode, or that
+  `template "x" .` and `include "x" .` stay allowed), manifests of such a
+  component that run no container at all or a container with no image, a
+  rendered manifest of such a component that Kubernetes does not decode, or that
   still holds a template directive, an
   invalid file, a
   template on a `manifests` entry, a file on a Kustomize component, or a

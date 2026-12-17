@@ -699,11 +699,12 @@ func reencodeYAML(data []byte) ([]byte, error) {
 // outside the body of a with or range, in each file's body and in each named
 // template the root data reaches. That is one named in fileTemplates, the
 // names a render runs files as, whose define replaces a file's body, a
-// template no template call names, which Helm can run as a file, and one a
-// call passes the root data, from any file. A read is a field such as
-// .Chart.Version of the root data, parenthesized or not, or the root data
-// itself used as a value, since index can read it, a print shows it and a
-// variable keeps it. So only $ can hold the root data in a variable, and a
+// template no call names, which Helm can run as a file, and one a call passes
+// the root data, from any file. A call is a template action or an include, and
+// an include whose name is not a string literal can call any named template.
+// A read is a field such as .Chart.Version of the root data, parenthesized or
+// not, or the root data itself used as a value, since index can read it, a
+// print shows it and a variable keeps it. So only $ can hold the root data in a variable, and a
 // field of any other variable, or of a template that only gets other data, is
 // a values read. A file that does not parse is skipped, and the render then
 // reports it.
@@ -730,8 +731,10 @@ func chartRead(files map[string][]byte, fileTemplates sets.Set[string]) (string,
 	}
 	called := sets.New[string]()
 	for _, tr := range trees {
-		walkTemplateCalls(tr.t.Root, false, func(n *parse.TemplateNode, _ bool) {
-			called.Insert(n.Name)
+		walkTemplateCalls(tr.t.Root, false, func(name string, _ bool) {
+			if name != "" {
+				called.Insert(name)
+			}
 		})
 	}
 	reached := map[*parse.Tree]bool{}
@@ -746,12 +749,12 @@ func chartRead(files map[string][]byte, fileTemplates sets.Set[string]) (string,
 			if !reached[tr.t] {
 				continue
 			}
-			walkTemplateCalls(tr.t.Root, true, func(n *parse.TemplateNode, root bool) {
-				if n.Pipe == nil || !isRootData(n.Pipe, root) {
+			walkTemplateCalls(tr.t.Root, true, func(name string, rootData bool) {
+				if !rootData {
 					return
 				}
 				for _, callee := range trees {
-					if callee.t.Name == n.Name && !reached[callee.t] {
+					if (name == "" || callee.t.Name == name) && !reached[callee.t] {
 						reached[callee.t] = true
 						changed = true
 					}
@@ -770,9 +773,13 @@ func chartRead(files map[string][]byte, fileTemplates sets.Set[string]) (string,
 	return "", ""
 }
 
-// walkTemplateCalls calls visit with each template call under n and whether
-// dot there is the root data, which root reports for n.
-func walkTemplateCalls(n parse.Node, root bool, visit func(*parse.TemplateNode, bool)) {
+// walkTemplateCalls calls visit with the name of the named template each
+// template action and include call under n runs, and whether the call passes
+// it the root data, where root reports whether dot is the root data for n.
+// The name is "" for an include whose name is not a string literal, which can
+// run any named template. An include fed by a pipeline gets the output of the
+// command before it, which counts as the root data.
+func walkTemplateCalls(n parse.Node, root bool, visit func(name string, rootData bool)) {
 	switch n := n.(type) {
 	case *parse.ListNode:
 		if n == nil {
@@ -781,18 +788,60 @@ func walkTemplateCalls(n parse.Node, root bool, visit func(*parse.TemplateNode, 
 		for _, c := range n.Nodes {
 			walkTemplateCalls(c, root, visit)
 		}
+	case *parse.ActionNode:
+		walkTemplateCalls(n.Pipe, root, visit)
+	case *parse.PipeNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Cmds {
+			walkTemplateCalls(c, root, visit)
+		}
+	case *parse.CommandNode:
+		if name, data, ok := includeCall(n); ok {
+			visit(name, data == nil || isRootData(data, root))
+		}
+		for _, a := range n.Args {
+			walkTemplateCalls(a, root, visit)
+		}
+	case *parse.ChainNode:
+		walkTemplateCalls(n.Node, root, visit)
 	case *parse.IfNode:
+		walkTemplateCalls(n.Pipe, root, visit)
 		walkTemplateCalls(n.List, root, visit)
 		walkTemplateCalls(n.ElseList, root, visit)
 	case *parse.RangeNode:
+		walkTemplateCalls(n.Pipe, root, visit)
 		walkTemplateCalls(n.List, false, visit)
 		walkTemplateCalls(n.ElseList, root, visit)
 	case *parse.WithNode:
+		walkTemplateCalls(n.Pipe, root, visit)
 		walkTemplateCalls(n.List, false, visit)
 		walkTemplateCalls(n.ElseList, root, visit)
 	case *parse.TemplateNode:
-		visit(n, root)
+		visit(n.Name, n.Pipe != nil && isRootData(n.Pipe, root))
+		walkTemplateCalls(n.Pipe, root, visit)
 	}
+}
+
+// includeCall reports whether n calls include, and returns the name it
+// includes, "" when that is not a string literal, and the data it passes, nil
+// when a pipeline feeds it.
+func includeCall(n *parse.CommandNode) (string, parse.Node, bool) {
+	if len(n.Args) < 2 || len(n.Args) > 3 {
+		return "", nil, false
+	}
+	if id, ok := n.Args[0].(*parse.IdentifierNode); !ok || id.Ident != "include" {
+		return "", nil, false
+	}
+	var name string
+	if s, ok := n.Args[1].(*parse.StringNode); ok {
+		name = s.Text
+	}
+	if len(n.Args) == 2 {
+		return name, nil, true
+	}
+	return name, n.Args[2], true
 }
 
 // readsChart reports whether a field chain starting at the root data reads
@@ -857,7 +906,11 @@ func chartReadIn(n parse.Node, root bool) string {
 			}
 		}
 	case *parse.CommandNode:
-		for _, a := range n.Args {
+		args := n.Args
+		if _, data, ok := includeCall(n); ok && data != nil && isRootData(data, root) {
+			args = args[:len(args)-1]
+		}
+		for _, a := range args {
 			if read := chartReadIn(a, root); read != "" {
 				return read
 			}

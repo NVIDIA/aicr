@@ -1029,12 +1029,16 @@ For the same reason they may not use the template's root data, which holds
 both, as a value, as `$root := .` or `toYaml .` does. `.Chart.Name`,
 `.Release.Namespace` and `.Release.Service`, the only fields of `.Release`
 the check renders, any other field of the root such as `$.Values`, and
-passing the root to a named template, as `template "x" .` does, stay
-allowed. The rules apply to a named template the root reaches, through such
-a call, because no call names it, so Helm can run it as a file, or because
-it is named `manifest`, the name the local-format deployers render a file
-as. Reach is decided within each file, since the local-format deployers
-render every file alone, and that is all `make bom-docs` checks.
+passing the root to a named template, as `template "x" .` and
+`include "x" .` do, stay allowed. A pipeline that feeds an include, as
+`. | include "x"` does, counts as passing the root, and `.` there as using it
+as a value. The rules apply to a named template the root reaches, through
+such a call, because no call names it, so Helm can run it as a file, or
+because it is named `manifest`, the name the local-format deployers render a
+file as. An include whose name is not a string literal reaches every named
+template, since it can call any of them. Reach is decided within each file,
+since the local-format deployers render every file alone, and that is all
+`make bom-docs` checks.
 `TestDeclaredImagesAnchored` also decides it within the files of each Flux
 chart, where a call from another file of the chart counts, and applies the
 rules to a named template with the name Flux runs a deployed file under,
@@ -1050,7 +1054,10 @@ CustomResourceDefinition's schema, does not count, since it is no evidence
 the operator runs. References compare as written, so `operatorImage` must be
 spelled as the container's `image` spells it. No entry matching is an error,
 and so is a container that runs another tag or digest of a repository an
-entry's `operatorImage` names, even beside a matching one.
+entry's `operatorImage` names, even beside a matching one. So are manifests
+that run no container at all, which no entry can match, and a container with
+no image, such as one whose image a value leaves unset, which Kubernetes
+rejects.
 
 `make bom-docs`, `make lint` (through `bom-pinning-check`) and so
 `make qualify` fail when a surveyed version has no entry, when several
@@ -1060,8 +1067,8 @@ run another tag or digest of one, when a manifest of such a component does
 not render, reads `.Chart` other than `.Chart.Name`, uses `.Release` as a
 whole or uses the root data as a value, or renders a template directive or
 YAML that Kubernetes does not decode, such as a workload whose containers
-are not a valid pod spec, when the file is invalid, when a
-`manifests` entry has a
+are not a valid pod spec or a container with no image, when the file is
+invalid, when a `manifests` entry has a
 template, when a Kustomize component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries, and a manifest component with only
@@ -1077,10 +1084,13 @@ chart pin the registry or a leaf recipe deploys, and each version the BOM
 surveys, the way the BOM does. For a component with no chart or Kustomize
 source, it extracts the rendered container images of the `manifestFiles` and
 `preManifestFiles` that the registry and each leaf recipe deploy, and of the
-embedded manifests the BOM surveys, and looks each set up the same way. The
-registry's deployment renders with the component's `values.yaml`, as the
-BOM's does, and a leaf's with the values the bundler resolves for it, so
-none when it names no `valuesFile` or overrides, each in its own namespace.
+embedded manifests the BOM surveys, and looks each set up the same way. A
+deployment whose files run no container launches nothing, so it needs no
+entry. The component's `values.yaml` is read only once a deployment of its
+manifests renders. The registry's deployment renders with the component's
+`values.yaml`, as the BOM's does, and a leaf's with the values the bundler
+resolves for it, so none when it names no `valuesFile` or overrides, each in
+its own namespace.
 A leaf that declares or inherits a profile is also rendered under each value
 of that profile other than its default, since a value can change those
 values. Each deployment's files must also render the same container images

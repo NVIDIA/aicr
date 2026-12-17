@@ -479,10 +479,14 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // ManifestsFor returns, in file order, the manifest entries whose OperatorImage
 // is in images, the container images a component's manifests run as
 // ExtractContainerImagesFromYAML returns them. References compare literally. It
-// returns an ErrCodeInvalidRequest error when no entry matches, or when images
+// returns an ErrCodeInvalidRequest error when images is empty, when no entry
+// matches, or when images
 // holds a reference no entry names to the repository an entry's OperatorImage
 // names, such as another tag, digest, letter case or Docker Hub spelling.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
+	if len(images) == 0 {
+		return nil, d.invalid("its manifests run no container, so no manifests entry can match them")
+	}
 	declared := map[string]bool{}
 	repositories := map[string]bool{}
 	for _, m := range d.Manifests {

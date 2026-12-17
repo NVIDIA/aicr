@@ -667,7 +667,10 @@ func TestSurveyComponentDeclaredManifestImages(t *testing.T) {
 		{name: "operator image from a value the values.yaml leaves unset", file: declaredManifestsFixture,
 			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
 				"      containers: [{name: op, image: '{{ .Values.op.image }}'}]\n",
-			wantMsg: "no entry for an operator image among the images its manifests deploy, []"},
+			wantMsg: "the Deployment container op has no image"},
+		{name: "manifests that run no container", file: declaredManifestsFixture,
+			manifest: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: op\ndata: {a: b}\n",
+			wantMsg:  "its manifests run no container, so no manifests entry can match them"},
 		{name: "operator image built from the chart name, which Flux renders the same for a primary manifest",
 			file: "component: op\nmanifests:\n  - operatorImage: example.com/op/op:1.0.0\n" +
 				"    launched: [{image: docker.io/library/alpine:3.10, source: flag}]\n",
@@ -755,6 +758,24 @@ func TestChartRead(t *testing.T) {
 		want string // empty when chartRead finds no read it rejects
 	}{
 		{name: "chart name", data: "image: example.com/{{ .Chart.Name }}:1\n"},
+		{name: "helper an include passes a value, which reads that value",
+			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}tag: {{ include \"op.tag\" .Values.op }}\n"},
+		{name: "root passed to an included helper that reads only the chart name",
+			data: "{{ define \"op.labels\" }}app: {{ .Chart.Name }}{{ end }}{{ include \"op.labels\" . }}\n"},
+		{name: "root passed to an included helper that reads the chart version",
+			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
+				"tag: {{ include \"op.tag\" . }}\n", want: ".Chart.Version"},
+		{name: "include in an if pipeline that passes a value",
+			data: "{{ define \"op.on\" }}{{ .Chart.Version }}{{ end }}{{ if include \"op.on\" .Values.op }}x: 1{{ end }}\n"},
+		{name: "include in a template argument that passes a value",
+			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ define \"op.wrap\" }}{{ . }}{{ end }}" +
+				"tag: {{ template \"op.wrap\" (include \"op.tag\" .Values.op) }}\n"},
+		{name: "include whose name is computed, passed the root, which can run any named template",
+			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
+				"tag: {{ include (print \"op.tag\") $ }}\n", want: ".Chart.Version"},
+		{name: "include fed by a pipeline, whose data counts as the root",
+			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
+				"tag: {{ .Values.op | include \"op.tag\" }}\n", want: ".Chart.Version"},
 		{name: "no chart", data: "image: {{ .Values.op.image }}\n"},
 		{name: "chart version", data: "tag: {{ .Chart.Version }}\n", want: ".Chart.Version"},
 		{name: "root chart version", data: "tag: {{ $.Chart.Version }}\n", want: "$.Chart.Version"},
@@ -863,8 +884,6 @@ func TestCompareFluxRender(t *testing.T) {
 		{name: "image the chart version does not set", data: pod("{name: op, image: example.com/op/operator:1.0.0}")},
 		{name: "image tagged with the chart version",
 			data: pod("{name: op, image: \"example.com/op/operator:{{ .Chart.Version }}\"}"), wantMsg: differ},
-		{name: "image an unset value supplies, which renders empty in both",
-			data: pod("{name: op, image: example.com/op/operator:1.0.0}\n  - {name: extra, image: \"{{ .Values.unset }}\"}")},
 		{name: "quoted merge key tagged !, which both read as a string key",
 			data: pod("{name: op, image: example.com/op/operator:1.0.0, ! \"<<\": {image: example.com/op/other:1.0.0}}")},
 		{name: "workload with no metadata.name, which Flux's post-renderer does not read",

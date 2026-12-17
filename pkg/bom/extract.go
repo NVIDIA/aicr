@@ -160,7 +160,7 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 // data, a render with no template directive left, read as Kubernetes clients
 // read a manifest. An image is returned as written less surrounding blanks,
 // even with no tag or registry, since a container's image field holds nothing
-// else, and an empty one is skipped.
+// else.
 //
 // It reads only the pod spec of a Pod, Deployment, StatefulSet, DaemonSet,
 // ReplicaSet, ReplicationController, Job or CronJob, in its own API group or
@@ -177,8 +177,9 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 // It returns an ErrCodeInvalidRequest error for a document that does not
 // decode, names no kind or an apiVersion that does not parse, for a list item
 // that is itself a list, which Helm rejects at install, for a workload
-// whose apiVersion does not parse or whose containers do not decode into a pod
-// spec, which Kubernetes rejects too, and for a line that starts with "---"
+// whose apiVersion does not parse, whose containers do not decode into a pod
+// spec or that runs a container with no image, which Kubernetes rejects too,
+// as it does an image that a value left unset renders, and for a line that starts with "---"
 // and goes on with anything but blanks or a comment. Helm's own splitter
 // reads that line as a document marker, but the decoder kubectl reads with
 // does not.
@@ -226,14 +227,8 @@ func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
 			images = append(images, found...)
 		}
 	}
-	var out []string
-	for _, img := range images {
-		if img = strings.TrimSpace(img); img != "" {
-			out = append(out, img)
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out), nil
+	slices.Sort(images)
+	return slices.Compact(images), nil
 }
 
 // manifestDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
@@ -241,9 +236,10 @@ func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
 const manifestDecodeBufferSize = 4096
 
 // workloadImages returns the images of the named containers and init
-// containers of obj when it is a workload in workloadKinds. It returns an
-// ErrCodeInvalidRequest error when its apiVersion does not parse, its pod spec
-// is not a mapping or its containers do not decode into a pod spec.
+// containers of obj when it is a workload in workloadKinds, less surrounding
+// blanks. It returns an ErrCodeInvalidRequest error when its apiVersion does
+// not parse, its pod spec is not a mapping, its containers do not decode into
+// a pod spec or a named container has no image.
 func workloadImages(obj *unstructured.Unstructured) ([]string, error) {
 	w, ok := workloadKinds[obj.GetKind()]
 	if !ok {
@@ -270,9 +266,15 @@ func workloadImages(obj *unstructured.Unstructured) ([]string, error) {
 	}
 	var images []string
 	for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
-		if c.Name != "" {
-			images = append(images, c.Image)
+		if c.Name == "" {
+			continue
 		}
+		img := strings.TrimSpace(c.Image)
+		if img == "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"the "+obj.GetKind()+" container "+c.Name+" has no image")
+		}
+		images = append(images, img)
 	}
 	return images, nil
 }

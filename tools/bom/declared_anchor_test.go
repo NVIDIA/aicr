@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -378,9 +379,11 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 // own namespace and Flux check. The registry's deployment renders with the
 // component's values.yaml under repoRoot, as make bom-docs does, and a leaf's
 // with the values the bundler resolves for it, so none when it names no
-// valuesFile or overrides. c is its registry entry in the BOM's form, or nil
-// when the registry has none. It returns an error when:
-//   - the component's values.yaml cannot be loaded, as loadBaseValues reports;
+// valuesFile or overrides. A deployment whose manifests run no workload
+// container is left out. c is its registry entry in the BOM's form, or nil when
+// the registry has none. It returns an error when:
+//   - a deployment renders and the component's values.yaml cannot be loaded,
+//     as loadBaseValues reports;
 //   - a manifest is not a .yaml or .yml file under components/<name>/manifests,
 //     the files make bom-docs surveys;
 //   - a manifest cannot be read;
@@ -400,10 +403,9 @@ func manifestPins(
 	if c != nil {
 		comp = *c
 	}
-	base, err := manifestRenderInput(repoRoot, comp)
-	if err != nil {
-		return nil, err
-	}
+	// base is loaded by the first deployment that renders, so a values.yaml
+	// only a chart deployment ships with does not stop its chart pins' checks.
+	var base *manifest.RenderInput
 	pins := map[string]*manifestPin{}
 	// add records ref's deployment, rendered with values, or with the base
 	// values when values is nil.
@@ -434,7 +436,14 @@ func manifestPins(
 				list.role.Insert(clean)
 			}
 		}
-		input := base
+		if base == nil {
+			b, err := manifestRenderInput(repoRoot, comp)
+			if err != nil {
+				return err
+			}
+			base = &b
+		}
+		input := *base
 		if values != nil {
 			input.Values = values
 		}
@@ -445,7 +454,12 @@ func manifestPins(
 		if err != nil {
 			return err
 		}
-		addManifestPin(pins, images, by)
+		// Manifests that run no workload container run no operator, so no
+		// entry can match them and none needs to. An empty BOM survey still
+		// fails.
+		if len(images) > 0 {
+			addManifestPin(pins, images, by)
+		}
 		return nil
 	}
 	if cfg != nil {
@@ -932,7 +946,8 @@ func TestManifestPins(t *testing.T) {
 		"components/op/manifests/_redefine.yaml": fmt.Appendf(nil,
 			"{{- define \"op/templates/components/op/manifests/target.yaml\" }}%s{{ end }}\n",
 			deployment("example.com/op/other:v1")),
-		"components/op/manifests/escaped.yaml": deployment(`"\u007b\u007b .Values.op.image }}"`),
+		"components/op/manifests/unset-image.yaml": deployment("'{{ if false }}example.com/op/operator:v1{{ end }}'"),
+		"components/op/manifests/escaped.yaml":     deployment(`"\u007b\u007b .Values.op.image }}"`),
 		"components/op/manifests/pre-fails.yaml": []byte("{{ if ne .Chart.Name \"op\" }}{{ fail \"wrong chart\" }}{{ end }}\n" +
 			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
 		"components/op/manifests/pre-invalid.yaml": []byte("{{ if ne .Chart.Name \"op\" }}a: [b{{ end }}\n"),
@@ -1127,6 +1142,12 @@ func TestManifestPins(t *testing.T) {
 		{name: "registry entry whose manifests a leaf recipe supplies is not a deployment",
 			cfg: &recipe.ComponentConfig{Name: "op"}, leaves: leaves[:1],
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe a"}}},
+		{name: "leaf ref whose manifests run no container is not a deployment", leaves: []recipe.ResolvedLeaf{
+			leaf("cm", manifestRef([]string{"components/op/manifests/crd.yaml"}, nil, nil))},
+			want: map[string][]string{}},
+		{name: "leaf ref whose operator image renders empty", leaves: []recipe.ResolvedLeaf{
+			leaf("ui", manifestRef([]string{"components/op/manifests/unset-image.yaml"}, nil, nil))},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Deployment container c has no image"},
 		{name: "leaf ref with no manifests is not a deployment", leaves: []recipe.ResolvedLeaf{
 			leaf("empty", manifestRef(nil, nil, nil))},
 			want: map[string][]string{}},
@@ -1159,6 +1180,28 @@ func TestManifestPins(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManifestPinsLoadsValuesOnlyToRender(t *testing.T) {
+	dp := providertest.NewMap(map[string][]byte{
+		"components/op/manifests/operator.yaml": []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\n" +
+			"spec:\n  template:\n    spec:\n      containers: [{name: op, image: example.com/op/operator:v1}]\n"),
+	})
+	root := writeRecipeTree(t, map[string]string{"components/op/values.yaml": "image: [unclosed\n"})
+	leaf := func(ref recipe.ComponentRef) []recipe.ResolvedLeaf {
+		return []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "l"},
+			Result: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}}}}
+	}
+	chart := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com",
+		Namespace: "op-system", ManifestFiles: []string{"components/op/manifests/operator.yaml"}}
+	pins, err := manifestPins(t.Context(), dp, root, nil, nil, leaf(chart), "op")
+	if err != nil || len(pins) != 0 {
+		t.Fatalf("manifestPins() of a chart deployment = %v, %v, want no pins and no error", pins, err)
+	}
+	manifests := chart
+	manifests.Source = ""
+	_, err = manifestPins(t.Context(), dp, root, nil, nil, leaf(manifests), "op")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "parse components/op/values.yaml")
 }
 
 // pinLists returns m with each set of pinners as a sorted list.
