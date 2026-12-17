@@ -245,6 +245,7 @@ jobs:
               - 'pkg/recipe/oskind/*.go'
               - 'pkg/serializer/*.go'
               - 'pkg/upgrade/*.go'
+              - 'pkg/valuepath/*.go'
               - 'pkg/version/*.go'
               - '.settings.yaml'
               - '.go-version'

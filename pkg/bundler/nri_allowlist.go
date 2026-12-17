@@ -20,8 +20,8 @@ import (
 	"slices"
 	"strings"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // The gpu-operator values path and toolkit variable read by
@@ -86,7 +86,7 @@ func (r *bundleRun) warnNRIManagementAllowlist(recipeResult *recipe.RecipeResult
 // in the toolkit's NRI_MANAGEMENT_CDI_DEVICE_NAMESPACES, a comma-separated
 // value.
 func nriManagementNamespaces(gpuValues map[string]any) []string {
-	raw, _ := component.GetValueByPath(gpuValues, gpuOperatorToolkitEnvValuePath)
+	raw, _ := valuepath.Get(gpuValues, gpuOperatorToolkitEnvValuePath)
 	env, _ := raw.([]any)
 	var namespaces []string
 	for _, entry := range env {

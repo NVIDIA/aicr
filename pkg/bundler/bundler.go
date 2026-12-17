@@ -60,6 +60,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/valuepath"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -1020,14 +1021,14 @@ func ValidateAccountingValues(result *recipe.RecipeResult, values map[string]map
 		"accounting.storageConfig.passwordKeyRef.key",
 	}
 	for _, valuePath := range requiredStrings {
-		value, found := component.GetValueByPath(slurmValues, valuePath)
+		value, found := valuepath.Get(slurmValues, valuePath)
 		text, isString := value.(string)
 		if !found || !isString || strings.TrimSpace(text) == "" {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("accounting mode %s requires non-empty string %s", mode, valuePath))
 		}
 	}
-	port, found := component.GetValueByPath(slurmValues, "accounting.storageConfig.port")
+	port, found := valuepath.Get(slurmValues, "accounting.storageConfig.port")
 	if !found || !validAccountingPort(port) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("accounting mode %s requires accounting.storageConfig.port to be an integer from 1 to 65535", mode))
@@ -1101,7 +1102,7 @@ func validAccountingPort(value any) bool {
 }
 
 func requireAccountingValue(values map[string]any, valuePath string, expected any) error {
-	actual, found := component.GetValueByPath(values, valuePath)
+	actual, found := valuepath.Get(values, valuePath)
 	if !found || !accountingValuesEqual(actual, expected) {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"accounting-owned value %s must be %v for the selected mode (got %v)",
@@ -2780,7 +2781,7 @@ func classifySchedulingPaths(overrides map[string]any, setOverrides map[string]s
 		appendMode: make(map[string]struct{}),
 	}
 	for _, p := range paths {
-		val, hasOverlay := overlayValueAt(overrides, p)
+		val, hasOverlay := valuepath.Get(overrides, p)
 		_, hasSet := setOverrides[p]
 		if !hasOverlay && !hasSet {
 			continue
@@ -2795,15 +2796,6 @@ func classifySchedulingPaths(overrides map[string]any, setOverrides map[string]s
 		policy.appendMode[p] = struct{}{}
 	}
 	return policy
-}
-
-// overlayValueAt returns the value at the dot-notation path in the recipe
-// overlay's inline overrides, plus whether the path resolved.
-func overlayValueAt(overrides map[string]any, path string) (any, bool) {
-	if overrides == nil {
-		return nil, false
-	}
-	return component.GetValueByPath(overrides, path)
 }
 
 // isEmptyOverlayValue reports whether v is the recipe author's deliberate
@@ -3101,7 +3093,7 @@ func componentHasConfiguredStorageClass(comp *recipe.ComponentConfig, values map
 func requireNonEmptyNodeSelectors(componentName string, values map[string]any, paths []string, flagName string) error {
 	var empty []string
 	for _, path := range paths {
-		val, ok := component.GetValueByPath(values, path)
+		val, ok := valuepath.Get(values, path)
 		if !ok || !isNonEmptyMap(val) {
 			empty = append(empty, path)
 		}
@@ -3476,7 +3468,7 @@ func (r *bundleRun) resolveAgentgatewayExposure(componentValues map[string]map[s
 // agentgatewayServiceTypes is rejected, so a typo such as "clusterip" fails
 // bundle generation instead of rendering a Service the apiserver refuses.
 func agentgatewayServiceType(values map[string]any) (string, error) {
-	v, ok := component.GetValueByPath(values, agentgatewayServiceTypePath)
+	v, ok := valuepath.Get(values, agentgatewayServiceTypePath)
 	if !ok || v == nil {
 		return "", nil
 	}
@@ -3549,7 +3541,7 @@ func (r *bundleRun) noteAgentgatewayNonLBService(values map[string]any, serviceT
 // scopes the LoadBalancer. The detail string is populated only for
 // exposureInvalid to explain why the value was rejected. See #1373.
 func classifyAgentgatewaySourceRanges(values map[string]any, path string) (agentgatewayExposure, string) {
-	v, ok := component.GetValueByPath(values, path)
+	v, ok := valuepath.Get(values, path)
 	if !ok || v == nil {
 		return exposureUnset, ""
 	}
@@ -3596,7 +3588,7 @@ func storageClassPathHasPVCSpec(values map[string]any, path string) bool {
 		return false
 	}
 
-	parent, ok := component.GetValueByPath(values, parentPath)
+	parent, ok := valuepath.Get(values, parentPath)
 	if !ok || parent == nil {
 		return false
 	}
@@ -3613,7 +3605,7 @@ func storageClassPathParent(path string) (string, bool) {
 }
 
 func hasConfiguredStorageClass(values map[string]any, path string) bool {
-	value, ok := component.GetValueByPath(values, path)
+	value, ok := valuepath.Get(values, path)
 	if !ok || value == nil {
 		return false
 	}

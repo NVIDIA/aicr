@@ -20,9 +20,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // overridePrefixFor returns the component key an operator writes in front of
@@ -87,7 +87,7 @@ func (b *DefaultBundler) validateRequiredAndSecretValues(componentName string, v
 	prefix := overridePrefixFor(comp)
 
 	for _, path := range comp.InstallTimeSecretPaths {
-		if v, ok := component.GetValueByPath(values, path); ok && !isEmptyValue(v) {
+		if v, ok := valuepath.Get(values, path); ok && !isEmptyValue(v) {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"component %q: %q is an install-time secret and must not be set in a values file, an overlay or with --set; "+
 					"declare it with --dynamic %s:%s and write the value into the bundle's cluster-values.yaml right before install",
@@ -100,7 +100,7 @@ func (b *DefaultBundler) validateRequiredAndSecretValues(componentName string, v
 		if declaredDynamic(path, dynPaths) {
 			continue
 		}
-		if v, ok := component.GetValueByPath(values, path); ok && !isEmptyValue(v) {
+		if v, ok := valuepath.Get(values, path); ok && !isEmptyValue(v) {
 			continue
 		}
 		if slices.Contains(comp.InstallTimeSecretPaths, path) {

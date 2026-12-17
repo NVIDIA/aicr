@@ -23,9 +23,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Value paths CheckNVSentinelNodeValidationCoherent reads under nvsentinel,
@@ -144,14 +144,14 @@ func CheckNVSentinelNodeValidationCoherent(ctx context.Context, componentName st
 		slog.Warn(msg, logKeyComponent, componentName)
 		warnings = append(warnings, msg)
 	}
-	if raw, present := component.GetValueByPath(values, nodeValidationFullNamePath); present && raw != nodeValidationDeploymentName {
+	if raw, present := valuepath.Get(values, nodeValidationFullNamePath); present && raw != nodeValidationDeploymentName {
 		fail("%s is %#v: the nvsentinel health check asserts the %s Deployment by name, so a renamed one that fails "+
 			"to roll out would pass it -- leave it at the chart's %q", nodeValidationFullNamePath, raw,
 			nodeValidationDeploymentName, nodeValidationDeploymentName)
 	}
 	controller, controllerWellFormed := nodeValidationBool(values, nodeValidationControllerPath, true)
 	if !controllerWellFormed {
-		raw, _ := component.GetValueByPath(values, nodeValidationControllerPath)
+		raw, _ := valuepath.Get(values, nodeValidationControllerPath)
 		fail("%s is %#v, not a boolean", nodeValidationControllerPath, raw)
 		return warnings, errs
 	}
@@ -172,7 +172,7 @@ func CheckNVSentinelNodeValidationCoherent(ctx context.Context, componentName st
 	}
 	newNode, newNodeWellFormed := nodeValidationNewNodeRuns(values)
 	if !newNodeWellFormed {
-		raw, _ := component.GetValueByPath(values, nodeValidationNewNodePath)
+		raw, _ := valuepath.Get(values, nodeValidationNewNodePath)
 		fail("%s is %#v: the chart writes it into lifecycle-manager's config, which cannot decode it, so "+
 			"lifecycle-manager exits at startup -- leave it to the mixin, or turn new-node validation off with "+
 			"--set-json 'nv-sentinel:%s=null'", nodeValidationNewNodePath, raw, nodeValidationNewNodePath)
@@ -201,7 +201,7 @@ func CheckNVSentinelNodeValidationCoherent(ctx context.Context, componentName st
 	}
 
 	commandPath := nodeValidationTestsPath + "." + nodeValidationDCGMTest + ".command"
-	if command, _ := component.GetValueByPath(values, commandPath); command == nil && defined[nodeValidationDCGMTest] &&
+	if command, _ := valuepath.Get(values, commandPath); command == nil && defined[nodeValidationDCGMTest] &&
 		slices.Contains(tests, nodeValidationDCGMTest) {
 
 		dynMsgs, dcgmErr := nodeValidationDCGMViolations(ctx, recipeResult, bundlerConfig, fail)
@@ -237,7 +237,7 @@ func nodeValidationDynamicErrors(componentName string, msgs []string) []error {
 // nodeValidationBool reads a boolean at path, returning def when it is
 // absent. wellFormed is false for a present non-boolean.
 func nodeValidationBool(values map[string]any, path string, def bool) (value, wellFormed bool) {
-	raw, present := component.GetValueByPath(values, path)
+	raw, present := valuepath.Get(values, path)
 	if !present {
 		return def, true
 	}
@@ -250,7 +250,7 @@ func nodeValidationBool(values map[string]any, path string, def bool) (value, we
 // newNodeValidation leaves it out of the controller's config. Any other
 // non-map renders a config the controller cannot decode.
 func nodeValidationNewNodeRuns(values map[string]any) (runs, wellFormed bool) {
-	raw, present := component.GetValueByPath(values, nodeValidationNewNodePath)
+	raw, present := valuepath.Get(values, nodeValidationNewNodePath)
 	if !present {
 		return true, true
 	}
@@ -272,7 +272,7 @@ func nodeValidationDefinedTests(ctx context.Context, values map[string]any, fail
 		return nil, false, err
 	}
 	tests := map[string]any{}
-	raw, present := component.GetValueByPath(values, nodeValidationTestsPath)
+	raw, present := valuepath.Get(values, nodeValidationTestsPath)
 	switch {
 	case present && raw == nil:
 		fail("%s is null, which Helm treats as deleting every test, so lifecycle-manager rejects its config at "+
@@ -336,7 +336,7 @@ var nodeValidationChartProviderDefaults = map[string]any{
 // cannot decode or rejects at startup, and leaves that provider out.
 func nodeValidationProviders(ctx context.Context, values map[string]any, fail func(string, ...any)) (map[string]bool, error) {
 	effective := map[string]any{nodeValidationChartProvider: nodeValidationChartProviderDefaults}
-	raw, present := component.GetValueByPath(values, nodeValidationProvidersPath)
+	raw, present := valuepath.Get(values, nodeValidationProvidersPath)
 	switch {
 	case present && raw == nil:
 		effective = map[string]any{}
@@ -518,7 +518,7 @@ func nodeValidationTestViolations(path string, test map[string]any, inherited bo
 // stops lifecycle-manager selecting a node by fault-quarantine's cordon. The
 // chart's own criteria, used when the list is absent, lack the second.
 func nodeValidationCriteriaViolations(ctx context.Context, values map[string]any, fail func(string, ...any)) error {
-	raw, present := component.GetValueByPath(values, nodeValidationCriteriaPath)
+	raw, present := valuepath.Get(values, nodeValidationCriteriaPath)
 	required := []struct{ name, expression, why string }{
 		{nodeValidationCordonedCriterion, nodeValidationCordonedExpression,
 			"lifecycle-manager never cordons a node itself, so without it a new GPU node that is still schedulable " +
@@ -565,7 +565,7 @@ func nodeValidationCriteriaViolations(ctx context.Context, values map[string]any
 // Helm treats as deleting the chart's list. It fails on a name
 // lifecycle-manager would reject at startup.
 func nodeValidationTestList(ctx context.Context, values map[string]any, path string, defined map[string]bool, fail func(string, ...any)) ([]string, error) {
-	raw, present := component.GetValueByPath(values, path)
+	raw, present := valuepath.Get(values, path)
 	items := []any{nodeValidationDCGMTest}
 	switch {
 	case present && raw == nil:
@@ -608,7 +608,7 @@ func nodeValidationTestList(ctx context.Context, values map[string]any, path str
 // mounts the certificate Secret and does not start without it, unless the
 // cluster already runs a cert-manager this bundle does not manage.
 func nodeValidationCertManagerWarning(values map[string]any, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) string {
-	if raw, _ := component.GetValueByPath(values, nodeValidationCertProviderPath); raw == nodeValidationOpenShiftCertProvider {
+	if raw, _ := valuepath.Get(values, nodeValidationCertProviderPath); raw == nodeValidationOpenShiftCertProvider {
 		return ""
 	}
 	union := declaredUnionView(recipeResult)

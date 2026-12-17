@@ -21,10 +21,10 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -386,12 +386,12 @@ func TestEmbeddedAICRProvidedAccountingContract(t *testing.T) {
 		"mariadb.resources.requests.memory": "6Gi",
 		"mariadb.resources.limits.memory":   "8Gi",
 	} {
-		if got, found := component.GetValueByPath(mariaDBValues, path); !found || got != want {
+		if got, found := valuepath.Get(mariaDBValues, path); !found || got != want {
 			t.Errorf("slurm-accounting-mariadb %s = %v, %t; want %v, true",
 				path, got, found, want)
 		}
 	}
-	myCnf, found := component.GetValueByPath(mariaDBValues, "mariadb.myCnf")
+	myCnf, found := valuepath.Get(mariaDBValues, "mariadb.myCnf")
 	if !found {
 		t.Fatal("slurm-accounting-mariadb mariadb.myCnf not found")
 	}
@@ -413,7 +413,7 @@ func TestEmbeddedAICRProvidedAccountingContract(t *testing.T) {
 		"slurm-accounting-mariadb": "mariadb.nodeSelector.role",
 		"slinky-slurm":             "accounting.podSpec.nodeSelector.role",
 	} {
-		if got, found := component.GetValueByPath(values[componentName], selectorPath); !found || got != "system" {
+		if got, found := valuepath.Get(values[componentName], selectorPath); !found || got != "system" {
 			t.Errorf("%s %s = %v, %t; want system, true",
 				componentName, selectorPath, got, found)
 		}
@@ -422,7 +422,7 @@ func TestEmbeddedAICRProvidedAccountingContract(t *testing.T) {
 		"slurm-accounting-mariadb": "mariadb.tolerations",
 		"slinky-slurm":             "accounting.podSpec.tolerations",
 	} {
-		got, found := component.GetValueByPath(values[componentName], tolerationPath)
+		got, found := valuepath.Get(values[componentName], tolerationPath)
 		tolerations, ok := got.([]any)
 		if !found || !ok || len(tolerations) != 1 {
 			t.Errorf("%s %s = %v, %t; want one injected system toleration",

@@ -22,10 +22,10 @@ import (
 	"slices"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Names CheckNVSentinelExternalRemediationCoherent works with at NVSentinel
@@ -405,9 +405,10 @@ func extRemediationRoutingWarnings(componentName string, actions map[string]any,
 // into TOML, and the monitor maps recommendedAction by its exact enum name.
 // platform-connectors stores an UNSPECIFIED strategy as EXECUTE_REMEDIATION.
 func objectMonitorPolicies(ctx context.Context, values map[string]any) ([]objectMonitorPolicy, error) {
-	raw, _ := component.GetValueByPath(values, objectMonitorPoliciesPath)
+	raw, _ := valuepath.Get(values, objectMonitorPoliciesPath)
 	list, _ := raw.([]any)
-	monitorStrategy := renderedString(mapValue(values, objectMonitorStrategyPath))
+	rawStrategy, _ := valuepath.Get(values, objectMonitorStrategyPath)
+	monitorStrategy := renderedString(rawStrategy)
 	if monitorStrategy == "" {
 		monitorStrategy = processingStrategyExecute
 	}
@@ -457,12 +458,7 @@ func renderedString(raw any) string {
 
 // mapAt returns the map at path, or nil.
 func mapAt(values map[string]any, path string) map[string]any {
-	m, _ := mapValue(values, path).(map[string]any)
+	raw, _ := valuepath.Get(values, path)
+	m, _ := raw.(map[string]any)
 	return m
-}
-
-// mapValue returns the value at path, or nil.
-func mapValue(values map[string]any, path string) any {
-	raw, _ := component.GetValueByPath(values, path)
-	return raw
 }
