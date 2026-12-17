@@ -62,29 +62,69 @@ Pool names determine identities; sorting those names makes input order irrelevan
 NVKE provisioning supplies the membership labels and preserves them on replacement;
 AICR does not label or repair nodes.
 
-## Reproduce and check the fixtures
+## Generation evidence for design review
 
-The fixture test uses the real criteria resolver and native-manifest renderer.
-It runs in the normal Go test suite without contacting a cluster. Following the
-repository's existing golden-file convention, regenerate deliberately with:
+The [committed native resources](generated/) let reviewers inspect the proposed
+GB200/GB300 output without building AICR. The golden test resolves the real catalog
+and renders those files; the CLI integration test then checks that bundling and
+Helm preserve their resource identities, specifications and ConfigMap data.
+Helm-managed metadata is excluded from that comparison. Results below are from
+local runs on 17 December 2026; remote CI status is separate.
+
+| Review concern | Evidence | Result |
+|---|---|---|
+| Preserve each pool's catalog settings | [`TestPoolCatalogResolutionAndReplay`](../../pkg/recipe/pools_test.go): values, OS/kernel constraints and validation declarations compared with normal single-pool resolution. | Passed |
+| Pool ordering and independent edits | [`TestPoolOrderAndIndependentEdits`](../../pkg/recipe/pools_test.go): identical saved recipe after reordering; changing GB300's driver leaves GB200 unchanged. Shared-conflict tests reject incompatible requests. | Passed |
+| Saved recipe is sufficient for bundling | [`TestNVKEPoolBundleGeneration`](../../pkg/cli/nvke_pools_integration_test.go): CLI generation, delete input, bundle and render four local wrapper charts. | Passed; all 17 resource specifications/data match committed output |
+| Apply configuration to the intended pool | The bundle test checks both driver selectors and GB200-only NIC, NodeWright, SR-IOV and IPPool selectors. | Passed |
+| Connect networks and workload inputs correctly | Bundle test checks IPPool/VF references; [`TestNVKEPoolRuntimeMatchesGeneratedNetworks`](../../recipes/nvke_pool_runtime_test.go) checks the GB200 runtime schema, attachment names, requests and selectors against the same committed output. | Passed |
+| Generate values accepted by upstream chart templates | `TestNVKEPoolUpstreamCharts` renders pinned NodeWright, NFD, GPU Operator, Network Operator, DRA and NVSentinel charts; also checks one shared ClusterPolicy using driver CRs and no additional default driver. | All six rendered successfully |
+| Generated custom-resource schemas | Separate local schema review on 2026-12-17: twelve resources checked against pinned-chart CRDs; four IPPools against upstream IPAM schema. | No schema errors or unknown spec fields; IPAM version caveat below |
+
+Run the automated local checks from the repository root, with Helm installed at
+the version in `.settings.yaml`:
+
+```bash
+go test -short -count=1 -race ./pkg/recipe ./pkg/cli ./recipes \
+  -run '^(TestPool|TestRecipeCmdPoolConfig|TestNVKEPoolBundleGeneration|TestNVKEPoolRuntimeMatchesGeneratedNetworks)'
+```
+
+These run in normal short-mode Go qualification; the Helm requirement fails in
+CI rather than silently skipping. No cluster, chart downloads or GPU is needed
+for this command. To retain the actual saved recipe and rendered wrapper output:
+
+```bash
+TEST_RESULTS=/tmp/aicr-pool-evidence go test -short -count=1 ./pkg/cli \
+  -run '^TestNVKEPoolBundleGeneration$' -v
+```
+
+The files appear under `/tmp/aicr-pool-evidence/nvke-multi-pool/`. CI retains the
+same files in the existing `test-shard-<shard>` artifact for the shard containing
+`pkg/cli`, under `nvke-multi-pool/`; no separate workflow is needed. Inspect the
+check's log for the test result and the uploaded YAML for the actual output.
+
+The upstream-chart test needs network access to download the pinned charts. It
+is deliberately skipped in short-mode CI; run it explicitly to reproduce that
+part of the experiment and retain the six rendered charts:
+
+```bash
+TEST_RESULTS=/tmp/aicr-pool-evidence go test -count=1 -race ./pkg/cli \
+  -run '^TestNVKEPoolUpstreamCharts$' -v
+```
+
+Regenerate the committed files only when intentionally changing generation:
 
 ```bash
 AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
-go test -race ./pkg/recipe -run '^TestPool'
-go test -race ./pkg/cli -run '^TestRecipeCmdPoolConfig$'
 ```
 
-Tests compare each pool's saved catalog values and OS/kernel constraints with
-normal single-pool resolution; check identical output after pool reordering;
-exercise same-model pools and independent driver edits; preserve configuration
-after save/reload; and reject shared conflicts, invalid membership and missing
-site inputs. The actual CLI test verifies the config path and global flag
-precedence. Ordinary single-pool requests continue to use their original path.
-
-The generated files show native resources before bundler-specific environment
-injection. A rendered bundle may also contain required driver-manager environment
-settings. Render the generated wrapper charts with Helm when checking deployment
-format output; the committed files do not include upstream chart defaults or CRDs.
+The schema review is a recorded manual check, not a new CI schema gate. The
+IPPool schema came from [upstream IPAM commit
+1e02246](https://github.com/Mellanox/nvidia-k8s-ipam/blob/1e02246b9e42b2891bad56ba7502cd4400cdbe76/deploy/crds/nv-ipam.nvidia.com_ippools.yaml);
+it has not been matched to the pinned controller image digest. The generated
+ConfigMap is outside that CRD-schema count. Rendering and these structural checks
+do not execute API admission, webhooks or controllers. None establish driver,
+network or shared-component behaviour on a running cluster.
 
 ## Runtime follow-up from review
 
