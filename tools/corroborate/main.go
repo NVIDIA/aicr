@@ -70,10 +70,10 @@ func parseAndRun(ctx context.Context, args []string, stderr io.Writer) int {
 	fs.StringVar(&opts.InputDir, "in", "", "root of the source-keyed evidence tree (Contract 3 GCS layout synced to disk)")
 	fs.StringVar(&opts.OutputDir, "out", "dist/corroborate", "output directory for index.html + data/")
 	fs.StringVar(&opts.AllowlistPath, "allowlist", "", "optional signer allowlist; re-derives each source class from the verified signer instead of trusting meta.json")
-	fs.StringVar(&opts.Links.GitHub, "project-url", "", "project URL for the GitHub link")
-	fs.StringVar(&opts.Links.Docs, "docs-url", "", "documentation URL")
-	fs.StringVar(&opts.Links.Install, "install-command", "", "single-line install command to copy")
-	fs.StringVar(&opts.Links.CommitBase, "commit-base-url", "", "base URL to which the dashboard appends the commit SHA")
+	fs.StringVar(&opts.Links.GitHub, "project-url", corroborate.LinkGitHub, "project URL for the GitHub link")
+	fs.StringVar(&opts.Links.Docs, "docs-url", corroborate.LinkDocs, "documentation URL")
+	fs.StringVar(&opts.Links.Install, "install-command", corroborate.LinkInstall, "single-line install command to copy")
+	fs.StringVar(&opts.Links.CommitBase, "commit-base-url", corroborate.LinkCommitBase, "base URL to which the dashboard appends the commit SHA")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

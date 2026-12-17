@@ -15,6 +15,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -246,6 +247,18 @@ func TestEvidenceWorkflowDestinations(t *testing.T) {
 			if !authed {
 				t.Fatal("missing WIF authentication")
 			}
+			if tt.name == "reader" {
+				var after, writeChecked bool
+				for _, step := range tt.job.Steps {
+					after = after || strings.HasPrefix(step.Uses, "google-github-actions/auth@")
+					if step.Name == "Check reader cannot write" {
+						writeChecked = after && step.If == "" && step.ContinueOnError == "" && len(step.Env) == 0
+					}
+					if step.Name == "Sync evidence tree from GCS" && !writeChecked {
+						t.Fatal("the reader write check must run after authentication and before sync")
+					}
+				}
+			}
 		})
 	}
 }
@@ -272,34 +285,42 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		writer   = "lab-writer@lab-project.iam.gserviceaccount.com"
 	)
 	read := build.step(t, "Check evidence destination").Run + "\nmkdir _site\n" +
-		build.step(t, "Assert custom domain").Run + "\n" + build.step(t, "Sync evidence tree from GCS").Run
+		build.step(t, "Assert custom domain").Run + "\n" + build.step(t, "Check reader cannot write").Run + "\n" +
+		build.step(t, "Sync evidence tree from GCS").Run
 	write := publish.step(t, "Check evidence destination").Run + "\nmkdir -p out/results/run\n: > out/results/run/meta.json\n" +
 		publish.step(t, "Sync source-keyed tree to GCS").Run
 	for _, tt := range []struct {
 		name, script, provider, reader, writer, bucket, domain string
-		wantSync, wantError                                    string
+		wantSync, wantError, granted                           string
 	}{
-		{"read", read, provider, reader, writer, "lab-results", "lab.example.org", "gs://lab-results/results evidence/results", ""},
-		{"write", write, provider, reader, writer, "lab-results", "", "out/results/run gs://lab-results/results/run", ""},
-		{"writer as reader", read, provider, writer, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"reader as writer", write, provider, reader, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
-		{"missing reader", read, provider, "", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"missing writer", write, provider, reader, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
-		{"padded writer", read, provider, writer, writer + " ", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"shared as reader", read, provider, "github-actions@eidosx.iam.gserviceaccount.com", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
-		{"malformed reader", write, provider, strings.ToUpper(reader), writer, "lab-results", "", "out/results/run gs://lab-results/results/run", ""},
-		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER"},
-		{"bucket path", write, provider, reader, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET"},
-		{"domain URL", read, provider, reader, writer, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN"},
+		{"read", read, provider, reader, writer, "lab-results", "lab.example.org", "gs://lab-results/results evidence/results", "", ""},
+		{"write", write, provider, reader, writer, "lab-results", "", "out/results/run gs://lab-results/results/run", "", ""},
+		{"writer as reader", read, provider, writer, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
+		{"reader as writer", write, provider, reader, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT", ""},
+		{"missing reader", read, provider, "", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
+		{"missing writer", write, provider, reader, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT", ""},
+		{"padded writer", read, provider, writer, writer + " ", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
+		{"shared as reader", read, provider, "github-actions@eidosx.iam.gserviceaccount.com", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
+		{"malformed reader", write, provider, strings.ToUpper(reader), writer, "lab-results", "", "out/results/run gs://lab-results/results/run", "", ""},
+		{"reader can write", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"permissions": ["storage.objects.create"]}`},
+		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER", ""},
+		{"bucket path", write, provider, reader, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET", ""},
+		{"read bucket path", read, provider, reader, writer, "lab-results/other", "lab.example.org", "", "EVIDENCE_BUCKET", ""},
+		{"write provider URL", write, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "", "", "EVIDENCE_WIF_PROVIDER", ""},
+		{"domain URL", read, provider, reader, writer, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			script := "gcloud() { echo \"sync: $*\"; }\n" + tt.script
+			// Stand-ins for the token, the IAM permission test and the sync.
+			script := `gcloud() { if [[ "$1" == auth ]]; then echo token; else echo "sync: $*"; fi; }
+curl() { printf '%s' "$GRANTED"; }
+` + tt.script
+			granted := cmp.Or(tt.granted, `{"kind": "storage#testIamPermissionsResponse"}`)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", "-c", script)
 			cmd.Dir = t.TempDir()
 			cmd.Env = []string{"PATH=/usr/bin:/bin", "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
-				"GCP_WIF_PROVIDER=" + tt.provider,
+				"GCP_WIF_PROVIDER=" + tt.provider, "GRANTED=" + granted,
 				"GCS_READ_SERVICE_ACCOUNT=" + tt.reader, "EVIDENCE_READER=" + tt.reader,
 				"GCP_WIF_SERVICE_ACCOUNT=" + tt.writer, "EVIDENCE_WRITER=" + tt.writer}
 			out, err := cmd.CombinedOutput()

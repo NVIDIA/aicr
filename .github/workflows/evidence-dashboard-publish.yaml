@@ -124,6 +124,18 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db  # v3.0.1
 
+      # The reader is configurable, so ask IAM rather than trust its name.
+      - name: Check reader cannot write
+        run: |
+          set -euo pipefail
+          token="$(gcloud auth print-access-token)"
+          granted="$(curl -fsS --max-time 30 -H "Authorization: Bearer ${token}" \
+            "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?permissions=storage.objects.create&permissions=storage.objects.delete&permissions=storage.objects.update")"
+          if [[ "$granted" == *storage.objects.* ]]; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT can write gs://${BUCKET}; grant it only roles/storage.objectViewer"
+            exit 1
+          fi
+
       - name: Sync evidence tree from GCS
         run: |
           set -euo pipefail
@@ -166,11 +178,9 @@ jobs:
           fi
           rm -rf _site_check
 
-      # Reassert the custom domain on every publish. With the GitHub Actions
-      # source the domain set in repo settings is authoritative, but a deploy
-      # whose artifact omits CNAME can silently clear it; writing the file makes
-      # the domain self-healing. Placed AFTER the determinism diff so the extra
-      # file never trips the byte-identical gate above.
+      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
+      # settings is authoritative. The file records the intended host. Placed
+      # AFTER the determinism diff so the extra file never trips the gate above.
       - name: Assert custom domain
         run: printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
 
@@ -189,9 +199,9 @@ jobs:
   deploy:
     name: Deploy to Pages
     needs: build
-    # Publish only from main. A workflow_dispatch run on a non-main branch may
-    # run the build (the default provider refuses non-main refs), but must never
-    # overwrite the single live Pages site with a branch build.
+    # Publish only from main. With the default provider a branch dispatch fails
+    # at GCP authentication and a tag dispatch builds; neither may overwrite the
+    # single live Pages site.
     if: github.repository == 'nvidia/aicr' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

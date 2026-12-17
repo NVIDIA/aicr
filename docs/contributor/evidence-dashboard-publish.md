@@ -66,7 +66,7 @@ checked manually in a browser.
 Set repository variables under **Settings → Secrets and variables → Actions → Variables**.
 Unset or empty values keep the defaults below. Ingest and the dashboard use
 the same bucket and Workload Identity Federation (WIF) provider. These
-settings do not change TestGrid or the OCI registry. A variable edit changes
+settings do not change TestGrid's own bucket or the OCI registry. A variable edit changes
 the live site without a pull request, so give these variables the same
 review as a merge to `main`.
 
@@ -76,7 +76,7 @@ review as a merge to `main`.
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
 | `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer, and the dashboard also refuses the shared `github-actions@eidosx` account. IAM must keep the reader read-only. |
-| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. |
+| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so set the same domain in the repository's Pages settings. TestGrid deep links and the weekly link check use `pkg/testgrid.Origin`, which stays `https://validation.aicr.run` until code changes it. |
 | `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
 | `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
 | `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
@@ -91,11 +91,18 @@ at ingest but does not re-verify attestations, so anything written there
 can appear on the dashboard. Restrict WIF impersonation to the canonical
 repository and trusted refs.
 
-To switch buckets, wait for in-flight ingest runs to finish, then set the
-bucket, provider and both account variables together and dispatch this
-workflow. Evidence ingested into the old bucket after that point does not
-appear on the dashboard; re-run ingest for it against the new bucket. The
-same applies when switching back. Configure DNS and the Pages custom domain before setting
+The dashboard shows only the configured bucket, and each deploy replaces
+the whole site. To switch buckets without losing history:
+
+1. Wait for in-flight ingest runs to finish.
+2. Copy the old bucket's runs, for example
+   `gcloud storage rsync -r gs://OLD/results gs://NEW/results`.
+3. Set the bucket, provider and both account variables together, then
+   dispatch this workflow.
+
+Evidence ingested into the old bucket after the copy does not appear on the
+dashboard; copy it again or re-run ingest for it. The same applies when
+switching back. Configure DNS and the Pages custom domain before setting
 `EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
 provision resources, move historical evidence or change Pages settings.
 
@@ -112,13 +119,16 @@ Two jobs, neither holding the other's scope:
   identity through WIF, syncs the tree, runs the generator, and uploads the Pages
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
   Before authentication, both workflows fail when the reader and writer
-  are the same account. Cloud IAM enforces the actual permissions.
+  are the same account. After authentication, the build asks GCS whether
+  the reader can create, update or delete objects in the bucket and fails if
+  it can.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
   access to the evidence bucket.
 - **`deploy`** holds `pages: write` + `id-token: write` and deploys the
   artifact to the `github-pages` environment. It holds **no** GCS credentials,
-  and runs only on `refs/heads/main`. A branch dispatch cannot deploy, even
-  if the configured provider lets the build read evidence.
+  and runs only on `refs/heads/main`. With the default provider, a branch
+  dispatch fails at GCP authentication and a tag dispatch builds; only
+  `main` deploys.
 
 Every job is gated `if: github.repository == 'nvidia/aicr'`, so a fork never
 obtains GCS credentials or Pages write.
@@ -129,8 +139,8 @@ obtains GCS credentials or Pages write.
 actionlint cannot express: the deploy job declares `pages: write` +
 `id-token: write` and targets the `github-pages` environment; the canonical
 publish chain (`configure-pages` → `upload-pages-artifact` → `deploy-pages`)
-is present; the build job uses the read-only identity (never the shared or
-write SA); the determinism gate is wired; and every job carries the
+is present; the build job checks its identity is not the writer or the
+shared account and cannot write the bucket before it syncs; the determinism gate is wired; and every job carries the
 canonical-repo guard. Workflow syntax is covered by the repo actionlint gate
 in `merge-gate.yaml`.
 
@@ -138,8 +148,8 @@ in `merge-gate.yaml`.
 
 - The default read SA's impersonation is repository-scoped. The shared
   `github-actions-pool` provider, owned by `infra/gcp-shared`, accepts only
-  this repository on `main` or a tag, so a branch dispatch builds but cannot
-  authenticate. It is least-privilege on the resource side
+  this repository on `main` or a tag, so a branch dispatch fails at
+  authentication. It is least-privilege on the resource side
   (`objectViewer` on one bucket). Tightening the subject condition further
   was part of GP3 (#1403), which was closed as not planned.
 - The build passes `-allowlist recipes/evidence/allowlist.yaml` to the
