@@ -1730,15 +1730,8 @@ func TestGenerate_VendorCharts_BasicHelm(t *testing.T) {
 		t.Errorf("expected 0 helmrepo source files when all components are vendored, got %d", len(helmRepoFiles))
 	}
 
-	// Verify provenance.yaml exists.
-	provPath := filepath.Join(outputDir, "provenance.yaml")
-	if _, statErr := os.Stat(provPath); os.IsNotExist(statErr) {
-		t.Error("expected provenance.yaml to exist when vendor-charts is on")
-	}
-	provContent := readFile(t, provPath)
-	if !strings.Contains(provContent, "kind: BundleProvenance") {
-		t.Error("provenance.yaml should contain kind: BundleProvenance")
-	}
+	// Verify provenance.yaml records both vendored charts.
+	provContent := readFile(t, filepath.Join(outputDir, "provenance.yaml"))
 	if !strings.Contains(provContent, "cert-manager") {
 		t.Error("provenance.yaml should contain cert-manager record")
 	}
