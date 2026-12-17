@@ -179,10 +179,11 @@ one domain, and it is two trays of an NVL72, not a full-rack figure.
 **The NIC RDMA east-west path is unqualified.** The NICs are ConnectX-9, but on the trays this was
 developed against every `mlx5` port reports `link_layer` Ethernet with RoCE v2
 GIDs and none reports InfiniBand, so the SR-IOV InfiniBand stack that
-`gb200-nvke-ubuntu-training` ships does not apply. No RDMA transport number has
-been measured on the Ethernet path. What the recipe declares instead is RoCE:
-a `SriovNetworkNodePolicy` and a `SriovNetwork` per rail with the SR-IOV
-operator on, deployed and attachable but carrying no traffic — see below.
+`gb200-nvke-ubuntu-training` ships does not apply. The east-west check runs RoCE
+over the host's eight rail ports through the RDMA shared device plugin. The
+recipe also declares a `SriovNetworkNodePolicy` and a `SriovNetwork` per rail
+with the SR-IOV operator on, deployed and attachable but carrying no traffic —
+see below.
 
 **Host NIC stack.** The node image installs DOCA OVS and the DOCA-repo `ibverbs`
 userspace, but the kernel driver is the distribution's inbox `mlx5_core`, not
@@ -214,23 +215,34 @@ claimed. Measured on both workers of the reference cluster, identical on each:
 
 That is the fixed baseline the unqualified label above is measured against.
 
-**A NicClusterPolicy is deployed, carrying `nicConfigurationOperator`, `nvIpam` and `secondaryNetwork`.**
+**A NicClusterPolicy is deployed, carrying `nicConfigurationOperator`, `nvIpam`, `secondaryNetwork` and `rdmaSharedDevicePlugin`.**
 It stands up the `nic-configuration-daemon` that `aicr snapshot
---discover-network` needs, plus the addressing and multus the RoCE rails
-attach through. Still no `ofedDriver`: NVKE runs the host's inbox `mlx5_core`.
+--discover-network` needs, the addressing and multus the SR-IOV rails attach
+through, and the shared RDMA resource the east-west check requests. Still no
+`ofedDriver`: NVKE runs the host's inbox `mlx5_core`.
 
 **Eight ConnectX-9 RoCE rails: deployed and attachable, but carrying no
 traffic.** The leaf ships an nv-ipam `IPPool`, a `SriovNetworkNodePolicy` and a
-`SriovNetwork` per rail, and a `nccl-all-reduce-bw-net` check to exercise them.
+`SriovNetwork` per rail.
 On the reference cluster the operator created one VF per port on both workers
 and advertised all eight as allocatable, nv-ipam assigned an address per rail,
 multus attached `net1`..`net8`, and each VF came up with its own RDMA device
-and a RoCE v2 GID at index 1. No packet has crossed between nodes: the spare
-ConnectX-9 ports have no path between workers, because the BlueField DPU
-bridges only the port carrying the node address, and bridging the rest is
-DPU-side work outside the tenant cluster. So the `>= 50` floor is a
-placeholder, and the only collective path proven here is MNNVL inside one
-NVLink domain.
+and a RoCE v2 GID at index 1. No packet has crossed between nodes over the VFs.
+Where the rail ports are attached to the rail fabric, the fabric routes only
+each port's own address, not the VFs' nv-ipam addresses. Where they are not,
+the BlueField DPU bridges only the port carrying the node address, and the
+spare ConnectX-9 ports have no path between workers at all.
+
+**The east-west check runs over the rail PFs, not the VFs.** The
+NicClusterPolicy's `rdmaSharedDevicePlugin` advertises `rdma/rdma_shared_rails`
+over the eight ConnectX-9 PFs (PCI ID `15b3:1025`; the VFs are `15b3:101e` and
+are not selected). Each `nccl-all-reduce-bw-net` worker requests one unit, stays
+on the pod network, and runs NCCL over the host's RoCE v2 GIDs. Its precheck
+pins `NCCL_IB_GID_INDEX` to the IPv4-mapped RoCE v2 GID, which sits above a
+link-local v2 GID (index 3 above index 1 on the reference trays). Two trays
+measured 561 GB/s bus bandwidth at 16 GiB with six of the eight rails carrying
+traffic; the recipe's floor is `>= 400`. Every pod on a node shares the rails
+and the host's addresses, so there is no per-pod isolation.
 
 **The deployment phase checks the attachment, not the traffic.** The leaf
 declares `secondary-network-attachment`, which attaches each
@@ -298,16 +310,16 @@ is exercised by CI on merge, not on hardware here.
 
 `nccl-all-reduce-bw-net` runs on this leaf: `vera-rubin-nvl72/nvke` is in the compiled
 `supportedNCCLCombinations[variantNET]` matrix and the recipe declares the
-check. On a tenant where the DPU bridges only the port carrying the node
-address, the rails have no path between workers, so the check fails the
-performance phase. Withhold it on those tenants:
+check. On a tenant whose rail ports are not attached to the rail fabric, the
+ports carry no routed address and have no path between workers, so the check
+fails the performance phase. Withhold it on those tenants:
 
 ```bash
 aicr validate --recipe ./bundles/recipe.yaml --phase performance \
   --skip-check nccl-all-reduce-bw-net
 ```
 
-Keep it withheld until the DPU bridges the spare ConnectX-9 ports.
+Keep it withheld until the rail ports are attached.
 
 Use the flag rather than dropping the constraint from the recipe. The flag
 records a limitation of one run; editing the recipe changes the check for
