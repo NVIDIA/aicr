@@ -116,8 +116,8 @@ func WriteProvenance(ctx context.Context, outputDir string, records []VendorReco
 	}
 
 	if err = ctx.Err(); err != nil {
-		return "", 0, errors.Wrap(errors.ErrCodeTimeout,
-			"context cancelled before provenance write", err)
+		return "", 0, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+			"context done before provenance write")
 	}
 	if err = os.WriteFile(abs, body, 0o644); err != nil { //nolint:gosec // audit content meant to be read, not a secret
 		return "", 0, errors.Wrap(errors.ErrCodeInternal,
@@ -131,8 +131,9 @@ func WriteProvenance(ctx context.Context, outputDir string, records []VendorReco
 // and sets output.Provenance. It does nothing when records is empty. output
 // must be non-nil.
 //
-// It returns an ErrCodeTimeout error when ctx is done, an
-// ErrCodeInvalidRequest error when outputDir cannot be resolved, and an
+// It returns an ErrCodeCanceled error when ctx is canceled and an
+// ErrCodeTimeout error when ctx has passed its deadline. It returns an
+// ErrCodeInvalidRequest error when outputDir cannot be resolved and an
 // ErrCodeInternal error when the file cannot be written. On error, output is
 // unchanged.
 func WriteAndRecordProvenance(ctx context.Context, outputDir string, records []VendorRecord, output *deployer.Output) error {

@@ -37,6 +37,7 @@ func TestWriteAndRecordProvenance(t *testing.T) {
 		name       string
 		records    []VendorRecord
 		expired    bool
+		canceled   bool
 		missingDir bool
 		wantCode   errors.ErrorCode
 	}{
@@ -44,6 +45,7 @@ func TestWriteAndRecordProvenance(t *testing.T) {
 		{name: "no records"},
 		{name: "no records with an expired deadline", expired: true},
 		{name: "expired deadline", records: records, expired: true, wantCode: errors.ErrCodeTimeout},
+		{name: "canceled context", records: records, canceled: true, wantCode: errors.ErrCodeCanceled},
 		{name: "missing output directory", records: records, missingDir: true, wantCode: errors.ErrCodeInternal},
 	}
 	for _, tt := range tests {
@@ -58,6 +60,9 @@ func TestWriteAndRecordProvenance(t *testing.T) {
 			}
 			ctx, cancel := context.WithDeadline(context.Background(), deadline)
 			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
 			const priorSize = 7
 			output := &deployer.Output{Files: []string{"prior"}, TotalSize: priorSize}
 
