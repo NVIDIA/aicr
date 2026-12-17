@@ -599,15 +599,17 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 // Flux bundle's release in: the values its HelmRelease states, the name and
 // version of the chart the bundle wrote for it, and Helm's default. reason is
 // set, with no input, for a release whose HelmRelease also takes values
-// through valuesFrom: a ConfigMap completes them at install time, and the
-// bundler does not render such a release ahead of helm-controller either.
+// through valuesFrom: helm-controller reads them from a ConfigMap or Secret
+// only when it reconciles the release, and the bundler does not render such a
+// release ahead of helm-controller either.
 func fluxRenderInput(dir string, release *bundleinfo.Release, component string) (
 	input *manifest.RenderInput, reason string, err error) {
 
 	values, err := bundleinfo.ReadHelmReleaseValues(dir, release.Manifest)
 	if stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")) {
-		return nil, fmt.Sprintf("release %s takes values through spec.valuesFrom, which a ConfigMap completes "+
-			"at install time, so the CRDs its manifest files install are not known until it renders", release.Name), nil
+		return nil, fmt.Sprintf("release %s takes values through spec.valuesFrom, which helm-controller reads "+
+			"from a ConfigMap or Secret only when it reconciles the release, so the CRDs its manifest files "+
+			"install are not known until it renders", release.Name), nil
 	}
 	if err != nil {
 		return nil, "", err

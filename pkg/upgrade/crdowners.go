@@ -49,7 +49,8 @@ const (
 // a component's manifest files are covered, read from each file's render, not
 // those an upstream chart or a Kustomize build carries. A manifest file that
 // does not render leaves the check unrun, as does a flux release that takes
-// values through valuesFrom, which a ConfigMap completes at install time.
+// values through valuesFrom, from a ConfigMap or Secret that helm-controller
+// reads only when it reconciles the release.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.
