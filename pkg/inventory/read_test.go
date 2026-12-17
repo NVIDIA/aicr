@@ -690,8 +690,8 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{},
 		},
 		{
-			// The stamp is the only provenance a Helm record can offer that
-			// it is stamped as AICR's. An unstamped record still answers the version
+			// The stamp is recorded provenance, not proof AICR wrote the
+			// record. An unstamped record still answers the version
 			// here, because a cluster installed before stamping shipped has
 			// no other evidence; deciding what that provenance means for a
 			// removed row is the comparison's job, not this mapping's.
