@@ -1535,6 +1535,33 @@ func TestBuildApplicationData_OCIHandling(t *testing.T) {
 	}
 }
 
+func TestBuildApplicationData_PreserveSlinkyAuthKeys(t *testing.T) {
+	tests := []struct {
+		name, component, chart, folder string
+		componentType                  recipe.ComponentType
+		want                           bool
+	}{
+		{"primary Slinky Slurm chart", "slinky-slurm", "slurm", "slinky-slurm", recipe.ComponentTypeHelm, true},
+		{"different chart", "slinky-slurm", "other-chart", "slinky-slurm", recipe.ComponentTypeHelm, false},
+		{"different component", "other-component", "slurm", "other-component", recipe.ComponentTypeHelm, false},
+		{"non-Helm component", "slinky-slurm", "slurm", "slinky-slurm", recipe.ComponentTypeKustomize, false},
+		{"readiness folder", "slinky-slurm", "slurm", "slinky-slurm-readiness", recipe.ComponentTypeHelm, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			comp := recipe.ComponentRef{Name: tt.component, Type: tt.componentType, Chart: tt.chart}
+			folder := localformat.Folder{Name: tt.folder}
+			data, err := buildApplicationData(comp, folder, 0, "", "", nil, false)
+			if err != nil {
+				t.Fatalf("buildApplicationData() error = %v", err)
+			}
+			if data.PreserveSlinkyAuthKeys != tt.want {
+				t.Errorf("PreserveSlinkyAuthKeys = %v, want %v", data.PreserveSlinkyAuthKeys, tt.want)
+			}
+		})
+	}
+}
+
 func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
 	for _, tt := range []struct {
 		name, repo   string
