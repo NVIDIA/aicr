@@ -134,7 +134,7 @@ func TestValidatePhasesReevaluatesNodesPerPhase(t *testing.T) {
 	}
 }
 
-// A phase fail-fast skips deploys nothing, so it looks nothing up.
+// A phase that fail-fast skips deploys nothing, so it looks nothing up.
 func TestValidatePhasesFailFastSkipsNextLookup(t *testing.T) {
 	for _, failFast := range []bool{true, false} {
 		t.Run(map[bool]string{true: "fail-fast", false: "no fail-fast"}[failFast], func(t *testing.T) {
