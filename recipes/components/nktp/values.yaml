@@ -44,10 +44,6 @@ otel-lgtm:
   image:
     registry: docker.io
 
-# Collector image for every OTel workload, qualified for the same reason.
-otelcol_image:
-  registry: docker.io
-
 opentelemetry-kube-stack:
   crds:
     # prometheus-operator-crds owns the monitoring.coreos.com CRDs. Left on,
@@ -188,6 +184,15 @@ large_target_metrics:
         cpu: 125m
     autoscaler:
       targetCPUUtilization: 283
+    targetAllocator:
+      resources:
+        requests:
+          cpu: 100m
+
+# Keep the nodeless collector's 100m default and size its allocator
+# like the other cluster-wide allocators.
+nodeless_metrics:
+  kubernetes:
     targetAllocator:
       resources:
         requests:
