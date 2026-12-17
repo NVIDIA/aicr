@@ -436,7 +436,7 @@ func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
 			{Source: "helm", Name: "gpu-operator", Namespace: "nvidia-gpu-operator",
 				InstallNamespace: "nvidia-gpu-operator"},
 		}},
-		Unattributed: []UnprovenRecord{
+		UnmatchedDualDriver: []UnprovenRecord{
 			{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
 		},
 	}
@@ -453,7 +453,29 @@ func TestReadReleasesOfAnEmptyClusterIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readReleases() error = %v", err)
 	}
-	if len(got.Components) != 0 || len(got.Stamped) != 0 || len(got.Unattributed) != 0 {
+	if len(got.Components) != 0 || len(got.Stamped) != 0 || len(got.UnmatchedDualDriver) != 0 {
 		t.Errorf("readReleases() = %+v, want nothing", got)
+	}
+}
+
+// TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent keeps a
+// dual-driver release whose name only ends in a component's from vanishing
+// under Flux naming, which places it on no component.
+func TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent(t *testing.T) {
+	payload := releasePayload(t, "gpu-operator", "extras", "deployed", "gpu-operator", "v25.3.3", 1)
+	client := fake.NewSimpleClientset(
+		helmSecret("extras", "custom-gpu-operator", 1, "deployed", payload),
+		helmConfigMap("extras", "custom-gpu-operator", 1, "deployed", payload),
+	)
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerFlux, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := []UnprovenRecord{
+		{Source: "helm", Name: "custom-gpu-operator", Namespace: "extras", Reason: UnprovenDualDriver},
+	}
+	if len(got.Components) != 0 || !reflect.DeepEqual(got.UnmatchedDualDriver, want) {
+		t.Errorf("readReleases() = %+v, want no component and UnmatchedDualDriver %+v", got, want)
 	}
 }
