@@ -491,6 +491,16 @@ After deleting, re-run the scans for **all** covered images and confirm
 the vex-suppressed counts still match the latest CI run for the
 statements that remain (deleting must be count-neutral).
 
+When the scans are of on-push images, this comparison is also what shows
+they agree with the weekly scan's image. A statement that applied to the
+weekly image but has no row in the on-push scan makes the counts
+disagree, and the on-push scan alone would have it deleted. When they
+disagree, do not delete on that evidence: dispatch the scan on the branch
+carrying the deletion (`gh workflow run "Weekly Image Vulnerability Scan"
+--repo NVIDIA/aicr --ref <branch>`), and delete only when its job summary
+shows the VEX-suppressed rows you predicted and none of the removed IDs
+among its HIGH+ findings.
+
 The workflow counts suppressed **rows**, not statements: a statement
 whose CVE matches two packages counts twice. Revision 14's 18 statements
 produced 25 rows (7 openssl CVEs on both `libssl3t64` and
