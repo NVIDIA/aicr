@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/job"
@@ -41,7 +42,7 @@ func (v *Validator) runScale(
 	validationInput *v1.ValidationInput,
 ) (result *PhaseResult, err error) {
 
-	setScaleScenarioInputs(validationInput, scenarios)
+	validationInput = withScaleScenarioInputs(validationInput, scenarios)
 
 	// mountSnapshot is false: BuildScaleJobPlan mounts no snapshot, so
 	// writing one would leave a per-run ConfigMap nothing reads.
@@ -58,16 +59,17 @@ func (v *Validator) runScale(
 	return v.runScalePhase(ctx, cs.clientset, cs.factory, scenarios)
 }
 
-// setScaleScenarioInputs carries the resolved scenarios into the validation
+// withScaleScenarioInputs carries the resolved scenarios into the validation
 // input the Jobs mount. Each Job reads the one scenario named by
 // v1.ScaleScenarioEnv; they share one ConfigMap because the run writes one,
 // and the preflight has already bounded their total size against it.
-func setScaleScenarioInputs(validationInput *v1.ValidationInput, scenarios []scaleScenario) {
+// It copies rather than stamping the caller's input: the input is the
+// caller's, a scale-only run is the one phase that writes scenarios into it,
+// and a caller that reuses the same input for a later run would otherwise
+// find them already there.
+func withScaleScenarioInputs(validationInput *v1.ValidationInput, scenarios []scaleScenario) *v1.ValidationInput {
 	if validationInput == nil {
-		return
-	}
-	if validationInput.Catalog == nil {
-		validationInput.Catalog = &v1.CatalogInputs{}
+		return nil
 	}
 	inputs := make([]v1.ScaleScenarioInput, 0, len(scenarios))
 	for _, s := range scenarios {
@@ -77,7 +79,14 @@ func setScaleScenarioInputs(validationInput *v1.ValidationInput, scenarios []sca
 			DefinitionDigest: s.digest,
 		})
 	}
-	validationInput.Catalog.ScaleScenarios = inputs
+	out := *validationInput
+	catalogInputs := v1.CatalogInputs{}
+	if validationInput.Catalog != nil {
+		catalogInputs = *validationInput.Catalog
+	}
+	catalogInputs.ScaleScenarios = inputs
+	out.Catalog = &catalogInputs
+	return &out
 }
 
 // runScalePhase runs one validator Job per scenario, serially, in recipe
@@ -112,9 +121,18 @@ func (v *Validator) runScalePhase(
 
 		deployer := v.scaleDeployer(clientset, factory, s)
 		notRun := entries[i+1:]
+		// afterCapture runs on every path past a successful deploy, the
+		// failing ones included. runValidatorJob returning without it, and
+		// without an exit, is the one case where the Job may be live and
+		// unaccounted for: an apply whose response was lost after the
+		// apiserver had written it.
+		deployed := false
 		exit := v.runValidatorJob(ctx, deployer, entries[i], PhaseScale, builder, validatorJobHooks{
 			afterCapture: func(waitErr error, result *ctrf.ValidatorResult) {
+				deployed = true
+				emitted := result.Scale != nil
 				stampScaleResult(result, s, deployer.ExecutionState(waitErr))
+				requireScaleRecord(result, emitted)
 			},
 			// Unlike a performance check, which cleans up after itself and is
 			// swept only when abandoned, a scale scenario's load outlives its
@@ -140,7 +158,27 @@ func (v *Validator) runScalePhase(
 					}
 				})
 				if v.Cleanup {
+					// The runner is still inside its termination grace at
+					// this point: runValidatorJob deletes the Job, calls
+					// this, and waits for the pod afterwards. An inventory
+					// taken while the runner is still creating objects can
+					// miss load it has not finished applying and report a
+					// clean reading of a namespace that is about to hold
+					// more. Waiting first is what makes the reading a
+					// reading; when it cannot be confirmed, the state says
+					// so rather than claiming nothing was left.
+					gone := awaitRunnerGone(cleanupCtx, deployer, s.entry.Name)
 					v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
+					if !gone {
+						// The deletion still ran: leaving the load behind
+						// would be the worse failure. What cannot stand is
+						// the reading, so only that is downgraded.
+						builder.SetScaleCleanup(s.entry.Name, string(PhaseScale), ctrf.ScaleCleanupUnreadable, nil)
+						builder.AppendMessage(s.entry.Name, string(PhaseScale),
+							"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
+								": the runner was still terminating when its load was counted, so the inventory "+
+								"cannot account for load it had not finished applying")
+					}
 				} else {
 					// --no-cleanup means leave it for a person to look at,
 					// and an interrupted destructive run is where that
@@ -193,6 +231,15 @@ func (v *Validator) runScalePhase(
 				"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
 					": cleanup is disabled, so the orchestrator took no inventory of what the load left behind")
 		}
+		if !deployed {
+			// The apply failed, but it may have persisted first, so a
+			// runner may be applying load right now. Scenarios run one
+			// after another because two applying load at once measure each
+			// other, and that invariant is not something the next scenario
+			// can re-establish. Stop, delete what may be there, and leave
+			// the rest unrun rather than measure through it.
+			return v.abandonScalePhase(ctx, clientset, builder, deployer, s, notRun, start)
+		}
 	}
 
 	report := builder.Build()
@@ -200,7 +247,7 @@ func (v *Validator) runScalePhase(
 	if ctx.Err() != nil {
 		return v.cancelPhase(ctx, clientset, builder, PhaseScale, nil, start)
 	}
-	status := phaseStatus(report)
+	status := scalePhaseStatus(report)
 	duration := time.Since(start)
 	slog.Info("phase completed",
 		"phase", PhaseScale,
@@ -212,6 +259,93 @@ func (v *Validator) runScalePhase(
 		"duration", duration)
 
 	return &PhaseResult{Phase: PhaseScale, Status: status, Report: report, Duration: duration}, nil
+}
+
+// abandonScalePhase ends the phase after a Job apply that failed without
+// being interrupted.
+//
+// The result is already recorded and already failing; what is owed is the
+// cluster. An apply can fail after the apiserver wrote the Job, so the
+// deletion is attempted rather than assumed unnecessary, and the scenario's
+// load is reclaimed for the same reason. The scenarios after this one are
+// reported not run, because running them beside a runner that may be live
+// would measure a cluster two scenarios were disrupting.
+func (v *Validator) abandonScalePhase(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	builder *ctrf.Builder,
+	deployer *job.Deployer,
+	s scaleScenario,
+	notRun []catalog.ValidatorEntry,
+	start time.Time,
+) (*PhaseResult, error) {
+
+	cleanupCtx, cancel := detachedCleanupContext(ctx)
+	defer cancel()
+	if v.Cleanup {
+		if err := deployer.CleanupJob(cleanupCtx); err != nil {
+			slog.Warn("failed to delete the Job of a scale scenario whose apply failed",
+				"check", s.entry.Name, "error", err)
+		}
+		v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
+		// The deletion stands; the reading does not. A Job that persisted
+		// after a failed apply may be applying load at this moment, so an
+		// inventory that found nothing has not established that nothing is
+		// there — it has established that nothing was there yet.
+		builder.SetScaleCleanup(s.entry.Name, string(PhaseScale), ctrf.ScaleCleanupUnreadable, nil)
+		builder.AppendMessage(s.entry.Name, string(PhaseScale),
+			"scale load cleanup: "+ctrf.ScaleCleanupUnreadable+
+				": the Job apply failed and may still have persisted, so no inventory taken now can "+
+				"account for load a runner has not applied yet")
+	}
+	for _, entry := range notRun {
+		builder.AddSkipped(entry.Name, entry.Phase,
+			"not run: an earlier scale scenario's Job could not be applied, and scenarios run one at a time")
+	}
+	report := builder.Build()
+	v.writeCTRFReport(cleanupCtx, clientset, PhaseScale, report)
+	return &PhaseResult{
+		Phase:    PhaseScale,
+		Status:   scalePhaseStatus(report),
+		Report:   report,
+		Duration: time.Since(start),
+	}, nil
+}
+
+// awaitRunnerGone waits for the scenario's runner pod to terminate and
+// reports whether it did.
+//
+// A scale load inventory is only as true as the moment it is taken. The
+// runner creates the load, so one taken while it is still running describes
+// a namespace that is still filling. The caller reclaims either way — load
+// left behind is worse than a reading that admits what it does not know —
+// and reports an unreadable state when this returns false.
+func awaitRunnerGone(ctx context.Context, deployer *job.Deployer, name string) bool {
+	waitCtx, cancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
+	defer cancel()
+	if err := deployer.WaitForPodTermination(waitCtx); err != nil {
+		slog.Warn("could not confirm the scale runner had terminated before taking its load inventory",
+			"check", name, "error", err)
+		return false
+	}
+	return true
+}
+
+// scalePhaseStatus derives the scale phase's status from its report.
+//
+// It differs from phaseStatus in one case: a run in which every scenario
+// skipped is reported as skipped, not passed. The shared helper reads an
+// absence of failures as a pass, which is the right reading for a phase
+// whose checks each assert something about the cluster as it stands. A scale
+// scenario asserts that the cluster survives a disruption, so a run that
+// evaluated none of them has not learned that and must not say it did. The
+// --no-cluster path already reports exactly this case as skipped.
+func scalePhaseStatus(report *ctrf.Report) string {
+	summary := report.Results.Summary
+	if summary.Failed == 0 && summary.Other == 0 && summary.Passed == 0 && summary.Skipped > 0 {
+		return ctrf.StatusSkipped
+	}
+	return phaseStatus(report)
 }
 
 // scaleDeployer builds the Deployer for one scenario's Job. The plan comes
@@ -281,6 +415,30 @@ func stampScaleResult(result *ctrf.ValidatorResult, s scaleScenario, execution s
 		result.Scale = &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupUnreadable}
 	}
 	stampScaleRecord(result.Scale, s, execution)
+}
+
+// requireScaleRecord withholds a passing verdict from a scenario whose pod
+// emitted no scale record.
+//
+// A scale check's exit code says the runner thought the conditions held. The
+// record is what says over what: the window, the load it applied, the
+// disruption it issued and each condition it read. Without it the report
+// carries a passing scale claim backed by nothing, and the record
+// stampScaleResult synthesizes holds only what the orchestrator already
+// knew. The sentinel can go missing for reasons the exit code cannot show —
+// a payload over the size bound, a line that did not decode, a missing or
+// wrong nonce — and each of those is a result that was not read, not a
+// cluster that held.
+//
+// A verdict that already failed is left alone: it has its own reason, and
+// the missing record is a symptom of it.
+func requireScaleRecord(result *ctrf.ValidatorResult, emitted bool) {
+	if emitted || !result.FromContainer || result.CTRFStatus() != ctrf.StatusPassed {
+		return
+	}
+	result.ExitCode = -1
+	result.TerminationMsg = "the scenario's runner exited passing but emitted no scale record, so there is nothing " +
+		"to say which window, load, disruption or condition its verdict was reached over; the passed verdict is withheld"
 }
 
 // stampScaleRecord writes those four fields onto a record that exists.

@@ -89,8 +89,9 @@ make the scenario permanently unpassable rather than rejected.
 | `readyTransition` | `readySeconds`, `unreadySeconds`, `transitions` |
 | `runnerMeasurement` | `value` |
 
-These field names are provisional: no runner produces them yet, and the PR
-that introduces one reconciles the two sides. `readySeconds` and
+These field names are provisional: the runner produces them, but what a
+condition on each one means is still being reconciled between the two sides.
+`readySeconds` and
 `unreadySeconds` are measured from when the observer started, which is before
 the load is applied, so today they are run-elapsed times and not the recovery
 time after a disruptive action. A condition on them is a condition on the

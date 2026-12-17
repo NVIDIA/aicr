@@ -247,3 +247,29 @@ func TestScaleJobNameProblemAcceptsOnlyNamesGenerateJobNameSurvives(t *testing.T
 		}
 	}
 }
+
+// Every option here decides something about a pod that patches real
+// workloads under a cluster-admin binding, and each has a harmful default
+// rather than an obvious one. BuildScaleJobPlan is documented as an external
+// controller's entry point, so none may be left to a zero value.
+func TestBuildScaleJobPlanRequiresEveryIdentityBearingOption(t *testing.T) {
+	tests := []struct {
+		name  string
+		blank func(*ScaleJobOptions)
+		want  string
+	}{
+		{"no image", func(o *ScaleJobOptions) { o.Image = "" }, "no runner image"},
+		{"no namespace", func(o *ScaleJobOptions) { o.Namespace = "" }, "no namespace to run in"},
+		{"no service account", func(o *ScaleJobOptions) { o.ServiceAccount = "" }, "no service account"},
+		{"no run ID", func(o *ScaleJobOptions) { o.RunID = "" }, "no run ID"},
+		{"blank is not a value", func(o *ScaleJobOptions) { o.ServiceAccount = "   " }, "no service account"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := scaleJobOptions()
+			tt.blank(&opts)
+			_, err := BuildScaleJobPlan(validScaleEntry(), opts)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}

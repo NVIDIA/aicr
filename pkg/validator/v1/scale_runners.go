@@ -41,11 +41,11 @@ type ScaleRunnerSpec struct {
 
 // scaleRunners is the dispatch table of runners this build can execute.
 //
-// The image it names is not published yet: the scale validator image is built
-// and released separately, and until then a live scale run that reaches the
-// Job stage would fail to pull it. Nothing in this release reaches that stage
-// — the preflight is what consults this table, so an unknown runner type is
-// rejected offline with ErrCodeInvalidRequest.
+// It fixes the image a scale Job runs, and the preflight consults it too, so
+// an unknown runner type is rejected offline with ErrCodeInvalidRequest
+// rather than at pull time. The table is code, not catalog data, because a
+// runner is an image the build vouches for: catalog data a recipe supplies
+// must not be able to name one.
 var scaleRunners = map[string]ScaleRunnerSpec{
 	ScaleRunnerKubeBurner: {
 		Type:                  ScaleRunnerKubeBurner,
