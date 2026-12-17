@@ -92,8 +92,8 @@ type WriteResult struct {
 	Folders []Folder
 
 	// VendoredCharts is non-empty only when Options.VendorCharts was
-	// set; one record per upstream chart pulled into the bundle. Pass
-	// directly to WriteProvenance to emit the audit log.
+	// set. It holds one record per upstream chart pulled into the bundle.
+	// Pass it to WriteAndRecordProvenance to emit the audit log.
 	VendoredCharts []VendorRecord
 }
 

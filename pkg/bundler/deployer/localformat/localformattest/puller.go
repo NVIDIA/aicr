@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package localformattest provides a localformat.ChartPuller for tests.
+// Package localformattest provides a localformat.ChartPuller and provenance
+// checks for deployer tests.
 package localformattest
 
 import (

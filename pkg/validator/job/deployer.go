@@ -77,6 +77,10 @@ type Config struct {
 	ImageTagOverride string
 	// ComponentRefs are resolved recipe components, used for dependencyAffinity resolution.
 	ComponentRefs []recipe.ComponentRef
+	// ExcludeControlPlaneNodes requires the validator pod to schedule on a
+	// node without defaults.ControlPlaneNodeLabelKey. Set it only after
+	// observing a Ready, schedulable node that lacks the label.
+	ExcludeControlPlaneNodes bool
 
 	// LogReader reads a finished validator container's stdout. Nil selects
 	// pod.GetPodLogs; tests substitute a reader because envtest runs no
@@ -155,6 +159,9 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 	)
 	if err != nil {
 		return err
+	}
+	if d.config.ExcludeControlPlaneNodes {
+		requireNonControlPlaneNode(plan.Affinity)
 	}
 
 	// Use the job name from the plan

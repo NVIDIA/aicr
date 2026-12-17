@@ -18,10 +18,87 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
+
+func TestWriteAndRecordProvenance(t *testing.T) {
+	records := []VendorRecord{
+		{Name: "a", Chart: "a", Version: "1", Repository: "https://r", SHA256: "x"},
+	}
+	tests := []struct {
+		name       string
+		records    []VendorRecord
+		expired    bool
+		canceled   bool
+		missingDir bool
+		wantCode   errors.ErrorCode
+	}{
+		{name: "records", records: records},
+		{name: "no records"},
+		{name: "no records with an expired deadline", expired: true},
+		{name: "expired deadline", records: records, expired: true, wantCode: errors.ErrCodeTimeout},
+		{name: "canceled context", records: records, canceled: true, wantCode: errors.ErrCodeCanceled},
+		{name: "missing output directory", records: records, missingDir: true, wantCode: errors.ErrCodeInternal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.missingDir {
+				dir = filepath.Join(dir, "missing")
+			}
+			deadline := time.Now().Add(time.Hour)
+			if tt.expired {
+				deadline = time.Now().Add(-time.Hour)
+			}
+			ctx, cancel := context.WithDeadline(context.Background(), deadline)
+			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
+			const priorSize = 7
+			output := &deployer.Output{Files: []string{"prior"}, TotalSize: priorSize}
+
+			err := WriteAndRecordProvenance(ctx, dir, tt.records, output)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			} else if err != nil {
+				t.Fatalf("WriteAndRecordProvenance() error = %v", err)
+			}
+
+			path := filepath.Join(dir, ProvenanceFileName)
+			info, statErr := os.Stat(path)
+			if tt.wantCode != "" || len(tt.records) == 0 {
+				if !os.IsNotExist(statErr) {
+					t.Errorf("stat %s = %v, want not exist", ProvenanceFileName, statErr)
+				}
+				if !slices.Equal(output.Files, []string{"prior"}) || output.TotalSize != priorSize || output.Provenance != "" {
+					t.Errorf("output changed = %+v", output)
+				}
+				return
+			}
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if !slices.Equal(output.Files, []string{"prior", path}) {
+				t.Errorf("Files = %v, want [prior %s]", output.Files, path)
+			}
+			if output.TotalSize != priorSize+info.Size() {
+				t.Errorf("TotalSize = %d, want %d", output.TotalSize, priorSize+info.Size())
+			}
+			if output.Provenance != ProvenanceFileName {
+				t.Errorf("Provenance = %q, want %q", output.Provenance, ProvenanceFileName)
+			}
+		})
+	}
+}
 
 func TestWriteProvenance(t *testing.T) {
 	dir := t.TempDir()
