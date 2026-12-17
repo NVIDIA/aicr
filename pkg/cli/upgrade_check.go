@@ -60,9 +60,10 @@ a view of live state.
 carry no deployer ownership marker, and for CRDs the target's manifest files
 install that another Helm release, or no release, owns, read from each file
 rendered with its component's values; CRDs from an upstream chart or a
-Kustomize build are not checked, and a manifest file that does not render, or a
-flux release that takes values through valuesFrom, leaves the CRD check unrun. It warns and never changes the exit code. --from cluster implies
-it; pass --scan-cluster=false there to skip both.
+Kustomize build are not checked, and a manifest file that does not render, or
+a flux release that takes values through valuesFrom, leaves the CRD check
+unrun. It warns and never changes the exit code. --from cluster implies it;
+pass --scan-cluster=false there to skip both.
 
 Pass the deployed bundle as --from where you have it. Object names
 (fullnameOverride, nameOverride) are compared only from a bundle, because a
