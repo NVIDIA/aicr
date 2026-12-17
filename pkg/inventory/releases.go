@@ -41,10 +41,13 @@ type Releases struct {
 
 	// Unattributed holds the Helm releases in any read namespace that match
 	// no component and have records under both storage drivers. Such a
-	// release cannot be versioned, so its stamp is not read either, and one
-	// installed from a --data component, which only its stamp ties to AICR,
-	// cannot be told apart from a foreign release. A caller that acts on
-	// AICR's releases treats each one as AICR's and still installed.
+	// release is never decoded, so neither its version nor its stamp is
+	// read, and one installed from a --data component, which only its stamp
+	// ties to AICR, cannot be told apart from a foreign release or from
+	// records whose payloads would not decode. An entry is a reason to hold:
+	// a caller removing what AICR installed keeps what the release may still
+	// use. It is no evidence that AICR owns the release, and never a reason
+	// to remove it.
 	Unattributed []UnprovenRecord
 }
 

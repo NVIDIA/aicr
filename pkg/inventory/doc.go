@@ -38,9 +38,9 @@
 // ReadReleases reads the same source with the same naming but stops before the
 // version table. It returns every record attributed to each component, plus
 // the AICR-stamped Helm records that match none and the Helm releases that
-// match none and are held by both storage drivers, whose stamp is not read,
-// for a caller that acts on the records themselves, such as one removing what
-// AICR installed. Its Record
+// match none and are held by both storage drivers, which are not decoded and
+// so may or may not be AICR's, for a caller that acts on the records
+// themselves, such as one removing what AICR installed. Its Record
 // projection contains only source, release or Application name, storage
 // namespace or an Application's destination namespace, install namespace, status
 // and the injected-folder flag. It does not expose chart
