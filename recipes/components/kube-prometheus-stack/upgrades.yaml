@@ -203,7 +203,9 @@ transitions:
       kubernetes.io/os: linux nodeSelector, so the Prometheus StatefulSet
       rolls once and its emptyDir history restarts. Upgrade the
       prometheus-operator-crds release first, as the bundle's dependency
-      order already does.
+      order already does. A private registry that mirrors the stack's images
+      needs the new tags. From below 88.6.5, Prometheus also moves to its
+      -distroless image, which has no shell for kubectl exec.
     references:
       - https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.94.0

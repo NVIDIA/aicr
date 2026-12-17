@@ -45,8 +45,11 @@
 # every component's ownsCRDsExcludeSubcharts (nvsentinel's and nktp's) still
 # matches its pinned chart. Two more tests (pkg/bundler) render
 # kube-prometheus-stack with stock bundles' values: one asserts the
-# Prometheus CR carries the bundler's PromQL scrape scope, the other that the
-# operator's ClusterRole grants no wildcard in any stock recipe family.
+# Prometheus CR carries the bundler's PromQL scrape scope, the other, across
+# the kind, eks-dynamo, eks-runai, aks-dynamo, gke-dynamo and nvke-training
+# families, that the operator's ClusterRole grants no wildcard, no service
+# account token Secret renders, and the operator's Secret watch leaves those
+# tokens out.
 # All are gated on testing.Short() -- `make
 # test`/`make qualify`/every other CI job run with -short, so this is the only
 # place they execute. There is no PR-blocking trigger here on purpose: these
@@ -150,8 +153,11 @@ jobs:
           go test ./pkg/bundler/ -run '^TestPromQLScrapeScopeRendersOnChart$' -v -count=1 | tee "${RUNNER_TEMP}/promql-render.log"
           grep -q -- '--- PASS: TestPromQLScrapeScopeRendersOnChart' "${RUNNER_TEMP}/promql-render.log"
 
-      - name: Render kube-prometheus-stack's operator ClusterRole
+      # pipefail keeps go test's exit status through tee, and the anchored
+      # grep matches only the parent test's PASS line, not a subtest's.
+      - name: Render kube-prometheus-stack's operator hardening
         if: ${{ !cancelled() }}
         run: |
-          go test ./pkg/bundler/ -run '^TestPrometheusOperatorClusterRoleHasNoWildcards$' -v -count=1 | tee "${RUNNER_TEMP}/operator-rbac-render.log"
-          grep -q -- '--- PASS: TestPrometheusOperatorClusterRoleHasNoWildcards' "${RUNNER_TEMP}/operator-rbac-render.log"
+          set -o pipefail
+          go test ./pkg/bundler/ -run '^TestPrometheusOperatorHardeningRenders$' -v -count=1 | tee "${RUNNER_TEMP}/operator-hardening-render.log"
+          grep -qE '^--- PASS: TestPrometheusOperatorHardeningRenders \(' "${RUNNER_TEMP}/operator-hardening-render.log"

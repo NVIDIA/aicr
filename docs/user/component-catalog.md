@@ -5179,14 +5179,19 @@ first, as the bundle's dependency order already does. What changes:
   token Secret by default, for its control-plane ServiceMonitors to
   authenticate with. AICR turns those ServiceMonitors off, and its values set
   `prometheus.serviceAccount.createTokenSecret: false`, so no token Secret is
-  created. An overlay that turns `kubernetesServiceMonitors` back on fails to
-  render until it sets `createTokenSecret: true` or gives each control-plane
-  ServiceMonitor an `authorization` of its own, as the chart's
+  created. An overlay that turns `kubernetesServiceMonitors` back on should
+  also set `prometheus.controlPlaneScrapeClass.enabled: true`. That scrape
+  class authenticates them with the Prometheus pod's rotated projected token,
+  so no Secret is needed, and they use it in place of any default scrape
+  class the bundle writes, so the PromQL scrape scope's keep list does not
+  filter them. Without it, the chart fails to render until the overlay sets
+  `createTokenSecret: true` or gives each control-plane ServiceMonitor an
+  `authorization` of its own, as the chart's
   [UPGRADE.md](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md#from-89x-to-90x)
-  describes. AICR's values also keep the operator's `88.x`
-  `secretFieldSelector`, which leaves token Secrets out of its watch; such an
-  overlay should drop it too, so that a change to the token triggers a
-  reconcile.
+  describes. An overlay that uses the token Secret should also drop the
+  operator's `88.x` `secretFieldSelector` that AICR's values keep, which
+  leaves token Secrets out of its watch, so that a change to the token
+  triggers a reconcile.
 - A private registry that mirrors the stack's images needs the new tags before
   the upgrade. [`aicr mirror list`](air-gap-mirror.md) run against the new
   recipe includes them.

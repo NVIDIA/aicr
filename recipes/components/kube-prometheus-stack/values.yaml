@@ -69,8 +69,9 @@ prometheusOperator:
   # The 88.x default. From 90.0.0 the chart stops excluding service account
   # token Secrets, so that a change to the token Secret the control-plane
   # ServiceMonitors use triggers a reconcile. Those ServiceMonitors are off,
-  # so the operator keeps watching the Secrets it watched on 88.x. Drop this
-  # if they are turned back on.
+  # and prometheus.controlPlaneScrapeClass would authenticate them without a
+  # Secret, so the operator keeps watching the Secrets it watched on 88.x.
+  # Drop this if they are turned back on with a token Secret.
   secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=kubernetes.io/service-account-token,type!=helm.sh/release.v1"
   resources:
     requests:
@@ -82,10 +83,12 @@ prometheusOperator:
 
 prometheus:
   # From 90.0.0 the chart creates a non-expiring service account token Secret
-  # for the Kubernetes component ServiceMonitors to authenticate with.
-  # kubernetesServiceMonitors is off, so nothing reads it. Turning those
-  # ServiceMonitors back on needs this set to true, or the chart fails to
-  # render.
+  # for the control-plane ServiceMonitors to authenticate with.
+  # kubernetesServiceMonitors is off, so nothing reads it. To turn those
+  # ServiceMonitors back on, enable prometheus.controlPlaneScrapeClass, which
+  # authenticates them with the pod's rotated projected token. Otherwise set
+  # this to true or give each component an authorization of its own, or the
+  # chart fails to render.
   serviceAccount:
     createTokenSecret: false
   serviceMonitor:
