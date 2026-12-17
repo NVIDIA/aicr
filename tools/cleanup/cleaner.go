@@ -260,7 +260,7 @@ func incompleteSummary(failed []string, left leftovers, remaining, skipped []str
 // record, so the next run would delete the CRDs. A failed uninstall whose
 // record helm purged anyway is not returned.
 func (c *cleaner) remainingFailedReleases(ctx context.Context, failed []string) []string {
-	if len(failed) == 0 || ctx.Err() != nil {
+	if len(failed) == 0 {
 		return nil
 	}
 	releases, _, err := c.listReleases(ctx)

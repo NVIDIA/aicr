@@ -813,6 +813,23 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 	}
 }
 
+// TestRemainingFailedReleasesKeepsReleasesWhenCanceled covers the fail-safe
+// direction: a canceled run must not report a failed release as gone, which
+// would let phase 3 delete its CRDs and phase 4 its namespace.
+func TestRemainingFailedReleasesKeepsReleasesWhenCanceled(t *testing.T) {
+	f := newFixture(nil)
+	f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+	c := f.cleaner(options{assumeYes: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got := c.remainingFailedReleases(ctx, []string{"gpu-operator/gpu-operator"})
+
+	if want := []string{"gpu-operator/gpu-operator"}; !slices.Equal(got, want) {
+		t.Errorf("remainingFailedReleases after cancel = %q, want %q", got, want)
+	}
+}
+
 func TestRunFailedUninstallBlocksCRDDeletion(t *testing.T) {
 	uninstallErr := errors.New(errors.ErrCodeInternal, "helm uninstall failed: pre-delete hook failed")
 	tests := []struct {
