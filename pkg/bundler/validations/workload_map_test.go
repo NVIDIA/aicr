@@ -26,28 +26,87 @@ import (
 )
 
 func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
-	both := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "workload-map"}, {Name: "runai-cluster"}}}
+	bothOwnersRecipe := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "workload-map"},
+		{Name: "runai-cluster"},
+	}}
+	// Subset bundles filter the output refs, but keep both owners declared.
+	workloadMapSubset := (&recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "workload-map"},
+	}}).WithDeclaredComponents(bothOwnersRecipe.ComponentRefs)
+	runaiSubset := (&recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "runai-cluster"},
+	}}).WithDeclaredComponents(bothOwnersRecipe.ComponentRefs)
 	tests := []struct {
-		name      string
-		result    *recipe.RecipeResult
-		cfg       *config.Config
-		wantError bool
+		name         string
+		recipeResult *recipe.RecipeResult
+		bundleConfig *config.Config
+		wantConflict bool
 	}{
-		{name: "nil recipe"},
-		{name: "standalone", result: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "workload-map"}}}},
-		{name: "runai only", result: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "runai-cluster"}}}},
-		{name: "both charts", result: both, wantError: true},
-		{name: "runai disabled in recipe", result: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-			{Name: "workload-map"}, {Name: "runai-cluster", Overrides: map[string]any{"enabled": false}},
-		}}},
-		{name: "standalone disabled in recipe", result: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-			{Name: "workload-map", Overrides: map[string]any{"enabled": false}}, {Name: "runai-cluster"},
-		}}},
-		{name: "runai disabled by alias", result: both, cfg: config.NewConfig(config.WithValueOverrides(map[string]map[string]string{"runai": {"enabled": "false"}}))},
-		{name: "standalone disabled by alias", result: both, cfg: config.NewConfig(config.WithValueOverrides(map[string]map[string]string{"workloadmap": {"enabled": "false"}}))},
-		{name: "subset excludes runai", result: both, cfg: config.NewConfig(config.WithBundlers([]string{"workload-map"}))},
-		{name: "subset excludes standalone", result: both, cfg: config.NewConfig(config.WithBundlers([]string{"runai-cluster"}))},
-		{name: "subset includes both", result: both, cfg: config.NewConfig(config.WithBundlers([]string{"workload-map", "runai-cluster"})), wantError: true},
+		{name: "skip missing recipe"},
+		{
+			name:         "allow recipe declaring only workload-map",
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "workload-map"}}},
+		},
+		{
+			name:         "allow recipe declaring only runai-cluster",
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "runai-cluster"}}},
+		},
+		{
+			name:         "reject recipe declaring both owners enabled",
+			recipeResult: bothOwnersRecipe,
+			wantConflict: true,
+		},
+		{
+			name: "allow both declared when runai-cluster is disabled in recipe",
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: "workload-map"}, {Name: "runai-cluster", Overrides: map[string]any{"enabled": false}},
+			}},
+		},
+		{
+			name: "allow both declared when workload-map is disabled in recipe",
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: "workload-map", Overrides: map[string]any{"enabled": false}}, {Name: "runai-cluster"},
+			}},
+		},
+		{
+			name:         "allow both declared when runai alias disables runai-cluster",
+			recipeResult: bothOwnersRecipe,
+			bundleConfig: config.NewConfig(config.WithValueOverrides(map[string]map[string]string{"runai": {"enabled": "false"}})),
+		},
+		{
+			name:         "allow both declared when workloadmap alias disables workload-map",
+			recipeResult: bothOwnersRecipe,
+			bundleConfig: config.NewConfig(config.WithValueOverrides(map[string]map[string]string{"workloadmap": {"enabled": "false"}})),
+		},
+		{
+			name:         "workload-map-only bundle rejects both owners declared in recipe",
+			recipeResult: workloadMapSubset,
+			bundleConfig: config.NewConfig(config.WithBundlers([]string{"workload-map"})),
+			wantConflict: true,
+		},
+		{
+			name:         "runai-only bundle rejects both owners declared in recipe",
+			recipeResult: runaiSubset,
+			bundleConfig: config.NewConfig(config.WithBundlers([]string{"runai-cluster"})),
+			wantConflict: true,
+		},
+		{
+			name:         "allow workload-map-only bundle when runai alias disables runai-cluster",
+			recipeResult: workloadMapSubset,
+			bundleConfig: config.NewConfig(config.WithBundlers([]string{"workload-map"}), config.WithValueOverrides(map[string]map[string]string{"runai": {"enabled": "false"}})),
+		},
+		{
+			name:         "allow runai-only bundle when workloadmap alias disables workload-map",
+			recipeResult: runaiSubset,
+			bundleConfig: config.NewConfig(config.WithBundlers([]string{"runai-cluster"}), config.WithValueOverrides(map[string]map[string]string{"workloadmap": {"enabled": "false"}})),
+		},
+		{
+			name:         "reject bundle selecting both enabled owners",
+			recipeResult: bothOwnersRecipe,
+			bundleConfig: config.NewConfig(config.WithBundlers([]string{"workload-map", "runai-cluster"})),
+			wantConflict: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -55,11 +114,11 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 			if check == nil {
 				t.Fatal("ownership check not registered")
 			}
-			warnings, errs := check(context.Background(), "workload-map", tt.result, tt.cfg, nil)
+			warnings, errs := check(context.Background(), "workload-map", tt.recipeResult, tt.bundleConfig, nil)
 			if len(warnings) != 0 {
 				t.Fatalf("unexpected warnings: %v", warnings)
 			}
-			if tt.wantError {
+			if tt.wantConflict {
 				if len(errs) != 1 {
 					t.Fatalf("errors = %v, want one ownership error", errs)
 				}

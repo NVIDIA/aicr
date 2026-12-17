@@ -25,51 +25,87 @@ import (
 	"aicr.run/pkg/recipe/providertest"
 )
 
-func TestWorkloadMapRegisteredWithoutStockAdoption(t *testing.T) {
+func TestWorkloadMapRegisteredButNotSelectedByStockRecipes(t *testing.T) {
 	registry, err := GetComponentRegistry()
 	if err != nil {
 		t.Fatalf("load registry: %v", err)
 	}
 	component := registry.Get("workload-map")
-	if component == nil || component.Helm.DefaultVersion == "" {
-		t.Fatal("workload-map must have a pinned chart")
+	if component == nil {
+		t.Fatal("workload-map is missing from the component registry")
+	}
+	if component.Helm.DefaultVersion == "" {
+		t.Error("workload-map must have a pinned chart version")
 	}
 	if component.OwnsCRDs {
-		t.Error("Karta CRD ownership is shared with Run:ai")
+		t.Error("workload-map must not claim exclusive CRD ownership: Run:ai also installs kartas.run.ai")
 	}
 	for _, path := range stockFilesReferencing(t, "workload-map") {
 		t.Errorf("stock file %s selects workload-map", path)
 	}
 }
 
-func TestWorkloadMapExternalOverlay(t *testing.T) {
+func TestWorkloadMapRegistryWiresOwnershipGateAndSystemTolerations(t *testing.T) {
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	component := registry.Get("workload-map")
+	if component == nil {
+		t.Fatal("workload-map is missing from the component registry")
+	}
+
+	var hasOwnershipGate bool
+	for _, validation := range component.Validations {
+		if validation.Function != "CheckWorkloadMapKartaOwnership" {
+			continue
+		}
+		hasOwnershipGate = true
+		if validation.Severity != "error" {
+			t.Errorf("CheckWorkloadMapKartaOwnership severity = %q, want error", validation.Severity)
+		}
+		if len(validation.Conditions) != 0 {
+			t.Errorf("CheckWorkloadMapKartaOwnership conditions = %v, want no conditions so every recipe is checked", validation.Conditions)
+		}
+	}
+	if !hasOwnershipGate {
+		t.Error("workload-map must register CheckWorkloadMapKartaOwnership")
+	}
+
+	wantTolerationPaths := []string{"tolerations", "exporter.tolerations"}
+	if got := component.GetSystemTolerationPaths(); !slices.Equal(got, wantTolerationPaths) {
+		t.Errorf("workload-map system toleration paths = %v, want %v", got, wantTolerationPaths)
+	}
+}
+
+func TestWorkloadMapOptInExtendsStockDynamoRecipe(t *testing.T) {
 	ctx := context.Background()
-	const path = "overlays/h100-kind-inference-dynamo.yaml"
-	data, err := defaultEmbeddedProvider.ReadFile(ctx, path)
+	const stockOverlayPath = "overlays/h100-kind-inference-dynamo.yaml"
+	data, err := defaultEmbeddedProvider.ReadFile(ctx, stockOverlayPath)
 	if err != nil {
 		t.Fatalf("read stock leaf: %v", err)
 	}
-	var overlay RecipeMetadata
-	if parseErr := yaml.Unmarshal(data, &overlay); parseErr != nil {
+	var stockOverlay RecipeMetadata
+	if parseErr := yaml.Unmarshal(data, &stockOverlay); parseErr != nil {
 		t.Fatalf("parse leaf: %v", parseErr)
 	}
 	stock, err := loadMetadataStore(ctx)
 	if err != nil {
 		t.Fatalf("load stock catalog: %v", err)
 	}
-	baseline, err := stock.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+	stockRecipe, err := stock.BuildRecipeResult(ctx, stockOverlay.Spec.Criteria)
 	if err != nil {
 		t.Fatalf("resolve stock leaf: %v", err)
 	}
-	if baseline.GetComponentRef("workload-map") != nil {
+	if stockRecipe.GetComponentRef("workload-map") != nil {
 		t.Fatal("stock leaf selects workload-map")
 	}
-	overlay = RecipeMetadata{
+	optInOverlay := RecipeMetadata{
 		Kind:       RecipeMetadataKind,
 		APIVersion: RecipeMetadataAPIVersion,
 		Spec: RecipeMetadataSpec{
-			Base:     overlay.Metadata.Name,
-			Criteria: overlay.Spec.Criteria,
+			Base:     stockOverlay.Metadata.Name,
+			Criteria: stockOverlay.Spec.Criteria,
 			ComponentRefs: []ComponentRef{{
 				Name: "workload-map", Type: ComponentTypeHelm,
 				ValuesFile:     "components/workload-map/values.yaml",
@@ -77,58 +113,65 @@ func TestWorkloadMapExternalOverlay(t *testing.T) {
 			}},
 		},
 	}
-	overlay.Metadata.Name = "local-dynamo"
-	data, err = yaml.Marshal(overlay)
+	optInOverlay.Metadata.Name = "local-dynamo"
+	data, err = yaml.Marshal(optInOverlay)
 	if err != nil {
 		t.Fatalf("marshal opt-in leaf: %v", err)
 	}
-	dir := providertest.WriteDir(t, map[string][]byte{
+	externalDataDir := providertest.WriteDir(t, map[string][]byte{
 		"registry.yaml":              []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n"),
 		"overlays/local-dynamo.yaml": data,
 	})
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: externalDataDir})
 	if err != nil {
 		t.Fatalf("layer external catalog: %v", err)
 	}
-	store, err := LoadMetadataStoreFor(ctx, provider)
+	layeredStore, err := LoadMetadataStoreFor(ctx, provider)
 	if err != nil {
 		t.Fatalf("load opt-in catalog: %v", err)
 	}
-	result, err := store.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+	optInRecipe, err := layeredStore.BuildRecipeResult(ctx, optInOverlay.Spec.Criteria)
 	if err != nil {
 		t.Fatalf("resolve opt-in leaf: %v", err)
 	}
-	if len(result.ComponentRefs) != len(baseline.ComponentRefs)+1 {
-		t.Fatalf("component count changed from %d to %d", len(baseline.ComponentRefs), len(result.ComponentRefs))
+	if len(optInRecipe.ComponentRefs) != len(stockRecipe.ComponentRefs)+1 {
+		t.Fatalf("opt-in recipe has %d stock components and %d total components; want exactly one addition", len(stockRecipe.ComponentRefs), len(optInRecipe.ComponentRefs))
 	}
-	for _, ref := range baseline.ComponentRefs {
-		if result.GetComponentRef(ref.Name) == nil {
+	for _, ref := range stockRecipe.ComponentRefs {
+		if optInRecipe.GetComponentRef(ref.Name) == nil {
 			t.Errorf("lost existing component %s", ref.Name)
 		}
 	}
-	ref := result.GetComponentRef("workload-map")
-	if ref == nil || ref.Version == "" || ref.Chart != "karta" || ref.Namespace != "karta-system" {
-		t.Fatalf("unexpected workload-map ref: %+v", ref)
+	workloadMapRef := optInRecipe.GetComponentRef("workload-map")
+	if workloadMapRef == nil || workloadMapRef.Version == "" || workloadMapRef.Chart != "karta" || workloadMapRef.Namespace != "karta-system" {
+		t.Fatalf("unexpected workload-map ref: %+v", workloadMapRef)
 	}
-	crds := slices.Index(result.DeploymentOrder, "prometheus-operator-crds")
-	exporter := slices.Index(result.DeploymentOrder, "workload-map")
-	if crds < 0 || exporter <= crds {
-		t.Fatalf("invalid dependency order: %v", result.DeploymentOrder)
+	monitoringCRDsIndex := slices.Index(optInRecipe.DeploymentOrder, "prometheus-operator-crds")
+	workloadMapIndex := slices.Index(optInRecipe.DeploymentOrder, "workload-map")
+	if monitoringCRDsIndex < 0 || workloadMapIndex <= monitoringCRDsIndex {
+		t.Fatalf("workload-map must deploy after prometheus-operator-crds; got %v", optInRecipe.DeploymentOrder)
 	}
-	values, err := result.GetValuesForComponentWithContext(ctx, "workload-map")
+	values, err := optInRecipe.GetValuesForComponentWithContext(ctx, "workload-map")
 	if err != nil {
 		t.Fatalf("resolve exporter values: %v", err)
 	}
-	for _, name := range []string{"operator", "webhook", "exporter"} {
-		section, _ := values[name].(map[string]any)
-		if section["enabled"] != (name == "exporter") {
-			t.Errorf("%s.enabled = %v", name, section["enabled"])
+	for _, setting := range []struct {
+		name    string
+		enabled bool
+	}{
+		{name: "operator", enabled: false},
+		{name: "webhook", enabled: false},
+		{name: "exporter", enabled: true},
+	} {
+		section, _ := values[setting.name].(map[string]any)
+		if section["enabled"] != setting.enabled {
+			t.Errorf("%s.enabled = %v, want %t", setting.name, section["enabled"], setting.enabled)
 		}
 	}
 
 	exporterValues, _ := values["exporter"].(map[string]any)
 	monitor, _ := exporterValues["serviceMonitor"].(map[string]any)
 	if monitor["enabled"] != true {
-		t.Error("ServiceMonitor must be enabled")
+		t.Errorf("exporter.serviceMonitor.enabled = %v, want true", monitor["enabled"])
 	}
 }
