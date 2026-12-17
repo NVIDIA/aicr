@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
 
@@ -63,7 +64,7 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 		return nil, nil
 	}
 	createDeferred := dynamicOnOrAbove(bundlerConfig, keys, snapshotPVCCreatePath)
-	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helmTruthy(create) && !createDeferred {
+	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helm.Truthy(create) && !createDeferred {
 		return nil, nil
 	}
 	if class, ok, _ := resolvedStringValue(values, snapshotPVCClassPath); ok && strings.TrimSpace(class) != "" {
