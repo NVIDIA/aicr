@@ -24,8 +24,8 @@
 # crosses the rails rather than the NVLink fabric the NVLS variant measures.
 #
 # The rank precheck keeps the ACTIVE Ethernet rails it finds in sysfs and pins
-# NCCL_IB_GID_INDEX to the IPv4-mapped RoCE v2 GID, which must sit at one index on
-# every rail. A link-local v2 GID sits below it, so "lowest v2" is not enough.
+# NCCL_IB_GID_INDEX to the lowest IPv4-mapped RoCE v2 GID index every rail shares.
+# A link-local v2 GID sits below it, so "lowest v2" is not enough.
 #
 # NGC PyTorch 26.11 (NCCL 2.32.6), with NCCL_NET_PLUGIN left to the image:
 # forcing the built-in transport (none) measured about half the busbw at 16 GiB
@@ -223,15 +223,15 @@ spec:
                   - -x
                   - NCCL_IGNORE_DISABLED_P2P=1
                   # Per rank: every ACTIVE Ethernet rail the plugin mounted must
-                  # carry an IPv4-mapped RoCE v2 GID, at one table index across
-                  # the rails; pin NCCL to those rails and that index. Rails that
-                  # are not ACTIVE are reported and left out.
+                  # carry an IPv4-mapped RoCE v2 GID; pin NCCL to those rails and
+                  # to the lowest such GID index they all share. Rails that are not
+                  # ACTIVE are reported and left out.
                   - /bin/sh
                   - -c
                   - |
                     hcas=""
                     down=""
-                    gidx=""
+                    common=""
                     for u in /dev/infiniband/uverbs*; do
                       [ -e "$u" ] || continue
                       hca=$(cat "/sys/class/infiniband_verbs/${u##*/}/ibdev" 2>/dev/null)
@@ -239,26 +239,38 @@ spec:
                       d=/sys/class/infiniband/$hca
                       [ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" = "Ethernet" ] || continue
                       case "$(cat "$d/ports/1/state" 2>/dev/null)" in *ACTIVE*) ;; *) down="$down $hca"; continue ;; esac
-                      idx=""
+                      idxs=""
                       for t in "$d"/ports/1/gid_attrs/types/*; do
                         n=${t##*/}
                         case "$(cat "$t" 2>/dev/null)" in *"RoCE v2"*) ;; *) continue ;; esac
                         case "$(cat "$d/ports/1/gids/$n" 2>/dev/null)" in 0000:0000:0000:0000:0000:ffff:*) ;; *) continue ;; esac
-                        if [ -z "$idx" ] || [ "$n" -lt "$idx" ]; then idx=$n; fi
+                        idxs="$idxs $n"
                       done
-                      if [ -z "$idx" ]; then
+                      if [ -z "$idxs" ]; then
                         echo "AICR_PRECHECK_FAILED: rail $hca has no IPv4-mapped RoCE v2 GID on $(hostname); the rail port needs its own IPv4 address" >&2
                         exit 1
                       fi
-                      if [ -n "$gidx" ] && [ "$idx" != "$gidx" ]; then
-                        echo "AICR_PRECHECK_FAILED: rail $hca has its IPv4 RoCE v2 GID at index $idx, other rails at $gidx, on $(hostname); NCCL_IB_GID_INDEX takes one index" >&2
-                        exit 1
+                      if [ -z "$hcas" ]; then
+                        common=$idxs
+                      else
+                        keep=""
+                        for c in $common; do
+                          case " $idxs " in *" $c "*) keep="$keep $c" ;; esac
+                        done
+                        common=$keep
                       fi
-                      gidx=$idx
                       hcas="$hcas,$hca:1"
+                    done
+                    gidx=""
+                    for c in $common; do
+                      if [ -z "$gidx" ] || [ "$c" -lt "$gidx" ]; then gidx=$c; fi
                     done
                     if [ -z "$hcas" ]; then
                       echo "AICR_PRECHECK_FAILED: no ACTIVE rail in the pod on $(hostname)${down:+ (not ACTIVE:$down)}; the worker needs rdma/rdma_shared_rails" >&2
+                      exit 1
+                    fi
+                    if [ -z "$gidx" ]; then
+                      echo "AICR_PRECHECK_FAILED: the rails share no IPv4-mapped RoCE v2 GID index on $(hostname); NCCL_IB_GID_INDEX takes one index" >&2
                       exit 1
                     fi
                     [ -z "$down" ] || echo "rails not ACTIVE on $(hostname), left out:$down" >&2
