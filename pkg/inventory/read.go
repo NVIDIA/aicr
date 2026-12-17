@@ -612,8 +612,9 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		switch {
 		case kind == matchNone:
 			// Dropped: the overwhelming majority of a real cluster is
-			// workloads this project knows nothing about. A stamp is what
-			// makes one of them a finding, because it is stamped as AICR's.
+			// workloads this project knows nothing about. A stamped one is
+			// counted instead: it means the mapping no longer recognizes
+			// a release stamped as AICR's.
 			if stamped(record) {
 				counts.stampedUnmatched++
 			}
