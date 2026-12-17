@@ -196,15 +196,21 @@ func TestIssueActionsObservesTheReplacement(t *testing.T) {
 	}
 }
 
-// An action that never reached the apiserver disrupted nothing, so there is
-// nothing for a replacement record to be about. A record with count 0 would
-// say the workload was restarted and did not roll.
-func TestIssueActionsRecordsNoReplacementWithoutAnIssue(t *testing.T) {
+// An action nobody could watch gets no replacement record, whether or not
+// it reached the apiserver. A record with count 0 would say the workload was
+// restarted and did not roll.
+//
+// The rows are deliberately not alike in that respect: two never issued, and
+// the third patched the workload for real and could only not watch what it
+// did. Absent-versus-zero is the distinction the record exists to carry, and
+// issued-versus-not is the one only IssuedAt carries, so each row pins both.
+func TestIssueActionsRecordsNoReplacementWithoutAWatch(t *testing.T) {
 	tests := []struct {
-		name     string
-		selector map[string]string
-		refs     []recipe.ComponentRef
-		prepare  func(*testing.T, *validators.Context)
+		name       string
+		selector   map[string]string
+		refs       []recipe.ComponentRef
+		prepare    func(*testing.T, *validators.Context)
+		wantIssued bool
 	}{
 		{
 			// The target's pods are watchable, so the observer is started
@@ -228,9 +234,10 @@ func TestIssueActionsRecordsNoReplacementWithoutAnIssue(t *testing.T) {
 			// one that matches everything, so observing on it would count
 			// every pod created in the namespace as this workload's
 			// replacement.
-			name:     "the workload declares no pod selector",
-			selector: nil,
-			refs:     []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}},
+			name:       "the workload declares no pod selector",
+			selector:   nil,
+			refs:       []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}},
+			wantIssued: true,
 		},
 	}
 	for _, tt := range tests {
@@ -249,6 +256,11 @@ func TestIssueActionsRecordsNoReplacementWithoutAnIssue(t *testing.T) {
 			}
 			if records[0].Replacement != nil {
 				t.Errorf("replacement = %+v, want nil: nothing observed one", records[0].Replacement)
+			}
+			if issuedAt := records[0].IssuedAt; (issuedAt != "") != tt.wantIssued {
+				t.Errorf("IssuedAt = %q, want issued = %v: an unwatched action that "+
+					"still restarted the workload must not read as one that never ran",
+					issuedAt, tt.wantIssued)
 			}
 			// Dropping the observer is not enough: one that was started and
 			// is merely unreferenced still holds a watch and a goroutine for
@@ -502,9 +514,10 @@ func TestIssuedActionsMarkIncompleteOnACutShortWindow(t *testing.T) {
 	}
 }
 
-// stopAll is the lifecycle backstop: a path that leaves execute() between
-// issuing and finishing must not leak the watch and its goroutine.
-func TestIssuedActionsStopAllIsANoOpAfterFinish(t *testing.T) {
+// abandon is the lifecycle backstop: a path that leaves execute() between
+// issuing and finishing must not leak the watch and its goroutine, and must
+// not lose the record of what the run already did to the cluster.
+func TestIssuedActionsAbandonIsANoOpAfterFinish(t *testing.T) {
 	c, target := newReplacementTarget(t, map[string]string{"app": "controller"})
 
 	issued := issueActions(c, []v1.ResolvedScaleTarget{target})
@@ -515,8 +528,45 @@ func TestIssuedActionsStopAllIsANoOpAfterFinish(t *testing.T) {
 	if len(issued.watchers) != 0 {
 		t.Errorf("watchers = %d after finish, want none left to stop", len(issued.watchers))
 	}
-	// A second stop must not panic or block on an already-stopped watch.
-	issued.stopAll()
+	// A second stop must not panic or block on an already-stopped watch,
+	// and must return the records finish() already completed.
+	again := issued.abandon("the run ended before the observation window closed")
+	if len(again) != 1 {
+		t.Fatalf("abandon after finish returned %d records, want the one that was issued", len(again))
+	}
+	if r := again[0].Replacement; r == nil || !r.Complete {
+		t.Errorf("abandon after finish downgraded a completed observation: %+v", r)
+	}
+}
+
+// TestIssuedActionsAbandonKeepsTheRecordItCouldNotFinish covers the path
+// abandon exists for: a run that stops between issuing and finishing has
+// already disrupted the cluster, so its records must survive -- marked as
+// the incomplete observations they are.
+func TestIssuedActionsAbandonKeepsTheRecordItCouldNotFinish(t *testing.T) {
+	c, target := newReplacementTarget(t, map[string]string{"app": "controller"})
+
+	issued := issueActions(c, []v1.ResolvedScaleTarget{target})
+	records := issued.abandon("the run ended before the observation window closed")
+	if len(records) != 1 {
+		t.Fatalf("abandon returned %d records, want the one that was issued", len(records))
+	}
+	if records[0].IssuedAt == "" {
+		t.Error("IssuedAt is empty: abandon must keep what the run actually did")
+	}
+	r := records[0].Replacement
+	if r == nil {
+		t.Fatal("Replacement = nil: an action that was watched must not read as one that was not")
+	}
+	if r.Complete {
+		t.Error("Complete = true: the window never closed, so the observation is a lower bound")
+	}
+	if r.Detail == "" {
+		t.Error("detail is empty, want the reason the observation is incomplete")
+	}
+	if len(issued.watchers) != 0 {
+		t.Errorf("watchers = %d after abandon, want none left to leak", len(issued.watchers))
+	}
 }
 
 // assertNoLingeringGoroutines fails when the goroutine count has not

@@ -76,18 +76,23 @@ func (a *issuedActions) markIncomplete(detail string) {
 	}
 }
 
-// stopAll stops any observer finish() has not already consumed, so a path
-// that leaves execute() between issuing and finishing does not leak a watch
-// and its goroutine. It is a no-op on the ordinary path, where finish() has
-// emptied the list.
-func (a *issuedActions) stopAll() {
+// abandon ends the observation early and returns the records anyway, for a
+// path that leaves execute() between issuing and finishing.
+//
+// Stopping the watches there is only half of it: such a path has already
+// disrupted the cluster, and dropping the records would leave the run's
+// signed evidence with no account of what it did -- worse than the absent
+// Replacement the design reserves for an action nobody watched. Claiming
+// the window closed would be worse still, so every record the stop reaches
+// is marked incomplete first.
+//
+// It is a no-op on the ordinary path, where finish() has emptied the list.
+func (a *issuedActions) abandon(detail string) []ctrf.ScaleActionResult {
 	if a == nil {
-		return
+		return nil
 	}
-	for _, w := range a.watchers {
-		w.stop()
-	}
-	a.watchers = nil
+	a.markIncomplete(detail)
+	return a.finish()
 }
 
 // finish stops every replacement observer and records what it observed. It

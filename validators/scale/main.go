@@ -351,8 +351,9 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		issued := issueActions(r.ctx, r.def.Targets)
 		// A no-op once finish() has run; it covers a future early return
 		// between here and there, which would otherwise leak one watch and
-		// one goroutine per target for the life of the pod.
-		defer issued.stopAll()
+		// one goroutine per target for the life of the pod -- and lose the
+		// record of a disruption the run had already caused.
+		defer func() { r.result.Actions = issued.abandon("the run ended before the observation window closed") }()
 		windowErr = r.observeAfterActions(issued.records)
 		if r.ctx.Ctx.Err() != nil {
 			// The window did not run to term, so a replacement may have
