@@ -389,7 +389,10 @@ func TestPlanImagePinsKeepsBlockerAndLookupError(t *testing.T) {
 	if len(plan.Unpinned) != 2 {
 		t.Fatalf("unpinned = %+v, want two images", plan.Unpinned)
 	}
-	if got := plan.Unpinned[0]; !stderrors.Is(got.Err, lookupErr) {
+	// StructuredError.Is matches on code alone, so only identity shows that
+	// Err is the resolver's own error.
+	var gotErr *errors.StructuredError
+	if got := plan.Unpinned[0]; !stderrors.As(got.Err, &gotErr) || gotErr != lookupErr {
 		t.Errorf("unpinned %q Err = %v, want the lookup error", got.Reference, got.Err)
 	}
 	if got := plan.Unpinned[1]; got.BlockedBy != planTestBlocker {

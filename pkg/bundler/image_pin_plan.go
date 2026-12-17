@@ -49,7 +49,8 @@ type unpinnedKind string
 //   - unpinnedLookupFailed: the image's item has pins, and its digest could
 //     not be looked up.
 //   - unpinnedInvalidReference: the render shows a string where an image is
-//     expected that is not a valid image reference.
+//     expected that has a tag, a digest or a registry host and is not a valid
+//     image reference.
 const (
 	unpinnedBlockedUpstream  unpinnedKind = "blocked-upstream"
 	unpinnedNotListed        unpinnedKind = "not-listed"
