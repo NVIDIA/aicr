@@ -76,7 +76,7 @@ review as a merge to `main`.
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
 | `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer, and the dashboard also refuses the shared `github-actions@eidosx` account. IAM must keep the reader read-only. |
-| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so set the same domain in the repository's Pages settings. TestGrid deep links and the weekly link check use `pkg/testgrid.Origin`, which stays `https://validation.aicr.run` until code changes it. |
+| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so set the same domain in the repository's Pages settings. Recipe-health Evidence deep links and the weekly `testgrid-link-check` use `pkg/testgrid.Origin`, which stays `https://validation.aicr.run` until code changes it. |
 | `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
 | `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
 | `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
@@ -95,14 +95,21 @@ The dashboard shows only the configured bucket, and each deploy replaces
 the whole site. To switch buckets without losing history:
 
 1. Wait for in-flight ingest runs to finish.
-2. Copy the old bucket's runs, for example
+2. Copy the old bucket's runs into the new bucket's empty `results/`
+   prefix, for example
    `gcloud storage rsync -r gs://OLD/results gs://NEW/results`.
 3. Set the bucket, provider and both account variables together, then
    dispatch this workflow.
 
-Evidence ingested into the old bucket after the copy does not appear on the
-dashboard; copy it again or re-run ingest for it. The same applies when
-switching back. Configure DNS and the Pages custom domain before setting
+Ingest replaces each run directory, the one that holds `meta.json`, as a
+unit, so a re-ingested run can have
+fewer phase reports than before. A copy into a `results/` prefix that
+already holds runs, such as when switching back or copying late arrivals,
+must keep that. Copy each run that exists in both buckets on its own with
+`gcloud storage rsync -r --delete-unmatched-destination-objects gs://FROM/results/RUN gs://TO/results/RUN`,
+where `RUN` is that directory's path under `results/`,
+copy runs that exist only in the source, and leave runs that exist only in
+the destination alone. Configure DNS and the Pages custom domain before setting
 `EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
 provision resources, move historical evidence or change Pages settings.
 
@@ -120,8 +127,9 @@ Two jobs, neither holding the other's scope:
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
   Before authentication, both workflows fail when the reader and writer
   are the same account. After authentication, the build asks GCS whether
-  the reader can create, update or delete objects in the bucket and fails if
-  it can.
+  the reader can create, update or delete objects or change IAM on the
+  bucket, and fails if it can. The check sees bucket-level grants, not
+  conditions scoped to an object prefix.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
   access to the evidence bucket.
 - **`deploy`** holds `pages: write` + `id-token: write` and deploys the

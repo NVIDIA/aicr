@@ -302,7 +302,9 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		{"padded writer", read, provider, writer, writer + " ", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
 		{"shared as reader", read, provider, "github-actions@eidosx.iam.gserviceaccount.com", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
 		{"malformed reader", write, provider, strings.ToUpper(reader), writer, "lab-results", "", "out/results/run gs://lab-results/results/run", "", ""},
-		{"reader can write", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"permissions": ["storage.objects.create"]}`},
+		{"reader can write", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.objects.delete"]}`},
+		{"IAM check fails", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "fail"},
+		{"IAM unexpected response", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "{}"},
 		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER", ""},
 		{"bucket path", write, provider, reader, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET", ""},
 		{"read bucket path", read, provider, reader, writer, "lab-results/other", "lab.example.org", "", "EVIDENCE_BUCKET", ""},
@@ -312,7 +314,12 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Stand-ins for the token, the IAM permission test and the sync.
 			script := `gcloud() { if [[ "$1" == auth ]]; then echo token; else echo "sync: $*"; fi; }
-curl() { printf '%s' "$GRANTED"; }
+curl() {
+  local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update\&permissions=storage.buckets.setIamPolicy
+  [[ " $* " == *" -fsS "* && " $* " == *" -K - "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
+  [[ "$(cat)" == 'header = "Authorization: Bearer token"' && "$GRANTED" != fail ]] || return 22
+  printf '%s' "$GRANTED"
+}
 ` + tt.script
 			granted := cmp.Or(tt.granted, `{"kind": "storage#testIamPermissionsResponse"}`)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
