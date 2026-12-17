@@ -34,6 +34,7 @@ func notRun(id string) SignerResult {
 }
 
 func TestComputeConsensus(t *testing.T) {
+	observed := SignerResult{SignerID: "observer", Allowlisted: true, Result: ResultObserved}
 	tests := []struct {
 		name         string
 		signers      []SignerResult
@@ -42,6 +43,21 @@ func TestComputeConsensus(t *testing.T) {
 		wantFail     int
 		wantReported int
 	}{
+		{
+			name:      "observations alone have no consensus weight",
+			signers:   []SignerResult{observed, {SignerID: "unknown", Result: ResultObserved}},
+			wantState: StateUntested, wantReported: 1,
+		},
+		{
+			name:      "an observation cannot corroborate a pass",
+			signers:   []SignerResult{pass("a", true), observed},
+			wantState: StateSingle, wantPass: 1,
+		},
+		{
+			name:      "an observation cannot contest a failure",
+			signers:   []SignerResult{fail("a"), observed},
+			wantState: StateFailing, wantFail: 1,
+		},
 		{
 			name:      "CONFIRMED: two allowlisted pass",
 			signers:   []SignerResult{pass("a", true), pass("b", true)},

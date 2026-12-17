@@ -14,7 +14,10 @@
 
 package corroborate
 
-import "aicr.run/pkg/validator/ctrf"
+import (
+	"aicr.run/pkg/validator/ctrf"
+	v1 "aicr.run/pkg/validator/v1"
+)
 
 // State is a corroboration cell state. Its ordering under PhaseRollup is given
 // by phasePriority (worst-first), not the declaration order here.
@@ -25,35 +28,35 @@ const (
 	// and none failed it — the strongest positive signal.
 	StateConfirmed State = "CONFIRMED"
 
-	// StateSingle means exactly one allowlisted signer ran the row and it
-	// passed: reported, not yet corroborated.
+	// StateSingle means one allowlisted signer demonstrated a pass and none failed.
 	StateSingle State = "SINGLE"
 
 	// StateContested means allowlisted signers disagree (>= 1 pass and
 	// >= 1 fail). First-class and surfaced, never averaged away.
 	StateContested State = "CONTESTED"
 
-	// StateFailing means every allowlisted signer that ran the row failed it.
+	// StateFailing means at least one allowlisted signer failed and none passed.
 	StateFailing State = "FAILING"
 
-	// StateUntested means no allowlisted signer ran the row — a coverage gap,
-	// distinct from FAILING.
+	// StateUntested means no allowlisted signer demonstrated a pass or failed.
 	StateUntested State = "UNTESTED"
 
 	// StatePartial is a phase- and recipe-level rollup only, never a per-row
-	// state: some rows are corroborated as passing but others have not been run,
+	// state: some rows are corroborated as passing but others are UNTESTED,
 	// so the category has real coverage that a plain UNTESTED rollup would hide.
 	// See RollupPhase.
 	StatePartial State = "PARTIAL"
 )
 
-// Result is a single signer's bucketed outcome for one row, after mapping the
-// raw CTRF status through BucketStatus.
+// Result is a single signer's outcome for one row.
 type Result string
 
 const (
-	// ResultPass is a passing run (CTRF "passed").
+	// ResultPass is a demonstrated pass.
 	ResultPass Result = "pass"
+
+	// ResultObserved records a passing observation without a demonstration.
+	ResultObserved Result = "observed"
 
 	// ResultFail is a failing run (CTRF "failed" or "other").
 	ResultFail Result = "fail"
@@ -67,7 +70,17 @@ const (
 	ResultNotRun Result = "not-run"
 )
 
-// BucketStatus maps a raw CTRF test status to its corroboration Result bucket.
+// bucketTest distinguishes observations only for successful checks. Older
+// reports can lack the marker even for checks that never demonstrate a pass.
+func bucketTest(t ctrf.TestResult) Result {
+	result := BucketStatus(t.Status)
+	if result == ResultPass && (t.Extra[ctrf.ExtraKeyObservationOnly] == ctrf.ExtraValueTrue || v1.IsObservationOnlyCheck(t.Name)) {
+		return ResultObserved
+	}
+	return result
+}
+
+// BucketStatus maps a raw CTRF status without considering observation metadata.
 // The mapping is total: the five CTRF statuses are covered explicitly, and any
 // unrecognized (malformed) status fails closed to ResultFail so a garbled
 // report can never masquerade as a passing corroboration.
@@ -101,7 +114,7 @@ type SignerResult struct {
 	// an unallowlisted signer is a zero-weight "reported" dot.
 	Allowlisted bool
 
-	// Result is the bucketed outcome (see BucketStatus).
+	// Result is the bucketed outcome, including observations.
 	Result Result
 }
 
@@ -117,7 +130,7 @@ type Consensus struct {
 	FailAllow int
 
 	// Reported is the count of non-allowlisted signers that actually ran the
-	// row (passed or failed). Shown on the board, never counted toward state.
+	// row (passed, observed or failed). Shown on the board, never counted toward state.
 	Reported int
 }
 
@@ -125,17 +138,15 @@ type Consensus struct {
 // results. The decision is driven entirely by the allowlisted (S_pass, S_fail)
 // cardinalities; unallowlisted signers only increment Reported.
 //
-//	UNTESTED  no allowlisted signer ran the row
+//	UNTESTED  no allowlisted signer demonstrated a pass or failed
 //	CONTESTED allowlisted S_pass and S_fail both non-empty
 //	FAILING   allowlisted S_fail non-empty, S_pass empty
 //	CONFIRMED allowlisted S_pass >= 2, S_fail empty
 //	SINGLE    allowlisted S_pass == 1, S_fail empty
 //
-// not-run results are excluded from both buckets, so a skipped latest neither
-// promotes a row to CONFIRMED nor suppresses a CONTESTED.
+// Observations and not-run results are excluded from both buckets.
 func ComputeConsensus(signers []SignerResult) Consensus {
 	var passAllow, failAllow, reported int
-	ranAny := false
 	seen := make(map[string]struct{}, len(signers))
 	for _, s := range signers {
 		// Defensive de-dup: a duplicated SignerID would double-count a single
@@ -145,9 +156,8 @@ func ComputeConsensus(signers []SignerResult) Consensus {
 		}
 		seen[s.SignerID] = struct{}{}
 
-		ran := s.Result == ResultPass || s.Result == ResultFail
 		if !s.Allowlisted {
-			if ran {
+			if s.Result == ResultPass || s.Result == ResultFail || s.Result == ResultObserved {
 				reported++
 			}
 			continue
@@ -155,18 +165,16 @@ func ComputeConsensus(signers []SignerResult) Consensus {
 		switch s.Result {
 		case ResultPass:
 			passAllow++
-			ranAny = true
 		case ResultFail:
 			failAllow++
-			ranAny = true
-		case ResultNotRun:
-			// coverage gap: no weight
+		case ResultObserved, ResultNotRun:
+			// Neither contributes a vote.
 		}
 	}
 
 	var state State
 	switch {
-	case !ranAny:
+	case passAllow == 0 && failAllow == 0:
 		state = StateUntested
 	case passAllow >= 1 && failAllow >= 1:
 		state = StateContested

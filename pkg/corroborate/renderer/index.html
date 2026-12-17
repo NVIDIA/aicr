@@ -74,6 +74,8 @@
     --pass-tile:var(--confirmed-fill);
     --fail:#ff4d5e;
     --fail-tile:var(--failing-fill);
+    --observed:#a8cdff;
+    --observed-tile:#345783;
     --notrun:#54606f;
     --notrun-tile:var(--untested-fill);
     --reported:#c08bff;
@@ -574,7 +576,7 @@
   .tile{
     position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
     border-radius:0;
-    /* §a11y: a visible glyph (✓/✕/·) is the non-color cue for pass/fail/not-run */
+    /* §a11y: glyphs distinguish results without color. */
     font-family:var(--mono);font-size:11px;font-weight:700;line-height:1;
     transition:box-shadow .08s;
   }
@@ -582,6 +584,7 @@
   td.cell-src:focus-visible,table.tsgrid td.ts-cell:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
   .tile.t-pass{background:var(--pass-tile);color:#cdfbe0}
   .tile.t-fail{background:var(--fail-tile);color:#ffd9dd}
+  .tile.t-observed{background:var(--observed-tile);color:#e8f2ff}
   .tile.t-notrun{background:var(--notrun-tile);color:var(--ink-faint)}
   .tile.t-empty{
     background:repeating-linear-gradient(45deg,rgba(84,96,111,.12),rgba(84,96,111,.12) 4px,transparent 4px,transparent 8px);
@@ -782,6 +785,7 @@
   .tooltip .tt-row{display:flex;gap:8px}
   .tooltip .tt-k{color:var(--ink-faint);min-width:64px}
   .tt-pass{color:var(--pass)}.tt-fail{color:var(--fail)}.tt-notrun{color:var(--notrun)}.tt-reported{color:var(--reported)}
+  .tt-observed{color:var(--observed)}
   .tooltip a.tt-ev{color:var(--single);pointer-events:auto;display:inline-block;padding:3px 0}
   .tooltip a.tt-commit{color:var(--single);pointer-events:auto}
   .tooltip .tt-close{position:absolute;top:8px;right:9px;background:none;border:1px solid transparent;border-radius:4px;color:var(--ink-faint);font-size:18px;line-height:1;cursor:pointer;display:none}
@@ -1142,6 +1146,8 @@
             <span class="mono">accelerator-os</span>, then a <b>recipe</b> (<span class="mono">intent[-platform]</span>).
             A recipe opens its cross-source corroboration grid; clicking a source column opens that source's
             builds-over-time history.</p>
+          <p>In both views, <b>◎ observed</b> means the check recorded a condition but did not
+            demonstrate it. Only passes (✓) and failures (✕) count toward consensus.</p>
           <div class="legend-title">Consensus states</div>
           <div class="legend" id="consensus-legend"></div>
         </div>
@@ -1294,11 +1300,11 @@ const STATE_META = {
   SINGLE:   { cls:"st-single", label:"SINGLE", desc:"one source passed; not yet corroborated" },
   CONTESTED:{ cls:"st-contested", label:"CONTESTED", desc:"sources disagree — inspect the runs" },
   FAILING:  { cls:"st-failing", label:"FAILING", desc:"corroborated as failing" },
-  UNTESTED: { cls:"st-untested", label:"UNTESTED", desc:"no evidence yet" },
+  UNTESTED: { cls:"st-untested", label:"UNTESTED", desc:"no allowlisted source demonstrated a pass or reported a failure" },
   // PARTIAL is a rollup-only state (phase or recipe), never a per-row state:
   // corroborated where it ran, but some rows/phases have not been run yet (e.g.
   // a runner without the hardware for performance). See rollupPhase/rollupRecipe.
-  PARTIAL:  { cls:"st-partial", label:"PARTIAL", desc:"passing where tested, but not everything has run" },
+  PARTIAL:  { cls:"st-partial", label:"PARTIAL", desc:"some checks passed, others lack a demonstrated result" },
 };
 const STATE_COLOR = {
   CONFIRMED:"var(--confirmed)", SINGLE:"var(--single)", CONTESTED:"var(--contested)",
@@ -1368,6 +1374,7 @@ function tileEl(res){
   span.setAttribute("role", "img");
   if (res === "pass"){ span.className = "tile t-pass"; span.textContent = "✓"; span.setAttribute("aria-label", "pass"); }
   else if (res === "fail"){ span.className = "tile t-fail"; span.textContent = "✕"; span.setAttribute("aria-label", "fail"); }
+  else if (res === "observed"){ span.className = "tile t-observed"; span.textContent = "◎"; span.setAttribute("aria-label", "observed"); }
   else if (res === "not-run" || res === "skipped"){ span.className = "tile t-notrun"; span.textContent = "·"; span.setAttribute("aria-label", "not run"); }
   else { span.className = "tile t-empty"; span.textContent = ""; span.setAttribute("aria-label", "no data"); }
   return span;
@@ -3060,7 +3067,7 @@ async function openTimeSeries(recipe, src, focusTest, focusHeading = false){
         // rows that have no entry in the latest combined grid.
         const neverRan = !vcols.some(bm => {
           const r = bm.results && bm.results[test.name];
-          return r === "pass" || r === "fail";
+          return r === "pass" || r === "fail" || r === "observed";
         });
         if (neverRan){
           td0.classList.add("ts-name-norun");
@@ -3217,7 +3224,10 @@ _syncNavToggles();
 
 const tooltip = document.getElementById("tooltip");
 let _tipReturnFocus = null;
-function tipResultClass(res){ return res==="pass"?"tt-pass":res==="fail"?"tt-fail":"tt-notrun"; }
+function tipResultClass(res){
+  if (res === "observed") return "tt-observed";
+  return res==="pass"?"tt-pass":res==="fail"?"tt-fail":"tt-notrun";
+}
 
 // HOVER-capable pointer (desktop/mouse) vs coarse/touch. On hover devices the
 // tooltip follows the cursor and a click drills in; on touch devices a tap pins
