@@ -336,23 +336,29 @@ and `:edge-<arch>`. Scan those without a local docker build:
 
 ```bash
 IMAGE=ghcr.io/nvidia/aicr-validators/aiperf-bench
+ARCH=amd64
 
-# Either the latest main build...
-/tmp/grype-vex "${IMAGE}:edge-amd64" \
-  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan-aiperf-bench.json
-
-# ...or the commit the last scheduled weekly scan ran on (no image if that push was docs-only)
+# The commit the last scheduled weekly scan ran on (no image if that push
+# was docs-only); for the latest main build use TAG="edge-${ARCH}" instead
 SHA=$(gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml \
       --branch main --event schedule \
       --limit 1 --json headSha --jq '.[0].headSha')
-/tmp/grype-vex "${IMAGE}:sha-${SHA}-amd64" \
-  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan-aiperf-bench.json
+TAG="sha-${SHA}-${ARCH}"
+
+# Scan by digest: edge-* moves on every push and sha-* when on-push is
+# re-run, and the stale audit rescans the same bytes after its edit
+DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
+         --format '{{json .Manifest}}' | jq -r .digest)
+/tmp/grype-vex "${IMAGE}@${DIGEST}" \
+  --only-fixed --vex .openvex.json -c .grype.yaml -o json \
+  --file "/tmp/scan-aiperf-bench-${ARCH}.json"
 ```
 
-Both write `/tmp/scan-aiperf-bench.json`, the per-image path the stale
-audit reads; to run the recipe's steps 4 and 5 on it, give them that path
-instead of `/tmp/scan.json`. Repeat with `-arm64`, the platform the
-release check scans. Two limits:
+Then repeat with `ARCH=arm64`, the platform the release check scans; each
+architecture keeps its own file, the path the stale audit reads. Record
+both digests for the audit's rescan. To run the recipe's steps 4 and 5 on
+a shortcut scan, give them that file instead of `/tmp/scan.json`. Two
+limits:
 
 - aiperf-bench resolves its Python closure when the image is built, and
   on-push builds it at a different time than the weekly scan does. Two
@@ -437,13 +443,14 @@ rule found 12 dead statements out of 70.)
 Scan every image the document has product entries for (only
 `aiperf-bench` since the `aicr-gate` and `aicr` statements were retired
 at revisions 12 and earlier; a document with no statements has nothing
-to audit) using the CI-built images from the shortcut above, then diff
-declared statements against applied rules:
+to audit) using the CI-built images from the shortcut above, once per
+architecture, then diff declared statements against applied rules in each
+scan:
 
 ```bash
 # Applied: unique vuln IDs suppressed via the vex namespace
 jq -r '[.ignoredMatches[]? | select((.appliedIgnoreRules//[]) | any(.namespace=="vex"))
-        | .vulnerability.id] | unique[]' /tmp/scan-<image>.json | sort > /tmp/applied.txt
+        | .vulnerability.id] | unique[]' /tmp/scan-<image>-<arch>.json | sort > /tmp/applied.txt
 
 # Declared: statement names scoped to that image's product PURL
 jq -r '.statements[] | select([.products[]["@id"]] | any(test("<image>")))
@@ -467,7 +474,7 @@ the whole statement only when none does.
 
 For each candidate, classify before deleting — four distinct cases:
 
-1. **Gone entirely** (`grep <id> /tmp/scan-<image>.json` → 0 hits,
+1. **Gone entirely** (`grep <id> /tmp/scan-<image>-<arch>.json` → 0 hits,
    including aliases): the finding no longer exists (package upgraded
    past the fix, advisory withdrawn). **Delete.**
 2. **Present but ignored by `fix-state: wont-fix`** (appears in
@@ -491,7 +498,7 @@ subcomponents are gone or ignored by `wont-fix`, remove just those
 subcomponents and keep the statement, so the suppression for the packages that
 still match is not lost.
 
-After deleting, re-scan the same images with the edited document and
+After deleting, re-scan the same digests with the edited document and
 confirm each one's vex-suppressed count is unchanged (deleting must be
 count-neutral). Compare an image only with itself: the on-push and weekly
 images can carry different findings, so their counts can differ for
