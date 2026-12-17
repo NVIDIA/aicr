@@ -251,7 +251,8 @@ const (
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
 	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
-	// result ConfigMap write, the dependency-affinity scan and the Job apply.
+	// result ConfigMap write, the node lookup (ControlPlaneNodeLookupTimeout),
+	// the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
 	// proven bound: the window is a conservative margin over the usual gap,
 	// and a run stalled between checks for longer cannot be told from a
@@ -406,6 +407,11 @@ const (
 	// with limit=1 against a local apiserver is fast; 5s matches
 	// PodAffinitySelectorLookupTimeout (same best-effort preflight category).
 	GPUNodeDetectionTimeout = 5 * time.Second
+
+	// ControlPlaneNodeLookupTimeout bounds the paginated node List that
+	// decides whether validator Jobs must avoid control-plane nodes. Same
+	// best-effort preflight category as GPUNodeDetectionTimeout.
+	ControlPlaneNodeLookupTimeout = 5 * time.Second
 )
 
 // Local filesystem timeouts.

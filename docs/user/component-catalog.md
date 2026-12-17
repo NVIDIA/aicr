@@ -19,7 +19,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **sriov-ib-networks** | `core` | Per-rail SR-IOV networks for the Network Operator's sriov-network-operator subchart: one nv-ipam `IPPool`, one `SriovNetworkNodePolicy` and one network object per ConnectX rail, rendered from an AICR manifest in the shape k8s-launch-kit generates. Separate from `network-operator` because the operator creates the IPPool CRD only while reconciling the `NicClusterPolicy`, after that release is validated; with `--readiness-hooks` the `network-operator` gate holds this release until the policy is `ready`, and its health check asserts the CRD is Established. The network object is an InfiniBand `SriovIBNetwork` on GB200 and a RoCE `SriovNetwork` on Vera Rubin NVL72. Ships only in the NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants. CLI alias: `sriovibnetworks`. | AICR |
 | **nfd** | `core` | Node Feature Discovery. Labels nodes with hardware features (PCI device IDs, kernel modules, CPU capabilities). Both gpu-operator and network-operator consume these labels. Uninstalling nfd leaves its node labels in place because the chart's post-delete prune hook is disabled (`postDeleteCleanup: false`), so the GPU, network and DRA DaemonSets that select on them keep running. To clear them when retiring nfd for good, see [NFD Permanent Removal](#nfd-permanent-removal). On production GPU recipes, the Topology Updater publishes per-node `NodeResourceTopology` CRDs describing NUMA zones and GPU/NIC affinity for downstream NUMA-aware schedulers. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
 | **node-problem-detector** | `ops` | Detects node-level faults the GPU stack does not watch — XFS shutdown, fatal UEFI CPER hardware errors, a read-only root filesystem — and publishes them as Node Conditions for NVSentinel's Object Monitor to consume. Opt-in via the `npd` mixin, and only where the platform does not already run its own. | [node-problem-detector](https://github.com/kubernetes/node-problem-detector) |
-| **dranet** | `core` | DRA network driver ([kubernetes-sigs/dranet](https://github.com/kubernetes-sigs/dranet)) for the ConnectX-9 RDMA fabric on Vera Rubin NVL72 RKE2 clusters. Publishes the mlx5 NICs as `ResourceSlice`s (driver `dra.net`) and injects them into pods via NRI under `DeviceClass` `mlnx-cx9`. Manifest-only (vendored `dranet.yaml`), evaluated as a lean alternative to `network-operator`. Ships only in the Vera Rubin NVL72 RKE2 overlays, which pair it with host RDMA "exclusive" netns mode (`ib_core` `netns_mode=0`, applied by `nodewright-customizations` with `rdmaNetnsExclusive: true` and a node reboot) so a pod sees only its DRA-allocated HCA. | [DraNet](https://github.com/kubernetes-sigs/dranet) |
+| **dranet** | `core` | DRA network driver ([kubernetes-sigs/dranet](https://github.com/kubernetes-sigs/dranet)) for the ConnectX-9 RDMA fabric on Vera Rubin NVL72 RKE2 clusters. Publishes the mlx5 NICs as `ResourceSlice`s (driver `dra.net`) and injects them into pods via NRI under `DeviceClass` `mlnx-cx9`. Manifest-only (vendored `dranet.yaml`), evaluated as a lean alternative to `network-operator`. Ships only in the embedded Vera Rubin NVL72 RKE2 overlays, which pair it with host RDMA "exclusive" netns mode (`ib_core` `netns_mode=0`, applied by `nodewright-customizations` with `rdmaNetnsExclusive: true` and a node reboot) so a pod sees only its DRA-allocated HCA. The external [`examples/tas-dranet`](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) recipe pairs it with `topograph`; see [Topograph with DRANET](#topograph-with-dranet-external-recipe). | [DraNet](https://github.com/kubernetes-sigs/dranet) |
 | **gke-nccl-tcpxo** | `core` | NCCL TCPXO network plugin for GKE. Provides optimized collective communication for multi-node GPU workloads on Google Kubernetes Engine. GKE-specific. | Vendored from [nccl-tcpxo-installer.yaml](https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/master/gpudirect-tcpxo/nccl-tcpxo-installer.yaml); the NRI device injector is from [GKE's GPUDirect-TCPX guide](https://cloud.google.com/kubernetes-engine/docs/how-to/gpu-bandwidth-gpudirect-tcpx) |
 | **gke-gb200-rdma** | `core` | NCCL gIB (GPUDirect-RDMA over RoCE) plugin installer for GB200 (A4X, ARM64) GKE nodes. Installs RDMA binaries and the NCCL library so workloads select `NCCL_NET=gIB` over the cluster's `gvnic-1`/`rdma-0..rdma-3` `Network` objects. GKE-specific — see [GKE GB200 Networking](../integrator/gke-gb200-networking.md). | Vendored from [nccl-rdma-installer-a4x.yaml](https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/master/gpudirect-rdma/nccl-rdma-installer-a4x.yaml), adapted |
 | **gcp-driver-installer** | `core` | Google's cos-gpu-installer DaemonSet as an AICR-managed, values-gated component. Present in every GKE COS recipe; renders only under the `gpuStack=bundle-installer` and `gpuStack=dra` profile values, where it installs the recipe-pinned NVIDIA driver on pools created with `gpu-driver-version=disabled`. GKE-specific. | Vendored from [daemonset-preloaded-latest.yaml](https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/a1b8720c5e36832e533a2a4f372a74397176014b/nvidia-driver-installer/cos/daemonset-preloaded-latest.yaml), adapted |
@@ -66,7 +66,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **slinky-slurm-operator-crds** | `ops` | Custom Resource Definitions for the SchedMD Slinky Slurm operator. Installs the `slinky.slurm.net` CRDs (Controller, NodeSet, LoginSet, Accounting, RestApi, Token). Installed separately to support CRD lifecycle management. | [Slinky Slurm Operator](https://github.com/SlinkyProject/slurm-operator) |
 | **slinky-slurm-operator** | `ops` | SchedMD Slinky Slurm operator and admission webhook. Manages the lifecycle of Slurm clusters declared via Slinky CRs (Controller, NodeSet, LoginSet, Accounting, RestApi, Token). AICR's system node-selector and toleration bundle flags apply to both deployments; affinity remains available through component values or typed overrides. | [Slinky Slurm Operator](https://github.com/SlinkyProject/slurm-operator) |
 | **slinky-slurm** | `ops` | Slinky-managed Slurm cluster instance: Controller (slurmctld) + LoginSet (sackd/sshd) + NodeSet (slurmd) + RestApi (slurmrestd), with SlurmDBD derived from the recipe's typed accounting mode. Reconciled by `slinky-slurm-operator`. See [Slurm Accounting](slinky-slurm-accounting.md), [Slurm Enroot Configuration](slinky-slurm-enroot.md), and [Slurm Shared Storage](slinky-slurm-storage.md). | [Slinky Slurm Cluster Chart](https://github.com/SlinkyProject/slurm-operator/tree/main/helm/slurm) |
-| **topograph** | `ops` | Kubernetes-scoped Topograph: the `k8s` engine writes network-topology node labels (`fabric.topograph.run/tier-N`, closest switch tier first, and `accelerator.topograph.run/domain`) that topology-aware schedulers such as Kueue TAS read. Separate from `slinky-topograph`, which patches a Slurm `topology.conf` and depends on `slinky-slurm`; shares its chart pin. **Not installed by default**; the `platform=kueue` leaves install it as a `dependencyRef` of `kueue`. Labels are written asynchronously, so its health check asserts the Deployments only, not labels. Provider per leaf: `gcp` (GKE), `aws` (EKS), `dra` reading the `nvidia.com/gpu.clique` node label (Kind). Cloud providers require IAM access — see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). | [Topograph](https://github.com/dsx-ai-factory/topograph) |
+| **topograph** | `ops` | Kubernetes-scoped Topograph: the `k8s` engine writes network-topology node labels (`fabric.topograph.run/tier-N`, closest switch tier first, and `accelerator.topograph.run/domain`) that topology-aware schedulers such as Kueue TAS read. Separate from `slinky-topograph`, which patches a Slurm `topology.conf` and depends on `slinky-slurm`; shares its chart pin. **Not installed by default**; the `platform=kueue` leaves install it as a `dependencyRef` of `kueue`. Labels are written asynchronously, so its health check asserts the Deployments only, not labels. Provider per leaf: `gcp` (GKE), `aws` (EKS), `dra` reading the `nvidia.com/gpu.clique` node label (Kind). Cloud providers require IAM access — see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). The external [`examples/tas-dranet`](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) recipe pairs it with `dranet` — see [Topograph with DRANET](#topograph-with-dranet-external-recipe). | [Topograph](https://github.com/dsx-ai-factory/topograph) |
 | **slinky-topograph** | `ops` | Slinky/Slurm-scoped instance of Topograph — derives topology from cloud provider APIs (GCP, AWS, OCI …) or, with the `dra` provider, from Kubernetes node labels, and generates Slurm `topology.conf`, enabling topology-aware placement decisions in the Slinky-managed scheduler. **Not installed by default**; leaf overlays opt in by adding an explicit `componentRef` entry for `slinky-topograph` — the `componentRef` is what schedules the release; `dependencyRefs` alone does not install anything. That `componentRef` declares `slinky-slurm` as a `dependencyRef` to deploy **after** it: `slinky-slurm` renders and owns the `slinky-slurm-config-extra` ConfigMap (from its `configFiles`, mounted into slurmctld via the Controller CR's `configFileRefs`), and Topograph patches only that ConfigMap's `topology.conf` key on each sync, preserving the chart-owned `cgroup.conf`/`gres.conf` keys — Helm has to own the ConfigMap first. `TopologyPlugin` is set per-leaf via `slinky-slurm`'s `controller.extraConfMap` and must match the `plugin` that leaf gives Topograph's engine: leaves run `topology/tree` or `topology/block` depending on the shape their provider yields, and slurmctld refuses to start on a `topology.conf` whose body does not match the configured plugin. Includes the `node-observer` component, which watches the topograph API pod and regenerates topology on restarts or selected node/pod changes. A cloud provider requires IAM access (e.g. GCP `roles/compute.viewer` for Workload Identity); the `dra` provider reads Node labels and needs none. | [Topograph](https://github.com/dsx-ai-factory/topograph) |
 | **nfd-ocp-olm** | `core` | OLM installer for Node Feature Discovery on OpenShift. Creates the OperatorGroup and Subscription resources that install NFD via the Operator Lifecycle Manager. Paired with `nfd-ocp`. OCP-specific. | [Node Feature Discovery (Certified)](https://catalog.redhat.com/software/container-stacks/detail/5ec53e8c110f56bd24f5f8db) |
 | **nfd-ocp** | `core` | Node Feature Discovery CR for OpenShift. Configures NFD's operand (worker, topology updater) via a NodeFeatureDiscovery custom resource. Deployed after `nfd-ocp-olm`. OCP-specific. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
@@ -3094,20 +3094,26 @@ each of `gateway_metrics`, `gateway_logs`, `gateway_traces`, and `watchdog` in
 an overlay, with a `storageClassName` in each `volumeClaimTemplates` entry; the
 chart's README lists them.
 
-Each NKTP workload runs as its own service account. None reads Secrets outside
-the `nktp` namespace.
+Each NKTP workload runs as its own service account. By default the target
+allocators that discover monitors try to watch Secret metadata in the release
+namespace, even for monitors without credentials. AICR leaves Secret access
+off, so these watches log `secrets is forbidden`. For monitors that reference
+credentials, review [NKTP's Secret access guide](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/216ee7c852dbce2308bd487255688e5db723509a/docs/guides/configure_secret_access.md)
+and grant access only in the required namespaces.
 
 | Service account | Scope | Permissions |
 |-----------------|-------|-------------|
 | `opentelemetry-operator` | Cluster | Creates, changes, and deletes Pods, ServiceAccounts, Services, ConfigMaps, volumes, Deployments, DaemonSets, StatefulSets, HPAs, PodDisruptionBudgets, Ingresses, NetworkPolicies, ServiceMonitors, PodMonitors, and cert-manager Issuers and Certificates in any namespace. Reads Secrets in `nktp`. It can create Pods anywhere, so treat it as highly privileged. |
 | `nktp-daemonset-targetallocator`, `nktp-large-target-metrics-targetallocator` | Cluster | Read Pods, Services, Endpoints, EndpointSlices, Namespaces, Nodes, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, to find scrape targets. |
+| `nktp-nodeless-metrics-targetallocator` | Cluster | Reads the same resources as the node and large-target allocators, plus Ingresses. |
 | `nktp-watchdog-targetallocator` | `nktp` | Reads Pods, Services, and EndpointSlices. |
-| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`). |
+| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. |
 | `nktp-large-target-metrics-collector`, `nktp-watchdog-collector` | Cluster | Read the `/metrics` endpoint. |
 | `nktp-cluster-events-collector` | Cluster | Reads Events. Updates its Lease in `nktp`. |
 | `nktp-ksm-*` (seven) | Cluster | List and watch what kube-state-metrics reports on: workloads, Pods, Services, EndpointSlices, Ingresses, NetworkPolicies, ConfigMaps, volumes, StorageClasses, Nodes, Namespaces, quotas, Leases, CertificateSigningRequests, and webhook and admission policy configurations. |
 | `nktp-metrics-server`, where enabled | Cluster | Reads kubelet metrics, Pods, Nodes, Namespaces, and ConfigMaps. Delegates authentication and authorization checks to the API server. |
 | `delete-resources-sa` | `nktp` | Deletes NKTP's OpenTelemetry resources during uninstall. |
+| `nktp-cert-cleanup` | `nktp` | Checks Certificates after uninstall. Can read and delete named certificate Secrets, including `nktp-internal-ca`. |
 
 NKTP owns the `opentelemetry.io` CRDs and replaces them on upgrade (see
 [Upgrading components that own CRDs](#upgrading-components-that-own-crds)).
@@ -3117,16 +3123,47 @@ section's manual CRD command is needed, run it with `CHART="nktp"`,
 `REPO="https://helm.ngc.nvidia.com/nvidia"`, `VERSION` set to the chart
 version, and `EXCLUDE_SUBCHARTS="prometheus-crds opentelemetry-operator"`.
 
-Uninstall keeps the CRDs and deletes the collectors through a `pre-delete`
-hook whose Job takes no tolerations. For `helm` and `helmfile` bundles where
-it cannot schedule, delete the collectors while the operator still runs, then
-uninstall without hooks:
+The node collector writes log offsets and journal cursors to the writable
+hostPath `/var/lib/nktp/log-checkpoints` on each node. Uninstall leaves the
+directory in place. Keep it to resume collection on reinstall, or remove
+it from each node after the collector stops if you are retiring NKTP.
+
+Uninstall keeps the CRDs. The pre-delete Job deletes collectors and the
+post-delete Job removes certificate Secrets. Neither Job tolerates taints.
+For NKTP 0.4.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
+use Bash and `yq` v4 to save the release's collector names and the Secret
+names from its `nktp-cert-cleanup` Role. The Secret list includes `nktp-internal-ca`,
+the client and server TLS Secrets, and the allocator and operator certificates.
+The block stops if either list is missing or empty. It deletes only the
+release's collectors while the operator still runs, then uninstalls without
+hooks. NKTP 0.2.0 has no certificate cleanup Role.
 
 ```shell
 NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
 
-kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" --all --wait --timeout=5m
-helm uninstall nktp -n "${NAMESPACE}" --no-hooks
+(
+  set -eo pipefail
+  helm get manifest nktp -n "${NAMESPACE}" |
+    yq -Ner 'select(.kind == "OpenTelemetryCollector") | .metadata.name' > nktp-collectors.txt
+  helm get hooks nktp -n "${NAMESPACE}" |
+    yq -Ner 'select(.kind == "Role" and .metadata.name == "nktp-cert-cleanup") |
+      .rules[] | select(.resources[] == "secrets") | .resourceNames[]' > nktp-cert-secrets.txt
+
+  test -s nktp-collectors.txt
+  test -s nktp-cert-secrets.txt
+  xargs kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" \
+    --ignore-not-found --wait --timeout=5m < nktp-collectors.txt
+  helm uninstall nktp -n "${NAMESPACE}" --no-hooks
+)
+```
+
+After uninstall, wait for the corresponding cert-manager `Certificate`
+resources to disappear so cert-manager cannot recreate the Secrets. Confirm
+the saved list belongs to the release you just uninstalled. Delete all
+listed Secrets as part of uninstall, even if you are retiring NKTP.
+
+```shell
+xargs kubectl delete secret -n "${NAMESPACE}" --ignore-not-found < nktp-cert-secrets.txt
 ```
 
 Other deployers remove `nktp` through their own resource. Follow step 2 of the
@@ -3752,7 +3789,7 @@ A `Topology` has a fixed level list while Topograph's fabric depth varies per cl
 
 The leaves ship a `tas-flavor` (`topologyName`, `nvidia.com/gpu.present: "true"` node selector, `nvidia.com/gpu` toleration) and a ClusterQueue backed by it; `default-flavor` stays topology-free. Overriding `manifestFiles` also replaces the health check (inline `healthCheckAsserts`), which asserts the `topologies.kueue.x-k8s.io` CRD, the `Topology` and `tas-flavor`, and an `Active` ClusterQueue — never node labels, because Topograph labels nodes asynchronously after install.
 
-**Kind:** there is no cloud topology API, so the `dra` provider reads each node's existing `nvidia.com/gpu.clique` label and the `k8s` engine publishes it as `accelerator.topograph.run/domain`. The provider also needs the `topograph.run/instance` (the node's own name) and `topograph.run/region` (any consistent value) node annotations: the leaf sets `nodeDataBroker.enabled: false`, so nothing in the recipe writes them, and without them Topograph answers `502 no matching nodes found`, writes no domain labels, and TAS admits nothing while the health checks still pass. The simulated-GPU cluster built by `tests/uat/kind/bootstrap-cluster.sh` (through `setup-gpu-sim.sh`, which holds the labelling code) sets the clique label and both annotations on its four workers (two cliques of two); a stock Kind cluster has none of them. Nodes without the label, such as the control plane, are not TAS-eligible. The chart's `test` provider cannot be used on Kind: Topograph 1.0.0 accepts only a bare built-in fixture name, not a model naming real nodes.
+**Kind:** there is no cloud topology API, so the `dra` provider reads each node's existing `nvidia.com/gpu.clique` label and the `k8s` engine publishes it as `accelerator.topograph.run/domain`. The provider also needs the `topograph.run/instance` (the node's own name) and `topograph.run/region` (any consistent value) node annotations: the leaf sets `nodeDataBroker.enabled: false`, so nothing in the recipe writes them, and without them Topograph answers `502 no matching nodes found`, writes no domain labels, and TAS admits nothing while the health checks still pass. The simulated-GPU cluster built by `tests/uat/kind/bootstrap-cluster.sh` (through `setup-gpu-sim.sh`, which holds the labelling code) sets the clique label and both annotations on its four workers (two cliques of two); a stock Kind cluster has none of them. Nodes without the label, such as the control plane, are not TAS-eligible. The chart's `test` provider cannot be used here: it replays only a built-in model by bare file name, not one naming this cluster's real nodes. The external [`kind-tas-dranet`](#topograph-with-dranet-external-recipe) overlay uses it with the built-in `tas-lab-multitier.yaml` model (not `tas-lab.yaml`, which has no NVLink domains) and a matching `tas-lab` cluster instead.
 
 **IAM:** cloud providers call the provider's topology API.
 
@@ -3808,6 +3845,17 @@ The annotation value must be one of the leaf's `Topology` levels: use `accelerat
 `tas-flavor` tolerates only the `nvidia.com/gpu` taint, and Kueue injects flavor tolerations only. If your GPU nodes carry another taint (a managed node group labeled `nodeGroup=gpu:NoSchedule`, for example), the Workload is admitted but its pods stay `Pending`; add a matching toleration to the Job's pod template. Check with `kubectl describe node <gpu-node> | grep Taints`.
 
 **Automated verification (Kind):** `tests/uat/kind/verify-kueue-tas.sh` runs the same check against the `aicr-uat-slurm` cluster. It submits a Job sized so no single node can hold it (forcing a spread across nodes) and asserts every pod landed in one Topograph domain from the pods' own `spec.nodeName` and the nodes' `accelerator.topograph.run/domain` labels — never from Kueue's own `topologyAssignment`, so the check cannot pass merely because Kueue says so. It then submits a Job sized so no single domain can hold it and asserts Kueue's `QuotaReserved` condition stays `False`: without this negative control, a passing positive check could mean TAS is unconstrained rather than working, since an unconstrained Job can also land in one domain by coincidence. `tests/uat/kind/verify-kueue-tas_test.sh` covers the pod-to-domain derivation hermetically, with no cluster, and runs under `make test-shell`.
+
+## Topograph with DRANET (external recipe)
+
+`examples/tas-dranet` is an opt-in `--data` tree (not part of the embedded catalog, so default recipes are unchanged) that combines Topograph's node labels with DRANET's per-pod RDMA NIC allocation. Topograph writes node labels (the hardware overlay's `dra` provider writes only `accelerator.topograph.run/domain`, the NVLink domain, with no `fabric.topograph.run/tier-N` switch tiers); DRANET allocates one NIC per pod through `ResourceClaim`s. A workload joins the two in the scheduler: a `PodGroup` topology constraint (`accelerator.topograph.run/domain`) plus a claim on the `mlnx-cx9` DeviceClass. They do not interact directly. Both overlays use the same demo workload (`workload/tas-dranet-demo.yaml`): a `PodGroup` of four pods, each with its own `mlnx-cx9` claim.
+
+| Overlay | `platform` | Provider | Purpose |
+|---------|------------|----------|---------|
+| `vera-rubin-nvl72-rke2-ubuntu-training-tas-dranet` | `tas-dranet` | `dra` (reads `nvidia.com/gpu.clique`) | Real hardware; DRANET comes from the Vera Rubin RKE2 base leaf. The `dra` provider yields the NVLink domain label from `nvidia.com/gpu.clique` (set by GPU Feature Discovery on MNNVL nodes), not fabric tiers; check the label before relying on it (`kubectl get nodes -L nvidia.com/gpu.clique,accelerator.topograph.run/domain`). |
+| `kind-tas-dranet` | `tas-dranet-sim` | `test` (built-in `tas-lab-multitier.yaml` model) | Local test on a `tas-lab` Kind cluster (four workers; NVLink domains `nvl-a` on workers 1-2, `nvl-b` on worker 3, `nvl-c` on worker 4). DRANET is replaced by one fake `dra.net` ResourceSlice per worker with two devices each, so only `nvl-a` can hold the demo gang. It proves scheduling and the topology constraint, not NIC injection. |
+
+Both overlays require Kubernetes `>= 1.37.0`. The `PodGroup` topology constraint is alpha (KEP-5732) and needs the `GenericWorkload` and `TopologyAwareWorkloadScheduling` feature gates and `scheduling.k8s.io/v1beta1`; the recipe does not verify the gates. The recipe has not been validated on hardware. Credentials for cloud or NetQ providers come from a Secret or workload identity, never the repository. For InfiniBand on Kubernetes, `infiniband-k8s` needs no credentials but needs a privileged node-data-broker and makes the chart grant the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create` (a compromised Topograph pod could exec into any pod); with `accelerator.source: nvidia-smi` the chart also grants it to the node-data-broker's ServiceAccount on every accelerated node. `infiniband-bm` is not an option for this leaf: it needs SSH keys with passwordless sudo on every node plus `pdsh`, which the stock image lacks. Topograph 1.2.0 has no UFM provider. See the [README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) for commands.
 
 ## Upgrade Notes
 
@@ -5082,13 +5130,17 @@ serves the components that query metrics at runtime
    kubectl delete service --ignore-not-found -n kube-system kube-prometheus-kubelet
    ```
 
-To roll back, uninstall `nktp` (`helm uninstall nktp -n nktp`, with
-`privileged-nktp` as the namespace under the `os-talos` mixin, or remove it
-through your deployer) before redeploying the previous bundle: its
-`node-exporter` and the previous `kube-prometheus-stack`'s both bind host port
-9100. The uninstall keeps that namespace with its TLS Secrets, and the
-`opentelemetry.io` CRDs. If it hangs on a Pending cleanup Job, see
-[NKTP Telemetry Pipeline](#nktp-telemetry-pipeline).
+To roll back, uninstall `nktp` before redeploying the previous bundle.
+Both NKTP and `kube-prometheus-stack` run `node-exporter` on host port 9100.
+If the cleanup Jobs cannot schedule, follow the
+[NKTP cleanup procedure](#nktp-telemetry-pipeline) to save the certificate
+Secret names before uninstalling without hooks.
+
+Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
+`os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
+the namespace, the `opentelemetry.io` CRDs and the `/var/lib/nktp/log-checkpoints`
+directory on each node. When retiring NKTP, remove that directory from each
+node after its collector stops.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
 

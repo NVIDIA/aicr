@@ -517,6 +517,7 @@ func (r *bundleRun) makeSplit(
 		return nil, errors.PropagateOrWrap(digestErr, errors.ErrCodeInternal, "failed to digest recipe for bundle info")
 	}
 	info := r.buildBundleInfo(enabled, infoOut, fmt.Sprintf("sha256:%x", rawDigest))
+	withRecordedWarnings(info, recordWarnings(r.warningRecords))
 	infoSize, infoErr := bundleinfo.Write(ctx, stage, info)
 	if infoErr != nil {
 		return nil, errors.PropagateOrWrap(infoErr, errors.ErrCodeInternal, "failed to write bundle info")

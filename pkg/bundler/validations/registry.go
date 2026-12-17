@@ -27,23 +27,36 @@ import (
 )
 
 var (
-	registry     map[string]ValidationFunc
+	registry     map[string]registeredFunc
 	registryOnce sync.Once
 	registryMu   sync.RWMutex
 )
 
+// registeredFunc is a registry entry. builtIn is true only for the checks
+// this package registers itself, so a finding from a function that replaced a
+// built-in under the same name is not mistaken for the built-in.
+type registeredFunc struct {
+	fn      ValidationFunc
+	builtIn bool
+}
+
 // initRegistry initializes the validation function registry.
 // Functions are auto-registered via init() functions in their respective files.
 func initRegistry() {
-	registry = make(map[string]ValidationFunc)
+	registry = make(map[string]registeredFunc)
 	// Functions are registered via init() functions in check files
 	// This ensures automatic discovery when new validation functions are added
 }
 
-// Register adds a validation function to the registry.
-// This allows components to register custom validation functions.
-// It's also called from init() functions in check files for auto-registration.
+// Register adds a custom validation function, or replaces one, under name.
+// The checks this package ships register through registerCheck instead: a
+// function registered here is not a built-in, so its findings carry
+// BuiltIn false.
 func Register(name string, fn ValidationFunc) {
+	register(name, fn, false)
+}
+
+func register(name string, fn ValidationFunc, builtIn bool) {
 	registryOnce.Do(initRegistry)
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -52,16 +65,23 @@ func Register(name string, fn ValidationFunc) {
 			"name", name,
 		)
 	}
-	registry[name] = fn
+	registry[name] = registeredFunc{fn: fn, builtIn: builtIn}
 }
 
 // Get returns a validation function by name.
 // Returns nil if the function is not found.
 func Get(name string) ValidationFunc {
+	fn, _ := lookup(name)
+	return fn
+}
+
+// lookup returns a registered function and whether this package registered it.
+func lookup(name string) (ValidationFunc, bool) {
 	registryOnce.Do(initRegistry)
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	return registry[name]
+	entry := registry[name]
+	return entry.fn, entry.builtIn
 }
 
 // GetAll returns all registered validation function names.
@@ -76,16 +96,43 @@ func GetAll() []string {
 	return names
 }
 
+// Finding is one non-blocking warning a component validation reported, with
+// the check that produced it. Message is the text RunValidations returns for
+// it. BuiltIn is true only when the function that ran is one this package
+// registered, not a Register()ed replacement or addition.
+type Finding struct {
+	Component string
+	Function  string
+	BuiltIn   bool
+	Message   string
+}
+
 // RunValidations executes all validations for a component and returns warnings and errors.
 // The optional message from the validation config is appended to each warning/error.
 // Severity determines whether check results become warnings or errors.
 func RunValidations(ctx context.Context, componentName string, validations []recipe.ComponentValidationConfig, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) (warnings []string, errors []error) {
+	findings, errors := runValidations(ctx, componentName, validations, recipeResult, bundlerConfig)
+	return findingMessages(findings), errors
+}
+
+func findingMessages(findings []Finding) []string {
+	if findings == nil {
+		return nil
+	}
+	messages := make([]string, len(findings))
+	for i, f := range findings {
+		messages[i] = f.Message
+	}
+	return messages
+}
+
+func runValidations(ctx context.Context, componentName string, validations []recipe.ComponentValidationConfig, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) (warnings []Finding, errors []error) {
 	for _, validation := range validations {
 		if err := ctx.Err(); err != nil {
 			return warnings, append(errors, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context cancelled during validation", err))
 		}
 
-		fn := Get(validation.Function)
+		fn, builtIn := lookup(validation.Function)
 		if fn == nil {
 			// Fail closed: a typo in `function` (or a renamed/removed
 			// validator) for a severity:error validation would otherwise
@@ -146,11 +193,16 @@ func RunValidations(ctx context.Context, componentName string, validations []rec
 		default:
 			// Default to warning severity
 			for _, warning := range checkWarnings {
+				msg := warning
 				if validation.Message != "" {
-					warnings = append(warnings, fmt.Sprintf("%s. %s", warning, validation.Message))
-				} else {
-					warnings = append(warnings, warning)
+					msg = fmt.Sprintf("%s. %s", warning, validation.Message)
 				}
+				warnings = append(warnings, Finding{
+					Component: componentName,
+					Function:  validation.Function,
+					BuiltIn:   builtIn,
+					Message:   msg,
+				})
 			}
 			// Even if severity is warning, checkErrors should still be errors
 			for _, err := range checkErrors {
@@ -177,6 +229,14 @@ func RunValidations(ctx context.Context, componentName string, validations []rec
 // before a blocking error are still returned so the caller can surface
 // them alongside it.
 func RunComponentValidations(ctx context.Context, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) ([]string, error) {
+	findings, err := RunComponentValidationFindings(ctx, recipeResult, bundlerConfig)
+	return findingMessages(findings), err
+}
+
+// RunComponentValidationFindings is RunComponentValidations with each warning
+// kept as a Finding, so a caller can tell which check produced it. Its order,
+// error and early return are RunComponentValidations'.
+func RunComponentValidationFindings(ctx context.Context, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) ([]Finding, error) {
 	if recipeResult == nil {
 		return nil, nil
 	}
@@ -189,7 +249,7 @@ func RunComponentValidations(ctx context.Context, recipeResult *recipe.RecipeRes
 			"failed to load component registry for validations")
 	}
 
-	var allWarnings []string
+	var allWarnings []Finding
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
 			return allWarnings, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context cancelled during validation", err)
@@ -205,7 +265,7 @@ func RunComponentValidations(ctx context.Context, recipeResult *recipe.RecipeRes
 			continue // No validations configured
 		}
 
-		warnings, validationErrors := RunValidations(ctx, ref.Name, componentValidations, recipeResult, bundlerConfig)
+		warnings, validationErrors := runValidations(ctx, ref.Name, componentValidations, recipeResult, bundlerConfig)
 		allWarnings = append(allWarnings, warnings...)
 
 		// First error is blocking, matching the bundler's historical behavior.

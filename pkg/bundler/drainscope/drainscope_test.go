@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 func TestSystemNamespacesPattern(t *testing.T) {
@@ -145,11 +146,11 @@ func TestApply(t *testing.T) {
 				}
 				return
 			}
-			system, _ := component.GetValueByPath(tt.values, SystemNamespacesPath)
+			system, _ := valuepath.Get(tt.values, SystemNamespacesPath)
 			if system != tt.wantSystem {
 				t.Errorf("systemNamespaces = %v, want %v", system, tt.wantSystem)
 			}
-			user, present := component.GetValueByPath(tt.values, UserNamespacesPath)
+			user, present := valuepath.Get(tt.values, UserNamespacesPath)
 			if tt.wantUserAbsent {
 				if present {
 					t.Errorf("userNamespaces = %v, want absent", user)
