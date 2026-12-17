@@ -75,7 +75,7 @@ review as a merge to `main`.
 | `EVIDENCE_BUCKET` | `aicr-testgrid-staging` | Bare GCS bucket name. Both workflows use the `results/` prefix. |
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
-| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer. The check compares only these two variables, so IAM must keep the reader read-only. |
+| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer, and the dashboard also refuses the shared `github-actions@eidosx` account. IAM must keep the reader read-only. |
 | `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. |
 | `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
 | `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |

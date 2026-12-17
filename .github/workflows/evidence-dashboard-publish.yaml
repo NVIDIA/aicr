@@ -84,9 +84,11 @@ jobs:
             exit 1
           fi
           account='^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$'
+          # The shared UAT account holds project-wide storage admin, so it never reads.
           if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ $account || ! "$EVIDENCE_WRITER" =~ $account ||
-                "$GCS_READ_SERVICE_ACCOUNT" == "$EVIDENCE_WRITER" ]]; then
-            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT and EVIDENCE_WRITE_SERVICE_ACCOUNT must be different service account emails"
+                "$GCS_READ_SERVICE_ACCOUNT" == "$EVIDENCE_WRITER" ||
+                "$GCS_READ_SERVICE_ACCOUNT" == github-actions@eidosx.iam.gserviceaccount.com ]]; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT must be a service account email other than the ingest writer and the shared UAT account"
             exit 1
           fi
           label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
