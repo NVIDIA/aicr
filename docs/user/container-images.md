@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **65**
-- Unique images: **191**
+- Unique images: **192**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -75,7 +75,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
 | mariadb-operator-crds | helm | mariadb-operator-crds | 26.10.2 | 0 |
 | mpi-operator | manifest | — | — | 1 |
-| network-operator | helm | nvidia/network-operator | 26.7.1 | 21 |
+| network-operator | helm | nvidia/network-operator | 26.7.1 | 22 |
 | network-operator-ocp | manifest | — | — | 0 |
 | network-operator-ocp-olm | manifest | — | — | 0 |
 | nfd | helm | node-feature-discovery | 0.20.1 | 1 |
@@ -115,8 +115,8 @@ from the component's registry default above.
 | Component | Variant Version | Declared By | Images |
 |-----------|-----------------|-------------|--------|
 | kubeflow-trainer | 2.2.1 | gb300-eks-ubuntu-training-kubeflow | 4 |
-| network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 21 |
-| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 21 |
+| network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 22 |
+| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 22 |
 
 ## Images by component
 
@@ -323,6 +323,7 @@ _No images extracted._
 - `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
+- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:840decfffc9948c5ee2c8596fde23a1f241eb7e679a9cc9ded97fc81165d614b`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
 - `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.7.1`
@@ -557,6 +558,7 @@ _No images extracted._
 - `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
+- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:840decfffc9948c5ee2c8596fde23a1f241eb7e679a9cc9ded97fc81165d614b`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
 - `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v25.7.0`
@@ -581,6 +583,7 @@ _No images extracted._
 - `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
+- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:840decfffc9948c5ee2c8596fde23a1f241eb7e679a9cc9ded97fc81165d614b`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
 - `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.0`

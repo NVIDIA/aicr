@@ -7957,7 +7957,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   015-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   015-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  015-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: 68d0cbc34806cd1e2fb1073ac968a5cb098a082fd055b3a8192a2cda37ee1355
+  015-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: f58460dcc58a34ba0794b2c4e8d2c598d6b64edbf707f204d74ac2342474ff5a
   015-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -7975,10 +7975,10 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   018-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: ca6e0d8e204a56f04baabe5676cd2e41a85a79382d5850e8e6d72c5fd06718e5
   UPGRADING.md: d7ff531731362f138d4f25f26abc5059fa9b7b6a142c2aef52f039c4a8618d11
-  bundle-info.yaml: 06777fe0045628395352a8f09729d43437faeea01f48c4be368a2975de1dd6dc
-  checksums.txt: 247e7dc01c0d1aee2bc505d482fd620e6b821f946bc29f047108fc52e1798c67
+  bundle-info.yaml: 32bae3c8e5e9ea89210108907564650316c81dc2148c8f478f75143a468aff2d
+  checksums.txt: 088811f49d5735fde3362c76235fdc898f04154790e84fd1283752c981f78436
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
-  recipe.yaml: f28731de1195a4cdcb91f3a67841472c6ccacbfb6c7b16a8ba7a46b3aaa933d6
+  recipe.yaml: 35ae1aee1ab9aebc902b6317c84c01c53a81d4d322730ff56b57798100138dd9
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
