@@ -144,8 +144,9 @@ func ScaleJobNameProblem(check string) string {
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the entry is not well formed, its name
-//     cannot name a Job (ScaleJobNameProblem), no image is given, or
-//     RunnerNodeSelector carries a key or value Kubernetes would reject.
+//     cannot name a Job (ScaleJobNameProblem), a required option is unset
+//     (Image, Namespace, ServiceAccount, RunID), or RunnerNodeSelector
+//     carries a key or value Kubernetes would reject.
 func BuildScaleJobPlan(e ScaleEntry, opts ScaleJobOptions) (JobPlan, error) {
 	if err := e.Validate(); err != nil {
 		return JobPlan{}, err

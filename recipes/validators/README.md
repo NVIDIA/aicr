@@ -46,7 +46,9 @@ scale:
     timeout: 30m                    # Required; below 65m55s (envelope = timeout + 9m05s, strictly below 75m)
     runner:
       type: kube-burner             # Required; must be a runner this build ships
-      config: {}                    # Inline runner config, or configRef — never both
+      config: {}                    # Inline runner config, or configRef — never both.
+                                    # Shown empty for shape only: the runner
+                                    # rejects a scenario carrying neither.
       # configRef: scale/runner.yaml  # Clean relative path, read from --data or the embedded data; its content is digested
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
@@ -129,10 +131,13 @@ itself, and only a narrow subset of the load generator's own surface reaches
 it. AICR renders the generator's whole configuration; the scenario declares
 `jobs`, each with a `name`, optional `iterations`, `qps` and `burst`, and a
 list of `objects`, each with an inline `template`, optional `replicas` and
-optional `inputVars`. The block decodes strictly, so an unknown key is
-rejected rather than silently dropped — a key the renderer ignores would
-describe load the run does not apply, while the definition digest would still
-vouch for it.
+optional `inputVars`. The runner decodes the block strictly, so an unknown key
+fails the scenario rather than being silently dropped — a key the renderer
+ignores would describe load the run does not apply, while the definition
+digest would still vouch for it. Unlike the entry's own fields, that decode
+happens **in-cluster, when the runner starts**: `ScaleEntry.Validate` never
+inspects `runner.config`, so a typo here survives catalog load and preflight
+and fails only once the namespace, RBAC, ConfigMap and Job exist.
 
 ```yaml
 runner:
@@ -186,8 +191,11 @@ The runner rejects, before it creates anything:
   and `ScaleRunnerMaxTotalObjects` (1000000) objects across the whole
   scenario, since the per-field caps multiply.
 
-Rates default from `load.qps` and `load.burst`, then from
-`defaults.ScaleRunnerQPS` and `ScaleRunnerBurst` (20 each).
+A `load` block may set `qps`, `burst` and `iterations`, and those three are
+the whole legal set, since it decodes strictly too. A job's own value wins
+over the `load` default, which wins over the built-in: rates fall back to
+`defaults.ScaleRunnerQPS` and `ScaleRunnerBurst` (20 each), and iterations to
+**1** — so an object template with no `iterations` anywhere is applied once.
 
 > **Preview, and subject to change.** This create-only, namespaced-only
 > restriction is stricter than ADR-033 requires. It is what the runner

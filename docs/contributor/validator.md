@@ -890,12 +890,13 @@ appears after it. The nonce is matched **as each line is read**, so a line
 without it cannot displace one that has it — otherwise any relayed process
 could delete the record by printing a well-formed line of its own, a denial
 channel needing no knowledge of the nonce. The last line whose nonce is the
-Job's wins. Drops are logged once with a count of the rest, because the number
-of these lines is the pod's to choose.
+Job's wins. Drops are logged once, with the total counted at the end, because
+the number of these lines is the pod's to choose.
 
 What survives parsing is bounded, and what a pod may claim is narrower than
 what it may print. `parseScaleSentinel` drops a payload over
-`defaults.ScaleResultMaxBytes` (16 KiB) or without a nonce field, and
+`defaults.ScaleResultMaxBytes` (16 KiB), without a nonce field, or that does
+not decode as JSON, and
 `sanitizeScaleResult` then clears the four fields the orchestrator owns — the
 definition digest, the runner identity, the interpretation version and the
 execution state — before setting them itself: a pod that could set them could
@@ -1658,7 +1659,8 @@ creates load outside the Job. `Validator.reclaimScaleLoad` runs from the
 `afterTermination` hook of the shared per-entry Job loop. That hook is gated
 on cleanup being enabled and the context still being live, so on an interrupt
 it does not run at all: the `onInterrupt` hook performs the same reclaim
-instead, inside a **detached cleanup budget** of its own — the Job deletion
+instead when cleanup is enabled, inside a **detached cleanup budget** of its
+own — the Job deletion
 shares that budget on the path that is cut short before the wait, and has
 already run under the capture budget on the path that is cut short after it.
 An interrupted destructive run still owes the operator a reading of what it
@@ -1869,8 +1871,9 @@ reconstructs from the run ID and the check hash those labels carry
 labels onto a name of another shape, or kept the name while dropping a label,
 is kept. The pod guard cannot stand in for the settle observation here,
 because a scale load namespace may legitimately hold no pods at all, so it is
-also guarded the way a run-scoped object is: kept while a validator Job
-carrying its run ID exists, and held through the settle observation below.
+also guarded the way a run-scoped object is: kept, like every accepted check
+namespace, while a validator Job carrying its run ID exists — and, alone
+among namespaces, held through the settle observation below.
 Below `defaults.ValidationSweepMinAge` the pod guard does apply to it like any
 other candidate, so a namespace whose generated load is still running is kept.
 

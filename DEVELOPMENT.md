@@ -660,8 +660,13 @@ recovering a killed run while two decoy namespaces survive, the resolved
 disruptive target printed before the Job and bound into the definition digest,
 and an oversized `--data` entry rejected before any Job exists. Run
 `bash tests/fixtures/scale/lane.sh setup` once against a prepared cluster,
-then one case at a time with `bash tests/fixtures/scale/lane.sh <case>`. Both
-need `AICR_BIN` and `KIND_CLUSTER_NAME` set, and `jq` and `yq` on PATH.
+then one case at a time with `bash tests/fixtures/scale/lane.sh <case>`. Run
+them in the order the workflow does — `case7`, `case1`, `case3`, `case6`,
+`case2`, `case4`, `case5` — not the order they are described above: case 7
+asserts cluster-wide that no scale Job exists, so it is only honest before
+any other case has left one, and cases 3 and 6 read what case 1 left in the
+cluster and in its log. Both commands need `AICR_BIN` and `KIND_CLUSTER_NAME`
+set, and `jq` and `yq` on PATH.
 `.github/workflows/scale-validation-kwok.yaml` runs them on matching paths,
 advisory like the other KWOK lanes rather than in the required merge gate. See
 [Test Surfaces](docs/contributor/tests.md#test-surfaces).
