@@ -86,7 +86,7 @@ async function renderer(index, series) {
   assert.deepEqual(requests, ['data/index.json']);
   assert.ok(!elements['landing-host'].innerHTML.includes('error-banner'));
   // Lexically declared state lives in the VM, not on the global object.
-  const view = vm.runInContext('({esc, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding, renderMatrix, openTimeSeries})', context);
+  const view = vm.runInContext('({esc, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding, renderMatrix, openTimeSeries, renderTip})', context);
   return { context: view, elements };
 }
 function fixture(service, displayName, populated = false) {
@@ -194,12 +194,16 @@ test('observations are visible in the grid and history without adding a passing 
   assert.equal(observed.children[0].attributes['aria-label'], 'observed');
   assert.equal(passed.children[0].textContent, '✓');
   assert.notEqual(observed.children[0].textContent, '✓');
+  assert.ok(c.renderTip(observed));
+  assert.match(elements.tooltip.innerHTML, /class="tt-observed">observed</);
 
   await c.openTimeSeries(recipe, 'a');
   const [label, result] = probe('ts-host').children;
   assert.equal(label.textContent, 'probe');
   assert.equal(result.children[0].attributes['aria-label'], 'observed');
   assert.equal(result.children[0].textContent, observed.children[0].textContent);
+  assert.ok(c.renderTip(result));
+  assert.match(elements.tooltip.innerHTML, /class="tt-observed">observed</);
 });
 
 test('empty index renders without service assumptions', async () => {

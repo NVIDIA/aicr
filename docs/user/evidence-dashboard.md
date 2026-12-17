@@ -128,8 +128,9 @@ applies to reports without the marker. A failure still counts as a failure.
 Only demonstrated passes (✓) and failures (✕) from allowlisted signers count
 toward the five consensus states. For example, one pass and one observation
 give `SINGLE`, while one failure and one observation give `FAILING`. In
-history, observations alone do not make a build the last passing build or
-count as a switch between pass and fail.
+`data/series/<recipe>.json`, observations alone do not set
+`health.lastPassBuild` and do not count as a pass/fail switch in
+`health.flakePct`.
 
 | State | Meaning |
 |-------|---------|

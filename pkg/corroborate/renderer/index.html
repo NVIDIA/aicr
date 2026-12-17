@@ -1302,8 +1302,9 @@ const STATE_META = {
   FAILING:  { cls:"st-failing", label:"FAILING", desc:"corroborated as failing" },
   UNTESTED: { cls:"st-untested", label:"UNTESTED", desc:"no allowlisted source demonstrated a pass or reported a failure" },
   // PARTIAL is a rollup-only state (phase or recipe), never a per-row state:
-  // corroborated where it ran, but some rows/phases have not been run yet (e.g.
-  // a runner without the hardware for performance). See rollupPhase/rollupRecipe.
+  // corroborated where it ran, but some rows/phases are UNTESTED (not run, e.g.
+  // a runner without the hardware for performance, or observation-only). See
+  // rollupPhase/rollupRecipe.
   PARTIAL:  { cls:"st-partial", label:"PARTIAL", desc:"some checks passed, others lack a demonstrated result" },
 };
 const STATE_COLOR = {
@@ -1446,8 +1447,9 @@ function rollupPhase(tests){
     if (chosen === null || PHASE_PRIORITY.indexOf(c.state) < PHASE_PRIORITY.indexOf(chosen)) chosen = c.state;
   }
   if (!anyTest) chosen = "UNTESTED";
-  // A phase with some passing rows but others not yet run would otherwise be
-  // dragged to UNTESTED by its not-run rows, hiding the coverage it does have.
+  // A phase with some passing rows but others UNTESTED (not run or
+  // observation-only) would otherwise be dragged to UNTESTED by those rows,
+  // hiding the coverage it does have.
   // Surface that as PARTIAL. CONTESTED/FAILING outrank UNTESTED, so chosen is
   // only UNTESTED here when nothing failed. Mirrors Go RollupPhase.
   if (chosen === "UNTESTED" && positive > 0) chosen = "PARTIAL";
@@ -1468,8 +1470,8 @@ function rollupRecipe(recipe){
   if (chosen === null) chosen = "UNTESTED";
   // Overview rollup only: a recipe corroborated on some phases but missing
   // others (e.g. a contributor without the hardware to run performance) would
-  // otherwise be dragged to UNTESTED by its not-run rows, hiding the coverage
-  // it does have. Surface that as PARTIAL instead. Real problems still win:
+  // otherwise be dragged to UNTESTED by its UNTESTED rows (not run or
+  // observation-only), hiding the coverage it does have. Surface that as PARTIAL instead. Real problems still win:
   // CONTESTED/FAILING are higher priority, so chosen is only UNTESTED here when
   // nothing failed — and we promote to PARTIAL only when some row is positive.
   if (chosen === "UNTESTED" && (confirmed > 0 || single > 0)) chosen = "PARTIAL";

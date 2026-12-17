@@ -209,9 +209,9 @@ func priorityOf(st State) int {
 // worst-first precedence. An empty set (no rows in the phase) rolls up to
 // UNTESTED.
 //
-// A phase with a mix of passing and not-yet-run rows would be dragged all the
-// way to UNTESTED by the worst-first precedence, hiding the coverage it does
-// have. That mixed state rolls up to PARTIAL instead. Real problems still win:
+// A phase with a mix of passing and UNTESTED rows (not run or observation-only)
+// would be dragged all the way to UNTESTED by the worst-first precedence,
+// hiding the coverage it does have. That mixed state rolls up to PARTIAL instead. Real problems still win:
 // CONTESTED and FAILING outrank UNTESTED, so the worst is only UNTESTED here
 // when nothing failed — and PARTIAL is used only when some row is positive.
 func RollupPhase(states []State) State {
