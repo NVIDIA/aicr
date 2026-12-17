@@ -33,39 +33,8 @@ import (
 // Deploy deploys the agent with all required resources (RBAC + Job).
 // This is the main entry point that orchestrates the deployment.
 func (d *Deployer) Deploy(ctx context.Context) error {
-	// Pre-flight, ahead of any cluster call: reject a run ID — or a
-	// caller-supplied name prefix — that cannot be folded into a valid
-	// object name. Every object created below is named "<prefix>-<RunID>",
-	// so validating here is what keeps an invalid value from surfacing as
-	// an apiserver "Invalid value: metadata.name" partway through the
-	// ensure* chain, with some objects already created.
-	if err := d.validateNames(); err != nil {
+	if err := d.Preflight(ctx); err != nil {
 		return err
-	}
-
-	// Step 0: the authoritative permission gate for the whole run. It
-	// verifies every permission this run will exercise — for the caller AND
-	// for the ServiceAccount the agent pod runs as — and resolves which
-	// ServiceAccount mode the run is in, which is what decides the verb set
-	// it demands. Everything it does is a read, so nothing below has been
-	// written yet when it fails.
-	if _, err := d.CheckPermissions(ctx); err != nil {
-		if aicrerrors.IsNetworkError(err) {
-			return aicrerrors.Wrap(aicrerrors.ErrCodeUnavailable,
-				"cannot reach Kubernetes API server\n\nCheck your network connectivity:\n  - Is your VPN connected?\n  - Is the cluster endpoint correct in your kubeconfig?\n  - Are firewall rules allowing egress to the API server?", err)
-		}
-		// Propagated as-is: CheckPermissions already returns
-		// ErrCodeUnauthorized carrying the complete list of what is
-		// missing, for which subject, and how to fix it. Re-wrapping would
-		// bury that behind a generic sentence.
-		return err
-	}
-
-	// Step 0.5: Validate RuntimeClass exists if configured
-	if d.config.RuntimeClassName != "" {
-		if err := d.validateRuntimeClass(ctx); err != nil {
-			return err
-		}
 	}
 
 	// ServiceAccount mode is already decided at this point: Step 0's gate
@@ -126,6 +95,47 @@ func (d *Deployer) Deploy(ctx context.Context) error {
 		return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to create Job", err)
 	}
 
+	return nil
+}
+
+// Preflight runs the checks Deploy makes before its first write: name
+// validation, the permission gate and the RuntimeClass lookup. It only reads, so a caller with its own
+// cluster writes to make ahead of Deploy can run it first and fail before
+// them. Deploy runs it again.
+func (d *Deployer) Preflight(ctx context.Context) error {
+	// Pre-flight, ahead of any cluster call: reject a run ID — or a
+	// caller-supplied name prefix — that cannot be folded into a valid
+	// object name. Every object created below is named "<prefix>-<RunID>",
+	// so validating here is what keeps an invalid value from surfacing as
+	// an apiserver "Invalid value: metadata.name" partway through the
+	// ensure* chain, with some objects already created.
+	if err := d.validateNames(); err != nil {
+		return err
+	}
+
+	// Step 0: the authoritative permission gate for the whole run. It
+	// verifies every permission this run will exercise — for the caller AND
+	// for the ServiceAccount the agent pod runs as — and resolves which
+	// ServiceAccount mode the run is in, which is what decides the verb set
+	// it demands. Everything it does is a read, so nothing below has been
+	// written yet when it fails.
+	if _, err := d.CheckPermissions(ctx); err != nil {
+		if aicrerrors.IsNetworkError(err) {
+			return aicrerrors.Wrap(aicrerrors.ErrCodeUnavailable,
+				"cannot reach Kubernetes API server\n\nCheck your network connectivity:\n  - Is your VPN connected?\n  - Is the cluster endpoint correct in your kubeconfig?\n  - Are firewall rules allowing egress to the API server?", err)
+		}
+		// Propagated as-is: CheckPermissions already returns
+		// ErrCodeUnauthorized carrying the complete list of what is
+		// missing, for which subject, and how to fix it. Re-wrapping would
+		// bury that behind a generic sentence.
+		return err
+	}
+
+	if d.config.RuntimeClassName != "" {
+		if err := d.validateRuntimeClass(ctx); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -105,14 +105,19 @@ type Collector struct {
 	// DiscoverNetwork enables read-only live discovery via l8k's
 	// DiscoverReadOnly. It requires the Network Operator's
 	// nic-configuration-daemon to already be running; when it is not,
-	// Collect returns ErrCodeNotFound and the snapshotter skips the
-	// NetworkTopology measurement.
+	// Collect returns ErrCodeNotFound.
 	DiscoverNetwork bool
 
 	// KubeconfigPath overrides the kubeconfig used by the live-discovery
 	// path. Empty falls back to client.ResolveKubeconfigPath's chain
 	// (KUBECONFIG env → ~/.kube/config → in-cluster).
 	KubeconfigPath string
+}
+
+// Active reports whether a source is configured. An active collector that
+// returns no Measurement found no group data in its source.
+func (c *Collector) Active() bool {
+	return c.ClusterConfigPath != "" || c.DiscoverNetwork
 }
 
 // Collect runs the configured source mode and returns a NetworkTopology
@@ -132,10 +137,9 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 		return c.collectViaDiscovery(ctx)
 	default:
 		// Inactive collector — neither --cluster-config nor
-		// --discover-network was supplied. The snapshotter's
-		// collectSafe wrapper explicitly treats a nil Measurement as
-		// a no-op (see pkg/snapshotter/snapshot.go), so returning
-		// (nil, nil) is the documented "nothing to emit" signal here.
+		// --discover-network was supplied. The snapshotter treats a nil
+		// Measurement as a no-op (see pkg/snapshotter/snapshot.go), so
+		// returning (nil, nil) is the documented "nothing to emit" signal.
 		//nolint:nilnil // intentional: nil/nil is the inactive-collector contract
 		return nil, nil
 	}
@@ -264,7 +268,7 @@ func (c *Collector) collectViaDiscovery(ctx context.Context) (*measurement.Measu
 		switch {
 		case stderrors.Is(err, l8kdisc.ErrNotInstalled):
 			return nil, errors.Wrap(errors.ErrCodeNotFound,
-				"network operator NIC configuration daemon not found; NetworkTopology skipped", err)
+				"no nic-configuration-daemon is running, so --discover-network has nothing to read; install the Network Operator or add --bootstrap-nic-daemon", err)
 		case apierrors.IsForbidden(err):
 			return nil, errors.Wrap(errors.ErrCodeUnauthorized,
 				"l8k read-only discovery denied by RBAC", err)

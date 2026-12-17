@@ -27,6 +27,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/serializer"
 )
 
@@ -496,6 +498,25 @@ spec:
 	}
 }
 
+func TestSnapshotCmd_BootstrapNICDaemonRequiresDiscoverNetwork(t *testing.T) {
+	err := runSnapshotCmdExpectErr(t, []string{"--bootstrap-nic-daemon"})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "requires --discover-network")
+
+	if err = runSnapshotCmdExpectErr(t, []string{"--bootstrap-nic-daemon", "--discover-network"}); err != nil {
+		t.Errorf("--bootstrap-nic-daemon with --discover-network rejected: %v", err)
+	}
+}
+
+func TestSnapshotCmd_BootstrapNICDaemonRejectedInAgentMode(t *testing.T) {
+	t.Setenv("AICR_AGENT_MODE", "true")
+
+	err := snapshotCmd().Run(context.Background(), []string{"snapshot", "--bootstrap-nic-daemon", "--discover-network"})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if err != nil && !strings.Contains(err.Error(), "AICR_AGENT_MODE") {
+		t.Errorf("error %q must name AICR_AGENT_MODE", err.Error())
+	}
+}
+
 // TestSnapshotCmd_ConfigBadResourcesRejected verifies bad `requests` /
 // `limits` content from config is rejected with the same error code as
 // CLI-supplied bad input. The config field uses the kubectl
@@ -556,6 +577,7 @@ func TestSnapshotCmdOptions_ToAgentConfig(t *testing.T) {
 		aksGPUPoolsPath:    "/aks/pools.json",
 		gkeGPUPoolsPath:    "/gke/pools.json",
 		discoverNetwork:    true,
+		bootstrapNICDaemon: true,
 		requests:           corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
 		limits:             corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
 		tmplOpts: &snapshotTemplateOptions{
@@ -592,6 +614,7 @@ func TestSnapshotCmdOptions_ToAgentConfig(t *testing.T) {
 		{"AKSGPUPoolsPath", ac.AKSGPUPoolsPath, "/aks/pools.json"},
 		{"GKEGPUPoolsPath", ac.GKEGPUPoolsPath, "/gke/pools.json"},
 		{"DiscoverNetwork", ac.DiscoverNetwork, true},
+		{"BootstrapNICDaemon", ac.BootstrapNICDaemon, true},
 		{"NameBase", ac.NameBase, name},
 	}
 	for _, w := range wants {

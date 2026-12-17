@@ -406,9 +406,10 @@ func discoverNetworkReadHeaderSection() string {
 #     discovery (k8s-launch-kit, read-only mode) reads the NicDevice objects
 #     an already-running nic-configuration-daemon publishes, plus the nodes
 #     and pods granted above. It creates, patches, and deletes nothing, and
-#     this ClusterRole grants no pods/exec, so the grant stays READ-ONLY. It
-#     requires the Network Operator's daemon to be installed; without it the
-#     NetworkTopology measurement is skipped.
+#     this ClusterRole grants no pods/exec, so the grant stays READ-ONLY.
+#     Without a running nic-configuration-daemon the NetworkTopology
+#     measurement is skipped with a deprecation warning; a run with
+#     --bootstrap-nic-daemon fails the snapshot instead.
 `
 }
 

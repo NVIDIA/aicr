@@ -314,6 +314,7 @@ reported as no drift.
 // Give the Job-backed snapshot its own deadline: contexts cap the
 // configured timeouts from the parent side, so reusing the 30-second
 // resolve ctx above would override the 5-minute AgentConfig.Timeout.
+// With BootstrapNICDaemon set, allow 9 more minutes for the bootstrap.
 snapCtx, cancelSnap := context.WithTimeout(context.Background(), 10*time.Minute)
 defer cancelSnap()
 snap, err := client.CollectSnapshot(snapCtx, &aicr.AgentConfig{
@@ -332,8 +333,9 @@ snap, err := client.CollectSnapshot(snapCtx, &aicr.AgentConfig{
 	// ServiceAccountName carries two meanings and is EXACT-IF-EXISTS. When
 	// a ServiceAccount of exactly that name already exists in Namespace it
 	// is used verbatim and the run creates NO ServiceAccount, Role,
-	// RoleBinding, ClusterRole or ClusterRoleBinding — and deletes none at
-	// cleanup. Otherwise it is a prefix and the run creates and owns the
+	// RoleBinding, ClusterRole or ClusterRoleBinding for the agent — and
+	// deletes none at cleanup (BootstrapNICDaemon still creates and
+	// deletes the daemon's own). Otherwise it is a prefix and the run creates and owns the
 	// full run-scoped RBAC set. Leaving it unset, as here, keeps the
 	// run-scoped default and never probes for an existing ServiceAccount.
 	Namespace:       "aicr-snapshot",
@@ -458,10 +460,13 @@ meanings depending on the cluster:
 
 - A ServiceAccount of exactly that name already exists in `Namespace`: the
   agent pod runs as it verbatim, and `CollectSnapshot` creates **no**
-  ServiceAccount, Role, RoleBinding, ClusterRole, or ClusterRoleBinding, and
-  deletes none at cleanup. It also leaves the namespace alone: it does not
-  create, read, or relabel it, so the caller needs no permission on the
-  Namespace object.
+  ServiceAccount, Role, RoleBinding, ClusterRole, or ClusterRoleBinding for
+  the agent, and deletes none at cleanup. It also leaves the namespace
+  alone: it does not create, read, or relabel it, so the caller needs no
+  permission on the Namespace object. `BootstrapNICDaemon` is separate: in
+  either mode it creates and deletes the daemon's own ServiceAccount,
+  ClusterRole, and ClusterRoleBinding with the caller's credentials (see
+  [Bootstrapping the NIC configuration daemon](../user/agent-deployment.md#bootstrapping-the-nic-configuration-daemon)).
 - Otherwise it is a name prefix and the run creates and owns the full
   run-scoped RBAC set, named `<prefix>-<run-id>`.
 
@@ -2017,7 +2022,7 @@ the CLI does with `--os`. An unparsed `Talos` would miss the agent's exact
 errors here instead of traveling.
 
 `Kubeconfig`, `Debug`, `ClusterConfigPath`, `AKSGPUPoolsPath`,
-`OKEAddonsPath`, `GKEGPUPoolsPath`, `DiscoverNetwork`, `RunID` and `NameBase` have no config
+`OKEAddonsPath`, `GKEGPUPoolsPath`, `DiscoverNetwork`, `BootstrapNICDaemon`, `RunID` and `NameBase` have no config
 counterpart and stay
 zero — they are per-invocation or caller-owned.
 
@@ -2413,7 +2418,9 @@ Per-operation caps:
   `defaults.SnapshotOperationGrace`. The grace exists because
   `AgentConfig.Timeout` budgets Job *completion* only — deployment and
   result retrieval sit outside it, so a bare cap would silently shrink the
-  completion budget you asked for.
+  completion budget you asked for. With `AgentConfig.BootstrapNICDaemon` the
+  cap also adds `defaults.NICDaemonBootstrapBudget` (9 minutes), for the
+  waits on the daemon's rollout and its NicDevices.
 - `ValidateState`: `defaults.ValidationOperationTimeout`
 - `VerifyBundle` / `VerifyEvidence` / `VerifyCatalog` / `RecipeDigest`:
   `defaults.VerifyOperationTimeout` by default, overridable per call via the

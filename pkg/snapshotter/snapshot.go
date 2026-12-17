@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/collector"
 	"aicr.run/pkg/collector/k8s"
 	"aicr.run/pkg/collector/topology"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/header"
@@ -81,7 +82,9 @@ type NodeSnapshotter struct {
 // When AgentConfig is set, it deploys a Kubernetes Job to capture the snapshot
 // on a GPU node. Otherwise, it runs collectors locally in parallel.
 // Individual collector failures are logged and skipped — the snapshot
-// contains all measurements that could be successfully collected.
+// contains all measurements that could be successfully collected. The network
+// collector, by failing or by reporting no topology, fails the snapshot only
+// when AICR_REQUIRE_NETWORK_TOPOLOGY is set.
 func (n *NodeSnapshotter) Measure(ctx context.Context) error {
 	if n.AgentConfig != nil {
 		return n.measureWithAgent(ctx)
@@ -152,6 +155,39 @@ func parseDiscoverNetworkEnv() bool {
 	return b
 }
 
+// requireNetworkTopologyEnv is set on the agent Job of a run that asked for
+// the nic-configuration-daemon bootstrap, whether or not it installed one. It
+// makes a network collector failure fail the snapshot.
+const requireNetworkTopologyEnv = "AICR_REQUIRE_NETWORK_TOPOLOGY"
+
+func parseRequireNetworkTopologyEnv() bool {
+	val := strings.TrimSpace(os.Getenv(requireNetworkTopologyEnv))
+	if val == "" {
+		return false
+	}
+	b, err := strconv.ParseBool(val)
+	if err != nil {
+		slog.Warn("invalid "+requireNetworkTopologyEnv+" value, ignoring",
+			slog.String("value", val))
+		return false
+	}
+	return b
+}
+
+// networkTopologySkipNotice announces that a failed network collector will
+// fail the snapshot. Until then the snapshot is written without the
+// NetworkTopology measurement.
+var networkTopologySkipNotice = deprecation.Notice{
+	Subject:     "writing a snapshot without NetworkTopology when --discover-network or --cluster-config fails",
+	RemovedIn:   "v2.0.0",
+	Replacement: "a Ready nic-configuration-daemon (--bootstrap-nic-daemon installs one) or a readable --cluster-config file",
+	Anchor:      "snapshots-written-without-networktopology-when-network-discovery-fails",
+}
+
+// warnDeprecated is a seam for tests, which the process-wide recorder's
+// once-per-subject rule would otherwise make order dependent.
+var warnDeprecated = deprecation.Warn
+
 // measure collects configuration measurements from the current node.
 func (n *NodeSnapshotter) measure(ctx context.Context) error {
 	// The pool projection is explicit operator input: project it before
@@ -211,53 +247,9 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 		snapshotCollectionDuration.Observe(time.Since(start).Seconds())
 	}()
 
-	var mu sync.Mutex
-
 	// Initialize snapshot structure
 	snap := NewSnapshot()
 	snap.Measurements = make([]*measurement.Measurement, 0, 6)
-
-	// collectSafe runs a named collector, appending its measurement on success
-	// and logging a warning on failure. Snapshot collection never fails due to
-	// an individual collector error — returns nil to maintain non-fatal semantics.
-	// Takes ctx as a parameter (rather than capturing the outer ctx) so that
-	// the errgroup-derived context is honored once errgroup.WithContext is in
-	// use; this makes per-collector cancellation responsive to sibling errors
-	// if and when collectSafe stops swallowing them.
-	collectSafe := func(ctx context.Context, name string, c collector.Collector) func() error {
-		return func() error {
-			collectorStart := time.Now()
-			defer func() {
-				snapshotCollectorDuration.WithLabelValues(name).Observe(time.Since(collectorStart).Seconds())
-			}()
-
-			m, err := c.Collect(ctx)
-			if err != nil {
-				slog.Warn("failed to collect "+name+" - skipping",
-					slog.String("collector", name),
-					slog.String("error", err.Error()))
-				return nil
-			}
-			slog.Info("collector completed",
-				slog.String("collector", name),
-				slog.Duration("duration", time.Since(collectorStart)))
-			if m == nil {
-				// Inactive collector (e.g. the network collector when
-				// neither --cluster-config nor --discover-network was
-				// supplied). Treat as a no-op — appending nil would
-				// pollute the Measurements slice and fail downstream
-				// nil-guards in fingerprint / validator code paths.
-				slog.Debug("collector returned nil measurement - inactive, skipping",
-					slog.String("collector", name))
-				return nil
-			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			snap.Measurements = append(snap.Measurements, m)
-			return nil
-		}
-	}
 
 	// Collect metadata (synchronous — needed before parallel collectors)
 	metadataStart := time.Now()
@@ -267,21 +259,9 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 	snapshotCollectorDuration.WithLabelValues("metadata").Observe(time.Since(metadataStart).Seconds())
 	slog.Debug("obtained node metadata", slog.String("name", nodeName), slog.String("version", n.Version))
 
-	// Launch all collectors in parallel — each degrades gracefully on error.
-	// errgroup.WithContext is used so that a future collector returning a
-	// real error (e.g., a GPU-required pre-check) cancels siblings instead
-	// of letting them race to completion. Today collectSafe swallows all
-	// errors so cancellation never fires; switching to WithContext now
-	// makes the invariant fail-safe rather than convention-only.
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(collectSafe(gctx, "k8s", n.Factory.CreateKubernetesCollector()))
-	g.Go(collectSafe(gctx, "systemd", n.Factory.CreateSystemDCollector()))
-	g.Go(collectSafe(gctx, "os", n.Factory.CreateOSCollector()))
-	g.Go(collectSafe(gctx, "gpu", n.Factory.CreateGPUCollector()))
-	g.Go(collectSafe(gctx, "topology", n.Factory.CreateNodeTopologyCollector()))
-	g.Go(collectSafe(gctx, "network", n.Factory.CreateNetworkCollector()))
-
-	_ = g.Wait() // Individual collector errors are logged and swallowed today; reserved for future cancel-on-error.
+	if err := n.runCollectors(ctx, snap); err != nil {
+		return err
+	}
 
 	for _, projection := range projections {
 		attachProviderProjection(snap, projection)
@@ -315,6 +295,126 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// runCollectors runs every collector in parallel and appends their
+// measurements to snap.
+func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) error {
+	var mu sync.Mutex
+
+	// collect runs a named collector and appends its measurement. A nil
+	// measurement means the collector is inactive (e.g. the network collector
+	// when neither --cluster-config nor --discover-network was supplied) and
+	// is not appended: a nil entry would fail the nil-guards in fingerprint
+	// and validator code.
+	collect := func(ctx context.Context, name string, c collector.Collector) error {
+		collectorStart := time.Now()
+		defer func() {
+			snapshotCollectorDuration.WithLabelValues(name).Observe(time.Since(collectorStart).Seconds())
+		}()
+
+		m, err := c.Collect(ctx)
+		if err != nil {
+			return err
+		}
+		slog.Info("collector completed",
+			slog.String("collector", name),
+			slog.Duration("duration", time.Since(collectorStart)))
+		if m == nil {
+			slog.Debug("collector returned nil measurement - inactive, skipping",
+				slog.String("collector", name))
+			return nil
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		snap.Measurements = append(snap.Measurements, m)
+		return nil
+	}
+
+	// collectSafe logs a collector failure and carries on without its
+	// measurement. It takes ctx as a parameter so the errgroup-derived
+	// context is honored when a required collector cancels the group.
+	collectSafe := func(ctx context.Context, name string, c collector.Collector) func() error {
+		return func() error {
+			if err := collect(ctx, name, c); err != nil {
+				slog.Warn("failed to collect "+name+" - skipping",
+					slog.String("collector", name),
+					slog.String("error", err.Error()))
+			}
+			return nil
+		}
+	}
+
+	// collectNetwork runs the network collector, which is inactive unless
+	// --cluster-config or --discover-network asked for it. Its failure, or
+	// its reporting no topology, fails the snapshot only when
+	// requireNetworkTopologyEnv is set; otherwise either one warns.
+	collectNetwork := func(ctx context.Context, c collector.Collector) func() error {
+		const name = "network"
+		if parseRequireNetworkTopologyEnv() {
+			return func() error { return collect(ctx, name, requiredTopology{c}) }
+		}
+		return func() error {
+			observed := &observedTopology{Collector: c}
+			err := collect(ctx, name, observed)
+			switch {
+			case err != nil:
+				slog.Warn("failed to collect "+name+" - skipping",
+					slog.String("collector", name),
+					slog.String("error", err.Error()))
+				warnDeprecated(networkTopologySkipNotice)
+			case observed.none && isActive(c):
+				slog.Warn("network collector found no east-west NIC group - skipping",
+					slog.String("collector", name))
+				warnDeprecated(networkTopologySkipNotice)
+			}
+			return nil
+		}
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(collectSafe(gctx, "k8s", n.Factory.CreateKubernetesCollector()))
+	g.Go(collectSafe(gctx, "systemd", n.Factory.CreateSystemDCollector()))
+	g.Go(collectSafe(gctx, "os", n.Factory.CreateOSCollector()))
+	g.Go(collectSafe(gctx, "gpu", n.Factory.CreateGPUCollector()))
+	g.Go(collectSafe(gctx, "topology", n.Factory.CreateNodeTopologyCollector()))
+	g.Go(collectNetwork(gctx, n.Factory.CreateNetworkCollector()))
+
+	return g.Wait()
+}
+
+// requiredTopology turns the network collector's "nothing to emit" into an
+// error, for a run that set requireNetworkTopologyEnv.
+type requiredTopology struct{ collector.Collector }
+
+func (r requiredTopology) Collect(ctx context.Context) (*measurement.Measurement, error) {
+	m, err := r.Collector.Collect(ctx)
+	if err == nil && m == nil {
+		return nil, errors.New(errors.ErrCodeNotFound,
+			"network topology is required ("+requireNetworkTopologyEnv+") but the network collector reported none: "+
+				"discovery found no east-west NIC group on the selected nodes")
+	}
+	return m, err
+}
+
+// observedTopology records whether the network collector returned nothing.
+type observedTopology struct {
+	collector.Collector
+	none bool
+}
+
+func (o *observedTopology) Collect(ctx context.Context) (*measurement.Measurement, error) {
+	m, err := o.Collector.Collect(ctx)
+	o.none = err == nil && m == nil
+	return m, err
+}
+
+// isActive reports whether c was configured to collect. A collector with no
+// Active method cannot be configured off.
+func isActive(c collector.Collector) bool {
+	a, ok := c.(interface{ Active() bool })
+	return !ok || a.Active()
 }
 
 // hasGPUData returns true when snap contains a GPU measurement with gpu-count > 0.
@@ -393,6 +493,32 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 		slog.String("fix_3", "--require-gpu (requests nvidia.com/gpu resource; needs Device Plugin)"),
 		slog.String("fix_4", "--runtime-class nvidia plus --node-selector (the runtime class disables auto-targeting)"),
 	)
+}
+
+// checkNetworkTopology handles, in the process that deployed the agent, a
+// snapshot without the NetworkTopology measurement the run asked for. It
+// repeats networkTopologySkipNotice, which is otherwise only in the agent's
+// streamed logs. A run that asked for the nic-configuration-daemon bootstrap
+// fails instead: a current agent fails the snapshot itself, so only an agent
+// image that predates requireNetworkTopologyEnv returns one without it.
+func checkNetworkTopology(config *AgentConfig, snap *Snapshot) error {
+	if !config.DiscoverNetwork {
+		return nil
+	}
+	for _, m := range snap.Measurements {
+		if m != nil && m.Type == measurement.TypeNetworkTopology {
+			return nil
+		}
+	}
+	if config.BootstrapNICDaemon {
+		return errors.New(errors.ErrCodeInternal,
+			"the agent returned a snapshot with no NetworkTopology measurement on a --bootstrap-nic-daemon run: "+
+				"network discovery failed or found no east-west NIC group, and the agent did not fail the snapshot, "+
+				"which an agent image older than this CLI does because it ignores "+requireNetworkTopologyEnv)
+	}
+	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent or found no east-west NIC group")
+	warnDeprecated(networkTopologySkipNotice)
+	return nil
 }
 
 // attachProviderProjection merges an operator-supplied provider projection

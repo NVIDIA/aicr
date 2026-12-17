@@ -429,6 +429,11 @@ the images AICR itself runs in the cluster, so mirror these separately:
 - The validator images under `ghcr.io/nvidia/aicr-validators/` (`deployment`,
   `performance`, `conformance`, and `aiperf-bench` for inference performance
   checks), run by `aicr validate`.
+- The NIC configuration daemon,
+  `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon:network-operator-v26.10.0@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`,
+  run by `aicr snapshot --bootstrap-nic-daemon`. Its reference is fixed, so
+  the cluster must resolve `nvcr.io` to your mirror, for example with a
+  containerd registry mirror.
 
 A CNCF submission run (`aicr validate --cncf-submission`) cannot complete
 offline: its last step runs the upstream submission validator on the machine
@@ -438,8 +443,8 @@ the submission cites. Without that egress the run exits 6
 (`SERVICE_UNAVAILABLE`); see
 [Exit status of a submission run](validation.md#exit-status-of-a-submission-run).
 
-Release builds use each image at the CLI's own version tag. Copy them into your
-registry, then point AICR at the copies:
+Release builds use the agent and validator images at the CLI's own version tag.
+Copy those into your registry, then point AICR at the copies:
 
 ```shell
 AICR_VERSION=vX.Y.Z  # release tag; `aicr --version` prints it without the leading v

@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 // hasErrorCode checks if an error contains a StructuredError with the given code.
@@ -643,5 +644,147 @@ func TestExecuteTemplateToBytes_URL(t *testing.T) {
 	expected := "Result: from-url"
 	if string(result) != expected {
 		t.Errorf("unexpected result:\ngot:  %q\nwant: %q", string(result), expected)
+	}
+}
+
+// A non-regular destination cannot be truncated on Linux.
+func TestNewTemplateFileWriter_NonRegularFile(t *testing.T) {
+	templatePath := filepath.Join(t.TempDir(), "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("text"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	writer, err := NewTemplateFileWriter(templatePath, os.DevNull)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	if err = writer.Serialize(context.Background(), map[string]string{}); err != nil {
+		t.Errorf("Serialize() error = %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Errorf("Close() error = %v", err)
+	}
+}
+
+func TestNewTemplateFileWriter_KeepsExistingFileUntilSerialize(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := filepath.Join(dir, "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("new"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	outputPath := filepath.Join(dir, "out.txt")
+	const previous = "a longer document than the one written next"
+	if err := os.WriteFile(outputPath, []byte(previous), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewTemplateFileWriter(templatePath, outputPath)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(got) != previous {
+		t.Fatalf("file before Serialize = %q, want the previous content", got)
+	}
+
+	if err = writer.Serialize(context.Background(), map[string]string{}); err != nil {
+		t.Fatalf("Serialize() error = %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err = os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(got) != "new" {
+		t.Errorf("file after Serialize = %q, want %q", got, "new")
+	}
+}
+
+// A template that cannot be loaded or parsed leaves an existing output file
+// as it was.
+func TestNewTemplateFileWriter_KeepsExistingFileWhenTheTemplateFails(t *testing.T) {
+	tests := []struct {
+		name     string
+		template *string
+		code     errors.ErrorCode
+	}{
+		{name: "unparsable template", template: ptr("{{ .Name"), code: errors.ErrCodeInvalidRequest},
+		{name: "missing template", code: errors.ErrCodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			templatePath := filepath.Join(dir, "out.tmpl")
+			if tt.template != nil {
+				if err := os.WriteFile(templatePath, []byte(*tt.template), 0o600); err != nil {
+					t.Fatalf("WriteFile() error = %v", err)
+				}
+			}
+			outputPath := filepath.Join(dir, "out.txt")
+			const previous = "the previous document"
+			if err := os.WriteFile(outputPath, []byte(previous), 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+
+			writer, err := NewTemplateFileWriter(templatePath, outputPath)
+			if err != nil {
+				t.Fatalf("NewTemplateFileWriter() error = %v", err)
+			}
+			err = writer.Serialize(context.Background(), map[string]string{})
+			errorstest.WantReportedCode(t, err, tt.code)
+			if err = writer.Close(); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+
+			got, err := os.ReadFile(outputPath)
+			if err != nil {
+				t.Fatalf("ReadFile() error = %v", err)
+			}
+			if string(got) != previous {
+				t.Errorf("file after a failed Serialize = %q, want the previous content", got)
+			}
+		})
+	}
+}
+
+// Only the first Serialize truncates: a second truncation would drop the
+// first document and leave the file offset past the new end.
+func TestNewTemplateFileWriter_SecondSerializeAppends(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := filepath.Join(dir, "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("{{ .v }}\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	outputPath := filepath.Join(dir, "out.txt")
+	if err := os.WriteFile(outputPath, []byte("a longer document than the two written next"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	writer, err := NewTemplateFileWriter(templatePath, outputPath)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for _, v := range []string{"one", "two"} {
+		if err = writer.Serialize(context.Background(), map[string]string{"v": v}); err != nil {
+			t.Fatalf("Serialize(%q) error = %v", v, err)
+		}
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	got, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if want := "one\ntwo\n"; string(got) != want {
+		t.Errorf("file after two Serialize calls = %q, want %q", got, want)
 	}
 }

@@ -151,6 +151,11 @@ type Config struct {
 	// Network Operator's nic-configuration-daemon to already be running.
 	DiscoverNetwork bool
 
+	// RequireNetworkTopology, when true, forwards via
+	// AICR_REQUIRE_NETWORK_TOPOLOGY so a network collector that fails or
+	// reports no topology fails the in-pod snapshot.
+	RequireNetworkTopology bool
+
 	// Requests overrides the per-resource container requests on the agent pod.
 	// When nil, the privileged/restricted defaults in job.go are used. Keys
 	// must match standard Kubernetes resource names (cpu, memory,
@@ -202,7 +207,7 @@ type Deployer struct {
 
 	// existingSA is the exact, operator-named ServiceAccount this run
 	// runs as instead of creating its own, or "" in prefix mode. It is
-	// resolved once by resolveServiceAccount at the top of Deploy and
+	// resolved by resolveServiceAccount in each pre-flight and
 	// read afterwards by the Job builder. It shares mu with created
 	// rather than carrying its own: the Deployer is reachable from the
 	// caller's log-streaming and cleanup goroutines, so a field Deploy
@@ -245,7 +250,7 @@ func (d *Deployer) objectLabels() map[string]string {
 
 // setExistingServiceAccount records that this run uses the operator's
 // already-existing ServiceAccount verbatim rather than creating its own.
-// Called once, by resolveServiceAccount. Safe for concurrent use.
+// Called by resolveServiceAccount. Safe for concurrent use.
 func (d *Deployer) setExistingServiceAccount(name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

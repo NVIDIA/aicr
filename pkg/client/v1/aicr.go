@@ -2517,10 +2517,15 @@ func resolveHelmComponentValues(
 // One exception to the prefix rule, because it is the point of the mode: a
 // cfg.ServiceAccountName that names a ServiceAccount already present in
 // cfg.Namespace is used VERBATIM, and this call then creates and deletes no
-// RBAC at all. That is how a caller runs the agent under an IRSA or Workload
-// Identity account, whose cloud trust is pinned to the account name and so
-// cannot survive a run-scoped rename. It waives per-run permission isolation:
-// concurrent runs sharing that account share its grants.
+// RBAC for the agent. That is how a caller runs the agent under an IRSA or
+// Workload Identity account, whose cloud trust is pinned to the account name
+// and so cannot survive a run-scoped rename. It waives per-run permission
+// isolation: concurrent runs sharing that account share its grants.
+//
+// cfg.BootstrapNICDaemon is separate: in either mode it creates and deletes
+// the daemon's ServiceAccount, ClusterRole and ClusterRoleBinding with the
+// caller's credentials (see "Bootstrapping the NIC configuration daemon" in
+// docs/user/agent-deployment.md).
 //
 // # Output and delivery
 //
@@ -2539,8 +2544,10 @@ func resolveHelmComponentValues(
 // Inputs that can be rejected without contacting the cluster are checked
 // before the Kubernetes client is built, so a rejection never leaves RBAC or
 // a Job behind (with cfg.Cleanup false — the zero value — they would
-// persist). That covers a malformed cfg.Output ConfigMap URI and a non-empty
-// cfg.ClusterConfigPath, both ErrCodeInvalidRequest.
+// persist). That covers a malformed cfg.Output ConfigMap URI, a non-empty
+// cfg.ClusterConfigPath, cfg.BootstrapNICDaemon without cfg.DiscoverNetwork,
+// and cfg.BootstrapNICDaemon with a cfg.Namespace or ConfigMap cfg.Output in
+// the namespace the bootstrap creates, all ErrCodeInvalidRequest.
 //
 // # Deliberately outside this method
 //
@@ -2568,7 +2575,9 @@ func resolveHelmComponentValues(
 // so a caller passing context.Background() still gets a bounded run. The
 // grace exists because cfg.Timeout budgets Job completion only — deployment
 // and result retrieval sit outside it, and a bare cap would silently shrink
-// the completion budget. A tighter caller deadline always wins.
+// the completion budget. cfg.BootstrapNICDaemon adds
+// defaults.NICDaemonBootstrapBudget, for the same reason. A tighter caller
+// deadline always wins.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, cfg is nil, or
@@ -2583,12 +2592,14 @@ func resolveHelmComponentValues(
 // the same cluster. Each call gets its own RunID (cfg.RunID when set,
 // otherwise generated) and, from it, its own Job, ServiceAccount, Role,
 // RoleBinding, ClusterRole, ClusterRoleBinding and — when cfg.Output does not
-// name one — its own staging ConfigMap. Every object is deleted under a UID
-// precondition recorded when this run created it, so no run can delete
-// something another run owns. This replaces the earlier one-at-a-time
-// constraint (#2120).
+// name one — its own staging ConfigMap. Each of those objects is deleted
+// under a UID precondition recorded when this run created it, so no run can
+// delete one another run owns. The daemon cfg.BootstrapNICDaemon installs is
+// the exception: its namespace, ClusterRole and ClusterRoleBinding are
+// deleted by name. This replaces the earlier one-at-a-time constraint
+// (#2120).
 //
-// Two effects remain shared, both by design:
+// Three effects remain shared, the first two by design:
 //
 //   - Two calls that set cfg.Output to the SAME explicit cm://namespace/name
 //     URI write to that one caller-named ConfigMap and overwrite each other.
@@ -2596,6 +2607,9 @@ func resolveHelmComponentValues(
 //     RunID does not disambiguate it.
 //   - Two calls naming the same existing cfg.ServiceAccountName run under that
 //     one identity and share its grants, since neither creates RBAC.
+//   - Two calls that set cfg.BootstrapNICDaemon share the daemon, whose
+//     objects carry fixed names: the second uses the first's daemon and fails
+//     when the first removes it.
 func (c *Client) CollectSnapshot(ctx context.Context, cfg *AgentConfig) (*Snapshot, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
@@ -2632,6 +2646,9 @@ func (c *Client) CollectSnapshot(ctx context.Context, cfg *AgentConfig) (*Snapsh
 	budget := cfg.Timeout
 	if budget <= 0 {
 		budget = defaults.SnapshotOperationTimeout
+	}
+	if cfg.BootstrapNICDaemon {
+		budget += defaults.NICDaemonBootstrapBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget+defaults.SnapshotOperationGrace)
 	defer cancel()
