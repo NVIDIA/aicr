@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/header"
 )
 
 // fluxRec is a Helm record as helm-controller stores it: in the HelmRelease's
@@ -396,5 +398,62 @@ func TestHelmReleaseName(t *testing.T) {
 					tt.deployer, tt.name, tt.namespace, got, ok, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+// TestReadReleasesReportsUnattributedDualDriverReleases drives a release with
+// records under both storage drivers through the whole read. Its records
+// cannot be versioned, so their AICR stamp is not trusted either: one named
+// like no component cannot be told apart from a foreign release, and is
+// reported rather than dropped (#4462). One named like a component is still
+// attributed to it.
+func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
+	comps := []Component{fixtureGPUOperator, fixtureCertManager}
+	stampedPayload := func(release string, revision int) string {
+		return encodeReleaseFixture(t, fmt.Sprintf(
+			`{"info":{"status":"deployed"},"chart":{"metadata":{"name":%q,"version":"0.1.0","appVersion":"1.0.0",`+
+				`"annotations":{%q:"v1.0.0",%q:"v0.23.0"}}},"version":%d}`,
+			release, header.AnnotationComponentVersion, header.AnnotationGeneratedBy, revision))
+	}
+	client := fake.NewSimpleClientset(
+		// A --data component's release, stamped, installed once under each
+		// driver.
+		helmSecret("extras", "extras", 1, "deployed", stampedPayload("extras", 1)),
+		helmConfigMap("extras", "extras", 1, "deployed", stampedPayload("extras", 1)),
+		helmSecret("nvidia-gpu-operator", "gpu-operator", 1, "deployed",
+			releasePayload(t, "gpu-operator", "nvidia-gpu-operator", "deployed", "gpu-operator", "v25.3.3", 1)),
+		helmConfigMap("nvidia-gpu-operator", "gpu-operator", 7, "deployed",
+			releasePayload(t, "gpu-operator", "nvidia-gpu-operator", "deployed", "gpu-operator", "v24.9.0", 7)),
+	)
+
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerHelm, Components: comps})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := Releases{
+		Components: map[string][]Record{"gpu-operator": {
+			{Source: "helm", Name: "gpu-operator", Namespace: "nvidia-gpu-operator",
+				InstallNamespace: "nvidia-gpu-operator"},
+		}},
+		Unattributed: []UnprovenRecord{
+			{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("readReleases() =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestReadReleasesOfAnEmptyClusterIsEmpty keeps a cluster with no release
+// reading as one: nothing is unattributed.
+func TestReadReleasesOfAnEmptyClusterIsEmpty(t *testing.T) {
+	got, err := readReleases(context.Background(), fake.NewSimpleClientset(), argoClient(),
+		Options{Deployer: DeployerHelm, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	if len(got.Components) != 0 || len(got.Stamped) != 0 || len(got.Unattributed) != 0 {
+		t.Errorf("readReleases() = %+v, want nothing", got)
 	}
 }

@@ -38,6 +38,14 @@ type Releases struct {
 	// or one installed under another deployer's naming. A release installed
 	// before stamping shipped has no stamp and never appears here.
 	Stamped []Record
+
+	// Unattributed holds the Helm releases in any read namespace that match
+	// no component and have records under both storage drivers. Such a
+	// release cannot be versioned, so its stamp is not read either, and one
+	// installed from a --data component, which only its stamp ties to AICR,
+	// cannot be told apart from a foreign release. A caller that acts on
+	// AICR's releases treats each one as AICR's and still installed.
+	Unattributed []UnprovenRecord
 }
 
 // Record is the metadata of one release a read attributed. It contains no
@@ -111,15 +119,20 @@ func readReleases(ctx context.Context, typed kubernetes.Interface, dyn dynamic.I
 }
 
 // attributeReleases groups records by the component d's naming attributes
-// them to, and collects the stamped records it attributes to none.
+// them to, and collects the stamped and dual-driver records it attributes to
+// none.
 func attributeReleases(d Deployer, comps []Component, records []installedRelease) Releases {
 	out := Releases{Components: make(map[string][]Record)}
 	for _, record := range records {
 		index, kind := attributeRecord(d, comps, record)
 		switch kind {
 		case matchNone:
-			if stamped(record) {
+			switch {
+			case stamped(record):
 				out.Stamped = append(out.Stamped, publicRecord(record, false))
+			case record.UnprovenReason == UnprovenDualDriver:
+				out.Unattributed = append(out.Unattributed, UnprovenRecord{Source: string(record.Source),
+					Name: record.Name, Namespace: record.Namespace, Reason: record.UnprovenReason})
 			}
 		case matchUnplaced:
 		case matchPrimary, matchInjected:
