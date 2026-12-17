@@ -303,7 +303,8 @@ func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
 // render is empty is never written, and a component whose pre-manifests all
 // render empty gets no "-pre" release at all. Both install no CRD: neither is
 // a bundle the check could not read. A flux bundle holds the files unrendered,
-// so there a templated file naming a CRD leaves the check unrun.
+// so the check renders them with the values its HelmRelease states, and leaves
+// a release that also takes values from a ConfigMap unread.
 func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 	t.Parallel()
 
@@ -349,7 +350,10 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 				crdsOnlyManifest:       crdManifest("widgets.example.io"),
 				conditionalManifest:    conditional,
 				conditionalPreManifest: conditional,
-				gatewayManifest:        crdManifest("routes.example.io"),
+				// The name comes from the component's values, so the CRD is
+				// found only when they reach the render.
+				gatewayManifest: []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+					"metadata:\n  name: {{ (index .Values \"example-gateway\").crdName }}\n"),
 			}
 			if tt.dynamic != nil {
 				// The bundler takes --dynamic paths of registry components only.
@@ -364,6 +368,7 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 				"    preManifestFiles:\n      - " + conditionalPreManifest + "\n" +
 				"  - name: example-gateway\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
 				"    chart: synthetic\n    version: 1.0.0\n    namespace: gateway-system\n" +
+				"    overrides:\n      crdName: routes.example.io\n" +
 				"    manifestFiles:\n      - " + gatewayManifest + "\n"
 			if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
 				t.Fatalf("setup: write %s: %v", recipePath, err)
@@ -608,7 +613,6 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "a flux bundle recording no -pre release", built: "flux", deployer: "flux",
 			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
-		// Its bytes are no proof of which CRD it installs.
 		// A helm bundle is rendered, so template text left in one is a file
 		// that does not parse, not one still to render.
 		{name: "holding a file that does not parse", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
@@ -810,7 +814,7 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 // A Flux release keeps each manifest file under its whole catalog path and a
 // localformat release under its file name, so a file named like another
 // listed file's path must not be read for it.
-func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
+func TestBundledManifestReadsTheDeployersPath(t *testing.T) {
 	t.Parallel()
 
 	const nested = "components/example-gateway/manifests/crds.yaml"
@@ -818,13 +822,12 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 		name     string
 		deployer inventory.Deployer
 		file     string
-		input    *manifest.RenderInput
 		want     string
 	}{
 		{name: "flux reads the nested file by its catalog path", deployer: inventory.DeployerFlux,
-			file: nested, input: &manifest.RenderInput{}, want: "nested.example.io"},
+			file: nested, want: "nested.example.io"},
 		{name: "flux reads the top-level file by its catalog path", deployer: inventory.DeployerFlux,
-			file: "crds.yaml", input: &manifest.RenderInput{}, want: "top.example.io"},
+			file: "crds.yaml", want: "top.example.io"},
 		{name: "helm reads the file by its name", deployer: inventory.DeployerHelm,
 			file: nested, want: "top.example.io"},
 	}
@@ -844,14 +847,52 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 				}
 			}
 
-			got, err := bundledCRDNames(t.Context(), dir, tt.deployer, release, "example-gateway", tt.file, tt.input)
+			data, err := bundledManifest(t.Context(), dir, tt.deployer, release, "example-gateway", tt.file)
 			if err != nil {
-				t.Fatalf("bundledCRDNames: %v", err)
+				t.Fatalf("bundledManifest: %v", err)
 			}
-			if len(got) != 1 || got[0] != tt.want {
-				t.Errorf("bundledCRDNames = %v, want [%s]", got, tt.want)
+			if got, err := manifest.CRDNames(data); err != nil || len(got) != 1 || got[0] != tt.want {
+				t.Errorf("CRDs of bundledManifest = %v, %v, want [%s]", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// helm-controller renders a Flux release's files as one chart: a template can
+// include a define from a partial beside it, and neither the partial nor a
+// NOTES.txt installs anything.
+func TestRenderedFluxCRDNamesRendersTheReleaseAsOneChart(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	release := &bundleinfo.Release{Name: "example-gateway-post", Path: "003-example-gateway-post"}
+	const (
+		helpers = "components/example-gateway/manifests/_helpers.tpl"
+		crds    = "components/example-gateway/manifests/crds.yaml"
+		notes   = "components/example-gateway/manifests/NOTES.txt"
+	)
+	for file, content := range map[string]string{
+		helpers: `{{- define "example.crdName" -}}{{ (index .Values "example-gateway").group }}{{- end -}}`,
+		crds: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+			"metadata:\n  name: routes.{{ include \"example.crdName\" . }}\n",
+		notes: "kind: CustomResourceDefinition\nmetadata:\n  name: notes.example.io\n",
+	} {
+		path := filepath.Join(dir, release.Path, "templates", filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+
+	got, err := renderedFluxCRDNames(t.Context(), dir, release, "example-gateway", []string{helpers, crds, notes},
+		manifest.RenderInput{ComponentName: "example-gateway", Values: map[string]any{"group": "example.io"}})
+	if err != nil {
+		t.Fatalf("renderedFluxCRDNames: %v", err)
+	}
+	if want := []string{"routes.example.io"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("renderedFluxCRDNames = %v, want %v", got, want)
 	}
 }
 
