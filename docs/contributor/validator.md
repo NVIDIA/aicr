@@ -2502,11 +2502,13 @@ type ValidationFunc func(
    one, also needs its own code: add the
    constant and its `warningCatalog` description and map the function in
    `builtInValidationCodes` (all in `pkg/bundler/warnings.go`), list the code
-   in `wantWarningCodes` (`pkg/bundler/warnings_test.go`), and add a row to
+   in `wantWarningCodes` and the function and code in the `builtIns` table of
+   `TestRecordValidationFindings` (both in `pkg/bundler/warnings_test.go`),
+   and add a row to
    [Bundle warning codes](../user/bundling.md#bundle-warning-codes).
-   `TestStockWarningValidationsHaveCodes`, `TestWarningCatalog` and
-   `TestBundleWarningCodesDocumented` each fail until their own part is
-   done.
+   `TestStockWarningValidationsHaveCodes`, `TestWarningCatalog`,
+   `TestRecordValidationFindings` and `TestBundleWarningCodesDocumented` each
+   fail until their own part is done.
 4. Add a table-driven test in `checks_test.go` exercising every condition branch with synthetic `RecipeResult` and `bundlerConfig`. No cluster, no network.
 
 ### Common pitfalls
