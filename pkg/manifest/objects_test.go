@@ -15,8 +15,10 @@
 package manifest
 
 import (
+	"encoding/binary"
 	"reflect"
 	"testing"
+	"unicode/utf16"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -336,6 +338,23 @@ func TestReadObjects(t *testing.T) {
 			want:    []map[string]any{{"kind": "A", "---x": "z"}},
 		},
 		{
+			name:      "comment directly after a marker after NEL in UTF-16LE",
+			content:   utf16Stream(binary.LittleEndian, "kind: A\u0085---#c: B\u0085"),
+			wantErr:   notParsed,
+			roundTrip: &result{want: []map[string]any{{"kind": "A", "---#c": "B"}}},
+		},
+		{
+			name:      "comment directly after a marker in UTF-16BE",
+			content:   utf16Stream(binary.BigEndian, "kind: A\n---#c: B\n"),
+			want:      []map[string]any{{"kind": "A", "---#c": "B"}},
+			roundTrip: &result{want: []map[string]any{{"kind": "A"}}},
+		},
+		{
+			name:    "UTF-16 stream with an odd trailing byte",
+			content: utf16Stream(binary.LittleEndian, "kind: A\n---#c: B\n") + "x",
+			wantErr: notParsed,
+		},
+		{
 			name:      "flow mapping line that starts with ---",
 			content:   "kind: A\ndata: {\n---key: v}\n",
 			wantErr:   notParsed,
@@ -411,7 +430,7 @@ func TestReadObjects(t *testing.T) {
 func TestLineParses(t *testing.T) {
 	t.Parallel()
 
-	lines := streamLines([]byte("---#c: *m\n---#c: [*m, *n]\n---#c: *a-b_1\n---#c: \""))
+	lines := streamLines("---#c: *m\n---#c: [*m, *n]\n---#c: *a-b_1\n---#c: \"")
 	anchors := map[string]bool{"m": true, "n": true, "a-b_1": true}
 	tests := []struct {
 		name    string
@@ -434,4 +453,13 @@ func TestLineParses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// utf16Stream returns s encoded as UTF-16 in order, after a byte order mark.
+func utf16Stream(order binary.AppendByteOrder, s string) string {
+	out := order.AppendUint16(nil, 0xfeff)
+	for _, unit := range utf16.Encode([]rune(s)) {
+		out = order.AppendUint16(out, unit)
+	}
+	return string(out)
 }

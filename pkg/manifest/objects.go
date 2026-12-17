@@ -16,6 +16,7 @@ package manifest
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"iter"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -89,7 +91,7 @@ func ReadObjects(rendered []byte, opts ...ReadOption) ([]map[string]any, error) 
 	documents := decodedDocuments
 	if o.yamlRoundTrip {
 		documents = roundTrippedDocuments
-	} else if line := textInMarkerComment(streamLines(rendered)); line != 0 {
+	} else if line := textInMarkerComment(streamLines(string(rendered))); line != 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"failed to parse a rendered manifest document, line %d follows the comment on a \"---\" line after a line break other than LF", line))
 	}
@@ -143,9 +145,8 @@ type streamLine struct {
 	afterLF bool
 }
 
-// streamLines returns the lines of rendered, in order.
-func streamLines(rendered []byte) []streamLine {
-	s := string(rendered)
+// streamLines returns the lines of s, in order.
+func streamLines(s string) []streamLine {
 	breaks := yamlLineBreak.FindAllStringIndex(s, -1)
 	lines := make([]streamLine, 0, len(breaks)+1)
 	start, afterLF := 0, true
@@ -154,6 +155,25 @@ func streamLines(rendered []byte) []streamLine {
 		start, afterLF = b[1], s[b[1]-1] == '\n'
 	}
 	return append(lines, streamLine{text: s[start:], afterLF: afterLF})
+}
+
+// yamlText returns rendered as the text yaml.v3 reads, which is UTF-16 after
+// a UTF-16 byte order mark. A trailing odd byte is left out.
+func yamlText(rendered []byte) string {
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(rendered, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(rendered, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	default:
+		return string(rendered)
+	}
+	units := make([]uint16, 0, len(rendered)/2)
+	for i := 2; i+1 < len(rendered); i += 2 {
+		units = append(units, order.Uint16(rendered[i:]))
+	}
+	return string(utf16.Decode(units))
 }
 
 // textInMarkerComment returns the 1-based number of the first line that
@@ -187,7 +207,7 @@ func textInMarkerComment(lines []streamLine) int {
 // key of.
 func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 	return func(yield func(json.RawMessage, error) bool) {
-		lines := streamLines(rendered)
+		lines := streamLines(yamlText(rendered))
 		stream := yaml.NewDecoder(bytes.NewReader(rendered))
 		for {
 			var node yaml.Node
