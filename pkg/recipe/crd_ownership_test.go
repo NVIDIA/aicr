@@ -1372,6 +1372,8 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		"nameless-crd.yaml": []byte("{{- /* rendered */ -}}\napiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n"),
 		"templated-plain.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Namespace }}\n"),
+		"unset-key-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+			"metadata:\n  name: {{ .Values.prefix }}widgets.example.io\n"),
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1431,6 +1433,40 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			refs:     []ComponentRef{{Name: "gone", Namespace: "gone-system", PreManifestFiles: []string{"missing.yaml"}}},
 			wantCode: errors.ErrCodeNotFound,
 			wantText: "component gone",
+		},
+		{
+			// Rendering without the component's values would read a gated
+			// or templated CRD wrong, so a values file that cannot be read
+			// is an error even beside a static CRD.
+			name: "a values file the data does not hold",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "valueless", Namespace: "valueless-system",
+				ManifestFiles: []string{"b.yaml"}, ValuesFile: "missing-values.yaml"}},
+			wantCode: errors.ErrCodeInternal,
+			wantText: "missing-values.yaml",
+		},
+		{
+			// Values are resolved only for a component with manifest files.
+			name: "a missing values file on a component without manifest files",
+			ctx:  context.Background(),
+			refs: []ComponentRef{
+				{Name: "chart-only-values", Type: ComponentTypeHelm, Source: "oci://example",
+					Namespace: "values-system", ValuesFile: "missing-values.yaml"},
+				{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
+					ManifestFiles: []string{"b.yaml"}},
+			},
+			want: []inventory.ManifestCRDs{{Component: "with-chart", Namespace: "chart-system", WithChart: true,
+				Post: []string{"backends.example.io"}}},
+		},
+		{
+			// Helm installs widgets.example.io: it strips the "<no value>"
+			// text/template renders for the unset key.
+			name: "a CRD name built from an unset key reads as Helm installs it",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "unset", Namespace: "unset-system",
+				ManifestFiles: []string{"unset-key-crd.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "unset", Namespace: "unset-system",
+				Post: []string{"widgets.example.io"}}},
 		},
 		{
 			name: "a templated CRD name renders from the component's values",
@@ -1539,8 +1575,10 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 }
 
 // TestEveryLeafManifestCRDsRender renders the manifest files of every embedded
-// leaf with its values, as upgrade-check does for a recipe target. A file that
-// fails to render there leaves the CRD owner check unrun for that recipe.
+// leaf with its values, as upgrade-check does for a recipe target under every
+// deployer but flux, whose renderer TestEveryLeafManifestCRDsRenderUnderFlux
+// in pkg/client/v1 sweeps. A file that fails to render there leaves the CRD
+// owner check unrun for that recipe.
 func TestEveryLeafManifestCRDsRender(t *testing.T) {
 	ctx := context.Background()
 	store, err := loadMetadataStore(ctx)
