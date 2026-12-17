@@ -86,7 +86,7 @@ tools-setup: ## Setup development environment (installs all required tools). Use
 
 .PHONY: tools-update
 tools-update: ## Reinstall/upgrade all tools to the pinned versions (non-interactive)
-	@echo "Updating tools to .settings.yaml..."
+	@echo "Updating tools to the pinned versions..."
 	@AUTO_MODE=true bash tools/setup-tools --upgrade
 
 .PHONY: generate-validator

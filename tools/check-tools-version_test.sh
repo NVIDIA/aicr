@@ -58,9 +58,14 @@ export GO_PINNED_VERSION GO_PATCH_VERSION GO_MISMATCH_VERSION
 cat >"${STUB_DIR}/go" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$#" -eq 1 && "${1}" == "version" ]]; then
-    # Like cmd/go, switch to and report the toolchain GOTOOLCHAIN names.
-    if [[ "${GOTOOLCHAIN:-local}" != "local" ]]; then
-        printf 'go version %s %s/arm64\n' "${GOTOOLCHAIN}" "${HOST_GOOS}"
+    # Like cmd/go, switch to and report the toolchain GOTOOLCHAIN names, read
+    # from the GOENV file that `go env -w` writes when the variable is unset.
+    toolchain="${GOTOOLCHAIN-}"
+    if [[ -z "${toolchain}" && -n "${GOENV:-}" && -r "${GOENV}" ]]; then
+        toolchain=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
+    fi
+    if [[ -n "${toolchain}" && "${toolchain}" != "local" ]]; then
+        printf 'go version %s %s/arm64\n' "${toolchain}" "${HOST_GOOS}"
         exit 0
     fi
     version="${GO_PINNED_VERSION}"
@@ -250,7 +255,7 @@ chmod +x "${STUB_DIR}/go" "${STUB_DIR}/yq" \
 # fall through to a copy of that tool preinstalled on the host or CI runner.
 UTILITY_DIR="${STUB_DIR}/utilities"
 mkdir -p "${UTILITY_DIR}"
-for utility in awk bash cut dirname grep head mv rm sed tr; do
+for utility in awk bash cut dirname env grep head mv rm sed tr; do
     ln -s "$(command -v "${utility}")" "${UTILITY_DIR}/${utility}"
 done
 export PATH="${STUB_DIR}:${UTILITY_DIR}"
@@ -307,6 +312,7 @@ check_tools_row() {
     local mode="$3"
     local want_rc="$4"
     local want_row="$5"
+    local goenv="${6:-${STUB_DIR}/go-env-unset}"
     local executable="${STUB_DIR}/${tool_name}"
     local unavailable="${executable}.unavailable"
     local output
@@ -318,7 +324,7 @@ check_tools_row() {
     fi
     # GOTOOLCHAIN as make exports it, so the Go row must probe past it.
     output=$(TOOL_TARGET="${tool_name}" TOOL_MODE="${mode}" \
-        GOTOOLCHAIN="go${GO_PINNED_VERSION}" \
+        GOTOOLCHAIN="go${GO_PINNED_VERSION}" GOENV="${goenv}" \
         CHECK_TOOLS_GO_MOD_FILE="${STUB_DIR}/go.mod" \
         CHECK_TOOLS_GO_VERSION_FILE="${STUB_DIR}/go-version" \
         bash "${CHECK_TOOLS}" 2>&1)
@@ -374,6 +380,7 @@ printf 'module aicr.run\n\ngo 1.26\n\nrequire (\n\t%s %s\n\t%s %s\n)\n' \
     golang.org/x/exp "${APIDIFF_PINNED_VERSION}" \
     >"${STUB_DIR}/go.mod"
 printf '%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-version"
+printf 'GOTOOLCHAIN=go%s\n' "${GO_PINNED_VERSION}" >"${STUB_DIR}/go-env-pinned"
 
 check_helper "extracts-exact-module-version" correct 0 \
     "${APIDIFF_PINNED_VERSION}"
@@ -453,6 +460,10 @@ check_tools_row "warns-on-go-minor-mismatch" go mismatch 0 \
     "${GO_PINNED_VERSION}|${GO_MISMATCH_VERSION}|⚠"
 check_tools_row "warns-on-unreadable-go-version" go unreadable 0 \
     "${GO_PINNED_VERSION}|unknown|⚠"
+# The Dev Container selects the pin with `go env -w GOTOOLCHAIN` over an older
+# bootstrap Go on PATH. Every terminal command runs the pin, so it must pass.
+check_tools_row "accepts-go-selected-by-go-env-w" go mismatch 0 \
+    "${GO_PINNED_VERSION}|${GO_PINNED_VERSION}|✓" "${STUB_DIR}/go-env-pinned"
 check_unresolved_go_version "fails-when-go-version-is-missing" "<missing>"
 check_unresolved_go_version "fails-when-go-version-is-empty" ""
 check_unresolved_go_version "fails-when-go-version-is-null" 'null\n'

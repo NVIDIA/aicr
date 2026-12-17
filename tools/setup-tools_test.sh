@@ -283,9 +283,10 @@ if ! grep -qE '^[[:space:]]+exit 1$' <<<"${go_target_block}"; then
     exit 1
 fi
 # Under make, the exported GOTOOLCHAIN makes a bare `go version` report the pin,
-# so the check would pass whatever Go is on PATH.
-if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(GOTOOLCHAIN=local go version \|' "${SETUP_TOOLS}"; then
-    echo "FAIL: setup-tools no longer probes the installed Go with GOTOOLCHAIN=local" >&2
+# so the check would pass whatever Go is on PATH. GOTOOLCHAIN=local instead
+# would ignore a `go env -w GOTOOLCHAIN` selection such as the Dev Container's.
+if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(env -u GOTOOLCHAIN go version \|' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer probes the installed Go with make's GOTOOLCHAIN unset" >&2
     exit 1
 fi
 if ! grep -qE '^[[:space:]]+if \[\[ "\$\{CURRENT_GO\}" == "\$\{GO_VERSION\}" \]\]; then$' "${SETUP_TOOLS}"; then
@@ -333,7 +334,7 @@ if ! reason=$(check_go_toolchain_version); then
     echo "FAIL: ${reason}" >&2
     exit 1
 fi
-echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty, X.Y or malformed, probed with GOTOOLCHAIN=local, matched exactly"
+echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty, X.Y or malformed, probed with make's GOTOOLCHAIN unset, matched exactly"
 
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through
