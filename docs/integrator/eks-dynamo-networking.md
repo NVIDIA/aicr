@@ -15,14 +15,14 @@ networking with an allowlist per group. It covers:
 Every EKS recipe installs NKTP, the telemetry pipeline, in the `nktp`
 namespace. Its node collectors talk to receivers on other nodes:
 
-- `nktp-daemonset-collector` runs on every node. It exports OTLP to the
-  `nktp-gateway-{metrics,logs,traces}-collector` gateways, and its sidecar
+- `nktp-daemonset-collector` runs on every node. It exports OTLP to the headless
+  `nktp-gateway-{metrics,logs,traces}-collector-headless` Services. Its sidecar
   exports the collector's own telemetry to `nktp-watchdog-collector`.
 - Each node collector fetches its scrape targets from
   `nktp-daemonset-targetallocator`.
 - The target allocators send their own telemetry to the watchdog.
-- With `--system-node-selector`, the gateways, the watchdog, and every target
-  allocator run on the system node group.
+- With `--system-node-selector`, the gateways, watchdog, large-target and
+  nodeless collectors, and all target allocators run on the system node group.
 
 ### NKTP ports
 
@@ -32,10 +32,14 @@ receiver, it is the pod security group.
 
 | Port | Receiver | Sender | Notes |
 |------|----------|--------|-------|
-| `4317` | Gateways and watchdog | Daemonset collectors on every node, and collector sidecars | OTLP gRPC with mTLS |
+| `4317` | Metrics gateway | Daemonset, large-target and nodeless collectors | OTLP gRPC with mTLS |
+| `4317` | Logs gateway | Daemonset and cluster-events collectors | OTLP gRPC with mTLS |
+| `4317` | Traces gateway | Daemonset collectors | OTLP gRPC with mTLS |
+| `4317` | Watchdog | Daemonset collectors and all collector sidecars except the watchdog's own | OTLP gRPC with mTLS |
 | `4317` | `lgtm` | Gateways and watchdog | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
 | `8443` | `nktp-daemonset-targetallocator` | Daemonset collectors | mTLS. Service port `443` maps to pod port `8443`. Collector startup waits for the first sync |
 | `8443` | `nktp-watchdog-targetallocator`, `nktp-large-target-metrics-targetallocator` | Watchdog and large-target collectors | mTLS, as above |
+| `8443` | `nktp-nodeless-metrics-targetallocator` | Nodeless collectors | mTLS, as above |
 | `8443` | `nktp-operator` | Watchdog | Metrics only, over HTTPS with a bearer token |
 | `4320` | Watchdog | Target allocators | Plaintext: the `otlp/insecure` receiver, with no TLS or client authentication |
 | `8080`-`8081` | Central kube-state-metrics shards (`nktp-ksm-*` Deployments) | Large-target collectors | Metrics only, plain HTTP with no client authentication |
@@ -46,7 +50,7 @@ A blocked metrics-only path leaves every collector healthy, but those metrics
 silently stop.
 
 **Direction.** With `--system-node-selector` set, every NKTP receiver runs on
-the system node group, and so do the large-target collectors. You need:
+the system node group, as do the large-target and nodeless collectors. You need:
 
 - every pod security group in the cluster into each pod security group that
   system nodes use, on `4317` and `8443`;
@@ -56,8 +60,8 @@ the system node group, and so do the large-target collectors. You need:
 - those system pod security groups into the pod security groups of CoreDNS on
   `9153`, and into every node security group on `10249`.
 
-Without that selector, receivers and large-target collectors can land on any
-node. Then open `4317`, `4320`, `8443`, and `8080`-`8081` between every pair of
+Without that selector, any node can host a receiver, a large-target collector
+or a nodeless collector. Open `4317`, `4320`, `8443`, and `8080`-`8081` between every pair of
 pod security groups, in both directions, and within each. Also open every pod
 security group into the CoreDNS pod security groups on `9153`, and into every
 node security group on `10249`.
@@ -76,9 +80,9 @@ for kube-proxy on `10249`.
 
 **Kubelet probes.** The kubelet probes each collector's `health_check`
 extension on `13133` and its sidecar's on `13134`, from the node that hosts the
-pod. This is not traffic between pods. It matters only when pod security groups
-differ from node security groups: then allow `13133`-`13134` from the node
-security group into the pod security group.
+pod. It also probes target allocators on `8080`. When pod and node security
+groups differ, allow these probes from the node security group to the respective
+pod security groups. These probes stay on the hosting node.
 
 ### Use the pod security groups
 
@@ -135,14 +139,14 @@ Startup probe failed: HTTP probe failed with statuscode: 503
 Its log may show OTLP exports to a gateway or watchdog Service timing out:
 
 ```text
-dial tcp <gateway ClusterIP>:4317: i/o timeout
+dial tcp <gateway pod IP>:4317: i/o timeout
 ```
 
 A timeout like this shows that the export path to at least one replica is
-blocked. The ClusterIP spreads connections across replicas, so only those to a
-replica behind a restrictive security group fail. Whether a cluster hits it
-depends on where replicas are scheduled, so a passing install does not prove
-the rules are in place.
+blocked. NKTP 0.4.0 resolves the headless gateway Services to pod IPs and uses
+gRPC round-robin across ready connections. The watchdog still uses a ClusterIP.
+Check every replica because a restrictive security group can block just the
+replicas on one node group.
 
 For a startup 503, also check whether the collector finished its initial sync
 with the target allocator on `8443`. The pinned collector's `health_check`
@@ -156,17 +160,20 @@ List the ready backends of each receiver Service. Every address listed is a
 real backend for that Service's ports:
 
 ```shell
-for SVC in nktp-gateway-metrics-collector nktp-gateway-logs-collector \
-  nktp-gateway-traces-collector nktp-watchdog-collector lgtm \
+for SVC in nktp-gateway-metrics-collector-headless \
+  nktp-gateway-logs-collector-headless nktp-gateway-traces-collector-headless \
+  nktp-watchdog-collector lgtm \
   nktp-daemonset-targetallocator nktp-watchdog-targetallocator \
-  nktp-large-target-metrics-targetallocator nktp-operator; do
+  nktp-large-target-metrics-targetallocator nktp-nodeless-metrics-targetallocator \
+  nktp-operator; do
   echo "${SVC}:"
   kubectl get endpointslices -n nktp -l "kubernetes.io/service-name=${SVC}" \
     -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{"\n"}{end}'
 done
 ```
 
-If a Service lists no ready address, check why its pods are not ready
+Skip `lgtm` if the bundled backend is disabled. If a Service lists no
+ready address, check why its pods are not ready
 (`kubectl get pods -n nktp -o wide`, then `kubectl describe pod`) before
 looking at security groups.
 
@@ -181,6 +188,12 @@ security groups exactly, whatever selects them. Pick the sender per port:
 - `8443` to `nktp-watchdog-targetallocator` and
   `nktp-large-target-metrics-targetallocator`: from each watchdog and
   large-target collector pod, respectively.
+- From each `nktp-nodeless-metrics-collector` pod, probe
+  `nktp-nodeless-metrics-targetallocator` on `8443` and each
+  `nktp-gateway-metrics-collector-headless` address on `4317`.
+- From each large-target collector pod, probe each metrics gateway address
+  on `4317`. From the cluster-events collector, probe each logs gateway
+  address on `4317`.
 - `4317` to the `lgtm` address: from each gateway and watchdog pod.
 - `8443` to the `nktp-operator` address: from each watchdog pod.
 - `4320` to the watchdog addresses: from each target allocator pod
