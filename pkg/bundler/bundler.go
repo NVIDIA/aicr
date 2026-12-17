@@ -60,6 +60,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/valuepath"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -167,6 +168,11 @@ type bundleRun struct {
 
 	// warnings stores warning messages to be added to deployment notes.
 	warnings []string
+
+	// warningRecords is index-aligned with warnings and holds the code,
+	// component and text for each one, before recordWarnings normalizes
+	// them into what bundle-info.yaml records.
+	warningRecords []bundleinfo.Warning
 
 	// profileGated holds the references the selected profile's install gate
 	// turned off. Deployers never see them, but recipe.yaml keeps them so a
@@ -1015,14 +1021,14 @@ func ValidateAccountingValues(result *recipe.RecipeResult, values map[string]map
 		"accounting.storageConfig.passwordKeyRef.key",
 	}
 	for _, valuePath := range requiredStrings {
-		value, found := component.GetValueByPath(slurmValues, valuePath)
+		value, found := valuepath.Get(slurmValues, valuePath)
 		text, isString := value.(string)
 		if !found || !isString || strings.TrimSpace(text) == "" {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("accounting mode %s requires non-empty string %s", mode, valuePath))
 		}
 	}
-	port, found := component.GetValueByPath(slurmValues, "accounting.storageConfig.port")
+	port, found := valuepath.Get(slurmValues, "accounting.storageConfig.port")
 	if !found || !validAccountingPort(port) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("accounting mode %s requires accounting.storageConfig.port to be an integer from 1 to 65535", mode))
@@ -1096,7 +1102,7 @@ func validAccountingPort(value any) bool {
 }
 
 func requireAccountingValue(values map[string]any, valuePath string, expected any) error {
-	actual, found := component.GetValueByPath(values, valuePath)
+	actual, found := valuepath.Get(values, valuePath)
 	if !found || !accountingValuesEqual(actual, expected) {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"accounting-owned value %s must be %v for the selected mode (got %v)",
@@ -1298,9 +1304,18 @@ func (r *bundleRun) warnLegacyAccountingOverride(provider recipe.DataProvider) e
 			"selects only customer-managed accounting and is not recorded in recipe evidence; " +
 			"regenerate the Slurm recipe with --slurm-accounting-mode customer-managed"
 		slog.Warn(warning)
-		r.appendWarning(warning)
+		r.appendWarning(warnSlurmAccountingOverrideDeprecated, slinkySlurmComponentName, warning)
 	}
 	return nil
+}
+
+// upgradeGuidanceUnavailableWarning returns the record and console text of the
+// warning for unreadable transition records. Only the console carries err,
+// whose text can differ between runs with the same inputs.
+func upgradeGuidanceUnavailableWarning(err error) (recordMessage, consoleMessage string) {
+	recordMessage = "upgrade guidance was not added to this bundle; run aicr upgrade-check " +
+		"to review upgrade steps. A transition record could not be read"
+	return recordMessage, fmt.Sprintf("%s: %v", recordMessage, err)
 }
 
 // selectUpgradeNotes loads the recipe-bound transition records, selects the
@@ -1319,10 +1334,9 @@ func (r *bundleRun) selectUpgradeNotes(ctx context.Context, rr *recipe.RecipeRes
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, "", errors.Wrap(errors.ErrCodeTimeout, "context cancelled during upgrade record loading", ctxErr)
 		}
-		warning := fmt.Sprintf("upgrade guidance was not added to this bundle; run aicr upgrade-check "+
-			"to review upgrade steps. A transition record could not be read: %v", err)
+		recordMsg, warning := upgradeGuidanceUnavailableWarning(err)
 		slog.Warn(warning)
-		r.appendWarning(warning)
+		r.appendWarningText(warnUpgradeGuidanceUnavailable, "", recordMsg, warning)
 		return nil, "", nil
 	}
 	refs := deployer.SortComponentRefsByDeploymentOrder(rr.ComponentRefs, rr.DeploymentOrder)
@@ -1735,6 +1749,7 @@ func (r *bundleRun) runDeployer(ctx context.Context, d deployer.Deployer, recipe
 	recipeDigest := fmt.Sprintf("sha256:%x", rawDigest)
 
 	info := r.buildBundleInfo(recipeResult, output, recipeDigest)
+	withRecordedWarnings(info, recordWarnings(r.warningRecords))
 	infoSize, infoErr := bundleinfo.Write(ctx, dir, info)
 	if infoErr != nil {
 		return nil, nil, errors.PropagateOrWrap(infoErr, errors.ErrCodeInternal, "failed to write bundle info")
@@ -2603,7 +2618,7 @@ func (r *bundleRun) warnExcludedDriverInstaller(recipeResult *recipe.RecipeResul
 			"This is expected only when the driver stack is provided out-of-band or by a "+
 			"separate bundle that includes %s.", componentName, how, componentName)
 	slog.Warn(warning, "component", componentName)
-	r.appendWarning(warning)
+	r.appendWarning(warnGPUDriverInstallerExcluded, componentName, warning)
 }
 
 // aksToolkitHardeningManifest and okeToolkitHardeningManifest are the
@@ -2648,11 +2663,13 @@ func (r *bundleRun) warnExcludedToolkitHardening(ctx context.Context, recipeResu
 		warning += " To skip only the InfiniBand/RDMA host prep, keep the component and set " +
 			"nodewrightcustomizations:accelerator=generic instead."
 	}
+	recordMsg := warning
 	if err != nil {
+		recordMsg += " (gpu-operator toolkit.enabled could not be resolved)"
 		warning += fmt.Sprintf(" (gpu-operator toolkit.enabled could not be resolved: %v)", err)
 	}
 	slog.Warn(warning, "component", componentName)
-	r.appendWarning(warning)
+	r.appendWarningText(warnToolkitHardeningExcluded, componentName, recordMsg, warning)
 }
 
 // effectiveGPUOperatorToolkitEnabled returns gpu-operator's toolkit.enabled as
@@ -2764,7 +2781,7 @@ func classifySchedulingPaths(overrides map[string]any, setOverrides map[string]s
 		appendMode: make(map[string]struct{}),
 	}
 	for _, p := range paths {
-		val, hasOverlay := overlayValueAt(overrides, p)
+		val, hasOverlay := valuepath.Get(overrides, p)
 		_, hasSet := setOverrides[p]
 		if !hasOverlay && !hasSet {
 			continue
@@ -2779,15 +2796,6 @@ func classifySchedulingPaths(overrides map[string]any, setOverrides map[string]s
 		policy.appendMode[p] = struct{}{}
 	}
 	return policy
-}
-
-// overlayValueAt returns the value at the dot-notation path in the recipe
-// overlay's inline overrides, plus whether the path resolved.
-func overlayValueAt(overrides map[string]any, path string) (any, bool) {
-	if overrides == nil {
-		return nil, false
-	}
-	return component.GetValueByPath(overrides, path)
 }
 
 // isEmptyOverlayValue reports whether v is the recipe author's deliberate
@@ -3085,7 +3093,7 @@ func componentHasConfiguredStorageClass(comp *recipe.ComponentConfig, values map
 func requireNonEmptyNodeSelectors(componentName string, values map[string]any, paths []string, flagName string) error {
 	var empty []string
 	for _, path := range paths {
-		val, ok := component.GetValueByPath(values, path)
+		val, ok := valuepath.Get(values, path)
 		if !ok || !isNonEmptyMap(val) {
 			empty = append(empty, path)
 		}
@@ -3307,7 +3315,7 @@ func (r *bundleRun) warnMissingStorageClassForPVCs(ctx context.Context, recipeRe
 				ref.Name,
 				path,
 			)
-			r.appendWarning(msg)
+			r.appendWarning(warnStorageClassUnresolved, ref.Name, msg)
 			slog.Warn("component PVC storageClassName is unset",
 				"component", ref.Name,
 				"path", path,
@@ -3410,7 +3418,7 @@ func (r *bundleRun) resolveAgentgatewayExposure(componentValues map[string]map[s
 				"scope it to trusted networks unless public exposure is intended.",
 			agentgatewayComponentName, agentgatewaySourceRangesPath,
 		)
-		r.appendWarning(msg)
+		r.appendWarning(warnGatewaySourceRangesAnySource, agentgatewayComponentName, msg)
 		slog.Warn("agentgateway inference-gateway is explicitly opened via an any-source CIDR (deliberate public opt-in)",
 			"component", agentgatewayComponentName,
 			"path", agentgatewaySourceRangesPath,
@@ -3433,7 +3441,7 @@ func (r *bundleRun) resolveAgentgatewayExposure(componentValues map[string]map[s
 			ranges[i] = r
 		}
 		values[agentgatewaySourceRangesPath] = ranges
-		r.appendWarning(fmt.Sprintf(
+		r.appendWarning(warnGatewaySourceRangesDefaulted, agentgatewayComponentName, fmt.Sprintf(
 			"%s: %s was not set; defaulting the inference-gateway to private ranges (%s) so it is "+
 				"not exposed to the public internet. To allow specific public clients (e.g. a corporate VPN), "+
 				"set --set-json %s:%s='[\"<cidr>\"]'; to expose it publicly, use [\"0.0.0.0/0\"]. "+
@@ -3460,7 +3468,7 @@ func (r *bundleRun) resolveAgentgatewayExposure(componentValues map[string]map[s
 // agentgatewayServiceTypes is rejected, so a typo such as "clusterip" fails
 // bundle generation instead of rendering a Service the apiserver refuses.
 func agentgatewayServiceType(values map[string]any) (string, error) {
-	v, ok := component.GetValueByPath(values, agentgatewayServiceTypePath)
+	v, ok := valuepath.Get(values, agentgatewayServiceTypePath)
 	if !ok || v == nil {
 		return "", nil
 	}
@@ -3503,7 +3511,7 @@ func (r *bundleRun) noteAgentgatewayNonLBService(values map[string]any, serviceT
 			"%s: %s must be a list of CIDR strings (%s)",
 			agentgatewayComponentName, agentgatewaySourceRangesPath, detail))
 	case exposureScoped, exposureOpen:
-		r.appendWarning(fmt.Sprintf(
+		r.appendWarning(warnGatewaySourceRangesIgnored, agentgatewayComponentName, fmt.Sprintf(
 			"%s: %s is set but %s is %s; loadBalancerSourceRanges applies only to a LoadBalancer "+
 				"Service, so the inference-gateway renders without them. %s",
 			agentgatewayComponentName, agentgatewaySourceRangesPath, agentgatewayServiceTypePath, serviceType,
@@ -3513,7 +3521,7 @@ func (r *bundleRun) noteAgentgatewayNonLBService(values map[string]any, serviceT
 			"serviceType", serviceType,
 		)
 	case exposureUnset:
-		r.appendWarning(fmt.Sprintf(
+		r.appendWarning(warnGatewaySourceRangesNotDefaulted, agentgatewayComponentName, fmt.Sprintf(
 			"%s: %s is %s, so the inference-gateway Service is not a LoadBalancer and %s does not apply; "+
 				"the private-by-default source ranges are not injected. %s",
 			agentgatewayComponentName, agentgatewayServiceTypePath, serviceType, agentgatewaySourceRangesPath,
@@ -3533,7 +3541,7 @@ func (r *bundleRun) noteAgentgatewayNonLBService(values map[string]any, serviceT
 // scopes the LoadBalancer. The detail string is populated only for
 // exposureInvalid to explain why the value was rejected. See #1373.
 func classifyAgentgatewaySourceRanges(values map[string]any, path string) (agentgatewayExposure, string) {
-	v, ok := component.GetValueByPath(values, path)
+	v, ok := valuepath.Get(values, path)
 	if !ok || v == nil {
 		return exposureUnset, ""
 	}
@@ -3580,7 +3588,7 @@ func storageClassPathHasPVCSpec(values map[string]any, path string) bool {
 		return false
 	}
 
-	parent, ok := component.GetValueByPath(values, parentPath)
+	parent, ok := valuepath.Get(values, parentPath)
 	if !ok || parent == nil {
 		return false
 	}
@@ -3597,7 +3605,7 @@ func storageClassPathParent(path string) (string, bool) {
 }
 
 func hasConfiguredStorageClass(values map[string]any, path string) bool {
-	value, ok := component.GetValueByPath(values, path)
+	value, ok := valuepath.Get(values, path)
 	if !ok || value == nil {
 		return false
 	}
@@ -3608,31 +3616,54 @@ func hasConfiguredStorageClass(values map[string]any, path string) bool {
 	return true
 }
 
-func (r *bundleRun) appendWarning(warning string) {
-	if !strings.HasPrefix(warning, "Warning: ") {
-		warning = "Warning: " + warning
+// warningNotePrefix starts every warning line in the deployment notes.
+const warningNotePrefix = "Warning: "
+
+// appendWarning adds a warning to the deployment notes and to the warnings
+// bundle-info.yaml records. component is the one recipe component to inspect
+// or change to clear it, or "" for a bundle-wide warning.
+func (r *bundleRun) appendWarning(code warningCode, component, message string) {
+	r.appendWarningText(code, component, message, message)
+}
+
+// appendWarningText is appendWarning for a warning whose console text carries
+// detail, such as an error string, that would make the record differ between
+// runs with the same inputs.
+func (r *bundleRun) appendWarningText(code warningCode, component, recordMessage, consoleMessage string) {
+	if !strings.HasPrefix(consoleMessage, warningNotePrefix) {
+		consoleMessage = warningNotePrefix + consoleMessage
 	}
-	r.warnings = append(r.warnings, warning)
+	r.warnings = append(r.warnings, consoleMessage)
+	r.warningRecords = append(r.warningRecords, bundleinfo.Warning{
+		Code:      string(code),
+		Component: component,
+		Message:   recordMessage,
+	})
 }
 
 // runComponentValidations executes all component-specific validations registered in the registry.
 // Collects warnings and errors based on validation severity. The iteration
-// itself lives in validations.RunComponentValidations so the SDK bundle path
-// (Client.BundleComponents) runs the identical preflight.
+// itself lives in validations.RunComponentValidationFindings, which the SDK
+// bundle path (Client.BundleComponents) reaches through
+// validations.RunComponentValidations, so both run the identical preflight.
 func (r *bundleRun) runComponentValidations(ctx context.Context, recipeResult *recipe.RecipeResult) error {
 	if r.Config == nil {
 		return nil
 	}
 
-	warnings, err := validations.RunComponentValidations(ctx, recipeResult, r.Config)
+	findings, err := validations.RunComponentValidationFindings(ctx, recipeResult, r.Config)
 
-	// Collect warnings (prepend "Warning: " if not already present) —
-	// including any gathered before a blocking error.
-	for _, warning := range warnings {
-		r.appendWarning(warning)
-	}
+	// Collect warnings, including any gathered before a blocking error.
+	r.recordValidationFindings(findings)
 
 	return err
+}
+
+// recordValidationFindings adds each validation finding as a warning.
+func (r *bundleRun) recordValidationFindings(findings []validations.Finding) {
+	for _, f := range findings {
+		r.appendWarning(validationWarningCode(f), f.Component, f.Message)
+	}
 }
 
 // componentValidationError preserves an already-coded validation failure
@@ -4832,7 +4863,7 @@ func (r *bundleRun) warnDRAEvictionLabelDerived(draNames []string, label config.
 			label.Value,
 			draNodeLabelerComponentName,
 		)
-		r.appendWarning(msg)
+		r.appendWarning(warnDRAEvictionLabelDerived, name, msg)
 		slog.Warn("DRA kubelet plugin label derived by dra-node-labeler",
 			"component", name,
 			"label", label.String(),
@@ -4863,7 +4894,7 @@ func (r *bundleRun) warnDRAEvictionNodeLabelRequired(draNames []string, label co
 			label.Key,
 			label.Value,
 		)
-		r.appendWarning(msg)
+		r.appendWarning(warnDRAEvictionLabelRequired, name, msg)
 		slog.Warn("DRA kubelet plugin requires a node label",
 			"component", name,
 			"label", label.String(),
@@ -4903,7 +4934,7 @@ func (r *bundleRun) warnDRAEvictionNotConfigured(
 			"AICR did not configure automatic eviction for %s: no DRA eviction node label is set, so the kubelet plugin is not descheduled before a GPU driver container restart. The plugin runs on every accelerated node and needs no extra node label. On a driver upgrade the module unload can fail with \"failed to uninstall nvidia driver components\"; on an unchanged-config restart the stale driver rootfs is unmounted underneath the running plugin, which upstream documents as leaving NodePrepareResources unable to build CDI specs for full-GPU allocation, with no error at restart time. Set --dra-eviction-node-label (or scheduling.draEvictionNodeLabel) to opt in; the bundle then carries dra-node-labeler, which applies the label from GFD's nvidia.com/gpu.present, so no node-pool labeling is needed (pass --set dra-node-labeler:enabled=false to provision it yourself)",
 			name,
 		)
-		r.appendWarning(msg)
+		r.appendWarning(warnDRAEvictionNotConfigured, name, msg)
 		slog.Warn("DRA kubelet-plugin eviction not configured",
 			"component", name,
 		)

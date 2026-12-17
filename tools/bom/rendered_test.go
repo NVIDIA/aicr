@@ -24,10 +24,10 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bom"
-	pkgcomponent "aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm"
+	"aicr.run/pkg/valuepath"
 )
 
 var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a", 64)
@@ -103,7 +103,7 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 		return []byte(f.probeOut), nil
 	}
 	value := func(valuePath, def string) string {
-		if v, ok := pkgcomponent.GetValueByPath(in.Values, valuePath); ok {
+		if v, ok := valuepath.Get(in.Values, valuePath); ok {
 			if s, ok := v.(string); ok {
 				return s
 			}

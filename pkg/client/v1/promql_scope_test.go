@@ -25,10 +25,10 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	aicr "aicr.run/pkg/client/v1"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/recipetest"
+	"aicr.run/pkg/valuepath"
 )
 
 // TestBundleComponents_PromQLScrapeScopeParity pins that the SDK values path
@@ -113,8 +113,8 @@ func TestBundleComponents_PromQLScrapeScopeParity(t *testing.T) {
 				recipetest.FixtureSMNamespaceSelectorPath, recipetest.FixturePMNamespaceSelectorPath,
 				recipetest.FixtureSMSelectorPath, recipetest.FixturePMSelectorPath, recipetest.FixtureScrapeClassesPath,
 			} {
-				sdk, sdkOK := component.GetValueByPath(sdkValues, path)
-				bundle, bundleOK := component.GetValueByPath(bundleValues, path)
+				sdk, sdkOK := valuepath.Get(sdkValues, path)
+				bundle, bundleOK := valuepath.Get(bundleValues, path)
 				if !sdkOK || !bundleOK || !reflect.DeepEqual(sdk, bundle) {
 					t.Errorf("%s: SDK %v (set %v), bundle %v (set %v); want both set and equal", path, sdk, sdkOK, bundle, bundleOK)
 				}

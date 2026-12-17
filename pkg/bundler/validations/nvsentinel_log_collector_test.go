@@ -370,6 +370,12 @@ func TestCheckNVSentinelLogCollectorCoherent(t *testing.T) {
 			want:         []string{wantEnabledType},
 		},
 		{
+			name:          "collector toggle that is not a boolean but Helm treats as true, dryRun dynamic",
+			recipeResult:  recipeOf(remediation(), with(collector(), "enabled", "yes"), operator),
+			bundlerConfig: dynamic("global.dryRun"),
+			want:          []string{wantDynamic},
+		},
+		{
 			name: "file server on another Service port",
 			recipeResult: func() *recipe.RecipeResult {
 				r := recipeOf(withServer(remediation()),
@@ -544,6 +550,9 @@ func TestCheckNVSentinelFileServerStorageClass(t *testing.T) {
 			"global": map[string]any{"inclusterFileServer": map[string]any{"enabled": false}}})},
 		{name: "persistence off renders no claim", rr: result(absent, fileServer(map[string]any{
 			"persistence": map[string]any{"enabled": false}}))},
+		{name: "persistence on by a non-bool value Helm treats as true needs a class",
+			rr:       result(absent, fileServer(map[string]any{"persistence": map[string]any{"enabled": "true"}})),
+			wantErrs: []string{"found no default StorageClass"}},
 		{name: "nvsentinel disabled", rr: result(absent, fileServer(nil)), cfg: set("enabled", "false")},
 		{name: "default StorageClass present", rr: result(recipe.DefaultStorageClassStatePresent, fileServer(nil))},
 		{name: "no evidence warns", rr: result("", fileServer(nil)),

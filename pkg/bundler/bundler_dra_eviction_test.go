@@ -707,6 +707,7 @@ func TestWarnDRAEvictionNodeLabelRequired(t *testing.T) {
 			if got == "" {
 				t.Fatalf("missing DRA node-label warning; warnings = %v", r.warnings)
 			}
+			wantRecordFor(t, r, "kubelet plugin only on nodes labeled", warnDRAEvictionLabelRequired, draRefName(t, tt.refs))
 			wantCount := tt.wantCount
 			if wantCount == 0 {
 				wantCount = 1
@@ -846,6 +847,9 @@ func TestWarnDRAEvictionNotConfigured(t *testing.T) {
 			if found != tt.wantWarning {
 				t.Errorf("opt-out warning present = %v, want %v; warnings = %v", found, tt.wantWarning, r.warnings)
 			}
+			if found {
+				wantRecordFor(t, r, "did not configure automatic eviction", warnDRAEvictionNotConfigured, draComponentName)
+			}
 		})
 	}
 }
@@ -946,6 +950,9 @@ func TestWarnDRAEvictionNotConfigured_OCPAndMixedOperators(t *testing.T) {
 			if optOut != tt.wantWarning {
 				t.Errorf("opt-out warning = %v, want %v; warnings = %v", optOut, tt.wantWarning, r.warnings)
 			}
+			if optOut {
+				wantRecordFor(t, r, "did not configure automatic eviction", warnDRAEvictionNotConfigured, draRefName(t, tt.refs))
+			}
 			// The placement warning belongs to the opt-in path only; it must
 			// never accompany the opt-out warning.
 			if placement {
@@ -953,4 +960,20 @@ func TestWarnDRAEvictionNotConfigured_OCPAndMixedOperators(t *testing.T) {
 			}
 		})
 	}
+}
+
+// draRefName returns the one DRA driver component in refs, the component a
+// DRA warning is recorded under.
+func draRefName(t *testing.T, refs []recipe.ComponentRef) string {
+	t.Helper()
+	var names []string
+	for _, ref := range refs {
+		if strings.HasPrefix(ref.Name, draComponentName) {
+			names = append(names, ref.Name)
+		}
+	}
+	if len(names) != 1 {
+		t.Fatalf("want exactly one DRA driver component in %+v, got %v", refs, names)
+	}
+	return names[0]
 }

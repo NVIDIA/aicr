@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1648,12 +1649,12 @@ func TestObserveValuePath(t *testing.T) {
 	tests := []struct {
 		name  string
 		path  string
-		state PathState
+		state valuepath.State
 	}{
-		{name: "present", path: "driver.enabled", state: PathPresent},
-		{name: "explicit null is present", path: "driver.null", state: PathPresent},
-		{name: "absent", path: "driver.version", state: PathAbsent},
-		{name: "blocked", path: "blocked.child", state: PathBlocked},
+		{name: "present", path: "driver.enabled", state: valuepath.Present},
+		{name: "explicit null is present", path: "driver.null", state: valuepath.Present},
+		{name: "absent", path: "driver.version", state: valuepath.Absent},
+		{name: "blocked", path: "blocked.child", state: valuepath.Blocked},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2075,9 +2076,9 @@ func TestValidateProfileValuesRejectsInvalidBaseline(t *testing.T) {
 		},
 		{
 			// A null ancestor is the case the inline and hydrated checks cannot
-			// split between them: inline it observes as PathBlocked, and
+			// split between them. Inline it observes as valuepath.Blocked, and
 			// mergeValues deletes a nil-valued key, so the hydrated observation
-			// is PathAbsent. Deferring either state to the other check lets the
+			// is valuepath.Absent. Deferring either state to the other check lets the
 			// artifact through with driver.version inherited from the baseline.
 			name: "owned path shadowed by a null ancestor in overrides",
 			result: &RecipeResult{

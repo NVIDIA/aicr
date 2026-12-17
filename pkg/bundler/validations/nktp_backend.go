@@ -20,9 +20,10 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 const nktpLGTMEnabledPath = "otel-lgtm.enabled"
@@ -76,7 +77,7 @@ func CheckNKTPExportersHaveBackend(ctx context.Context, componentName string, re
 		if len(dynamicPathIntersections(bundlerConfig, keys, []string{path})) > 0 {
 			continue
 		}
-		v, ok := component.GetValueByPath(values, path)
+		v, ok := valuepath.Get(values, path)
 		if s, isString := v.(string); !ok || v == nil || (isString && strings.TrimSpace(s) == "") {
 			unset = append(unset, path)
 		}
@@ -110,5 +111,5 @@ func nktpLGTMEnabled(values map[string]any) bool {
 	if !present {
 		return true
 	}
-	return helmTruthy(enabled)
+	return helm.Truthy(enabled)
 }

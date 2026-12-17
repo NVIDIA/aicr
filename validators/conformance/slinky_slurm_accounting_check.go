@@ -22,10 +22,10 @@ import (
 	"strings"
 	"time"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	v1 "aicr.run/pkg/validator/v1"
+	"aicr.run/pkg/valuepath"
 	"aicr.run/validators"
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -86,7 +86,7 @@ func slurmAccountingEnabled(input *v1.ValidationInput) (bool, error) {
 		if ref.Name != slinkySlurmComponent || !ref.IsEnabled() {
 			continue
 		}
-		value, found := component.GetValueByPath(ref.Overrides, "accounting.enabled")
+		value, found := valuepath.Get(ref.Overrides, "accounting.enabled")
 		if !found {
 			// Recipes created before typed accounting was introduced do not
 			// carry this override. Preserve their original health behavior.
