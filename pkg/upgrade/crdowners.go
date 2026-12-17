@@ -26,8 +26,8 @@ import (
 // all the same. A run that never asked for a cluster gives the at-risk
 // section's reason. The rest are composed as the check runs: a bundle built for
 // another deployer, a manifest file that does not render, a flux release that
-// takes values through valuesFrom, and a read that failed, which carries its
-// error.
+// takes values through valuesFrom, a flux recipe component with no namespace,
+// and a read that failed, which carries its error.
 const (
 	CRDOwnersDeclined       = "the CRD owner check runs with the at-risk scan, which was explicitly turned off"
 	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
@@ -50,7 +50,9 @@ const (
 // those an upstream chart or a Kustomize build carries. A manifest file that
 // does not render leaves the check unrun, as does a flux release that takes
 // values through valuesFrom, from a ConfigMap or Secret that helm-controller
-// reads only when it reconciles the release.
+// reads only when it reconciles the release, and a flux recipe component with
+// no namespace, which helm-controller renders in the bundle's Flux namespace,
+// a setting the recipe does not record.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.
