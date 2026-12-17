@@ -966,7 +966,7 @@ metadata:
   it, in `results.environment.extra.artifacts`, with the same
   `inventoryDigest` and `bindingsDigest` as the recipe's
   `metadata.artifacts` when the recipe was resolved under the same inventory
-  and bindings. Without an inventory it is absent.
+  and bindings. Without an inventory, `artifacts` is absent.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
