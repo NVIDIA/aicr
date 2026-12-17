@@ -97,6 +97,15 @@ the load is applied, so today they are run-elapsed times and not the recovery
 time after a disruptive action. A condition on them is a condition on the
 whole run.
 
+The two also carry the **same** quantity once a pod has become ready: the
+seconds that passed before the first Ready transition. `readySeconds` is
+therefore not the time anything spent ready, and `readySeconds >= 30` asserts
+that the workload took at least thirty seconds to come up, not that it stayed
+up for thirty. Before any Ready transition the two diverge: `unreadySeconds`
+is the elapsed run so far, and `readySeconds` is absent, which no condition
+satisfies. Prefer `transitions` where what you mean is that readiness was
+observed at all.
+
 ### Runners
 
 The runner type is not catalog data: a scenario is executable only if this

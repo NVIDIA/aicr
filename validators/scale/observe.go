@@ -467,6 +467,12 @@ func (o *podObserver) recordReady(state *podState, pod *corev1.Pod) {
 // first Ready transition, and stays the whole elapsed time when none came.
 // The record and the verdict read this separately, so the elapsed time is
 // fixed at the first read rather than recomputed per call.
+//
+// Once ready, readySeconds carries that same quantity, because the counter
+// is frozen at the transition: neither field is the time anything spent
+// ready. The names are provisional (see recipes/validators/README.md), and
+// the duplication is deliberate rather than a missing second measurement --
+// nothing here observes one.
 func (o *podObserver) reading() reading {
 	o.mu.Lock()
 	defer o.mu.Unlock()

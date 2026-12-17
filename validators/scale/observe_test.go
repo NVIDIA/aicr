@@ -520,3 +520,51 @@ func TestAReopenedWatchContinuesFromTheStartingVersion(t *testing.T) {
 		second.Stop()
 	}
 }
+
+// TestReadinessFieldsCarryTheSameQuantity pins what readySeconds and
+// unreadySeconds actually report, because the pair reads like two
+// measurements and is one. Both are the seconds before the first Ready
+// transition; neither is the time anything spent ready. A reader who
+// assumes otherwise writes a condition that means the opposite of what
+// they intended, and the catalog cannot catch it.
+func TestReadinessFieldsCarryTheSameQuantity(t *testing.T) {
+	t.Run("ready: both report the time until the transition", func(t *testing.T) {
+		// firstPod: a complete observation that saw no pod reports no
+		// field at all, which is the emptiness guard, not this quantity.
+		o := &podObserver{
+			pods: map[string]*podState{}, complete: true,
+			counters: map[string]float64{}, firstPod: time.Now(),
+		}
+		// Started 10s ago, ready 8s ago: ready for 8s, unready for 2s.
+		o.started = time.Now().Add(-10 * time.Second)
+		o.readySeen = true
+		o.counters["readySeconds"] = 2
+
+		got := o.reading()
+		if got.fields["unreadySeconds"] != 2 {
+			t.Errorf("unreadySeconds = %v, want 2 (the seconds before ready, not the 8 spent ready)",
+				got.fields["unreadySeconds"])
+		}
+		if got.fields["readySeconds"] != got.fields["unreadySeconds"] {
+			t.Errorf("readySeconds = %v and unreadySeconds = %v; they are one quantity, so a test "+
+				"pinning them apart would hide that from a catalog author",
+				got.fields["readySeconds"], got.fields["unreadySeconds"])
+		}
+	})
+
+	t.Run("never ready: readySeconds is absent, which no condition satisfies", func(t *testing.T) {
+		o := &podObserver{
+			pods: map[string]*podState{}, complete: true,
+			counters: map[string]float64{}, firstPod: time.Now(),
+		}
+		o.started = time.Now().Add(-3 * time.Second)
+
+		got := o.reading()
+		if _, ok := got.fields["readySeconds"]; ok {
+			t.Error("readySeconds is present without a Ready transition; a ceiling on it would be met")
+		}
+		if got.fields["unreadySeconds"] < 3 {
+			t.Errorf("unreadySeconds = %v, want the whole elapsed run (>= 3)", got.fields["unreadySeconds"])
+		}
+	})
+}
