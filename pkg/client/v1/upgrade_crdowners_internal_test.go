@@ -27,7 +27,6 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundleconfig "aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -1012,7 +1011,7 @@ func appendFile(t *testing.T, name, text string) {
 // fluxTarget writes a recipe whose manifest-only example-crds component has
 // one pre and one post manifest file and installCRDs set false, and returns
 // what the check reads for a Flux target: the recipe itself or, with bundled,
-// the Flux bundle built from it.
+// the Flux bundle built from it by AICR fluxBundleVersion.
 func fluxTarget(t *testing.T, client *Client, bundled bool) string {
 	t.Helper()
 	recipePath := filepath.Join(t.TempDir(), "to.yaml")
@@ -1033,7 +1032,8 @@ func fluxTarget(t *testing.T, client *Client, bundled bool) string {
 	}
 	dir := t.TempDir()
 	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
-		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerFlux)), OutputDir: dir,
+		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerFlux),
+			bundleconfig.WithVersion(fluxBundleVersion)), OutputDir: dir,
 	})
 	if err != nil || artifact.HasErrors() {
 		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
@@ -1041,11 +1041,17 @@ func fluxTarget(t *testing.T, client *Client, bundled bool) string {
 	return dir
 }
 
-const fluxPreManifest = "components/example-crds/manifests/crds-pre.yaml"
+const (
+	fluxPreManifest = "components/example-crds/manifests/crds-pre.yaml"
+	// fluxBundleVersion differs from the client's version, so a bundle
+	// target is seen to render with the chart version its Chart.yaml records.
+	fluxBundleVersion = "v4.5.6"
+)
 
 // A Flux target renders each release's files in the context helm-controller
-// renders them in: the release's chart name (-pre for the pre-manifests),
-// the AICR build's chart version, the release namespace, and Helm's default.
+// renders them in: the release's chart name (-pre for the pre-manifests), the
+// chart version (the AICR build's for a recipe, the bundle's Chart.yaml for a
+// bundle), the release namespace, and Helm's default.
 func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 	t.Parallel()
 
@@ -1053,14 +1059,14 @@ func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 		"apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
 		"metadata:\n  name: {{ .Chart.Name }}.{{ .Chart.Version }}.{{ .Release.Namespace }}.example.io\n{{- end }}\n")
 	for _, bundled := range []bool{false, true} {
-		name := "recipe"
+		name, version := "recipe", "1.2.3"
 		if bundled {
-			name = "bundle"
+			name, version = "bundle", "4.5.6"
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+			f := &fakeCluster{version: "v1.2.3", source: manifestSource(t, map[string][]byte{
 				fluxPreManifest: contextual, crdsOnlyManifest: contextual})}
 			client := f.client(t)
 			to := fluxTarget(t, client, bundled)
@@ -1072,7 +1078,6 @@ func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 			if !report.CRDOwners.Checked || len(f.crdOpts) != 1 {
 				t.Fatalf("CRDOwners = %+v after %d reads, want checked", report.CRDOwners, len(f.crdOpts))
 			}
-			version := deployer.NormalizeChartVersion(client.version)
 			got := make([]string, 0, len(f.crdOpts[0].Owners))
 			for _, owner := range f.crdOpts[0].Owners {
 				got = append(got, owner.Name)
@@ -1110,7 +1115,7 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release"},
 		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name"},
 		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release"},
-		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "cannot be read"},
+		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name"},
 		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
 			remove: true, wantReason: "holds no Chart.yaml"},
 		{name: "bundle with an unparsable Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,

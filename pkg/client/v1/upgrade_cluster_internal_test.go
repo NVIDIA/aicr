@@ -90,6 +90,9 @@ type fakeCluster struct {
 	// source is where the client reads recipe data; the zero value is the
 	// embedded catalog.
 	source *RecipeSourceOption
+	// version is the build version the client stamps; empty leaves it
+	// unset.
+	version string
 
 	// onScan runs inside the scan, which is the only place a test can make
 	// the caller's context die while the scan is the operation in flight.
@@ -130,7 +133,11 @@ func (f *fakeCluster) client(t *testing.T) *Client {
 	if f.source != nil {
 		source = *f.source
 	}
-	client, err := newClientWithContextAndDependencies(context.Background(), deps, WithRecipeSource(source))
+	opts := []Option{WithRecipeSource(source)}
+	if f.version != "" {
+		opts = append(opts, WithVersion(f.version))
+	}
+	client, err := newClientWithContextAndDependencies(context.Background(), deps, opts...)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
