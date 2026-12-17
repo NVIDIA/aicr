@@ -21,8 +21,8 @@ the impersonation binding is scoped to the same repository.
 
 ## Who depends on it
 
-Destroying or renaming the pool, provider, or service account breaks all of
-these. They are hardcoded references, not module inputs:
+These consumers depend on the pool, provider or service account by default.
+The two evidence workflows support [repository overrides](../../docs/contributor/evidence-dashboard-publish.md#deployment-settings).
 
 - `.github/workflows/uat-gcp.yaml`
 - `.github/workflows/uat-janitor.yaml`

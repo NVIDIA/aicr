@@ -61,24 +61,54 @@ They can also run with
 `node --test pkg/corroborate/testdata/renderer-services.test.cjs`; renderer layout is
 checked manually in a browser.
 
+## Deployment settings
+
+Set repository variables under **Settings → Secrets and variables → Actions → Variables**.
+Unset or empty values keep the defaults below. Ingest and the dashboard use
+the same bucket and Workload Identity Federation (WIF) provider. These
+settings do not change TestGrid or the OCI registry.
+
+| Repository variable | Default | Purpose |
+| --- | --- | --- |
+| `EVIDENCE_BUCKET` | `aicr-testgrid-staging` | Bare GCS bucket name. Both workflows use the `results/` prefix. |
+| `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
+| `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
+| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Reserve `evidence-read` or a name ending in `-evidence-read` for this role. |
+| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. |
+| `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
+| `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
+| `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
+| `EVIDENCE_COMMIT_BASE_URL` | `https://github.com/NVIDIA/aicr/commit/` | The renderer appends the commit SHA. Set this separately from the project URL. |
+
+For example, to use `lab-results` with `lab.example.org`, grant
+`lab-evidence-read@lab-project.iam.gserviceaccount.com` only
+`roles/storage.objectViewer` on that bucket. Grant a separate writer access
+to sync runs. Restrict WIF impersonation to the canonical repository and
+trusted refs. Set the bucket, provider and both account variables together.
+Configure DNS and the Pages custom domain before setting
+`EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
+provision resources, move historical evidence or change Pages settings.
+
+Both generator runs use the same [link flags](https://github.com/NVIDIA/aicr/blob/main/tools/corroborate/README.md#usage).
+The generator writes them to `data/index.json` under `meta.links`. They
+affect presentation only. Older indexes without `commitBase` use the GitHub
+link followed by `/commit/`.
+
 ## Identity and fork safety
 
 Two jobs, neither holding the other's scope:
 
 - **`build`** authenticates to GCS with a **read-only** (`objectViewer`)
-  identity impersonated through the existing `github-actions-pool` WIF
-  federation, syncs the tree, runs the generator, and uploads the Pages
+  identity through WIF, syncs the tree, runs the generator, and uploads the Pages
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
-  The read SA (`evidence-read@eidosx`, provisioned by
-  `infra/uat-gcp-account/evidence-dashboard.tf`) is deliberately **not** the
-  shared project-wide `github-actions@eidosx` SA and **not** the GP2
-  `evidence-publish` write SA; a Pages publish must never run with GCS write or
-  admin scope.
+  Before authentication, the build requires a reader account name and
+  ingest rejects reader names. Cloud IAM enforces the actual permissions.
+  `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
+  access to the evidence bucket.
 - **`deploy`** holds `pages: write` + `id-token: write` and deploys the
   artifact to the `github-pages` environment. It holds **no** GCS credentials,
-  and additionally runs only on `refs/heads/main` — a `workflow_dispatch` run
-  on a branch still builds (a preview) but never publishes a branch build over
-  the single live site.
+  and runs only on `refs/heads/main`. A branch dispatch cannot deploy, even
+  if the configured provider lets the build read evidence.
 
 Every job is gated `if: github.repository == 'nvidia/aicr'`, so a fork never
 obtains GCS credentials or Pages write.
@@ -96,7 +126,7 @@ in `merge-gate.yaml`.
 
 ## Forward limitations
 
-- The read SA's impersonation is repository-scoped (the shared
+- The default read SA's impersonation is repository-scoped (the shared
   `github-actions-pool` provider, owned by `infra/gcp-shared`, maps only
   the repository attribute). It is least-privilege on the resource side
   (`objectViewer` on one bucket). Tightening the subject condition further
@@ -107,7 +137,3 @@ in `merge-gate.yaml`.
   into `meta.json` at ingest time. `pkg/corroborate`'s loader delegates to
   the shared `pkg/evidence/allowlist` parser, so it reads the canonical
   `identityPattern`/`source` schema directly (#1505).
-- The Pages site is served at the custom domain `validation.aicr.run`: the
-  publish workflow reasserts it on every run by writing a `CNAME` file into
-  the site artifact (a deploy whose artifact omits `CNAME` would otherwise
-  silently clear the setting).

@@ -56,6 +56,13 @@ The Go pieces:
   — the CI driver with two triggers (below) and a fork-safe split between
   the credential-free verify job and the credentialed publish job.
 
+By default, `publish` writes to `gs://aicr-testgrid-staging/results` as
+`github-actions@eidosx.iam.gserviceaccount.com`. Set `EVIDENCE_BUCKET`,
+`EVIDENCE_WIF_PROVIDER` and `EVIDENCE_WRITE_SERVICE_ACCOUNT` in the
+[deployment settings](evidence-dashboard-publish.md#deployment-settings).
+Ingest rejects dashboard reader accounts before authentication. Only the
+canonical repository can publish, and only after `verify` produces a tree.
+
 ## Triggers
 
 1. **Push to `recipes/evidence/**`** — community and partner pointers
@@ -246,6 +253,3 @@ personal emails cannot be reintroduced by accident.
   `recipes/evidence/<recipe>/<src>/<digest>.yaml` (the
   `<recipe>/<src>/*.yaml` glob in `pkg/evidence/verifier/discover.go`); a
   flat `recipes/evidence/<recipe>.yaml` is rejected as an unexpected root file.
-- The publish job writes to `gs://aicr-testgrid-staging/results` using the
-  shared eidosx WIF service account from `uat-gcp.yaml`. GP3 will replace
-  it with a dedicated `objectCreator`-only identity scoped to that prefix.

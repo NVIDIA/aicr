@@ -26,10 +26,9 @@
 #
 # Fork safety, per hippo:reviewer-cicd norms: verification runs in a job
 # that holds NO bucket-write credentials; the credentialed publish job
-# runs only on the canonical repo (never a fork) in a separate job. It
-# reuses the eidosx WIF provider + service account from uat-gcp.yaml and
-# writes to the existing aicr-testgrid-staging bucket under a results/
-# prefix. GP3 will swap in a dedicated objectCreator-only SA.
+# runs only on the canonical repo (never a fork) in a separate job.
+# Ingest and dashboard builds share the bucket and WIF provider, not the
+# service account. See docs/contributor/evidence-dashboard-publish.md.
 
 name: "Evidence: Ingest"
 
@@ -166,15 +165,7 @@ jobs:
 
   # ---------------------------------------------------------------------
   # Job 2: publish to GCS. Separate job that holds the GCP credentials —
-  # the verify job above holds none. Reuses the WIF provider + service
-  # account from uat-gcp.yaml (eidosx project) and writes to the existing
-  # aicr-testgrid-staging bucket under its own results/ prefix, which does
-  # not collide with the bucket's other top-level paths (config, grid/,
-  # groups/, queue/, summary/, tabs/).
-  #
-  # GP3 hardening: swap GCP_WIF_SERVICE_ACCOUNT for a dedicated
-  # objectCreator-only identity scoped to gs://aicr-testgrid-staging/results
-  # rather than the shared github-actions@eidosx SA.
+  # the verify job above holds none. Only the results/ prefix is managed.
   # ---------------------------------------------------------------------
   publish:
     name: Publish to GCS
@@ -188,10 +179,23 @@ jobs:
       contents: read
       id-token: write  # WIF only; no bucket creds in the verify job
     env:
-      GCP_WIF_PROVIDER: "projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider"
-      GCP_WIF_SERVICE_ACCOUNT: "github-actions@eidosx.iam.gserviceaccount.com"
-      BUCKET: "aicr-testgrid-staging"
+      GCP_WIF_PROVIDER: ${{ vars.EVIDENCE_WIF_PROVIDER || 'projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider' }}
+      GCP_WIF_SERVICE_ACCOUNT: ${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}
+      BUCKET: ${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}
     steps:
+      - name: Check evidence destination
+        run: |
+          set -euo pipefail
+          if [[ ! "$BUCKET" =~ ^[a-z0-9][a-z0-9._-]+[a-z0-9]$ ]]; then
+            echo "::error::EVIDENCE_BUCKET must be a bare bucket name"
+            exit 1
+          fi
+          if [[ ! "$GCP_WIF_SERVICE_ACCOUNT" =~ ^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$ ||
+                "$GCP_WIF_SERVICE_ACCOUNT" =~ (^|-)evidence-read@ ]]; then
+            echo "::error::EVIDENCE_WRITE_SERVICE_ACCOUNT must be a writer email, not a dashboard reader"
+            exit 1
+          fi
+
       - name: Download evidence tree
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:

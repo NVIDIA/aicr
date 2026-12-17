@@ -15,12 +15,15 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -31,6 +34,7 @@ var shaPinned = regexp.MustCompile(`@[0-9a-fA-F]{40}$`)
 
 // workflowPath is the GP5 Pages publish workflow relative to this package.
 const workflowPath = "../../.github/workflows/evidence-dashboard-publish.yaml"
+const ingestPath = "../../.github/workflows/evidence-ingest.yaml"
 
 // siteDir is the generator output dir the workflow publishes as the Pages
 // artifact; the build step's -out and upload-pages-artifact path must agree.
@@ -48,6 +52,7 @@ type publishWorkflow struct {
 
 type workflowJob struct {
 	If          string            `yaml:"if"`
+	Needs       string            `yaml:"needs"`
 	Permissions map[string]string `yaml:"permissions"`
 	Environment struct {
 		Name string `yaml:"name"`
@@ -57,14 +62,23 @@ type workflowJob struct {
 }
 
 type workflowStep struct {
-	Uses string            `yaml:"uses"`
-	Run  string            `yaml:"run"`
-	With map[string]string `yaml:"with"`
+	Name            string            `yaml:"name"`
+	If              string            `yaml:"if"`
+	ContinueOnError string            `yaml:"continue-on-error"`
+	Env             map[string]string `yaml:"env"`
+	Uses            string            `yaml:"uses"`
+	Run             string            `yaml:"run"`
+	With            map[string]string `yaml:"with"`
 }
 
 func loadPublishWorkflow(t *testing.T) publishWorkflow {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Clean(workflowPath))
+	return loadWorkflow(t, workflowPath)
+}
+
+func loadWorkflow(t *testing.T, path string) publishWorkflow {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatalf("read workflow: %v", err)
 	}
@@ -182,44 +196,112 @@ func stepWritesTo(run, dir string) bool {
 	return false
 }
 
-// TestPublishWorkflowReadOnlyIdentity asserts the build job authenticates to
-// GCS with a read-only identity — not the GP2 write SA, not the shared
-// project-wide SA.
-func TestPublishWorkflowReadOnlyIdentity(t *testing.T) {
-	wf := loadPublishWorkflow(t)
-
-	build := wf.job(t, "build")
-	sa := build.Env["GCS_READ_SERVICE_ACCOUNT"]
-	if sa == "" {
-		t.Fatal("build job missing GCS_READ_SERVICE_ACCOUNT env")
+func TestEvidenceWorkflowDestinations(t *testing.T) {
+	build := loadPublishWorkflow(t).job(t, "build")
+	publish := loadWorkflow(t, ingestPath).job(t, "publish")
+	if build.Env["DASHBOARD_DOMAIN"] != "${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}" {
+		t.Error("unexpected Pages domain setting")
 	}
-	// Must be the dedicated read SA.
-	if !strings.Contains(sa, "evidence-read@") {
-		t.Errorf("read SA = %q, want an evidence-read@ identity", sa)
-	}
-	// The shared project-wide SA and the GP2 publish SA are forbidden here:
-	// a Pages publish must never run with write/admin GCS scope.
-	for _, forbidden := range []string{
-		"github-actions@eidosx",
-		"evidence-publish@eidosx",
+	for _, tt := range []struct {
+		name, account, setting string
+		job                    workflowJob
+	}{
+		{"reader", "GCS_READ_SERVICE_ACCOUNT", "${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}", build},
+		{"writer", "GCP_WIF_SERVICE_ACCOUNT", "${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}", publish},
 	} {
-		if strings.Contains(sa, forbidden) {
-			t.Errorf("read SA %q must not reference the privileged identity %q", sa, forbidden)
-		}
-	}
-
-	// The auth step must impersonate exactly this env var, not a literal.
-	var authed bool
-	for _, step := range build.Steps {
-		if strings.HasPrefix(step.Uses, "google-github-actions/auth@") {
-			authed = true
-			if got := step.With["service_account"]; got != "${{ env.GCS_READ_SERVICE_ACCOUNT }}" {
-				t.Errorf("auth service_account = %q, want ${{ env.GCS_READ_SERVICE_ACCOUNT }}", got)
+		t.Run(tt.name, func(t *testing.T) {
+			for key, want := range map[string]string{
+				"BUCKET":           "${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}",
+				"GCP_WIF_PROVIDER": "${{ vars.EVIDENCE_WIF_PROVIDER || 'projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider' }}",
+				tt.account:         tt.setting,
+			} {
+				if got := tt.job.Env[key]; got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
 			}
+			var checked, authed bool
+			for _, step := range tt.job.Steps {
+				if step.Name == "Check evidence destination" {
+					checked = step.If == "" && step.ContinueOnError == ""
+				}
+				if strings.HasPrefix(step.Uses, "google-github-actions/auth@") {
+					if !checked || step.If != "" || step.ContinueOnError != "" || len(step.Env) != 0 {
+						t.Fatal("destination check and WIF authentication must be mandatory and ordered")
+					}
+					if step.With["service_account"] != "${{ env."+tt.account+" }}" ||
+						step.With["workload_identity_provider"] != "${{ env.GCP_WIF_PROVIDER }}" {
+
+						t.Errorf("unexpected WIF inputs: %v", step.With)
+					}
+					authed = true
+				}
+			}
+			if !authed {
+				t.Fatal("missing WIF authentication")
+			}
+		})
+	}
+}
+
+func (j workflowJob) step(t *testing.T, name string) workflowStep {
+	t.Helper()
+	for _, s := range j.Steps {
+		if s.Name == name {
+			return s
 		}
 	}
-	if !authed {
-		t.Error("build job has no google-github-actions/auth step")
+	t.Fatalf("missing step %q", name)
+	return workflowStep{}
+}
+
+// Run the actual shell checks and sync commands in isolation. Only the local
+// gcloud stand-in sees the sync arguments; no cloud credentials are available.
+func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
+	build := loadPublishWorkflow(t).job(t, "build")
+	publish := loadWorkflow(t, ingestPath).job(t, "publish")
+	const reader = "lab-evidence-read@lab-project.iam.gserviceaccount.com"
+	const writer = "lab-writer@lab-project.iam.gserviceaccount.com"
+	read := build.step(t, "Check evidence destination").Run + "\nmkdir _site\n" +
+		build.step(t, "Assert custom domain").Run + "\n" + build.step(t, "Sync evidence tree from GCS").Run
+	write := publish.step(t, "Check evidence destination").Run + "\nmkdir -p out/results/run\n: > out/results/run/meta.json\n" +
+		publish.step(t, "Sync source-keyed tree to GCS").Run
+	for _, tt := range []struct {
+		name, script, account, bucket, domain string
+		wantSync, wantError                   string
+	}{
+		{"read", read, reader, "lab-results", "lab.example.org", "gs://lab-results/results evidence/results", ""},
+		{"write", write, writer, "lab-results", "", "out/results/run gs://lab-results/results/run", ""},
+		{"writer as reader", read, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
+		{"shared as reader", read, "github-actions@eidosx.iam.gserviceaccount.com", "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT"},
+		{"reader as writer", write, reader, "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
+		{"missing writer", write, "", "lab-results", "", "", "EVIDENCE_WRITE_SERVICE_ACCOUNT"},
+		{"bucket path", write, writer, "lab-results/other", "", "", "EVIDENCE_BUCKET"},
+		{"domain URL", read, reader, "lab-results", "https://lab.example.org", "", "EVIDENCE_DASHBOARD_DOMAIN"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			script := "gcloud() { echo \"sync: $*\"; }\n" + tt.script
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "bash", "-c", script)
+			cmd.Dir = t.TempDir()
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
+				"GCS_READ_SERVICE_ACCOUNT=" + tt.account, "GCP_WIF_SERVICE_ACCOUNT=" + tt.account}
+			out, err := cmd.CombinedOutput()
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(string(out), "::error::"+tt.wantError) || strings.Contains(string(out), "sync:") {
+					t.Fatalf("expected rejection before sync, got %v: %s", err, out)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(string(out), tt.wantSync) {
+				t.Fatalf("expected sync with %q, got %v: %s", tt.wantSync, err, out)
+			}
+			if tt.domain != "" {
+				if data, err := os.ReadFile(filepath.Join(cmd.Dir, "_site", "CNAME")); err != nil || string(data) != tt.domain+"\n" {
+					t.Errorf("CNAME = %q, %v", data, err)
+				}
+			}
+		})
 	}
 }
 
@@ -230,28 +312,54 @@ func TestPublishWorkflowDeterminismGate(t *testing.T) {
 	wf := loadPublishWorkflow(t)
 
 	build := wf.job(t, "build")
-	var gen string
-	for _, step := range build.Steps {
-		if strings.Contains(step.Run, "corroborate") {
-			gen += step.Run
+	step := build.step(t, "Generate site (with determinism gate)")
+	gen := step.Run
+	for _, key := range []string{"PROJECT_URL", "DOCS_URL", "INSTALL_COMMAND", "COMMIT_BASE_URL"} {
+		flag := "-" + strings.ToLower(strings.ReplaceAll(key, "_", "-"))
+		if step.Env[key] != "${{ vars.EVIDENCE_"+key+" }}" || !strings.Contains(gen, flag+` "$`+key+`"`) {
+			t.Errorf("missing repository variable or quoted flag for %s", key)
 		}
 	}
-	if strings.Count(gen, "./bin/corroborate -in") < 2 {
-		t.Error("determinism gate requires two generator builds")
+	if strings.Count(gen, "./bin/corroborate -in") != 2 || strings.Count(gen, `"${options[@]}"`) != 2 ||
+		!strings.Contains(gen, "-allowlist recipes/evidence/allowlist.yaml") {
+
+		t.Error("determinism gate requires two generator builds with the same options and signer allowlist")
 	}
 	if !strings.Contains(gen, "diff -r") {
 		t.Error("determinism gate must diff the two builds")
 	}
 }
 
-// TestPublishWorkflowForkSafety asserts every job is gated to the canonical
-// repo so a fork never obtains GCS creds or Pages write.
-func TestPublishWorkflowForkSafety(t *testing.T) {
-	wf := loadPublishWorkflow(t)
-
-	for name, job := range wf.Jobs {
-		if !strings.Contains(job.If, "github.repository == 'nvidia/aicr'") {
-			t.Errorf("job %q missing canonical-repo guard (fork safety)", name)
+// Match whole conditions: a substring check would allow an "|| vars..." bypass.
+func TestEvidenceWorkflowGates(t *testing.T) {
+	const canonical = "github.repository == 'nvidia/aicr'"
+	dashboard := loadPublishWorkflow(t)
+	ingest := loadWorkflow(t, ingestPath)
+	if len(dashboard.Jobs) != 2 || len(ingest.Jobs) != 3 {
+		t.Fatal("check repository and credential gates for every job")
+	}
+	for _, tt := range []struct {
+		wf                publishWorkflow
+		job, needs, guard string
+	}{
+		{dashboard, "build", "", canonical},
+		{dashboard, "deploy", "build", canonical + " && github.ref == 'refs/heads/main'"},
+		{ingest, "verify", "", canonical},
+		{ingest, "publish", "verify", canonical + " && needs.verify.outputs.produced == 'true'"},
+		{ingest, "trigger-publishes", "publish", canonical},
+	} {
+		j := tt.wf.job(t, tt.job)
+		if j.If != tt.guard || j.Needs != tt.needs {
+			t.Errorf("%s: unexpected guard %q or needs %q", tt.job, j.If, j.Needs)
+		}
+	}
+	for name, want := range map[string]map[string]string{
+		"verify":            {"contents": "read", "packages": "read"},
+		"publish":           {"contents": "read", "id-token": "write"},
+		"trigger-publishes": {"contents": "read", "actions": "write"},
+	} {
+		if got := ingest.job(t, name).Permissions; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s permissions = %v, want %v", name, got, want)
 		}
 	}
 }

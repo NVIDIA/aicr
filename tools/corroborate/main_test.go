@@ -16,11 +16,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"aicr.run/pkg/corroborate"
 	"aicr.run/pkg/errors"
 )
 
@@ -28,20 +30,20 @@ import (
 var fixtureGCS = filepath.Join("..", "..", "pkg", "corroborate", "testdata", "gcs")
 
 func TestRunMissingInput(t *testing.T) {
-	if err := run(context.Background(), "", t.TempDir(), ""); err == nil {
+	if err := run(t.Context(), corroborate.Options{OutputDir: t.TempDir()}); err == nil {
 		t.Fatal("expected error when -in is empty")
 	}
 }
 
 func TestRunBadInput(t *testing.T) {
-	if err := run(context.Background(), filepath.Join(t.TempDir(), "nope"), t.TempDir(), ""); err == nil {
+	if err := run(t.Context(), corroborate.Options{InputDir: filepath.Join(t.TempDir(), "nope"), OutputDir: t.TempDir()}); err == nil {
 		t.Fatal("expected error for nonexistent input dir")
 	}
 }
 
 func TestRunHappyPath(t *testing.T) {
 	out := t.TempDir()
-	if err := run(context.Background(), fixtureGCS, out, ""); err != nil {
+	if err := run(t.Context(), corroborate.Options{InputDir: fixtureGCS, OutputDir: out}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	for _, rel := range []string{"index.html", filepath.Join("data", "index.json")} {
@@ -60,6 +62,51 @@ func TestRunHappyPath(t *testing.T) {
 	}
 }
 
+func TestDashboardLinks(t *testing.T) {
+	defaults := corroborate.Links{
+		GitHub: "https://github.com/NVIDIA/aicr", Docs: "https://docs.aicr.run/",
+		Install: "curl -sfL https://get.aicr.run | bash", CommitBase: "https://github.com/NVIDIA/aicr/commit/",
+	}
+	partial := defaults
+	partial.Docs = "https://docs.example.org/start"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want corroborate.Links
+	}{
+		{"default", nil, defaults},
+		{"docs only", []string{"-docs-url", partial.Docs, "-project-url", ""}, partial},
+		{"alternate", []string{
+			"-project-url", "https://project.example.org/",
+			"-docs-url", "https://docs.example.org/start",
+			"-install-command", "curl -fsSL https://get.example.org | sh",
+			"-commit-base-url", "https://git.example.org/team/repo/-/commit",
+		}, corroborate.Links{
+			GitHub: "https://project.example.org/", Docs: "https://docs.example.org/start",
+			Install: "curl -fsSL https://get.example.org | sh", CommitBase: "https://git.example.org/team/repo/-/commit/",
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := t.TempDir()
+			args := append([]string{"-in", fixtureGCS, "-out", out}, tt.args...)
+			if code := parseAndRun(t.Context(), args, os.Stderr); code != 0 {
+				t.Fatalf("corroborate exit code = %d", code)
+			}
+			data, err := os.ReadFile(filepath.Join(out, "data", "index.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var index corroborate.Index
+			if err := json.Unmarshal(data, &index); err != nil {
+				t.Fatal(err)
+			}
+			if index.Meta.Links != tt.want {
+				t.Errorf("links = %+v, want %+v", index.Meta.Links, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseAndRun(t *testing.T) {
 	tests := []struct {
 		name string
@@ -72,6 +119,10 @@ func TestParseAndRun(t *testing.T) {
 			"-allowlist", filepath.Join("..", "..", "pkg", "corroborate", "testdata", "allowlist.yaml"),
 		}, 0},
 		{"missing -in is an invalid-input run error", []string{"-out", t.TempDir()}, errors.ExitInvalidInput},
+		{"relative project", []string{"-in", fixtureGCS, "-out", t.TempDir(), "-project-url", "/repo"}, errors.ExitInvalidInput},
+		{"invalid docs", []string{"-in", fixtureGCS, "-out", t.TempDir(), "-docs-url", "javascript:alert(1)"}, errors.ExitInvalidInput},
+		{"commit query", []string{"-in", fixtureGCS, "-out", t.TempDir(), "-commit-base-url", "https://example.org/?q="}, errors.ExitInvalidInput},
+		{"multiline install", []string{"-in", fixtureGCS, "-out", t.TempDir(), "-install-command", "first\nsecond"}, errors.ExitInvalidInput},
 		{"unknown flag is a parse error", []string{"-nope"}, 2},
 	}
 	for _, tt := range tests {

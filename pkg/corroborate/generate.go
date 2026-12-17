@@ -15,11 +15,13 @@
 package corroborate
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	stderrors "errors"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,6 +95,32 @@ type Options struct {
 	// 3) writes them post-verification; point -allowlist at the in-tree allowlist
 	// to re-verify when the input tree is not from a trusted ingest.
 	AllowlistPath string
+
+	// Links overrides individual dashboard targets. Empty fields keep their defaults.
+	Links Links
+}
+
+func (l Links) resolve() (Links, error) {
+	l.GitHub = cmp.Or(l.GitHub, LinkGitHub)
+	l.Docs = cmp.Or(l.Docs, LinkDocs)
+	l.Install = cmp.Or(l.Install, LinkInstall)
+	l.CommitBase = cmp.Or(l.CommitBase, LinkCommitBase)
+	for _, link := range []struct{ name, value string }{
+		{"project", l.GitHub}, {"docs", l.Docs}, {"commit base", l.CommitBase},
+	} {
+		u, err := url.Parse(link.value)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+			return Links{}, errors.New(errors.ErrCodeInvalidRequest, link.name+" must be an absolute HTTP(S) URL without credentials")
+		}
+	}
+	if strings.ContainsAny(l.CommitBase, "?#") {
+		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "commit base URL must not contain a query or fragment")
+	}
+	l.CommitBase = strings.TrimRight(l.CommitBase, "/") + "/"
+	if strings.ContainsAny(l.Install, "\r\n") || strings.TrimSpace(l.Install) == "" {
+		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "install command must be one nonblank line")
+	}
+	return l, nil
 }
 
 // GenerateResult summarizes a Generate run for logging.
@@ -153,13 +181,17 @@ type recipeAgg struct {
 // ErrCodeTimeout. Pure in-memory aggregation/build between those phases is not a
 // cancellation point.
 func Generate(ctx context.Context, opts Options) (GenerateResult, error) {
+	links, err := opts.Links.resolve()
+	if err != nil {
+		return GenerateResult{}, err
+	}
+
 	var allowlist *Allowlist
 	if opts.AllowlistPath != "" {
-		al, err := LoadAllowlist(opts.AllowlistPath)
+		allowlist, err = LoadAllowlist(opts.AllowlistPath)
 		if err != nil {
 			return GenerateResult{}, err
 		}
-		allowlist = al
 	}
 
 	runs, err := collectRuns(ctx, opts.InputDir, allowlist)
@@ -169,7 +201,7 @@ func Generate(ctx context.Context, opts Options) (GenerateResult, error) {
 
 	recipes := aggregate(runs)
 
-	index, seriesByRecipe, summary := build(recipes)
+	index, seriesByRecipe, summary := build(recipes, links)
 
 	if err := emit(ctx, opts.OutputDir, index, seriesByRecipe); err != nil {
 		return GenerateResult{}, err
@@ -489,7 +521,7 @@ func safeRecipeSlug(name string) bool {
 
 // build computes the consensus model for every recipe and assembles the Index
 // plus per-recipe Series.
-func build(recipes map[string]*recipeAgg) (Index, map[string]Series, GenerateResult) {
+func build(recipes map[string]*recipeAgg, links Links) (Index, map[string]Series, GenerateResult) {
 	sources := make(map[string]Source)
 	seriesByRecipe := make(map[string]Series)
 	present := map[string]map[string]struct{}{}
@@ -540,7 +572,7 @@ func build(recipes map[string]*recipeAgg) (Index, map[string]Series, GenerateRes
 	index := Index{
 		Schema: SchemaVersion,
 		Meta: Meta{
-			Links:       Links{Install: LinkInstall, Docs: LinkDocs, GitHub: LinkGitHub},
+			Links:       links,
 			Counts:      Counts{Recipes: len(builts), CSPs: len(groups), Sources: len(sources)},
 			GeneratedAt: generatedAt,
 		},
