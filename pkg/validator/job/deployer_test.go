@@ -30,6 +30,7 @@ import (
 	v1 "aicr.run/pkg/validator/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
@@ -477,25 +478,53 @@ func TestDeployJobVolumes(t *testing.T) {
 }
 
 func TestDeployJobAffinity(t *testing.T) {
-	ns := createUniqueNamespace(t)
-	job := deployAndGet(t, NewDeployer(Config{Clientset: testClientset, Factory: testFactory(t, ns), Namespace: ns, RunID: "run1", Entry: testEntry()}))
-
-	affinity := job.Spec.Template.Spec.Affinity
-	if affinity == nil || affinity.NodeAffinity == nil {
-		t.Fatal("affinity should be set")
+	tests := []struct {
+		name    string
+		exclude bool
+	}{
+		{"control-plane nodes not excluded", false},
+		{"control-plane nodes excluded", true},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := createUniqueNamespace(t)
+			job := deployAndGet(t, NewDeployer(Config{
+				Clientset: testClientset, Factory: testFactory(t, ns), Namespace: ns, RunID: "run1", Entry: testEntry(),
+				ExcludeControlPlaneNodes: tt.exclude,
+			}))
 
-	prefs := affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-	if len(prefs) != 1 || prefs[0].Weight != 100 {
-		t.Fatalf("preferred scheduling = %v, want weight=100", prefs)
-	}
+			affinity := job.Spec.Template.Spec.Affinity
+			if affinity == nil || affinity.NodeAffinity == nil {
+				t.Fatal("affinity should be set")
+			}
 
-	exprs := prefs[0].Preference.MatchExpressions
-	if len(exprs) != 1 || exprs[0].Key != "nvidia.com/gpu.present" {
-		t.Errorf("affinity key = %v, want nvidia.com/gpu.present", exprs)
-	}
-	if exprs[0].Operator != corev1.NodeSelectorOpDoesNotExist {
-		t.Errorf("affinity operator = %q, want %q", exprs[0].Operator, corev1.NodeSelectorOpDoesNotExist)
+			prefs := affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+			if len(prefs) != 1 || prefs[0].Weight != 100 {
+				t.Fatalf("preferred scheduling = %v, want weight=100", prefs)
+			}
+
+			exprs := prefs[0].Preference.MatchExpressions
+			if len(exprs) != 1 || exprs[0].Key != "nvidia.com/gpu.present" {
+				t.Errorf("affinity key = %v, want nvidia.com/gpu.present", exprs)
+			}
+			if exprs[0].Operator != corev1.NodeSelectorOpDoesNotExist {
+				t.Errorf("affinity operator = %q, want %q", exprs[0].Operator, corev1.NodeSelectorOpDoesNotExist)
+			}
+
+			req := affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+			if !tt.exclude {
+				if req != nil {
+					t.Errorf("required node term = %+v, want nil", req)
+				}
+			} else if !equality.Semantic.DeepEqual(req, controlPlaneExclusion()) {
+				t.Errorf("required node term = %+v, want exactly the control-plane exclusion", req)
+			}
+
+			tols := job.Spec.Template.Spec.Tolerations
+			if len(tols) != 1 || tols[0].Operator != corev1.TolerationOpExists || tols[0].Key != "" {
+				t.Errorf("orchestrator tolerations = %v, want single tolerate-all", tols)
+			}
+		})
 	}
 }
 
