@@ -286,9 +286,12 @@ grype invocation CI runs and confirm the finding moves from `.matches[]`
 to `.ignoredMatches[]`. The recipe:
 
 ```bash
-# 1. Build the image locally with the title label the workflow sets
+# 1. Build the image locally with the title label the workflow sets.
+#    --no-cache because pip resolves the closure inside one layer, which a
+#    cached build replays with old transitive versions (#2086)
 docker buildx build \
   --load \
+  --no-cache \
   --platform linux/amd64 \
   -f validators/performance/aiperf-bench.Dockerfile \
   -t aicr-aiperf-bench:test \
@@ -497,6 +500,14 @@ Cases 1 and 2 apply to a statement as a whole. When only some of a statement's
 subcomponents are gone or ignored by `wont-fix`, remove just those
 subcomponents and keep the statement, so the suppression for the packages that
 still match is not lost.
+
+Before editing, record each architecture's vex-suppressed row count, since
+the rescan overwrites its scan file:
+
+```bash
+jq '[.ignoredMatches[]? | select((.appliedIgnoreRules//[]) | any(.namespace=="vex"))]
+    | length' /tmp/scan-<image>-<arch>.json
+```
 
 After deleting, re-scan the same digests with the edited document and
 confirm each one's vex-suppressed count is unchanged (deleting must be
