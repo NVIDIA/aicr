@@ -19,6 +19,7 @@
 package gatemanifest
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -41,12 +42,22 @@ type Scheduling struct {
 // Placement is a validated gate pod placement built by NewPlacement or
 // FromValues. The zero value renders no placement fields.
 type Placement struct {
-	nodeSelector string
-	tolerations  string
+	nodeSelector placementField
+	tolerations  placementField
 }
 
-// podSpecIndent is the column of the gate Job's pod spec fields.
-const podSpecIndent = 6
+type placementField struct {
+	literal  string
+	path     string
+	setup    string
+	variable string
+}
+
+const (
+	podSpecIndent = 6
+	jobNameLimit  = 63
+	revisionWidth = 12
+)
 
 // NewPlacement validates sched and renders it for the gate Job's pod spec.
 // Keyless tolerations are dropped after validation: an empty key matches every
@@ -66,12 +77,12 @@ func NewPlacement(sched Scheduling) (Placement, error) {
 	var p Placement
 	var err error
 	if len(sched.NodeSelector) > 0 {
-		if p.nodeSelector, err = literalField("nodeSelector", sched.NodeSelector); err != nil {
+		if p.nodeSelector.literal, err = literalField("nodeSelector", sched.NodeSelector); err != nil {
 			return Placement{}, err
 		}
 	}
 	if len(keyed) > 0 {
-		if p.tolerations, err = literalField("tolerations", keyed); err != nil {
+		if p.tolerations.literal, err = literalField("tolerations", keyed); err != nil {
 			return Placement{}, err
 		}
 	}
@@ -110,11 +121,12 @@ func (p Placement) FromValues(paths ValuesPaths) (Placement, error) {
 		}
 		// Helm does not merge the chart-name nesting into the top-level
 		// path, so the template merges the two maps itself.
-		p.nodeSelector = valuesField("nodeSelector", paths.NodeSelector,
-			`{{- $gateSelector := `+top+` }}{{- $gateNestedSelector := `+nested+` }}`+
-				`{{- if and (kindIs "map" $gateSelector) (kindIs "map" $gateNestedSelector) }}{{- $gateSelector = mergeOverwrite (deepCopy $gateSelector) $gateNestedSelector }}`+
-				`{{- else if $gateNestedSelector }}{{- $gateSelector = $gateNestedSelector }}{{- end }}`+
-				`{{- with $gateSelector }}{{ dict "nodeSelector" . | toYaml | nindent `+strconv.Itoa(podSpecIndent)+` }}{{- end }}`)
+		p.nodeSelector = placementField{
+			path: paths.NodeSelector, variable: "$gateSelector",
+			setup: `{{- $gateSelector := ` + top + ` }}{{- $gateNestedSelector := ` + nested + ` }}` +
+				`{{- if and (kindIs "map" $gateSelector) (kindIs "map" $gateNestedSelector) }}{{- $gateSelector = mergeOverwrite (deepCopy $gateSelector) $gateNestedSelector }}` +
+				`{{- else if $gateNestedSelector }}{{- $gateSelector = $gateNestedSelector }}{{- end }}`,
+		}
 	}
 	if paths.Tolerations != "" {
 		top, nested, err := valuesLookup(paths.Tolerations)
@@ -123,21 +135,27 @@ func (p Placement) FromValues(paths ValuesPaths) (Placement, error) {
 		}
 		// Install-time values never pass through NewPlacement, so the
 		// template drops keyless tolerations itself.
-		p.tolerations = valuesField("tolerations", paths.Tolerations,
-			`{{- $gateTolerations := list }}`+
-				`{{- range `+nested+` | default `+top+` | default list }}{{- if .key }}{{- $gateTolerations = append $gateTolerations . }}{{- end }}{{- end }}`+
-				`{{- with $gateTolerations }}{{ dict "tolerations" . | toYaml | nindent `+strconv.Itoa(podSpecIndent)+` }}{{- end }}`)
+		p.tolerations = placementField{
+			path: paths.Tolerations, variable: "$gateTolerations",
+			setup: `{{- $gateTolerations := list }}` +
+				`{{- range ` + nested + ` | default ` + top + ` | default list }}{{- if .key }}{{- $gateTolerations = append $gateTolerations . }}{{- end }}{{- end }}`,
+		}
 	}
 	return p, nil
 }
 
-// valuesField returns a pod spec line that Helm renders as the named field,
-// or as nothing when the value is empty.
-func valuesField(name, path, action string) string {
+func (f placementField) render(name string, setupInJobHeader bool) string {
+	if f.path == "" {
+		return f.literal
+	}
+	setup := f.setup
+	if setupInJobHeader {
+		setup = ""
+	}
 	// The YAML comment survives the bundle-time YAML round-trip, and the
 	// backtick escape keeps the bundle-time render from executing the action.
-	return fmt.Sprintf("%s# %s from %s {{`%s`}}\n",
-		strings.Repeat(" ", podSpecIndent), name, path, action)
+	return fmt.Sprintf("%s# %s from %s {{`%s{{- with %s }}{{ dict %q . | toYaml | nindent %d }}{{- end }}`}}\n",
+		strings.Repeat(" ", podSpecIndent), name, f.path, setup, f.variable, name, podSpecIndent)
 }
 
 // valuesLookup returns Helm expressions for the value at path and for the
@@ -183,22 +201,27 @@ func (s Scheduling) validate() error {
 // The cluster-scoped ClusterRole and ClusterRoleBinding are namespace-qualified
 // (name suffixed with the resolved namespace) so two bundles deploying the same
 // component to different namespaces (the multi-tenant --app-name case, #1011)
-// do not overwrite each other's cluster-scoped objects. The namespaced
-// ServiceAccount, ConfigMap, and Job keep the bare component name — identical
-// names in distinct namespaces never collide.
+// do not overwrite each other's cluster-scoped objects. For Argo CD the Job
+// name includes a revision of its spec and test data, so changing an immutable
+// field creates a new Job instead of failing server-side diff.
 //
 // placement sets the gate pod's node selector and tolerations.
 func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement) ([]byte, error) {
 	if componentName == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "readiness gate: empty component name")
 	}
-	scheduling := placement.nodeSelector + placement.tolerations
+	revisioned := deployer == config.DeployerArgoCD || deployer == config.DeployerArgoCDHelm
+	scheduling := placement.nodeSelector.render("nodeSelector", revisioned) + placement.tolerations.render("tolerations", revisioned)
 
 	indented := indentBlock(string(testYAML), "    ")
 
 	saName := componentName + "-readiness-gate"
 	bundleName := componentName + "-readiness-bundle"
-	jobAnnotations := jobMetadataAnnotations(deployer)
+	spec := renderJobSpec(saName, bundleName, image, scheduling)
+	jobName, jobHeader := saName, ""
+	if revisioned {
+		jobName, jobHeader = argoJobRevision(saName, spec, indented, placement)
+	}
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, `apiVersion: v1
@@ -230,7 +253,7 @@ rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
-%[12]s---
+%[5]s---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -254,29 +277,36 @@ data:
 %[4]s
 ---
 apiVersion: batch/v1
-kind: Job
+kind: Job%[6]s
 metadata:
-  name: %[1]s
+  name: %[7]s
   namespace: {{ .Release.Namespace }}
-%[10]s
-spec:
-  backoffLimit: %[11]d
-  activeDeadlineSeconds: %[14]d
+%[8]s
+%[9]s`, saName, bundleName, componentName, indented, componentClusterRoleRules(componentName),
+		jobHeader, jobName, jobMetadataAnnotations(deployer), spec)
+
+	return []byte(sb.String()), nil
+}
+
+func renderJobSpec(saName, bundleName, image, scheduling string) string {
+	return fmt.Sprintf(`spec:
+  backoffLimit: %[9]d
+  activeDeadlineSeconds: %[10]d
   template:
     spec:
       restartPolicy: Never
       serviceAccountName: %[1]s
-%[13]s      containers:
+%[8]s      containers:
         - name: gate
-          image: %[5]s
+          image: %[3]s
           imagePullPolicy: IfNotPresent
           args:
             - --bundle-dir=/bundle
             - --namespace={{ .Release.Namespace }}
-            - --timeout=%[6]s
-            - --poll-interval=%[7]s
-            - --stability-window=%[8]s
-            - --max-wait=%[9]s
+            - --timeout=%[4]s
+            - --poll-interval=%[5]s
+            - --stability-window=%[6]s
+            - --max-wait=%[7]s
           volumeMounts:
             - name: bundle
               mountPath: /bundle
@@ -285,18 +315,33 @@ spec:
         - name: bundle
           configMap:
             name: %[2]s
-`, saName, bundleName, componentName, indented, image,
+`, saName, bundleName, image,
 		defaults.ReadinessGateExecTimeout.String(),
 		defaults.ReadinessGatePollInterval.String(),
 		defaults.ReadinessGateStabilityWindow.String(),
 		defaults.ReadinessGateMaxWait.String(),
-		jobAnnotations,
-		defaults.ReadinessGateBackoffLimit,
-		componentClusterRoleRules(componentName),
 		scheduling,
+		defaults.ReadinessGateBackoffLimit,
 		int64((defaults.ReadinessGateMaxWait + defaults.ReadinessGateActiveDeadlineBuffer).Seconds()))
+}
 
-	return []byte(sb.String()), nil
+func argoJobRevision(name, spec, test string, placement Placement) (jobName, header string) {
+	// Static scheduling is already in spec. Evaluate dynamic placement once
+	// before the Job name, so the hash and the pod use the same filtered values.
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(spec+"\x00"+test)))
+	var setup, inputs strings.Builder
+	for _, f := range []placementField{placement.nodeSelector, placement.tolerations} {
+		if f.setup != "" {
+			setup.WriteString(f.setup)
+			fmt.Fprintf(&inputs, " (%s | default nil)", f.variable)
+		}
+	}
+	prefix := strings.TrimRight(name[:min(len(name), jobNameLimit-revisionWidth-1)], "-.")
+	if setup.Len() == 0 {
+		return prefix + "-" + digest[:revisionWidth], ""
+	}
+	return fmt.Sprintf("%s-{{`{{ list %q%s | mustToJson | sha256sum | trunc %d }}`}}",
+		prefix, digest, inputs.String(), revisionWidth), "\n# {{`" + setup.String() + "`}}"
 }
 
 // componentClusterRoleRules returns any component-specific ClusterRole rules
@@ -330,32 +375,7 @@ func jobMetadataAnnotations(deployer config.DeployerType) string {
 		return `  annotations:
     helm.sh/hook: post-install,post-upgrade
     helm.sh/hook-delete-policy: before-hook-creation`
-	case config.DeployerArgoCD, config.DeployerArgoCDHelm:
-		// The Job's spec.selector and spec.template.metadata.labels are
-		// server-generated/immutable, and the rendered manifest correctly
-		// omits them. Plain Replace=true maps to `kubectl replace`, which the
-		// API server rejects on any upgrade that changes the Job spec (e.g.
-		// an image tag bump), leaving the Application permanently
-		// OutOfSync. Force=true is ArgoCD's documented option to
-		// delete-and-recreate when a replace fails. This alone would
-		// delete-and-recreate the Job on EVERY sync, including no-op
-		// resyncs where nothing changed — see the ApplyOutOfSyncOnly=true
-		// entry this deployer adds to the readiness folder's
-		// Application-level spec.syncPolicy.syncOptions
-		// (pkg/bundler/deployer/argocd/argocd.go's buildApplicationData),
-		// which excludes already-in-sync resources from a sync operation
-		// and stops the needless rerun. The two mechanisms are
-		// complementary: Job-level Replace+Force handles genuine spec
-		// diffs (e.g. an image tag bump); Application-level
-		// ApplyOutOfSyncOnly prevents unnecessary reruns when there is no
-		// diff at all. Deliberately NOT using a Helm-style sync hook
-		// (helm.sh/hook) here: per
-		// pkg/bundler/deployer/localformat/hooks.go's stripHelmHooks doc,
-		// hook-annotated resources are excluded from ArgoCD's normal drift
-		// detection, so an image-tag-only bump could silently go undetected.
-		return `  annotations:
-    argocd.argoproj.io/sync-options: Replace=true,Force=true`
-	case config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet:
+	case config.DeployerArgoCD, config.DeployerArgoCDHelm, config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet:
 		return ""
 	default:
 		return ""

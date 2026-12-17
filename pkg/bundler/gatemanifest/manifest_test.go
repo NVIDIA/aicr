@@ -45,7 +45,6 @@ func TestRender(t *testing.T) {
 		"kind: ServiceAccount",
 		"kind: ClusterRole",
 		"kind: Job",
-		"argocd.argoproj.io/sync-options: Replace=true,Force=true",
 		"backoffLimit: 6",
 		"customresourcedefinitions",
 		`resources: ["*"]`,
@@ -92,12 +91,10 @@ func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
 		t.Errorf("expected 3 namespace-qualified cluster-scoped names (ClusterRole, ClusterRoleBinding, roleRef), got %d", want)
 	}
 
-	// The namespaced ServiceAccount subject and Job stay on the bare name —
-	// identical names in distinct namespaces never collide. Match the exact
-	// line so the suffixed form is not counted.
+	// The ServiceAccount and its binding subject keep the stable name.
 	const bare = "  name: gpu-operator-readiness-gate\n"
-	if want := strings.Count(s, bare); want != 3 {
-		t.Errorf("expected 3 bare namespaced names (ServiceAccount, subject, Job), got %d", want)
+	if got := strings.Count(s, bare); got != 2 {
+		t.Errorf("expected 2 stable names (ServiceAccount and subject), got %d", got)
 	}
 }
 
@@ -125,43 +122,46 @@ func TestRender_HelmHooks(t *testing.T) {
 	}
 }
 
-func TestRender_ArgoCDSyncOptions(t *testing.T) {
-	// Replace=true alone maps to `kubectl replace`, which the API server
-	// rejects on any upgrade that changes the Job spec because
-	// spec.selector/spec.template.metadata.labels are immutable, leaving the
-	// Application permanently OutOfSync (#2367). Force=true makes ArgoCD
-	// delete-and-recreate on replace failure instead. Both ArgoCD deployer
-	// branches (native and Helm-rendered) must emit the same annotation.
-	// This Job-level annotation is only half the fix: see
-	// TestBuildApplicationData_ApplyOutOfSyncOnly and
-	// TestGenerate_ApplyOutOfSyncOnlySyncOptions in
-	// pkg/bundler/deployer/argocd for the Application-level
-	// ApplyOutOfSyncOnly=true entry that stops Force=true from
-	// delete-and-recreating the Job on every no-op resync.
-	tests := []struct {
-		name     string
-		deployer config.DeployerType
-	}{
-		{"argocd", config.DeployerArgoCD},
-		{"argocd-helm", config.DeployerArgoCDHelm},
+func TestRender_ArgoCDJobRevision(t *testing.T) {
+	placement, err := NewPlacement(Scheduling{NodeSelector: map[string]string{"pool": "system"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), tt.deployer, Placement{})
-			if err != nil {
-				t.Fatalf("Render: %v", err)
+	for _, deployer := range []config.DeployerType{config.DeployerArgoCD, config.DeployerArgoCDHelm} {
+		t.Run(string(deployer), func(t *testing.T) {
+			job := func(component, image, test string, placement Placement) batchv1.Job {
+				t.Helper()
+				got, err := Render(component, image, []byte(test), deployer, placement)
+				if err != nil {
+					t.Fatalf("Render: %v", err)
+				}
+				return decodeGateJob(t, got)
 			}
-			s := string(got)
-			const want = "argocd.argoproj.io/sync-options: Replace=true,Force=true"
-			if !strings.Contains(s, want) {
-				t.Errorf("manifest for deployer %v missing %q", tt.deployer, want)
+			base := job("gpu-operator", "img:v1", validReadinessTestYAML, Placement{})
+			if !strings.HasPrefix(base.Name, "gpu-operator-readiness-gate-") || len(base.Annotations) != 0 {
+				t.Fatalf("expected a revisioned regular Job, got %s with annotations %v", base.Name, base.Annotations)
 			}
-			// Must not use a Helm-style sync hook: hook-annotated resources
-			// are excluded from ArgoCD's normal drift detection (see
-			// pkg/bundler/deployer/localformat/hooks.go's stripHelmHooks
-			// doc), which could let an image-tag-only bump go undetected.
-			if strings.Contains(s, "helm.sh/hook") {
-				t.Errorf("ArgoCD deployer %v manifest must not use a Helm sync hook", tt.deployer)
+			for _, tt := range []struct {
+				name      string
+				image     string
+				test      string
+				placement Placement
+				same      bool
+			}{
+				{name: "unchanged", image: "img:v1", test: validReadinessTestYAML, same: true},
+				{name: "image", image: "img:v2", test: validReadinessTestYAML},
+				{name: "test data", image: "img:v1", test: strings.ReplaceAll(validReadinessTestYAML, "gpu-operator-readiness", "different-test")},
+				{name: "placement", image: "img:v1", test: validReadinessTestYAML, placement: placement},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					got := job("gpu-operator", tt.image, tt.test, tt.placement).Name
+					if (got == base.Name) != tt.same {
+						t.Errorf("Job %q vs base %q, want same name = %v", got, base.Name, tt.same)
+					}
+				})
+			}
+			if got := job(strings.Repeat("x", 60), "img:v1", validReadinessTestYAML, Placement{}).Name; len(got) != jobNameLimit {
+				t.Errorf("long Job name %q is not bounded to %d chars", got, jobNameLimit)
 			}
 		})
 	}
@@ -187,6 +187,11 @@ func renderedGateJob(t *testing.T, sched Scheduling) (batchv1.Job, string) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
+	return decodeGateJob(t, manifest), string(manifest)
+}
+
+func decodeGateJob(t *testing.T, manifest []byte) batchv1.Job {
+	t.Helper()
 	resolved := strings.ReplaceAll(string(manifest), "{{ .Release.Namespace }}", "gpu-operator")
 	for _, doc := range strings.Split(resolved, "\n---\n") {
 		if !strings.Contains(doc, "\nkind: Job\n") {
@@ -196,10 +201,10 @@ func renderedGateJob(t *testing.T, sched Scheduling) (batchv1.Job, string) {
 		if err := yaml.UnmarshalStrict([]byte(doc), &job); err != nil {
 			t.Fatalf("decode Job: %v\n%s", err, doc)
 		}
-		return job, string(manifest)
+		return job
 	}
 	t.Fatalf("no Job document in manifest:\n%s", manifest)
-	return batchv1.Job{}, ""
+	return batchv1.Job{}
 }
 
 // TestNewPlacement_SystemScheduling pins #2590: the gate Job carries the

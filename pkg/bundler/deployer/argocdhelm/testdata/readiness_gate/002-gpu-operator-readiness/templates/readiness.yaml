@@ -56,10 +56,8 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: gpu-operator-readiness-gate
+  name: gpu-operator-readiness-gate-385b89d4227b
   namespace: gpu-operator
-  annotations:
-    argocd.argoproj.io/sync-options: Replace=true,Force=true
 spec:
   backoffLimit: 6
   activeDeadlineSeconds: 5580
