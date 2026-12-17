@@ -819,6 +819,8 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 func TestRemainingFailedReleasesKeepsReleasesWhenCanceled(t *testing.T) {
 	f := newFixture(nil)
 	f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+	// A real canceled run fails helm list, which fakeHelm only does when told.
+	f.helm.listErr = context.Canceled
 	c := f.cleaner(options{assumeYes: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
