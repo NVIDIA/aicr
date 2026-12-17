@@ -1901,9 +1901,12 @@ type snapshotSources struct {
 // ADR-033 scale scenarios are snapshot-free (capture at scale is blocked on
 // issue #3253), so a scale-only run neither requires --snapshot nor deploys the
 // agent that would otherwise stand in for it, live or with --no-cluster. A
-// snapshot given anyway is not an error: the documented offline example passes
-// one, and the recipe is the only input the contract is resolved against either
-// way.
+// snapshot given anyway is warned about rather than rejected, because
+// spec.validate.input.snapshot in a shared --config names a path for the other
+// phases and must not make a scale run unlaunchable; the recipe is the only
+// input the contract is resolved against either way. Whether a snapshot named
+// on the command line specifically should instead be rejected, as --bundle and
+// --node-selector are, is left to the PR that settles scale's flag surface.
 //
 // For every other selection --no-cluster means "do not touch the cluster", and
 // the agent-deploy branch contradicts that (it creates a Job and captures from

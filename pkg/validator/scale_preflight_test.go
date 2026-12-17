@@ -993,3 +993,18 @@ func TestScaleRejectsTheValidatorNodeSelector(t *testing.T) {
 		t.Errorf("a plain scale run was rejected: %v", err)
 	}
 }
+
+// The CLI rejects --bundle for a scale run. The validator rejects it too, so
+// an SDK caller is told the same thing rather than having the option dropped:
+// an option that fails loudly on one surface and silently on the other is
+// what makes a wrong option read as a right one.
+func TestScaleRejectsABundle(t *testing.T) {
+	v := scaleValidator(t, WithNoCluster(true), WithBundle(t.TempDir()))
+	_, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "does not take a bundle")
+
+	ok := scaleValidator(t, WithNoCluster(true))
+	if _, err := ok.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil); err != nil {
+		t.Errorf("a plain scale run was rejected: %v", err)
+	}
+}

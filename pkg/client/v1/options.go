@@ -30,7 +30,8 @@ import (
 type Option func(*Client)
 
 // ValidateOption configures a validation run launched via
-// Client.ValidateState. It is a facade-owned functional option type:
+// Client.ValidateState or Client.ValidateScale, and the run the Preflight*
+// methods check ahead of one. It is a facade-owned functional option type:
 // each factory below (the WithValidation* family and
 // WithValidatorServiceAccountName) captures its argument into an
 // internal validateConfig, and Client.ValidateState translates the
@@ -144,7 +145,7 @@ func buildValidateConfig(opts []ValidateOption) *validateConfig {
 // here and zero edits on the facade surface. phases is intentionally NOT
 // translated here — it is passed directly to ValidatePhases by the caller.
 func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
-	out := make([]validator.Option, 0, 12)
+	out := make([]validator.Option, 0, 17)
 	if cfg.kubeconfig != "" {
 		out = append(out, validator.WithKubeconfig(cfg.kubeconfig))
 	}
