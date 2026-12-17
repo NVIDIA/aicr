@@ -2007,6 +2007,9 @@ components:
           - global.tolerations
           - karta.tolerations
           - kai-resource-management.kai-scheduler.gpu-fractioning.tolerations
+    validations:
+      - function: CheckWorkloadMapKartaOwnership
+        severity: error
 
   # NVIDIA Cluster Readiness Engine — GPU cluster burn-in certification
   # controller. Named `nvcre` after the chart nameOverride, install

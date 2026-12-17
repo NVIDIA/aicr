@@ -25,12 +25,12 @@ import (
 
 // CheckWorkloadMapKartaOwnership rejects two charts owning the shared Karta CRD.
 // The standalone chart's CRD upgrade hook runs even with its operator disabled.
-func CheckWorkloadMapKartaOwnership(_ context.Context, componentName string, result *recipe.RecipeResult, cfg *config.Config, conditions map[string][]string) ([]string, []error) {
+func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.RecipeResult, cfg *config.Config, conditions map[string][]string) ([]string, []error) {
 	if result == nil || !checkConditions(result, conditions) {
 		return nil, nil
 	}
 	declared := declaredUnionView(result)
-	for _, name := range []string{componentName, "runai-cluster"} {
+	for _, name := range []string{"workload-map", "runai-cluster"} {
 		ref := declared.GetComponentRef(name)
 		if ref == nil || componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
 			return nil, nil

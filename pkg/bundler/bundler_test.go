@@ -2171,6 +2171,47 @@ func TestMake_UndeclaredDependencyErrors(t *testing.T) {
 	}
 }
 
+func TestMakeRejectsKartaOwnershipConflict(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		bundlers []string
+	}{
+		{name: "both owners"},
+		{name: "workload-map subset", bundlers: []string{"workload-map"}},
+		{name: "runai-cluster subset", bundlers: []string{"runai-cluster"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := []config.Option{config.WithDeployer(config.DeployerHelm), config.WithBundlers(tt.bundlers)}
+			if len(tt.bundlers) == 0 || slices.Contains(tt.bundlers, "runai-cluster") {
+				opts = append(opts, runaiStockRenderInputs()...)
+			}
+			b, err := New(WithConfig(config.NewConfig(opts...)))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			result := &recipe.RecipeResult{
+				APIVersion: "aicr.run/v1",
+				Kind:       "Recipe",
+				Criteria:   &recipe.Criteria{Service: "eks", Accelerator: "h100", Intent: "training"},
+				ComponentRefs: []recipe.ComponentRef{
+					{Name: "workload-map", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "karta", Version: "1.0.0"},
+					{Name: "runai-cluster", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "runai-cluster", Version: "1.0.0"},
+				},
+				DeploymentOrder: []string{"workload-map", "runai-cluster"},
+			}
+			_, err = b.Make(context.Background(), result, t.TempDir())
+			const conflict = "both install kartas.run.ai"
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, conflict)
+			if err != nil && strings.Count(err.Error(), conflict) > 1 {
+				t.Errorf("Make() reported the Karta ownership conflict more than once: %v", err)
+			}
+		})
+	}
+}
+
 // TestMake_BundlersFilter pins the semantics of the `bundlers` positive
 // component-name filter (POST /v1/bundle ?bundlers=…, config.WithBundlers):
 // a subset selection bundles only the named components, an unknown or
