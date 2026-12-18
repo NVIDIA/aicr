@@ -496,3 +496,31 @@ func TestOlderImageResolvesAnotherInferenceGateway(t *testing.T) {
 		})
 	}
 }
+
+func TestInferencePerfReadsInferenceGateway(t *testing.T) {
+	withMode := func(mode string) *ValidationInput {
+		return &ValidationInput{Config: ValidationConfig{Performance: &ValidationPhase{
+			Constraints: []recipe.Constraint{{Name: InferenceRoutingModeConstraint, Value: mode}}}}}
+	}
+	tests := []struct {
+		name string
+		in   *ValidationInput
+		want bool
+	}{
+		{name: "no input"},
+		{name: "no performance phase", in: &ValidationInput{}},
+		{name: "no routing mode", in: &ValidationInput{Config: ValidationConfig{Performance: &ValidationPhase{}}}},
+		{name: "empty routing mode", in: withMode("")},
+		{name: "dynamo-router", in: withMode(" " + InferenceRoutingModeDynamoRouter + " ")},
+		{name: "gateway-epp", in: withMode(InferenceRoutingModeGatewayEPP), want: true},
+		{name: "a mode every image rejects", in: withMode("bogus")},
+		{name: "gateway-epp with spaces", in: withMode(" " + InferenceRoutingModeGatewayEPP + " "), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := InferencePerfReadsInferenceGateway(tt.in); got != tt.want {
+				t.Errorf("InferencePerfReadsInferenceGateway() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

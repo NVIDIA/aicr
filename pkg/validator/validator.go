@@ -598,12 +598,17 @@ type catalogSelection struct {
 	// image before v1.InferenceGatewayInputVersion resolves differently
 	// (v1.OlderImageResolvesAnotherInferenceGateway).
 	olderImageGatewayDiffers bool
+	// perfBypassesGateway reports an input on which inference-perf takes the
+	// dynamo-router path and reads no gateway declaration
+	// (v1.InferencePerfReadsInferenceGateway), so neither cutoff applies to it.
+	perfBypassesGateway bool
 }
 
 // forInput returns s with what it records about vi, the input the run's Jobs
 // read once deriveCatalogInputs has filled it.
 func (s catalogSelection) forInput(vi *v1.ValidationInput) catalogSelection {
 	s.olderImageGatewayDiffers = v1.OlderImageResolvesAnotherInferenceGateway(vi)
+	s.perfBypassesGateway = !v1.InferencePerfReadsInferenceGateway(vi)
 	return s
 }
 
@@ -658,13 +663,17 @@ func (v *Validator) selectedCatalogIdentity() catalogSelection {
 // built into it, which the selected catalog can differ from. Under any catalog
 // it withholds an older image's inference-gateway and inference-perf verdicts
 // when the input declares a gateway that image resolves differently
-// (catalogSelection.olderImageGatewayDiffers). A
+// (catalogSelection.olderImageGatewayDiffers). inference-perf is exempt from
+// both when it takes the dynamo-router path, which reads no gateway. A
 // failure or skip whose logs could not be read carries no version either, and
 // is withheld the same way. A result that is not the container's own verdict
 // is left as it is: a timeout, a crash, or an outcome the orchestrator
 // derived from Job state, such as a Job stopped at its deadline.
 func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(check)
+	if check == v1.InferencePerfCheckName && selected.perfBypassesGateway {
+		derives = false
+	}
 	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
 	fromRecipe := selected.olderImageGatewayDiffers &&
 		(check == v1.InferenceGatewayCheckName || check == v1.InferencePerfCheckName)

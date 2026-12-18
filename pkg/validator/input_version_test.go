@@ -416,6 +416,12 @@ func TestRequireCatalogInputVersionForTheRecipesGateway(t *testing.T) {
 		{name: "gateway check", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.InferenceGatewayCheckName, withheld: true},
 		{name: "inference-perf", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.InferencePerfCheckName, withheld: true},
 		{name: "check that reads no gateway", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.ExpectedResourcesCheckName},
+		{name: "inference-perf on the dynamo-router path", selected: catalogSelection{olderImageGatewayDiffers: true, perfBypassesGateway: true},
+			check: v1.InferencePerfCheckName},
+		{name: "inference-perf on the dynamo-router path under an external catalog",
+			selected: catalogSelection{external: true, perfBypassesGateway: true}, check: v1.InferencePerfCheckName},
+		{name: "inference-gateway is gated whatever the routing mode",
+			selected: catalogSelection{external: true, perfBypassesGateway: true}, check: v1.InferenceGatewayCheckName, withheld: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -424,7 +430,7 @@ func TestRequireCatalogInputVersionForTheRecipesGateway(t *testing.T) {
 			if withheld := result.CTRFStatus() == ctrf.StatusOther; withheld != tt.withheld {
 				t.Fatalf("withheld = %v (%q), want %v", withheld, result.TerminationMsg, tt.withheld)
 			}
-			if tt.withheld && !strings.Contains(result.TerminationMsg, "inference gateway the recipe declares") {
+			if tt.withheld && !tt.selected.external && !strings.Contains(result.TerminationMsg, "inference gateway the recipe declares") {
 				t.Errorf("message = %q, want it to name the recipe's declaration", result.TerminationMsg)
 			}
 		})
@@ -437,19 +443,25 @@ func TestCatalogSelectionForInput(t *testing.T) {
 	agentgateway := recipe.ComponentRef{Name: "agentgateway", Namespace: "agentgateway-system"}
 	edge := recipe.ComponentRef{Name: "edge", Namespace: "edge-system",
 		InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"}}
+	gatewayEPP := v1.ValidationConfig{Performance: &v1.ValidationPhase{Constraints: []recipe.Constraint{
+		{Name: v1.InferenceRoutingModeConstraint, Value: v1.InferenceRoutingModeGatewayEPP}}}}
 	tests := []struct {
-		name string
-		refs []recipe.ComponentRef
-		want bool
+		name       string
+		refs       []recipe.ComponentRef
+		config     v1.ValidationConfig
+		want       bool
+		wantBypass bool
 	}{
-		{name: "agentgateway by name", refs: []recipe.ComponentRef{agentgateway}},
-		{name: "a typed declaration beside agentgateway", refs: []recipe.ComponentRef{agentgateway, edge}, want: true},
+		{name: "agentgateway by name", refs: []recipe.ComponentRef{agentgateway}, wantBypass: true},
+		{name: "a typed declaration beside agentgateway", refs: []recipe.ComponentRef{agentgateway, edge}, want: true, wantBypass: true},
+		{name: "gateway-epp routing", refs: []recipe.ComponentRef{agentgateway}, config: gatewayEPP},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := catalogSelection{external: true}.forInput(&v1.ValidationInput{ComponentRefs: tt.refs})
-			if got.olderImageGatewayDiffers != tt.want || !got.external {
-				t.Errorf("forInput() = %+v, want olderImageGatewayDiffers %v and the selection kept", got, tt.want)
+			got := catalogSelection{external: true}.forInput(&v1.ValidationInput{ComponentRefs: tt.refs, Config: tt.config})
+			if got.olderImageGatewayDiffers != tt.want || got.perfBypassesGateway != tt.wantBypass || !got.external {
+				t.Errorf("forInput() = %+v, want olderImageGatewayDiffers %v, perfBypassesGateway %v and the selection kept",
+					got, tt.want, tt.wantBypass)
 			}
 		})
 	}

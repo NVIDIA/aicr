@@ -62,7 +62,8 @@ var catalogInputVersions = map[string]int{
 	// CatalogInputs.SecondaryNetworks.
 	SecondaryNetworkAttachmentCheckName: 3,
 	// The inference gateway declaration on componentRefs, which a --data
-	// registry can give a component the embedded one does not declare.
+	// registry can give a component the embedded one does not declare;
+	// inference-perf reads it only in gateway-epp routing mode.
 	InferenceGatewayCheckName: InferenceGatewayInputVersion,
 	InferencePerfCheckName:    InferenceGatewayInputVersion,
 }

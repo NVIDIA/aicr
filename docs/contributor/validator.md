@@ -892,7 +892,8 @@ that carries its inputs:
   as the NAD the SR-IOV Network Operator renders from a `SriovNetwork` or
   `SriovIBNetwork`, and each nv-ipam IPPool's subnet. An empty value means the
   recipe ships none; a missing one means the caller did not derive it.
-- Version 4: `inference-gateway` and `inference-perf` read the inference
+- Version 4: `inference-gateway`, and `inference-perf` in `gateway-epp`
+  routing mode, read the inference
   gateway declaration on `componentRefs`, which a `--data` registry can give a
   component the embedded registry does not declare. In the other direction, an
   image recognizes agentgateway by its component name, as v1.5 did, when the
@@ -903,7 +904,9 @@ that carries its inputs:
   v1.5. Under any catalog, an image below version 4 has these two verdicts
   reported `other` when the input declares a gateway that image would resolve
   differently (`v1.OlderImageResolvesAnotherInferenceGateway`), such as a
-  Gateway renamed through the typed field.
+  Gateway renamed through the typed field. Neither cutoff applies to
+  `inference-perf` on the `dynamo-router` path, which reads no gateway
+  (`v1.InferencePerfReadsInferenceGateway`).
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
@@ -923,9 +926,16 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. It also fills the inference gateway declarations of the input's
-`componentRefs` from the selected registry when none carries one, as
-`aicr validate` does for a recipe written before they existed. That function derives what `expected-resources` or
+fail. It also completes the inference gateway declarations of the input's
+`componentRefs` from the selected registry (`recipe.FillInferenceGateways`),
+as `aicr validate` does for a recipe written before they existed. Such a
+controller credits a Job's verdict itself: the orchestrator's withholding
+does not run on that path. Before it credits an `inference-gateway` or
+`inference-perf` verdict from an image that reports a version below 4, it
+must check that the image resolved the same gateway
+(`v1.OlderImageResolvesAnotherInferenceGateway`); a Job that succeeded does not
+say which Gateway it tested. An `inference-perf` verdict needs no check when
+`v1.InferencePerfReadsInferenceGateway` reports false for the input. That function derives what `expected-resources` or
 `secondary-network-attachment` reads whenever the input declares an entry
 that runs the check, whichever Jobs the controller
 goes on to plan, so a manifest that fails to render stops such a controller

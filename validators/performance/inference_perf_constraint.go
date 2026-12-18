@@ -222,7 +222,7 @@ const (
 	// expressions.
 	perfConstraintModel                  = "inference-model"
 	perfConstraintConcurrency            = "inference-concurrency-per-gpu"
-	perfConstraintRoutingMode            = "inference-routing-mode"
+	perfConstraintRoutingMode            = validatorv1.InferenceRoutingModeConstraint
 	perfConstraintModelCacheStorageClass = "inference-model-cache-storage-class"
 	perfConstraintGPUMemoryUtilization   = "inference-gpu-memory-utilization"
 
@@ -308,8 +308,8 @@ const inferenceFailMsgCRDNotInstalled = "recipe declares dynamo-platform but the
 type inferenceRoutingMode string
 
 const (
-	inferenceRoutingModeDynamoRouter inferenceRoutingMode = "dynamo-router"
-	inferenceRoutingModeGatewayEPP   inferenceRoutingMode = "gateway-epp"
+	inferenceRoutingModeDynamoRouter inferenceRoutingMode = validatorv1.InferenceRoutingModeDynamoRouter
+	inferenceRoutingModeGatewayEPP   inferenceRoutingMode = validatorv1.InferenceRoutingModeGatewayEPP
 )
 
 // dynRouterModeDefault is the Dynamo frontend routing strategy interpolated
