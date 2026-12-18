@@ -1770,6 +1770,7 @@ func TestCriteriaServiceDisplayName(t *testing.T) {
 		{CriteriaServiceCKS, "CoreWeave Kubernetes Service"},
 		{CriteriaServiceKind, "kind"},
 		{CriteriaServiceK0s, "k0s"},
+		{CriteriaServiceNKP, "Nutanix Kubernetes Platform"},
 		{CriteriaServiceAny, "Any service"},
 		{"", ""},
 		{"Custom-Service", "Custom-Service"},
