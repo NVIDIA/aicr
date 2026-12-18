@@ -49,6 +49,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -203,27 +204,31 @@ func newCleaner(ctx context.Context, opts options, log *slog.Logger) (*cleaner, 
 	}
 	kubeconfig, mergedKubeconfig, kubeContext := kubeTarget()
 	c := &cleaner{
-		opts:          opts,
-		log:           log,
-		kubeContext:   cmp.Or(kubeContext, "unknown"),
-		server:        restConfig.Host,
-		kube:          kube,
-		disc:          bounded.Discovery(),
-		dyn:           dyn,
-		owners:        ownership{names: ownedReleaseNames(registry)},
-		readReleases:  inventory.ReadReleases,
-		components:    inventoryComponents(registry),
-		namespaceWait: defaults.ClusterCleanupNamespaceDeleteWait,
+		opts:              opts,
+		log:               log,
+		kubeContext:       cmp.Or(kubeContext, "unknown"),
+		server:            restConfig.Host,
+		kube:              kube,
+		disc:              bounded.Discovery(),
+		dyn:               dyn,
+		owners:            ownership{names: ownedReleaseNames(registry)},
+		components:        inventoryComponents(registry),
+		namespaceWait:     defaults.ClusterCleanupNamespaceDeleteWait,
+		helmListRetryWait: defaults.ClusterCleanupHelmListRetryWait,
 	}
+	owned, err := ownedNamespaces(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+	var bundle *bundleScope
 	if opts.bundleDir != "" {
 		b, bundleErr := loadBundle(ctx, opts.bundleDir)
 		if bundleErr != nil {
 			return nil, bundleErr
 		}
-		c.bundle, c.namespaces, c.owners, c.readReleases = &b, b.namespaces, b.owners, nil
-	} else if c.namespaces, err = ownedNamespaces(ctx, registry); err != nil {
-		return nil, err
+		bundle = &b
 	}
+	c.setScope(owned, bundle)
 	if _, err := exec.LookPath(helm.Binary); err == nil {
 		// Pinned because helm otherwise resolves its own target, for example
 		// from HELM_KUBECONTEXT. With neither flag, helm falls back to the
@@ -317,4 +322,25 @@ func newPrompt(in io.Reader, out io.Writer) prompt {
 			return answer == "y" || answer == "Y"
 		}
 	}
+}
+
+// setScope sets the namespaces and release readers for the registry's owned
+// namespaces, or with b, for what bundle b installed. Under --bundle the
+// inventory read that widens ownership is off, but the check run without helm
+// still reads records in owned as well, since phase 3 deletes CRDs
+// cluster-wide. That check always covers defaults.ValidationNamespace too,
+// which phase 2 deletes in either mode.
+func (c *cleaner) setScope(owned []string, b *bundleScope) {
+	c.readReleases, c.readRecords = inventory.ReadReleases, inventory.ReadReleases
+	c.namespaces = owned
+	c.recordNamespaces = sortedUnion(owned, []string{defaults.ValidationNamespace})
+	if b != nil {
+		c.bundle, c.namespaces, c.owners, c.readReleases = b, b.namespaces, b.owners, nil
+		c.recordNamespaces = sortedUnion(c.recordNamespaces, b.namespaces)
+	}
+}
+
+// sortedUnion returns the sorted, deduplicated union of a and b.
+func sortedUnion(a, b []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
 }

@@ -126,14 +126,10 @@ type ApplicationData struct {
 	// SyncRetry renders spec.syncPolicy.retry; nil omits it. See #3264.
 	SyncRetry *bundlercfg.SyncRetry
 
-	// ApplyOutOfSyncOnly adds ApplyOutOfSyncOnly=true to spec.syncPolicy.syncOptions.
-	// Set only for the -readiness folder's Application: paired with the Job-level
-	// Replace=true,Force=true annotation (see gatemanifest.jobMetadataAnnotations),
-	// this prevents ArgoCD from deleting/recreating the readiness-gate Job on every
-	// sync when nothing actually changed — Replace+Force alone forces a
-	// delete-and-recreate unconditionally. See #2367 and the CodeRabbit finding on
-	// PR #2408.
-	ApplyOutOfSyncOnly bool
+	// PreserveSlinkyAuthKeys keeps chart-generated immutable Secret data on
+	// Slinky resyncs. Argo CD cannot resolve Helm lookup when rendering the
+	// chart, so the Slurm and JWT keys otherwise change on every render.
+	PreserveSlinkyAuthKeys bool
 }
 
 // AppOfAppsData contains data for rendering the App of Apps manifest.
@@ -781,19 +777,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
-	// Emit provenance.yaml for vendored bundles. Same audit file as the
-	// helm deployer — operators get the chart-yank lookup surface
-	// regardless of which deployer they choose. Written before
-	// checksums.txt so the audit file is itself checksummed.
-	if len(g.vendorRecords) > 0 {
-		provPath, provSize, provErr := localformat.WriteProvenance(ctx, outputDir, g.vendorRecords)
-		if provErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				"failed to generate provenance.yaml", provErr)
-		}
-		output.Files = append(output.Files, provPath)
-		output.TotalSize += provSize
-		output.Provenance = localformat.ProvenanceFileName
+	// Written before checksums.txt so the audit file is itself checksummed.
+	if err := localformat.WriteAndRecordProvenance(ctx, outputDir, g.vendorRecords, output); err != nil {
+		return nil, err
 	}
 
 	if g.IncludeChecksums {
@@ -969,14 +955,15 @@ func waveForFolder(f localformat.Folder, level int) int {
 func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWave int, repoURL, targetRevision string, values map[string]any, inline bool) (ApplicationData, error) {
 	chart := comp.EffectiveChart()
 	data := ApplicationData{
-		Name:               f.Name,
-		Namespace:          comp.Namespace,
-		SyncWave:           syncWave,
-		RepoURL:            repoURL,
-		TargetRevision:     targetRevision,
-		BundleDir:          f.Dir,
-		ApplyOutOfSyncOnly: f.IsReadiness(),
+		Name:           f.Name,
+		Namespace:      comp.Namespace,
+		SyncWave:       syncWave,
+		RepoURL:        repoURL,
+		TargetRevision: targetRevision,
+		BundleDir:      f.Dir,
 	}
+	data.PreserveSlinkyAuthKeys = f.Name == comp.Name && comp.Name == "slinky-slurm" &&
+		comp.Type == recipe.ComponentTypeHelm && chart == "slurm"
 	switch f.Kind {
 	case localformat.KindLocalHelm:
 		data.IsLocalChart = true

@@ -85,8 +85,8 @@ tools-setup: ## Setup development environment (installs all required tools). Use
 	@AUTO_MODE=$(AUTO_MODE) bash tools/setup-tools
 
 .PHONY: tools-update
-tools-update: ## Reinstall/upgrade all tools to versions in .settings.yaml (non-interactive)
-	@echo "Updating tools to .settings.yaml..."
+tools-update: ## Reinstall/upgrade all tools to the pinned versions (non-interactive)
+	@echo "Updating tools to the pinned versions..."
 	@AUTO_MODE=true bash tools/setup-tools --upgrade
 
 .PHONY: generate-validator
@@ -277,11 +277,8 @@ license: ## Add/verify license headers in source files
 #### the policy. The only sanctioned exceptions are specific MPL-2.0 packages
 #### whose use has been explicitly approved; each is listed by exact import path
 #### so unrelated MPL-2.0 deps still fail closed for review. The go-cleanhttp /
-#### go-retryablehttp pair, the HashiCorp Vault client subtree (#1577, the
-#### hashivault:// KMS signing provider), and the golang-lru v2 and arc/v2
-#### modules (#3494, the cache CNCF Distribution links into the AICR
-#### Operator's in-cluster registry, cmd/aicr-registry) are the approved
-#### exceptions.
+#### go-retryablehttp pair and the HashiCorp Vault client subtree (#1577, the
+#### hashivault:// KMS signing provider) are the approved exceptions.
 ####
 #### go-licenses identifies standard library packages by matching their source
 #### path against go/build's GOROOT, which is empty in a binary linked with
@@ -324,8 +321,6 @@ license-check: ## Check license is approved
         --ignore=github.com/hashicorp/go-secure-stdlib/parseutil \
         --ignore=github.com/hashicorp/go-secure-stdlib/strutil \
         --ignore=github.com/hashicorp/go-sockaddr \
-        --ignore=github.com/hashicorp/golang-lru/arc/v2 \
-        --ignore=github.com/hashicorp/golang-lru/v2 \
         --ignore=github.com/hashicorp/hcl \
         --ignore=github.com/in-toto/attestation \
         --ignore=github.com/in-toto/in-toto-golang \
@@ -1194,117 +1189,6 @@ cleanup: ## Cleans up AICR Kubernetes resources (requires a kubeconfig and helm)
 	GOFLAGS="-mod=readonly" go run ./tools/cleanup
 
 # =============================================================================
-# AICR Operator (ADR-027)
-# =============================================================================
-
-# The operator's pins live under `operator:` in .settings.yaml. Its unit and
-# envtest suites run in `make test`; these targets cover what `make test`
-# cannot: the Kubernetes floor, generated code, and the kind suites, which use
-# only the kind cluster's own kubeconfig, never ~/.kube/config.
-OPERATOR_ENVTEST_K8S_FLOOR ?= $(shell yq -r '.operator.envtest_kubernetes_floor' .settings.yaml 2>/dev/null)
-OPERATOR_E2E_KUBECONFIG    ?= $(CURDIR)/.operator-e2e/kubeconfig
-AICR_E2E_IMAGE             ?= $(shell yq -r '.operator.aicr_image' .settings.yaml 2>/dev/null)
-AICR_E2E_VERSION           ?= $(shell yq -r '.operator.aicr_version' .settings.yaml 2>/dev/null)
-AICR_E2E_VALIDATOR_IMAGES  ?= $(shell yq -r '.operator.aicr_validator_images | [.[]] | join(",")' .settings.yaml 2>/dev/null)
-# A development build. Only operator-candidate stamps release versions, and
-# only the aicr_operator_development tag lets the operator accept development
-# settings. OPERATOR_TAGS= builds without it.
-OPERATOR_VERSION           ?= v0.0.0-dev
-OPERATOR_TAGS              ?= aicr_operator_development
-OPERATOR_LDFLAGS           := -s -w \
-	-X aicr.run/pkg/operator/version.Version=$(OPERATOR_VERSION) \
-	-X aicr.run/pkg/operator/version.Commit=$(COMMIT)
-
-.PHONY: operator-build
-operator-build: ## Builds the operator (development opt-in) and the kubectl-aicr plugin into dist/
-	@GOFLAGS="-mod=readonly" CGO_ENABLED=0 go build -trimpath -tags "$(OPERATOR_TAGS)" -ldflags "$(OPERATOR_LDFLAGS)" -o dist/aicr-operator ./cmd/aicr-operator
-	@GOFLAGS="-mod=readonly" CGO_ENABLED=0 go build -trimpath -ldflags "$(OPERATOR_LDFLAGS)" -o dist/kubectl-aicr ./cmd/kubectl-aicr
-	@echo "Built dist/aicr-operator and dist/kubectl-aicr ($(OPERATOR_VERSION))"
-
-.PHONY: operator-check-generated
-operator-check-generated: generate ## Fails if the operator's generated deep copies or CRDs are stale
-	@git diff --exit-code -- api/operator charts/aicr-operator/files/crds >/dev/null || \
-		(echo "Generated code is stale. Run 'make generate' and commit the result." && git diff --stat -- api/operator charts/aicr-operator/files/crds && exit 1)
-	@test -z "$$(git status --porcelain --untracked-files=all -- ':(glob)api/operator/**/zz_generated.*' charts/aicr-operator/files/crds)" || \
-		(echo "Untracked generated files:" && git status --porcelain --untracked-files=all -- ':(glob)api/operator/**/zz_generated.*' charts/aicr-operator/files/crds && exit 1)
-	@echo "Generated code is current"
-
-# CRD rules and admission policies are evaluated by the API server, so they
-# run again on the oldest supported Kubernetes.
-.PHONY: operator-envtest-floor
-operator-envtest-floor: ## Runs the operator's CRD validation and chart suites on the Kubernetes floor
-	@set -e; \
-	test -n "$(OPERATOR_ENVTEST_K8S_FLOOR)" || { echo "no operator.envtest_kubernetes_floor in .settings.yaml (is yq installed?)"; exit 1; }; \
-	echo "Running CRD validation and chart tests on Kubernetes $(OPERATOR_ENVTEST_K8S_FLOOR)..."; \
-	assets=$$(setup-envtest use $(OPERATOR_ENVTEST_K8S_FLOOR) -p path); \
-	test -n "$$assets" || { echo "setup-envtest returned no assets for $(OPERATOR_ENVTEST_K8S_FLOOR)"; exit 1; }; \
-	KUBECONFIG=$(CURDIR)/.no-kubeconfig KUBERNETES_SERVICE_HOST= KUBERNETES_SERVICE_PORT= \
-	KUBEBUILDER_ASSETS="$$assets" \
-	GOFLAGS="-mod=readonly" go test -count=1 -timeout=$(TEST_TIMEOUT) ./api/operator/... ./tests/operator/chart/...
-
-.PHONY: operator-kind-up
-operator-kind-up: ## Creates the operator's kind cluster with the e2e suite's registry
-	@./tools/operator-kind up
-
-.PHONY: operator-kind-up-floor
-operator-kind-up-floor: ## Creates the operator's kind cluster on the Kubernetes floor
-	@./tools/operator-kind up floor
-
-.PHONY: operator-kind-down
-operator-kind-down: ## Deletes the operator's kind cluster
-	@./tools/operator-kind down
-
-.PHONY: operator-candidate-deps
-operator-candidate-deps: ## Fetches the operator candidate's modules and installs its ko, so the build can run with GOPROXY=off
-	@./tools/operator-candidate deps
-
-.PHONY: operator-candidate
-operator-candidate: ## Builds an operator candidate into dist/candidate (CANDIDATE_VERSION=v0.1.0-rc.1)
-	@./tools/operator-candidate build
-
-.PHONY: operator-candidate-verify
-operator-candidate-verify: ## Builds the operator candidate twice and requires identical bytes
-	@./tools/operator-candidate verify
-
-.PHONY: operator-aicr-pins
-operator-aicr-pins: ## Checks the operator's AICR pins agree and that each pinned image is its published release's, with provenance (gh signed in)
-	@GOFLAGS="-mod=readonly" go run ./tools/operator-release pins -settings .settings.yaml -attestations
-
-.PHONY: operator-e2e
-operator-e2e: ## Runs the pinned AICR images as operator-built Jobs on the operator's kind cluster
-	@AICR_OPERATOR_E2E_KUBECONFIG=$(OPERATOR_E2E_KUBECONFIG) \
-	AICR_OPERATOR_E2E_REGISTRY_AUTH=$(CURDIR)/.operator-e2e/registry-auth.json \
-	AICR_OPERATOR_E2E_IMAGE=$(AICR_E2E_IMAGE) \
-	AICR_OPERATOR_E2E_AICR_VERSION=$(AICR_E2E_VERSION) \
-	AICR_OPERATOR_E2E_VALIDATOR_IMAGES=$(AICR_E2E_VALIDATOR_IMAGES) \
-	GOFLAGS="-mod=readonly" go test -count=1 -v -timeout=30m ./tests/operator/e2e/...
-
-.PHONY: operator-e2e-commit
-operator-e2e-commit: ## Runs operator-e2e against AICR built from the commit, on the operator's kind cluster
-	@./tools/operator-e2e-commit
-
-.PHONY: operator-main-aicr-e2e
-operator-main-aicr-e2e: ## Runs operator-e2e against AICR built from main with main's validators, validation test included
-	@./tools/operator-main-aicr e2e
-
-.PHONY: operator-main-aicr-qualify
-operator-main-aicr-qualify: ## Qualifies the upgrade from the newest published release to a candidate running AICR built from main
-	@./tools/operator-main-aicr qualify
-
-.PHONY: operator-skeleton
-operator-skeleton: ## Runs the operator with the pinned Argo CD on its kind cluster, one release end to end
-	@./tools/operator-skeleton
-
-.PHONY: operator-qualify
-operator-qualify: ## Runs the operator's fault-injection suite against dist/candidate, upgrading to dist/candidate-next
-	@./tools/operator-qualify
-
-.PHONY: operator-qualify-published
-operator-qualify-published: ## Installs the newest published operator release and runs the lifecycle scenarios upgrading to dist/candidate
-	@./tools/operator-qualify pull-published
-	@AICR_OPERATOR_QUALIFY_LIFECYCLE_ONLY=1 QUALIFY_TIMEOUT=45m CANDIDATE_DIR="$${PUBLISHED_DIR:-dist/published}" CANDIDATE_NEXT_DIR=dist/candidate ./tools/operator-qualify
-
-# =============================================================================
 # Tilt Local Development
 # =============================================================================
 
@@ -1744,7 +1628,7 @@ help-full: ## Displays commands grouped by category
 	@echo "\033[1m=== Tools ===\033[0m"
 	@echo "  make tools-check    Check tools and compare versions"
 	@echo "  make tools-setup    Install all development tools"
-	@echo "  make tools-update   Upgrade all tools to .settings.yaml"
+	@echo "  make tools-update   Upgrade all tools to the pinned versions"
 	@echo ""
 	@echo "\033[1m=== Utilities ===\033[0m"
 	@echo "  make info           Print project info"

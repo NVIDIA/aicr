@@ -19,10 +19,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
 	"aicr.run/pkg/bundler/bundleinfo"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -176,4 +178,137 @@ func TestRunWithArgoCDBundleWarns(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 	f.wantOutput(t, `level=WARN msg="the bundle's deployer installs Argo CD Applications rather than helm releases`)
+}
+
+// Without helm, --bundle checks every AICR release record in the registry's
+// namespaces and the bundle's, since phase 3 deletes CRDs cluster-wide, while
+// ownership stays limited to the bundle.
+func TestRunWithBundleWithoutHelm(t *testing.T) {
+	recordsIn := func(namespace string) *fakeInventory {
+		return &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", namespace)}}},
+		}}
+	}
+	tests := []struct {
+		name     string
+		inv      *fakeInventory
+		wantCode errors.ErrorCode // empty for success
+		wantErr  string
+	}{
+		{name: "Argo CD bundle with no release records proceeds", inv: &fakeInventory{}},
+		{
+			name:     "a record in the bundle's namespace stops cleanup",
+			inv:      recordsIn("gpu-operator"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(gpu-operator/gpu-operator)",
+		},
+		{
+			name:     "a record in a namespace only the bundle installs into stops cleanup",
+			inv:      recordsIn("team-net"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(team-net/gpu-operator)",
+		},
+		{
+			name:     "a record in aicr-validation stops cleanup",
+			inv:      recordsIn(defaults.ValidationNamespace),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(" + defaults.ValidationNamespace + "/gpu-operator)",
+		},
+		{
+			name:     "a record in a registry namespace outside the bundle stops cleanup",
+			inv:      recordsIn("skyhook"),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "(skyhook/gpu-operator)",
+		},
+		{
+			name:     "a failed read stops cleanup",
+			inv:      &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: errors.New(errors.ErrCodeTimeout, "list secrets timed out")}},
+			wantCode: errors.ErrCodeTimeout,
+			wantErr:  "could not be checked for AICR helm releases",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			b, err := loadBundle(context.Background(), writeBundle(t, "argocd", bundleOnlyReleases()...))
+			if err != nil {
+				t.Fatalf("loadBundle() error = %v", err)
+			}
+			c := f.cleaner(options{assumeYes: true})
+			c.helm = nil
+			c.setScope(testNamespaces, &b)
+			c.readRecords = tt.inv.read
+
+			err = c.run(context.Background(), nil)
+
+			if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(tt.inv.asked, want) {
+				t.Errorf("read the inventory under %q, want %q", tt.inv.asked, want)
+			}
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, tt.wantCode, tt.wantErr)
+			if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+				t.Errorf("run mutated the cluster: %q", got)
+			}
+		})
+	}
+}
+
+// bundleOnlyReleases adds a release in a namespace the registry fixture does
+// not own.
+func bundleOnlyReleases() []bundleinfo.Release {
+	return append(bundleReleases(), bundleRelease("network-operator", "network-operator", "team-net"))
+}
+
+func TestSetScope(t *testing.T) {
+	b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleOnlyReleases()...))
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	owned := []string{"gpu-operator", "skyhook"}
+	withValidation := sortedUnion(owned, []string{defaults.ValidationNamespace})
+	tests := []struct {
+		name               string
+		bundle             *bundleScope
+		wantNamespaces     []string
+		wantRecordNS       []string
+		wantInventoryReads bool
+	}{
+		{"registry", nil, owned, withValidation, true},
+		{"bundle", &b, []string{"gpu-operator", "team-net"}, sortedUnion(withValidation, []string{"team-net"}), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &cleaner{}
+			c.setScope(owned, tt.bundle)
+			if c.readRecords == nil {
+				t.Error("readRecords is nil, so the check without helm cannot read release records")
+			}
+			if got := c.readReleases != nil; got != tt.wantInventoryReads {
+				t.Errorf("readReleases set = %v, want %v", got, tt.wantInventoryReads)
+			}
+			if !slices.Equal(c.namespaces, tt.wantNamespaces) {
+				t.Errorf("namespaces = %q, want %q", c.namespaces, tt.wantNamespaces)
+			}
+			if !slices.Equal(c.recordNamespaces, tt.wantRecordNS) {
+				t.Errorf("recordNamespaces = %q, want %q", c.recordNamespaces, tt.wantRecordNS)
+			}
+			if c.bundle != tt.bundle {
+				t.Errorf("bundle = %v, want %v", c.bundle, tt.bundle)
+			}
+			if tt.bundle != nil && !reflect.DeepEqual(c.owners, tt.bundle.owners) {
+				t.Errorf("owners = %+v, want the bundle's %+v", c.owners, tt.bundle.owners)
+			}
+		})
+	}
+}
+
+func TestSortedUnion(t *testing.T) {
+	if got, want := sortedUnion([]string{"b", "a"}, []string{"c", "a"}), []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("sortedUnion() = %q, want %q", got, want)
+	}
 }

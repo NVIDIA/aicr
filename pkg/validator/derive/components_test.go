@@ -232,16 +232,6 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 		}{
 			{"embedded", embedded, true},
 			{"replaced", replace(installerManifest, object), false},
-			// A list renders as one document but carries no objects.
-			{"empty List", replace(installerManifest, "apiVersion: v1\nkind: List\nitems: []\n"), true},
-			{"empty typed list", replace(installerManifest, "apiVersion: v1\nkind: ConfigMapList\nitems: []\n"), true},
-			// Kubernetes decides list-ness by an items field, not the kind.
-			{"List with null items", replace(installerManifest, "apiVersion: v1\nkind: List\nitems:\n"), true},
-			{"empty items under another kind", replace(installerManifest, "apiVersion: example.com/v1\nkind: Bundle\nitems: []\n"), true},
-			{"kind ending in List without items", replace(installerManifest,
-				"apiVersion: example.com/v1\nkind: IPAllowList\nmetadata:\n  name: allow\n"), false},
-			{"List with an object", replace(installerManifest,
-				"apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: listed\n"), false},
 		} {
 			got, err := RendersNoObjects(t.Context(), tt.dp, ref)
 			if err != nil || got != tt.want {
@@ -254,17 +244,11 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 	// which would drop the component's health assertion.
 	t.Run("gated manifest that does not decode", func(t *testing.T) {
 		ref := recipe.ComponentRef{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}}
-		for name, content := range map[string]string{
-			"invalid YAML":               "kind: [\n",
-			"scalar document":            "just a string\n",
-			"items that are no sequence": "apiVersion: v1\nkind: List\nitems:\n  name: x\n",
-		} {
-			got, err := RendersNoObjects(t.Context(), replace(installerManifest, content), ref)
-			if got {
-				t.Errorf("%s: RendersNoObjects() = true, want false with the error", name)
-			}
-			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+		got, err := RendersNoObjects(t.Context(), replace(installerManifest, "kind: [\n"), ref)
+		if got {
+			t.Errorf("RendersNoObjects() = true, want false with the error")
 		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 	})
 
 	t.Run("Nodewright manifest", func(t *testing.T) {
@@ -332,5 +316,36 @@ func TestRendersNoObjectsIgnoresHelmNotes(t *testing.T) {
 	got, err := RendersNoObjects(t.Context(), dp, ref)
 	if err != nil || !got {
 		t.Errorf("RendersNoObjects() = %v, %v; want true, nil", got, err)
+	}
+}
+
+// TestDerivationsFailOnContentTheReaderRejects checks that content
+// renderedObjects rejects fails every function that reads its objects, so it
+// never reads as no object to check.
+func TestDerivationsFailOnContentTheReaderRejects(t *testing.T) {
+	const path = "components/custom/manifests/objects.yaml"
+	tests := []struct {
+		name    string
+		content string
+		wantErr string
+	}{
+		{name: "list nested in a list", content: "kind: List\nitems:\n- {kind: List, items: []}\n", wantErr: "is itself a list"},
+		{name: "text directly after a marker", content: "kind: ConfigMap\n---kind: Secret\n", wantErr: "has text directly after its"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.content)})
+			ref := recipe.ComponentRef{Name: "custom", Namespace: "apps", ManifestFiles: []string{path}}
+			_, err := RendersNoObjects(t.Context(), dp, ref)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = NodewrightCRNames(t.Context(), dp, ref)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = SecondaryNetworks(t.Context(), dp, []recipe.ComponentRef{ref})
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = nicClusterPolicyResources([]byte(tt.content))
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = sriovNodePolicyResources([]byte(tt.content), SriovOperatorResourcePrefix)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+		})
 	}
 }

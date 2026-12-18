@@ -510,7 +510,6 @@ func int64Ptr(i int64) *int64 {
 }
 
 // preferCPUNodeAffinity returns affinity rules that prefer CPU nodes.
-// This matches the deployer implementation exactly.
 func preferCPUNodeAffinity() *corev1.Affinity {
 	return &corev1.Affinity{
 		NodeAffinity: &corev1.NodeAffinity{

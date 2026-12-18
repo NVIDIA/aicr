@@ -47,6 +47,7 @@ on:
       # The aicr binary that bundles recipes and runs `evidence verify` is
       # built from Go source; a regression there must trigger this gate.
       - 'pkg/recipe/**'
+      - 'pkg/valuepath/**'
       - 'pkg/bundler/**'
       - 'pkg/evidence/**'
       - 'pkg/cli/**'

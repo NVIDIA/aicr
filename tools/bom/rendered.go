@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/distribution/reference"
 	"github.com/opencontainers/go-digest"
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -366,23 +365,15 @@ type renderedRef struct {
 // parse is its own name and normalized and listed form, with no tag or
 // digest and with err set.
 func parseRenderedRef(raw string) renderedRef {
-	named, err := reference.ParseNormalizedNamed(raw)
+	n, err := bom.ParseNormalizedImageRef(raw)
 	if err != nil {
-		return renderedRef{raw: raw, normalized: raw, listed: raw, name: raw, err: err}
+		return renderedRef{raw: raw, normalized: raw, listed: raw, name: raw, err: stderrors.Unwrap(err)}
 	}
 	listed := raw
-	if reference.IsNameOnly(named) {
+	if n.LatestAdded {
 		listed += ":latest"
 	}
-	named = reference.TagNameOnly(named)
-	ref := renderedRef{raw: raw, normalized: named.String(), listed: listed, name: named.Name()}
-	if t, ok := named.(reference.Tagged); ok {
-		ref.tag = t.Tag()
-	}
-	if d, ok := named.(reference.Digested); ok {
-		ref.digest = d.Digest().String()
-	}
-	return ref
+	return renderedRef{raw: raw, normalized: n.Normalized, listed: listed, name: n.Name, tag: n.Tag, digest: n.Digest}
 }
 
 // renderedRefs returns the images in render other than driver descriptors,

@@ -86,9 +86,20 @@ there looking authoritative.
 
 | Verdict | Means | Requires |
 |---|---|---|
-| `safe` | Upgrade in place. Nothing for the operator to do. | `verifiedBy`, and **no** steps |
+| `safe` | Upgrade in place. No migration steps. | `verifiedBy`, and **no** steps |
 | `manual` | The operator must do something first, or the upgrade breaks. | At least one step, for every deployer |
 | `blocked` | Do not make this jump in one step. Stop at an intermediate version. | At least one step, for every deployer |
+
+If a `safe` upgrade needs a check before applying it, put the check in
+`precondition`. Keep `summary` for what changes. This lets `aicr upgrade-check`
+show the check separately from the summary.
+
+A move shows only the `summary` and `precondition` of the record it ends on. A
+jump across consecutive `safe` records ends on the last of them, and a record
+whose `skips` lists a boundary stands in for that boundary's record, so an
+earlier record's check does not appear. When a jump can pass a check this way,
+repeat the check, worded for the versions it applies to, in the `precondition`
+of each record that jump can end on.
 
 **Your `blocked` steps do get shown.** `blocked` requires steps for the same
 reason `manual` does: the verdict says "not in one step", and the steps are you
@@ -112,7 +123,8 @@ satisfy the gate.
 **Your `manual` and `blocked` records also ship in bundles.** When a bundle pins
 a version inside your record's `to` range, `aicr bundle` writes the record into
 `UPGRADING.md` at the bundle root with only the steps for the bundle's
-deployer, lists the component in the README, and prints a warning. This is the
+deployer, lists the component in the README, and prints a notice in its
+`Note:` block. This is the
 path for operators who never run `upgrade-check`, so your `precondition`, each
 step's `reason`, and `reversibleNotes` are read at the moment of applying,
 without the report around them. The bundle cannot know the operator's starting
@@ -221,8 +233,9 @@ Weight it by verdict:
 - **`manual` or `blocked`:** name the breakage and its mechanism, tightly. The
   reader needs enough to understand why the steps exist and what happens if they
   skip them. One or two sentences.
-- **`safe`:** shorter still. There is nothing to act on, so say what moved and
-  stop. `verifiedBy` is carrying the weight here, not the prose.
+- **`safe`:** shorter still. There are no steps, so say what moved and stop;
+  a check to confirm first goes in `precondition`. `verifiedBy` is carrying the
+  weight here, not the prose.
 
 **Link to the component's own documentation.** That is what `references` is for,
 and it is the right home for the detail the summary deliberately leaves out:
@@ -282,24 +295,23 @@ record, the step where the deployer applies the regenerated bundle has the id
 `apply`, exactly once: the steps before it are done first, the steps after it
 once the new version is running. A step that recovers from a specific apply
 failure is the exception: it goes after `apply` because it is done only when
-that failure happened, so word it as conditional on that failure. The AICR
-Operator performs the `apply` step itself and, once the apply succeeds, holds
-the steps after it until an approver acknowledges them; a failed apply ends the
-rollout before that hold. A record that names no `apply` step makes it hold
-every step. Split a step that applies and then checks, and add the step where
-the apply is only implied. `TestManualRecordsNameTheirApplyStep` in
+that failure happened, so word it as conditional on that failure. The steps
+after `apply` are the group's *held* steps: tooling that applies the bundle
+itself can run everything up to `apply` and hold the rest for a person to
+confirm. A record that names no `apply` step holds every step. Split a step
+that applies and then checks, and add the step where the apply is only
+implied. `TestManualRecordsNameTheirApplyStep` in
 `pkg/recipe` enforces the single `apply` step. A component that only one
 deployer can carry, such as runai-cluster, whose other
 groups only redirect to it and apply nothing, is listed with that deployer in
 `applyStepExempt` in `pkg/recipe/upgrade_records_test.go`; only the group for
 that deployer is checked.
 
-**Keep a `manual` group's held steps within the operator's bounds.** The
-operator records at most 16 held steps per group (the steps after `apply`, or
-every step when there is none), each id at most 63 characters, and stalls an
-upgrade past either with `TransitionBlocked`.
-`TestManualRecordsFitTheOperatorsHold` checks every group, exempt ones
-included.
+**Keep a `manual` group's held steps within the authoring limits.** A group
+holds at most 16 steps (the steps after `apply`, or every step when there is
+none), each id at most 63 characters, so tooling can record them in bounded
+Kubernetes fields. `TestManualRecordsFitTheHeldStepLimits` checks every group,
+exempt ones included.
 
 The remainder is a convenience, not a default. A step written for Flux or Argo
 CD reads wrong under `terraform`, which also lands there unless a group names
@@ -483,7 +495,7 @@ aicr upgrade-check --from "${OLD_RECIPE}" --to "${NEW_RECIPE}" --deployer helm
 
 The gate runs every well-formedness rule over every record the registry
 references, checks each `manual` group's `apply` step and that its held steps
-fit the operator's bounds, then both coverage checks above against the merge
+fit the authoring limits, then both coverage checks above against the merge
 base with
 `upstream/main` when your clone has that remote, else `origin/main`; set
 `AICR_UPGRADE_BASE_REF` to compare against another ref, and fetch the base

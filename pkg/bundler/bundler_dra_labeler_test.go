@@ -293,6 +293,7 @@ func TestInjectDRAEvictionLabel_SetsLabelerPair(t *testing.T) {
 	if provisioned {
 		t.Errorf("provisioning warning must not fire when the labeler is in the bundle: %v", r.warnings)
 	}
+	wantRecordFor(t, r, "dra-node-labeler applies that label", warnDRAEvictionLabelDerived, draComponentName)
 }
 
 // TestInjectDRAEvictionLabel_WithoutLabelerKeepsProvisioningWarning pins the
@@ -323,6 +324,7 @@ func TestInjectDRAEvictionLabel_WithoutLabelerKeepsProvisioningWarning(t *testin
 	if !found {
 		t.Errorf("expected the provisioning warning, got %v", r.warnings)
 	}
+	wantRecordFor(t, r, "node-pool provisioning time", warnDRAEvictionLabelRequired, draComponentName)
 }
 
 // TestWarnDRAEvictionNotConfigured_NoProvisioningClause pins the opt-out
@@ -350,6 +352,7 @@ func TestWarnDRAEvictionNotConfigured_NoProvisioningClause(t *testing.T) {
 		if !strings.Contains(w, "dra-node-labeler") {
 			t.Errorf("opt-out warning does not mention the labeler: %s", w)
 		}
+		wantRecordFor(t, r, "did not configure automatic eviction", warnDRAEvictionNotConfigured, draComponentName)
 		return
 	}
 	t.Fatalf("opt-out warning not emitted: %v", r.warnings)

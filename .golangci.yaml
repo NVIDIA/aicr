@@ -147,25 +147,17 @@ linters:
           deny:
             - pkg: github.com/NVIDIA/aicr  # module-rename:keep
               desc: "Pre-rename import path of AICR's Go module; import aicr.run instead (#3834)."
-        # The operator consumes AICR only through the pinned image and its
-        # published artifacts (ADR-027). An AICR package outside the operator
-        # needs its own allow entry here.
-        operator-boundary:
+        # Every package of this module may import pkg/valuepath, so it imports
+        # none of them but the leaf pkg/errors.
+        valuepath-leaf:
           list-mode: lax
           files:
-            - "**/cmd/aicr-operator/**"
-            - "**/cmd/aicr-registry/**"
-            - "**/cmd/kubectl-aicr/**"
-            - "**/api/operator/**"
-            - "**/pkg/operator/**"
-            - "**/tests/operator/**"
+            - "**/pkg/valuepath/*.go"
           allow:
-            - aicr.run/api/operator
-            - aicr.run/pkg/operator
-            - aicr.run/tests/operator
+            - aicr.run/pkg/errors
           deny:
-            - pkg: aicr.run/
-              desc: "The operator runs AICR as a pinned image and computes no recipe, bundle, snapshot, verdict or evidence in process (ADR-027)."
+            - pkg: aicr.run
+              desc: "pkg/valuepath may import only pkg/errors from this module, so that every package can import it without a cycle."
 
   exclusions:
     generated: lax

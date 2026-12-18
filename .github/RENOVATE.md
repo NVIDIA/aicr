@@ -24,7 +24,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `validators/performance/requirements-overrides.txt` (transitive overrides, e.g. pillow) | `pip_requirements` (default file pattern; needs the same `make python-licenses` refresh) |
 | `validators/performance/aiperf-bench.Dockerfile` `ARG AIPERF_VERSION` | dedicated `pypi` customManager (`aiperf` group, so it moves with `requirements.txt`) |
 | `infra/**/*.tf` | `terraform` (grouped) |
-| `recipes/components/*/values.yaml` | `helm-values` (partial — see limitations; `docker.io/percona/*` images share the `percona` group) |
+| `recipes/components/*/values.yaml` | `helm-values` (partial — see limitations; `docker.io/percona/*` images share the `percona` group; the operator image gets patch and digest updates only, because its minor moves with the chart pins and `crVersion`) |
 | `recipes/components/*/manifests/*.yaml` image references | `kubernetes` (digest rotations share the `component-manifest-digests` group) |
 | `recipes/components/*/manifests/*.yaml` digests in CRD fields (NicClusterPolicy `version: sha256:<hex>`, Skyhook Package `containerSHA`) | dedicated `crd-digest` customManager: digest PRs only, never auto-merged. A NicClusterPolicy digest needs a `# renovate: datasource=docker depName=<image> tag=<tag>` line directly above it, because the digest replaces the tag; change `tag=` and the digest together, or the next rotation moves the digest back to the tag the line still names. `recipes/manifest_digest_renovate_test.go` fails on a digest the manager cannot read, and on a `network-operator-v*` tag that differs from the chart pin |
 | `tools/mdx/package.json` | `npm` (non-major bumps share the `mdx-tools` group) |
@@ -104,16 +104,17 @@ asserts a CRD, the bump PR must also commit the
 `TestHealthCheckCRDAssertionsAnchored` fails `make test` until it does.
 
 If the component has a `recipes/components/<name>/images.yaml`, the bump PR
-must also re-read the images its operator launches at the new version and,
-for any `rendered` list, which images the chart renders by tag and every
-values path that renders each, and update that file.
-`TestDeclaredImagesAnchored` fails `make test` until the file has an entry
-for the new version, but it checks only that the entry exists and parses,
-not that what it lists matches the new version. `make bom-docs` checks
-which images a `rendered` list names and that each pin pins its own image,
-for each version it surveys. Re-reading the launched images, and
-confirming that no pin path also sets a workload of another image, are
-still done by hand.
+must also re-read the images its operator launches at the new version and
+the values paths their `pins` name, and, for any `rendered` list, which
+images the chart renders by tag and every values path that renders each,
+and update that file. `TestDeclaredImagesAnchored` fails `make test` until
+the file has an entry for the new version, but it checks only that the
+entry exists and parses, not that what it lists matches the new version.
+`make bom-docs` checks which images a `rendered` list names and that each
+rendered pin pins its own image, for each version it surveys. Re-reading
+the launched images and the values paths their `pins` name, and confirming
+that no pin path also sets a workload of another image, are still done by
+hand.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:

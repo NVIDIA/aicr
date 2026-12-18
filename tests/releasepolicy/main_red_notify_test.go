@@ -17,9 +17,54 @@ package releasepolicy
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// main-red-notify.yaml pages on a failed push run on main. GitHub drops a run
+// its branch filters exclude before the job condition is read, and a step
+// condition can skip the post, so both are checked with the job condition.
+// The condition must be exactly these conjuncts, so a new one fails here until
+// this test reads it.
+func TestMainRedNotifyPagesPushFailureOnMain(t *testing.T) {
+	t.Parallel()
+	doc := loadYAML(t, mainRedNotifyPath)
+	trigger := mapValue(t, mapValue(t, doc, "on"), "workflow_run")
+	if got := stringSlice(trigger["types"]); !slices.Contains(got, "completed") {
+		t.Errorf("workflow_run types = %q, want completed among them", got)
+	}
+	if ignored, ok := trigger["branches-ignore"]; ok {
+		t.Errorf("workflow_run sets branches-ignore %v, want only branches, so main cannot be excluded", ignored)
+	}
+	branches := stringSlice(trigger["branches"])
+	if !slices.Contains(branches, "main") {
+		t.Errorf("workflow_run branches = %q, want main among them", branches)
+	}
+	for _, branch := range branches {
+		if strings.HasPrefix(branch, "!") {
+			t.Errorf("workflow_run branches has negation %q, which can exclude main", branch)
+		}
+	}
+	jobs := mapValue(t, doc, "jobs")
+	if len(jobs) != 1 {
+		t.Fatalf("%d jobs, want only notify", len(jobs))
+	}
+	notify := mapValue(t, jobs, "notify")
+	for _, step := range sliceValue(t, notify, "steps") {
+		if condition, ok := step.(map[string]any)["if"]; ok {
+			t.Errorf("step has if: %v, want every step to run when the job does", condition)
+		}
+	}
+	want := []string{
+		"github.event.workflow_run.conclusion == 'failure'",
+		"github.event.workflow_run.event == 'push'",
+		"github.event.workflow_run.head_branch == 'main'",
+	}
+	if got := topLevelConjuncts(stringValue(t, notify, "if")); !slices.Equal(got, want) {
+		t.Errorf("job condition conjuncts = %q, want %q", got, want)
+	}
+}
 
 // main-red-notify.yaml finds the workflows it watches by name, so a renamed
 // workflow stops paging with no error anywhere, and a watched workflow that

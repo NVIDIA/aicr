@@ -542,3 +542,59 @@ func TestRecipeInputHeaderErrorsNameTheFile(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadFromFile_ScaleFieldClosure(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		content string
+	}{
+		{
+			name: "result",
+			file: "recipe.yaml",
+			content: `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+componentRefs: []
+validation:
+  scale:
+    checks: [alpha]
+    timeout: 10m
+`,
+		},
+		{
+			name: "overlay",
+			file: "overlay.yaml",
+			content: `kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: scale-closure
+spec:
+  criteria:
+    service: eks
+  componentRefs: []
+  validation:
+    scale:
+      checks: [alpha]
+      timeout: 10m
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.file)
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatalf("write recipe: %v", err)
+			}
+
+			provider := &unexpectedLoadProvider{}
+			_, err := LoadFromFileWithProvider(t.Context(), path, "", "test", provider)
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+				`validation.scale accepts only "checks"; unsupported field(s) in `+path+`: timeout`)
+			if got := provider.calls.Load(); got != 0 {
+				t.Fatalf("provider calls = %d, want 0 before hydration", got)
+			}
+		})
+	}
+}

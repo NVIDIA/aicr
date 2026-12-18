@@ -88,7 +88,7 @@ func TestHelmCLIUninstall(t *testing.T) {
 	}
 	want := []helmCall{{
 		defaults.ClusterCleanupHelmUninstallTimeout + defaults.K8sCleanupTimeout,
-		"uninstall gpu-operator --namespace gpu-operator --wait --timeout " + defaults.ClusterCleanupHelmUninstallTimeout.String(),
+		"uninstall gpu-operator --namespace gpu-operator --wait --timeout " + defaults.ClusterCleanupHelmUninstallTimeout.String() + " --debug",
 	}}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("helm calls = %v, want %v", *calls, want)

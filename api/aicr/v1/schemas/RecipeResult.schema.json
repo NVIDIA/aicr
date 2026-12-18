@@ -206,6 +206,7 @@
           "type": "string",
           "enum": [
             "a100",
+            "a40",
             "any",
             "b200",
             "b300",
@@ -947,6 +948,18 @@
               "type": "string"
             }
           }
+        },
+        "scale": {
+          "type": "object",
+          "properties": {
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
         }
       }
     }

@@ -182,7 +182,7 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"knative-operator", "knative-serving"},
 	},
 	{
-		// No stock recipe selects nktp yet; the dependency edges are ADR-026's.
+		// Exercise the collector and target allocator tolerations on a tainted system pool.
 		name: "h100-eks-ubuntu-training-kubeflow+nktp",
 		leaf: "h100-eks-ubuntu-training-kubeflow",
 		overlay: &overlayAddition{
@@ -193,6 +193,12 @@ var stockRenderOptIns = []stockRenderOptIn{
 				DependencyRefs: []string{"cert-manager", "prometheus-operator-crds", "kube-prometheus-stack"},
 			}},
 		},
+		opts: []config.Option{config.WithSystemNodeTolerations([]corev1.Toleration{{
+			Key:      "dedicated",
+			Operator: corev1.TolerationOpEqual,
+			Value:    "system-workload",
+			Effect:   corev1.TaintEffectNoSchedule,
+		}})},
 		covers: []string{"nktp"},
 	},
 	{
@@ -526,9 +532,11 @@ func renderLeafFileDigests(ctx context.Context, t *testing.T, rr *recipe.RecipeR
 	}
 
 	outputDir := t.TempDir()
-	if _, err := b.Make(ctx, rr, outputDir); err != nil {
+	out, err := b.Make(ctx, rr, outputDir)
+	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "make")
 	}
+	checkRecordedWarnings(ctx, t, out.Deployment.Notes, outputDir)
 	return digestTreeFiles(outputDir)
 }
 

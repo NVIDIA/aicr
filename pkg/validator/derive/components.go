@@ -20,15 +20,7 @@
 package derive
 
 import (
-	"bytes"
 	"context"
-	stderrors "errors"
-	"io"
-	"maps"
-	"strings"
-
-	"gopkg.in/yaml.v3"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
@@ -130,102 +122,18 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 	}
 }
 
-// renderedDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
-// YAML; the value kubectl uses.
-const renderedDecodeBufferSize = 4096
-
-// listKindSuffix ends the kind of a typed list such as NodeWrightList. An
-// item that names neither kind nor apiVersion takes the list's kind without it.
-const listKindSuffix = "List"
-
-// renderedObjects decodes rendered manifest content as a YAML stream and
-// returns its objects, with the items of a list, at any depth, in place of
-// the list. It reads each document as the local bundle formats deliver it:
-// they re-emit every rendered document through a YAML node round-trip, which
-// drops a leading %YAML directive. The Flux format instead writes the
-// template bytes as authored, and Helm renders them in the cluster. Either
-// way the cluster decodes the result as Kubernetes clients do (utilyaml), so
-// a scalar means what it means to the cluster: an unquoted 2026-12-08 is the
-// string a name carries, not a timestamp. A document that does not decode, or
-// a List item that is not an object, is an error, so an object the deployment
-// would carry is never silently left out.
+// renderedObjects returns the objects in rendered as manifest.ReadObjects
+// reads them with manifest.WithYAMLRoundTrip. Content the reader rejects is an
+// ErrCodeInternal error.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
-	var out []map[string]any
-	stream := yaml.NewDecoder(bytes.NewReader(rendered))
-	for {
-		var node yaml.Node
-		err := stream.Decode(&node)
-		if stderrors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
-		}
-		if node.Kind != yaml.DocumentNode || len(node.Content) == 0 ||
-			(node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!null") {
-
-			continue
-		}
-		emitted, err := yaml.Marshal(&node)
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to re-emit a rendered manifest document", err)
-		}
-		var doc map[string]any
-		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(emitted), renderedDecodeBufferSize)
-		if err = decoder.Decode(&doc); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
-		}
-		objects, err := flattenList(doc)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objects...)
+	// The local bundle formats deliver each rendered document through this
+	// round trip. Flux delivers the template bytes as authored, for Helm to
+	// decode in the cluster without it. The reader drops a "---#" key that
+	// Helm reads as a comment, as Flux delivers it, though the local formats
+	// keep that key as a field.
+	objects, err := manifest.ReadObjects(rendered, manifest.WithYAMLRoundTrip())
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read rendered manifests", err)
 	}
-}
-
-// flattenList returns doc, or the objects a list wraps. As in the Kubernetes
-// decoder, a document is a list when it has an items field, whatever its kind:
-// a null items field lists nothing, one that is not a sequence is an error,
-// and a resource whose kind ends in List without items is an object. A
-// document with no content returns nothing.
-func flattenList(doc map[string]any) ([]map[string]any, error) {
-	if len(doc) == 0 {
-		return nil, nil
-	}
-	field, isList := doc["items"]
-	if !isList {
-		return []map[string]any{doc}, nil
-	}
-	if field == nil {
-		return nil, nil
-	}
-	items, ok := field.([]any)
-	if !ok {
-		return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an items field that is not a sequence")
-	}
-	kind, _ := doc["kind"].(string)
-	var out []map[string]any
-	for _, item := range items {
-		object, ok := item.(map[string]any)
-		if !ok {
-			return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
-		}
-		// As the Kubernetes decoder does, an item of a typed list whose kind
-		// and apiVersion are both empty (absent, "", or not a string) takes
-		// the list's apiVersion and its kind without the suffix. A generic
-		// List's item gets an empty kind, as before.
-		itemKind, _ := object["kind"].(string)
-		itemAPIVersion, _ := object["apiVersion"].(string)
-		if itemKind == "" && itemAPIVersion == "" {
-			object = maps.Clone(object)
-			object["kind"] = strings.TrimSuffix(kind, listKindSuffix)
-			object["apiVersion"] = doc["apiVersion"]
-		}
-		objects, err := flattenList(object)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objects...)
-	}
-	return out, nil
+	return objects, nil
 }

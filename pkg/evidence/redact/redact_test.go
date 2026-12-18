@@ -490,6 +490,60 @@ func TestCTRFBoundsCatalogIdentity(t *testing.T) {
 	}
 }
 
+// With an artifact inventory the environment also names the inventory and
+// bindings by digest. Minimal evidence keeps them only as sha256 digests
+// beside a kept catalog identity.
+func TestCTRFBoundsArtifactComposition(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	other := "sha256:" + strings.Repeat("cd", 32)
+	catalog := &ctrf.CatalogIdentity{Mode: "embedded", Digest: digest}
+	tests := []struct {
+		name      string
+		catalog   *ctrf.CatalogIdentity
+		artifacts *ctrf.ArtifactComposition
+		keep      bool
+	}{
+		{"well formed", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, true},
+		{"inventory digest with trailing text", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest + " 10.0.0.7", BindingsDigest: other}, false},
+		{"bindings digest without the algorithm", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: strings.Repeat("cd", 32)}, false},
+		{"empty bindings digest", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest}, false},
+		{"catalog identity dropped", &ctrf.CatalogIdentity{Mode: "node-7", Digest: digest}, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, false},
+		{"no catalog identity", nil, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &ctrf.Report{Results: ctrf.Results{Environment: &ctrf.Environment{
+				Extra: &ctrf.EnvironmentExtra{Catalog: tt.catalog, Artifacts: tt.artifacts},
+			}}}
+			before := *tt.artifacts
+
+			out, applied := redact.CTRF(in)
+
+			if !slices.Contains(applied, "ctrf.environment.extra.artifacts.bound") {
+				t.Errorf("applied rules = %v, want the artifacts bound named", applied)
+			}
+			if !slices.IsSorted(applied) {
+				t.Errorf("applied rules = %v, want them sorted", applied)
+			}
+			var got *ctrf.ArtifactComposition
+			if extra := out.Results.Environment.Extra; extra != nil {
+				got = extra.Artifacts
+			}
+			switch {
+			case !tt.keep && got != nil:
+				t.Errorf("artifacts = %+v, want them dropped", got)
+			case tt.keep && (got == nil || *got != *tt.artifacts):
+				t.Errorf("artifacts = %+v, want %+v", got, tt.artifacts)
+			case got != nil && got == in.Results.Environment.Extra.Artifacts:
+				t.Error("the input's artifacts were shared")
+			}
+			if *in.Results.Environment.Extra.Artifacts != before {
+				t.Error("the input's artifacts were mutated")
+			}
+		})
+	}
+}
+
 func TestCTRFAllowlistsExtra(t *testing.T) {
 	tests := []struct {
 		name string

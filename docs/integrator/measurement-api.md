@@ -122,10 +122,7 @@ The fields are:
   `not-found` means no NodeResourceTopology exists for this node.
   `attributes-missing` means the object carries neither value. `forbidden`
   means the agent may not read it, and `error` covers any other API failure,
-  which the agent logs. The AICR operator's chart grants its snapshot agent
-  the rules of the AICR releases the operator tests
-  ([support policy](../operator/support.md#versions)), so under an operator
-  whose chart predates this collector the read is `forbidden`.
+  which the agent logs.
 
 The policy and scope are absent rather than set to a placeholder, so a
 constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
@@ -135,6 +132,15 @@ evaluates as NotFound on a snapshot without the value instead of passing. Read
 All four keys remain in raw snapshots and `--full` evidence, and constraint
 evaluation reads them from the raw snapshot. The default minimal evidence
 policy drops them, because its `K8s.node` allowlist does not include them.
+
+## Talos Node Context
+
+Talos OS and service subtypes derive their readings from the same Kubernetes
+Node. Each subtype's `context` includes `kubernetes-node-name` and includes
+`kubernetes-node-uid` when the API supplies a UID. The values identify the
+Node independently of how the collector connects to the API. Both keys remain
+in raw snapshots and `--full` evidence. The default minimal evidence policy
+drops the Talos subtype context.
 
 ## K8s workload-images shape
 

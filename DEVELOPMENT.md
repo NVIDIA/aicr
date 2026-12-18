@@ -17,8 +17,8 @@ alias aicrup='curl -sfL https://get.aicr.run | bash -s -- -d ~/.local/bin'
 #    instead, then: git remote add upstream https://github.com/NVIDIA/aicr.git
 git clone https://github.com/NVIDIA/aicr.git && cd aicr
 make tools-setup    # Install all required tools (first-time)
-make tools-update   # Upgrade existing tools to versions in .settings.yaml
-make tools-check    # Verify versions match .settings.yaml
+make tools-update   # Upgrade existing tools to the pinned versions
+make tools-check    # Verify versions match .go-version, go.mod and .settings.yaml
 
 # 2. Develop
 make test           # Run tests with race detector
@@ -189,7 +189,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 | Tool | Purpose | Installation |
 |------|---------|--------------|
-| **Go 1.27+** | Language runtime (exact CI toolchain pinned in `.go-version`) | [golang.org/dl](https://golang.org/dl/) |
+| **Go**, the exact version in `.go-version` | Language runtime. `make tools-check` warns on any other version | [golang.org/dl](https://golang.org/dl/) |
 | **make** | Build automation | Pre-installed on macOS; `apt install make` on Ubuntu/Debian |
 | **git** | Version control | Pre-installed on most systems |
 | **Docker** | Container builds | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
@@ -215,7 +215,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 | cosign | Artifact signing and attestation |
 | helmfile | Declarative Helm release management |
 
-This table is a summary — run `make tools-check` for the full pinned set from `.settings.yaml`.
+This table is a summary — run `make tools-check` for the full pinned set.
 
 ### Linux-Specific Setup
 
@@ -236,7 +236,7 @@ The docs checks (`make lint`, `make test`) need gawk: mawk, the default `awk` on
 
 ### Automated Setup (Recommended)
 
-The project uses `.settings.yaml` as a single source of truth for tool versions. This ensures consistency between local development and CI.
+The project pins the Go toolchain in `.go-version`, apidiff and go-licenses in `go.mod`, and every other tool in `.settings.yaml`. Local development and CI read the same pins, which keeps them consistent.
 
 ```bash
 # Install all required tools (first-time, interactive mode)
@@ -245,7 +245,7 @@ make tools-setup
 # Or skip prompts for CI/scripts
 AUTO_MODE=true make tools-setup
 
-# Upgrade existing tools to the pinned versions in .settings.yaml
+# Upgrade existing tools to the pinned versions
 # (run periodically — see "Keeping the toolchain in sync" below)
 make tools-update
 
@@ -272,20 +272,20 @@ grype                <pinned>        <installed>     ✓
 ko                   <pinned>        <installed>     ✓
 ...
 
-(Expected versions come from `.settings.yaml` — the single source of truth.)
+(The go row's expected version comes from `.go-version`, the apidiff and go-licenses rows' from `go.mod`, and every other row's from `.settings.yaml`.)
 
 Legend: ✓ = installed, ⚠ = version mismatch, ✗ = missing
 ```
 
 ### Version Management
 
-All tool versions are centrally managed in `.settings.yaml`, the single source of truth used by:
+The Go toolchain version is pinned in `.go-version`. The apidiff and go-licenses versions are pinned in `go.mod`, because both are built from this module. Every other tool version is managed in `.settings.yaml`. Together these files are the single source of truth used by:
 - `make tools-setup` - Local development setup (first-time install)
 - `make tools-update` - Upgrade existing tools to the pinned versions
 - `make tools-check` - Version verification
 - GitHub Actions CI - Ensures CI uses identical versions
 
-Edit `.settings.yaml` to update versions; changes propagate everywhere automatically.
+Edit `.go-version` to update Go, run `go get -tool <package>@<version>` to update apidiff or go-licenses, or edit `.settings.yaml` to update any other tool. Changes propagate everywhere automatically.
 
 ### Finalize Setup
 
@@ -305,15 +305,11 @@ make qualify
 
 ```
 aicr/
-├── api/                # OpenAPI spec and Operator API types
-├── charts/             # Helm charts
+├── api/                # OpenAPI spec and artifact schemas
 ├── cmd/
 │   ├── aicr/           # CLI binary
-│   ├── aicr-operator/  # AICR Operator manager
-│   ├── aicr-registry/  # Operator's in-cluster OCI registry
 │   ├── aicrd/          # API server binary
-│   ├── gate/           # Readiness-gate Chainsaw runner
-│   └── kubectl-aicr/   # kubectl plugin for Operator rollouts
+│   └── gate/           # Readiness-gate Chainsaw runner
 ├── demos/              # Guided demos and runbooks (GitHub-only)
 ├── docs/
 │   ├── contributor/    # System design docs (architecture)
@@ -343,8 +339,8 @@ aicr/
 └── validators/         # Validator checks (built into per-phase container images)
 ```
 
-Binaries live in `cmd/` (the `aicr` CLI, the `aicrd` API server, the Operator
-binaries, and the readiness-gate runner); business logic and the
+Binaries live in `cmd/` (the `aicr` CLI, the `aicrd` API server, and the
+readiness-gate runner); business logic and the
 collectors, recipe engine, snapshotter, bundler framework, and validator live in
 the `pkg/` subdirectories shown above. For per-package responsibilities, the data
 flow between them, and component-level design, see the architecture documentation
@@ -652,36 +648,6 @@ For the deployer matrix (Argo CD and Flux, OCI and Git source lanes), see [Deplo
 
 See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troubleshooting.
 
-## AICR Operator
-
-The opt-in AICR Operator ([ADR-027](docs/design/027-aicr-operator.md)) lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`, and its user documentation is in [docs/operator](docs/operator/index.md).
-
-Its unit and envtest suites run in `make test`. The targets below cover the rest; the kind suites need Docker, kind, Helm, yq and envsubst.
-
-| Command | Description |
-|---------|-------------|
-| `make operator-build` | Build `dist/aicr-operator` and `dist/kubectl-aicr` (development version, with the `aicr_operator_development` tag) |
-| `make generate` | Regenerate deep copies and CRDs after an API type change |
-| `make operator-check-generated` | Fail when generated code or CRDs are stale |
-| `make operator-aicr-pins` | Check that the `operator:` AICR pins in `.settings.yaml` agree, and that each pinned image is its release's: the GitHub release is published, the image's version tag resolves to the pinned digest, and the digest has SLSA provenance from the release's tag (`gh` signed in). Run it when adopting an AICR release; `make test` checks that the pins agree, that each pinned release's snapshot agent RBAC is captured in `pkg/operator/aicrjob/testdata/<release>/snapshot-rbac/` and granted by the chart, and that `operator.aicr_e2e` tests one release of each of the newest three AICR minors, none below the supported floor, so once three minors are tested, adopting a new minor drops the oldest; Operator E2E runs the whole check |
-| `make operator-envtest-floor` | CRD validation and chart suites on the Kubernetes floor |
-| `make operator-kind-up` / `operator-kind-up-floor` | Create the two-node `aicr-operator` kind cluster with an in-cluster registry |
-| `make operator-kind-down` | Delete it |
-| `make operator-e2e` | Run the pinned AICR images as operator-built Jobs |
-| `make operator-e2e-commit` | Run the same suite against `aicr` built from the commit (stamped `<operator.aicr_version>-next`), skipping the validation test that binds evidence to the pinned release validators |
-| `make operator-main-aicr-e2e` | Run the same suite against `aicr` built from the newest `main` commit whose validator images are published, with those validators, the validation test included. `main` is the last-fetched `upstream/main` when that remote exists, else `origin/main`; `AICR_MAIN_REF` overrides it |
-| `make operator-main-aicr-qualify` | Build a candidate that runs that `aicr` and qualify the upgrade to it from the newest published release (clean tree required; replaces `dist/candidate`) |
-| `make operator-skeleton` | Run the operator with the pinned Argo CD, one release end to end |
-| `make operator-candidate-deps` | Fetch every module the candidate build needs and build the pinned ko into `dist/tools`, so the build can then run with `GOPROXY=off` |
-| `CANDIDATE_VERSION=<version> make operator-candidate` | Build a release candidate of the current commit into `dist/candidate` (clean tree required) |
-| `make operator-candidate-verify` | Build the candidate twice and require identical bytes |
-| `make operator-qualify` | Fault-injection suite against `dist/candidate`, upgraded to `dist/candidate-next` |
-| `make operator-qualify-published` | Lifecycle scenarios from the newest published release (attestations verified), upgraded to `dist/candidate` |
-
-The operator accepts development settings (`development.bypassApprovals`, `development.skipDiscovery`) only when built with the `aicr_operator_development` build tag and without a release version. A plain `go build` or `ko build` refuses them. `ko` adds the tag when `AICR_OPERATOR_DEVELOPMENT=true`, which `make operator-skeleton` sets.
-
-The merge gate runs `make operator-check-generated` and `make operator-envtest-floor` on every push to `main`, and on pull requests that change `api/operator`, `pkg/operator`, `tests/operator`, `charts/aicr-operator`, the generator, the Go module or `.settings.yaml`. CI runs each kind suite on its own cluster. Locally, recreate the cluster between suites (`make operator-kind-down operator-kind-up`), or set `OPERATOR_ADOPT=1` to install over another suite's objects. Set `OPERATOR_E2E_REQUIRED=1` to make a suite fail, not skip, when no cluster is reachable. `make operator-qualify` needs both candidates, built as `.github/workflows/operator-e2e.yaml` builds them. `make operator-qualify-published` needs only `dist/candidate`, plus `gh` signed in to verify the published release's attestations. It picks the newest published, non-prerelease release; set `PUBLISHED_VERSION` to pin one (for example `PUBLISHED_VERSION=1.4.0`), or `PUBLISHED_BELOW` to stay older than a version, as the release does with its own tag; `PUBLISHED_DIR` (default `dist/published`) receives it. It sets `AICR_OPERATOR_QUALIFY_LIFECYCLE_ONLY=1`, which skips the qualify suite's fault scenarios: they test the installed release against this commit's code. Each side runs its own AICR, so the upgrade moves AICR as the chart defaults do, unless the candidate's AICR is older than the published release's, as when the `.settings.yaml` pin trails it; then both run the published release's. To move AICR forward as a release does, build the candidate with `CANDIDATE_AICR_VERSION`, `CANDIDATE_AICR_IMAGE` and `CANDIDATE_AICR_VALIDATOR_IMAGES` set to a newer release. `QUALIFY_KEEP_NEXT_AICR=1` keeps the candidate's own AICR whatever its version, as `make operator-main-aicr-qualify` does for AICR built from `main`, whose `<tag>-next` version sorts before its tag.
-
 ## Make Targets Reference
 
 ### Quality & Testing
@@ -711,7 +677,7 @@ The merge gate runs `make operator-check-generated` and `make operator-envtest-f
 | `make build` | Build binaries for current OS/arch |
 | `make image` | Build and push aicr container image (Ko) |
 | `make image-validators` | Build and push per-phase validator images (Docker) |
-| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator, `aicr-gate`, and Operator (`aicr-operator`, `aicr-registry`) images are built by `.github/workflows/on-tag.yaml`) |
+| `make release` | Full release with goreleaser (CLI binaries plus the `aicr` and `aicrd` images; validator and `aicr-gate` images are built by `.github/workflows/on-tag.yaml`) |
 | `make bump-major` | Bump major version (1.2.3 → 2.0.0) |
 | `make bump-minor` | Bump minor version (1.2.3 → 1.3.0) |
 | `make bump-patch` | Bump patch version (1.2.3 → 1.2.4) |
@@ -771,7 +737,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 |--------|-------------|
 | `make tools-check` | Check tools and compare versions |
 | `make tools-setup` | Install all development tools (first-time) |
-| `make tools-update` | Upgrade existing tools to versions pinned in `.settings.yaml` |
+| `make tools-update` | Upgrade existing tools to the pinned versions |
 
 ### Utilities
 
@@ -790,7 +756,8 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows version mismatch | Run `make tools-update` to upgrade tools to versions pinned in `.settings.yaml` |
+| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it with `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting applies to every module you build, and `+auto` still lets a module whose `go.mod` needs a newer Go switch to it. It keeps selecting that version, even over a newer Go you install later, until you re-run it after a `.go-version` bump or undo it with `go env -u GOTOOLCHAIN`. A `GOTOOLCHAIN` exported in your shell overrides the setting, and `make tools-check` does not see that export, so remove it from your shell first |
+| `make tools-check` shows a version mismatch for another tool | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | Tests fail with race conditions | Ensure `context.Done()` is checked in loops |
 | Linter errors about `errors.Is()` | Use `errors.Is()` instead of `==` for error comparison |
@@ -858,14 +825,49 @@ Some namespaces are kept without any flag:
   release in them that is not in `uninstalled` status. On OpenShift the
   platform team often installs these operators through OperatorHub. The list
   is `sharedNamespaces` in `tools/cleanup/namespaces.go`.
-- Every phase 4 namespace, when helm is not installed or `helm list` fails. Without the
-  release list, cleanup cannot tell which namespaces hold releases it would
-  orphan.
+- Every phase 4 namespace, when helm is not installed, or when `helm list`
+  fails under `--dry-run`. Without the release list, cleanup cannot tell which
+  namespaces hold releases it would orphan.
+- A namespace, `aicr-validation` included, holding an AICR release whose
+  `helm uninstall` failed and whose record may remain. Deleting the namespace
+  would delete the record, and the next run would delete the release's CRDs.
+  See [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete) below.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
 agent's Job, ServiceAccount, Role and RoleBinding. The snapshot agent's
 staging ConfigMap (`aicr-agent-snapshot-<runID>`) is left in place.
+
+### When Cleanup Stops Before Changing the Cluster
+
+The exit codes in this section and below are those of a built `tools/cleanup`
+binary (`go build -o cleanup ./tools/cleanup`). `make cleanup` runs it with
+`go run`, which exits 1 for any non-zero exit of the program, and make then
+exits 2.
+
+Deleting the CRDs of a release that is still installed leaves the release
+unremovable, since helm can no longer map its custom resources. So cleanup
+stops, before its confirmation prompt and before any change, and exits
+non-zero, in these cases:
+
+- `helm list` fails. Any failure is retried a few times first. When the last
+  attempt timed out on the client side, cleanup exits with the timeout exit
+  code (5); any other failure, an unreachable or erroring API server
+  included, exits with the internal error code (8). Retry once the cluster
+  responds.
+- helm is not installed, and the cluster holds AICR Helm release records:
+  those of AICR components or carrying the AICR stamp, in AICR namespaces,
+  not excluded, not managed by Flux, and not in `uninstalled` status (records
+  `helm uninstall --keep-history` leaves are skipped). The error names a few
+  of them.
+  Install helm and retry. A cluster with no such records, such as one
+  deployed with Argo CD, is cleaned as before. The check always covers
+  `aicr-validation`, which phase 2 deletes. With `--bundle`, it also covers
+  the registry's namespaces outside the bundle, since phase 3 deletes CRDs
+  cluster-wide.
+- helm is not installed, and cleanup cannot read the release records.
+
+`--dry-run` never stops. It warns about each of these and goes on.
 
 ### How Cleanup Decides Which Releases AICR Owns
 
@@ -883,6 +885,20 @@ a release is owned when any of these recognizes it:
 - The registry's release names, plus the few retired components in
   `legacyComponents` (`tools/cleanup/helm.go`), which predate the stamp. This
   is also the fallback when an inventory read fails.
+
+Known limitation: cleanup cannot recognize an AICR-stamped release that is
+not a catalog component when it has records under both helm storage drivers
+(Secret and ConfigMap), for example a `--data` custom component installed
+again after a `HELM_DRIVER` switch. The release reader treats it as unproven
+and drops its stamp, with or without helm installed. Cleanup then skips the
+release as one AICR does not own, and still deletes its CRDs. Installing
+helm does not help. Reconcile the release's records to one storage driver and
+set `HELM_DRIVER` to match it (`secret` or `configmap`), since phase 1
+uninstalls only the releases `helm list` returns. Confirm that `--dry-run`
+selects the release for uninstall before running cleanup for real.
+Alternatively, keep that installation with
+`--exclude-ns <namespace> --keep-crds`. See
+[#4462](https://github.com/NVIDIA/aicr/issues/4462).
 
 ### Limiting Cleanup to One Bundle
 
@@ -927,12 +943,53 @@ Service is gone: deleting any namespace hangs until its operator is
 reinstalled. Reinstall the operator before deleting namespaces, or run with
 `--keep-namespaces` as well.
 
-Cleanup ends by checking once more for CRDs and namespaces it deleted that are
-still `Terminating`. It names each one, with the namespace's deletion-failure
-condition, and finishes with "AICR cleanup finished with resources still
-terminating" instead of "AICR cleanup complete". A namespace whose delete was
-refused, for example by RBAC or admission, is reported as not deleted rather
-than as `Terminating`. Its exit status stays 0.
+### When Cleanup Ends Incomplete
+
+Cleanup ends by checking once more for every CRD and namespace it tried to
+delete, `aicr-validation` included, and for each CRD whose delete call failed,
+since the API server may have accepted it. It names each object left:
+
+- still `Terminating`, with the namespace's deletion-failure condition;
+- not marked for deletion, when the object has no deletion timestamp: RBAC
+  or admission refused the delete, the delete failed before it was applied
+  (for example on a timeout), cleanup never sent it because reading the
+  object first failed, or a controller recreated the object after it was
+  deleted;
+- not confirmed gone, when it cannot read the object.
+
+A failed `helm uninstall` does not stop cleanup. Cleanup runs helm uninstall
+with `--debug`, since helm prints the cause of a failure only then. The
+warning carries the end of helm's stderr before the `Error:` line, each line
+prefixed with `helm|` so it is not mistaken for cleanup's own output.
+
+Right after phase 1, cleanup lists the releases again. If a release whose
+uninstall failed still has its record, as after a failed pre-delete hook, or
+the list fails, cleanup keeps every CRD and the namespace holding that
+release, `aicr-validation` included, and names the releases. The namespace is
+kept under `--keep-crds` too. In `aicr-validation`, phase 2 still removes the
+`aicr validate` objects, which never include a release's Secret. Deleting the
+namespace would delete the release record, so the next run would no longer see
+the release and would delete the CRDs. A release whose record helm removed
+despite the failure blocks neither.
+
+A list that fails skips its step but does not stop cleanup, which goes on
+through the later phases. This covers listing CRDs (phase 3 deletes none),
+each validator artifact sweep, and listing namespaces to find the per-run
+`gang-scheduling-test-*` namespaces conformance checks leave behind. A
+validator artifact whose delete fails counts the same way. So does a failed
+read of the installed releases under any naming, since a stamped release
+outside the catalog then goes unrecognized. When CRDs are kept for a release
+whose uninstall failed and one of them converts through a webhook whose
+Service is gone, namespace deletion is skipped too, since it would hang until
+the operator is reinstalled. Each skipped step is named with the namespace it
+ran in, when it has one, and the error that caused it.
+
+When any uninstall failed, any object is left, or any step was skipped,
+cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup
+complete". It then exits non-zero, with an error naming the failed releases,
+those whose CRDs and namespaces were kept, the objects left in each state,
+and each skipped step with its reason. `--dry-run` changes nothing, so it
+never fails this way.
 
 ### Debugging Tests
 

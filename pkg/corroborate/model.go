@@ -20,15 +20,12 @@ package corroborate
 // to series/<recipe>.json.
 const SchemaVersion = "aicr-corroboration/v1"
 
-// Outbound header targets, baked into index.json meta so the renderer stays
-// data-driven (a maintainer flips one literal here, not the template). An empty
-// value renders nothing (the renderer fails soft). LinkInstall is a shell
-// command (copied to the clipboard), not a URL; LinkDocs/LinkGitHub are http(s)
-// links opened in a new tab.
+// Default dashboard links for Generate.
 const (
-	LinkGitHub  = "https://github.com/NVIDIA/aicr"
-	LinkDocs    = "https://docs.aicr.run/"
-	LinkInstall = "curl -sfL https://get.aicr.run | bash"
+	LinkGitHub     = "https://github.com/NVIDIA/aicr"
+	LinkDocs       = "https://docs.aicr.run/"
+	LinkInstall    = "curl -sfL https://get.aicr.run | bash"
+	LinkCommitBase = LinkGitHub + "/commit/"
 )
 
 // Index is the boot payload (index.json): the facet value sets, the source
@@ -58,7 +55,7 @@ type Index struct {
 // Meta is presentation metadata for the renderer header and landing summary.
 // Purely additive — none of it feeds the consensus math.
 type Meta struct {
-	// Links are the outbound header navigation targets.
+	// Links are the dashboard's outbound targets.
 	Links Links `json:"links"`
 
 	// Counts are the landing summary tallies.
@@ -70,12 +67,13 @@ type Meta struct {
 	GeneratedAt string `json:"generatedAt,omitempty"`
 }
 
-// Links are the outbound header navigation targets. An empty value hides that
-// link in the renderer.
+// Links holds the dashboard's HTTP(S) targets and the install command copied
+// to the clipboard. The renderer appends the commit SHA to CommitBase.
 type Links struct {
-	Install string `json:"install"`
-	Docs    string `json:"docs"`
-	GitHub  string `json:"github"`
+	Install    string `json:"install"`
+	Docs       string `json:"docs"`
+	GitHub     string `json:"github"`
+	CommitBase string `json:"commitBase"`
 }
 
 // Counts are the landing-page summary tallies (validated recipes, CSPs, and
@@ -185,8 +183,7 @@ type TabVersion struct {
 }
 
 // Row is one CTRF check within a phase, with its baked consensus and the
-// latest-per-signer results that carried it (pass/fail only; not-run signers
-// are omitted and render as empty cells).
+// latest-per-signer results. Not-run signers render as empty cells.
 type Row struct {
 	Phase     string   `json:"phase"`
 	Name      string   `json:"name"`
@@ -201,7 +198,7 @@ type Latest struct {
 	// Src is the signer-id-hash (a key into Index.Sources).
 	Src string `json:"src"`
 
-	// Result is "pass" or "fail" (not-run signers are omitted from the grid).
+	// Result is "pass", "observed" or "fail" (not-run signers are omitted).
 	Result string `json:"result"`
 
 	// AICRVer is the AICR version from the bundle predicate (a facet axis).
@@ -268,18 +265,18 @@ type SeriesBuild struct {
 	EvidenceRef string `json:"evidenceRef"`
 
 	// Results maps every CTRF name in the recipe's union test set to this
-	// build's outcome: "pass", "fail", or "not-run".
+	// build's outcome: "pass", "observed", "fail", or "not-run".
 	Results map[string]string `json:"results"`
 }
 
 // SeriesHealth is a signer's derived run-health summary for one recipe.
 type SeriesHealth struct {
-	// FlakePct is the percentage of build-to-build result transitions across
-	// the recipe's union test set (0 when there is at most one build).
+	// FlakePct is the percentage of adjacent pass/fail pairs that changed
+	// outcome. Observations and not-run results do not form pairs.
 	FlakePct int `json:"flakePct"`
 
-	// LastPassBuild is the newest build id in which every test this signer ran
-	// passed, or "" when none.
+	// LastPassBuild is the newest build ID with a demonstrated pass and no
+	// failures, or "" when none.
 	LastPassBuild string `json:"lastPassBuild"`
 
 	// Builds is the number of build columns shown.

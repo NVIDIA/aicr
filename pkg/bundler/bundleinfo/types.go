@@ -19,7 +19,8 @@ package bundleinfo
 //
 // It answers three questions a bundle could not answer for itself: which
 // deployer produced it, which aicr binary produced it, and which release
-// landed in which directory. It deliberately does NOT restate component
+// landed in which directory. It also records the warnings the bundle run
+// reported. It deliberately does NOT restate component
 // inventory — recipe.yaml sits beside it and is the source of truth for
 // what the recipe resolved to.
 type BundleInfo struct {
@@ -29,11 +30,9 @@ type BundleInfo struct {
 	Build      Build    `json:"build" yaml:"build"`
 	Layout     Layout   `json:"layout" yaml:"layout"`
 
-	// Warnings lists the non-blocking warnings the bundle run reported.
-	// Readers accept it before any producer writes it: a release whose strict
-	// reader predates the field rejects a record that carries it (ADR-022
-	// §3), so `aicr bundle` must not populate it until a release that reads
-	// it has shipped.
+	// Warnings lists the non-blocking warnings the bundle run reported, and
+	// is absent when there are none. A release whose strict reader predates
+	// the field (before v1.1) rejects a record that carries it (ADR-022 §3).
 	Warnings []Warning `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 

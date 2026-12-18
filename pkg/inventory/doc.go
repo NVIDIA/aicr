@@ -32,20 +32,26 @@
 // A component the read places but cannot version is kept in the table with
 // no version, never dropped: an absent component reads as newly installed,
 // which drops its transition and fails nothing. That covers a record that
-// cannot be read, a release held by both storage drivers, and a loosely
-// matched Application deploying outside the component's namespaces.
+// cannot be read, a release with a well-formed record under each storage
+// driver, and a loosely matched Application deploying outside the
+// component's namespaces.
 //
 // ReadReleases reads the same source with the same naming but stops before the
-// version table. It returns every record attributed to each component, plus
-// the AICR-stamped Helm records that match none, for a caller that acts on the
-// records themselves, such as one removing what AICR installed. Its Record
-// projection contains only source, release or Application name, storage
-// namespace or an Application's destination namespace, install namespace, status
-// and the injected-folder flag. It does not expose chart
-// name/version, revision or app version, even though the internal version
-// reader decodes them. Neither result retains Secret objects, release values,
-// manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
-// transiently during newest-revision selection and discarded after decoding.
+// version table, for a caller that acts on the records themselves, such as one
+// removing what AICR installed. It returns every record attributed to each
+// component, plus the AICR-stamped Helm records that match none, and the Helm
+// releases with a well-formed record under each storage driver that match none
+// or, under Flux, match only by their name's suffix and so are omitted from
+// Components; those are not decoded, so they may or may not be AICR's. A
+// release whose records under one driver are all malformed is not listed, so
+// absence proves nothing. Its Record projection contains only source, release
+// or Application name, storage namespace or an
+// Application's destination namespace, install namespace, status and the
+// injected-folder flag. It does not expose chart name/version, revision or app
+// version, even though the internal version reader decodes them. Neither result
+// retains Secret objects, release values, manifests, hooks or arbitrary
+// annotations. Encoded Helm payloads are held transiently during
+// newest-revision selection and discarded after decoding.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
 // same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:
@@ -75,12 +81,6 @@
 // named explicitly. Application-only namespaces need no cluster Secret access
 // and cannot supply cluster registrations. Missing or conflicting
 // destinations fail confident matches and leave loose matches unproven.
-// Read's operator plans use only Options.OperatorNamespace (default "aicr-system"), independently of
-// Options.Namespaces. A matched, synced operator-managed Application in apps
-// can therefore resolve its version with only list ConfigMaps in the operator
-// namespace; no Application or Helm reads are added there. Plans are read only
-// when a matched operator Application has a deployed digest. ReadReleases
-// never reads plans.
 // With non-empty Namespaces, an absent component means no record in the read
 // namespaces; it may still be installed elsewhere.
 //
@@ -117,10 +117,9 @@
 // a record that goes missing reads as a component being installed for the
 // first time. It is not owed to the rest of the cluster: another team's Argo
 // Application with no destination namespace, or a Helm record written in a
-// storage format this build cannot read, are well-formed for their own
-// purposes, and failing an upgrade check on them would be this package's bug.
-// The rule is that a record which cannot affect the comparison cannot fail it
-// either.
+// storage format this build cannot read, are valid for their own purposes,
+// and failing an upgrade check on them would be this package's bug. The rule
+// is that a record which cannot affect the comparison cannot fail it either.
 //
 // A component's name is not the name the cluster stores it under. Only helm,
 // helmfile and terraform install under the component's own name; Flux composes
@@ -225,15 +224,8 @@
 // at a version it may not be running. A path-based Application, which is the
 // shape of every generated wrapper and every Kustomize component, reports no
 // version at all: the only revision it carries is the bundle repository's git
-// branch, and reporting that would claim each such component sits at "main".
-//
-// The exception is an Application the AICR Operator wrote. It is path-based
-// too, an OCI chart at path "." pinned by digest, but the operator records each
-// chart's version beside its digest in a plan ConfigMap. The digest status
-// establishes as deployed is looked up there, by release ID, in the operator's
-// namespace only, since only that namespace is guarded by the operator's
-// admission policy. A digest no plan records fails the read with the
-// alternatives rather than reading every operator component as unversioned.
+// branch or an OCI digest, neither of which is a chart version, and reporting a
+// branch would claim each such component sits at "main".
 //
 // Only an Application deploying into this cluster is read. On an Argo CD
 // management cluster most deploy elsewhere, and a remote one carrying a

@@ -57,8 +57,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 {/* BEGIN AICR-HEALTH */}
 ## Summary
 
-- Recipes: **90**
-- Pass: **90** · Warn: **0** · Fail: **0** · Unknown: **0**
+- Recipes: **92**
+- Pass: **92** · Warn: **0** · Fail: **0** · Unknown: **0**
 
 ## Recipes
 
@@ -132,10 +132,12 @@ Today every committed pointer is `community`, published from a contributor fork 
 | h100-kind-training-slurm | kind | h100 | — | training | slurm | pass | R:0 D:4 P:0 C:10 | pending | — |
 | rtx-pro-6000-lke-ubuntu-inference | lke | rtx-pro-6000 | ubuntu | inference | — | pass | R:0 D:4 P:0 C:10 | pending | — |
 | rtx-pro-6000-lke-ubuntu-training-kubeflow | lke | rtx-pro-6000 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
-| gb300-mistral-ubuntu-training | mistral | gb300 | ubuntu | training | — | pass | R:0 D:4 P:1 C:5 | pending | — |
+| gb300-mistral-ubuntu-training | mistral | gb300 | ubuntu | training | — | pass | R:0 D:4 P:1 C:5 | pending | community |
 | b300-mk8s-ubuntu-inference-dynamo | mk8s | b300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:3 | pending | community |
-| gb10-nvke-ubuntu-inference-dynamo | nvke | gb10 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:8 | pending | community |
-| gb10-nvke-ubuntu-training-kubeflow | nvke | gb10 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:5 | pending | community |
+| gb10-nvke-ubuntu-inference | nvke | gb10 | ubuntu | inference | — | pass | R:0 D:4 P:0 C:7 | [nvke/gb10-ubuntu/inference](https://validation.aicr.run/#/nvke/gb10-ubuntu/inference) | community |
+| gb10-nvke-ubuntu-inference-dynamo | nvke | gb10 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:8 | [nvke/gb10-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/gb10-ubuntu/inference-dynamo) | community |
+| gb10-nvke-ubuntu-training | nvke | gb10 | ubuntu | training | — | pass | R:0 D:4 P:1 C:4 | [nvke/gb10-ubuntu/training](https://validation.aicr.run/#/nvke/gb10-ubuntu/training) | community |
+| gb10-nvke-ubuntu-training-kubeflow | nvke | gb10 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:5 | [nvke/gb10-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow) | community |
 | gb200-nvke-ubuntu-inference-dynamo | nvke | gb200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | community |
 | gb200-nvke-ubuntu-training-kubeflow | nvke | gb200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:6 | pending | community |
 | gb300-nvke-ubuntu-inference-dynamo | nvke | gb300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | community |

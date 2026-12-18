@@ -25,8 +25,7 @@ SHARDS = ("recipe", "a", "b")
 # Median package seconds from 11 successful Linux race/coverage runs, 2026-11-12.
 # These are balancing weights, not predictions of concurrent command wall time.
 SECONDS = {
-    "pkg/client/v1": 222.8, "pkg/cli": 206.6, "pkg/operator/controller": 200.5,
-    "pkg/bundler": 182.4, "pkg/chainsaw": 99.7, "tests/operator/chart": 57.8,
+    "pkg/client/v1": 222.8, "pkg/cli": 206.6, "pkg/bundler": 182.4, "pkg/chainsaw": 99.7,
     "validators/conformance": 39.3, "tools/crd-inventory": 34.9, "tools/coverage": 30.8,
     "pkg/server": 28.5, "pkg/validator/job": 26.7, "tests/releasepolicy": 26.5,
     "validators/performance": 23.6, "pkg/bundler/deployer/localformat": 20.9,

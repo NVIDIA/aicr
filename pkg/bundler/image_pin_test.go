@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/valuepath"
 )
 
 const (
@@ -169,7 +170,7 @@ func TestPinRenderedImageWrites(t *testing.T) {
 				t.Errorf("values = %#v, want %#v", tt.values, tt.want)
 			}
 			for path, want := range tt.item.PinValues(pinTestDigest) {
-				got, _ := component.GetValueByPath(tt.values, path)
+				got, _ := valuepath.Get(tt.values, path)
 				if s, ok := got.(string); !ok || s != want {
 					t.Errorf("value at %q = %#v, want the string %q", path, got, want)
 				}

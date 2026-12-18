@@ -18,16 +18,14 @@
 # from the digest map resolve-candidates produced, so the bytes checked are
 # the bytes promoted. Grype reads the same digest from the registry, as the
 # weekly scan does, because OpenVEX statements name the product by its
-# registry repository. check-operator.yaml does the same for the operator's
-# two images, from the candidate's local layouts.
+# registry repository.
 #
 # It also runs the two source checks on the tagged commit, the Go dependency
 # license allowlist and CodeQL, so this one workflow ran all five checks it
 # signs: once every check passes, it attests the five results on each
 # platform's manifest digest as an in-toto Test Result
 # (.github/actions/check-results-attest), and release-images.sh preflight
-# refuses to promote a digest without one. check-operator.yaml binds the same
-# source results, by digest, into the operator's attestations.
+# refuses to promote a digest without one.
 #
 # A reusable workflow, like attest-images.yaml, so the checks run under one
 # workflow identity that callers cannot change; that identity is the signer
@@ -46,13 +44,6 @@ on:
         description: 'Canonical seven-image candidate digest map'
         required: true
         type: string
-    outputs:
-      source_checks_artifact:
-        description: 'Artifact holding source-checks.json, the passing source checks summary'
-        value: ${{ jobs.source-summary.outputs.artifact }}
-      source_checks_digest:
-        description: 'Digest of source-checks.json (sha256:...)'
-        value: ${{ jobs.source-summary.outputs.digest }}
 
 permissions: {}
 
@@ -217,7 +208,7 @@ jobs:
 
       - name: Initialize CodeQL
         id: init
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: go
 
@@ -226,7 +217,7 @@ jobs:
 
       - name: Analyze
         id: analyze
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
 
       - name: Block on open High or Critical alerts
         id: gate
@@ -323,7 +314,7 @@ jobs:
           fi
 
   # Only reached when both source checks passed. The summary is one file so
-  # every image's attestation, and the operator's, binds the same bytes.
+  # every image's attestation binds the same bytes.
   source-summary:
     name: Source Checks Summary
     runs-on: ubuntu-24.04
@@ -482,7 +473,6 @@ jobs:
           index: ${{ fromJSON(needs.validate-inputs.outputs.digest_map)[matrix.image.key] }}
           platform: ${{ matrix.platform.name }}
           clamav_database: ${{ runner.temp }}/clamav-db
-          grype_source: registry
 
   # Runs only once every image check and both source checks passed, so a
   # failure anywhere leaves that digest without an attestation.
@@ -577,4 +567,3 @@ jobs:
           image_summaries: ${{ runner.temp }}/image-checks
           source_summary: ${{ runner.temp }}/source-checks/source-checks.json
           source_digest: ${{ needs.source-summary.outputs.digest }}
-          push_to_registry: 'true'

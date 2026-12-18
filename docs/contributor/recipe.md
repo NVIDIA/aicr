@@ -248,7 +248,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
 | `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
-| `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
+| `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `a40`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
 | `platform` | `CriteriaPlatformType` | `any` or empty | `dynamo`, `kubeflow`, `kueue`, `nim`, `runai`, `slurm` |
@@ -580,7 +580,8 @@ service-specific leaf overrides the wildcard on same-named
 constraints. `spec.validation.<phase>` blocks merge per-field:
 `checks` and `constraints` union (nil = inherit, `[]` = clear,
 non-empty = union); `nodeSelection` and `infrastructure` are
-wholesale-replace. Don't carry per-fabric values in a wildcard
+wholesale-replace. `validation.scale` takes the same `checks` rule and nothing
+else; a leaf that clears it resolves to a recipe with no scale phase. Don't carry per-fabric values in a wildcard
 (NCCL bandwidth thresholds differ per service); reserve wildcards
 for content genuinely uniform across the wildcard dimension.
 
@@ -842,7 +843,7 @@ externally-visible product. Fields beyond `ComponentRefs` and
 | `Metadata.ExcludedOverlays` | Overlays that matched criteria but were dropped (e.g., a mixin constraint failed against the snapshot). Each carries a typed `Reason` (`constraint-failed`, `mixin-constraint-failed`). |
 | `Metadata.ConstraintWarnings` | Per-constraint detail for excluded overlays (overlay, constraint name, expected vs actual, reason text). |
 | `Configuration` | Closed desired-state configuration that affects rendering without participating in overlay matching. Slurm accounting records exactly one ownership mode and derives its protected component gates. |
-| `Validation` | Multi-phase config (`readiness`, `deployment`, `performance`, `conformance`) inherited from overlay metadata. |
+| `Validation` | Multi-phase config (`readiness`, `deployment`, `performance`, `conformance`, and the explicit-only `scale`) inherited from overlay metadata. `scale` carries `checks` only. |
 | `owner` (unexported) | `*Builder` that produced this result. `AssertOwnedBy(b)` enforces — two builders bound to different `DataProvider`s must not cross-read each other's results. |
 | `provider` (unexported) | `DataProvider` that produced this result; accessed via `(*RecipeResult).DataProvider()`. Lets `GetValuesForComponent` route file reads through the originating provider, preserving per-Client isolation. |
 

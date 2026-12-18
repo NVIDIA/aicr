@@ -26,13 +26,13 @@ import (
 )
 
 const testTable = `
-groups: [operator, kwok-git, signing]
+groups: [mirror, kwok-git, signing]
 routes:
   - keys: [testing_tools.gitea_image]
     groups: [kwok-git]
-  - keys: [operator.**]
-    groups: [operator]
-  - keys: [operator.aicr_e2e.*.image]
+  - keys: [mirror.**]
+    groups: [mirror]
+  - keys: [mirror.images.*.image]
     groups: [signing]
   - keys: [linting.**]
     groups: []
@@ -102,8 +102,8 @@ func TestClassify(t *testing.T) {
 testing_tools:
   gitea_image: gitea:1
   kind: v1
-operator:
-  aicr_e2e:
+mirror:
+  images:
     - version: v1
       image: img:1
 linting:
@@ -118,17 +118,17 @@ linting:
 		{"no change", base, false, []string{}},
 		{"routed key", strings.Replace(base, "gitea:1", "gitea:2", 1), false, []string{"kwok-git"}},
 		{"key read by no routed workflow", strings.Replace(base, `"1.0"`, `"1.1"`, 1), false, []string{}},
-		{"union of overlapping routes", strings.Replace(base, "img:1", "img:2", 1), false, []string{"operator", "signing"}},
-		{"unrouted key runs all", strings.Replace(base, "kind: v1", "kind: v2", 1), true, []string{"kwok-git", "operator", "signing"}},
-		{"deleted key runs all", strings.Replace(base, "  gitea_image: gitea:1\n", "", 1), true, []string{"kwok-git", "operator", "signing"}},
+		{"union of overlapping routes", strings.Replace(base, "img:1", "img:2", 1), false, []string{"mirror", "signing"}},
+		{"unrouted key runs all", strings.Replace(base, "kind: v1", "kind: v2", 1), true, []string{"kwok-git", "mirror", "signing"}},
+		{"deleted key runs all", strings.Replace(base, "  gitea_image: gitea:1\n", "", 1), true, []string{"kwok-git", "mirror", "signing"}},
 		{"added routed key", base + "  yamlfmt: \"2\"\n", false, []string{}},
-		{"added unrouted key runs all", base + "quality:\n  coverage: 80\n", true, []string{"kwok-git", "operator", "signing"}},
-		{"added empty section runs all", base + "quality: {}\n", true, []string{"kwok-git", "operator", "signing"}},
+		{"added unrouted key runs all", base + "quality:\n  coverage: 80\n", true, []string{"kwok-git", "mirror", "signing"}},
+		{"added empty section runs all", base + "quality: {}\n", true, []string{"kwok-git", "mirror", "signing"}},
 		{"type change is a change", strings.Replace(base, `"1.0"`, `1.0`, 1), false, []string{}},
 		// The same entries keyed "0" instead of listed: the shape changed, so
 		// every old key is deleted and everything runs.
 		{"list becomes a map", strings.Replace(base, "    - version: v1\n      image: img:1\n",
-			"    \"0\":\n      version: v1\n      image: img:1\n", 1), true, []string{"kwok-git", "operator", "signing"}},
+			"    \"0\":\n      version: v1\n      image: img:1\n", 1), true, []string{"kwok-git", "mirror", "signing"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestApplySelfChange(t *testing.T) {
 		files   []string
 		wantAll bool
 	}{
-		{"unrelated files", []string{".settings.yaml", "pkg/operator/x.go"}, false},
+		{"unrelated files", []string{".settings.yaml", "pkg/mirror/x.go"}, false},
 		{"routing table", []string{tablePath}, true},
 		{"the tool", []string{toolDir + "routes.go"}, true},
 	}
@@ -210,7 +210,7 @@ func TestDeadPatternsAndUnmatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"linting.**", "operator.**", "operator.aicr_e2e.*.image"}; !slices.Equal(dead, want) {
+	if want := []string{"linting.**", "mirror.**", "mirror.images.*.image"}; !slices.Equal(dead, want) {
 		t.Errorf("DeadPatterns = %v, want %v", dead, want)
 	}
 	unmatched, err := Unmatched(tbl, settings)
@@ -290,12 +290,12 @@ func TestRepoTableAcceptance(t *testing.T) {
 		want       []string
 	}{
 		// 0462e038f: only the Gitea pin moved. The Git-backed KWOK cells must
-		// run; Operator and the other KWOK cells need not.
+		// run; the other KWOK cells need not.
 		{"gitea only", "pr4274-gitea-head.yaml", []string{"kwok-git"}},
 		// d930457ec moved the Argo CD chart, its Redis image and the Gitea
-		// pin together; the chart bump broke four Operator walking-skeleton
-		// cells, so it must select Operator.
-		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git", "operator"}},
+		// pin together, so it selects the readiness regression and the Argo CD
+		// and Git-backed KWOK cells.
+		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"argocd-readiness", "kwok-argocd", "kwok-git"}},
 	}
 	t.Run("new pin in a routed section runs all", func(t *testing.T) {
 		// A map wildcard such as testing.component_test.* would route this
@@ -313,9 +313,8 @@ func TestRepoTableAcceptance(t *testing.T) {
 		}
 	})
 	t.Run("argo cd chart alone", func(t *testing.T) {
-		// The chart is what Operator installs; the Redis pin also selects
-		// Operator, so the historical fixture cannot tell if the chart lost
-		// its own route.
+		// The Redis pin also selects kwok-argocd. Isolate the chart to
+		// verify the KWOK and readiness routes independently of Redis.
 		head := strings.Replace(string(base), "argocd_chart: '9.7.1'", "argocd_chart: '10.20.6'", 1)
 		if head == string(base) {
 			t.Fatal("fixture no longer pins argocd_chart '9.7.1'")
@@ -324,7 +323,7 @@ func TestRepoTableAcceptance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"kwok-argocd", "operator"}; res.All || !slices.Equal(res.Groups, want) {
+		if want := []string{"argocd-readiness", "kwok-argocd"}; res.All || !slices.Equal(res.Groups, want) {
 			t.Errorf("got all=%v groups=%v, want groups=%v", res.All, res.Groups, want)
 		}
 	})
@@ -359,7 +358,7 @@ func TestRun(t *testing.T) {
 	head := write("head.yaml", "testing_tools:\n  gitea_image: g2\n")
 	lintBase := write("lint-base.yaml", "linting:\n  yamllint: \"1\"\n")
 	lintHead := write("lint-head.yaml", "linting:\n  yamllint: \"2\"\n")
-	unrelated := write("unrelated.txt", ".settings.yaml\npkg/operator/x.go\n")
+	unrelated := write("unrelated.txt", ".settings.yaml\npkg/mirror/x.go\n")
 	self := write("self.txt", ".settings.yaml\n"+tablePath+"\n")
 
 	tests := []struct {
@@ -368,7 +367,7 @@ func TestRun(t *testing.T) {
 	}{
 		{"routed change", base, head, "", "all=false\ngroups=[\"kwok-git\"]\n", false},
 		{"unrelated changed files", base, head, unrelated, "all=false\ngroups=[\"kwok-git\"]\n", false},
-		{"routing table changed", base, head, self, "all=true\ngroups=[\"kwok-git\",\"operator\",\"signing\"]\n", false},
+		{"routing table changed", base, head, self, "all=true\ngroups=[\"kwok-git\",\"mirror\",\"signing\"]\n", false},
 		// Workflows test groups with fromJSON, so no group is [], never null.
 		{"no group selected", lintBase, lintHead, "", "all=false\ngroups=[]\n", false},
 		{"missing changed-files list", base, head, filepath.Join(dir, "absent"), "", true},
@@ -498,14 +497,14 @@ func TestRunReplay(t *testing.T) {
 	}
 	out := w.String()
 	for _, want := range []string{
-		"all=true groups=kwok-git,operator,signing  bump kind",
+		"all=true groups=kwok-git,mirror,signing  bump kind",
 		"all=false groups=kwok-git  bump gitea",
-		"all=true groups=operator,kwok-git,signing  add settings",
+		"all=true groups=mirror,kwok-git,signing  add settings",
 		".settings.yaml: added, runs all",
-		"all=true groups=kwok-git,operator,signing  bump gitea with a tool edit",
-		"all=true groups=operator,kwok-git,signing  remove settings",
+		"all=true groups=kwok-git,mirror,signing  bump gitea with a tool edit",
+		"all=true groups=mirror,kwok-git,signing  remove settings",
 		".settings.yaml: deleted, runs all",
-		"all=true groups=operator,kwok-git,signing  re-add settings\n    .settings.yaml: added, runs all",
+		"all=true groups=mirror,kwok-git,signing  re-add settings\n    .settings.yaml: added, runs all",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("replay output lacks %q:\n%s", want, out)

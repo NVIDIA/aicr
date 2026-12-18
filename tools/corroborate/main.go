@@ -66,19 +66,19 @@ func realMain() int {
 func parseAndRun(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("corroborate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var (
-		inDir     string
-		outDir    string
-		allowlist string
-	)
-	fs.StringVar(&inDir, "in", "", "root of the source-keyed evidence tree (Contract 3 GCS layout synced to disk)")
-	fs.StringVar(&outDir, "out", "dist/corroborate", "output directory for index.html + data/")
-	fs.StringVar(&allowlist, "allowlist", "", "optional signer allowlist; re-derives each source class from the verified signer instead of trusting meta.json")
+	var opts corroborate.Options
+	fs.StringVar(&opts.InputDir, "in", "", "root of the source-keyed evidence tree (Contract 3 GCS layout synced to disk)")
+	fs.StringVar(&opts.OutputDir, "out", "dist/corroborate", "output directory for index.html + data/")
+	fs.StringVar(&opts.AllowlistPath, "allowlist", "", "optional signer allowlist; re-derives each source class from the verified signer instead of trusting meta.json")
+	fs.StringVar(&opts.Links.GitHub, "project-url", corroborate.LinkGitHub, "project URL for the GitHub link")
+	fs.StringVar(&opts.Links.Docs, "docs-url", corroborate.LinkDocs, "documentation URL")
+	fs.StringVar(&opts.Links.Install, "install-command", corroborate.LinkInstall, "single-line install command to copy")
+	fs.StringVar(&opts.Links.CommitBase, "commit-base-url", corroborate.LinkCommitBase, "base URL to which the dashboard appends the commit SHA")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	if err := run(ctx, inDir, outDir, allowlist); err != nil {
+	if err := run(ctx, opts); err != nil {
 		fmt.Fprintln(stderr, "corroborate:", err)
 		// Preserve the coded pkg/errors exit-code contract so callers can
 		// distinguish INVALID_REQUEST (2) from TIMEOUT (5), etc., rather than
@@ -88,25 +88,21 @@ func parseAndRun(ctx context.Context, args []string, stderr io.Writer) int {
 	return 0
 }
 
-func run(ctx context.Context, inDir, outDir, allowlist string) error {
-	if inDir == "" {
+func run(ctx context.Context, opts corroborate.Options) error {
+	if opts.InputDir == "" {
 		return errors.New(errors.ErrCodeInvalidRequest, "missing required -in <evidence-dir>")
 	}
-	if outDir == "" {
+	if opts.OutputDir == "" {
 		// Guard against writing index.html + data/ into the current working
 		// directory; the CLI flag defaults to a path, so an empty value here is
 		// a direct-caller error.
 		return errors.New(errors.ErrCodeInvalidRequest, "missing required -out <output-dir>")
 	}
-	res, err := corroborate.Generate(ctx, corroborate.Options{
-		InputDir:      inDir,
-		OutputDir:     outDir,
-		AllowlistPath: allowlist,
-	})
+	res, err := corroborate.Generate(ctx, opts)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("corroborate: wrote %s (%d recipes, %d sources, %d runs)\n",
-		outDir, res.Recipes, res.Sources, res.Runs)
+		opts.OutputDir, res.Recipes, res.Sources, res.Runs)
 	return nil
 }

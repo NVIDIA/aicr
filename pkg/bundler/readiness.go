@@ -19,7 +19,6 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -33,11 +32,10 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/flux"
 	"aicr.run/pkg/bundler/gatemanifest"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
-	yamlv3 "gopkg.in/yaml.v3"
+	"aicr.run/pkg/valuepath"
 	"sigs.k8s.io/yaml"
 )
 
@@ -343,7 +341,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			"gpu_operator", pair.gpuOperator,
 			"network_operator", pair.networkOperator,
 			"readiness_hooks", false)
-		r.appendWarning(warning)
+		r.appendWarning(warnPeermemReadinessGateDisabled, pair.gpuOperator, warning)
 		return nil
 	}
 
@@ -351,7 +349,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 }
 
 func componentBoolValue(values map[string]any, valuePath string) bool {
-	value, found := component.GetValueByPath(values, valuePath)
+	value, found := valuepath.Get(values, valuePath)
 	if !found {
 		return false
 	}
@@ -539,63 +537,28 @@ func renderedChartDeclaresNicClusterPolicy(ctx context.Context, files map[string
 	return false, nil
 }
 
-// renderedDeclaresNicClusterPolicy reports whether a document of rendered
-// YAML is a NicClusterPolicy, decoding apiVersion and kind so that quoting
-// and layout do not matter. A list's items count, because Helm flattens a
-// List before applying it. Output that is not YAML, which Helm cannot apply
-// either, counts if it mentions a NicClusterPolicy.
+// renderedDeclaresNicClusterPolicy reports whether rendered YAML holds a
+// NicClusterPolicy, read as manifest.ReadObjects reads it with
+// manifest.WithYAMLRoundTrip so that quoting and layout do not matter and a
+// list's items count, because Helm flattens a list before applying it. Output
+// the reader rejects counts if it mentions a NicClusterPolicy. It returns an
+// error only when ctx has ended.
 func renderedDeclaresNicClusterPolicy(ctx context.Context, source string, content []byte) (bool, error) {
-	decoder := yamlv3.NewDecoder(bytes.NewReader(content))
-	for {
-		if ctx.Err() != nil {
-			return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
-		}
-		var obj renderedObject
-		err := decoder.Decode(&obj)
-		if stderrors.Is(err, io.EOF) {
-			return false, nil
-		}
-		if err != nil {
-			return mentionsNicClusterPolicy(content), nil
-		}
-		if obj.isNicClusterPolicy() {
-			return true, nil
-		}
+	objects, err := manifest.ReadObjects(content, manifest.WithYAMLRoundTrip())
+	if ctx.Err() != nil {
+		return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
 	}
+	if err != nil {
+		return mentionsNicClusterPolicy(content), nil
+	}
+	return slices.ContainsFunc(objects, isNicClusterPolicy), nil
 }
 
-// renderedObject is the part of a rendered Kubernetes object the probe reads.
-type renderedObject struct {
-	APIVersion string           `yaml:"apiVersion"`
-	Kind       string           `yaml:"kind"`
-	Items      []renderedObject `yaml:"items"`
-}
-
-func (o renderedObject) isNicClusterPolicy() bool {
-	if o.Kind == "NicClusterPolicy" && strings.HasPrefix(o.APIVersion, "mellanox.com/") {
-		return true
-	}
-	if !strings.HasSuffix(o.Kind, "List") {
-		return false
-	}
-	// An item of a typed list (a FooList) may omit its apiVersion and kind
-	// and take them from the list, as kubectl and Helm do when flattening.
-	itemKind := ""
-	if o.Kind != "List" {
-		itemKind = strings.TrimSuffix(o.Kind, "List")
-	}
-	for _, item := range o.Items {
-		if item.Kind == "" {
-			item.Kind = itemKind
-		}
-		if item.APIVersion == "" && itemKind != "" {
-			item.APIVersion = o.APIVersion
-		}
-		if item.isNicClusterPolicy() {
-			return true
-		}
-	}
-	return false
+// isNicClusterPolicy reports whether obj is a NicClusterPolicy of the
+// mellanox.com API group.
+func isNicClusterPolicy(obj map[string]any) bool {
+	apiVersion, _ := obj["apiVersion"].(string)
+	return obj["kind"] == "NicClusterPolicy" && strings.HasPrefix(apiVersion, "mellanox.com/")
 }
 
 // declaresNicClusterPolicy reports whether a document in content is a

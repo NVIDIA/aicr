@@ -439,8 +439,15 @@ results, err := client.ValidateState(ctx, result, snap,
 	aicr.WithValidationPhases(aicr.PhaseDeployment, aicr.PhaseConformance))
 ```
 
-Valid phase values are `PhaseDeployment`, `PhaseConformance`, and
-`PhasePerformance` (canonical execution order). An unrecognized phase is rejected with
+Valid phase values are `PhaseDeployment`, `PhaseConformance`,
+`PhasePerformance` (canonical execution order) and `PhaseScale`. `PhaseScale`
+is explicit-only: the default run never includes it, and it must be requested
+alone. In this release it resolves and validates the recipe's scale contract and
+then returns `ErrCodeInvalidRequest`, because no scale runner exists yet (the
+verdict does not depend on the cluster, so retrying it never helps); with
+`WithValidationNoCluster(true)` it reports the selected scenarios as skipped.
+`Client.PreflightScale` runs the same contract check without a cluster, for a
+caller that does cluster work of its own first. An unrecognized phase is rejected with
 `ErrCodeInvalidRequest` before any cluster work, so a typo cannot
 silently degrade to an empty run.
 
@@ -1171,13 +1178,9 @@ if report.FailsRun() {
   reported in its section rather than returned as an error, unless the
   caller's own context ended, which returns `ErrCodeCanceled` or
   `ErrCodeTimeout`.
-- `OperatorNamespace` is where a cluster read finds the AICR Operator's plans,
-  which version the Argo CD `Application`s the operator wrote. Empty selects
-  `aicr-system`, where the operator's chart installs.
 
 `aicr.FromCluster`, `ScanAtRisk`, and `ObjectNamesCompared`/`ObjectNamesSkipped`
 are not in v0.22.0 or earlier; pin a later release to use them.
-`OperatorNamespace` is not in v1.2.0 or earlier.
 
 `*UpgradeReport` is a transparent alias of `pkg/upgrade.Report`. Verdicts are
 data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
@@ -2489,7 +2492,13 @@ Versioning][semver]:
 Nothing in `pkg/client/v1` is removed without first being marked deprecated for
 the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-— two minor releases before v1.0, and after v1.0 the next major.
+— two minor releases before v1.0, and after v1.0 the next major. The one
+exception is an identifier that belongs to a preview component and acts only on
+state that component wrote: it may go in the release that removes the
+component, announced in
+[`docs/user/deprecations.md`](https://github.com/NVIDIA/aicr/blob/main/docs/user/deprecations.md)
+and the release notes rather than by a `// Deprecated:` marker (see
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
 
 A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 

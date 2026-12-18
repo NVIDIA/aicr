@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package helm runs the helm CLI and renders charts with helm template.
+// Package helm runs the helm CLI, renders charts with helm template, and
+// reports whether a chart template's {{ if }} would treat a value as true.
 package helm
 
 import (

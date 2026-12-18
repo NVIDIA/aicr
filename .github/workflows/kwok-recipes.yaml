@@ -25,6 +25,7 @@ on:
       # The aicr binary that renders/bundles recipes is built from Go source;
       # a recipe-rendering regression or dependency bump must trigger KWOK e2e.
       - 'pkg/recipe/**'
+      - 'pkg/valuepath/**'
       - 'pkg/bundler/**'
       - 'pkg/cli/**'
       - 'cmd/aicr/**'
@@ -44,6 +45,7 @@ on:
       # The aicr binary that renders/bundles recipes is built from Go source;
       # a recipe-rendering regression or dependency bump must trigger KWOK e2e.
       - 'pkg/recipe/**'
+      - 'pkg/valuepath/**'
       - 'pkg/bundler/**'
       - 'pkg/cli/**'
       - 'cmd/aicr/**'

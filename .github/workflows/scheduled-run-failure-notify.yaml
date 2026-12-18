@@ -21,11 +21,9 @@
 #
 # A failed maintenance run says nothing about whether main is green, so these
 # messages are separate from main-red-notify.yaml's, though both post through
-# the same SLACK_SERVICE webhook. The workflows in
-# POSTED_BY_MAIN_RED below are watched by both. main-red-notify.yaml posts
-# their failure, and this posts the conclusions it ignores. A watched workflow
-# that posts to Slack uses the same webhook, so a webhook Slack rejects fails
-# its post and this message alike, which then show only as failed runs.
+# the same SLACK_SERVICE webhook. A watched workflow that posts to Slack uses
+# the same webhook, so a webhook Slack rejects fails its post and this message
+# alike, which then show only as failed runs.
 #
 # What posts:
 #   - failure and startup_failure.
@@ -44,8 +42,8 @@
 #     run with more than 50 cancelled jobs, since only that many are read. A
 #     person's cancel of a run that has a job leaves no annotation that says
 #     so, so it posts too.
-#   - For the workflows in SELF_REPORTING and POSTED_BY_MAIN_RED below, a plain
-#     failure does not post. Every other conclusion is handled as above.
+#   - For the workflows in SELF_REPORTING below, a plain failure does not
+#     post. Every other conclusion is handled as above.
 #   - A re-run attempt never posts. A person started it, as with a dispatch.
 #
 # A run that would post stays quiet when the previous run would also have
@@ -106,7 +104,6 @@ on:
       - "Lock Stale Threads"
       - "NVSentinel Mixin Render Checks"
       - "NVSentinel Preflight Render Check"
-      - "Operator Nightly (main AICR)"
       - "PR Approval Reminder"
       - "Recipe Health Refresh"
       - "Registry Drift Report"
@@ -178,10 +175,6 @@ jobs:
           SELF_REPORTING: |
             Rekor Monitor
             Release Re-Verification
-          # Workflows main-red-notify.yaml watches, which posts their failure.
-          # One name per line.
-          POSTED_BY_MAIN_RED: |
-            Operator Nightly (main AICR)
         run: |
           set -euo pipefail
 
@@ -195,8 +188,6 @@ jobs:
           reported_elsewhere() {
             if grep -qxF -- "${WORKFLOW}" <<< "${SELF_REPORTING}"; then
               detail="${WORKFLOW} reports its own failures"
-            elif grep -qxF -- "${WORKFLOW}" <<< "${POSTED_BY_MAIN_RED}"; then
-              detail="main-red-notify.yaml posts its failures"
             else
               return 1
             fi

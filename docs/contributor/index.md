@@ -68,22 +68,14 @@ AICR is not a deployment engine. The boundary matters: half of all
 The deployment tool that consumes AICR's output (Helm, Argo CD, Flux,
 Helmfile, Terraform) owns release reconciliation and lifecycle.
 
-This boundary holds for the CLI, API server, SDK and bundler, with one
-exception:
-
-> The AICR Operator ([ADR-027](https://github.com/NVIDIA/aicr/blob/main/docs/design/027-aicr-operator.md)) is an opt-in
-> in-cluster component under `pkg/operator`. It orders the engine objects it
-> writes, gates them on readiness and approval, and repairs drift only in
-> those objects; installing charts and reconciling what they deploy stay with
-> the engine.
+This boundary holds for the CLI, API server, SDK and bundler.
 
 **On terminology.** Code under `pkg/bundler/deployer` includes things
 we call *deployers*. They are **output adapters** that serialize a
 bundle in a tool-specific format. They do not perform deployment.
 
-Apart from that opt-in operator, the only in-cluster component is the
-**snapshot agent** — a one-shot Kubernetes Job that captures state into a
-ConfigMap and exits. It is an input collector, not a runtime component, and
+The only in-cluster component is the **snapshot agent** — a one-shot
+Kubernetes Job that captures state into a ConfigMap and exits. It is an input collector, not a runtime component, and
 is not part of the deployed system.
 
 ## Is My Change In Scope?
@@ -104,8 +96,6 @@ review will not get past `make qualify` regardless of code quality.
 A rule of thumb: if a feature requires AICR to keep running after
 artifact generation, or to drive `kubectl` and direct API calls to
 deploy what it produces, it belongs in a deployment tool — not AICR.
-The AICR Operator is the one exception, scoped by
-[ADR-027](https://github.com/NVIDIA/aicr/blob/main/docs/design/027-aicr-operator.md); changes to it follow that ADR.
 
 ## Where Does My Change Go?
 
@@ -224,10 +214,10 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/bundler/deployer` | Output adapters: `helm`, `helmfile`, `argocd`, `argocd-helm`, `flux`, `terraform`, `fleet` |
 | `pkg/bundler/validations` | Bundle-time component validation checks. [validator.md](validator.md#component-validations-bundle-time) |
 | `pkg/component` | Bundler utilities and test helpers |
-| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, chart inspection, BOM extraction |
+| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering and reading, chart inspection, BOM extraction |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |
-| `pkg/oci` | OCI artifact push/pull for evidence and bundles |
+| `pkg/oci` | OCI artifact push/pull for evidence and bundles, and image tag to digest lookup |
 | `pkg/mirror` | Air-gap mirror for charts and images |
 | `pkg/trust` | Sigstore trust root management |
 | `pkg/corroborate` | Recipe corroboration consensus over distinct verified signers; emits the interim evidence dashboard |
@@ -242,6 +232,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
+| `pkg/valuepath` | Dependency-free lookup of a value at a dotted path in a Helm values map |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 

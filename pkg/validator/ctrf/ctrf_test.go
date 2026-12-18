@@ -16,6 +16,7 @@ package ctrf
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -738,6 +739,60 @@ func TestBuilderAppendMessage(t *testing.T) {
 				if want := ExitCodeToCTRFStatus(tt.results[i].ExitCode); tr.Status != want {
 					t.Errorf("tests[%d].Status = %q, want %q unchanged", i, tr.Status, want)
 				}
+			}
+		})
+	}
+}
+
+// The report's wire form is the contract: results.environment.extra.artifacts
+// names the inventory and bindings beside the catalog, and a report without
+// an inventory carries no artifacts key.
+func TestEnvironmentExtraWireForm(t *testing.T) {
+	const (
+		catalogDigest   = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		inventoryDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		bindingsDigest  = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	)
+	catalog := &CatalogIdentity{Mode: "embedded", Digest: catalogDigest}
+	tests := []struct {
+		name      string
+		artifacts *ArtifactComposition
+		want      map[string]any
+	}{
+		{
+			name:      "with an inventory",
+			artifacts: &ArtifactComposition{InventoryDigest: inventoryDigest, BindingsDigest: bindingsDigest},
+			want: map[string]any{
+				"catalog":   map[string]any{"mode": "embedded", "digest": catalogDigest},
+				"artifacts": map[string]any{"inventoryDigest": inventoryDigest, "bindingsDigest": bindingsDigest},
+			},
+		},
+		{
+			name: "without an inventory",
+			want: map[string]any{"catalog": map[string]any{"mode": "embedded", "digest": catalogDigest}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := Report{Results: Results{Environment: &Environment{
+				Extra: &EnvironmentExtra{Catalog: catalog, Artifacts: tt.artifacts},
+			}}}
+			data, err := json.Marshal(report)
+			if err != nil {
+				t.Fatalf("Marshal() error = %v", err)
+			}
+			var decoded struct {
+				Results struct {
+					Environment struct {
+						Extra map[string]any `json:"extra"`
+					} `json:"environment"`
+				} `json:"results"`
+			}
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				t.Fatalf("Unmarshal() error = %v", err)
+			}
+			if got := decoded.Results.Environment.Extra; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("results.environment.extra = %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -156,11 +156,8 @@ transitions:
               Job, wait for the grove-operator rollout to finish, then re-run
               the installer. On Argo CD, if the sync still fails after its
               automatic retries, wait for grove to be healthy and re-sync
-              dynamo-platform manually. Under the AICR Operator the failure
-              ends the rollout instead: once grove is healthy, request a
-              retry with the operator.aicr.run/retry annotation on the
-              ClusterRuntime. If the upgrade succeeded, there is nothing to
-              do.
+              dynamo-platform manually. If the upgrade succeeded, there is
+              nothing to do.
             reason: >-
               Only a failed preflight needs this: it leaves the release
               failed until it is applied again with grove ready.

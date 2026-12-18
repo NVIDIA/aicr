@@ -28,6 +28,10 @@ import (
 // stable surface does not propagate pkg/validator type-shape changes.
 // Values match pkg/validator/v1 constants verbatim for direct
 // wire compatibility.
+//
+// PhaseScale is explicit-only: a run with no phase selection, like the CLI's
+// "all", covers every phase in validator.PhaseOrder, never PhaseScale, which
+// must be requested alone.
 type Phase string
 
 // Validation phases — string values match pkg/validator/v1 so wire
@@ -36,6 +40,7 @@ const (
 	PhaseDeployment  Phase = "deployment"
 	PhasePerformance Phase = "performance"
 	PhaseConformance Phase = "conformance"
+	PhaseScale       Phase = "scale"
 )
 
 // ReportSummary is the high-level pass/fail count breakdown of a
@@ -254,7 +259,7 @@ type AgentConfig struct {
 //
 // Field meanings match the pkg/recipe.Criteria documentation:
 //   - Service: Kubernetes service flavor (eks/gke/aks/oke/ocp/kind/lke/bcm/metal3/rke2/generic/k0s/mk8s/nvke/cks/mistral).
-//   - Accelerator: GPU model identifier (h100/h200/b200/b300/gb10/gb200/gb300/a100/l4/l40/l40s/rtx-pro-6000/vera-rubin-nvl72).
+//   - Accelerator: GPU model identifier (h100/h200/b200/b300/gb10/gb200/gb300/a100/a40/l4/l40/l40s/rtx-pro-6000/vera-rubin-nvl72).
 //   - Intent: workload intent (training/inference).
 //   - OS: worker-node OS (ubuntu/rhel/cos/amazonlinux/talos/ol/sles/rocky).
 //   - Platform: framework overlay (dynamo/kubeflow/kueue/nim/runai/slurm).

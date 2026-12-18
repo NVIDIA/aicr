@@ -35,12 +35,13 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/fileformat` | Internal | File format checks by file name extension. |
 | `pkg/fingerprint` | Internal | Cluster/provider fingerprint detection. |
 | `pkg/health` | Internal | Per-recipe structural health scoring (ADR-009). External consumers use `Client.ComputeHealth`. |
-| `pkg/helm` | Internal | Helm chart rendering helpers. |
+| `pkg/helm` | Internal | Helm chart rendering helpers and Helm's template truth rule. |
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
 | `pkg/netutil` | Internal | Networking utilities. |
+| `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
-| `pkg/manifest` | Internal | Helm-compatible manifest rendering. |
+| `pkg/manifest` | Internal | Helm-compatible manifest rendering, and the reader of rendered manifests into objects. |
 | `pkg/evidence` | Internal | Conformance evidence capture. The CNCF requirement status aggregation reaches the facade as the transparent alias `aicr.CNCFRequirementAggregate` (`pkg/evidence/cncf.Aggregate`); use `Client.RenderCNCFEvidenceWithResult`. |
 | `pkg/trust` | Internal | Sigstore / provenance integration. |
 | `pkg/k8s` | Internal | Kubernetes client utilities. |
@@ -82,7 +83,7 @@ unrelated exports in their evolving packages remain free to change.
 | `aicr.SnapshotChangeSeverity` and `aicr.SnapshotChangeSeverityInfo` | `pkg/diff.Severity` | **Facade-owned string enum** classifying change impact; informational is the currently defined severity. |
 | `aicr.AgentConfig` | `pkg/snapshotter.AgentConfig` | **Facade-owned struct** covering the deployment-time agent fields. `Tolerations` keeps `k8s.io/api/core/v1.Toleration` since `k8s.io` is itself a stable contract. It is a field-for-field mirror of `pkg/snapshotter.AgentConfig`, enforced by `TestAgentConfigMirrorsInternal`. This includes the controller-side projection inputs `AKSGPUPoolsPath`, `OKEAddonsPath`, and `GKEGPUPoolsPath`, and the network-collector fields `ClusterConfigPath` (rejected by `Client.CollectSnapshot` because the Job does not mount it) and `DiscoverNetwork`. |
 | `aicr.PhaseResult` | `pkg/validator.PhaseResult` | **Facade-owned struct**. Exposes `Summary` (CTRF counts) and `RawReport` (CTRF JSON bytes); `Report *ctrf.Report` is retained for in-tree consumers that merge per-phase reports. |
-| `aicr.Phase`, `aicr.PhaseDeployment` / `PhasePerformance` / `PhaseConformance` | string consts | **Facade-owned**. Values match `pkg/validator/v1` constants verbatim for byte-identical wire round-trip. |
+| `aicr.Phase`, `aicr.PhaseDeployment` / `PhasePerformance` / `PhaseConformance` / `PhaseScale` | string consts | **Facade-owned**. Values match `pkg/validator/v1` constants verbatim for byte-identical wire round-trip. `PhaseScale` is explicit-only and must be requested alone; `Client.PreflightScale` checks the scale contract without a cluster. |
 | `aicr.ReportSummary` | `pkg/validator/ctrf.Summary` | **Facade-owned struct** with the CTRF count fields. |
 | `aicr.ValidateOption` | `pkg/validator.Option` | **Facade-owned** functional-option type that captures into an internal struct and translates at call time. |
 | `aicr.RecipeResult` | `pkg/recipe.RecipeResult` | **Facade-owned struct** exposing `Name`, `Version`, `TranslatedAt`, `SelectedProfile` (the recorded ADR-015 selection, nil for unprofiled recipes), `Components` (enabled/deployable components only — disabled refs remain visible via `Resolved().ComponentRefs`), and `RelaxedDimensions` (criteria dimensions cleared by `WithSnapshotCriteriaRelaxation`; non-empty only when that option was passed, the first attempt failed the coverage post-condition on derived dimensions, **and** the retry succeeded — a refused or failed retry returns `nil, error` with no `RecipeResult`, so this field never signals failure). Call `Resolved()` for the full upstream `*pkg/recipe.RecipeResult` (constraints, deployment order, validation config, metadata). The previous `aicr.Recipe` alias was removed in #1115; `ResolveRecipeFromCriteria` and `ResolveRecipeFromSnapshot` now return `*RecipeResult`. |

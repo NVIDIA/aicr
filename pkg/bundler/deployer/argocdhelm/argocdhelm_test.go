@@ -51,6 +51,7 @@ import (
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 // update regenerates goldens under testdata/ when set via `go test -update`.
@@ -686,10 +687,10 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 	if err := yaml.Unmarshal(readBundleFile(t, outputDir, "values.yaml"), &root); err != nil {
 		t.Fatalf("parse root defaults: %v", err)
 	}
-	if _, present := component.GetValueByPath(root, "gpuoperator.operator.priorityClassName"); !present {
+	if _, present := valuepath.Get(root, "gpuoperator.operator.priorityClassName"); !present {
 		t.Fatal("dynamic sibling missing from root defaults; the null-ancestor cases would not exercise coalescing")
 	}
-	if _, present := component.GetValueByPath(root, "gpuoperator.operator.runtimeClass"); present {
+	if _, present := valuepath.Get(root, "gpuoperator.operator.runtimeClass"); present {
 		t.Fatal("profile-owned path leaked into root defaults")
 	}
 
@@ -1344,7 +1345,7 @@ func TestHelmTemplate_DriverOwnershipLockDynamicSiblings(t *testing.T) {
 				t.Fatalf("parse root defaults: %v", err)
 			}
 			for _, path := range tc.paths {
-				if _, present := component.GetValueByPath(root, tc.overrideKey+"."+path); present {
+				if _, present := valuepath.Get(root, tc.overrideKey+"."+path); present {
 					t.Fatalf("guarded path %s leaked into root defaults", path)
 				}
 			}
@@ -3236,12 +3237,8 @@ func TestGenerateReportsLayout(t *testing.T) {
 	}
 }
 
-// TestGenerate_ApplyOutOfSyncOnlySyncOptions is the empirical proof that
-// transformApplication's generic map[string]any YAML round-trip preserves
-// the ApplyOutOfSyncOnly=true syncOptions entry the delegated argocd.Generator
-// adds to the readiness folder's Application, and that it stays scoped to
-// only that folder's transformed Helm-chart-template output. See #2367.
-func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
+// TestGenerate_ReadinessPrune verifies that the gate Application prunes old Job revisions.
+func TestGenerate_ReadinessPrune(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
 
@@ -3276,20 +3273,12 @@ func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 
-	primary, err := os.ReadFile(filepath.Join(outputDir, "templates", "gpu-operator.yaml"))
-	if err != nil {
-		t.Fatalf("read primary template: %v", err)
-	}
-	if strings.Contains(string(primary), "ApplyOutOfSyncOnly") {
-		t.Errorf("primary child template must not mention ApplyOutOfSyncOnly:\n%s", primary)
-	}
-
 	readiness, err := os.ReadFile(filepath.Join(outputDir, "templates", "gpu-operator-readiness.yaml"))
 	if err != nil {
 		t.Fatalf("read readiness template: %v", err)
 	}
-	if !strings.Contains(string(readiness), "ApplyOutOfSyncOnly=true") {
-		t.Errorf("readiness child template must contain \"ApplyOutOfSyncOnly=true\":\n%s", readiness)
+	if !strings.Contains(string(readiness), "prune: true") || !strings.Contains(string(readiness), "- ServerSideApply=true") {
+		t.Errorf("readiness Application must prune and use server-side apply:\n%s", readiness)
 	}
 }
 
@@ -4394,6 +4383,67 @@ func TestHelmTemplate_DeployerNamePrefixOverride(t *testing.T) {
 	// Parent Application stays unprefixed and on the control-plane cluster.
 	if _, ok := found[DefaultAppName]; !ok {
 		t.Errorf("rendered output missing unprefixed parent %q", DefaultAppName)
+	}
+}
+
+func TestHelmTemplate_PreserveSlinkyAuthKeys(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	const version = "v1.0.0"
+	rr := newRecipeResult(version, []recipe.ComponentRef{{
+		Name: "slinky-slurm", Namespace: "slurm", Chart: "slurm", Version: "1.2.5",
+		Type: recipe.ComponentTypeHelm, Source: "oci://ghcr.io/slinkyproject/charts",
+	}})
+	rr.DeploymentOrder = []string{"slinky-slurm"}
+	dir := t.TempDir()
+	g := &Generator{RecipeResult: rr, Version: version}
+	if _, err := g.Generate(t.Context(), dir); err != nil {
+		t.Fatalf("generate bundle: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "helm", "template", "test-release", dir, //nolint:gosec // controlled args
+		"--set", "repoURL=oci://example.test/myorg",
+		"--set", "targetRevision=v1.0.0",
+		"--set", "deployer.namePrefix=tenant-",
+		"--show-only", "templates/slinky-slurm.yaml",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	var app struct {
+		Metadata struct {
+			Name        string
+			Annotations map[string]string
+		}
+		Spec struct {
+			IgnoreDifferences []struct {
+				Kind              string
+				JQPathExpressions []string `yaml:"jqPathExpressions"`
+			} `yaml:"ignoreDifferences"`
+			SyncPolicy struct {
+				SyncOptions []string `yaml:"syncOptions"`
+			} `yaml:"syncPolicy"`
+		}
+	}
+	if err := yaml.Unmarshal(out, &app); err != nil {
+		t.Fatalf("parse Application: %v", err)
+	}
+	if app.Metadata.Name != "tenant-slinky-slurm" || app.Metadata.Annotations["argocd.argoproj.io/compare-options"] != "ServerSideDiff=false" {
+		t.Errorf("unexpected Application metadata: %+v", app.Metadata)
+	}
+	options := app.Spec.SyncPolicy.SyncOptions
+	if !slices.Contains(options, "RespectIgnoreDifferences=true") || !slices.Contains(options, "ServerSideApply=true") {
+		t.Errorf("unexpected sync options: %v", options)
+	}
+	ignores := app.Spec.IgnoreDifferences
+	if len(ignores) != 1 || ignores[0].Kind != "Secret" {
+		t.Fatalf("unexpected ignoreDifferences: %v", ignores)
+	}
+	if !slices.Equal(ignores[0].JQPathExpressions, []string{"select(.immutable == true) | .data"}) {
+		t.Errorf("unexpected ignoreDifferences: %v", ignores)
 	}
 }
 

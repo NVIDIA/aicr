@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 const sharedStorageManifestPath = slinkySharedStoragePreManifestPath
@@ -250,7 +251,7 @@ func TestMaterializeSlinkySharedStorage(t *testing.T) {
 				)
 			}
 			for _, path := range paths {
-				got, exists := component.GetValueByPath(values, path)
+				got, exists := valuepath.Get(values, path)
 				if exists != tt.wantPaths {
 					t.Errorf("%s exists = %v, want %v (value %v)", path, exists, tt.wantPaths, got)
 					continue
@@ -649,7 +650,7 @@ func validSlinkyStorageValues(enabled bool) map[string]any {
 
 func assertStringValueAtPath(t *testing.T, values map[string]any, path, want string) {
 	t.Helper()
-	got, exists := component.GetValueByPath(values, path)
+	got, exists := valuepath.Get(values, path)
 	if want == "" {
 		if exists {
 			t.Errorf("%s = %v, want absent", path, got)

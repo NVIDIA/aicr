@@ -97,7 +97,7 @@ var nodewrightKinds = []string{"Skyhook", "NodeWright"}
 // structure, not formatting, so a quoted kind, another indent or a leading
 // directive names the same CR. Other objects are skipped.
 //
-// A document that does not decode, or a Nodewright CR without a name, is an
+// Content renderedObjects rejects, or a Nodewright CR without a name, is an
 // error. Reporting it as no CR would read as every CR suppressed by the
 // values, which the check accepts without looking at the cluster.
 func nodewrightNamesFromRendered(rendered []byte) ([]string, error) {

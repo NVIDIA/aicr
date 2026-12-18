@@ -4,8 +4,6 @@ This guide describes how to install the AI Cluster Runtime (AICR) CLI tool (`aic
 
 **What is AICR**: AI Cluster Runtime (AICR) is an open source project created by NVIDIA. It provides a common workflow for discovering cluster capabilities, selecting a recipe, generating deployment artifacts, and validating AI infrastructure on Kubernetes. See [README](https://github.com/NVIDIA/aicr#readme) for project overview.
 
-This guide installs the CLI. To run AICR continuously inside a cluster instead, see the [AICR Operator](../operator/index.md). The operator is in Preview: its API may change, and no hardware profile is qualified for it yet.
-
 ## Prerequisites
 
 - **Operating System**: Linux, macOS, or Windows (via WSL)

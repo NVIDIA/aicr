@@ -1198,7 +1198,7 @@ components:
         then carries a Link header with rel="deprecation".
       schema:
         type: string
-        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, a40, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     GPUAlias:
       name: gpu
@@ -1211,7 +1211,7 @@ components:
         rel="deprecation".
       schema:
         type: string
-        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, a40, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     Intent:
       name: intent
@@ -1711,7 +1711,7 @@ components:
             deprecated in favor of `vera-rubin-nvl72`: it is still accepted
             through v1, and the response then carries a Link header with
             rel="deprecation".
-          x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+          x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, a40, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:
           type: string
@@ -2371,8 +2371,20 @@ components:
                 type: string
             validation:
               type: object
+              description: >-
+                Validation phases. The scale phase is explicit-only and carries
+                only checks; the server rejects any other key under scale.
+              properties:
+                scale:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    checks:
+                      type: array
+                      items:
+                        type: string
               propertyNames:
-                enum: [readiness, deployment, performance, conformance]
+                enum: [readiness, deployment, performance, conformance, scale]
               additionalProperties:
                 type: object
                 propertyNames:
@@ -2533,8 +2545,20 @@ components:
                   enum: [name, value, severity, remediation, unit]
             validation:
               type: object
+              description: >-
+                Validation phases. The scale phase is explicit-only and carries
+                only checks; the server rejects any other key under scale.
+              properties:
+                scale:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    checks:
+                      type: array
+                      items:
+                        type: string
               propertyNames:
-                enum: [readiness, deployment, performance, conformance]
+                enum: [readiness, deployment, performance, conformance, scale]
               additionalProperties:
                 type: object
                 propertyNames:

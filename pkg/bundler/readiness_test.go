@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
 )
 
 const validReadinessTestYAML = `apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -134,8 +135,9 @@ func TestCollectComponentReadiness(t *testing.T) {
 			t.Fatal("readiness manifest key missing")
 		}
 		s := string(body)
-		if !strings.Contains(s, "argocd.argoproj.io/sync-options: Replace=true,Force=true") {
-			t.Errorf("missing Replace=true,Force=true:\n%s", s)
+		_, job, found := strings.Cut(s, "\nkind: Job\n")
+		if !found || !strings.Contains(job, "\n  name: gpu-operator-readiness-gate-") {
+			t.Errorf("missing revisioned Job name:\n%s", s)
 		}
 		if !strings.Contains(s, "ghcr.io/nvidia/aicr-gate:v0.13.0") {
 			t.Errorf("missing normalized gate image tag:\n%s", s)
@@ -274,18 +276,26 @@ func TestCollectComponentReadiness(t *testing.T) {
 			t.Fatal("network-operator readiness manifest missing — recipes/components/network-operator/readiness.yaml not shipped?")
 		}
 		body := string(manifests[readinessManifestKey])
-		for _, want := range []string{
-			"kind: NicClusterPolicy",
-			"apiVersion: mellanox.com/v1alpha1",
-			"state: ready",
-			// RBAC for the NCP read must be granted by the gate ClusterRole,
-			// narrowed to the nicclusterpolicies resource (least privilege).
-			`  - apiGroups: ["mellanox.com"]
+		const ncpRule = `  - apiGroups: ["mellanox.com"]
     resources: ["nicclusterpolicies"]
-    verbs: ["get", "list", "watch"]`,
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("network-operator readiness manifest missing %q:\n%s", want, body)
+    verbs: ["get", "list", "watch"]`
+		if !strings.Contains(body, ncpRule) {
+			t.Errorf("network-operator readiness manifest missing the policy read rule")
+		}
+		_, configDoc, found := strings.Cut(body, "\nkind: ConfigMap\n")
+		if !found {
+			t.Fatal("network-operator readiness ConfigMap missing")
+		}
+		configDoc, _, _ = strings.Cut(configDoc, "\n---\n")
+		configDoc = strings.ReplaceAll(configDoc, "{{ .Release.Namespace }}", "nvidia-network-operator")
+		var cm corev1.ConfigMap
+		if err := yaml.UnmarshalStrict([]byte(configDoc), &cm); err != nil {
+			t.Fatal(err)
+		}
+		test := string(cm.BinaryData["network-operator.yaml"])
+		for _, want := range []string{"kind: NicClusterPolicy", "apiVersion: mellanox.com/v1alpha1", "state: ready"} {
+			if !strings.Contains(test, want) {
+				t.Errorf("network-operator readiness test missing %q:\n%s", want, test)
 			}
 		}
 		// Match-any-by-state design: the assert must NOT pin
@@ -296,8 +306,8 @@ func TestCollectComponentReadiness(t *testing.T) {
 		// nic-cluster-policy-aks.yaml) are not confused with the
 		// pin itself.
 		pinPattern := regexp.MustCompile(`metadata:\s*\n\s+name:\s+nic-cluster-policy\b`)
-		if pinPattern.MatchString(body) {
-			t.Errorf("network-operator readiness manifest must not pin nic-cluster-policy name:\n%s", body)
+		if pinPattern.MatchString(test) {
+			t.Errorf("network-operator readiness test must not pin nic-cluster-policy name:\n%s", test)
 		}
 	})
 
@@ -500,11 +510,9 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		"q/_quoted.yaml":            "{{- define \"review.quoted\" }}\napiVersion: \"mellanox.com/v1alpha1\"\nkind: \"NicClusterPolicy\"\n{{- end }}\n",
 		"q/_flow.yaml":              "{{- define \"review.flow\" }}\n{apiVersion: mellanox.com/v1alpha1, kind: NicClusterPolicy}\n{{- end }}\n",
 		"q/quoted.yaml":             "{{ include \"review.quoted\" . }}\n",
-		"q/flow.yaml":               "{{ include \"review.flow\" . }}\n",
 		"q/not-yaml.yaml":           "{{ include \"review.ncp\" . }}\n  bad: [\n",
 		"o/version.yaml":            "{{ if ne .Chart.Version \"1.2.3\" }}{{ include \"review.ncp\" . }}{{ end }}\n",
 		"l/_list.yaml":              "{{- define \"review.list\" }}\napiVersion: v1\nkind: List\nitems:\n- apiVersion: mellanox.com/v1alpha1\n  kind: NicClusterPolicy\n  metadata:\n    name: nic-cluster-policy\n{{- end }}\n",
-		"l/list.yaml":               "{{ include \"review.list\" . }}\n",
 		"l/_typed.yaml":             "{{- define \"review.typed\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicyList\nitems:\n- metadata:\n    name: nic-cluster-policy\n{{- end }}\n",
 		"l/typed.yaml":              "{{ include \"review.typed\" . }}\n",
 		"k/_comment.yaml":           "{{- define \"review.comment\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy # network operator\n{{- end }}\n",
@@ -524,6 +532,16 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		"i/default-true.yaml":       "{{ if default true (index .Values \"network-operator\").ncp }}{{ include \"review.ncp\" . }}{{ end }}\n",
 		"i/_other-group.yaml":       "{{- define \"review.other\" }}\napiVersion: example.com/v1\nkind: NicClusterPolicy\nmetadata:\n  name: ncp\n{{- end }}\n",
 		"i/other-group.yaml":        "{{ include \"review.other\" . }}\n",
+		"y/_directive.yaml":         "{{- define \"review.directive\" }}\n%YAML 1.1\n---\napiVersion: v1\nkind: ConfigMap\ndata:\n  note: NicClusterPolicy\n{{- end }}\n",
+		"y/directive.yaml":          "{{ include \"review.directive\" . }}\n",
+		"r/_nested.yaml":            "{{- define \"review.nested\" }}\nkind: List\nitems:\n- kind: List\n  items:\n  - apiVersion: mellanox.com/v1alpha1\n    kind: NicClusterPolicy\n{{- end }}\n",
+		"r/nested.yaml":             "{{ include \"review.nested\" . }}\n",
+		"r/_no-kind.yaml":           "{{- define \"review.nokind\" }}\nmetadata:\n  name: cm\n{{- end }}\n",
+		"r/no-kind.yaml":            "{{ include \"review.nokind\" . }}\n",
+		"r/_glued.yaml":             "{{- define \"review.glued\" }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: a\n---apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\n{{- end }}\n",
+		"r/glued.yaml":              "{{ include \"review.glued\" . }}\n",
+		"r/_items.yaml":             "{{- define \"review.items\" }}\napiVersion: example.com/v1\nkind: Bundle\nitems:\n- apiVersion: mellanox.com/v1alpha1\n  kind: NicClusterPolicy\n{{- end }}\n",
+		"r/items.yaml":              "{{ include \"review.items\" . }}\n",
 	}
 	data := make(map[string][]byte, len(files))
 	for name, content := range files {
@@ -564,10 +582,7 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		// paths first; the define parsed last wins.
 		{name: "repeated define resolves by name order", main: []string{"d/_a.yaml", "d/_b.yaml", "d/include-dup.yaml"}, want: true},
 		{name: "repeated define resolves by depth", main: []string{"d/deep/_dup.yaml", "d/_shallow.yaml", "d/include-deep.yaml"}, want: false},
-		{name: "rendered NCP with quoted fields", main: []string{"q/_quoted.yaml", "q/quoted.yaml"}, want: true},
-		{name: "rendered NCP in flow style", main: []string{"q/_flow.yaml", "q/flow.yaml"}, want: true},
 		{name: "rendered output that is not YAML is scanned as text", main: []string{"m/_ncp.yaml", "q/not-yaml.yaml"}, want: true},
-		{name: "rendered List of an NCP", main: []string{"l/_list.yaml", "l/list.yaml"}, want: true},
 		{name: "fallback accepts quoted fields", main: []string{"q/_quoted.yaml", "m/required.yaml"}, want: true},
 		// A Git source's chart version is known; an OCI source's gains a digest.
 		{name: "NCP keyed on a Git chart version", main: []string{"m/_ncp.yaml", "o/version.yaml"}, want: false},
@@ -606,6 +621,11 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		{name: "main chart named as Flux names it", main: []string{"m/_ncp.yaml", "i/by-pre-chart.yaml"}, want: false},
 		{name: "Sprig default treats false as empty", main: []string{"m/_ncp.yaml", "i/default-true.yaml"}, values: map[string]any{"ncp": false}, want: true},
 		{name: "NicClusterPolicy kind in another API group", main: []string{"i/_other-group.yaml", "i/other-group.yaml"}, want: false},
+		{name: "rendered %YAML stream that only mentions an NCP", main: []string{"y/_directive.yaml", "y/directive.yaml"}, want: false},
+		{name: "rendered list in a list that holds an NCP is scanned as text", main: []string{"r/_nested.yaml", "r/nested.yaml"}, want: true},
+		{name: "rendered document naming no kind and no NCP is scanned as text", main: []string{"r/_no-kind.yaml", "r/no-kind.yaml"}, want: false},
+		{name: "rendered NCP after text glued to a marker is scanned as text", main: []string{"r/_glued.yaml", "r/glued.yaml"}, want: true},
+		{name: "rendered NCP in the items of a kind with no List suffix", main: []string{"r/_items.yaml", "r/items.yaml"}, want: true},
 		// Flux writes ./d/_a.yaml as d/_a.yaml, which Helm parses before
 		// d/_b.yaml: the define in d/_a.yaml wins, as it does unprefixed.
 		{name: "repeated define in a ./-prefixed path", main: []string{"./d/_a.yaml", "d/_b.yaml", "d/include-dup.yaml"}, want: true},
@@ -746,8 +766,10 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 				t.Fatalf("warnings = %v, want warning=%v", r.warnings, tt.wantWarning)
 			}
 			if !tt.wantWarning {
+				wantRecordedWarnings(t, r)
 				return
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnPeermemReadinessGateDisabled, component: tt.wantGPUOperator})
 			warning := r.warnings[0]
 			for _, want := range []string{
 				"Warning: ", tt.wantGPUOperator, tt.wantNetworkOp,
@@ -832,6 +854,19 @@ func TestRecipeAttachesNicClusterPolicy_CanceledContext(t *testing.T) {
 	if !stderrors.As(err, &se) || se.Code != aicrerrors.ErrCodeCanceled {
 		t.Fatalf("want ErrCodeCanceled; got %v", err)
 	}
+}
+
+// TestRenderedDeclaresNicClusterPolicy_CanceledContext checks that a ctx that
+// has ended is reported, not read as an answer.
+func TestRenderedDeclaresNicClusterPolicy_CanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got, err := renderedDeclaresNicClusterPolicy(ctx, "ncp.yaml",
+		[]byte("apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\n"))
+	if got {
+		t.Errorf("present = true after cancellation, want false")
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 }
 
 // TestRecipeAttachesNicClusterPolicy_ReadError confirms a missing manifest

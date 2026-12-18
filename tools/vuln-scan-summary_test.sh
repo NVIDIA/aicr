@@ -14,7 +14,7 @@
 # limitations under the License.
 
 # Hermetic tests for tools/vuln-scan-summary, the weekly image scan's Slack
-# message body. Run directly: bash tools/vuln-scan-summary_test.sh
+# message body and job summary. Run directly: bash tools/vuln-scan-summary_test.sh
 # Wired into CI via `make test` (test-shell target).
 set -uo pipefail
 
@@ -35,7 +35,7 @@ result() {
   local dir="$1" name="$2" critical="$3" high="$4" vex="$5" ids="${6:-}"
   mkdir -p "${dir}"
   {
-    echo "${name}: ${critical} critical, ${high} high, 2 medium, 0 low, 0 negligible (${vex} VEX-suppressed)"
+    echo "${name}: ${critical} critical, ${high} high, 2 medium, 0 low, 1 negligible (${vex} VEX-suppressed)"
     [[ -n "${ids}" ]] && echo "  HIGH+: ${ids}"
   } > "${dir}/${name}.txt"
 }
@@ -47,67 +47,123 @@ expect() {
   fi
 }
 
-# Clean images collapse into one line, singular and plural.
+# The Slack body counts each kind across all images and names no image or
+# advisory, however many findings there are.
+dir="${WORK_DIR}/slack"
+result "${dir}" nginx 2 5 3 "libssl3 CVE-1 (CVE-1), openssl CVE-1 (CVE-1), nginx BIT-2 (CVE-2,CVE-22)"
+result "${dir}" pmm-client 1 4 0 "curl CVE-3"
+result "${dir}" aicr 0 0 7
+result "${dir}" aicrd 0 0 0
+expect "slack counts" "• Critical: 3
+• High: 9
+• Images: 2 with findings, 2 clean
+• VEX-suppressed: 10" "$("${SUMMARY}" "${dir}" </dev/null)"
+
+# Scans that did not complete and unreadable result lines are counted, never
+# taken for clean images.
+echo "garbled" > "${dir}/broken.txt"
+expect "slack incomplete" "• Critical: 3
+• High: 9
+• Images: 2 with findings, 2 clean
+• VEX-suppressed: 10
+• Incomplete: 2" "$(printf 'busybox: scan did not complete (failure)\n\n' | "${SUMMARY}" "${dir}")"
+
+# The job summary tables every image, most critical first, then most high,
+# then by name, with a total row; then the scans that did not complete; then
+# each image's advisories, deduplicated across packages, with aliases that
+# differ from the primary ID.
+dir="${WORK_DIR}/markdown"
+result "${dir}" b-image 1 9 0 "pkg GHSA-b"
+result "${dir}" z-image 3 1 0 "pkg GHSA-z"
+result "${dir}" few-high 0 1 0 "pkg GHSA-f"
+result "${dir}" a-image 1 9 4 "libssl3 CVE-1 (CVE-1), openssl CVE-1 (CVE-1), nginx BIT-2 (CVE-2,CVE-22), nginx BIT-2 (CVE-2,CVE-22), dpkg CVE-5"
+result "${dir}" clean 0 0 0
+echo "garbled" > "${dir}/broken.txt"
+want="| Image | Critical | High | Medium | Low | Negligible | VEX-suppressed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| z-image | 3 | 1 | 2 | 0 | 1 | 0 |
+| a-image | 1 | 9 | 2 | 0 | 1 | 4 |
+| b-image | 1 | 9 | 2 | 0 | 1 | 0 |
+| few-high | 0 | 1 | 2 | 0 | 1 | 0 |
+| clean | 0 | 0 | 2 | 0 | 1 | 0 |
+| **Total** | **5** | **20** | **10** | **0** | **5** | **4** |
+
+### Incomplete scans
+
+- garbled: unreadable result line
+- busybox: scan did not complete (failure)
+
+### Critical and high findings
+
+<details>
+<summary>z-image: 3 critical, 1 high</summary>
+
+| Advisory | Aliases | Packages |
+| --- | --- | --- |
+| GHSA-z |  | pkg |
+
+</details>
+
+<details>
+<summary>a-image: 1 critical, 9 high (4 VEX-suppressed)</summary>
+
+| Advisory | Aliases | Packages |
+| --- | --- | --- |
+| CVE-1 |  | libssl3, openssl |
+| BIT-2 | CVE-2, CVE-22 | nginx |
+| CVE-5 |  | dpkg |
+
+</details>
+
+<details>
+<summary>b-image: 1 critical, 9 high</summary>
+
+| Advisory | Aliases | Packages |
+| --- | --- | --- |
+| GHSA-b |  | pkg |
+
+</details>
+
+<details>
+<summary>few-high: 0 critical, 1 high</summary>
+
+| Advisory | Aliases | Packages |
+| --- | --- | --- |
+| GHSA-f |  | pkg |
+
+</details>"
+expect "markdown" "${want}" \
+  "$(printf 'busybox: scan did not complete (failure)\n' | "${SUMMARY}" --markdown "${dir}")"
+
+# Only clean images: the table, with no findings section.
 dir="${WORK_DIR}/clean"
 result "${dir}" aicr 0 0 0
-result "${dir}" aicrd 0 0 0
-expect "two clean images" "• 2 images with no critical or high findings" "$("${SUMMARY}" "${dir}" </dev/null)"
-rm "${dir}/aicrd.txt"
-expect "one clean image" "• 1 image with no critical or high findings" "$("${SUMMARY}" "${dir}" </dev/null)"
+expect "markdown all clean" "| Image | Critical | High | Medium | Low | Negligible | VEX-suppressed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| aicr | 0 | 0 | 2 | 0 | 1 | 0 |
+| **Total** | **0** | **0** | **2** | **0** | **1** | **0** |" \
+  "$("${SUMMARY}" --markdown "${dir}" </dev/null)"
 
-# IDs are deduplicated across packages, alias lists never split, the list
-# stops at MAX_IDS with a remainder count, and VEX suppressions are shown.
-dir="${WORK_DIR}/ids"
-result "${dir}" nginx 2 5 3 "libssl3 CVE-1 (CVE-1), openssl CVE-1 (CVE-1), nginx BIT-2 (CVE-2,CVE-22), nginx BIT-2 (CVE-2,CVE-22), libxml2 CVE-3, perl CVE-4, dpkg CVE-5, libc6 CVE-6, libc-bin CVE-6"
-expect "dedupe and limit" \
-  "• nginx: 2 critical, 5 high (3 VEX-suppressed) | CVE-1, BIT-2, CVE-3, CVE-4, CVE-5 +1 more" \
-  "$("${SUMMARY}" "${dir}" </dev/null)"
-expect "MAX_IDS" \
-  "• nginx: 2 critical, 5 high (3 VEX-suppressed) | CVE-1, BIT-2 +4 more" \
-  "$(MAX_IDS=2 "${SUMMARY}" "${dir}" </dev/null)"
-expect "under the limit has no remainder" \
-  "• nginx: 2 critical, 5 high (3 VEX-suppressed) | CVE-1, BIT-2, CVE-3, CVE-4, CVE-5, CVE-6" \
-  "$(MAX_IDS=6 "${SUMMARY}" "${dir}" </dev/null)"
-
-# Most critical first, then most high, then by name; clean images last; then
-# the scans that did not complete, as given.
-dir="${WORK_DIR}/order"
-result "${dir}" b-image 1 9 0 "pkg GHSA-b"
-result "${dir}" a-image 1 9 0 "pkg GHSA-a"
-result "${dir}" few-high 0 1 0 "pkg GHSA-c"
-result "${dir}" most-critical 4 2 0 "pkg GHSA-d"
-result "${dir}" clean 0 0 0
-want="• most-critical: 4 critical, 2 high | GHSA-d
-• a-image: 1 critical, 9 high | GHSA-a
-• b-image: 1 critical, 9 high | GHSA-b
-• few-high: 0 critical, 1 high | GHSA-c
-• 1 image with no critical or high findings
-• busybox: scan did not complete (failure)"
-expect "ordering and incomplete scans" "${want}" \
-  "$(printf 'busybox: scan did not complete (failure)\n\n' | "${SUMMARY}" "${dir}")"
-
-# An image scanned per architecture reports each architecture on its own line.
-dir="${WORK_DIR}/arch"
-result "${dir}" "aicr-operator amd64" 0 1 0 "stdlib GHSA-x"
-result "${dir}" "aicr-operator arm64" 0 2 0 "stdlib GHSA-x, musl CVE-9"
-want="• aicr-operator arm64: 0 critical, 2 high | GHSA-x, CVE-9
-• aicr-operator amd64: 0 critical, 1 high | GHSA-x"
-expect "per-architecture results" "${want}" "$("${SUMMARY}" "${dir}" </dev/null)"
-
-# A result line it cannot parse is reported, never counted clean.
-dir="${WORK_DIR}/unreadable"
-mkdir -p "${dir}"
-echo "garbled" > "${dir}/broken.txt"
-expect "unreadable result" "• garbled: unreadable result line" "$("${SUMMARY}" "${dir}" </dev/null)"
-
-# No results at all prints nothing.
+# No result at all: only the reason, with no empty table.
 mkdir -p "${WORK_DIR}/empty"
-expect "no results" "" "$("${SUMMARY}" "${WORK_DIR}/empty" </dev/null)"
+expect "markdown nothing scanned" "### Incomplete scans
 
-# A bad limit is a usage error.
-if MAX_IDS=0 "${SUMMARY}" "${WORK_DIR}/empty" </dev/null 2>/dev/null; then
-  fail "MAX_IDS=0 was accepted"
-fi
+- no image was scanned" \
+  "$(echo "no image was scanned" | "${SUMMARY}" --markdown "${WORK_DIR}/empty")"
+expect "slack nothing scanned" "• Critical: 0
+• High: 0
+• Images: 0 with findings, 0 clean
+• VEX-suppressed: 0
+• Incomplete: 1" \
+  "$(echo "no image was scanned" | "${SUMMARY}" "${WORK_DIR}/empty")"
+
+# A missing directory or an unknown flag is a usage error.
+for args in "" "--markdown" "--bogus ${WORK_DIR}/empty" "${WORK_DIR}/empty extra"; do
+  # shellcheck disable=SC2086 # word splitting builds the argument list
+  if "${SUMMARY}" ${args} </dev/null >/dev/null 2>&1; then
+    fail "arguments '${args}' were accepted"
+  fi
+done
 
 if [[ ${fails} -gt 0 ]]; then
   echo "${fails} vuln-scan-summary test(s) failed" >&2
