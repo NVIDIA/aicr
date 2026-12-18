@@ -143,7 +143,7 @@ elif ! aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPL
   echo "upgrade-check failed; see its error above" >&2
 elif ! jq -e '.crdOwners.checked' crd-owners.json >/dev/null; then
   echo "CRD owners not checked: $(jq -r '.crdOwners.reason' crd-owners.json)" >&2
-  jq -r '.crdOwners.unchecked[]? | "  \(.component)\(if .release then " \(.namespace)/\(.release)" else "" end): \(.reason)"' \
+  jq -r '.crdOwners.unchecked[]? | "  \(.component)\(if .release then " \(.namespace // "")/\(.release)" else "" end): \(.reason)"' \
     crd-owners.json >&2
   jq -r '.crdOwners.conflicts[]? | "  \(.name): installed from \([.installedFrom[] | "\(.namespace)/\(.release)"] | join(", "))"' \
     crd-owners.json >&2

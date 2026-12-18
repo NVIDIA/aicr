@@ -62,10 +62,10 @@ install that another Helm release, or no release, owns, read from each file
 rendered with its component's values; CRDs from an upstream chart or a
 Kustomize build are not checked. A release whose manifest files do not render,
 a flux release that takes values through valuesFrom, and the releases of a
-flux recipe component with no namespace are listed as unchecked while every CRD
-that is known is compared, and a CRD the target installs from two releases is listed as a
-conflict. It warns and never changes the exit code. --from cluster implies it;
-pass --scan-cluster=false there to skip both.
+flux recipe component with no namespace are listed as unchecked while every
+CRD that is known is compared, and a CRD the target installs from two releases
+is listed as a conflict. It warns and never changes the exit code. --from
+cluster implies it; pass --scan-cluster=false there to skip both.
 
 Pass the deployed bundle as --from where you have it. Object names
 (fullnameOverride, nameOverride) are compared only from a bundle, because a

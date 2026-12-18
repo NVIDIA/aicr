@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1237,6 +1238,7 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 			wantReads := 2 - tt.gaps
 			if report.CRDOwners.Checked || report.CRDOwners.Reason != upgrade.CRDOwnersPartial ||
 				len(gaps) != tt.gaps || !strings.Contains(gaps[len(gaps)-1].Reason, tt.wantReason) ||
+				errorCode.MatchString(gaps[len(gaps)-1].Reason) ||
 				len(f.crdOpts) != wantReads {
 
 				t.Errorf("CRDOwners = %+v after %d reads, want %d releases unchecked naming %q and %d reads",
@@ -1460,7 +1462,9 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 		write(t, dir, path.Base(files[0]), nameless)
 		write(t, dir, path.Base(files[1]), crdManifest("widgets.example.io"))
 		got, unread, err := bundledCRDNames(t.Context(), dir, inventory.DeployerHelm, release, "example-crds", files)
-		if err != nil || !strings.Contains(unread, files[0]) || !reflect.DeepEqual(got, want) {
+		if err != nil || !strings.Contains(unread, files[0]) || errorCode.MatchString(unread) ||
+			!reflect.DeepEqual(got, want) {
+
 			t.Errorf("bundledCRDNames = %v, %q, %v; want %v with a reason naming %s", got, unread, err, want, files[0])
 		}
 	})
@@ -1471,7 +1475,9 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 		write(t, dir, files[1], crdManifest("widgets.example.io"))
 		got, unread, err := renderedFluxCRDNames(t.Context(), dir, release, "example-crds", files,
 			&manifest.RenderInput{ComponentName: "example-crds"}, "")
-		if err != nil || !strings.Contains(unread, files[0]) || !reflect.DeepEqual(got, want) {
+		if err != nil || !strings.Contains(unread, files[0]) || errorCode.MatchString(unread) ||
+			!reflect.DeepEqual(got, want) {
+
 			t.Errorf("renderedFluxCRDNames = %v, %q, %v; want %v with a reason naming %s",
 				got, unread, err, want, files[0])
 		}
@@ -1481,7 +1487,9 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 // A release with no namespace has nowhere to compare a CRD in, so when it is
 // also listed unchecked it adds none of its known CRDs: the section stays
 // partly checked, and another release's finding is kept, rather than the
-// whole scan refusing an owner without a namespace.
+// whole scan refusing an owner without a namespace. Under flux the gap names
+// no release either: helm-controller names it from the bundle's Flux
+// namespace.
 func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -1491,10 +1499,22 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n      - " + brokenManifest + "\n" +
 		"  - name: example-gateway\n    type: Helm\n    namespace: gateway-system\n" +
 		"    manifestFiles:\n      - " + gatewayManifest + "\n"
-	for _, bundled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "recipe", true: "bundle"}[bundled], func(t *testing.T) {
+	tests := []struct {
+		name     string
+		deployer bundleconfig.DeployerType
+		bundled  bool
+		// release is the one the gap names.
+		release string
+	}{
+		{name: "recipe", deployer: bundleconfig.DeployerHelm, release: "example-crds"},
+		{name: "helm bundle", deployer: bundleconfig.DeployerHelm, bundled: true, release: "example-crds"},
+		{name: "flux bundle", deployer: bundleconfig.DeployerFlux, bundled: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			bundled := tt.bundled
 			broken := nameless
 			if bundled {
 				// The bundler refuses a nameless CRD, so the bundle holds it in
@@ -1515,12 +1535,18 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 				}
 				to = t.TempDir()
 				artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
-					Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)), OutputDir: to,
+					Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(tt.deployer)), OutputDir: to,
 				})
 				if err != nil || artifact.HasErrors() {
 					t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
 				}
-				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds*", "templates", path.Base(brokenManifest)))
+				// Flux keeps each file's path under templates; the others its
+				// base name.
+				bundledName := path.Base(brokenManifest)
+				if tt.deployer == bundleconfig.DeployerFlux {
+					bundledName = brokenManifest
+				}
+				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds*", "templates", bundledName))
 				if len(copies) != 1 {
 					t.Fatalf("setup: bundled copies of %s = %v, want one", brokenManifest, copies)
 				}
@@ -1543,17 +1569,60 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 					{CRDOwner: routes, LiveRelease: "old", LiveNamespace: "old-system"}}}, nil
 			}
 
-			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: string(tt.deployer)})
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
 			got := report.CRDOwners
 			if got.Reason != upgrade.CRDOwnersPartial || len(got.Unchecked) != 1 ||
-				got.Unchecked[0].Component != "example-crds" || len(got.Findings) != 1 ||
-				got.Findings[0].Name != routes.Name {
+				got.Unchecked[0].Component != "example-crds" || got.Unchecked[0].Release != tt.release ||
+				len(got.Findings) != 1 || got.Findings[0].Name != routes.Name {
 
-				t.Errorf("CRDOwners = %+v, want partly checked listing example-crds with the routes finding", got)
+				t.Errorf("CRDOwners = %+v, want partly checked listing example-crds as release %q with the "+
+					"routes finding", got, tt.release)
 			}
 		})
+	}
+}
+
+// errorCode matches the "[CODE]" a structured error's text carries, which a
+// reason a person reads leaves out.
+var errorCode = regexp.MustCompile(`\[[A-Z_]+\]`)
+
+// A target with both an unchecked release and a conflict reads partly
+// checked, the reason that says the most is missing, and lists both.
+func TestUpgradeCheckCRDOwnersPartialOutranksConflicting(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+		gatewayManifest:  crdManifest("widgets.example.io"),
+	})}
+	// The real scan sets the conflict aside, and with nothing else to compare
+	// reads no cluster.
+	absent := filepath.Join(t.TempDir(), "absent")
+	f.crdRead = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
+		opts.Kubeconfig = absent
+		return inventory.ScanCRDOwners(ctx, opts)
+	}
+	to := writeRecipe(t,
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+			"    manifestFiles:\n      - "+crdsOnlyManifest+"\n"+
+			"  - name: example-gateway\n    type: Helm\n    namespace: gateway-system\n"+
+			"    manifestFiles:\n      - "+gatewayManifest+"\n"+
+			"  - name: example-missing\n    type: Helm\n    namespace: missing-system\n"+
+			"    manifestFiles:\n      - components/example-missing/manifests/absent.yaml\n")
+
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	got := report.CRDOwners
+	if got.Checked || got.Reason != upgrade.CRDOwnersPartial || len(got.Unchecked) != 1 ||
+		got.Unchecked[0].Component != "example-missing" || len(got.Conflicts) != 1 ||
+		got.Conflicts[0].Name != "widgets.example.io" {
+
+		t.Errorf("CRDOwners = %+v, want partly checked with example-missing unchecked and one conflict", got)
 	}
 }

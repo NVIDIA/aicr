@@ -263,10 +263,17 @@ func TestWriteCRDOwnersEscapesControlCharacters(t *testing.T) {
 	report := NewReport(nil, ReportOptions{
 		From: "cluster", To: "./bundle", Deployer: "helm",
 		AtRisk: &AtRiskReport{Scanned: true},
-		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 1, Installed: 1, Findings: []CRDOwnerFinding{{
-			Name: hostile, Component: hostile, Release: hostile, Namespace: hostile,
-			LiveRelease: hostile, LiveNamespace: hostile,
-		}}},
+		CRDOwners: &CRDOwnersReport{Reason: CRDOwnersPartial, Expected: 1, Installed: 1,
+			Findings: []CRDOwnerFinding{{
+				Name: hostile, Component: hostile, Release: hostile, Namespace: hostile,
+				LiveRelease: hostile, LiveNamespace: hostile,
+			}},
+			Unchecked: []CRDOwnersGap{{Component: hostile, Release: hostile, Namespace: hostile, Reason: hostile}},
+			Conflicts: []CRDOwnerConflict{{Name: hostile, InstalledFrom: []CRDOwnerRelease{
+				{Component: hostile, Release: hostile, Namespace: hostile},
+				{Component: hostile, Release: hostile, Namespace: hostile},
+			}}},
+		},
 	})
 
 	var sb strings.Builder
@@ -280,9 +287,46 @@ func TestWriteCRDOwnersEscapesControlCharacters(t *testing.T) {
 	if strings.Contains(got, "\nb") {
 		t.Errorf("an injected newline started a line:\n%s", got)
 	}
-	// Six cells carry the field: component, CRD, and both halves of two releases.
-	if n := strings.Count(got, `a\nb\x1b[31m`); n != 6 {
-		t.Errorf("escaped field rendered %d times, want 6:\n%s", n, got)
+	// Six finding cells carry the field (component, CRD, and both halves of two
+	// releases), seven conflict cells (the CRD once, then a component and both
+	// halves of a release per row), and four in the gap's line.
+	if n := strings.Count(got, `a\nb\x1b[31m`); n != 17 {
+		t.Errorf("escaped field rendered %d times, want 17:\n%s", n, got)
+	}
+}
+
+// A gap names its release as the tables do, and says the release is unknown
+// when it has neither a release nor a namespace, as a flux component with no
+// namespace has.
+func TestWriteCRDOwnersNamesAGapsRelease(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		gap  CRDOwnersGap
+		want string
+	}{
+		{"release and namespace", CRDOwnersGap{Component: "c", Release: "r", Namespace: "ns", Reason: "why"},
+			"c, ns/r: why"},
+		{"release only", CRDOwnersGap{Component: "c", Release: "r", Reason: "why"}, "c, -/r: why"},
+		{"neither", CRDOwnersGap{Component: "c", Reason: "why"}, "c, release unknown: why"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			report := NewReport(nil, ReportOptions{
+				From: "cluster", To: "./bundle", Deployer: "helm",
+				AtRisk:    &AtRiskReport{Scanned: true},
+				CRDOwners: &CRDOwnersReport{Reason: CRDOwnersPartial, Unchecked: []CRDOwnersGap{tt.gap}},
+			})
+			var sb strings.Builder
+			if err := WriteTable(&sb, report); err != nil {
+				t.Fatalf("WriteTable() error = %v", err)
+			}
+			if !strings.Contains(sb.String(), "    "+tt.want+"\n") {
+				t.Errorf("table does not list the gap as %q:\n%s", tt.want, sb.String())
+			}
+		})
 	}
 }
 
