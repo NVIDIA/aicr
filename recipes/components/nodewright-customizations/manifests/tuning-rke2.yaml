@@ -49,9 +49,10 @@
 # entries that tuned does not write. Check with
 # `grep LOADER_TYPE /etc/sysconfig/bootloader`. No AICR value reaches the
 # nvidia-tuned env below, and a live CR edit is reverted on the next upgrade
-# or sync. To turn the step off, supply a same-path copy of this manifest
-# through --data with CONFIGURE_BOOTLOADER=false added to that env; it applies
-# to every node this CR selects. Set the kernel arguments by another route.
+# or sync. To turn the step off, pass a --data directory holding a same-path
+# copy of this manifest with CONFIGURE_BOOTLOADER=false added to that env to
+# both aicr recipe and aicr bundle; it applies to every node this CR selects.
+# See docs/integrator/components/nodewright.md.
 #
 # Minimal templating - only tolerations/nodeSelectors are dynamic for CLI flag support.
 {{- $cust := index .Values "nodewright-customizations" }}
