@@ -2139,7 +2139,6 @@ components:
               inferenceGateway:
                 type: object
                 additionalProperties: false
-                required: [gatewayClass]
                 properties:
                   gatewayClass:
                     type: string

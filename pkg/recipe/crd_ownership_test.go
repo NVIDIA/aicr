@@ -1297,6 +1297,11 @@ spec:
         inferenceGateway:
           gatewayClass: example-gateway-class
 `
+		// A mixin may declare the gateway on a component it introduces; it
+		// may not make an already chained component the gateway.
+		typedDeclaration = `      inferenceGateway:
+        gatewayClass: example-gateway-class
+`
 	)
 	tests := []struct {
 		name         string
@@ -1307,6 +1312,7 @@ spec:
 	}{
 		{"declared in the registry", registry + registryDeclaration, fmt.Sprintf(mixin, ""), true, false},
 		{"deprecated override on the mixin ref", registry, fmt.Sprintf(mixin, overrideDeclaration), false, true},
+		{"declared on the ref the mixin introduces", registry, fmt.Sprintf(mixin, typedDeclaration), true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

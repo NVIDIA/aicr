@@ -461,7 +461,7 @@ func TestComponentRefInferenceGatewayHandling(t *testing.T) {
 			t.Errorf("merged InferenceGateway = %+v, want gatewayClass base", got.InferenceGateway)
 		}
 	})
-	t.Run("a mixin may not declare one", func(t *testing.T) {
+	t.Run("a mixin may not declare one on a chained ref", func(t *testing.T) {
 		field, ok := mixinComponentRefSafeForMerge(ComponentRef{Name: "gw",
 			InferenceGateway: &InferenceGatewayConfig{GatewayClass: "mixin"}})
 		if ok || field != "inferenceGateway" {
