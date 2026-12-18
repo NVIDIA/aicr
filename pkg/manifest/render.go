@@ -15,6 +15,8 @@
 // Package manifest provides Helm-compatible template rendering for manifest files.
 // Both the bundler and validator use this package to render Go-templated manifests
 // that use .Values, .Release, .Chart, and Helm functions (toYaml, nindent, etc.).
+// ReadObjects reads a rendered manifest into its objects, as Kubernetes clients
+// read it.
 package manifest
 
 import (

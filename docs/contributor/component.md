@@ -1007,8 +1007,9 @@ the images of the containers and init containers its embedded manifests run
 in the pod spec of a Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet,
 ReplicationController, Job or CronJob of its own API group, alone or as an
 item of a list. The BOM reads each manifest as the local-format deployers
-apply it, re-encoded through yaml.v3 and decoded with the YAML decoder and
-unstructured scheme Helm and kubectl apply it with. A merge key, a repeated
+apply it, re-encoded through yaml.v3 and read as `manifest.ReadObjects`
+reads it, with the YAML decoder and unstructured scheme Helm and kubectl
+apply it with. A merge key, a repeated
 key or a scalar such as a date therefore means what it means to the
 cluster, and a list is any object whose `items` is set, whatever its kind or
 API group. An item of a typed list such as `DeploymentList` that names
@@ -1021,21 +1022,29 @@ The BOM lists those rendered images too, so an operator whose image only a
 value supplies is in it. Only a component with an `images.yaml` needs its
 manifests to render. A render may not still hold a template directive, which
 the local-format deployers render a second time at install, even one a YAML
-escape such as `\u007b` spells, since they re-encode the render first.
+escape such as `\u007b` spells, since they re-encode the render first. The
+render may not mention `helm.sh/hook` either, as the local-format deployers
+write it or as Flux renders it, since Helm runs a hook only at its event and
+discards one whose event it does not know. The check reads the re-encoded
+text, so it also refuses the name in a comment or a value.
 
 The manifests of such a component may not use, in a template action, what
 Flux can render differently than the local-format deployers. That is a call
 or definition of a named template, through `include`, `template`, `define` or
-`block`, a read of `.Chart` other than `.Chart.Name` or of `.Release` other
-than `.Release.Namespace` and `.Release.Service`, since Flux sets the rest of
-`.Chart` to the AICR release and no check renders the rest of `.Release`, and
-the root data used whole, as a bare `.` or `$`, as `toYaml .` or
-`index $ "Chart"` use it. The rule reads each action's text, less its
-comments and the contents of its string literals, not what the action means,
-so it also refuses a `.` that a `with` or `range` body rebinds to a value. A
-field of `.Values`, a variable such as `$vals` and the functions the render
-provides stay allowed. A manifest that needs a refused form needs the rule
-extended first.
+`block`, a call of `printf`, a field named for a method of Helm's `Values`
+type (`AsMap`, `Encode`, `PathValue`, `Table` or `YAML`), a read of `.Chart`
+other than `.Chart.Name` or of `.Release` other than `.Release.Namespace` and
+`.Release.Service`, and the root data used whole, as a bare `.` or `$`, as
+`toYaml .` or `index $ "Chart"` use it. Flux gives `.Values` Helm's `Values`
+type, whose Go type `printf` can print and whose methods those fields call,
+where the local-format deployers give a plain map. Flux also sets the rest of
+`.Chart` to the AICR release, and no check renders the rest of `.Release`.
+The rule reads each action's text, less its comments and the contents of its
+string literals, not what the action means, so it also refuses a `.` that a
+`with` or `range` body rebinds to a value, and a values key named for one of
+those methods. A field of `.Values`, a variable such as `$vals` and the other
+functions the render provides stay allowed. A manifest that needs a refused
+form needs the rule extended first.
 
 Every manifest must still parse as YAML with its Helm directives replaced by
 a placeholder, since the BOM's image scan reads it that way and strict
@@ -1057,10 +1066,9 @@ rejects.
 entries from other repositories match, when the embedded manifests of a
 manifest component run no declared operator image as a container, or
 run another tag or digest of one, when a manifest of such a component does
-not render, uses what that rule refuses, or renders a template directive or
-YAML that Kubernetes does not decode, such as a workload whose containers
-are not a valid pod spec or a container with no image, when the file is
-invalid, when a `manifests` entry has a
+not render, uses what that rule refuses, or renders a template directive,
+`helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
+container with no image, when the file is invalid, when a `manifests` entry has a
 template, when a Kustomize component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries, and a manifest component with only
@@ -1115,10 +1123,11 @@ files no deployment selects, when an entry a deployment matches is one the
 BOM survey does not, such as one only a leaf recipe's namespace selects, so
 `make bom-docs` would omit its launched images, when a deployment's files
 render other container images as Flux renders them, or fail to render,
-post-render or decode that way, when a rendered manifest does not decode as
-Kubernetes decodes it, including a list item that is itself a list, which
-Helm rejects, and a line that starts with `---` and goes on with anything
-but blanks or a comment, which kubectl's decoder rejects though Helm splits there,
+post-render or decode that way, when a rendered manifest does not read as
+`manifest.ReadObjects` reads it, such as a list item that is itself a list
+or names no kind, which Helm rejects, or a line that starts with `---` and
+goes on with anything but blanks or a comment, which kubectl's decoder
+rejects though Helm splits there,
 when the file is invalid, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one

@@ -22,7 +22,6 @@ import (
 	// linked, so linking them here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
 	_ "crypto/sha512"
-	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -38,10 +37,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 )
 
 // helmTemplatePlaceholder replaces Go-template directives ({{...}}) before
@@ -157,83 +156,37 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 
 // ExtractContainerImagesFromYAML returns the sorted, de-duplicated images of
 // the named containers and init containers of the core workload objects in
-// data, a render with no template directive left, read as Kubernetes clients
-// read a manifest. An image is returned as written less surrounding blanks,
-// even with no tag or registry, since a container's image field holds nothing
-// else.
+// data, a render with no template directive left, as manifest.ReadObjects
+// reads it. Pass the bytes a deployer applies. An image is returned as written
+// less surrounding blanks, even with no tag or registry, since a container's
+// image field holds nothing else.
 //
 // It reads only the pod spec of a Pod, Deployment, StatefulSet, DaemonSet,
 // ReplicaSet, ReplicationController, Job or CronJob, in its own API group or
 // with no apiVersion, so a reference in a ConfigMap or an env value, or a
-// container list in a custom resource or a CRD's schema, is not returned. Each
-// document is decoded with the YAML decoder and the unstructured scheme Helm
-// and kubectl apply a manifest with, so a merge key, a repeated key or a
-// scalar such as a date means what it means to the cluster, and an object
-// whose items field is set is a list whose items are read in its place, with
-// the list's kind, less a List suffix, and apiVersion when they name neither.
-// An empty or null document is skipped, as kubectl skips it. Pass the bytes
-// a deployer applies.
+// container list in a custom resource or a CRD's schema, is not returned.
 //
-// It returns an ErrCodeInvalidRequest error for a document that does not
-// decode, names no kind or an apiVersion that does not parse, for a list item
-// that is itself a list, which Helm rejects at install, for a workload whose
-// apiVersion does not parse, whose containers do not decode into a pod spec
-// or that runs a container with no image, such as one a value left unset
-// renders, which Kubernetes rejects too, and for a line that starts with
-// "---" and goes on with anything but blanks or a comment. Helm's own
-// splitter reads that line as a document marker, but the decoder kubectl
-// reads with does not.
+// It returns the error manifest.ReadObjects returns, and an
+// ErrCodeInvalidRequest error for a workload whose apiVersion does not parse,
+// whose containers do not decode into a pod spec or that runs a container
+// with no image, such as one a value left unset renders, which Kubernetes
+// rejects too.
 func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
+	objects, err := manifest.ReadObjects(data)
+	if err != nil {
+		return nil, err
+	}
 	var images []string
-	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), manifestDecodeBufferSize)
-	for {
-		var doc json.RawMessage
-		err := dec.Decode(&doc)
-		if stderrors.Is(err, io.EOF) {
-			break
-		}
+	for _, o := range objects {
+		found, err := workloadImages(&unstructured.Unstructured{Object: o})
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
+			return nil, err
 		}
-		if len(doc) == 0 || bytes.Equal(doc, []byte("null")) {
-			continue
-		}
-		obj, _, err := unstructured.UnstructuredJSONScheme.Decode(doc, nil, nil)
-		if runtime.IsMissingKind(err) {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				"decode yaml: a document names no kind, or an apiVersion that does not parse")
-		}
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
-		}
-		objects := []unstructured.Unstructured{}
-		switch o := obj.(type) {
-		case *unstructured.UnstructuredList:
-			for i := range o.Items {
-				if o.Items[i].IsList() {
-					return nil, errors.New(errors.ErrCodeInvalidRequest,
-						"decode yaml: a "+o.GetKind()+" holds a list, which Helm rejects")
-				}
-			}
-			objects = o.Items
-		case *unstructured.Unstructured:
-			objects = append(objects, *o)
-		}
-		for i := range objects {
-			found, err := workloadImages(&objects[i])
-			if err != nil {
-				return nil, err
-			}
-			images = append(images, found...)
-		}
+		images = append(images, found...)
 	}
 	slices.Sort(images)
 	return slices.Compact(images), nil
 }
-
-// manifestDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
-// YAML, the value kubectl uses.
-const manifestDecodeBufferSize = 4096
 
 // workloadImages returns the images of the named containers and init
 // containers of obj when it is a workload in workloadKinds, less surrounding

@@ -35,6 +35,7 @@ import (
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/manifest"
@@ -475,7 +476,7 @@ func renderManifestImages(name string, input manifest.RenderInput, files map[str
 		if read := templateRead(files[p]); read != "" {
 			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s uses %s in a "+
 				"template action. A component with manifests entries may not call or define a named template, "+
-				"read .Chart other than .Chart.Name or .Release other than .Release.Namespace and "+
+				"call printf or a method of Helm's Values type, read .Chart other than .Chart.Name or .Release other than .Release.Namespace and "+
 				".Release.Service, or use the root data . or $ as a value, since Flux can render those "+
 				"differently", name, p, read))
 		}
@@ -567,7 +568,15 @@ func compareFluxRender(name, chart string, chartFiles map[string][]byte, input m
 		p := strings.TrimPrefix(t, prefix)
 		var probed []string
 		if r, ok := rendered[t]; ok {
-			applied, err := fluxPostRender(p, stripNoValue(r))
+			r = stripNoValue(r)
+			reencoded, err := localformat.NormalizeYAMLDocs(r)
+			if err != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "re-encode "+p+" as Flux renders it", err)
+			}
+			if err = hookMention(p, reencoded); err != nil {
+				return err
+			}
+			applied, err := fluxPostRender(p, r)
 			if err != nil {
 				return err
 			}
@@ -607,10 +616,11 @@ func fluxPostRender(p string, rendered []byte) ([]byte, error) {
 
 // renderedContainerImages returns the container images of rendered, the render
 // of the manifest at p, as the local-format deployers apply it. They write the
-// render as yaml.v3 re-encodes it, which Helm then reads. It returns an
-// ErrCodeInvalidRequest error naming p when the render still holds a template
-// directive, which the local-format deployers render again at install, or
-// does not decode.
+// render as localformat.NormalizeYAMLDocs re-encodes it, less any sync-phase
+// hook annotations, and Helm then reads it. It returns an ErrCodeInvalidRequest
+// error naming p when the render still holds a template directive, which the
+// local-format deployers render again at install, and the errors hookMention
+// and containerImages return.
 func renderedContainerImages(p string, rendered []byte) ([]string, error) {
 	rendered = stripNoValue(rendered)
 	directive := errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s renders a template directive, which "+
@@ -620,14 +630,32 @@ func renderedContainerImages(p string, rendered []byte) ([]string, error) {
 	}
 	// The re-encoding turns an escape such as \u007b back into the brace it
 	// stands for.
-	reencoded, err := reencodeYAML(rendered)
+	reencoded, err := localformat.NormalizeYAMLDocs(rendered)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "extract container images from "+p, err)
 	}
 	if bytes.Contains(reencoded, []byte("{{")) {
 		return nil, directive
 	}
+	if err := hookMention(p, reencoded); err != nil {
+		return nil, err
+	}
 	return containerImages(p, reencoded)
+}
+
+// hookMention returns an ErrCodeInvalidRequest error naming p when reencoded, a
+// render as yaml.v3 re-encodes it, mentions helm.sh/hook. Helm runs a hook
+// only at its event and discards one whose event it does not know, so a
+// component with manifests entries may not carry one. The check reads text,
+// since Helm finds a hook by its own decode of each document, so it also
+// refuses the name in a comment or a value.
+func hookMention(p string, reencoded []byte) error {
+	if bytes.Contains(reencoded, []byte("helm.sh/hook")) {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s mentions helm.sh/hook. Helm runs a "+
+			"hook only at its event and discards one whose event it does not know, so a component with "+
+			"manifests entries may not carry one", p))
+	}
+	return nil
 }
 
 // stripNoValue returns rendered less the <no value> text/template prints for a
@@ -646,28 +674,6 @@ func containerImages(p string, data []byte) ([]string, error) {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "extract container images from "+p, err)
 	}
 	return images, nil
-}
-
-// reencodeYAML returns the documents of data as yaml.v3 encodes them.
-func reencodeYAML(data []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	var enc *yaml.Encoder
-	err := bom.EachYAMLDocument(data, func(doc *yaml.Node) error {
-		if enc == nil {
-			enc = yaml.NewEncoder(&buf)
-		}
-		if encErr := enc.Encode(doc); encErr != nil {
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "encode YAML", encErr)
-		}
-		return nil
-	})
-	if err != nil || enc == nil {
-		return nil, err
-	}
-	if err := enc.Close(); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "encode YAML", err)
-	}
-	return buf.Bytes(), nil
 }
 
 // manifestTemplate returns an ErrCodeInvalidRequest error naming the first
@@ -701,11 +707,13 @@ func missingDeclaredImages(name string) error {
 }
 
 // Patterns templateRead looks for in a template action with its string
-// literals emptied. A call reaches a named template, a root field is .Chart or
-// .Release of the root data with the field after it, and a bare root is . or $
+// literals emptied. A call reaches a named template or is printf. A method is
+// a field named for a method of Helm's Values type. A root field is .Chart or
+// .Release of the root data with the field after it. A bare root is . or $
 // alone, which passes the root data on whole.
 var (
-	templateCallPattern = regexp.MustCompile(`(?:^|[^\w.$])(include|template|define|block)\b`)
+	templateCallPattern = regexp.MustCompile(`(?:^|[^\w.$])(include|template|define|block|printf)\b`)
+	valuesMethodPattern = regexp.MustCompile(`\.(?:AsMap|Encode|PathValue|Table|YAML)\b`)
 	rootFieldPattern    = regexp.MustCompile(`(?:^|[^\w.$)\]])(\$?\.(?:Chart|Release)\b(?:\.\w+)?)`)
 	bareRootPattern     = regexp.MustCompile(`(?:^|[\s(|=,])([.$])(?:$|[\s)|,])`)
 )
@@ -718,11 +726,15 @@ var rootFieldsFluxRenders = sets.New("$.Chart.Name", ".Chart.Name", "$.Release.N
 // templateRead returns the first thing a template action in data, a manifest,
 // uses that Flux can render differently than the local-format deployers, or ""
 // when it uses none. That is a call or define of a named template, through
-// include, template, define or block, a read of .Chart or .Release other than
-// .Chart.Name, .Release.Namespace and .Release.Service, or the root data used
-// whole, as a bare . or $. The rule reads the action's text, not what it
-// means, so it also refuses a dot that a with or range rebinds. An action that
-// does not close runs to the end of data.
+// include, template, define or block, a call of printf, a field named for a
+// method of Helm's Values type, such as .AsMap, a read of .Chart or .Release
+// other than .Chart.Name, .Release.Namespace and .Release.Service, or the root
+// data used whole, as a bare . or $. Flux gives .Values Helm's Values type,
+// whose Go type printf can print and whose methods those fields call, where
+// the local render gives a plain map. The rule reads the action's text, not
+// what it means, so it also refuses a dot that a with or range rebinds and a
+// values key named for a method. An action that does not close runs to the end
+// of data.
 func templateRead(data []byte) string {
 	for rest := string(data); ; {
 		start := strings.Index(rest, "{{")
@@ -733,6 +745,9 @@ func templateRead(data []byte) string {
 		rest = rest[start+2+end:]
 		if m := templateCallPattern.FindStringSubmatch(action); m != nil {
 			return m[1]
+		}
+		if m := valuesMethodPattern.FindString(action); m != "" {
+			return m
 		}
 		for _, m := range rootFieldPattern.FindAllStringSubmatch(action, -1) {
 			if !rootFieldsFluxRenders.Has(m[1]) {

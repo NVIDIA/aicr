@@ -945,6 +945,12 @@ func TestManifestPins(t *testing.T) {
 		"components/op/manifests/pre-fails.yaml": []byte("{{ if ne .Chart.Name \"op\" }}{{ fail \"wrong chart\" }}{{ end }}\n" +
 			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
 		"components/op/manifests/pre-invalid.yaml": []byte("{{ if ne .Chart.Name \"op\" }}a: [b{{ end }}\n"),
+		"components/op/manifests/pre-unset.yaml":   deployment("'{{ if eq .Chart.Name \"op\" }}example.com/op/operator:v1{{ end }}'"),
+		"components/op/manifests/pre-unnamed.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n" +
+			"{{- if eq .Chart.Name \"op\" }}\n  name: c\n{{- else }}\n  labels: {a: b}\n{{- end }}\n"),
+		"components/op/manifests/pre-hook.yaml": []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: j\n" +
+			"{{- if ne .Chart.Name \"op\" }}\n  annotations: {helm.sh/hook: post-instlal}\n{{- end }}\n" +
+			"spec:\n  template:\n    spec:\n      containers: [{name: c, image: example.com/op/operator:v1}]\n"),
 		"components/op/manifests/values-set.yaml": deployment("'{{ if .Values }}example.com/op/operator:v1" +
 			"{{ else }}example.com/op/other:v1{{ end }}'"),
 		"components/op/manifests/defaulted.yaml": deployment("'{{ if (default true .Values.op.useNew) }}" +
@@ -1017,6 +1023,19 @@ func TestManifestPins(t *testing.T) {
 		{name: "container-less pre-manifest that renders invalid YAML in the chart Flux packages",
 			leaves: []recipe.ResolvedLeaf{leaf("pi", manifestRef([]string{"components/op/manifests/operator.yaml"},
 				[]string{"components/op/manifests/pre-invalid.yaml"}, nil))},
+			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "pre-manifest whose image renders empty only in the chart Flux packages",
+			leaves: []recipe.ResolvedLeaf{leaf("pu", manifestRef([]string{"components/op/manifests/operator.yaml"},
+				[]string{"components/op/manifests/pre-unset.yaml"}, nil))},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "extract container images from components/op/manifests/pre-unset.yaml"},
+		{name: "pre-manifest that names no object only in the chart Flux packages",
+			leaves: []recipe.ResolvedLeaf{leaf("pn", manifestRef([]string{"components/op/manifests/operator.yaml"},
+				[]string{"components/op/manifests/pre-unnamed.yaml"}, nil))},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  "components/op/manifests/pre-unnamed.yaml does not read as Flux's post-renderer reads it"},
+		{name: "pre-manifest that carries a hook annotation only in the chart Flux packages",
+			leaves: []recipe.ResolvedLeaf{leaf("ph", manifestRef([]string{"components/op/manifests/operator.yaml"},
+				[]string{"components/op/manifests/pre-hook.yaml"}, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "leaf whose valuesFile is missing", leaves: []recipe.ResolvedLeaf{
 			leaf("mv", valuesRef("components/op/values-missing.yaml", "components/op/manifests/operator.yaml"))},

@@ -242,7 +242,13 @@ func textInMarkerComment(lines []streamLine) int {
 			text, marker = strings.CutPrefix(text, "---")
 			commented = false
 		}
-		switch t := strings.TrimSpace(text); {
+		// Kubectl finds the first text after "---" past any Unicode space.
+		// YAML starts a comment only after spaces and tabs.
+		t := strings.TrimSpace(text)
+		if commented {
+			t = strings.Trim(text, " \t")
+		}
+		switch {
 		case !marker || t == "":
 		case !commented:
 			// Kubectl rejects a "---" line whose first text is not a comment.
@@ -404,7 +410,7 @@ func onlyCommentsFollow(lines []streamLine, line int) bool {
 		if l.splits && strings.HasPrefix(l.text, "---") {
 			return true
 		}
-		if t := strings.TrimSpace(l.text); t != "" && !strings.HasPrefix(t, "#") {
+		if t := strings.Trim(l.text, " \t"); t != "" && !strings.HasPrefix(t, "#") {
 			return false
 		}
 	}
