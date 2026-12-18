@@ -334,8 +334,9 @@ func TestUpgradeCheckFromClusterStillReportsUnstampedRemovals(t *testing.T) {
 			})
 			f := &fakeCluster{result: inventory.Result{
 				Versions: map[string]string{
-					// In the target and unstamped: still compared, which is
-					// the pre-stamp cluster's only evidence.
+					// In the target and unstamped: still compared, since a
+					// pre-stamp cluster or a direct upstream-chart install
+					// has no stamp to offer.
 					"synthetic-beta": "0.18.0",
 					// Absent from the target with no stamp: a foreign
 					// same-named install under helm, an ordinary Argo CD

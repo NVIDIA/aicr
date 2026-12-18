@@ -219,9 +219,9 @@ type Result struct {
 	// Such a record names a stamped install in another namespace
 	// (recorded, unverified), without authenticating the chosen record or
 	// its version, so a comparison can surface it as a diagnostic while
-	// keeping the selected version unattributed. An Argo CD Application carries no
-	// stamp and never appears here. Nil when no stamped record was
-	// passed over.
+	// keeping the selected version unattributed. An Argo CD Application
+	// carries no stamp and never appears here. Nil when no stamped record
+	// was passed over.
 	PassedOverStamped map[string][]Record
 
 	// Unproven names, per component, the records that left it unversioned.
