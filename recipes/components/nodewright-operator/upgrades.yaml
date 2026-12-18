@@ -389,10 +389,11 @@ transitions:
       The admission webhook now rejects a NodeWright create or package edit
       that leaves a dependsOn cycle, and an existing cyclic NodeWright
       schedules no packages. AICR's tuning CRs are acyclic, so only CRs you
-      added yourself can be affected; check those for cycles before
-      upgrading. A hand-run helm upgrade with --reuse-values fails on the
-      chart's new packagePolicy block; pass the values file or
-      --reset-then-reuse-values.
+      added yourself can be affected. A hand-run helm upgrade with
+      --reuse-values fails on the chart's new packagePolicy block; pass the
+      values file or --reset-then-reuse-values.
+    precondition: >-
+      Confirm that no NodeWright CR you added yourself has a dependsOn cycle.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.22.0
       - https://github.com/NVIDIA/nodewright/releases/tag/chart%2Fv0.22.0
