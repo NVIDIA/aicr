@@ -69,6 +69,19 @@ func TestCRDNames(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest,
 		},
 		{name: "a document that does not parse", rendered: "kind: [unclosed\n", wantCode: errors.ErrCodeInternal},
+		{
+			// Helm starts a document at the marker and installs the CRD, but
+			// the reader fails on text glued to it, so the release reads as
+			// not checked rather than as clean.
+			name:     "a \"---\" glued to the first key",
+			rendered: "---" + crd("g.example.io"),
+			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:     "a top-level key glued to a \"---\"",
+			rendered: crd("g.example.io") + "---foo: bar\n",
+			wantCode: errors.ErrCodeInternal,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
