@@ -101,6 +101,10 @@ func TestTimeoutConstants(t *testing.T) {
 		// dependency bump from silently making either wildly short or long.
 		{"ConfigMapReadTimeout", ConfigMapReadTimeout, 10 * time.Second, 60 * time.Second},
 		{"ConfigMapWriteTimeout", ConfigMapWriteTimeout, 10 * time.Second, 60 * time.Second},
+
+		// Whole-catalog recipe work passed 30 seconds under -race on a loaded runner.
+		{"StaticValidationTimeout", StaticValidationTimeout, 1 * time.Minute, 5 * time.Minute},
+		{"ArtifactCompositionTimeout", ArtifactCompositionTimeout, 1 * time.Minute, 5 * time.Minute},
 	}
 
 	for _, tt := range tests {
