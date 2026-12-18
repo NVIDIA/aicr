@@ -76,6 +76,7 @@ case "$1 $2" in
         done
         if [[ -n "${STUB_BUNDLE_NEEDS_SELECTOR:-}" && -z "${asel}" ]]; then echo "stub: --accelerated-node-selector is not set" >&2; exit 2; fi
         if [[ -n "${STUB_BUNDLE_NEEDS_SYSTEM_SELECTOR:-}" && -z "${ssel}" ]]; then echo "stub: --system-node-selector is not set" >&2; exit 2; fi
+        if [[ -n "${STUB_BUNDLE_NEEDS_DISJOINT_SELECTORS:-}" && "${asel}" == "${ssel}" ]]; then echo "stub: the system and accelerated selectors overlap" >&2; exit 2; fi
         if [[ -n "${STUB_BUNDLE_NOFILE:-}" ]]; then mkdir -p "${out}"; exit 0; fi
         mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
     "evidence verify") printf '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"%s"}}}\n' "${STUB_SIGNED:-sha256:0000}" ;;
@@ -303,8 +304,9 @@ new_repo_edit "${PROFILED_DEFAULT_BUNDLE_FAILS}" site-x gpuStack=default
 STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DEFAULT_BUNDLE_FAILS}"
 expect "a default-profile pointer reports a failed bundle" "${PROFILED_DEFAULT_BUNDLE_FAILS}/report.md" 'compared: overlay only \(bundle failed\)'
 
-# An overlay whose bundle needs an accelerated node selector (GB300 OKE and
-# Mistral) or a system node selector (Slurm) still builds the default bundle.
+# An overlay whose bundle needs an accelerated node selector (GB300 OKE,
+# Mistral and Slurm) or a system node selector (Slurm) still builds the default
+# bundle, and a Slurm drain through slinky-drainer needs the two to differ.
 NEEDS_SELECTOR="${TMP}/needs-selector"
 new_repo_edit "${NEEDS_SELECTOR}" site-x gpuStack=default
 STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_NEEDS_SELECTOR=1 run_ok "${NEEDS_SELECTOR}"
@@ -315,6 +317,10 @@ new_repo_edit "${NEEDS_SYSTEM_SELECTOR}" site-x
 STUB_BUNDLE_NEEDS_SYSTEM_SELECTOR=1 run_ok "${NEEDS_SYSTEM_SELECTOR}"
 expect "a bundle that needs a system node selector is built" "${NEEDS_SYSTEM_SELECTOR}/report.md" ':white_check_mark: matches \(bundle digest\)'
 expect_not "a bundle that needs a system node selector does not fail" "${NEEDS_SYSTEM_SELECTOR}/log.txt" 'bundle failed'
+DISJOINT_SELECTORS="${TMP}/disjoint-selectors"
+new_repo_edit "${DISJOINT_SELECTORS}" site-x
+STUB_BUNDLE_NEEDS_SELECTOR=1 STUB_BUNDLE_NEEDS_SYSTEM_SELECTOR=1 STUB_BUNDLE_NEEDS_DISJOINT_SELECTORS=1 run_ok "${DISJOINT_SELECTORS}"
+expect "a bundle whose selectors must not overlap is built" "${DISJOINT_SELECTORS}/report.md" ':white_check_mark: matches \(bundle digest\)'
 
 # One overlay with an unprofiled and a default-profile pointer builds one bundle.
 SHARED_BUNDLE="${TMP}/shared-bundle"
