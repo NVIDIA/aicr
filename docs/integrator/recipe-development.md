@@ -349,6 +349,8 @@ validation:
         value: dynamo-router
       - name: inference-model-cache-storage-class # optional, StorageClass name (EKS example, GKE default is standard-rwo)
         value: gp3
+      - name: inference-gpu-memory-utilization # optional; decimal in (0, 1]
+        value: "0.5"
 ```
 
 `inference-model` and `inference-concurrency-per-gpu` resolve with precedence
@@ -373,6 +375,11 @@ validation.
 recipe's inference gateway (agentgateway by default). A recipe whose
 components include no inference gateway fails a `gateway-epp` run at once
 rather than benchmarking a Gateway it does not ship.
+
+`inference-gpu-memory-utilization` resolves from the recipe only and sets
+vLLM's `--gpu-memory-utilization` on each worker; unset keeps vLLM's default.
+Set it for unified-memory GPUs such as GB10 (DGX Spark), where the default
+reservation can exhaust system memory and get the worker OOM-killed.
 
 ### NCCL benchmark profile constraint
 
