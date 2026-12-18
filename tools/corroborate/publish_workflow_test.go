@@ -303,7 +303,7 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		{"shared as reader", read, provider, "github-actions@eidosx.iam.gserviceaccount.com", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
 		{"malformed reader", write, provider, strings.ToUpper(reader), writer, "lab-results", "", "out/results/run gs://lab-results/results/run", "", ""},
 		{"reader can write", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.objects.delete"]}`},
-		{"reader can update bucket", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.managedFolders.setIamPolicy"]}`},
+		{"reader can set folder IAM", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.managedFolders.setIamPolicy"]}`},
 		{"IAM check fails", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "fail"},
 		{"IAM unexpected response", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "{}"},
 		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER", ""},
@@ -317,8 +317,10 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 			script := `gcloud() { if [[ "$1" == auth ]]; then echo tok-7f3a9c; else echo "sync: $*"; fi; }
 curl() {
   local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update
+  q+=\&permissions=storage.objects.setIamPolicy\&permissions=storage.buckets.delete
   q+=\&permissions=storage.buckets.setIamPolicy\&permissions=storage.buckets.update
-  q+=\&permissions=storage.managedFolders.create\&permissions=storage.managedFolders.setIamPolicy
+  q+=\&permissions=storage.managedFolders.create\&permissions=storage.managedFolders.delete
+  q+=\&permissions=storage.managedFolders.setIamPolicy
   [[ "$*" != *tok-7f3a9c* && " $* " == *" --max-time 30 "* && " $* " == *" --retry 3 "* ]] || return 22
   [[ " $* " == *" -fsS "* && " $* " == *" -K - "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
   [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' && "$GRANTED" != fail ]] || return 22

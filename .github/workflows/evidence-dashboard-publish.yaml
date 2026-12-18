@@ -132,8 +132,10 @@ jobs:
           echo "::add-mask::${token}"
           # testIamPermissions answers only for the permissions named here.
           query='permissions=storage.objects.create&permissions=storage.objects.delete&permissions=storage.objects.update'
+          query+='&permissions=storage.objects.setIamPolicy&permissions=storage.buckets.delete'
           query+='&permissions=storage.buckets.setIamPolicy&permissions=storage.buckets.update'
-          query+='&permissions=storage.managedFolders.create&permissions=storage.managedFolders.setIamPolicy'
+          query+='&permissions=storage.managedFolders.create&permissions=storage.managedFolders.delete'
+          query+='&permissions=storage.managedFolders.setIamPolicy'
           # The header goes through stdin so the token stays out of the process list.
           if ! granted="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
                 curl -fsS --max-time 30 --retry 3 --retry-delay 2 -K - \

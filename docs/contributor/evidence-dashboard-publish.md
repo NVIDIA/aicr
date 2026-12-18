@@ -106,8 +106,9 @@ Ingest replaces each run directory, the one that holds `meta.json`, as a
 unit, so a re-ingested run can have
 fewer phase reports than before. A copy into a `results/` prefix that
 already holds runs, such as when switching back or copying late arrivals,
-must keep that. For a run that exists in both buckets, compare the update
-times of the two `meta.json` objects (`gcloud storage ls -l`). If the
+must keep that. Drain and re-run failed ingests first, as in step 1. For
+a run that exists in both buckets, compare the creation times of the two
+`meta.json` objects (`gcloud storage ls -l`). If the
 source's is newer, copy the run on its own with
 `gcloud storage rsync -r --delete-unmatched-destination-objects gs://FROM/results/RUN gs://TO/results/RUN`,
 where `RUN` is that directory's path under `results/`; otherwise leave it
@@ -130,9 +131,10 @@ Two jobs, neither holding the other's scope:
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
   Before authentication, both workflows fail when the reader and writer
   are the same account. After authentication, the build asks GCS whether
-  the reader can create, update or delete objects, update the bucket,
-  create managed folders, or change IAM on the bucket or a managed folder,
-  and fails if it can. GCS answers only for the permissions named, so a
+  the reader can create, update or delete objects, update or delete the
+  bucket, create or delete managed folders, or change IAM on the bucket,
+  an object or a managed folder, and fails if it can or if GCS rejects the
+  request. GCS answers only for the permissions named, so a
   permission outside that list is not checked. The check sees bucket-level grants, not
   conditions scoped to an object prefix.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
