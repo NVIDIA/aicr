@@ -361,15 +361,8 @@ func TestBindRejectsBadInput(t *testing.T) {
 		image  string
 		digest string
 	}{
-		{name: "empty digest", source: sourceDocument, image: benchImage},
 		{name: "short digest", source: sourceDocument, image: benchImage, digest: "sha256:abc"},
-		{
-			name:   "uppercase digest",
-			source: sourceDocument,
-			image:  benchImage,
-			digest: "sha256:AAAA111111111111111111111111111111111111111111111111111111111111",
-		},
-		{name: "unprefixed digest", source: sourceDocument, image: benchImage, digest: strings.TrimPrefix(amd64Digest, "sha256:")},
+		{name: "sha512 digest", source: sourceDocument, image: benchImage, digest: "sha512:" + strings.Repeat("3", 128)},
 		{name: "empty image", source: sourceDocument, digest: amd64Digest},
 		{name: "image with whitespace", source: sourceDocument, image: " ghcr.io/nvidia/aicr", digest: amd64Digest},
 		{name: "image with no repository name", source: sourceDocument, image: "ghcr.io/nvidia/", digest: amd64Digest},

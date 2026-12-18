@@ -31,11 +31,11 @@ import (
 	"strings"
 
 	"github.com/distribution/reference"
-	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 )
 
@@ -104,16 +104,15 @@ func stripHelmTemplates(data []byte) []byte {
 // is non-scalar, or when a registry member is present (which cannot be folded
 // into the reference without losing information). A null or empty tag or digest
 // follows the Helm appVersion/unpinned idiom and is treated as absent. A
-// non-empty digest is validated as sha256:<64 lowercase hex chars> and folded
-// in as an @<digest> suffix.
+// non-empty digest must be one digestform.IsAccepted accepts and is folded in
+// as an @<digest> suffix.
 //
 // CRD-style siblings (NicClusterPolicy, Skyhook Package) are recognized too:
 // an `image` with optional `repository` and `version`, where a `containerSHA`,
 // or a `version` that starts with `sha256:`, supplies the digest. That digest
-// returns the same invalid-request error when it is not
-// sha256:<64 lowercase hex chars>, or when a digest `version` and a
-// `containerSHA` are both set. A digest holding an unresolved Helm value is
-// treated as absent.
+// returns the same invalid-request error when digestform.IsAccepted refuses
+// it, or when a digest `version` and a `containerSHA` are both set. A digest
+// holding an unresolved Helm value is treated as absent.
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest.
@@ -577,7 +576,7 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 	if digest == "" || strings.Contains(ref, "@") {
 		return ref, nil
 	}
-	if !isSHA256Digest(digest) {
+	if !digestform.IsAccepted(digest) {
 		return "", errors.Wrap(
 			errors.ErrCodeInvalidRequest,
 			"invalid image descriptor member",
@@ -585,7 +584,7 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 				field:  imageDigestKey,
 				line:   digestNode.Line,
 				column: digestNode.Column,
-				reason: fmt.Sprintf("must match sha256:<64 lowercase hex chars>, got %q", digest),
+				reason: fmt.Sprintf("must be a digest such as sha256:<64 lowercase hex chars>, got %q", digest),
 			},
 		)
 	}
@@ -636,8 +635,8 @@ func (e *invalidStructuredImageDescriptorError) Error() string {
 // malformed member of a recognized image descriptor: in a mapping-valued
 // descriptor, a name, repository, or tag field that was present but null,
 // empty, or non-scalar, or a malformed digest; among CRD-style siblings, a
-// `containerSHA` or digest `version` that is not
-// sha256:<64 lowercase hex chars>, or both set together.
+// `containerSHA` or digest `version` that digestform.IsAccepted refuses, or
+// both set together.
 func IsInvalidStructuredImageDescriptor(err error) bool {
 	var target *invalidStructuredImageDescriptorError
 	return stderrors.As(err, &target)
@@ -676,13 +675,6 @@ func combineCRDTriplet(image, repository, version string) string {
 	return out
 }
 
-// isSHA256Digest reports whether s is a well-formed sha256 OCI digest,
-// sha256: followed by 64 lowercase hex characters.
-func isSHA256Digest(s string) bool {
-	d, err := digest.Parse(s)
-	return err == nil && d.Algorithm() == digest.SHA256
-}
-
 // appendCRDDigest folds a digest carried in a sibling CRD field onto a
 // CRD-style combined image ref as an `@<digest>` suffix. field names the
 // sibling it came from: `containerSHA` (Skyhook Package CRD) or `version`
@@ -694,7 +686,7 @@ func isSHA256Digest(s string) bool {
 //   - Empty `digest`, or one holding an unresolved Helm value (the
 //     stripHelmTemplates placeholder) → returned image unchanged; the
 //     digest is filled in at render time, so there is nothing to check.
-//   - `digest` does not match `^sha256:[a-f0-9]{64}$` → an
+//   - digestform.IsAccepted refuses digest → an
 //     invalidStructuredImageDescriptorError, even when the image is already
 //     pinned in-line. This is the fail-loud guard: a malformed digest (typo,
 //     truncation, or a user-supplied value override that lands in the CRD)
@@ -707,9 +699,9 @@ func appendCRDDigest(image, field, digest string, node *yaml.Node) (string, erro
 	if digest == "" || strings.Contains(digest, helmTemplatePlaceholder) {
 		return image, nil
 	}
-	if !isSHA256Digest(digest) {
+	if !digestform.IsAccepted(digest) {
 		return "", invalidDescriptorMember(field, node,
-			fmt.Sprintf("must match sha256:<64 lowercase hex chars>, got %q", digest))
+			fmt.Sprintf("must be a digest such as sha256:<64 lowercase hex chars>, got %q", digest))
 	}
 	if strings.Contains(image, "@") {
 		return image, nil
@@ -929,7 +921,8 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 // its own, which rules out whitespace, URLs and paths. Its first path segment
 // must be a registry host that contains a "." or is "localhost", with an
 // optional port, and it must carry a tag or a digest. A tag that is a
-// Kubernetes taint effect is rejected.
+// Kubernetes taint effect is rejected. Its digest is checked by reference
+// parsing, which accepts sha384 as well as what digestform.IsAccepted accepts.
 //
 // An extended resource and quantity such as example.com/foo:1 cannot be told
 // apart from an image and is accepted.

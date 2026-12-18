@@ -32,7 +32,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -40,6 +39,7 @@ import (
 	stderrors "errors"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 )
 
@@ -65,8 +65,7 @@ const (
 )
 
 var (
-	digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
-	elfMagic      = []byte("\x7fELF")
+	elfMagic = []byte("\x7fELF")
 
 	indexMediaTypes = map[string]bool{
 		"application/vnd.oci.image.index.v1+json":                   true,
@@ -190,7 +189,7 @@ func Unpack(ctx context.Context, opts Options) (coverage *Coverage, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if !digestPattern.MatchString(opts.Index) {
+	if !digestform.IsSHA256(opts.Index) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "index digest must be sha256:<64 hex>")
 	}
 	top, err := readRootIndex(opts.Layout)
@@ -380,7 +379,7 @@ func readCapped(file string) ([]byte, error) {
 // readMetadataBlob reads an index, manifest or config blob and checks it
 // against its descriptor.
 func readMetadataBlob(layout string, d descriptor) ([]byte, error) {
-	if !digestPattern.MatchString(d.Digest) {
+	if !digestform.IsSHA256(d.Digest) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unsupported digest %q", d.Digest))
 	}
 	data, err := readCapped(blobPath(layout, d.Digest))
@@ -464,7 +463,7 @@ func (u *layerUnpacker) unpack(layout string, layer descriptor, diffID string) e
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("layer %s has unsupported media type %q", layer.Digest, layer.MediaType))
 	}
-	if !digestPattern.MatchString(layer.Digest) || !digestPattern.MatchString(diffID) {
+	if !digestform.IsSHA256(layer.Digest) || !digestform.IsSHA256(diffID) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("layer %s or its diff_id %s is not sha256:<64 hex>", layer.Digest, diffID))
 	}

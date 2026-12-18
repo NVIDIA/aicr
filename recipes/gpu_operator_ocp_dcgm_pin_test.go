@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/manifest"
 )
 
@@ -65,7 +66,6 @@ func TestGPUOperatorOCPDCGMPins(t *testing.T) {
 	}
 
 	repository := regexp.MustCompile(`^[a-z0-9.-]+(/[a-z0-9._-]+)+$`)
-	digest := regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	tests := []struct {
 		operand string
 		image   string
@@ -85,7 +85,7 @@ func TestGPUOperatorOCPDCGMPins(t *testing.T) {
 			if got, _ := spec["image"].(string); got != tt.image {
 				t.Errorf("spec.%s.image = %q, want %q", tt.operand, got, tt.image)
 			}
-			if got, _ := spec["version"].(string); !digest.MatchString(got) {
+			if got, _ := spec["version"].(string); !digestform.IsSHA256(got) {
 				t.Errorf("spec.%s.version = %q, want a sha256 digest", tt.operand, got)
 			}
 		})

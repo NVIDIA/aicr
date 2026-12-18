@@ -21,6 +21,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/schema"
 )
 
@@ -96,7 +97,7 @@ func renderArtifactContract(generated *schema.Schema, kind string) ([]byte, erro
 	properties := func(node map[string]any) map[string]any { return node[artifactPropertiesKey].(map[string]any) }
 	property := func(node map[string]any, key string) map[string]any { return properties(node)[key].(map[string]any) }
 	name := map[string]any{artifactTypeKey: "string", artifactPatternKey: "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$", "maxLength": defaults.ArtifactNameLength}
-	digest := map[string]any{artifactTypeKey: "string", artifactPatternKey: "^sha256:[0-9a-f]{64}$"}
+	digest := map[string]any{artifactTypeKey: "string", artifactPatternKey: digestform.SHA256Pattern()}
 	property(document, "apiVersion")["const"] = artifact.APIVersion
 	property(document, "kind")["const"] = kind
 	if kind == artifact.InventoryKind {

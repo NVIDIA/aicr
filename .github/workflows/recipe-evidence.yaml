@@ -47,6 +47,7 @@ on:
       # built from Go source; a regression there must trigger this gate.
       - 'pkg/recipe/**'
       - 'pkg/valuepath/**'
+      - 'pkg/digestform/**'
       - 'pkg/bundler/**'
       - 'pkg/evidence/**'
       - 'pkg/cli/**'

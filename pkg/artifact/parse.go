@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
@@ -42,7 +43,6 @@ const (
 
 var (
 	namePattern       = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
-	digestPattern     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	repositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
 	hostPattern       = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]+)?$`)
 )
@@ -244,10 +244,10 @@ func validateIdentity(item Identity) error {
 	if err != nil || !strings.HasPrefix(item.Reference, "oci://") || parsed.Scheme != "oci" || parsed.User != nil || !hostPattern.MatchString(parsed.Host) || (parsed.Host != "localhost" && !strings.ContainsAny(parsed.Host, ".:")) || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.RawPath != "" || !repositoryPattern.MatchString(strings.TrimPrefix(parsed.Path, "/")) || strings.ContainsAny(item.Reference, "@%?#") {
 		return invalid("invalid OCI reference for " + item.Name)
 	}
-	if item.Version == "" || !digestPattern.MatchString(item.ManifestDigest) {
+	if item.Version == "" || !digestform.IsSHA256(item.ManifestDigest) {
 		return invalid("version and manifestDigest required for " + item.Name)
 	}
-	if item.ArchiveDigest != "" && (item.Type != chartArtifactType || !digestPattern.MatchString(item.ArchiveDigest)) {
+	if item.ArchiveDigest != "" && (item.Type != chartArtifactType || !digestform.IsSHA256(item.ArchiveDigest)) {
 		return invalid("invalid archiveDigest for " + item.Name)
 	}
 	if item.Type == chartArtifactType {
