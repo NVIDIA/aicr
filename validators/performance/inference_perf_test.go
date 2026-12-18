@@ -1718,7 +1718,8 @@ func TestResolveRoutingMode(t *testing.T) {
 // else fails closed with ErrCodeInvalidRequest.
 func TestResolveGPUMemoryUtilization(t *testing.T) {
 	gmuC := func(v string) recipe.Constraint {
-		return recipe.Constraint{Name: perfConstraintGPUMemoryUtilization, Value: v}
+		// The literal the overlays spell, so renaming the constant fails here.
+		return recipe.Constraint{Name: "inference-gpu-memory-utilization", Value: v}
 	}
 	tests := []struct {
 		name    string
