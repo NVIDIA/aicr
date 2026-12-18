@@ -23,6 +23,7 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -415,7 +416,7 @@ func TestMakeBundle_SharedTolerationPathsUnion(t *testing.T) {
 		"topologyUpdater.tolerations": {sysMap, accMap},
 		"master.tolerations":          {sysMap},
 	} {
-		got, ok := GetValueByPath(values, path)
+		got, ok := valuepath.Get(values, path)
 		if !ok {
 			t.Fatalf("%s absent from values.yaml\n%s", path, raw)
 		}
@@ -471,7 +472,7 @@ func TestMakeBundle_NoTolerationPathsWriteTopLevel(t *testing.T) {
 			if err := yaml.Unmarshal(raw, &values); err != nil {
 				t.Fatalf("parse values.yaml: %v\n%s", err, raw)
 			}
-			got, ok := GetValueByPath(values, "tolerations")
+			got, ok := valuepath.Get(values, "tolerations")
 			if !ok {
 				t.Fatalf("tolerations absent from values.yaml\n%s", raw)
 			}

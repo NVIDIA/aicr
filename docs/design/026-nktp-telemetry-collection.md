@@ -2,7 +2,32 @@
 
 ## Status
 
-**Proposed** — 2026-10-23.
+**Accepted** — proposed 2026-10-23. The stock recipes adopted NKTP on
+2026-11-13 in [#3555](https://github.com/NVIDIA/aicr/pull/3555).
+
+### Amendments
+
+- **2026-11-12** ([#3791](https://github.com/NVIDIA/aicr/pull/3791)) —
+  Added workload series and monitor namespaces to the runtime metrics
+  contract so conformance checks can measure their own probe workloads.
+- **2026-11-13** ([#3555](https://github.com/NVIDIA/aicr/pull/3555)) —
+  Clarified that by default, runtime Prometheus loads no rules, probes,
+  or scrape configurations and stores only declared and bundle-supplied
+  series.
+- **2026-11-16** ([#3850](https://github.com/NVIDIA/aicr/pull/3850)) —
+  Lowered CPU requests to fit small system pools and adjusted HPA targets
+  to preserve collector scale-out thresholds.
+- **2026-11-20** ([#3851](https://github.com/NVIDIA/aicr/pull/3851)) —
+  Clarified that CPU overrides also cover Target Allocators and
+  kube-state-metrics and that the existing queue overrides still apply.
+- **2026-12-16** ([#4456](https://github.com/NVIDIA/aicr/pull/4456)) —
+  Added `nodeless_metrics` and its Target Allocator to scrape targets
+  without a node. Extended system node placement and rollout checks to
+  both workloads, bringing the totals to eight collectors and four allocators.
+  Documented the post-delete hook that removes certificate Secrets and
+  the manual cleanup procedure for clusters where the hooks cannot run.
+  Clarified that when `otel-lgtm` is disabled, the backend check requires
+  exporter endpoints or `--dynamic` overrides without verifying destinations.
 
 ## Decision Summary
 
@@ -55,13 +80,15 @@ collectors, each an `OpenTelemetryCollector` resource.
 |---|---|
 | `gateway_metrics`, `gateway_logs`, `gateway_traces` | Per-signal export to the backend. Autoscaled. |
 | `daemonset` | One per node: container and host logs, host metrics, node-local scraping, OTLP ingest. |
-| `large_target_metrics` | Scrapes endpoints that belong to no node, such as the `kube-state-metrics` Deployments. |
+| `large_target_metrics` | Scrapes targets whose monitors carry the `nktp.nvidia.io/large-target: "true"` label, such as the `kube-state-metrics` Deployments. |
+| `nodeless_metrics` | Scrapes targets without a Kubernetes node, such as external URLs and static targets. |
 | `cluster_events` | Kubernetes events, once per cluster. |
 | `watchdog` | Receives the collectors' own telemetry on a separate path. |
 
-Three Target Allocators assign scrape targets. Two of them discover every
-`ServiceMonitor`, `PodMonitor`, `Probe`, and `ScrapeConfig`; the third
-serves the watchdog's own targets. NKTP bundles `kube-state-metrics`,
+Four Target Allocators assign scrape targets. The node, large-target and
+nodeless allocators discover targets from `ServiceMonitor`, `PodMonitor`,
+`Probe` and `ScrapeConfig` resources. The fourth serves the watchdog's
+own targets. NKTP bundles `kube-state-metrics`,
 `node-exporter`, `metrics-server` (off by default), and `otel-lgtm`, and it
 requires cert-manager.
 
@@ -236,11 +263,11 @@ that meet it.
   on upgrade wherever the deployer supports a CRD step, and neither the step
   nor the release applies the monitoring CRDs bundled inside NKTP's chart,
   which belong to `prometheus-operator-crds`.
-- Uninstall keeps the CRDs but deletes every collector, through a
-  `pre-delete` hook on the deployers that run Helm hooks. That hook's Job takes
-  no tolerations, so where it cannot schedule, the documented uninstall deletes
-  the collectors while the operator still runs, then removes the release
-  without hooks.
+- Uninstall keeps the CRDs. On deployers that run Helm hooks, the
+  `pre-delete` Job deletes NKTP's collectors and the `post-delete` Job
+  removes their certificate Secrets. Neither Job tolerates taints. If the
+  Jobs cannot schedule, follow the [manual cleanup procedure](../user/component-catalog.md#nktp-telemetry-pipeline)
+  before uninstalling.
 
 **Scheduling and resources.**
 
@@ -287,15 +314,15 @@ that meet it.
 
 - NKTP's health check is read-only and fails closed. It requires:
   - the `OpenTelemetryCollector` CRD to be `Established`;
-  - the operator, all seven collector workloads, all three Target
+  - the operator, all eight collector workloads, all four Target
     Allocators, and the bundled exporters to be rolled out;
   - no release pod to be failed, pending, or crash-looping.
 - `kube-prometheus-stack`'s health check covers only the operator and the
   runtime Prometheus server.
 - The adapter's health check requires its metrics APIs to be `Available`.
-- When `otel-lgtm` is disabled, the bundle fails if any of NKTP's five
-  exporters (three gateways, the watchdog, and the watchdog's sidecar) still
-  targets it.
+- When `otel-lgtm` is disabled, the bundle requires endpoints for the three
+  gateways, the watchdog and its sidecar. Operators can supply them at install
+  time with `--dynamic`. The check does not verify the destinations.
 
 **Migration and rollback.**
 

@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/ctrf"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -260,24 +261,39 @@ func TestValidateFailsBeforeClusterWorkWhenInputsCannotBeDerived(t *testing.T) {
 	}
 }
 
-// An artifact inventory over the embedded catalog keeps the embedded mode
-// but rewrites pins and values, so it is held to the external rule.
-func TestSelectedCatalogTreatsAnInventoryAsExternal(t *testing.T) {
+// composeInventory composes, over the embedded catalog, an inventory that
+// binds cert-manager's chart at version.
+func composeInventory(t *testing.T, version string) *recipe.ArtifactProvider {
+	t.Helper()
+	return composeInventoryOver(t, recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), version)
+}
+
+// composeInventoryOver is composeInventory over base.
+func composeInventoryOver(t *testing.T, base recipe.DataProvider, version string) *recipe.ArtifactProvider {
+	t.Helper()
 	inventory := "apiVersion: aicr.run/v1beta1\nkind: ArtifactInventory\nartifacts:\n" +
-		"- name: cert-manager-chart\n  type: chart\n  reference: oci://mirror.test/charts/cert-manager\n  version: v9.9.9\n" +
+		"- name: cert-manager-chart\n  type: chart\n  reference: oci://mirror.test/charts/cert-manager\n  version: " + version + "\n" +
 		"  manifestDigest: sha256:" + strings.Repeat("a", 64) + "\n  archiveDigest: sha256:" + strings.Repeat("b", 64) + "\n"
 	path := filepath.Join(t.TempDir(), "inventory.yaml")
 	if err := os.WriteFile(path, []byte(inventory), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	composed, err := recipe.ComposeArtifacts(t.Context(), embedded, artifact.Options{Inventory: path})
+	composed, err := recipe.ComposeArtifacts(t.Context(), base, artifact.Options{Inventory: path})
 	if err != nil {
 		t.Fatalf("ComposeArtifacts() error = %v", err)
 	}
-	if _, ok := composed.(*recipe.ArtifactProvider); !ok {
+	provider, ok := composed.(*recipe.ArtifactProvider)
+	if !ok {
 		t.Fatalf("ComposeArtifacts() = %T, want *recipe.ArtifactProvider", composed)
 	}
+	return provider
+}
+
+// An artifact inventory over the embedded catalog keeps the embedded mode
+// but rewrites pins and values, so it is held to the external rule.
+func TestSelectedCatalogTreatsAnInventoryAsExternal(t *testing.T) {
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	composed := composeInventory(t, "v9.9.9")
 
 	got := New(WithDataProvider(composed)).selectedCatalog()
 
@@ -289,6 +305,98 @@ func TestSelectedCatalogTreatsAnInventoryAsExternal(t *testing.T) {
 	}
 	if plain := New(WithDataProvider(embedded)).selectedCatalog(); plain.external {
 		t.Error("the embedded catalog without an inventory is external")
+	}
+}
+
+// The base catalog digest leaves the inventory and bindings out, so each
+// phase's report names them as the recipe's metadata.artifacts does. Two
+// inventories over the same base report the same catalog and different
+// inventory digests, other bindings report another bindings digest, and a
+// run without an inventory reports none.
+func TestReportNamesTheArtifactComposition(t *testing.T) {
+	const check = "operator-health"
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: check, Phase: "deployment", Image: "example.com/check:v1"},
+	}}
+	report := func(t *testing.T, provider recipe.DataProvider) *ctrf.Environment {
+		t.Helper()
+		v := New(WithRunID(testRunID), WithCleanup(false), WithDataProvider(provider))
+		got, err := v.runPhase(t.Context(), abandonClient(t, false), nil, cat, v.selectedCatalog(), PhaseDeployment,
+			validationWithChecks(map[Phase][]string{PhaseDeployment: {check}}))
+		if err != nil {
+			t.Fatalf("runPhase: %v", err)
+		}
+		env := got.Report.Results.Environment
+		if env == nil || env.Extra == nil || env.Extra.Catalog == nil {
+			t.Fatalf("environment = %+v, want the catalog named", env)
+		}
+		return env
+	}
+
+	versions := []string{"v9.9.9", "v9.9.10"}
+	reported := make([]*ctrf.ArtifactComposition, 0, len(versions))
+	catalogs := make([]ctrf.CatalogIdentity, 0, len(versions))
+	for _, version := range versions {
+		composed := composeInventory(t, version)
+		env := report(t, composed)
+		provenance := composed.ArtifactProvenance()
+		want := ctrf.ArtifactComposition{InventoryDigest: provenance.InventoryDigest, BindingsDigest: provenance.BindingsDigest}
+		if got := env.Extra.Artifacts; got == nil || *got != want {
+			t.Fatalf("inventory %s: artifacts = %+v, want %+v", version, got, want)
+		}
+		if want.InventoryDigest == want.BindingsDigest {
+			t.Fatalf("inventory and bindings digests are both %s", want.InventoryDigest)
+		}
+		reported = append(reported, env.Extra.Artifacts)
+		catalogs = append(catalogs, *env.Extra.Catalog)
+	}
+	if catalogs[0] != catalogs[1] {
+		t.Errorf("catalogs = %+v, want one base catalog for both inventories", catalogs)
+	}
+	if reported[0].InventoryDigest == reported[1].InventoryDigest {
+		t.Errorf("both inventories report inventory digest %s", reported[0].InventoryDigest)
+	}
+
+	// Two --data layers with the same registry.yaml differ only in their
+	// bindings, which the base digest leaves out: the reports name one base
+	// catalog and one inventory, and different bindings.
+	layer := func(t *testing.T, ignored string) recipe.DataProvider {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "artifacts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		registry := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\nmetadata:\n  name: nvidia\ncomponents: []\n"
+		bindings := "apiVersion: aicr.run/v1beta1\nkind: ArtifactBindings\ncharts: {}\nimages: {}\n" +
+			"ignoredArtifacts:\n  " + ignored + ":\n    reason: not mirrored\n"
+		for name, data := range map[string]string{"registry.yaml": registry, "artifacts/bindings.yaml": bindings} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+			recipe.LayeredProviderConfig{ExternalDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return layered
+	}
+	first := report(t, composeInventoryOver(t, layer(t, "unused-chart"), "v9.9.9"))
+	second := report(t, composeInventoryOver(t, layer(t, "other-unused-chart"), "v9.9.9"))
+	if *first.Extra.Catalog != *second.Extra.Catalog {
+		t.Errorf("catalogs = %+v and %+v, want one base catalog", *first.Extra.Catalog, *second.Extra.Catalog)
+	}
+	if first.Extra.Artifacts.InventoryDigest != second.Extra.Artifacts.InventoryDigest {
+		t.Errorf("inventory digests = %s and %s, want one inventory",
+			first.Extra.Artifacts.InventoryDigest, second.Extra.Artifacts.InventoryDigest)
+	}
+	if first.Extra.Artifacts.BindingsDigest == second.Extra.Artifacts.BindingsDigest {
+		t.Errorf("both bindings report bindings digest %s", first.Extra.Artifacts.BindingsDigest)
+	}
+
+	plain := report(t, recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""))
+	if plain.Extra.Artifacts != nil {
+		t.Errorf("artifacts = %+v, want none without an inventory", plain.Extra.Artifacts)
 	}
 }
 

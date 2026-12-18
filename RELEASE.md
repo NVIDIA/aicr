@@ -22,9 +22,9 @@ a supported release.
 
 | Version | Status |
 |---------|--------|
-| `1.2.x` (latest released minor) | Supported: receives security fixes |
-| `1.1.x` (previous minor) | Supported: receives security fixes |
-| `< 1.1` | End-of-life: upgrade to a supported release |
+| `1.5.x` (latest released minor) | Supported: receives security fixes |
+| `1.4.x` (previous minor) | Supported: receives security fixes |
+| `< 1.4` | End-of-life: upgrade to a supported release |
 
 A fix lands on `main` first and ships in the next release cut from `main`.
 Reaching the previous minor also requires the manual path in
@@ -58,6 +58,13 @@ Adding a value to a *response* enum is additive for the server but breaks a
 client that switches exhaustively on it, so it is announced but owes no window.
 Adding a value to a *request* enum is always additive; removing one is always
 breaking.
+
+Bundle warning codes (`bundle-info.yaml` `warnings[].code`) follow the same
+rule as a response enum: adding a code is additive and announced in the
+release notes, and renaming, removing, splitting or repurposing one is
+breaking. A retired code is never reused. A warning's `message` is not part of
+the contract and may be reworded in any release. Warnings are advisory and
+never change whether a bundle succeeds or its exit status.
 
 ### Criteria enums name recognized values, not covered ones
 

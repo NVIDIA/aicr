@@ -52,6 +52,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 type closedWorldTestDeployer struct {
@@ -2379,6 +2380,7 @@ func TestFilterEnabledComponents_ExcludedDriverInstallerWarning(t *testing.T) {
 				if len(r.warnings) != 0 {
 					t.Fatalf("warnings = %v, want none", r.warnings)
 				}
+				wantRecordedWarnings(t, r)
 				return
 			}
 			joined := strings.Join(r.warnings, "\n")
@@ -2387,6 +2389,7 @@ func TestFilterEnabledComponents_ExcludedDriverInstallerWarning(t *testing.T) {
 					t.Errorf("warnings = %v, want substring %q", r.warnings, want)
 				}
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnGPUDriverInstallerExcluded, component: gpuOperatorComponentName})
 		})
 	}
 }
@@ -2542,6 +2545,9 @@ func TestFilterEnabledComponents_ExcludedToolkitHardeningWarning(t *testing.T) {
 				if len(r.warnings) != 0 {
 					t.Fatalf("warnings = %v, want none", r.warnings)
 				}
+				if len(r.warningRecords) != 0 {
+					t.Fatalf("warningRecords = %v, want none", r.warningRecords)
+				}
 				return
 			}
 			joined := strings.Join(r.warnings, "\n")
@@ -2554,6 +2560,23 @@ func TestFilterEnabledComponents_ExcludedToolkitHardeningWarning(t *testing.T) {
 			for _, want := range wants {
 				if !strings.Contains(joined, want) {
 					t.Errorf("warnings = %v, want substring %q", r.warnings, want)
+				}
+			}
+			if len(r.warningRecords) != len(r.warnings) {
+				t.Fatalf("warningRecords = %d, warnings = %d; want them aligned", len(r.warningRecords), len(r.warnings))
+			}
+			for _, rec := range r.warningRecords {
+				if rec.Code != string(warnToolkitHardeningExcluded) {
+					t.Errorf("record code = %s, want %s", rec.Code, warnToolkitHardeningExcluded)
+				}
+				if rec.Component != "nodewright-customizations" {
+					t.Errorf("record component = %q, want nodewright-customizations", rec.Component)
+				}
+				if tt.wantWarning == "could not be resolved" &&
+					(!strings.HasSuffix(rec.Message, "(gpu-operator toolkit.enabled could not be resolved)") ||
+						strings.Contains(rec.Message, "resolved:")) {
+
+					t.Errorf("record message = %q, want the stable text without the error", rec.Message)
 				}
 			}
 		})
@@ -2915,7 +2938,7 @@ func TestMake_TypedOverrideWinsOverSet(t *testing.T) {
 		t.Fatalf("unmarshal values.yaml: %v", err)
 	}
 
-	got, _ := component.GetValueByPath(values, path)
+	got, _ := valuepath.Get(values, path)
 	if got != "from-json" {
 		t.Errorf("%s = %#v, want \"from-json\" (typed --set-json must win over scalar --set)", path, got)
 	}
@@ -3623,7 +3646,7 @@ func TestApplyNodeSchedulingOverrides_StorageClass(t *testing.T) {
 
 			b.applyNodeSchedulingOverrides("slurm-accounting-mariadb", values, nil, schedulingPathPolicy{})
 
-			got, ok := component.GetValueByPath(values, scPath)
+			got, ok := valuepath.Get(values, scPath)
 			if ok != tt.wantPresent {
 				t.Fatalf("storageClassName present = %v, want %v", ok, tt.wantPresent)
 			}
@@ -3770,7 +3793,7 @@ func TestApplyNodeSchedulingOverrides_RespectsRecipeSetPaths(t *testing.T) {
 
 			b.applyNodeSchedulingOverrides("gpu-operator", tt.initial, nil, tt.policy)
 
-			got, ok := component.GetValueByPath(tt.initial, tolPath)
+			got, ok := valuepath.Get(tt.initial, tolPath)
 			if !ok {
 				t.Fatalf("%s: %s not present after injection", tt.description, tolPath)
 			}
@@ -3827,7 +3850,7 @@ func TestApplyNodeSchedulingOverrides_NFDWorkerGetsSystemAndAcceleratedToleratio
 		map[string]any{"key": "nvidia.com/gpu", "operator": "Equal", "value": "present", "effect": "NoSchedule"},
 	}
 	for _, p := range sharedPaths {
-		got, ok := component.GetValueByPath(values, p)
+		got, ok := valuepath.Get(values, p)
 		if !ok {
 			t.Fatalf("%s not present after injection", p)
 		}
@@ -3837,7 +3860,7 @@ func TestApplyNodeSchedulingOverrides_NFDWorkerGetsSystemAndAcceleratedToleratio
 	}
 
 	// A system-only path is unaffected by the shared-path union.
-	got, ok := component.GetValueByPath(values, "master.tolerations")
+	got, ok := valuepath.Get(values, "master.tolerations")
 	if !ok {
 		t.Fatalf("master.tolerations not present after injection")
 	}
@@ -3957,7 +3980,7 @@ func TestApplyNodeSchedulingOverrides_SharedPathUnion(t *testing.T) {
 			}
 			b.applyNodeSchedulingOverrides("nfd", tt.initial, nil, tt.policy)
 
-			got, ok := component.GetValueByPath(tt.initial, workerPath)
+			got, ok := valuepath.Get(tt.initial, workerPath)
 			if !ok {
 				t.Fatalf("%s not present after injection", workerPath)
 			}
@@ -3965,7 +3988,7 @@ func TestApplyNodeSchedulingOverrides_SharedPathUnion(t *testing.T) {
 				t.Errorf("%s:\n  got  = %#v\n  want = %#v", workerPath, got, tt.wantWorker)
 			}
 			if tt.wantMaster != nil {
-				gotMaster, ok := component.GetValueByPath(tt.initial, masterPath)
+				gotMaster, ok := valuepath.Get(tt.initial, masterPath)
 				if !ok {
 					t.Fatalf("%s not present after injection", masterPath)
 				}
@@ -3998,14 +4021,14 @@ func TestApplyNodeSchedulingOverrides_SharedPathDynamicOptOut(t *testing.T) {
 	}
 	b.applyNodeSchedulingOverrides("nfd", values, nil, policy)
 
-	if val, ok := component.GetValueByPath(values, "worker.tolerations"); ok {
+	if val, ok := valuepath.Get(values, "worker.tolerations"); ok {
 		t.Errorf("worker.tolerations should not be baked in when declared dynamic, got: %v", val)
 	}
 	want := []any{
 		map[string]any{"key": "CriticalAddonsOnly", "operator": "Exists", "effect": "NoSchedule"},
 		map[string]any{"key": "nvidia.com/gpu", "operator": "Equal", "value": "present", "effect": "NoSchedule"},
 	}
-	got, ok := component.GetValueByPath(values, "topologyUpdater.tolerations")
+	got, ok := valuepath.Get(values, "topologyUpdater.tolerations")
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("topologyUpdater.tolerations:\n  got  = %#v\n  want = %#v", got, want)
 	}
@@ -4127,7 +4150,7 @@ func TestApplyNodeSchedulingOverrides_RequireNodeSelector(t *testing.T) {
 		if err := b.validateRequiredNodeSelectors(requireNodeSelectorFixtureComponent, values, provider, schedulingPathPolicy{}); err != nil {
 			t.Fatalf("unexpected error with --system-node-selector set: %v", err)
 		}
-		got, ok := component.GetValueByPath(values, "controller.podSpec.nodeSelector")
+		got, ok := valuepath.Get(values, "controller.podSpec.nodeSelector")
 		if !ok {
 			t.Fatal("controller.podSpec.nodeSelector not injected")
 		}
@@ -4595,7 +4618,7 @@ func TestClassifySchedulingPaths(t *testing.T) {
 		},
 		{
 			name: "explicit nil leaf → opt-out (matches empty-slice semantics)",
-			// GetValueByPath returns (nil, true) for an explicit nil leaf,
+			// valuepath.Get returns (nil, true) for an explicit nil leaf,
 			// e.g. `tolerations: ~` in YAML. Helm collapses nil to "unset",
 			// so this is a deliberate opt-out gesture.
 			overrides: map[string]any{
@@ -4743,7 +4766,7 @@ func TestApplyNodeSchedulingOverrides_BoundProvider(t *testing.T) {
 	// With a nil provider the lookup must miss (component unknown to global registry).
 	nilValues := map[string]any{}
 	b.applyNodeSchedulingOverrides(uniqueComponent, nilValues, nil, schedulingPathPolicy{})
-	if got, ok := component.GetValueByPath(nilValues, nodeSelectorPath); ok {
+	if got, ok := valuepath.Get(nilValues, nodeSelectorPath); ok {
 		t.Fatalf("nil-provider call unexpectedly populated %s = %v; component must be unknown to global registry", nodeSelectorPath, got)
 	}
 
@@ -4752,7 +4775,7 @@ func TestApplyNodeSchedulingOverrides_BoundProvider(t *testing.T) {
 	values := map[string]any{}
 	b.applyNodeSchedulingOverrides(uniqueComponent, values, layered, schedulingPathPolicy{})
 
-	got, ok := component.GetValueByPath(values, nodeSelectorPath)
+	got, ok := valuepath.Get(values, nodeSelectorPath)
 	if !ok {
 		t.Fatalf("nodeSelector not injected at %s; bound provider was not consulted", nodeSelectorPath)
 	}
@@ -4960,7 +4983,10 @@ func TestWarnMissingStorageClassForPVCs(t *testing.T) {
 				t.Fatalf("warning present = %v, want %v; warnings = %v", gotWarning, tt.wantWarning, r.warnings)
 			}
 
-			if tt.wantWarning {
+			if !tt.wantWarning {
+				wantRecordedWarnings(t, r)
+			} else {
+				wantRecordedWarnings(t, r, recordWant{code: warnStorageClassUnresolved, component: "slurm-accounting-mariadb"})
 				warning := r.warnings[0]
 				for _, want := range []string{
 					"Warning: slurm-accounting-mariadb renders a PVC without storageClassName",
@@ -5003,12 +5029,14 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 		wantDefault bool   // expects allowedSourceRanges defaulted to the RFC1918 set
 		wantNoRange bool   // expects allowedSourceRanges left absent (non-LoadBalancer serviceType)
 		wantReach   string // substring of the reach guidance expected in the warning
+		wantCode    warningCode
 	}{
 		{
 			name:        "ClusterIP serviceType skips the private default and notes that ranges do not apply",
 			values:      map[string]any{"serviceType": "ClusterIP"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesNotDefaulted,
 			wantNoRange: true,
 			wantReach:   "only from inside the cluster",
 		},
@@ -5017,6 +5045,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": "NodePort", "allowedSourceRanges": []any{"10.0.0.0/8"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesIgnored,
 			wantReach:   "every client that can reach a node",
 		},
 		{
@@ -5030,6 +5059,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": "LoadBalancer"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5037,6 +5067,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"serviceType": ""},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5062,6 +5093,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"fullnameOverride": "agentgateway"},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5069,6 +5101,7 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"allowedSourceRanges": []any{}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesDefaulted,
 			wantDefault: true,
 		},
 		{
@@ -5116,18 +5149,21 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 			values:      map[string]any{"allowedSourceRanges": []any{"0.0.0.0/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:        "allows but warns on explicit ::/0 opt-in",
 			values:      map[string]any{"allowedSourceRanges": []any{"::/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:        "allows but warns when a scoped range is mixed with an any-source CIDR",
 			values:      map[string]any{"allowedSourceRanges": []any{"10.0.0.0/8", "0.0.0.0/0"}},
 			present:     true,
 			wantWarning: true,
+			wantCode:    warnGatewaySourceRangesAnySource,
 		},
 		{
 			name:    "no-op when agentgateway is absent",
@@ -5168,6 +5204,9 @@ func TestResolveAgentgatewayExposure(t *testing.T) {
 						t.Errorf("warning = %q, want substring %q", warning, want)
 					}
 				}
+				wantRecordedWarnings(t, r, recordWant{code: tt.wantCode, component: agentgatewayComponentName})
+			} else {
+				wantRecordedWarnings(t, r)
 			}
 
 			if tt.wantReach != "" && !strings.Contains(r.warnings[0], tt.wantReach) {
@@ -6289,7 +6328,7 @@ func TestDynamicTolerationPathExcludedFromBakeIn(t *testing.T) {
 		}
 	}
 	b.applyNodeSchedulingOverrides("gpu-operator", values, nil, policy)
-	if val, ok := component.GetValueByPath(values, "daemonsets.tolerations"); ok {
+	if val, ok := valuepath.Get(values, "daemonsets.tolerations"); ok {
 		t.Errorf("daemonsets.tolerations should not be baked in when declared dynamic, got: %v", val)
 	}
 }
@@ -7147,7 +7186,7 @@ func TestMakeMistralOperatorManaged(t *testing.T) {
 					if err := yaml.Unmarshal(data, &values); err != nil {
 						t.Fatalf("unmarshal %s: %v", rel, err)
 					}
-					labels, _ := component.GetValueByPath(values, "operator.labels")
+					labels, _ := valuepath.Get(values, "operator.labels")
 					if got := labels.(map[string]any)["aicr.run/installed-by"]; got != "aicr" {
 						t.Errorf("%s operator.labels installed-by = %v, want aicr", rel, got)
 					}

@@ -18,8 +18,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
+
+	"aicr.run/pkg/valuepath"
 )
 
 // TestGB10TrainingUsesNETNCCLCheck pins both GB10 NVKE training leaves to the
@@ -116,7 +117,7 @@ func TestGB10TrainingUsesNETNCCLCheck(t *testing.T) {
 				"nfd.enabled":                false,
 				"nfd.deployNodeFeatureRules": true,
 			} {
-				if got := lookupPath(values, path); got != want {
+				if got, _ := valuepath.Get(values, path); got != want {
 					t.Errorf("network-operator %s = %v, want %v", path, got, want)
 				}
 			}
@@ -125,7 +126,8 @@ func TestGB10TrainingUsesNETNCCLCheck(t *testing.T) {
 			if err != nil {
 				t.Fatalf("gpu-operator values: %v", err)
 			}
-			env, _ := lookupPath(gpuValues, "devicePlugin.env").([]any)
+			rawEnv, _ := valuepath.Get(gpuValues, "devicePlugin.env")
+			env, _ := rawEnv.([]any)
 			var mofed string
 			for _, e := range env {
 				if m, ok := e.(map[string]any); ok && m["name"] == "MOFED_ENABLED" {
@@ -137,18 +139,4 @@ func TestGB10TrainingUsesNETNCCLCheck(t *testing.T) {
 			}
 		})
 	}
-}
-
-// lookupPath walks a dotted path through nested maps and returns the leaf, or
-// nil when any segment is missing.
-func lookupPath(m map[string]any, path string) any {
-	var cur any = m
-	for _, seg := range strings.Split(path, ".") {
-		mm, ok := cur.(map[string]any)
-		if !ok {
-			return nil
-		}
-		cur = mm[seg]
-	}
-	return cur
 }

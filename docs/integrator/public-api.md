@@ -35,9 +35,10 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/fileformat` | Internal | File format checks by file name extension. |
 | `pkg/fingerprint` | Internal | Cluster/provider fingerprint detection. |
 | `pkg/health` | Internal | Per-recipe structural health scoring (ADR-009). External consumers use `Client.ComputeHealth`. |
-| `pkg/helm` | Internal | Helm chart rendering helpers. |
+| `pkg/helm` | Internal | Helm chart rendering helpers and Helm's template truth rule. |
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
 | `pkg/netutil` | Internal | Networking utilities. |
+| `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
 | `pkg/manifest` | Internal | Helm-compatible manifest rendering. |

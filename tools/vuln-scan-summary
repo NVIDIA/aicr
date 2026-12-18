@@ -13,71 +13,145 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# vuln-scan-summary renders the body of the weekly image scan's Slack message
-# from the per-image results in .github/workflows/vuln-scan-images.yaml: one
-# line per image with critical or high findings, naming at most MAX_IDS
-# (default 5) distinct primary advisory IDs, then one line counting the clean
-# images. Lines read from stdin (scans that did not complete) are appended as
-# they are. The per-image files keep the full lists; the message points to them.
+# vuln-scan-summary renders the weekly image scan's results from the per-image
+# files .github/workflows/vuln-scan-images.yaml writes. By default it prints
+# the Slack message body: one count per kind, with no image names or advisory
+# IDs, so the message stays the same length however many findings there are.
+# With --markdown it prints the run's job summary, which the message links:
+# every image's severity counts, the scans that did not complete, and each
+# image's critical and high advisories with their aliases and packages.
+#
+# Lines read from stdin name scans that did not complete. A result file whose
+# first line cannot be parsed counts as incomplete, never as clean.
 #
 # Each <dir>/<image>.txt holds the line
 #   <image>: N critical, N high, N medium, N low, N negligible (N VEX-suppressed)
 # optionally followed by
 #   HIGH+: <pkg> <primary-id>[ (<alias>,<alias>)], <pkg> <primary-id>...
 #
-# Usage: tools/vuln-scan-summary <scan-results-dir> [< incomplete-lines]
+# Usage: tools/vuln-scan-summary [--markdown] <scan-results-dir> [< incomplete-lines]
 set -euo pipefail
 
-dir="${1:?usage: vuln-scan-summary <scan-results-dir>}"
-max_ids="${MAX_IDS:-5}"
-[[ "${max_ids}" =~ ^[1-9][0-9]*$ ]] || { echo "MAX_IDS must be a positive integer" >&2; exit 2; }
+markdown=false
+if [[ "${1:-}" == "--markdown" ]]; then
+  markdown=true
+  shift
+fi
+if [[ $# -ne 1 ]]; then
+  echo "usage: vuln-scan-summary [--markdown] <scan-results-dir>" >&2
+  exit 2
+fi
+dir="$1"
 
-findings=""
+count() { sed -nE "s/.* ([0-9]+) $1.*/\\1/p" <<<"$2"; }
+
+rows=""
+incomplete=()
+with_findings=0
 clean=0
+total_critical=0 total_high=0 total_medium=0 total_low=0 total_negligible=0 total_vex=0
 shopt -s nullglob
 for f in "${dir}"/*.txt; do
   header="$(head -n 1 "${f}")"
   name="${header%%:*}"
-  critical="$(sed -nE 's/.* ([0-9]+) critical.*/\1/p' <<<"${header}")"
-  high="$(sed -nE 's/.* ([0-9]+) high.*/\1/p' <<<"${header}")"
+  critical="$(count critical "${header}")"
+  high="$(count high "${header}")"
+  medium="$(count medium "${header}")"
+  low="$(count low "${header}")"
+  negligible="$(count negligible "${header}")"
   vex="$(sed -nE 's/.*\(([0-9]+) VEX-suppressed\).*/\1/p' <<<"${header}")"
-  if [[ -z "${critical}" || -z "${high}" ]]; then
-    findings+="${critical:-0}"$'\t'"${high:-0}"$'\t'"${name}"$'\t'"${name}: unreadable result line"$'\n'
+  if [[ -z "${critical}" || -z "${high}" || -z "${medium}" || -z "${low}" || -z "${negligible}" || -z "${vex}" ]]; then
+    incomplete+=("${name}: unreadable result line")
     continue
   fi
-  if (( critical + high == 0 )); then
+  if (( critical + high > 0 )); then
+    with_findings=$((with_findings + 1))
+  else
     clean=$((clean + 1))
-    continue
   fi
-  # Entries are separated by ", "; alias lists inside parentheses are joined
-  # with "," alone, so they never split. The primary ID is the second field.
-  ids="$(sed -n 's/^  HIGH+: //p' "${f}" | awk -v max="${max_ids}" '
-    BEGIN { RS = ", " }
-    { gsub(/\n/, ""); split($0, field, " "); id = field[2] }
-    id != "" && !(id in seen) { seen[id] = 1; order[++n] = id }
-    END {
-      line = ""
-      for (i = 1; i <= n && i <= max; i++) line = line (i > 1 ? ", " : "") order[i]
-      if (n > max) line = line " +" (n - max) " more"
-      print line
-    }')"
-  line="${name}: ${critical} critical, ${high} high"
-  [[ "${vex:-0}" -gt 0 ]] && line+=" (${vex} VEX-suppressed)"
-  [[ -n "${ids}" ]] && line+=" | ${ids}"
-  findings+="${critical}"$'\t'"${high}"$'\t'"${name}"$'\t'"${line}"$'\n'
+  total_critical=$((total_critical + critical))
+  total_high=$((total_high + high))
+  total_medium=$((total_medium + medium))
+  total_low=$((total_low + low))
+  total_negligible=$((total_negligible + negligible))
+  total_vex=$((total_vex + vex))
+  rows+="${critical}"$'\t'"${high}"$'\t'"${name}"$'\t'"${medium}"$'\t'"${low}"$'\t'"${negligible}"$'\t'"${vex}"$'\t'"${f}"$'\n'
+done
+while IFS= read -r line || [[ -n "${line}" ]]; do
+  [[ -n "${line}" ]] && incomplete+=("${line}")
 done
 
-# Most critical first, then most high, then by name, so the line to act on
+if [[ "${markdown}" != "true" ]]; then
+  echo "• Critical: ${total_critical}"
+  echo "• High: ${total_high}"
+  echo "• Images: ${with_findings} with findings, ${clean} clean"
+  echo "• VEX-suppressed: ${total_vex}"
+  if (( ${#incomplete[@]} > 0 )); then
+    echo "• Incomplete: ${#incomplete[@]}"
+  fi
+  exit 0
+fi
+
+# Most critical first, then most high, then by name, so the image to act on
 # leads.
-if [[ -n "${findings}" ]]; then
-  printf '%s' "${findings}" | sort -t $'\t' -k1,1nr -k2,2nr -k3,3 | cut -f4 | sed 's/^/• /'
+sorted="$(printf '%s' "${rows}" | sort -t $'\t' -k1,1nr -k2,2nr -k3,3)"
+
+if [[ -n "${sorted}" ]]; then
+  echo "| Image | Critical | High | Medium | Low | Negligible | VEX-suppressed |"
+  echo "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+  while IFS=$'\t' read -r critical high name medium low negligible vex _; do
+    echo "| ${name} | ${critical} | ${high} | ${medium} | ${low} | ${negligible} | ${vex} |"
+  done <<<"${sorted}"
+  echo "| **Total** | **${total_critical}** | **${total_high}** | **${total_medium}** | **${total_low}** | **${total_negligible}** | **${total_vex}** |"
 fi
-if (( clean > 0 )); then
-  noun="images"
-  (( clean == 1 )) && noun="image"
-  echo "• ${clean} ${noun} with no critical or high findings"
+
+if (( ${#incomplete[@]} > 0 )); then
+  [[ -n "${sorted}" ]] && echo
+  echo "### Incomplete scans"
+  echo
+  printf -- '- %s\n' "${incomplete[@]}"
 fi
-while IFS= read -r line || [[ -n "${line}" ]]; do
-  [[ -n "${line}" ]] && echo "• ${line}"
-done
+
+(( with_findings > 0 )) || exit 0
+echo
+echo "### Critical and high findings"
+while IFS=$'\t' read -r critical high name _ _ _ vex f; do
+  (( critical + high > 0 )) || continue
+  summary="${name}: ${critical} critical, ${high} high"
+  (( vex > 0 )) && summary+=" (${vex} VEX-suppressed)"
+  echo
+  echo "<details>"
+  echo "<summary>${summary}</summary>"
+  echo
+  # Entries are separated by ", "; alias lists inside parentheses are joined
+  # with "," alone, so they never split. One row per distinct primary ID, in
+  # the order grype reported it, with the packages it was found in.
+  sed -n 's/^  HIGH+: //p' "${f}" | awk '
+    function add(list, item) { return list (list == "" ? "" : ", ") item }
+    {
+      n = split($0, entry, /, /)
+      for (i = 1; i <= n; i++) {
+        split(entry[i], field, " ")
+        pkg = field[1]; id = field[2]
+        if (id == "") continue
+        if (!(id in seen)) { seen[id] = 1; order[++ids] = id }
+        if (!((id, pkg) in has_pkg)) { has_pkg[id, pkg] = 1; pkgs[id] = add(pkgs[id], pkg) }
+        if (!match(entry[i], /\(.*\)$/)) continue
+        m = split(substr(entry[i], RSTART + 1, RLENGTH - 2), alias, ",")
+        for (j = 1; j <= m; j++) {
+          if (alias[j] == id || (id, alias[j]) in has_alias) continue
+          has_alias[id, alias[j]] = 1
+          aliases[id] = add(aliases[id], alias[j])
+        }
+      }
+    }
+    END {
+      if (ids == 0) { print "No advisory IDs recorded."; exit }
+      print "| Advisory | Aliases | Packages |"
+      print "| --- | --- | --- |"
+      for (i = 1; i <= ids; i++) printf "| %s | %s | %s |\n", order[i], aliases[order[i]], pkgs[order[i]]
+    }'
+  echo
+  echo "</details>"
+done <<<"${sorted}"
 exit 0
