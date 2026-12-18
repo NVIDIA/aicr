@@ -711,7 +711,7 @@ func TestCleanupJobPreservesReplacement(t *testing.T) {
 }
 
 func TestCleanupJobAfterInterruptedApply(t *testing.T) {
-	for _, tc := range []string{"persisted", "different attempt", "absent", "read failed"} {
+	for _, tc := range []string{"persisted", "different attempt", "missing nonce", "absent", "read failed"} {
 		t.Run(tc, func(t *testing.T) {
 			cs := fake.NewSimpleClientset()
 			d := NewDeployer(Config{Clientset: cs, Namespace: "checks", RunID: "run1", Entry: testEntry()})
@@ -724,8 +724,13 @@ func TestCleanupJobAfterInterruptedApply(t *testing.T) {
 					t.Fatal(err)
 				}
 				j.UID = "persisted-uid"
-				if tc == "different attempt" {
-					setResultNonce(t, &j, "another-attempt")
+				switch tc {
+				case "different attempt":
+					env := resultNonceEnv(t, &j)
+					env.Value = "another-attempt"
+				case "missing nonce":
+					env := resultNonceEnv(t, &j)
+					env.Name = "UNRELATED"
 				}
 				if err := cs.Tracker().Add(&j); err != nil {
 					t.Fatal(err)
@@ -741,7 +746,7 @@ func TestCleanupJobAfterInterruptedApply(t *testing.T) {
 				t.Fatal("expected interrupted apply")
 			}
 			err := d.CleanupJob(t.Context())
-			wantErr := tc == "read failed" || tc == "different attempt"
+			wantErr := tc == "read failed" || tc == "different attempt" || tc == "missing nonce"
 			if (err != nil) != wantErr {
 				t.Errorf("cleanup error = %v, want error %t", err, wantErr)
 			}
@@ -767,7 +772,7 @@ func TestCleanupJobAfterInterruptedApply(t *testing.T) {
 	}
 }
 
-func setResultNonce(t *testing.T, job *batchv1.Job, nonce string) {
+func resultNonceEnv(t *testing.T, job *batchv1.Job) *corev1.EnvVar {
 	t.Helper()
 	for i := range job.Spec.Template.Spec.Containers {
 		container := &job.Spec.Template.Spec.Containers[i]
@@ -776,12 +781,12 @@ func setResultNonce(t *testing.T, job *batchv1.Job, nonce string) {
 		}
 		for j := range container.Env {
 			if container.Env[j].Name == v1.ResultNonceEnv {
-				container.Env[j].Value = nonce
-				return
+				return &container.Env[j]
 			}
 		}
 	}
 	t.Fatalf("Job %s has no %s env on the %s container", job.Name, v1.ResultNonceEnv, ValidatorContainerName)
+	return nil
 }
 
 func TestCleanupJobNotFound(t *testing.T) {
