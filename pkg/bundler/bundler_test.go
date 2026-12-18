@@ -2184,6 +2184,8 @@ func TestMakeRejectsKartaOwnershipConflict(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			opts := []config.Option{config.WithDeployer(config.DeployerHelm), config.WithBundlers(tt.bundlers)}
 			if len(tt.bundlers) == 0 || slices.Contains(tt.bundlers, "runai-cluster") {
 				opts = append(opts, runaiStockRenderInputs()...)

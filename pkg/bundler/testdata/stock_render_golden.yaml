@@ -6194,12 +6194,12 @@ h100-kind-inference-dynamo+workload-map:
   021-workload-map/values.yaml: e66e46e5979beb33c7e36004ba8baaf607d840f0a1d2c5a2ca284f6fe3276800
   README.md: 35842bf8670b45ba7263d48ddd4f6639c2208d8badd97fa5cfa223e2cf9baaab
   UPGRADING.md: a9b37eb28ac14dfee29a32d027a2d1e21a59d40854f0a6cbb0ca6a10d1c7d376
-  bundle-info.yaml: b526d597584265af8e6983514ba1caf6cbb9c2ce2822c537dc43466b46edf5d3
-  checksums.txt: bf514f8766ec28fc8a28d67c58f642d8e569bfe2ff6c98325ba87577741472f2
+  bundle-info.yaml: da0399392c4302cfb086d1893effbe5b25eb1f916bfd4f741cdb53e221f69ac5
+  checksums.txt: dec69f1ffef6856e8ef5d3c523a2b25d8a796c0d76404d45a22d688d6dc33f8b
   data/overlays/stock-render-opt-in.yaml: 59b766cb4eb99747d7396d8a8617739cd25f0c75f82b3f2ff95d8a9df6447062
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 65e6c5db16ade0aa75490dc3dec75011e6f14dfc559ba810336a674fa46b5003
-  recipe.yaml: a04c608fccbe7fcbb28c9a06f92c3859beb327302575d1d95bee967d636ed59b
+  recipe.yaml: f1eaf268baef4c68778799681215fb519fa0c958e33e50805d05973b22fb1dcf
 h100-kind-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
