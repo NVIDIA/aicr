@@ -32,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
 )
 
@@ -144,6 +145,21 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 	if got, want := fmt.Sprint(scan["timeout-minutes"]), "${{ matrix.timeout_minutes || 30 }}"; got != want {
 		t.Errorf("scan job timeout-minutes = %q, want %q", got, want)
 	}
+	// The PyTorch legs carry the provisional 60-minute budget the job comment
+	// describes; every other closure leg takes the job's 30-minute default.
+	for _, raw := range sliceValue(t, matrix, "include") {
+		leg, _ := raw.(map[string]any)
+		if leg == nil || leg["closure"] == nil {
+			continue
+		}
+		wantTimeout := any(nil)
+		if leg["image"] == "nvcr.io/nvidia/pytorch" {
+			wantTimeout = 60
+		}
+		if got := leg["timeout_minutes"]; got != wantTimeout {
+			t.Errorf("closure leg %v: timeout_minutes = %#v, want %#v", leg["name"], got, wantTimeout)
+		}
+	}
 	// The closure legs reach the scanner only through matrix.tag, from the
 	// registry, on the large runner.
 	if got, want := fmt.Sprint(scan["runs-on"]), "${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}"; got != want {
@@ -248,9 +264,17 @@ func readWorkloadClosures(dir string) (map[string][]string, []string) {
 	} else if err != nil {
 		problems = append(problems, fmt.Sprintf("workload-images.yaml: %v", err))
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "workload-images*.yaml"))
+	// Match entry names rather than globbing dir, which may itself contain
+	// pattern characters.
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, append(problems, fmt.Sprintf("list closures: %v", err))
+	}
+	var files []string
+	for _, entry := range entries {
+		if ok, _ := path.Match("workload-images*.yaml", entry.Name()); ok {
+			files = append(files, filepath.Join(dir, entry.Name()))
+		}
 	}
 	type source struct{ digest, file string }
 	seen := map[string]source{}
@@ -319,16 +343,18 @@ func readWorkloadClosures(dir string) (map[string][]string, []string) {
 	return want, slices.Compact(problems)
 }
 
-// closureImageTagged reports whether image is a digest-free repository:tag,
-// where the tag follows the last path segment's colon, so a registry port is
-// not mistaken for one.
+// closureImageTagged reports whether image is a digest-free name:tag under the
+// distribution reference grammar; the digest is recorded separately.
 func closureImageTagged(image string) bool {
-	if strings.Contains(image, "@") {
+	ref, err := reference.Parse(image)
+	if err != nil {
 		return false
 	}
-	slash := strings.LastIndex(image, "/")
-	repository, tag, ok := strings.Cut(image[slash+1:], ":")
-	return ok && repository != "" && tag != "" && !strings.Contains(tag, ":")
+	if _, digested := ref.(reference.Digested); digested {
+		return false
+	}
+	_, tagged := ref.(reference.Tagged)
+	return tagged
 }
 
 // workloadClosureScanProblems checks the weekly scan matrix against want, as
@@ -736,10 +762,14 @@ func TestReadWorkloadClosures(t *testing.T) {
 			name: "invalid closure image references",
 			files: map[string]string{base0: closureYAML("nvcre",
 				"nvcr.io/nvidia/pytorch", digestA, "", digestA, "localhost:5000/nvidia/pytorch", digestA,
-				"repo:tag/x", digestA, "nvcr.io/nvidia/pytorch:", digestA, refA+"@"+digestA, digestA)},
+				"repo:tag/x", digestA, "nvcr.io/nvidia/pytorch:", digestA, refA+"@"+digestA, digestA,
+				"nvcr.io/nvidia/pytorch:.bad", digestA, "nvcr.io/nvidia/PyTorch:25.08-py3", digestA,
+				"nvcr.io/nvidia /pytorch:25.08-py3", digestA)},
 			problems: []string{
 				imageProblem(base0, 0, "nvcr.io/nvidia/pytorch"), imageProblem(base0, 1, ""), imageProblem(base0, 2, "localhost:5000/nvidia/pytorch"),
 				imageProblem(base0, 3, "repo:tag/x"), imageProblem(base0, 4, "nvcr.io/nvidia/pytorch:"), imageProblem(base0, 5, refA+"@"+digestA),
+				imageProblem(base0, 6, "nvcr.io/nvidia/pytorch:.bad"), imageProblem(base0, 7, "nvcr.io/nvidia/PyTorch:25.08-py3"),
+				imageProblem(base0, 8, "nvcr.io/nvidia /pytorch:25.08-py3"),
 			},
 		},
 		{
@@ -848,7 +878,12 @@ func TestReadWorkloadClosures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
+			// Glob metacharacters in the checkout path must not change what
+			// the reader finds.
+			dir := filepath.Join(t.TempDir(), "aicr[review]")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			for name, content := range tt.files {
 				file := filepath.Join(dir, filepath.FromSlash(name))
 				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
