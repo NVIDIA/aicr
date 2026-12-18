@@ -912,13 +912,20 @@ charts:
         - digest: cache.image.digest
   ```
 
-  Only the parser reads `enabledBy` today. Until the BOM,
-  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
-  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659) and
-  [#3662](https://github.com/NVIDIA/aicr/issues/3662),
-  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
-  an `enabledBy` that has a value, and so does `make bom-docs` for a
-  component in the registry.
+  `make bom-docs` lists a `launched` image with `enabledBy` like any other
+  launched image of the chart version, since it runs whenever a deployment
+  turns the value on. It resolves the image's template against the chart
+  and the component's manifests rendered with the component's `values.yaml`
+  and that value set to `true`, one render for each value, and fails when
+  the chart does not render that way, or when `values.yaml` sets the value
+  to anything but a bool or sets a value on its path that is not a map.
+  `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
+  value, since its rendered pin check does not read the key yet, and
+  `aicr mirror list` fails on any item whose `enabledBy` has a value, so
+  `TestDeclaredImagesAnchored` reports a file that has one. Reading the
+  key in `aicr mirror list` follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659), and in the rendered
+  pin check in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1069,14 +1076,19 @@ run another tag or digest of one, when a manifest of such a component does
 not render, uses what that rule refuses, or renders a template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
-template, when a Kustomize component has the file, or when a component in
+template, when a `rendered` item has an `enabledBy` with a value, when a
+surveyed `launched` item has an `enabledBy` that the component's
+`values.yaml` does not parse, sets to a value that is not a bool, or sets a
+value on the path to that is not a map, when a Kustomize
+component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries, and a manifest component with only
 `charts` entries, fail as a version with no entry does.
 An entry of a component in `launchingComponents` that lists no `launched`
 images makes the file invalid. `make bom-docs` also fails when a template
 does not resolve to its `image`, or reads a value from one of the
-component's manifests.
+component's manifests, and when the chart does not render with the
+`enabledBy` of a templated `launched` item set to `true`.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the file
 no longer matches the chart pins and manifests AICR ships. It looks up each
@@ -1128,7 +1140,8 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when a manifest component deploys a
+when the file is invalid, when an item has an `enabledBy` with a value,
+which `aicr mirror list` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no

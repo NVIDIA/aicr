@@ -366,9 +366,12 @@ func helmChartInput(repoRoot string, c component, values map[string]any) (helm.C
 // rendered container images of a manifest component with an images.yaml, and
 // the images its images.yaml declares. It fails when that file has no entry for
 // the surveyed version, or, for a manifest component, for an operator image
-// its manifests deploy. It also fails when the chart renders without a
-// warning and a declared template does not resolve to its image or the
-// entry's rendered list does not match the render.
+// its manifests deploy, and when the component's values.yaml holds a value
+// bom.GateOn refuses for the enabledBy of a launched image the entry
+// declares. It also fails when the chart renders without a
+// warning and a declared template does not resolve to its image, the
+// entry's rendered list does not match the render, or the chart does not
+// render with the enabledBy of a templated launched image set to true.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -470,7 +473,7 @@ func surveyComponent(
 		images[i] = struct{}{}
 	}
 	if rendered {
-		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
+		if tplErr := verifyTemplates(ctx, repoRoot, c, r, declared, defaultRender, manifests); tplErr != nil {
 			return res, tplErr
 		}
 		if pinErr := verifyRenderedPins(ctx, repoRoot, c, r, defaultRender); pinErr != nil {

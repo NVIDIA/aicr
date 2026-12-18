@@ -132,6 +132,8 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - No file may have manifests entries yet, since aicr mirror list does not
 //     read them. A component with manifests entries needs a registry entry,
 //     since make bom-docs surveys only registry components.
+//   - No item may have an enabledBy with a value yet, since aicr mirror list
+//     does not read the key.
 func TestDeclaredImagesAnchored(t *testing.T) {
 	ctx := t.Context()
 	repoRoot := filepath.Join("..", "..")
@@ -529,9 +531,10 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 // component in declaredRequiredComponents is checked without one. A file on a
 // component the registry deploys from a Kustomize source is the only problem
 // reported for it, since make bom-docs rejects the file outright. So is any
-// other file with an image that has enabledBy, which make bom-docs rejects
-// too. A template on a manifests entry is a problem, as make bom-docs reports
-// it.
+// other file with a rendered image that has enabledBy, which make bom-docs
+// rejects too. A file with a launched image that has enabledBy is a problem,
+// since aicr mirror list fails on it. A template on a manifests entry is a
+// problem, as make bom-docs reports it.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
@@ -540,10 +543,15 @@ func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []
 		_, err := d.LaunchedFor(bom.DeployedComponent{Type: kindKustomize})
 		return []string{err.Error()}
 	}
-	if err := declaredEnabledBy(name, d); err != nil {
+	if err := renderedEnabledBy(name, d); err != nil {
 		return []string{err.Error()}
 	}
 	var problems []string
+	if image, gated := d.GatedImage(); gated {
+		problems = append(problems, fmt.Sprintf("component %q gates image %s with enabledBy in "+
+			"recipes/components/%s/%s, which aicr mirror list does not read yet, so it fails for every recipe "+
+			"that deploys the component", name, image, name, bom.DeclaredImagesFile))
+	}
 	if err := manifestTemplate(name, d); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -665,6 +673,17 @@ charts:
     sourceVersion: 0.9.0
     rendered: [{image: "example.com/op/cache:0.9.0", enabledBy: cache.enabled, pins: [{tag: cache.image.tag}]}]
 `)
+	gatedLaunched := parse(`component: op
+charts:
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.0.0
+    launched: [{image: "example.com/op/initc:1.0.0", source: env}]
+  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 0.9.0
+    launched: [{image: "example.com/op/agent:0.9.0", enabledBy: agent.enabled, source: env}]
+`)
 	manifestsFile := parse(`component: op
 manifests:
   - operatorImage: example.com/op/operator:v1
@@ -698,6 +717,7 @@ manifests:
 		kustomize     bool // the registry deploys the component from a Kustomize source
 		templated     bool // the file has a manifests entry with a template
 		gated         bool // the file has a rendered image with enabledBy
+		gatedLaunched bool // the file has a launched image with enabledBy
 		deployed      map[chartPin][]string
 		surveyed      map[chartPin][]string
 		manifests     []manifestPin
@@ -819,11 +839,21 @@ manifests:
 				"recipes/components/op/images.yaml entry for operator image example.com/op/operator:v1 has a template"}},
 		{name: "enabledBy on a component the registry deploys from a Kustomize source", gated: true, kustomize: true,
 			want: []string{`component "op" declares images in images.yaml, which does not support a Kustomize source`}},
-		{name: "enabledBy on a component whose pins all have an entry", gated: true,
+		{name: "enabledBy on a rendered image of a component whose pins all have an entry", gated: true,
+			deployed: map[chartPin][]string{current: {"the registry"}, bumped: {"leaf recipe c"}},
+			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
+			want: []string{`component "op" gates rendered image example.com/op/cache:0.9.0 with enabledBy in ` +
+				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`}},
+		{name: "enabledBy on a launched image of a component whose pins all have an entry", gatedLaunched: true,
 			deployed: map[chartPin][]string{current: {"the registry"}},
 			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
-			want: []string{`component "op" gates image example.com/op/cache:0.9.0 with enabledBy in ` +
-				`recipes/components/op/images.yaml, which neither make bom-docs nor TestDeclaredImagesAnchored reads yet`}},
+			want: []string{`component "op" gates image example.com/op/agent:0.9.0 with enabledBy in ` +
+				"recipes/components/op/images.yaml, which aicr mirror list does not read yet, so it fails for every " +
+				"recipe that deploys the component"}},
+		{name: "enabledBy on a launched image beside a pin with no entry", gatedLaunched: true,
+			deployed: map[chartPin][]string{current: {"the registry"}, bumped: {"leaf recipe c"}},
+			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
+			want:     []string{"aicr mirror list does not read yet", "deployed by leaf recipe c"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -836,6 +866,9 @@ manifests:
 			}
 			if tt.gated {
 				file = gated
+			}
+			if tt.gatedLaunched {
+				file = gatedLaunched
 			}
 			if tt.missing {
 				file = nil
