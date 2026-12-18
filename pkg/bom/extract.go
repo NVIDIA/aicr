@@ -33,10 +33,14 @@ import (
 	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 )
 
 // helmTemplatePlaceholder replaces Go-template directives ({{...}}) before
@@ -148,6 +152,110 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 	sort.Strings(out)
 	return slices.Compact(out), nil
 }
+
+// ExtractContainerImagesFromYAML returns the sorted, de-duplicated images of
+// the named containers and init containers of the core workload objects in
+// data, a render with no template directive left, as manifest.ReadObjects
+// reads it. Pass the bytes a deployer applies. An image is returned as written
+// less surrounding blanks, even with no tag or registry, since a container's
+// image field holds nothing else.
+//
+// It reads only the pod spec of a Pod, Deployment, StatefulSet, DaemonSet,
+// ReplicaSet, ReplicationController, Job or CronJob, in its own API group or
+// with no apiVersion, so a reference in a ConfigMap or an env value, or a
+// container list in a custom resource or a CRD's schema, is not returned.
+//
+// It returns the error manifest.ReadObjects returns, and an
+// ErrCodeInvalidRequest error for a workload whose apiVersion does not parse,
+// whose containers do not decode into a pod spec or that runs a container
+// with no image, such as one a value left unset renders, which Kubernetes
+// rejects too.
+func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
+	objects, err := manifest.ReadObjects(data)
+	if err != nil {
+		return nil, err
+	}
+	var images []string
+	for _, o := range objects {
+		found, err := workloadImages(&unstructured.Unstructured{Object: o})
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, found...)
+	}
+	slices.Sort(images)
+	return slices.Compact(images), nil
+}
+
+// workloadImages returns the images of the named containers and init
+// containers of obj when it is a workload in workloadKinds, less surrounding
+// blanks. It returns an ErrCodeInvalidRequest error when its apiVersion does
+// not parse, its pod spec is not a mapping, its containers do not decode into
+// a pod spec or a named container has no image.
+func workloadImages(obj *unstructured.Unstructured) ([]string, error) {
+	w, ok := workloadKinds[obj.GetKind()]
+	if !ok {
+		return nil, nil
+	}
+	gv, err := schema.ParseGroupVersion(obj.GetAPIVersion())
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse the apiVersion of a "+obj.GetKind(), err)
+	}
+	if obj.GetAPIVersion() != "" && gv.Group != w.group {
+		return nil, nil
+	}
+	spec, found, err := unstructured.NestedMap(obj.Object, w.podSpec...)
+	if err == nil && !found {
+		return nil, nil
+	}
+	var pod corev1.PodSpec
+	if err == nil {
+		containers := map[string]any{"containers": spec["containers"], "initContainers": spec["initContainers"]}
+		err = runtime.DefaultUnstructuredConverter.FromUnstructured(containers, &pod)
+	}
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode the pod spec of a "+obj.GetKind(), err)
+	}
+	var images []string
+	for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
+		if c.Name == "" {
+			continue
+		}
+		img := strings.TrimSpace(c.Image)
+		if img == "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"the "+obj.GetKind()+" container "+c.Name+" has no image")
+		}
+		images = append(images, img)
+	}
+	return images, nil
+}
+
+// workload is a core Kubernetes kind that runs the containers of its pod
+// spec, by its API group and the path from the object to that spec.
+type workload struct {
+	group   string
+	podSpec []string
+}
+
+// workloadKinds holds the workloads ExtractContainerImagesFromYAML reads, by
+// kind.
+var workloadKinds = func() map[string]workload {
+	const apps, batch = "apps", "batch"
+	pod := []string{keySpec}
+	template := []string{keySpec, "template", keySpec}
+	jobTemplate := slices.Concat([]string{keySpec, "jobTemplate"}, template)
+	return map[string]workload{
+		"Pod":                   {"", pod},
+		"ReplicationController": {"", template},
+		"Deployment":            {apps, template},
+		"StatefulSet":           {apps, template},
+		"DaemonSet":             {apps, template},
+		"ReplicaSet":            {apps, template},
+		"Job":                   {batch, template},
+		"CronJob":               {batch, jobTemplate},
+	}
+}()
 
 // DriverKind names an operator-built driver image whose tag the operator
 // completes on each node: DriverKindGPU (GPU Operator) as

@@ -32,6 +32,9 @@
 //   - ExtractImageSetFromYAML does the same but keeps operator-built driver
 //     descriptors apart, and DriverImage.Qualify completes their tag with the
 //     node OS (and architecture) the operator appends.
+//   - ExtractContainerImagesFromYAML returns only the images of the
+//     containers and init containers of core workload objects, such as a
+//     Deployment or a Job.
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its

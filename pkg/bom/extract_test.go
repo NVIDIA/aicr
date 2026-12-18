@@ -1718,3 +1718,214 @@ spec:
 		t.Errorf("ExtractImageSetFromYAML() error = %v, want invalid structured image descriptor", err)
 	}
 }
+
+func TestExtractContainerImagesFromYAML(t *testing.T) {
+	tests := []struct {
+		name     string
+		data     string
+		want     []string
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string           // substring of the error, when set
+	}{
+		{name: "containers and init containers of a workload", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: example.com/op/init:1.0.0}]
+      containers:
+      - {name: op, image: example.com/op/operator:1.0.0}
+      - {name: sidecar, image: example.com/op/operator:1.0.0}
+`, want: []string{"example.com/op/init:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "pod spec nested in a CronJob", data: `kind: CronJob
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers: [{name: job, image: example.com/op/job:1.0.0}]
+`, want: []string{"example.com/op/job:1.0.0"}},
+		{name: "image outside a container", data: `kind: ConfigMap
+data:
+  image: example.com/op/operator:0.9.0
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:1.0.0
+        env: [{name: INIT_IMAGE, value: example.com/op/init:1.0.0}]
+        args: [--helper-image=example.com/op/helper:1.0.0]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "container list in a CRD schema default", data: `kind: CustomResourceDefinition
+spec:
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            default:
+              template:
+                spec:
+                  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "container list in a custom resource", data: `apiVersion: example.com/v1
+kind: Example
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "workloads by API group, and custom resources named like them", data: `apiVersion: v1
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/pod:1.0.0}]
+---
+apiVersion: batch/v1
+kind: Job
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/job:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/custom:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: DeploymentList
+items:
+- spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/custom-item:1.0.0}]
+---
+apiVersion: v1
+kind: List
+items:
+- apiVersion: apps/v1
+  kind: DaemonSet
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/daemon:1.0.0}]
+- apiVersion: apps/v1
+  kind: Job
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/wrong-group:1.0.0}]
+`, want: []string{"example.com/op/daemon:1.0.0", "example.com/op/job:1.0.0", "example.com/op/pod:1.0.0"}},
+		{name: "workload in the items of a custom resource, which Helm creates as its own object", data: `apiVersion: example.com/v1
+kind: Fleet
+items:
+- apiVersion: apps/v1
+  kind: Deployment
+  metadata: {name: op}
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "StatefulSet, ReplicaSet and ReplicationController", data: `apiVersion: apps/v1
+kind: StatefulSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/stateful:1.0.0}]
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/replica:1.0.0}]
+---
+apiVersion: v1
+kind: ReplicationController
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/controller:1.0.0}]
+`, want: []string{"example.com/op/controller:1.0.0", "example.com/op/replica:1.0.0", "example.com/op/stateful:1.0.0"}},
+		{name: "container image a number", data: `kind: Pod
+spec:
+  containers: [{name: op, image: 1.5}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Pod"},
+		{name: "pod spec that is not a mapping", data: `kind: Deployment
+spec:
+  template: [a]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Deployment"},
+		{name: "container name or image null or absent", data: `kind: Pod
+spec:
+  containers:
+  - {name: null, image: example.com/op/unnamed:1.0.0}
+  - {image: example.com/op/nameless:1.0.0}
+  - {name: sidecar, image: example.com/op/sidecar:1.0.0}
+`, want: []string{"example.com/op/sidecar:1.0.0"}},
+		{name: "named container with a null image", data: "kind: Pod\nspec:\n  containers: [{name: op, image: null}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
+		{name: "named container with no image", data: "kind: Pod\nspec:\n  containers: [{name: helper}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container helper has no image"},
+		{name: "init container with an empty image", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: ""}]
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Deployment container init has no image"},
+		{name: "container whose image is only blanks", data: "kind: Pod\nspec:\n  containers: [{name: op, image: \"  \"}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
+		{name: "document the reader refuses", data: "apiVersion: v1\nspec: {}\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "a rendered manifest document names no kind"},
+		{name: "List item whose apiVersion does not parse, an error for a workload only", data: `apiVersion: v1
+kind: List
+items:
+- {apiVersion: a/b/c, kind: ConfigMap, data: {image: example.com/op/ignored:1.0.0}}
+- apiVersion: a/b/c
+  kind: Pod
+  spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse the apiVersion of a Pod"},
+		{name: "image with no tag or registry, and a padded one", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - {name: op, image: docker.io/acme/operator:1.0.0}
+      - {name: shadow, image: acme/operator}
+      - {name: helper, image: " example.com/op/helper:1.0.0 "}
+`, want: []string{"acme/operator", "docker.io/acme/operator:1.0.0", "example.com/op/helper:1.0.0"}},
+		{name: "no workload", data: "kind: ConfigMap\ndata: {a: b}\n"},
+		{name: "workload with no pod spec", data: "kind: Deployment\nmetadata: {name: op}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ExtractContainerImagesFromYAML([]byte(tt.data))
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExtractContainerImagesFromYAML() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ExtractContainerImagesFromYAML() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

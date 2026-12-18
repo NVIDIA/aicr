@@ -362,11 +362,13 @@ func helmChartInput(repoRoot string, c component, values map[string]any) (helm.C
 }
 
 // surveyComponent renders the component's chart (if any) and walks its
-// embedded manifests directory, returning the union of image refs and the
-// images its images.yaml declares. It fails when that file has no entry for
-// the surveyed version, or when the chart renders without a warning and a
-// declared template does not resolve to its image or the entry's rendered
-// list does not match the render.
+// embedded manifests directory, returning the union of image refs, the
+// rendered container images of a manifest component with an images.yaml, and
+// the images its images.yaml declares. It fails when that file has no entry for
+// the surveyed version, or, for a manifest component, for an operator image
+// its manifests deploy. It also fails when the chart renders without a
+// warning and a declared template does not resolve to its image or the
+// entry's rendered list does not match the render.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -453,9 +455,19 @@ func surveyComponent(
 		images[i] = struct{}{}
 	}
 
-	declared, err := readDeclaredImages(repoRoot, c, version)
+	var containerImages []string
+	declared, err := readDeclaredImages(repoRoot, c, version, func() ([]string, error) {
+		var renderErr error
+		containerImages, renderErr = manifestContainerImages(repoRoot, c, manifests)
+		return containerImages, renderErr
+	})
 	if err != nil {
 		return res, err
+	}
+	// A value can supply a declared operator's image, which the unrendered
+	// scan above cannot see.
+	for _, i := range containerImages {
+		images[i] = struct{}{}
 	}
 	if rendered {
 		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
