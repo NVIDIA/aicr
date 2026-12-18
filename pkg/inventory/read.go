@@ -204,12 +204,14 @@ type Result struct {
 	// namespace's unstamped record supplied. A component with no chosen
 	// install is never named here, because every candidate was unproven
 	// then and unproven records carry no stamp annotations. An Argo CD
-	// Application carries no stamp and never appears here, and a Helm
-	// release installed before stamping shipped has none either: absence
-	// proves only that this read found no stamp recorded as AICR's. Nil
-	// when no chosen record is stamped and no same-namespace stamped
-	// folder counts beside it; a component whose stamped records were all
-	// passed over is named in PassedOverStamped instead.
+	// Application carries no stamp and never appears here, a Helm
+	// release installed before stamping shipped has none either, and
+	// neither does an upstream chart a bundle installs directly:
+	// absence proves only that this read found no stamp recorded as
+	// AICR's. Nil when no chosen record is stamped and no
+	// same-namespace stamped folder counts beside it; a component whose
+	// stamped records were all passed over is named in
+	// PassedOverStamped instead.
 	Stamped map[string]bool
 
 	// PassedOverStamped names, per component, stamped records attributed
