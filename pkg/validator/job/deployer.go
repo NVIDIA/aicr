@@ -77,6 +77,10 @@ type Config struct {
 	ImageTagOverride string
 	// ComponentRefs are resolved recipe components, used for dependencyAffinity resolution.
 	ComponentRefs []recipe.ComponentRef
+	// ExcludeControlPlaneNodes requires the validator pod to schedule on a
+	// node without defaults.ControlPlaneNodeLabelKey. Set it only after
+	// observing a Ready, schedulable node that lacks the label.
+	ExcludeControlPlaneNodes bool
 
 	// LogReader reads a finished validator container's stdout. Nil selects
 	// pod.GetPodLogs; tests substitute a reader because envtest runs no
@@ -101,6 +105,14 @@ type Deployer struct {
 	// deleting the pod on activeDeadlineSeconds expiry, when the pod can no
 	// longer be listed.
 	lastTerminated *corev1.Pod
+	// jobFailed records whether the Job ended with Failed=True when
+	// WaitForCompletion last returned without error.
+	jobFailed bool
+	// extractedPod is the pod ExtractResult last read the check's outcome
+	// from, nil when no pod was found. extractedPodErr is set instead when
+	// the lookup failed, so the pod's absence is not established.
+	extractedPod    *corev1.Pod
+	extractedPodErr error
 	// resultNonce is the v1.ResultNonceEnv value DeployJob gave the Job's
 	// validator container. Image and platform lines are recorded only from
 	// logs whose stamp carries it. Empty until DeployJob runs. While empty, no
@@ -147,6 +159,9 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 	)
 	if err != nil {
 		return err
+	}
+	if d.config.ExcludeControlPlaneNodes {
+		requireNonControlPlaneNode(plan.Affinity)
 	}
 
 	// Use the job name from the plan
@@ -397,6 +412,7 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 			d.lastTerminated = last
 		}
 	}()
+	d.jobFailed = false
 	jobStart := d.jobStart
 	for {
 		// pod.WaitForJobTerminal already returns structured errors with proper
@@ -405,8 +421,9 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 		// a resync failure retrying cannot fix), ErrCodeCanceled on operator
 		// abort, ErrCodeInternal otherwise. Propagate as-is so callers can tell an outage from a slow check.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
-		_, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
+		terminal, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
 		if err == nil {
+			d.jobFailed = jobConditionTrue(terminal, batchv1.JobFailed)
 			return nil
 		}
 		rebased, ok := d.rebasedJobStart(ctx, err, jobStart, timeout)
@@ -460,4 +477,60 @@ func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart 
 // pod.WaitForJobPodsTermination.
 func (d *Deployer) WaitForPodTermination(ctx context.Context) error {
 	return pod.WaitForJobPodsTermination(ctx, d.config.Clientset, d.config.Namespace, d.jobName)
+}
+
+// KilledBeforeTeardown reports whether the Job WaitForCompletion last waited
+// for ended Failed because its validator pod was killed rather than exiting
+// on its own, so the check's own teardown cannot be assumed to have run. It
+// classifies the pod ExtractResult last read and makes no API call. The pod
+// counts as killed when it is confirmed that no terminated validator
+// container is recorded, when the validator container was OOMKilled or
+// exited with code 137 (SIGKILL), or when the pod was evicted. It is false for
+// a Complete Job, for a wait that returned an error, and for a check that
+// exited on its own, even on a pod marked as a disruption target. When
+// ExtractResult's pod lookup failed, it returns false and that error, since
+// the pod's fate is unknown.
+func (d *Deployer) KilledBeforeTeardown() (bool, error) {
+	if !d.jobFailed {
+		return false, nil
+	}
+	if d.extractedPodErr != nil {
+		return false, errors.Wrap(errors.ErrCodeInternal, "failed to read the validator pod's termination record", d.extractedPodErr)
+	}
+	return validatorKilled(d.extractedPod), nil
+}
+
+// exitCodeSIGKILL is a container's exit code after SIGKILL (128+9).
+const exitCodeSIGKILL int32 = 137
+
+// validatorKilled reports whether p's validator container was killed instead
+// of exiting on its own. p is nil only when no pod is recorded at all (its
+// node was lost, or the pod was removed before the kubelet reported an exit).
+// It was killed when p is nil or has no terminated validator container, when
+// the container was OOMKilled or exited with SIGKILL's code, or when p was
+// evicted. Any other exit, a caught or uncaught SIGTERM included, ended on
+// its own. A DisruptionTarget condition is not consulted: it can linger on a
+// pod whose disruption never happened, and a recorded exit is the stronger
+// evidence; a disrupted pod that never reported an exit has no record.
+func validatorKilled(p *corev1.Pod) bool {
+	cs, found := pod.ContainerStatus(p, ValidatorContainerName)
+	if !found || cs.State.Terminated == nil {
+		return true
+	}
+	t := cs.State.Terminated
+	return t.Reason == containerReasonOOMKilled || t.ExitCode == exitCodeSIGKILL ||
+		p.Status.Reason == podReasonEvicted
+}
+
+// jobConditionTrue reports whether job carries condType with status True.
+func jobConditionTrue(job *batchv1.Job, condType batchv1.JobConditionType) bool {
+	if job == nil {
+		return false
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Type == condType && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
 }

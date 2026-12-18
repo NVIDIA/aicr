@@ -19,7 +19,8 @@ on:
     # Weekly on Thursday at 6:00 AM UTC. Every run reports the full HIGH+
     # set in its scan-* artifacts, carried-over findings included -- an open
     # vulnerability keeps being reported until it is fixed or VEX-suppressed.
-    # The Slack message summarizes it (tools/vuln-scan-summary).
+    # The Slack message carries only counts; the run's job summary, which it
+    # links, lists every finding (tools/vuln-scan-summary).
     - cron: '0 6 * * 4'
   workflow_dispatch:
     inputs:
@@ -308,18 +309,23 @@ jobs:
   # =============================================================================
 
   scan:
-    name: Scan (${{ matrix.image }})
+    name: Scan (${{ matrix.name || matrix.image }})
     # The two NVSentinel NCCL check images (matrix.large) need about 28 GiB
     # while grype catalogs them (#3249). A 16 GiB ubuntu-24.04 runner runs out
     # of memory and gets killed with a shutdown signal; linux-amd64-cpu16
-    # (NVIDIA self-hosted, 61 GiB) holds it in RAM.
+    # (NVIDIA self-hosted, 61 GiB) holds it in RAM. The NVCRE workload images
+    # (#3511), 5-10 GiB compressed against the NCCL images' 12, take the same
+    # runner.
     runs-on: ${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}
     needs: [build-ko, docker-manifest]
     # 30, not 15: the NCCL check images take about five minutes on cpu16 but
     # ten or more wherever they get less memory, and a slow registry pull
     # adds to either. Matrix jobs get their own runner, so the larger budget
-    # costs nothing for the images that finish in two.
-    timeout-minutes: 30
+    # costs nothing for the images that finish in two. The NVCRE PyTorch legs
+    # (8.5-10.3 GiB, close to the NCCL check images, and never timed) set a
+    # provisional timeout_minutes: 60; the nccl-tests legs (5-6 GiB) keep 30.
+    # Change either only from a measured run, keeping headroom for a slow pull.
+    timeout-minutes: ${{ matrix.timeout_minutes || 30 }}
     permissions:
       contents: read
       packages: read
@@ -464,7 +470,7 @@ jobs:
           # AICR's own pins in recipes/components/{psmdb-operator,nvsentinel-mongodb};
           # TestRemediationImagesPinnedEverywhere fails if these drift apart.
           - image: docker.io/percona/percona-server-mongodb-operator
-            tag: 1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a
+            tag: 1.24.0@sha256:3175d33bdf68922a694947cf200180fe99b329361255a7553c78ede9c9654af3
           - image: docker.io/percona/percona-server-mongodb
             tag: 8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97
           - image: docker.io/percona/mongodb_exporter
@@ -480,7 +486,45 @@ jobs:
           # not move with defaultVersion. Digest-pinned, so the tag is only
           # there to read; grype resolves the digest.
           - image: docker.io/library/busybox
-            tag: 1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+            tag: 1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          # NVCRE certification workload images (#3511): every image in
+          # recipes/components/nvcre/workload-images*.yaml. NVCRE compiles its
+          # workload catalog into the manager, so no rendered manifest names
+          # them. Keep these repositories out of the image list above: an
+          # include whose image is listed amends that leg, so two tags of one
+          # repository would collapse into one. Each distinct
+          # repository:tag@digest gets exactly one include-only leg, which sets
+          # name (<repository basename>-<tag without the digest>) to keep the
+          # jobs and result files apart, closure: nvcre (the marker
+          # TestWeeklyScanCoversWorkloadClosures reads) and large: true; the
+          # PyTorch legs also set timeout_minutes: 60 (see timeout-minutes). The
+          # gb300 workloads run on arm64, but grype resolves each digest to
+          # linux/amd64 here, as for every other leg. That test fails if these
+          # drift from the closures: after `make nvcre-closure`, give every
+          # closure image such a leg and remove any leg whose image no closure
+          # records any more.
+          - image: nvcr.io/nvidia/pytorch
+            name: pytorch-25.08-py3
+            tag: 25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb
+            closure: nvcre
+            large: true
+            timeout_minutes: 60
+          - image: nvcr.io/nvidia/pytorch
+            name: pytorch-26.01-py3
+            tag: 26.01-py3@sha256:38ed2ecb2c16d10677006d73fb0a150855d6ec81db8fc66e800b5ae92741007e
+            closure: nvcre
+            large: true
+            timeout_minutes: 60
+          - image: public.ecr.aws/hpc-cloud/nccl-tests
+            name: nccl-tests-cuda12.8.1-efa1.43.2-ofiv1.16.3-ncclv2.27.7-1-testsv2.16.9
+            tag: cuda12.8.1-efa1.43.2-ofiv1.16.3-ncclv2.27.7-1-testsv2.16.9@sha256:6cabd2c0c37bfa09921912919b747d3b804298966e28e301dbfefc5c7dd3bfe2
+            closure: nvcre
+            large: true
+          - image: public.ecr.aws/hpc-cloud/nccl-tests
+            name: nccl-tests-cuda13.1.2-efa1.50.0-ofiv1.21.1-ncclv2.31.2-1-testsv2.20.0
+            tag: cuda13.1.2-efa1.50.0-ofiv1.21.1-ncclv2.31.2-1-testsv2.20.0@sha256:d6e0dfcb291f8c931a7c38420a13667ae0d9b83a32e667a91ec768e96dc4a4bb
+            closure: nvcre
+            large: true
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -540,10 +584,14 @@ jobs:
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          SCAN_NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
           JSON_FILE="${{ steps.scan.outputs.json }}"
-          SHORT_NAME="${IMAGE##*/}"
+          # matrix.name, set on every NVCRE leg, replaces the repository
+          # basename: the two pytorch legs share one, as do the two nccl-tests
+          # legs.
+          SHORT_NAME="${SCAN_NAME:-${IMAGE##*/}}"
           mkdir -p scan-results
           OUT="scan-results/${SHORT_NAME}.txt"
 
@@ -681,10 +729,16 @@ jobs:
             INCOMPLETE_COUNT=$((INCOMPLETE_COUNT + 1))
           done <<< "${INCOMPLETE}"
 
-          # One line per image with findings, naming its first five distinct
-          # advisory IDs; the clean images collapse into one line. The full
-          # lists stay in the run's scan-* artifacts.
+          # The message counts each kind and names no image, so its length
+          # does not grow with the findings. The per-image counts and every
+          # critical and high advisory go to the job summary, which the
+          # message links, written before the post so a Slack failure cannot
+          # lose them.
           RESULTS=$(tools/vuln-scan-summary scan-results <<< "${INCOMPLETE}")
+          {
+            printf '## Vulnerability Scan: %s (%s)\n\n' "${TIMESTAMP}" "${SHORT_SHA}"
+            tools/vuln-scan-summary --markdown scan-results <<< "${INCOMPLETE}"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
           # Notify when critical or high vulnerabilities are found, or when
           # a scan did not complete and its image went unchecked.
@@ -697,8 +751,8 @@ jobs:
           MESSAGE=$(printf 'Vulnerability Scan: %s (%s)\n%s\n<%s|Full findings in the run>' \
             "${TIMESTAMP}" "${SHORT_SHA}" "${RESULTS}" "${RUN_URL}")
 
-          # Always echo the message so the run logs carry the findings,
-          # then post to Slack only when enabled for this trigger.
+          # Always echo the message so the run logs carry the counts, then
+          # post to Slack only when enabled for this trigger.
           echo "${MESSAGE}"
 
           if [[ "${POST_SLACK}" != "true" ]]; then

@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 func TestSystemNamespacesPattern(t *testing.T) {
@@ -113,9 +114,18 @@ func TestApply(t *testing.T) {
 		{name: "custom drain owning every node",
 			values:     on(map[string]any{"customDrain": map[string]any{"enabled": true}}),
 			wantSystem: generated, wantUserAbsent: true},
+		{name: "custom drain enabled by a non-bool value owning every node",
+			values:     on(map[string]any{"customDrain": map[string]any{"enabled": "true"}}),
+			wantSystem: generated, wantUserAbsent: true},
 		{name: "custom drain scoped by nodeSelector",
 			values:     on(map[string]any{"customDrain": map[string]any{"enabled": true, "nodeSelector": "scheduler=slurm"}}),
 			wantSystem: generated, wantUser: defaultScope},
+		{name: "custom drain scoped by a non-string nodeSelector",
+			values:     on(map[string]any{"customDrain": map[string]any{"enabled": true, "nodeSelector": map[string]any{"scheduler": "slurm"}}}),
+			wantSystem: generated, wantUser: defaultScope},
+		{name: "custom drain with an empty non-string nodeSelector owns every node",
+			values:     on(map[string]any{"customDrain": map[string]any{"enabled": true, "nodeSelector": map[string]any{}}}),
+			wantSystem: generated, wantUserAbsent: true},
 		{name: "custom drain off",
 			values:     on(map[string]any{"customDrain": map[string]any{"enabled": false}}),
 			wantSystem: generated, wantUser: defaultScope},
@@ -136,11 +146,11 @@ func TestApply(t *testing.T) {
 				}
 				return
 			}
-			system, _ := component.GetValueByPath(tt.values, SystemNamespacesPath)
+			system, _ := valuepath.Get(tt.values, SystemNamespacesPath)
 			if system != tt.wantSystem {
 				t.Errorf("systemNamespaces = %v, want %v", system, tt.wantSystem)
 			}
-			user, present := component.GetValueByPath(tt.values, UserNamespacesPath)
+			user, present := valuepath.Get(tt.values, UserNamespacesPath)
 			if tt.wantUserAbsent {
 				if present {
 					t.Errorf("userNamespaces = %v, want absent", user)

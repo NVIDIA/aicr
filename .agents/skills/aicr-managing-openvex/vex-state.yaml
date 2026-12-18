@@ -61,7 +61,26 @@
 # only in a PR is a check nobody runs.
 deferred_verifications: []
 
-known_negatives: []
+known_negatives:
+  - id: nvsentinel-bump-does-not-clear-file-server-images
+    checked: 2026-12-17
+    result: >-
+      No nvsentinel defaultVersion bump clears the HIGH+ findings on the
+      log-collector file server's two images, so the remedy the
+      nvsentinel-image-cves-are-a-version-bump exclusion names does not reach
+      them (the no-statement decision itself still holds). NVSentinel main
+      still defaults incluster-file-server to
+      docker.io/bitnamilegacy/nginx:1.27.2-debian-12-r2, from Bitnami's frozen
+      archive that is never rebuilt, and to
+      quay.io/martinhelmich/prometheus-nginxlog-exporter:v1.10.0, whose
+      upstream last released v1.11.0 in July 2023. Weekly run 49989135229
+      measured nginx at 53 critical / 149 high and the exporter at 4 / 40.
+      Raised upstream as NVIDIA/NVSentinel#2797.
+    invalidated_by: >-
+      an NVSentinel release whose incluster-file-server `image` or
+      `metrics.image` default is no longer one of these two (NVSentinel#2797
+      closing is the likely signal); then bump nvsentinel, move the two scan
+      matrix tags in vuln-scan-images.yaml with it, and re-check
 
 deliberate_exclusions:
   - id: arm64-aiperf-bench-is-never-scanned

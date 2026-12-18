@@ -15,12 +15,12 @@
 package component
 
 import (
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/valuepath"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -292,7 +292,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			},
 			paths: []string{"controller.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				got, _ := GetValueByPath(values, "controller.tolerations")
+				got, _ := valuepath.Get(values, "controller.tolerations")
 				list, _ := got.([]any)
 				if len(list) != 2 {
 					t.Fatalf("expected 2 tolerations, got %d (%v)", len(list), list)
@@ -315,7 +315,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			},
 			paths: []string{"daemonsets.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				got, _ := GetValueByPath(values, "daemonsets.tolerations")
+				got, _ := valuepath.Get(values, "daemonsets.tolerations")
 				list, _ := got.([]any)
 				if len(list) != 1 {
 					t.Fatalf("expected 1 toleration, got %d (%v)", len(list), list)
@@ -334,7 +334,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			},
 			paths: []string{"controller.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				got, _ := GetValueByPath(values, "controller.tolerations")
+				got, _ := valuepath.Get(values, "controller.tolerations")
 				list, ok := got.([]any)
 				if !ok || len(list) != 1 {
 					t.Fatalf("expected scalar to be replaced with 1-item slice, got %T: %v", got, got)
@@ -357,7 +357,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			},
 			paths: []string{"controller.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				got, _ := GetValueByPath(values, "controller.tolerations")
+				got, _ := valuepath.Get(values, "controller.tolerations")
 				list, _ := got.([]any)
 				if len(list) != 2 {
 					t.Fatalf("expected 2 tolerations (existing + one new), got %d (%v)", len(list), list)
@@ -383,7 +383,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			},
 			paths: []string{"controller.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				got, _ := GetValueByPath(values, "controller.tolerations")
+				got, _ := valuepath.Get(values, "controller.tolerations")
 				list, _ := got.([]any)
 				if len(list) != 1 {
 					t.Fatalf("expected the YAML-decoded entry to count as present, got %d (%v)", len(list), list)
@@ -396,7 +396,7 @@ func TestAppendTolerationsOverrides(t *testing.T) {
 			tolerations: nil,
 			paths:       []string{"controller.tolerations"},
 			verify: func(t *testing.T, values map[string]any) {
-				if _, found := GetValueByPath(values, "controller.tolerations"); found {
+				if _, found := valuepath.Get(values, "controller.tolerations"); found {
 					t.Error("expected no path written when tolerations is empty")
 				}
 			},
@@ -1047,102 +1047,6 @@ type MultiSegmentTestStruct struct {
 	ManagerMemoryRequest string
 }
 
-func TestGetValueByPath(t *testing.T) {
-	tests := []struct {
-		name   string
-		target map[string]any
-		path   string
-		want   any
-		found  bool
-	}{
-		{
-			name:   "top-level key",
-			target: map[string]any{"clusterName": "prod"},
-			path:   "clusterName",
-			want:   "prod",
-			found:  true,
-		},
-		{
-			name: "nested key",
-			target: map[string]any{
-				"driver": map[string]any{
-					"version": "580.105.08",
-				},
-			},
-			path:  "driver.version",
-			want:  "580.105.08",
-			found: true,
-		},
-		{
-			name: "deeply nested key",
-			target: map[string]any{
-				"network": map[string]any{
-					"subnet": map[string]any{
-						"id": "subnet-123",
-					},
-				},
-			},
-			path:  "network.subnet.id",
-			want:  "subnet-123",
-			found: true,
-		},
-		{
-			name:   "missing top-level key",
-			target: map[string]any{"other": "value"},
-			path:   "missing",
-			want:   nil,
-			found:  false,
-		},
-		{
-			name: "missing intermediate key",
-			target: map[string]any{
-				"driver": map[string]any{
-					"version": "580",
-				},
-			},
-			path:  "driver.missing.field",
-			want:  nil,
-			found: false,
-		},
-		{
-			name: "intermediate is not a map",
-			target: map[string]any{
-				"driver": "scalar-value",
-			},
-			path:  "driver.version",
-			want:  nil,
-			found: false,
-		},
-		{
-			name: "value is a map",
-			target: map[string]any{
-				"driver": map[string]any{
-					"config": map[string]any{"a": "b"},
-				},
-			},
-			path:  "driver.config",
-			want:  map[string]any{"a": "b"},
-			found: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, found := GetValueByPath(tt.target, tt.path)
-			if found != tt.found {
-				t.Errorf("GetValueByPath() found = %v, want %v", found, tt.found)
-			}
-			if !tt.found {
-				return
-			}
-			// Use fmt.Sprintf for comparison to handle map types
-			if fmt.Sprintf("%v", got) != fmt.Sprintf("%v", tt.want) {
-				t.Errorf("GetValueByPath() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestRemoveValueByPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1186,18 +1090,24 @@ func TestRemoveValueByPath(t *testing.T) {
 			},
 		},
 		{
+			name:    "remove key two levels down",
+			target:  map[string]any{"a": map[string]any{"b": map[string]any{"c": 1, "d": 2}}},
+			path:    "a.b.c",
+			removed: true,
+			verify: func(t *testing.T, m map[string]any) {
+				b := m["a"].(map[string]any)["b"].(map[string]any)
+				if _, ok := b["c"]; ok {
+					t.Error("a.b.c should have been removed")
+				}
+				if b["d"] != 2 {
+					t.Error("a.b.d should still exist")
+				}
+			},
+		},
+		{
 			name:    "missing top-level key",
 			target:  map[string]any{"other": "value"},
 			path:    "missing",
-			removed: false,
-			verify:  func(t *testing.T, m map[string]any) {},
-		},
-		{
-			name: "missing intermediate key",
-			target: map[string]any{
-				"driver": map[string]any{"version": "580"},
-			},
-			path:    "missing.version",
 			removed: false,
 			verify:  func(t *testing.T, m map[string]any) {},
 		},
@@ -1477,7 +1387,7 @@ func TestSetValueByPath(t *testing.T) {
 			path:   "network.subnet.id",
 			value:  "subnet-123",
 			verify: func(t *testing.T, m map[string]any) {
-				val, found := GetValueByPath(m, "network.subnet.id")
+				val, found := valuepath.Get(m, "network.subnet.id")
 				if !found || val != "subnet-123" {
 					t.Errorf("got %v (found=%v), want subnet-123", val, found)
 				}

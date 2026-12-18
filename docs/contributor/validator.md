@@ -210,6 +210,19 @@ per run. Per-phase containers are built from
 | `conformance` | Workload-specific requirements | DRA, gang scheduling, autoscaling |
 | `performance` | Cluster meets perf thresholds | NCCL bandwidth, AIPerf TTFT p99 |
 
+A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
+and the default run never include it, `--phase scale` must be the only phase,
+and a recipe opts in with `validation.scale.checks`. A scale check resolves to
+a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
+image or Job in this release. `Validator.PreflightScale` resolves the contract
+(opt-in, entry match, entry rules, enabled component references, and
+`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
+`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+`ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
+that retries an unavailable cluster must not retry it. `--no-cluster` reports
+the selected scenarios as skipped.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before
@@ -593,7 +606,7 @@ restore stop-on-first-failure behavior for cost-sensitive runs.
 is **not** a container-per-validator phase. Readiness runs as
 inline constraint evaluation in
 `pkg/validator/validator.go::checkReadiness` before any phase
-container is scheduled — see [Constraints](#constraints-declarative)
+container is scheduled (every phase except `scale`, which skips it) — see [Constraints](#constraints-declarative)
 above for how the evaluator works.
 
 ### Quick start
@@ -1061,10 +1074,22 @@ continues.
 
 With an artifact inventory, this is the identity of the catalog before the
 bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
-not identify the inventory or the bindings, so do not read equal values as
-the same inventory. The recipe's `metadata.artifacts` records the inventory
-and bindings digests; the report does not. For which files the digest
-covers, see
+not identify the inventory or the bindings, so the report also records
+`results.environment.extra.artifacts`:
+
+- **`inventoryDigest`** and **`bindingsDigest`** are taken from the
+  provider's artifact provenance, so they equal the recipe's
+  `metadata.artifacts` values for a recipe resolved under the same
+  inventory and bindings.
+- **Two runs over one base catalog** with different inventories or bindings
+  report the same `catalog` and different `artifacts`.
+- **Without an active inventory** `artifacts` is absent, so the report is
+  unchanged.
+
+Minimal evidence keeps `artifacts` only beside a kept `catalog` and only
+when both values are sha256 digests (rule
+`ctrf.environment.extra.artifacts.bound`, policy `v16`). For which files the
+catalog digest covers, see
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ### Structured evidence that survives redaction
@@ -1589,13 +1614,13 @@ Raising either is a deliberate change to that page.
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
 while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is
 `c < 65m55s`: the envelope (`c` + 4m05s) plus the 30s result capture, the 90s
-pod termination wait and, when the wait failed, the 3m workload-namespace
-cleanup described below. The embedded catalog's longest check (65m) fits. The
+pod termination wait and, when the wait failed or the check's pod was killed,
+the 3m workload-namespace cleanup described below. The embedded catalog's longest check (65m) fits. The
 75m is a total budget shared with snapshot and setup work and any earlier
 checks in the same run, so `c < 65m55s` is a necessary per-check condition, not
 a guarantee the check fits in the remaining budget. A `--data` catalog override
 above that ceiling, run through the facade without its own deadline, can reach
-the facade cap during the workload-namespace cleanup of an abandoned check: the
+the facade cap during the workload-namespace cleanup of an abandoned or killed check: the
 check's verdict is already recorded, but the cleanup is cut short and the run
 ends with a deadline error. With `c` of 68m55s or more, the cap can expire
 before the check's verdict is recorded at all.
@@ -1624,10 +1649,29 @@ A namespace that carries the labels but not such a name is left in place and
 named in the check's message. Each delete is pinned to the listed UID, and
 transient API failures are retried within the 3m. The step does not run with
 `--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
-and the check's message says nothing about them. When
+and the check's message says nothing about them.
+
+The same cleanup runs when the wait succeeds but the Job ended `Failed`
+because its pod was killed rather than exiting on its own, since the check's
+teardown never ran then either. The orchestrator classifies the pod it already
+read to record the check's result, with no further API call, and only when the
+cleanup could run (no `--no-cleanup`, no cancellation, namespace not retained).
+It treats the pod as killed when any of these hold:
+
+- it is confirmed that no terminated validator container is recorded (no pod
+  remains, or its node was lost before the kubelet reported an exit);
+- the validator container was `OOMKilled` or exited with code 137 (SIGKILL);
+- the pod was `Evicted`.
+
+A check that exited non-zero on its own, a SIGTERM included, is left to clean
+up after itself, and a `Complete` Job never triggers the step. A
+`DisruptionTarget=True` condition is not a kill signal: it can linger on a pod
+whose disruption never happened, so the recorded exit decides. When the pod
+lookup failed, so the pod's fate is unknown, nothing is deleted: the run logs
+a warning naming the check and leaves the namespaces in place. When
 `AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
 inspection, its namespace is created without the run-ID label, so no abandoned
-check in the same run deletes it.
+or killed check in the same run deletes it.
 
 The outcome is appended to the check's CTRF message, whatever its status, and
 never changes the status. A refused List, Delete or Watch appends
@@ -1641,8 +1685,8 @@ The identity running `aicr validate` needs `list`, `watch` and `delete` on
 namespaces for this step. A caller holding only the Role documented for
 `--validator-service-account-name` does not have them. There the List is
 refused first with `Forbidden`, so nothing is deleted and no namespace can be
-named: the namespaces stay until someone deletes them, and the abandoned
-check's message ends with
+named: the namespaces stay until someone deletes them, and the abandoned or
+killed check's message ends with
 `workload namespace cleanup failed: <cause>`. When even the pod lookup fails
 after a failed wait, the message says
 `validator pod could not be read: <cause>` rather than claiming the pod never
@@ -1752,9 +1796,10 @@ point-in-time signal: with cleanup on, the validator deletes each Job right
 after its check — a foreground delete, so the Job stays visible, with a
 deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
-workload-namespace cleanup that follows a check whose wait failed and,
-between phases, the result ConfigMap write, the dependency-affinity scan and
-the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
+workload-namespace cleanup that follows a check whose wait failed or whose
+pod was killed and,
+between phases, the result ConfigMap write, the node lookup, the
+dependency-affinity scan and the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped
 candidates remain, lists the run-labeled Jobs and watches from the list's
 ResourceVersion for the settle window
@@ -1809,7 +1854,7 @@ return; this is one of the two CLAUDE.md-sanctioned uses of `Background()`.
 
 `pkg/validator/validator.go::checkReadiness` evaluates the recipe's
 top-level `constraints` plus any `validation.readiness.constraints`
-*before* any phase runs. A parse error or a failing constraint returns
+*before* any phase runs (a `--phase scale` run skips it). A parse error or a failing constraint returns
 `ErrCodeInvalidRequest` and aborts the entire run. **Do not** `slog.Warn; continue` on an evaluator
 error — that masquerades a broken validation YAML as a passing
 constraint, which is an explicit anti-pattern in CLAUDE.md.
@@ -2374,7 +2419,7 @@ components:
 | Field | Required | Notes |
 |-------|----------|-------|
 | `function` | yes | Must match a name registered in `pkg/bundler/validations/checks.go::init()` |
-| `severity` | yes | `error` stops the bundle; `warning` (the default for any unrecognized value) appends to the deployment notes; `info` logs only |
+| `severity` | no | `error` stops the bundle; `warning` (the default for an empty or unrecognized value) appends to the deployment notes and records a coded `bundle-info.yaml` warning; `info` logs only |
 | `conditions` | no | Keys are criteria fields from `pkg/recipe/criteria.go`. Empty = always runs |
 | `message` | no | Actionable detail appended to function output |
 
@@ -2390,7 +2435,7 @@ check — a returned `error` is never silently dropped:
 | Severity | Warnings become | Errors become |
 |----------|-----------------|---------------|
 | `error` | blocking errors | blocking errors |
-| `warning` | deployment notes | blocking errors |
+| `warning` | deployment notes and coded `bundle-info.yaml` warnings | blocking errors |
 | `info` | `slog.Info` only | `slog.Info` only |
 
 `info` is for an advisory that is true of a valid configuration — something the
@@ -2465,6 +2510,17 @@ type ValidationFunc func(
 1. Implement in `pkg/bundler/validations/checks.go` matching `ValidationFunc`.
 2. Register: `registerCheck("CheckMyCondition", CheckMyCondition)` in `init()`.
 3. Wire into a component's `validations:` block in `registry.yaml`.
+   A check wired at `warning` severity, or with an empty or unrecognized
+   one, also needs its own code: add the
+   constant and its `warningCatalog` description and map the function in
+   `builtInValidationCodes` (all in `pkg/bundler/warnings.go`), list the code
+   in `wantWarningCodes` and the function and code in the `builtIns` table of
+   `TestRecordValidationFindings` (both in `pkg/bundler/warnings_test.go`),
+   and add a row to
+   [Bundle warning codes](../user/bundling.md#bundle-warning-codes).
+   `TestStockWarningValidationsHaveCodes`, `TestWarningCatalog`,
+   `TestRecordValidationFindings` and `TestBundleWarningCodesDocumented` each
+   fail until their own part is done.
 4. Add a table-driven test in `checks_test.go` exercising every condition branch with synthetic `RecipeResult` and `bundlerConfig`. No cluster, no network.
 
 ### Common pitfalls

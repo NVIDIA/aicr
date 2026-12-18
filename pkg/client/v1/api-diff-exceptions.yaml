@@ -14,4 +14,13 @@
 
 # Intentional API compatibility breaks. Each entry is tied to the active release
 # baseline and must be removed when that baseline advances; stale entries fail the gate.
-acknowledgements: []
+acknowledgements:
+  - baseline: v1.5.0
+    issue: "#4445"
+    summary: Remove UpgradeCheckRequest.OperatorNamespace with the preview component it served.
+    rationale: >-
+      The field reads only state a preview component wrote, so RELEASE.md's
+      Deprecation Policy lets it go in the release that removes that component.
+      It is listed in docs/user/deprecations.md and the release notes.
+    incompatible_changes:
+      - "UpgradeCheckRequest.OperatorNamespace: removed"

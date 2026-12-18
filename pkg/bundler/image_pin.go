@@ -25,13 +25,15 @@ import (
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/valuepath"
 )
 
 // pinRenderedImage pins item.Image to dgst by writing each string of
 // item.PinValues(dgst) into values at its dotted path, creating missing
 // intermediate maps. item must come from bom.ParseDeclaredImages, which checks
 // its image and that its paths are well formed and overlap no other path of
-// the same or another item.
+// the same or another item, except where a launched item of the same image
+// has an identical pin, which writes the same value.
 // A path that is absent or holds a string, a number, a bool or null is written
 // whatever it held. It returns an ErrCodeInvalidRequest error naming the image,
 // and leaves values unchanged, when:
@@ -92,7 +94,7 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 	ancestors := map[uintptr]string{reflect.ValueOf(values).Pointer(): ""}
 	for _, path := range slices.Sorted(maps.Keys(pins)) {
 		// The writer replaces a map or a list at path with the string.
-		current, _ := component.GetValueByPath(values, path)
+		current, _ := valuepath.Get(values, path)
 		if kind := reflect.ValueOf(current).Kind(); kind == reflect.Map || kind == reflect.Slice || kind == reflect.Array {
 			return refuse(fmt.Sprintf("path %q holds a map or a list, not a value a pin can replace", path))
 		}
@@ -102,7 +104,7 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 			if path[i] != '.' {
 				continue
 			}
-			v, _ := component.GetValueByPath(values, path[:i])
+			v, _ := valuepath.Get(values, path[:i])
 			m, isMap := v.(map[string]any)
 			if !isMap {
 				continue

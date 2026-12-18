@@ -160,7 +160,8 @@ type ReportSourceHelm struct {
 	Unattributed int `json:"unattributed" yaml:"unattributed"`
 
 	// Unreadable is releases whose records could not be read, plus releases
-	// with records under both storage drivers, whose rows say dual-driver.
+	// with a well-formed record under each storage driver, whose rows say
+	// dual-driver.
 	Unreadable int `json:"unreadable" yaml:"unreadable"`
 
 	// Uninstalled is releases excluded because `helm uninstall
@@ -216,8 +217,8 @@ type ReportUnproven struct {
 	Namespace string `json:"namespace,omitempty" yaml:"namespace,omitempty"`
 
 	// Reason is "unreadable" for a record the read could not decode,
-	// "dual-driver" for a Helm release with records under both storage
-	// drivers, whose revisions cannot be compared, or "unplaced" for an
+	// "dual-driver" for a Helm release with a well-formed record under each
+	// storage driver, whose revisions cannot be compared, or "unplaced" for an
 	// Application matched by a prefixed name that deploys into none of the
 	// component's namespaces.
 	Reason string `json:"reason" yaml:"reason"`

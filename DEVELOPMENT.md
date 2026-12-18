@@ -17,8 +17,8 @@ alias aicrup='curl -sfL https://get.aicr.run | bash -s -- -d ~/.local/bin'
 #    instead, then: git remote add upstream https://github.com/NVIDIA/aicr.git
 git clone https://github.com/NVIDIA/aicr.git && cd aicr
 make tools-setup    # Install all required tools (first-time)
-make tools-update   # Upgrade existing tools to versions in .settings.yaml
-make tools-check    # Verify versions match .settings.yaml
+make tools-update   # Upgrade existing tools to the pinned versions
+make tools-check    # Verify versions match .go-version, go.mod and .settings.yaml
 
 # 2. Develop
 make test           # Run tests with race detector
@@ -189,7 +189,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 | Tool | Purpose | Installation |
 |------|---------|--------------|
-| **Go 1.27+** | Language runtime (exact CI toolchain pinned in `.go-version`) | [golang.org/dl](https://golang.org/dl/) |
+| **Go**, the exact version in `.go-version` | Language runtime. `make tools-check` warns on any other version | [golang.org/dl](https://golang.org/dl/) |
 | **make** | Build automation | Pre-installed on macOS; `apt install make` on Ubuntu/Debian |
 | **git** | Version control | Pre-installed on most systems |
 | **Docker** | Container builds | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
@@ -215,7 +215,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 | cosign | Artifact signing and attestation |
 | helmfile | Declarative Helm release management |
 
-This table is a summary — run `make tools-check` for the full pinned set from `.settings.yaml`.
+This table is a summary — run `make tools-check` for the full pinned set.
 
 ### Linux-Specific Setup
 
@@ -236,7 +236,7 @@ The docs checks (`make lint`, `make test`) need gawk: mawk, the default `awk` on
 
 ### Automated Setup (Recommended)
 
-The project uses `.settings.yaml` as a single source of truth for tool versions. This ensures consistency between local development and CI.
+The project pins the Go toolchain in `.go-version`, apidiff and go-licenses in `go.mod`, and every other tool in `.settings.yaml`. Local development and CI read the same pins, which keeps them consistent.
 
 ```bash
 # Install all required tools (first-time, interactive mode)
@@ -245,7 +245,7 @@ make tools-setup
 # Or skip prompts for CI/scripts
 AUTO_MODE=true make tools-setup
 
-# Upgrade existing tools to the pinned versions in .settings.yaml
+# Upgrade existing tools to the pinned versions
 # (run periodically — see "Keeping the toolchain in sync" below)
 make tools-update
 
@@ -272,20 +272,20 @@ grype                <pinned>        <installed>     ✓
 ko                   <pinned>        <installed>     ✓
 ...
 
-(Expected versions come from `.settings.yaml` — the single source of truth.)
+(The go row's expected version comes from `.go-version`, the apidiff and go-licenses rows' from `go.mod`, and every other row's from `.settings.yaml`.)
 
 Legend: ✓ = installed, ⚠ = version mismatch, ✗ = missing
 ```
 
 ### Version Management
 
-All tool versions are centrally managed in `.settings.yaml`, the single source of truth used by:
+The Go toolchain version is pinned in `.go-version`. The apidiff and go-licenses versions are pinned in `go.mod`, because both are built from this module. Every other tool version is managed in `.settings.yaml`. Together these files are the single source of truth used by:
 - `make tools-setup` - Local development setup (first-time install)
 - `make tools-update` - Upgrade existing tools to the pinned versions
 - `make tools-check` - Version verification
 - GitHub Actions CI - Ensures CI uses identical versions
 
-Edit `.settings.yaml` to update versions; changes propagate everywhere automatically.
+Edit `.go-version` to update Go, run `go get -tool <package>@<version>` to update apidiff or go-licenses, or edit `.settings.yaml` to update any other tool. Changes propagate everywhere automatically.
 
 ### Finalize Setup
 
@@ -305,15 +305,11 @@ make qualify
 
 ```
 aicr/
-├── api/                # OpenAPI spec and Operator API types
-├── charts/             # Helm charts
+├── api/                # OpenAPI spec and artifact schemas
 ├── cmd/
 │   ├── aicr/           # CLI binary
-│   ├── aicr-operator/  # AICR Operator manager
-│   ├── aicr-registry/  # Operator's in-cluster OCI registry
 │   ├── aicrd/          # API server binary
-│   ├── gate/           # Readiness-gate Chainsaw runner
-│   └── kubectl-aicr/   # kubectl plugin for Operator rollouts
+│   └── gate/           # Readiness-gate Chainsaw runner
 ├── demos/              # Guided demos and runbooks (GitHub-only)
 ├── docs/
 │   ├── contributor/    # System design docs (architecture)
@@ -343,8 +339,8 @@ aicr/
 └── validators/         # Validator checks (built into per-phase container images)
 ```
 
-Binaries live in `cmd/` (the `aicr` CLI, the `aicrd` API server, the Operator
-binaries, and the readiness-gate runner); business logic and the
+Binaries live in `cmd/` (the `aicr` CLI, the `aicrd` API server, and the
+readiness-gate runner); business logic and the
 collectors, recipe engine, snapshotter, bundler framework, and validator live in
 the `pkg/` subdirectories shown above. For per-package responsibilities, the data
 flow between them, and component-level design, see the architecture documentation
@@ -652,36 +648,6 @@ For the deployer matrix (Argo CD and Flux, OCI and Git source lanes), see [Deplo
 
 See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troubleshooting.
 
-## AICR Operator
-
-The opt-in AICR Operator lives in `cmd/aicr-operator`, `cmd/kubectl-aicr`, `api/operator`, `pkg/operator`, `charts/aicr-operator` and `tests/operator`. It runs AICR only as a pinned image: the `operator-boundary` depguard rule in `.golangci.yaml` rejects any import of another AICR package. Its pins live under `operator:` in `.settings.yaml`.
-
-Its unit and envtest suites run in `make test`. The targets below cover the rest; the kind suites need Docker, kind, Helm, yq and envsubst.
-
-| Command | Description |
-|---------|-------------|
-| `make operator-build` | Build `dist/aicr-operator` and `dist/kubectl-aicr` (development version, with the `aicr_operator_development` tag) |
-| `make generate` | Regenerate deep copies and CRDs after an API type change |
-| `make operator-check-generated` | Fail when generated code or CRDs are stale |
-| `make operator-aicr-pins` | Check that the `operator:` AICR pins in `.settings.yaml` agree, and that each pinned image is its release's: the GitHub release is published, the image's version tag resolves to the pinned digest, and the digest has SLSA provenance from the release's tag (`gh` signed in). Run it when adopting an AICR release; `make test` checks that the pins agree, that each pinned release's snapshot agent RBAC is captured in `pkg/operator/aicrjob/testdata/<release>/snapshot-rbac/` and granted by the chart, and that `operator.aicr_e2e` tests one release of each of the newest three AICR minors, none below the supported floor, so once three minors are tested, adopting a new minor drops the oldest; Operator E2E runs the whole check |
-| `make operator-envtest-floor` | CRD validation and chart suites on the Kubernetes floor |
-| `make operator-kind-up` / `operator-kind-up-floor` | Create the two-node `aicr-operator` kind cluster with an in-cluster registry |
-| `make operator-kind-down` | Delete it |
-| `make operator-e2e` | Run the pinned AICR images as operator-built Jobs |
-| `make operator-e2e-commit` | Run the same suite against `aicr` built from the commit (stamped `<operator.aicr_version>-next`), skipping the validation test that binds evidence to the pinned release validators |
-| `make operator-main-aicr-e2e` | Run the same suite against `aicr` built from the newest `main` commit whose validator images are published, with those validators, the validation test included. `main` is the last-fetched `upstream/main` when that remote exists, else `origin/main`; `AICR_MAIN_REF` overrides it |
-| `make operator-main-aicr-qualify` | Build a candidate that runs that `aicr` and qualify the upgrade to it from the newest published release (clean tree required; replaces `dist/candidate`) |
-| `make operator-skeleton` | Run the operator with the pinned Argo CD, one release end to end |
-| `make operator-candidate-deps` | Fetch every module the candidate build needs and build the pinned ko into `dist/tools`, so the build can then run with `GOPROXY=off` |
-| `CANDIDATE_VERSION=<version> make operator-candidate` | Build a release candidate of the current commit into `dist/candidate` (clean tree required) |
-| `make operator-candidate-verify` | Build the candidate twice and require identical bytes |
-| `make operator-qualify` | Fault-injection suite against `dist/candidate`, upgraded to `dist/candidate-next` |
-| `make operator-qualify-published` | Lifecycle scenarios from the newest published release (attestations verified), upgraded to `dist/candidate` |
-
-The operator accepts development settings (`development.bypassApprovals`, `development.skipDiscovery`) only when built with the `aicr_operator_development` build tag and without a release version. A plain `go build` or `ko build` refuses them. `ko` adds the tag when `AICR_OPERATOR_DEVELOPMENT=true`, which `make operator-skeleton` sets.
-
-The merge gate runs `make operator-check-generated` and `make operator-envtest-floor` on every push to `main`, and on pull requests that change `api/operator`, `pkg/operator`, `tests/operator`, `charts/aicr-operator`, the generator, the Go module or `.settings.yaml`. CI runs each kind suite on its own cluster. Locally, recreate the cluster between suites (`make operator-kind-down operator-kind-up`), or set `OPERATOR_ADOPT=1` to install over another suite's objects. Set `OPERATOR_E2E_REQUIRED=1` to make a suite fail, not skip, when no cluster is reachable. `make operator-qualify` needs both candidates, built as `.github/workflows/operator-e2e.yaml` builds them. `make operator-qualify-published` needs only `dist/candidate`, plus `gh` signed in to verify the published release's attestations. It picks the newest published, non-prerelease release; set `PUBLISHED_VERSION` to pin one (for example `PUBLISHED_VERSION=1.4.0`), or `PUBLISHED_BELOW` to stay older than a version, as the release does with its own tag; `PUBLISHED_DIR` (default `dist/published`) receives it. It sets `AICR_OPERATOR_QUALIFY_LIFECYCLE_ONLY=1`, which skips the qualify suite's fault scenarios: they test the installed release against this commit's code. Each side runs its own AICR, so the upgrade moves AICR as the chart defaults do, unless the candidate's AICR is older than the published release's, as when the `.settings.yaml` pin trails it; then both run the published release's. To move AICR forward as a release does, build the candidate with `CANDIDATE_AICR_VERSION`, `CANDIDATE_AICR_IMAGE` and `CANDIDATE_AICR_VALIDATOR_IMAGES` set to a newer release. `QUALIFY_KEEP_NEXT_AICR=1` keeps the candidate's own AICR whatever its version, as `make operator-main-aicr-qualify` does for AICR built from `main`, whose `<tag>-next` version sorts before its tag.
-
 ## Make Targets Reference
 
 ### Quality & Testing
@@ -771,7 +737,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 |--------|-------------|
 | `make tools-check` | Check tools and compare versions |
 | `make tools-setup` | Install all development tools (first-time) |
-| `make tools-update` | Upgrade existing tools to versions pinned in `.settings.yaml` |
+| `make tools-update` | Upgrade existing tools to the pinned versions |
 
 ### Utilities
 
@@ -790,7 +756,8 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows version mismatch | Run `make tools-update` to upgrade tools to versions pinned in `.settings.yaml` |
+| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it with `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting applies to every module you build, and `+auto` still lets a module whose `go.mod` needs a newer Go switch to it. It keeps selecting that version, even over a newer Go you install later, until you re-run it after a `.go-version` bump or undo it with `go env -u GOTOOLCHAIN`. A `GOTOOLCHAIN` exported in your shell overrides the setting, and `make tools-check` does not see that export, so remove it from your shell first |
+| `make tools-check` shows a version mismatch for another tool | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | Tests fail with race conditions | Ensure `context.Done()` is checked in loops |
 | Linter errors about `errors.Is()` | Use `errors.Is()` instead of `==` for error comparison |

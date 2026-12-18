@@ -82,6 +82,7 @@ jobs:
               # these Go sources; a regression must trigger the GPU conformance run.
               - 'pkg/validator/**'
               - 'pkg/recipe/**'
+              - 'pkg/valuepath/**'
               - 'pkg/cli/**'
               - 'cmd/aicr/**'
               - 'go.mod'

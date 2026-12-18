@@ -114,258 +114,6 @@ is removed in v2.0.0, per the
 **What to do.** Replace each `deployer:<key>` entry with the setting in the
 table, then confirm the bundle is unchanged.
 
-### The `--feature` flag and `evidence.cncf.features` key
-
-**Surface:** CLI, config file, Go SDK ·
-**Deprecated in:** the release that follows v1.2.0 · **Removed in:** the same release (entry moves to Removed when its tag lands)
-
-The `validate` command's `--feature` (`-f`) scoped the sections of the bash evidence
-collector that `--cncf-submission` ran. The collector was deleted when
-`aicr validate --phase conformance` became the only runner for CNCF AI
-conformance ([#3602](https://github.com/NVIDIA/aicr/issues/3602), ADR-007
-amendment): every conformance check the recipe declares runs, so there is no
-section list to scope: the recipe's `validation.conformance.checks` decides
-what runs, `--skip-check` already scopes a CI run by name, and a submission
-run refuses `--skip-check` on purpose. The flag is removed outright (the CLI
-reports it as an unknown flag), a config document that sets
-`spec.validate.evidence.cncf.features` does not load, and the Go SDK refuses a
-non-empty `CNCFCollectOptions.Features` with `INVALID_REQUEST`. The frozen v1
-surface owes notice before a removal; the removal shipped with the collector
-because the behavior the flag selected no longer exists, and it is recorded
-here for that reason.
-
-**What to do.** Drop the flag or key. To write the submission directory, pass
-`--cncf-submission --evidence-dir <dir>` with `spec.validate.evidence.cncf.vendor`
-in `--config`; see
-[CNCF submission evidence](validation.md#cncf-submission-evidence).
-
-### `--evidence-dir` without `--cncf-submission`
-
-**Surface:** CLI, config file ·
-**Deprecated in:** the release that follows v1.2.0 · **Removed in:** the same release (entry moves to Removed when its tag lands)
-
-`--evidence-dir` alone rendered the CNCF evidence pages from a conformance run
-that was not a submission. The ADR-007 amendment makes the two flags require
-each other (evidence is written only for a submission run), so `--evidence-dir`
-without `--cncf-submission`, and `spec.validate.evidence.cncf.dir` without
-`cncfSubmission: true`, are refused with `INVALID_REQUEST`
-([#3602](https://github.com/NVIDIA/aicr/issues/3602)).
-
-**What to do.** Add `--cncf-submission` (or `cncfSubmission: true`). The same
-checks run with the same verdicts; the run additionally adds the requirement
-aggregation to its exit status, see
-[Exit status of a submission run](validation.md#exit-status-of-a-submission-run).
-
-### `--cncf-submission` without `--recipe` or without the conformance phase
-
-**Surface:** CLI, config file ·
-**Deprecated in:** the release that follows v1.2.0 · **Removed in:** the same release (entry moves to Removed when its tag lands)
-
-A submission run used to accept no recipe: the collector detected the
-cluster's capabilities itself. The single runner selects the conformance
-checks from the recipe, so `--cncf-submission` without `--recipe` (or
-`spec.validate.input.recipe`) is refused with `INVALID_REQUEST`, as every
-other validate run already was. It is also refused when the `--phase`
-selection leaves the conformance phase out, since the evidence is rendered
-from that phase's checks and every requirement would otherwise read not
-tested ([#3602](https://github.com/NVIDIA/aicr/issues/3602)).
-
-**What to do.** Pass `--recipe <recipe.yaml>` (the deployed bundle's
-`bundle/recipe.yaml` is the usual input) and `--phase conformance` or
-`--phase all`.
-
-### `Client.CollectCNCFEvidence` argument contract
-
-**Surface:** Go SDK ·
-**Deprecated in:** the release that follows v1.2.0 · **Removed in:** the same release (entry moves to Removed when its tag lands)
-
-The signature is unchanged, and three documented semantics changed with the
-collector's removal ([#3602](https://github.com/NVIDIA/aicr/issues/3602)):
-
-- A nil `*RecipeResult`, documented as optional (the collector then detected
-  the cluster's capabilities), is refused with `ErrCodeInvalidRequest`: the
-  run selects its conformance checks from the recipe.
-- `CNCFCollectOptions.NoCluster`, documented as a test mode that reported
-  every section skipped, is refused with `ErrCodeInvalidRequest`: submission
-  evidence comes from checks that ran on a live cluster. The field is marked
-  `Deprecated`.
-- `CNCFEvidenceFeatures()` returns an empty slice instead of the nine feature
-  names, and is marked `Deprecated` together with
-  `CNCFCollectOptions.Features`, which is refused when non-empty (see the
-  entry above).
-
-The method is now the submission run itself: snapshot, the conformance phase
-the recipe declares, render, and the exit rule of
-`CNCFRequirementAggregate.Outcome`. Its cluster footprint is the CLI's, not
-the kubectl collector's: the snapshot agent runs privileged (hostPID,
-hostNetwork and host mounts for the GPU, SystemD and OS collectors) in
-`CNCFCollectOptions.Namespace` (default `aicr-validation`), and
-`ValidateState` creates per-run RBAC for the validator Jobs, a cluster-admin
-binding by default. A caller that needs a restricted agent or its own
-validator ServiceAccount composes `CollectSnapshot`, `ValidateState`,
-`MergeReports` and `RenderCNCFEvidenceWithResult` (or `WriteCNCFSubmission`)
-directly. `staticcheck`
-reports the deprecated members as `SA1019` at build time.
-
-**What to do.** Pass the recipe from `LoadRecipe` or `ResolveRecipe`; for an
-offline dry-run call `ValidateState` with `WithValidationNoCluster(true)`
-instead; drop `Features` and any use of `CNCFEvidenceFeatures()`. See
-[Go library](../integrator/go-library.md#cncf-ai-conformance-evidence).
-
-### `aicr evidence verify` passing a bundle with an unfinished check
-
-**Surface:** CLI, Go SDK ·
-**Deprecated in:** v1.4 · **Removed in:** v1.4 (entry moves to Removed when its tag lands)
-
-A check that ends without a verdict (CTRF status `other`: a crash, a timeout, a
-wait the run gave up on) blocks `aicr validate`, but the evidence predicate
-counted only `passed`, `failed` and `skipped`. A phase whose only blocking
-result was `other` summarized as clean, and `aicr evidence verify` reported the
-bundle as passing (verdict `0`, process exit `0`). From predicate schema
-`1.1.0` the phase summary records an `other` count, and a phase with `other`
-above zero gets verdict `1`, "recorded validator phase results show failures"
-(process exit `2`), exactly as a `failed` check does. The Go SDK's
-`EvidenceVerification.Exit` reports `EvidenceExitValidPhaseFailures` for the
-same bundles. The operator likewise no longer treats such evidence as a pass.
-
-This closes a fail-open gate rather than deprecating a behavior:
-`aicr validate` already rejected these runs, and the verifier now agrees with
-it, so per the
-[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-it owes no notice window. Bundles whose predicate has no `other` field,
-including every bundle produced before schema `1.1.0`, verify exactly as
-before. An `aicr` verifier older than this change ignores the new field and
-verifies a schema `1.1.0` bundle as it did before.
-
-**What to do.** Nothing, unless a CI gate expects verdict `0` from a bundle
-whose run had a check end without a verdict. Fix that check and re-run
-validation, or treat verdict `1` the way the gate already treats a `failed`
-check.
-
-### Negative `BundleOptions.Nodes` in the Go SDK
-
-**Surface:** Go SDK (`pkg/client/v1`) ·
-**Deprecated in:** none (closes a fail-open path) ·
-**Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-`Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
-bundle, while the CLI already rejected a negative `--nodes` and the REST
-`nodes` parameter is declared with a minimum of 0. [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md)
-has every count input reject a negative value, so the SDK rejects it the same
-way, with `INVALID_REQUEST`, whether or not `SizeMemory` is set. A `BundleOptions`
-that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
-[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-this aligns a permissive path with the stricter ones, so it has no notice
-window.
-
-**What to do.** Pass 0 for "no count" instead of a negative value.
-
-### `archiveDigest` on a component ref where readers ignored it
-
-**Surface:** CLI, REST, Go SDK, artifact schemas ·
-**Deprecated in:** none (closes a fail-open path) ·
-**Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-A component ref's `archiveDigest` names the SHA-256 of its chart archive
-([#3221](https://github.com/NVIDIA/aicr/issues/3221)). Before v1.5 no reader
-knew the key. Paths that decode strictly rejected it as unknown: static
-validation of an overlay or mixin, an `aicr.run/v1beta2` recipe, and a recipe
-read for `--inherit-from` under an artifact inventory. Paths that decode
-leniently dropped it: a `v1beta1` overlay loaded from a catalog or passed with
-`-r`, and an `aicr.run/v1` recipe loaded from a file (`aicr bundle -r`,
-`aicr validate -r`, `aicr query -r`, `aicr mirror list -r`,
-`aicr evidence digest -r`, and `--inherit-from` without an artifact
-inventory) or sent to `POST /v1/bundle`. Both kinds of path now accept a
-well-formed digest a release before AICR writes it, and the lenient paths now
-reject the following, each of which a strict path already rejected:
-
-- An overlay or mixin that sets `archiveDigest` is rejected with
-  `INVALID_REQUEST`, which fails the whole catalog load.
-- An enabled recipe ref whose `archiveDigest` is malformed, or sits on a ref
-  that names no Helm chart source, is rejected with `INVALID_REQUEST`.
-- An enabled recipe ref whose `archiveDigest` differs from its registry
-  entry's `helm.defaultDigest` for the same chart pin is rejected with
-  `CONFLICT` when the recipe is loaded, with or without `--vendor-charts`.
-- With `--vendor-charts`, a pulled chart that does not match the recipe's
-  `archiveDigest` fails the bundle with `CONFLICT`.
-
-Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-this aligns the permissive paths with the strict ones, so it has no notice
-window.
-
-**What to do.** Remove `archiveDigest` from overlays and mixins, and pin the
-digest as `helm.defaultDigest` in the component's registry entry instead. In a
-recipe, remove an `archiveDigest` you did not mean to set, or correct it to
-the SHA-256 of the chart archive the ref names.
-
-### Kustomize target syntax in a component's `path` or `source`
-
-**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-A Kustomize component's `source`, `path` and `tag` are joined into one build
-target, `SOURCE//PATH?ref=TAG`. The fields were not checked one by one,
-so three undocumented forms built. Each field is now checked on its own, and
-each form is rejected with `INVALID_REQUEST`:
-
-- **A whole target in `path`, with no `source`**
-  (`path: https://github.com/org/repo//deploy?ref=v1.0.0`). A `path` without a
-  `source` is now read as a local directory only, so this is rejected when the
-  bundle is built, because no such directory exists.
-- **A query after the path** (`path: deploy?ref=v1.0.0`), or a `?` in `source`.
-  Rejected when the recipe is resolved and again when the bundle is built.
-- **A local directory in `source`** (`source: /srv/kustomize`, `path: app`).
-  A `source` is now a git repository URL in a form Kustomize clones. Rejected
-  when the recipe is resolved and again when the bundle is built.
-
-The rules are listed under
-[Kustomize components](../integrator/recipe-development.md#kustomize-components).
-A `tag` is now passed to git exactly as written. A `tag` that was written
-already escaped for the target's query (`release%2F1.4`) was decoded before;
-now it reaches git as written.
-
-The documented form, with the three fields set separately, is unchanged. The
-frozen v1 surface owes notice before a removal; this one ships without a
-window because a field can only be checked once it holds its own part of the
-target and nothing else, and it is recorded here for that reason.
-
-**What to do.** Move the repository URL to `source` and the git ref to `tag`,
-and leave only the directory in `path`. For a local directory, set `path` to
-the whole directory and leave `source` out. Write a `tag` as git names it.
-
-### `flux` bundles with values a manifest template rejects
-
-**Surface:** CLI, REST, Go SDK ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-A manifest template can reject its values with `fail`. The `helm`,
-`helmfile`, `terraform`, `argocd`, `argocd-helm` and `fleet` deployers render
-manifest templates when the bundle is generated, so such values fail
-`aicr bundle` with `INVALID_REQUEST`. The `flux` deployer ships the templates
-unrendered, so the same values produced a bundle, and the release failed when
-Flux rendered it on the cluster. `flux` now renders each template once when
-the bundle is generated, discards the output, and fails the bundle on a
-template's `fail`, with the same message as the other deployers. The check
-evaluates `default` as Helm does, so where a template's `fail` depends on a
-`false`, `0` or empty value passed to `default`, `flux` follows Helm and not
-the other deployers.
-
-This closes a fail-open gate rather than deprecating a behavior: Flux already
-refused these values when it rendered the release, so per the
-[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-it owes no notice window. Only a template's own `fail` refuses the bundle. A
-component with a `--dynamic` path is logged and not checked, because `flux`
-moves that path's value into a ConfigMap that is completed at install time,
-and a template that AICR's renderer cannot evaluate is logged and left for
-Flux. A file whose name starts with `_`, which Helm treats as a partial, is
-not checked either. See
-[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
-
-**What to do.** Nothing, unless a pipeline generates a `flux` bundle from
-values a template rejects and expects `aicr bundle` to succeed. Supply the
-values the template's message asks for, or declare them with `--dynamic` to
-set them at install time.
-
 ### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·
@@ -389,7 +137,8 @@ The embedded catalog is counted separately. Every file under `--data` counts,
 VCS metadata included, so a git clone's `.git/` directory counts toward both
 limits. Symbolic links are not part of this change: `--data` already rejected
 them. A catalog with an artifact inventory is unchanged too, since it was
-already captured under the same limits.
+already captured under the same limits, except time: its read shares the
+two-minute deadline for composing the catalog with the inventory.
 
 Through v1.x, a directory the capture refuses still loads as before, reading
 files as they are needed. Recipes resolved from it carry no
@@ -401,43 +150,6 @@ deprecated, so `staticcheck` reports nothing.
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
-
-### Kustomize components on `POST /v1/bundle`
-
-**Surface:** REST ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-`POST /v1/bundle` rejects a recipe that carries a Kustomize component: a
-`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`. The
-response is HTTP 400 (`INVALID_REQUEST`), and `details.components` names the
-components. The check reads the recipe as posted, so it also applies to a
-component that is disabled, or that the `bundlers` or `set` parameters would
-leave out of the bundle.
-
-A Kustomize component is built when the bundle is made, from a git clone of its
-`source` or from a local directory, on the machine that makes the bundle. For
-this endpoint that machine is the server. The published `aicrd` image contains
-no `git`, so a component with a `source` never produced a bundle there: the
-request failed with HTTP 500 partway through the build. A component with only
-a `path` names a directory on the server, where the client's kustomization is
-not present.
-
-The frozen v1 surface owes notice before a removal. This one ships without a
-window because the published image could not build a client's Kustomize
-component over this endpoint, and it is recorded here for that reason. Two
-kinds of request that returned a bundle before now get the 400:
-
-- A recipe whose Kustomize component was disabled (`overrides.enabled: false`),
-  or left out with `bundlers` or `set=<component>:enabled=false`. The bundle
-  was built without that component.
-- A request to a deployment that runs its own server image with `git` added,
-  or that keeps kustomizations on the server's filesystem. Such a deployment
-  could build these components over the API.
-
-**What to do.** Bundle the recipe with `aicr bundle`, which builds Kustomize
-components on the machine that runs it, or remove the Kustomize component from
-the recipe you post. A recipe resolved from the embedded catalog carries no
-Kustomize component and is unaffected.
 
 ### Outputs written inside the `--data` directory
 
@@ -497,64 +209,6 @@ Two cases are not reported through v1.x:
 `aicr bundle` with an `oci://` or `oci-layout:` output, no flag moves the
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
-
-### `--require-gpu` skipping GPU node auto-targeting in restricted snapshot mode
-
-**Surface:** CLI, config file, Go SDK ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-`aicr snapshot --privileged=false --require-gpu`, with no `--node-selector` or
-`--runtime-class`, now targets nodes labeled `nvidia.com/gpu.present=true`, as
-every other restricted run does. It used to skip
-[GPU node auto-targeting](agent-deployment.md#gpu-node-auto-targeting). Restricted
-mode adds no `nvidia.com/gpu` request, so the agent could land on a CPU node. The
-same applies to `spec.snapshot.agent.requireGpu` with
-`spec.snapshot.execution.privileged: false`, and to a Go SDK `AgentConfig` with
-`RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
-
-If the labeled GPU nodes cannot run the agent, the run now times out instead of
-finishing on a CPU node. This ships without a notice window because the skipped
-auto-targeting left restricted `--require-gpu` runs with no GPU placement at all.
-
-**What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
-set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
-`AgentConfig.NodeSelector`.
-
-### Missing values and manifest files in `aicr recipe validate`
-
-**Surface:** CLI, Go SDK ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
-
-`aicr recipe validate` now fails when a recipe it resolves reads a values
-file or manifest file that the catalog does not have. Validating the catalog
-resolves one recipe for each overlay that declares criteria, and the base
-recipe a request that names no overlay criteria resolves to, such as
-`aicr recipe --nodes 1`; validating one
-file resolves at most that file's own overlay. It used to pass such a
-catalog, which then failed when a bundle was built from that recipe. The Go
-SDK's `ValidateRecipeCatalog` functions return the same `error` diagnostic.
-
-This ships without a notice window. Bundling already rejects the recipe as
-authored, so the change brings the static check in line with it, as
-[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
-allows for closing a fail-open gate.
-
-One case is newly rejected even though it bundles. Validation does not apply
-bundle-time options, so a recipe that bundles only because an option drops
-the missing file now fails. Two examples are `--set <component>:enabled=false`
-and `--set dynamo-platform:a4xStorageClass.create=false`. The maintainers
-decided that the waiver covers this case too. A bundle-time option is the
-operator's change to the recipe at install time, not part of the catalog,
-and the catalog itself names a file it does not have. No ADR governs this
-check, so this entry records the rationale.
-
-A missing health check also fails the command, as before. Any other missing
-file that the catalog names is reported as `info` and does not fail the
-command. See
-[`aicr recipe validate`](cli-reference.md#aicr-recipe-validate) for which
-files those are.
-
-**What to do.** Add the file, or correct or remove the path that names it.
 
 ### Recipes loaded against a different catalog
 
@@ -818,6 +472,37 @@ carries the CRD under one of them. See
 [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)
 for what the check reads and what it cannot see.
 
+### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** none (preview-component exception) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+Both named the namespace where `aicr upgrade-check --from cluster` read the plan
+ConfigMaps of the preview AICR Operator, which versioned the Argo CD
+`Application`s it wrote. They acted on nothing else, so they go in the release
+that removes that preview, under the preview-component exception in
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal),
+with no runtime warning first.
+
+From v1.6.0:
+
+- A command that passes `--operator-namespace` fails with an unknown-flag
+  error before it reads anything. Go code that sets `OperatorNamespace` no
+  longer compiles.
+- On a cluster that still holds `Application`s the Operator wrote, which its
+  default uninstall left in place, `--from cluster` reads each one as installed
+  with no version: `unversioned`, which needs attention and, by default, exits
+  non-zero.
+
+**What to do.** Drop the flag or the field. Where such `Application`s remain,
+compare from the bundle they were rendered from, with `--from <bundle>`. That
+reads the bundle, not the cluster, so it holds only once every one of those
+`Application`s has finished syncing that bundle. Do not delete them to make
+`--from cluster` pass: a plain delete leaves their workloads running with
+nothing managing them, which `--from cluster` then reports as `added` rather
+than installed, and an Argo CD cascading delete removes the workloads too.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
@@ -895,3 +580,350 @@ v1.0.0.
 **What to do.** Add an `apiVersion` header to any artifact you author or retain.
 Use the target value from the table above; v1.0.0 and later accept only the
 target.
+
+### The `--feature` flag and `evidence.cncf.features` key
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.3 · **Removed in:** v1.3
+
+The `validate` command's `--feature` (`-f`) scoped the sections of the bash evidence
+collector that `--cncf-submission` ran. The collector was deleted when
+`aicr validate --phase conformance` became the only runner for CNCF AI
+conformance ([#3602](https://github.com/NVIDIA/aicr/issues/3602), ADR-007
+amendment): every conformance check the recipe declares runs, so there is no
+section list to scope: the recipe's `validation.conformance.checks` decides
+what runs, `--skip-check` already scopes a CI run by name, and a submission
+run refuses `--skip-check` on purpose. The flag is removed outright (the CLI
+reports it as an unknown flag), a config document that sets
+`spec.validate.evidence.cncf.features` does not load, and the Go SDK refuses a
+non-empty `CNCFCollectOptions.Features` with `INVALID_REQUEST`. The frozen v1
+surface owes notice before a removal; the removal shipped with the collector
+because the behavior the flag selected no longer exists, and it is recorded
+here for that reason.
+
+**What to do.** Drop the flag or key. To write the submission directory, pass
+`--cncf-submission --evidence-dir <dir>` with `spec.validate.evidence.cncf.vendor`
+in `--config`; see
+[CNCF submission evidence](validation.md#cncf-submission-evidence).
+
+### `--evidence-dir` without `--cncf-submission`
+
+**Surface:** CLI, config file ·
+**Deprecated in:** v1.3 · **Removed in:** v1.3
+
+`--evidence-dir` alone rendered the CNCF evidence pages from a conformance run
+that was not a submission. The ADR-007 amendment makes the two flags require
+each other (evidence is written only for a submission run), so `--evidence-dir`
+without `--cncf-submission`, and `spec.validate.evidence.cncf.dir` without
+`cncfSubmission: true`, are refused with `INVALID_REQUEST`
+([#3602](https://github.com/NVIDIA/aicr/issues/3602)).
+
+**What to do.** Add `--cncf-submission` (or `cncfSubmission: true`). The same
+checks run with the same verdicts; the run additionally adds the requirement
+aggregation to its exit status, see
+[Exit status of a submission run](validation.md#exit-status-of-a-submission-run).
+
+### `--cncf-submission` without `--recipe` or without the conformance phase
+
+**Surface:** CLI, config file ·
+**Deprecated in:** v1.3 · **Removed in:** v1.3
+
+A submission run used to accept no recipe: the collector detected the
+cluster's capabilities itself. The single runner selects the conformance
+checks from the recipe, so `--cncf-submission` without `--recipe` (or
+`spec.validate.input.recipe`) is refused with `INVALID_REQUEST`, as every
+other validate run already was. It is also refused when the `--phase`
+selection leaves the conformance phase out, since the evidence is rendered
+from that phase's checks and every requirement would otherwise read not
+tested ([#3602](https://github.com/NVIDIA/aicr/issues/3602)).
+
+**What to do.** Pass `--recipe <recipe.yaml>` (the deployed bundle's
+`bundle/recipe.yaml` is the usual input) and `--phase conformance` or
+`--phase all`.
+
+### `Client.CollectCNCFEvidence` argument contract
+
+**Surface:** Go SDK ·
+**Deprecated in:** v1.3 · **Removed in:** v1.3
+
+The signature is unchanged, and three documented semantics changed with the
+collector's removal ([#3602](https://github.com/NVIDIA/aicr/issues/3602)):
+
+- A nil `*RecipeResult`, documented as optional (the collector then detected
+  the cluster's capabilities), is refused with `ErrCodeInvalidRequest`: the
+  run selects its conformance checks from the recipe.
+- `CNCFCollectOptions.NoCluster`, documented as a test mode that reported
+  every section skipped, is refused with `ErrCodeInvalidRequest`: submission
+  evidence comes from checks that ran on a live cluster. The field is marked
+  `Deprecated`.
+- `CNCFEvidenceFeatures()` returns an empty slice instead of the nine feature
+  names, and is marked `Deprecated` together with
+  `CNCFCollectOptions.Features`, which is refused when non-empty (see the
+  entry above).
+
+The method is now the submission run itself: snapshot, the conformance phase
+the recipe declares, render, and the exit rule of
+`CNCFRequirementAggregate.Outcome`. Its cluster footprint is the CLI's, not
+the kubectl collector's: the snapshot agent runs privileged (hostPID,
+hostNetwork and host mounts for the GPU, SystemD and OS collectors) in
+`CNCFCollectOptions.Namespace` (default `aicr-validation`), and
+`ValidateState` creates per-run RBAC for the validator Jobs, a cluster-admin
+binding by default. A caller that needs a restricted agent or its own
+validator ServiceAccount composes `CollectSnapshot`, `ValidateState`,
+`MergeReports` and `RenderCNCFEvidenceWithResult` (or `WriteCNCFSubmission`)
+directly. `staticcheck`
+reports the deprecated members as `SA1019` at build time.
+
+**What to do.** Pass the recipe from `LoadRecipe` or `ResolveRecipe`; for an
+offline dry-run call `ValidateState` with `WithValidationNoCluster(true)`
+instead; drop `Features` and any use of `CNCFEvidenceFeatures()`. See
+[Go library](../integrator/go-library.md#cncf-ai-conformance-evidence).
+
+### `aicr evidence verify` passing a bundle with an unfinished check
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.4 · **Removed in:** v1.4
+
+A check that ends without a verdict (CTRF status `other`: a crash, a timeout, a
+wait the run gave up on) blocks `aicr validate`, but the evidence predicate
+counted only `passed`, `failed` and `skipped`. A phase whose only blocking
+result was `other` summarized as clean, and `aicr evidence verify` reported the
+bundle as passing (verdict `0`, process exit `0`). From predicate schema
+`1.1.0` the phase summary records an `other` count, and a phase with `other`
+above zero gets verdict `1`, "recorded validator phase results show failures"
+(process exit `2`), exactly as a `failed` check does. The Go SDK's
+`EvidenceVerification.Exit` reports `EvidenceExitValidPhaseFailures` for the
+same bundles.
+
+This closes a fail-open gate rather than deprecating a behavior:
+`aicr validate` already rejected these runs, and the verifier now agrees with
+it, so per the
+[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+it owes no notice window. Bundles whose predicate has no `other` field,
+including every bundle produced before schema `1.1.0`, verify exactly as
+before. An `aicr` verifier older than this change ignores the new field and
+verifies a schema `1.1.0` bundle as it did before.
+
+**What to do.** Nothing, unless a CI gate expects verdict `0` from a bundle
+whose run had a check end without a verdict. Fix that check and re-run
+validation, or treat verdict `1` the way the gate already treats a `failed`
+check.
+
+### Negative `BundleOptions.Nodes` in the Go SDK
+
+**Surface:** Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.5
+
+`Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
+bundle, while the CLI already rejected a negative `--nodes` and the REST
+`nodes` parameter is declared with a minimum of 0. [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md)
+has every count input reject a negative value, so the SDK rejects it the same
+way, with `INVALID_REQUEST`, whether or not `SizeMemory` is set. A `BundleOptions`
+that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns a permissive path with the stricter ones, so it has no notice
+window.
+
+**What to do.** Pass 0 for "no count" instead of a negative value.
+
+### `archiveDigest` on a component ref where readers ignored it
+
+**Surface:** CLI, REST, Go SDK, artifact schemas ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.5
+
+A component ref's `archiveDigest` names the SHA-256 of its chart archive
+([#3221](https://github.com/NVIDIA/aicr/issues/3221)). Before v1.5 no reader
+knew the key. Paths that decode strictly rejected it as unknown: static
+validation of an overlay or mixin, an `aicr.run/v1beta2` recipe, and a recipe
+read for `--inherit-from` under an artifact inventory. Paths that decode
+leniently dropped it: a `v1beta1` overlay loaded from a catalog or passed with
+`-r`, and an `aicr.run/v1` recipe loaded from a file (`aicr bundle -r`,
+`aicr validate -r`, `aicr query -r`, `aicr mirror list -r`,
+`aicr evidence digest -r`, and `--inherit-from` without an artifact
+inventory) or sent to `POST /v1/bundle`. Both kinds of path now accept a
+well-formed digest a release before AICR writes it, and the lenient paths now
+reject the following, each of which a strict path already rejected:
+
+- An overlay or mixin that sets `archiveDigest` is rejected with
+  `INVALID_REQUEST`, which fails the whole catalog load.
+- An enabled recipe ref whose `archiveDigest` is malformed, or sits on a ref
+  that names no Helm chart source, is rejected with `INVALID_REQUEST`.
+- An enabled recipe ref whose `archiveDigest` differs from its registry
+  entry's `helm.defaultDigest` for the same chart pin is rejected with
+  `CONFLICT` when the recipe is loaded, with or without `--vendor-charts`.
+- With `--vendor-charts`, a pulled chart that does not match the recipe's
+  `archiveDigest` fails the bundle with `CONFLICT`.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive paths with the strict ones, so it has no notice
+window.
+
+**What to do.** Remove `archiveDigest` from overlays and mixins, and pin the
+digest as `helm.defaultDigest` in the component's registry entry instead. In a
+recipe, remove an `archiveDigest` you did not mean to set, or correct it to
+the SHA-256 of the chart archive the ref names.
+
+### Kustomize target syntax in a component's `path` or `source`
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5
+
+A Kustomize component's `source`, `path` and `tag` are joined into one build
+target, `SOURCE//PATH?ref=TAG`. The fields were not checked one by one,
+so three undocumented forms built. Each field is now checked on its own, and
+each form is rejected with `INVALID_REQUEST`:
+
+- **A whole target in `path`, with no `source`**
+  (`path: https://github.com/org/repo//deploy?ref=v1.0.0`). A `path` without a
+  `source` is now read as a local directory only, so this is rejected when the
+  bundle is built, because no such directory exists.
+- **A query after the path** (`path: deploy?ref=v1.0.0`), or a `?` in `source`.
+  Rejected when the recipe is resolved and again when the bundle is built.
+- **A local directory in `source`** (`source: /srv/kustomize`, `path: app`).
+  A `source` is now a git repository URL in a form Kustomize clones. Rejected
+  when the recipe is resolved and again when the bundle is built.
+
+The rules are listed under
+[Kustomize components](../integrator/recipe-development.md#kustomize-components).
+A `tag` is now passed to git exactly as written. A `tag` that was written
+already escaped for the target's query (`release%2F1.4`) was decoded before;
+now it reaches git as written.
+
+The documented form, with the three fields set separately, is unchanged. The
+frozen v1 surface owes notice before a removal; this one ships without a
+window because a field can only be checked once it holds its own part of the
+target and nothing else, and it is recorded here for that reason.
+
+**What to do.** Move the repository URL to `source` and the git ref to `tag`,
+and leave only the directory in `path`. For a local directory, set `path` to
+the whole directory and leave `source` out. Write a `tag` as git names it.
+
+### `flux` bundles with values a manifest template rejects
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5
+
+A manifest template can reject its values with `fail`. The `helm`,
+`helmfile`, `terraform`, `argocd`, `argocd-helm` and `fleet` deployers render
+manifest templates when the bundle is generated, so such values fail
+`aicr bundle` with `INVALID_REQUEST`. The `flux` deployer ships the templates
+unrendered, so the same values produced a bundle, and the release failed when
+Flux rendered it on the cluster. `flux` now renders each template once when
+the bundle is generated, discards the output, and fails the bundle on a
+template's `fail`, with the same message as the other deployers. The check
+evaluates `default` as Helm does, so where a template's `fail` depends on a
+`false`, `0` or empty value passed to `default`, `flux` follows Helm and not
+the other deployers.
+
+This closes a fail-open gate rather than deprecating a behavior: Flux already
+refused these values when it rendered the release, so per the
+[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+it owes no notice window. Only a template's own `fail` refuses the bundle. A
+component with a `--dynamic` path is logged and not checked, because `flux`
+moves that path's value into a ConfigMap that is completed at install time,
+and a template that AICR's renderer cannot evaluate is logged and left for
+Flux. A file whose name starts with `_`, which Helm treats as a partial, is
+not checked either. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
+**What to do.** Nothing, unless a pipeline generates a `flux` bundle from
+values a template rejects and expects `aicr bundle` to succeed. Supply the
+values the template's message asks for, or declare them with `--dynamic` to
+set them at install time.
+
+### Kustomize components on `POST /v1/bundle`
+
+**Surface:** REST ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5
+
+`POST /v1/bundle` rejects a recipe that carries a Kustomize component: a
+`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`. The
+response is HTTP 400 (`INVALID_REQUEST`), and `details.components` names the
+components. The check reads the recipe as posted, so it also applies to a
+component that is disabled, or that the `bundlers` or `set` parameters would
+leave out of the bundle.
+
+A Kustomize component is built when the bundle is made, from a git clone of its
+`source` or from a local directory, on the machine that makes the bundle. For
+this endpoint that machine is the server. The published `aicrd` image contains
+no `git`, so a component with a `source` never produced a bundle there: the
+request failed with HTTP 500 partway through the build. A component with only
+a `path` names a directory on the server, where the client's kustomization is
+not present.
+
+The frozen v1 surface owes notice before a removal. This one ships without a
+window because the published image could not build a client's Kustomize
+component over this endpoint, and it is recorded here for that reason. Two
+kinds of request that returned a bundle before now get the 400:
+
+- A recipe whose Kustomize component was disabled (`overrides.enabled: false`),
+  or left out with `bundlers` or `set=<component>:enabled=false`. The bundle
+  was built without that component.
+- A request to a deployment that runs its own server image with `git` added,
+  or that keeps kustomizations on the server's filesystem. Such a deployment
+  could build these components over the API.
+
+**What to do.** Bundle the recipe with `aicr bundle`, which builds Kustomize
+components on the machine that runs it, or remove the Kustomize component from
+the recipe you post. A recipe resolved from the embedded catalog carries no
+Kustomize component and is unaffected.
+
+### `--require-gpu` skipping GPU node auto-targeting in restricted snapshot mode
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5
+
+`aicr snapshot --privileged=false --require-gpu`, with no `--node-selector` or
+`--runtime-class`, now targets nodes labeled `nvidia.com/gpu.present=true`, as
+every other restricted run does. It used to skip
+[GPU node auto-targeting](agent-deployment.md#gpu-node-auto-targeting). Restricted
+mode adds no `nvidia.com/gpu` request, so the agent could land on a CPU node. The
+same applies to `spec.snapshot.agent.requireGpu` with
+`spec.snapshot.execution.privileged: false`, and to a Go SDK `AgentConfig` with
+`RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
+
+If the labeled GPU nodes cannot run the agent, the run now times out instead of
+finishing on a CPU node. This ships without a notice window because the skipped
+auto-targeting left restricted `--require-gpu` runs with no GPU placement at all.
+
+**What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
+set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
+`AgentConfig.NodeSelector`.
+
+### Missing values and manifest files in `aicr recipe validate`
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5
+
+`aicr recipe validate` now fails when a recipe it resolves reads a values
+file or manifest file that the catalog does not have. Validating the catalog
+resolves one recipe for each overlay that declares criteria, and the base
+recipe a request that names no overlay criteria resolves to, such as
+`aicr recipe --nodes 1`; validating one
+file resolves at most that file's own overlay. It used to pass such a
+catalog, which then failed when a bundle was built from that recipe. The Go
+SDK's `ValidateRecipeCatalog` functions return the same `error` diagnostic.
+
+This ships without a notice window. Bundling already rejects the recipe as
+authored, so the change brings the static check in line with it, as
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+allows for closing a fail-open gate.
+
+One case is newly rejected even though it bundles. Validation does not apply
+bundle-time options, so a recipe that bundles only because an option drops
+the missing file now fails. Two examples are `--set <component>:enabled=false`
+and `--set dynamo-platform:a4xStorageClass.create=false`. The maintainers
+decided that the waiver covers this case too. A bundle-time option is the
+operator's change to the recipe at install time, not part of the catalog,
+and the catalog itself names a file it does not have. No ADR governs this
+check, so this entry records the rationale.
+
+A missing health check also fails the command, as before. Any other missing
+file that the catalog names is reported as `info` and does not fail the
+command. See
+[`aicr recipe validate`](cli-reference.md#aicr-recipe-validate) for which
+files those are.
+
+**What to do.** Add the file, or correct or remove the path that names it.

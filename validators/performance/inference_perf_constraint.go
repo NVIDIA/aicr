@@ -2181,7 +2181,8 @@ func copyPullSecret(ctx context.Context, src, dst typedcorev1.SecretInterface, n
 // pruneStaleNCCLNamespaces can scope its List server-side, instead of
 // matching a naming convention. Under an orchestrated run (AICR_RUN_ID set)
 // it also carries labels.RunID, which is how the orchestrator finds and
-// deletes it when it abandons the check before the check's own cleanup ran,
+// deletes it when it abandons the check, or finds its pod killed, before the
+// check's own cleanup ran,
 // unless AICR_INFERENCE_PERF_NO_CLEANUP keeps workloads for inspection. Only
 // a namespace this call creates is stamped: a reused one keeps the labels it
 // was created with.

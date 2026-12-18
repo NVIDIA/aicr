@@ -23,7 +23,7 @@ To bring an environment into the built-in catalog, from proposal through signed 
 | [Automation](automation.md) | CI/CD integration patterns for GitHub Actions, with a stage mapping for GitLab CI, CircleCI, and Terraform |
 | [Data Flow](data-flow.md) | Understanding snapshots, recipes, validation, and bundles data transformations |
 | [Kubernetes Deployment](kubernetes-deployment.md) | Self-hosted API server deployment with Kubernetes manifests |
-| [EKS Dynamo Networking](eks-dynamo-networking.md) | Security group prerequisites for Dynamo overlays on EKS |
+| [EKS Dynamo Networking](eks-dynamo-networking.md) | Security group prerequisites on EKS: NKTP collectors in every recipe, plus Dynamo overlays |
 | [GKE TCPXO Networking](gke-tcpxo-networking.md) | GPUDirect TCPXO prerequisites for GKE training overlays |
 | [GKE GB200 Networking](gke-gb200-networking.md) | GPUDirect-RDMA prerequisites for GB200 (A4X) GKE overlays |
 | [GKE A4X Max Networking](gke-a4x-max-networking.md) | DRANET/MNNVL prerequisites for GB300 (A4X Max) GKE overlays |

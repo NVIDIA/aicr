@@ -42,10 +42,11 @@ global:
   # it (charts/nic-health-monitor/tests/pc_auth_strictness_test.yaml), so
   # the image is interchangeable by upstream's own reckoning.
   #
-  # The digest is the one AICR already ships in the network-operator and
-  # gpu-operator manifests, so the repo carries a single busybox identity to
-  # bump. Tag-plus-digest is the same form those manifests use; the digest
-  # is what resolves, the tag is there to read.
+  # The digest is the one AICR also pins in the network-operator
+  # peermem-reloader manifest and the nvsentinel-log-collector and
+  # nvsentinel-remediation mixins, so the repo carries a single busybox
+  # identity to bump. Tag-plus-digest is the same form those pins use; the
+  # digest is what resolves, the tag is there to read.
   #
   # Reaches two init containers, both mixin-gated: fix-state-permissions in
   # the nic-health-monitor DaemonSet (nvsentinel-nic-health-monitor mixin,
@@ -54,7 +55,7 @@ global:
   # (nvsentinel-observability mixin).
   initContainerImage:
     repository: docker.io/library/busybox
-    tag: "1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+    tag: "1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 
 networkPolicy:
   enabled: false

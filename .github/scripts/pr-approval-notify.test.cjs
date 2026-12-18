@@ -10,8 +10,8 @@ const context = { repo, serverUrl: 'https://github.com', runId: 4242 };
 // Distinct numbers below 16^7 give distinct seven-character prefixes.
 const sha = n => n.toString(16).padStart(7, '0').padEnd(40, '0');
 const baseSha = sha(1);
-const pull = (number, { draft = false, head = sha(number), base = baseSha, ...rest } = {}) =>
-  ({ number, draft, head: { sha: head }, base: { sha: base }, author_association: 'CONTRIBUTOR', title: 'fix: typo', body: null, ...rest });
+const pull = (number, { draft = false, head = sha(number), ref, base = baseSha, ...rest } = {}) =>
+  ({ number, draft, head: { sha: head, ...(ref === undefined ? {} : { ref }) }, base: { sha: base }, author_association: 'CONTRIBUTOR', title: 'fix: typo', body: null, ...rest });
 const link = number => `<https://github.com/NVIDIA/aicr/pull/${number}|#${number}>`;
 const entry = (number, head = sha(number)) =>
   `${link(number)} <https://github.com/NVIDIA/aicr/pull/${number}/commits/${head}|${head.slice(0, 7)}>`;
@@ -209,6 +209,36 @@ test('lists ready PRs whose head commit awaits approval, oldest wait first', asy
   for (const params of f.runLookups) {
     assert.deepEqual(params, { ...repo, head_sha: params.head_sha, status: 'action_required', per_page: 100 });
   }
+});
+
+test('leaves out Renovate dependency PRs, which the batching skill lands', async () => {
+  const actionsBot = { login: 'github-actions[bot]', type: 'Bot' };
+  const f = fixture({
+    pulls: [
+      pull(3713, { user: actionsBot, ref: 'renovate/go-modules' }),
+      pull(3714, { user: actionsBot, ref: 'bom-refresh' }),
+      pull(3715, { user: { login: 'contributor', type: 'User' }, ref: 'renovate/go-modules' }),
+      pull(3716, { user: actionsBot }),
+    ],
+    waiting: {
+      [sha(3713)]: ['2026-11-19T09:00:00Z'],
+      [sha(3714)]: ['2026-11-19T09:00:00Z'],
+      [sha(3715)]: ['2026-11-19T09:00:00Z'],
+      [sha(3716)]: ['2026-11-19T09:00:00Z'],
+    },
+  });
+
+  assert.equal(
+    await run(f),
+    [
+      'PRs waiting for CI approval:',
+      `${entry(3714)} ${PASS}`,
+      `${entry(3715)} ${PASS}`,
+      `${entry(3716)} ${PASS}`,
+      reminder,
+    ].join('\n'),
+  );
+  assert.deepEqual(f.runLookups.map(params => params.head_sha), [sha(3714), sha(3715), sha(3716)]);
 });
 
 test('reads the verdict and changed files of the waiting head commit only', async () => {

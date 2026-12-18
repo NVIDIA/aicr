@@ -27,7 +27,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -146,7 +145,7 @@ type Options struct {
 
 	// Client supplies the Helm reader's Kubernetes client. DynamicClient
 	// supplies the Argo CD reader's client, including named-destination Secret
-	// and operator-plan reads. If either is supplied, no ambient client is
+	// reads. If either is supplied, no ambient client is
 	// built; the client required by Deployer must be supplied. Callers own
 	// their clients' transport, credentials and lifetime.
 	Client        kubernetes.Interface
@@ -154,7 +153,7 @@ type Options struct {
 
 	// Namespaces restricts Helm release and Argo CD Application reads to these
 	// storage/Application namespaces. It does not filter a release's install
-	// destination or operator-plan reads. When non-empty, Argo CD cluster Secret
+	// destination. When non-empty, Argo CD cluster Secret
 	// reads use only ArgoNamespaces (default "argocd"). Empty preserves
 	// cluster-wide reads. Entries must be distinct, nonempty namespace names.
 	// Unresolved named destinations fail confident matches and leave loose
@@ -180,22 +179,6 @@ type Options struct {
 
 	// Components is the set the read answers for.
 	Components []Component
-
-	// OperatorNamespace is where the AICR Operator keeps the plans that
-	// version the Argo CD Applications it writes. Empty is
-	// defaults.AICROperatorNamespace. Plans are read nowhere else: only that
-	// namespace is guarded by the operator's admission policy. It need not
-	// appear in Namespaces and does not add Application or Helm reads there.
-	OperatorNamespace string
-}
-
-// operatorNamespace is OperatorNamespace with its default applied.
-func (o Options) operatorNamespace() string {
-	if o.OperatorNamespace == "" {
-		return defaults.AICROperatorNamespace
-	}
-
-	return o.OperatorNamespace
 }
 
 // Result is the installed inventory: the version table an upgrade comparison
@@ -223,12 +206,14 @@ type Result struct {
 }
 
 // UnprovenReason is why a record placed a component without establishing its
-// version. UnprovenUnreadable is a record the reader found and could not
-// decode. UnprovenDualDriver is a Helm release with records under both
-// storage drivers, whose revisions cannot be compared, so neither driver's
-// newest is provably the release's. UnprovenUnplaced is a readable Argo CD
-// Application matched by a prefixed name whose destination is none of the
-// component's namespaces.
+// version, or, for an entry of Releases.UnmatchedDualDriver, why a release
+// that Components omits could not be read. UnprovenUnreadable is a record the
+// reader found and could not decode. UnprovenDualDriver is a Helm release with
+// a well-formed record under each storage driver: a Secret of Helm's storage
+// type, or a ConfigMap, whose revision label is an integer. Its payloads are
+// never decoded, because the drivers' revisions cannot be compared, so neither
+// driver's newest is provably the release's. UnprovenUnplaced is a readable Argo CD Application matched by
+// a prefixed name whose destination is none of the component's namespaces.
 type UnprovenReason string
 
 const (
@@ -238,7 +223,8 @@ const (
 )
 
 // UnprovenRecord is one record that placed a component without establishing
-// its version.
+// its version, or a release in Releases.UnmatchedDualDriver, which
+// Components omits.
 type UnprovenRecord struct {
 	// Source is "helm" for a Helm release record or "argocd" for an Argo CD
 	// Application.
@@ -280,7 +266,7 @@ type HelmInfo struct {
 	// Unreadable is releases whose version was withheld, counted once per
 	// release however many revisions were unreadable. That is a release
 	// matched loosely whose records could not be read, or a dual-driver
-	// release, whose records all decode.
+	// release, whose version is withheld even when its records decode.
 	Unreadable int
 
 	// Uninstalled is releases excluded because `helm uninstall
@@ -375,7 +361,7 @@ func read(ctx context.Context, typed kubernetes.Interface, dyn dynamic.Interface
 		if helmRead, err = helmReleases(ctx, typed, within); err != nil {
 			return Result{}, err
 		}
-	} else if argoRead, err = argoApplications(ctx, dyn, within, opts.operatorNamespace()); err != nil {
+	} else if argoRead, err = argoApplications(ctx, dyn, within); err != nil {
 		return Result{}, err
 	}
 
@@ -443,12 +429,6 @@ func (o Options) validate() error {
 			}
 			seenNamespaces[namespace] = struct{}{}
 		}
-	}
-
-	if problems := validation.IsDNS1123Label(o.operatorNamespace()); len(problems) > 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("the AICR Operator namespace %q is not a namespace name: %s",
-				o.OperatorNamespace, strings.Join(problems, "; ")))
 	}
 
 	if len(o.Components) == 0 {

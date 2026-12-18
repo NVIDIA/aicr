@@ -19,12 +19,11 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/distribution/reference"
 )
 
 // RenderedImage is an image a chart renders at the component's values, with
@@ -60,12 +59,19 @@ type ImagePin struct {
 // pins, keyed by path. It returns nil when r has no pins, and skips a nil pin
 // and a pin that names no form.
 func (r RenderedImage) PinValues(dgst string) map[string]string {
-	if len(r.Pins) == 0 {
+	return pinValues(r.Image, r.Pins, dgst)
+}
+
+// pinValues returns the values that pin image to dgst through pins, keyed by
+// path. It returns nil when pins is empty, and skips a nil pin and a pin that
+// names no form.
+func pinValues(image string, pins []*ImagePin, dgst string) map[string]string {
+	if len(pins) == 0 {
 		return nil
 	}
-	repository, tag := splitTag(r.Image)
+	repository, tag := splitTag(image)
 	values := map[string]string{}
-	for _, p := range r.Pins {
+	for _, p := range pins {
 		switch {
 		case p == nil:
 		case p.Reference != nil:
@@ -99,15 +105,11 @@ func (p *ImagePin) Form() (form, path string) {
 
 // splitTag returns image as written without its tag, and the tag.
 func splitTag(image string) (repository, tag string) {
-	named, err := reference.ParseNormalizedNamed(image)
-	if err != nil {
+	n, err := ParseNormalizedImageRef(image)
+	if err != nil || n.Tag == "" || n.LatestAdded {
 		return image, ""
 	}
-	tagged, ok := named.(reference.Tagged)
-	if !ok {
-		return image, ""
-	}
-	return strings.TrimSuffix(image, ":"+tagged.Tag()), tagged.Tag()
+	return strings.TrimSuffix(image, ":"+n.Tag), n.Tag
 }
 
 // checkRendered validates the rendered list of the entry named key and returns
@@ -133,7 +135,8 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]wri
 		if err != nil {
 			return nil, d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
 		}
-		for _, p := range itemPaths {
+		for _, w := range itemPaths {
+			p := w.path
 			if !wellFormedValuePath(p) {
 				return nil, d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. %s",
 					key, i.Image, p, valuePathRule))
@@ -142,7 +145,8 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]wri
 				return nil, overlap(i.Image, p, p)
 			}
 			seen[p] = struct{}{}
-			written = append(written, writtenPath{path: p, image: i.Image, order: len(written)})
+			w.label, w.image, w.order = renderedLabel, i.Image, len(written)
+			written = append(written, w)
 		}
 	}
 	if later, earlier, found := overlappingPaths(written); found {
@@ -151,26 +155,48 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]wri
 	return written, nil
 }
 
-// writtenPath is a path a rendered item writes, with the item's image and the
-// path's position in the entry.
+// Item labels in errors, which also tell a launched item's paths from a
+// rendered item's in a writtenPath.
+const (
+	launchedLabel = "launched image"
+	renderedLabel = "rendered image"
+)
+
+// writtenPath is a path a pin writes, with the pin, its item's label and
+// image, and the path's position among the paths of its entry.
 type writtenPath struct {
 	path  string
+	pin   *ImagePin
+	label string
 	image string
 	order int
 }
 
+// sharedPin reports whether a and b are one path written by identical pins of
+// a launched and a rendered item that name the same image the same way, so
+// both write the same value for a digest. Pins are identical when they name
+// the same form, path and clearTag.
+func sharedPin(a, b writtenPath) bool {
+	return a.path == b.path && a.label != b.label && a.image == b.image && reflect.DeepEqual(a.pin, b.pin)
+}
+
 // overlappingPaths returns two paths of which one equals the other or lies
 // below it, later in entry order first, and reports whether there are any.
+// Two paths for which sharedPin reports true do not overlap. It finds every
+// overlap only when no two rendered paths are equal and every rendered path
+// comes before the launched paths in entry order.
 func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
 	sorted := slices.Clone(paths)
 	slices.SortFunc(sorted, func(a, b writtenPath) int {
 		return cmp.Or(compareSegments(a.path, b.path), cmp.Compare(a.order, b.order))
 	})
 	// Sorted segment by segment, the paths below p come directly after p, so
-	// any overlap shows between neighbors.
+	// any overlap shows between neighbors. With the rendered copy of a path
+	// first among its copies, sharedPin can excuse only the first pair, so
+	// the copies it does not excuse also show between neighbors.
 	for k := 1; k < len(sorted); k++ {
 		a, b := sorted[k-1], sorted[k]
-		if atOrBelow(b.path, a.path) {
+		if atOrBelow(b.path, a.path) && !sharedPin(a, b) {
 			if a.order > b.order {
 				return a, b, true
 			}
@@ -202,31 +228,42 @@ func compareSegments(a, b string) int {
 	return cmp.Compare(len(a), len(b))
 }
 
-// checkPinsOrBlocker returns the paths r's pins write. It fails unless r has
-// exactly one of a non-empty pins and a blocker, each pin has exactly one form
-// and uses clearTag only with digest, and the blocker is an https URL with a
-// hostname and no credentials.
-func (r RenderedImage) checkPinsOrBlocker() ([]string, error) {
-	switch {
-	case r.Pins != nil && r.BlockedBy != nil:
-		return nil, stderrors.New("has both pins and blockedBy. Keep one")
-	case r.Pins == nil && r.BlockedBy == nil:
+// checkPinsOrBlocker returns the paths r's pins write, each with its pin. It
+// fails unless r has exactly one of a non-empty pins and a blocker, each pin
+// has exactly one form and uses clearTag only with digest, and the blocker is
+// an https URL with a hostname and no credentials.
+func (r RenderedImage) checkPinsOrBlocker() ([]writtenPath, error) {
+	if r.Pins == nil && r.BlockedBy == nil {
 		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it")
-	case r.BlockedBy != nil:
-		return nil, checkBlockedBy(*r.BlockedBy)
-	case len(r.Pins) == 0:
-		return nil, stderrors.New("lists no pins. Give a pin for every values path that renders the image, " +
-			"or a blockedBy URL")
 	}
-	var paths []string
-	for i, p := range r.Pins {
-		pinPaths, err := p.paths()
+	return pinPaths(r.Pins, r.BlockedBy, "Give a pin for every values path that renders the image, or a blockedBy URL")
+}
+
+// pinPaths returns the paths pins write, each with its pin, and none when pins
+// and blockedBy are both nil. It fails when both are non-nil, when pins is
+// empty but non-nil, when a pin has no form or several or uses clearTag
+// without digest, or when blockedBy is not an https URL with a hostname and no
+// credentials. The error for an empty pins ends with noPinsHint.
+func pinPaths(pins []*ImagePin, blockedBy *string, noPinsHint string) ([]writtenPath, error) {
+	switch {
+	case pins != nil && blockedBy != nil:
+		return nil, stderrors.New("has both pins and blockedBy. Keep one")
+	case blockedBy != nil:
+		return nil, checkBlockedBy(*blockedBy)
+	case pins != nil && len(pins) == 0:
+		return nil, stderrors.New("lists no pins. " + noPinsHint)
+	}
+	var written []writtenPath
+	for i, p := range pins {
+		paths, err := p.paths()
 		if err != nil {
 			return nil, stderrors.New("pin " + strconv.Itoa(i+1) + " " + err.Error())
 		}
-		paths = append(paths, pinPaths...)
+		for _, path := range paths {
+			written = append(written, writtenPath{path: path, pin: p})
+		}
 	}
-	return paths, nil
+	return written, nil
 }
 
 // paths returns the paths p writes. It fails unless p is non-nil, has exactly
@@ -271,17 +308,17 @@ func checkBlockedBy(raw string) error {
 // docker.io/library/nginx:1.27 for nginx:1.27. It rejects a reference that
 // does not parse, has no tag, or is already pinned by digest.
 func validRenderedRef(ref string) (string, error) {
-	named, err := reference.ParseNormalizedNamed(ref)
+	n, err := ParseNormalizedImageRef(ref)
 	if err != nil {
-		return "", err
+		return "", stderrors.Unwrap(err)
 	}
-	if _, ok := named.(reference.Digested); ok {
+	if n.Digest != "" {
 		return "", stderrors.New("is already pinned by digest. List only images the chart renders by tag")
 	}
-	if _, ok := named.(reference.Tagged); !ok {
+	if n.LatestAdded {
 		return "", stderrors.New("needs the tag the chart renders")
 	}
-	return named.String(), nil
+	return n.Normalized, nil
 }
 
 // valuePathRule states the paths wellFormedValuePath accepts.

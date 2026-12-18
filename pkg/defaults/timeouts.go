@@ -188,7 +188,8 @@ const (
 	// (65m, which covers the model-cache populate + cold-start benchmark
 	// phases): 65m + 3m headroom + 60s grace + 5s margin + 30s capture + 90s
 	// termination wait = 71m05s, plus 3m of workload-namespace cleanup
-	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed =
+	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed or the
+	// check's pod was killed =
 	// 74m05s — not CheckExecutionTimeout (55m, the fallback when no catalog
 	// timeout is set). 75m keeps margin above that for orchestration overhead
 	// (snapshot agent, RBAC, namespace setup). The catalog-vs-facade
@@ -248,9 +249,10 @@ const (
 	// timestamp, while its pods terminate — and the next check's Job appears
 	// only after the remaining pod-termination wait
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
-	// follows a check whose wait failed
+	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
-	// result ConfigMap write, the dependency-affinity scan and the Job apply.
+	// result ConfigMap write, the node lookup (ControlPlaneNodeLookupTimeout),
+	// the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
 	// proven bound: the window is a conservative margin over the usual gap,
 	// and a run stalled between checks for longer cannot be told from a
@@ -263,8 +265,17 @@ const (
 		ValidatorWorkloadNamespaceCleanupTimeout
 )
 
-// StaticValidationTimeout bounds a complete static recipe validation run.
-const StaticValidationTimeout = 30 * time.Second
+// Whole-catalog recipe timeouts bound reading and decoding every embedded and
+// external catalog file; the reads inside have no deadline of their own.
+// ArtifactCompositionTimeout bounds composing the catalog with an artifact
+// inventory. StaticValidationTimeout bounds a complete static recipe
+// validation run, including reading its input and any composition it runs.
+// Composition alone ran past 30 seconds under the race detector on a loaded
+// CI runner.
+const (
+	StaticValidationTimeout    = 2 * time.Minute
+	ArtifactCompositionTimeout = 2 * time.Minute
+)
 
 // Health computation timeouts.
 const (
@@ -421,6 +432,11 @@ const (
 	// with limit=1 against a local apiserver is fast; 5s matches
 	// PodAffinitySelectorLookupTimeout (same best-effort preflight category).
 	GPUNodeDetectionTimeout = 5 * time.Second
+
+	// ControlPlaneNodeLookupTimeout bounds the paginated node List that
+	// decides whether validator Jobs must avoid control-plane nodes. Same
+	// best-effort preflight category as GPUNodeDetectionTimeout.
+	ControlPlaneNodeLookupTimeout = 5 * time.Second
 )
 
 // Local filesystem timeouts.
@@ -822,9 +838,10 @@ const (
 	HPAWorkloadReadyTimeout = 3 * time.Minute
 
 	// HPAMetricTimeout bounds each wait for a metric change to be reported by
-	// the custom metrics API for every expected pod (kubelet ConfigMap
-	// propagation, a scrape, and the adapter's query), and the HPA's first
-	// reconcile on the metric.
+	// the custom metrics API for every expected pod (a scrape and the
+	// adapter's query after the change is pushed to the pods, or kubelet
+	// ConfigMap propagation for a pod the push did not reach), and the HPA's
+	// first reconcile on the metric.
 	HPAMetricTimeout = 3 * time.Minute
 
 	// HPAScaleTimeout bounds the HPA deciding on the raised metric and, after
@@ -858,6 +875,18 @@ const (
 	// HPAScrapeInterval is the scrape interval the check sets on the
 	// PodMonitor it creates for its metric-serving pods.
 	HPAScrapeInterval = 15 * time.Second
+
+	// HPAMetricPushTimeout bounds delivering one metric change to one Ready
+	// workload pod through the API server's pod proxy, retries included.
+	// A pod that has not accepted the value by then is left to the kubelet's
+	// ConfigMap resync, which HPAMetricTimeout covers.
+	HPAMetricPushTimeout = 15 * time.Second
+
+	// HPAMetricPushRequestTimeout bounds each step of delivering a metric
+	// change: the push-target read as a whole (the HPA, the Deployment and
+	// the workload pods), one pod proxy call, or one re-read of a pod that
+	// did not accept the value.
+	HPAMetricPushRequestTimeout = 5 * time.Second
 
 	// MetricsAPIWarmupTimeout bounds the retry while the aggregated custom
 	// metrics API warms up: prometheus-adapter registers its APIService
@@ -1616,8 +1645,9 @@ const (
 
 	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
 	// deletion of, and wait for, the namespaces labeled with a run's ID after
-	// it abandons a check whose wait failed: the check's pod is killed with
-	// its Job, so its own namespace cleanup never runs. It covers the 2-3
+	// it abandons a check whose wait failed, or finds a check's Job failed
+	// because its pod was killed: either way the pod died before its own
+	// namespace cleanup ran. It covers the 2-3
 	// minute Dynamo finalizer cascade InferenceNamespaceTerminationWait
 	// allows for, but stays shorter so the longest embedded check's
 	// abandon-path envelope fits under ValidationOperationTimeout (asserted
@@ -1758,10 +1788,6 @@ const (
 
 	// KubeSystemNamespace is the standard kube-system namespace.
 	KubeSystemNamespace = "kube-system"
-
-	// AICROperatorNamespace is where the AICR Operator's chart installs it
-	// and keeps its plans, and kubectl aicr's --operator-namespace default.
-	AICROperatorNamespace = "aicr-system"
 )
 
 // Attestation file size limits.
@@ -1946,22 +1972,8 @@ const HelmInventoryTimeout = 2 * time.Minute
 // retained, so paging bounds the response rather than the peak.
 const ArgoApplicationListPageSize int64 = 200
 
-// OperatorPlanListPageSize caps how many AICR Operator plan ConfigMaps one
-// List pulls while versioning the Applications the operator writes. A plan is
-// bounded by the ~1 MiB a ConfigMap can hold, the ceiling that sizes
-// HelmReleaseListPageSize, and only each plan's release digests and versions
-// are kept past its page.
-const OperatorPlanListPageSize int64 = 100
-
-// OperatorPlanVersionLimit is the longest chart version an AICR Operator plan
-// may record before the plan is set aside as unreadable. Chart versions are
-// semantic versions; the bound keeps a corrupt plan from carrying an
-// arbitrarily long string into an error message.
-const OperatorPlanVersionLimit = 128
-
 // ArgoInventoryTimeout bounds the whole read of the Applications Argo CD
-// deploys: one paged cluster-wide List, plus the projection of each item and,
-// when the AICR Operator wrote some, one paged List of its plans.
+// deploys: one paged cluster-wide List, plus the projection of each item.
 // Shorter than HelmInventoryTimeout, which makes two such walks over objects
 // carrying rendered manifests and decompresses one record per release.
 //
@@ -2117,6 +2129,33 @@ const (
 
 	// MaxOCIRecipeFiles caps all materialized filesystem nodes.
 	MaxOCIRecipeFiles = 4096
+)
+
+// Image digest lookup bounds.
+const (
+	// ImageDigestLookupTimeout bounds one tag-to-digest lookup against a
+	// registry, from the credential read to the manifest requests, retries
+	// included. A lookup in a retry wait ends when that wait does.
+	ImageDigestLookupTimeout = 30 * time.Second
+
+	// ImageDigestLookupConcurrency caps the lookups one list resolves at
+	// once, so a long list of images neither sends a registry a burst of
+	// requests nor holds many connections open.
+	ImageDigestLookupConcurrency = 8
+
+	// ImageManifestMaxBytes caps each registry response body read while
+	// looking up a digest, the manifest included. The OCI distribution
+	// specification asks registries to accept manifests of at least 4 MiB.
+	ImageManifestMaxBytes int64 = 4 << 20
+
+	// ImageLookupErrorBodyMaxBytes is where a lookup cuts off an error
+	// response's body. It must not exceed go-containerregistry's own 64 KiB
+	// cap on error bodies, past which the response's status is lost.
+	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
+
+	// ImageLookupMaxRedirects is the most redirects one registry request
+	// follows.
+	ImageLookupMaxRedirects = 10
 )
 
 // Secondary-network attachment probe budget (the deployment-phase

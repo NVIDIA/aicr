@@ -33,10 +33,10 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/flux"
 	"aicr.run/pkg/bundler/gatemanifest"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 	yamlv3 "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
 )
@@ -343,7 +343,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			"gpu_operator", pair.gpuOperator,
 			"network_operator", pair.networkOperator,
 			"readiness_hooks", false)
-		r.appendWarning(warning)
+		r.appendWarning(warnPeermemReadinessGateDisabled, pair.gpuOperator, warning)
 		return nil
 	}
 
@@ -351,7 +351,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 }
 
 func componentBoolValue(values map[string]any, valuePath string) bool {
-	value, found := component.GetValueByPath(values, valuePath)
+	value, found := valuepath.Get(values, valuePath)
 	if !found {
 		return false
 	}

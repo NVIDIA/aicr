@@ -1393,7 +1393,7 @@ func TestRemoveValidatorArtifacts(t *testing.T) {
 	}
 	const rbac = "rbac.authorization.k8s.io/v1"
 	managed := map[string]string{k8slabels.ManagedBy: k8slabels.ValueAICR}
-	operatorRBAC := map[string]string{k8slabels.ManagedBy: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueAgentRBAC}
+	grantRBAC := map[string]string{k8slabels.ManagedBy: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueAgentRBAC}
 	validator := map[string]string{k8slabels.Name: vlabels.ValueValidator}
 	agent := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueSnapshotAgent}
 
@@ -1403,9 +1403,9 @@ func TestRemoveValidatorArtifacts(t *testing.T) {
 		object(rbac, "ClusterRole", "", "aicr-node-reader", nil),
 		object(rbac, "ClusterRole", "", "aicr", nil),
 		object(rbac, "ClusterRole", "", "cluster-admin", nil),
-		object(rbac, "ClusterRole", "", "aicr-operator-sa", operatorRBAC),
+		object(rbac, "ClusterRole", "", "team-agent-sa", grantRBAC),
 		object(rbac, "ClusterRoleBinding", "", "aicr-node-reader-run1", managed),
-		object(rbac, "ClusterRoleBinding", "", "aicr-operator-sa", operatorRBAC),
+		object(rbac, "ClusterRoleBinding", "", "team-agent-sa", grantRBAC),
 		object("batch/v1", "Job", agentNS, "aicr-run1", agent),
 		object("batch/v1", "Job", agentNS, "aicr", nil),
 		object("batch/v1", "Job", agentNS, "gpu-operator-upgrade", nil),
@@ -1450,7 +1450,7 @@ func TestRemoveValidatorArtifactsKeepNamespacesSweepsValidationRuns(t *testing.T
 	const rbac = "rbac.authorization.k8s.io/v1"
 	run := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: vlabels.ValueValidation}
 	agent := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueSnapshotAgent}
-	operatorRBAC := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueAgentRBAC}
+	grantRBAC := map[string]string{k8slabels.Name: k8slabels.ValueAICR, k8slabels.Component: k8slabels.ValueAgentRBAC}
 	object := func(apiVersion, kind, name string, labels map[string]string) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{}
 		u.SetAPIVersion(apiVersion)
@@ -1472,7 +1472,7 @@ func TestRemoveValidatorArtifactsKeepNamespacesSweepsValidationRuns(t *testing.T
 		object(rbac, "Role", "aicr-validate-run1", agent),
 		object(rbac, "RoleBinding", "aicr-validate-run1", agent),
 		object("v1", "ServiceAccount", defaults.AgentName, nil),
-		object(rbac, "RoleBinding", "aicr-operator-sa", operatorRBAC),
+		object(rbac, "RoleBinding", "team-agent-sa", grantRBAC),
 	)
 
 	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil)
