@@ -107,7 +107,8 @@ for gateway access options.
 
 ## Validating
 
-On two Sparks, the performance phase runs `nccl-all-reduce-bw-net`: two
+On two Sparks, the training leaves' performance phase runs
+`nccl-all-reduce-bw-net`: two
 workers, one GB10 each, each requesting `rdma/hca_shared_devices_a`. Before it
 creates the TrainJob, a preflight fails when that resource is not allocatable,
 in the same positive count, on both Sparks. In each rank, a precheck pins NCCL
@@ -159,11 +160,62 @@ such a control plane does not enter the NCCL check.
 Signed evidence for both inference leaves was collected on NVKE Kubernetes
 v1.36.3 with two DGX Spark workers and an amd64 control plane. The plain
 inference leaf passed 4 deployment and 7 conformance checks; the Dynamo leaf
-passed 4 deployment and 8 conformance checks. Neither recipe declares
-performance checks. These runs do not measure model throughput or cross-node
-model serving. The gateway was configured as described in
+passed 4 deployment and 8 conformance checks. That evidence predates the
+Dynamo leaf's performance phase, and the plain inference leaf declares none.
+The gateway was configured as described in
 [Generating the bundle](#generating-the-bundle) and tested from inside the
 cluster.
+
+The Dynamo leaf's performance phase runs `inference-perf`: Dynamo serves
+Qwen/Qwen3-8B from one vLLM worker, and AIPerf sends it 256 concurrent
+requests. The check pins its workers to one node, so it measures one Spark's
+GPU. The `>= 1600` tokens/s and `<= 2000` ms TTFT p99 gates come from a run on
+two Sparks that measured 2,212 tokens/s and 1,146 ms.
+
+GB10's GPU memory is the Spark's unified system memory. At vLLM's default
+memory share the worker reserves most of it for KV cache and is OOM-killed, so
+the recipe sets `inference-gpu-memory-utilization` to `"0.5"`.
+
+By default the check caches the model on a 100Gi PersistentVolumeClaim, which
+needs a StorageClass: the default, or one named by
+`inference-model-cache-storage-class`. On a Spark cluster with no StorageClass,
+turn the cache off. Each worker then downloads the model, about 16 GB, within
+the workload-ready window, which defaults to 10 minutes. On a first run that
+window also covers pulling the vLLM runtime image, about 11 GB:
+`nvcr.io/nvidia/ai-dynamo/vllm-runtime` at the recipe's `dynamo-platform`
+version. The check holds one watch for the whole window, and the API server can
+close a watch after 30 minutes, so keep the window at 30 minutes or less. On a
+slow link, pull the runtime image onto each Spark first; 30 minutes then covers
+the model download over a link of about 15 MB/s. Keep the entry's `timeout`
+about 45 minutes above the window, for the phases that follow it. Both are set
+by an entry that replaces the embedded one, as described in
+[Overriding Embedded Validators](validator-extension.md#overriding-embedded-validators).
+The directory also needs a `registry.yaml`; see
+[the minimal stub](data-extension.md#registryyaml-is-required).
+
+```yaml
+# my-data/validators/catalog.yaml
+apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: aicr-validators
+  version: "1.0.0"
+validators:
+  - name: inference-perf
+    phase: performance
+    description: "Verify inference throughput and TTFT p99 meet thresholds using AIPerf"
+    image: ghcr.io/nvidia/aicr-validators/performance:latest
+    timeout: 75m
+    args: ["inference-perf"]
+    env:
+      - name: AICR_INFERENCE_PERF_MODEL_CACHE_SIZE
+        value: "off"
+      - name: AICR_INFERENCE_PERF_WORKLOAD_READY_TIMEOUT
+        value: "30m"
+```
+
+Pass the directory with `--data my-data` to `aicr recipe`, `aicr bundle` and
+`aicr validate`.
 
 ## Known gaps
 
