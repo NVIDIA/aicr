@@ -518,21 +518,21 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 
 // bundleCRDOwners returns the release the bundle at dir installs each CRD in
 // its recipe's manifest files from, read from the bundle's own copy of each
-// file and its own record of the release that renders it. reason is set, with
-// no owners, for a bundle that cannot answer: one with no record, or one built
-// for a deployer other than d.
+// file and its own record of the release that renders it, and each release
+// whose CRDs cannot be known. reason is set, with neither, for a bundle that
+// cannot answer: one with no record, or one built for a deployer other than d.
 func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
-	to *RecipeResult) (owners []inventory.CRDOwner, reason string, err error) {
+	to *RecipeResult) (owners []inventory.CRDOwner, unknown []inventory.UnknownRelease, reason string, err error) {
 
 	info, err := bundleinfo.Read(ctx, dir)
 	if err != nil {
 		if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
-			return nil, upgrade.CRDOwnersBundleNoRecord, nil
+			return nil, nil, upgrade.CRDOwnersBundleNoRecord, nil
 		}
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	if info.Build.Deployer != string(d) {
-		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
+		return nil, nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
 			"about %q; check a bundle built for that deployer", info.Build.Deployer, d), nil
 	}
 	// Only a deployed component takes a release name. recipe.yaml also keeps
@@ -565,25 +565,35 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				continue
 			}
 			if release == nil {
-				return nil, "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
+				return nil, nil, "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
 					"the bundle records no release for the manifest files of component %s", ref.Name))
 			}
 			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
+			if d == inventory.DeployerFlux && release.Namespace == "" {
+				// helm-controller names it from the bundle's Flux namespace.
+				installedAs = ""
+			}
 			var names []string
+			var unread string
 			if d == inventory.DeployerFlux {
 				input, unrendered, inputErr := fluxRenderInput(dir, release, ref.Name)
 				if inputErr != nil {
-					return nil, "", inputErr
+					return nil, nil, "", inputErr
 				}
-				if unrendered != "" {
-					return nil, unrendered, nil
+				unread = unrendered
+				if unread == "" {
+					names, unread, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, *input)
 				}
-				names, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, *input)
 			} else {
-				names, err = bundledCRDNames(ctx, dir, d, release, ref.Name, files)
+				names, unread, err = bundledCRDNames(ctx, dir, d, release, ref.Name, files)
 			}
 			if err != nil {
-				return nil, "", err
+				return nil, nil, "", err
+			}
+			if unread != "" {
+				unknown = append(unknown, inventory.UnknownRelease{Component: ref.Name, Release: installedAs,
+					Namespace: release.Namespace, Reason: unread})
+				continue
 			}
 			for _, name := range names {
 				owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
@@ -592,7 +602,7 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 		}
 	}
 
-	return owners, "", nil
+	return owners, unknown, "", nil
 }
 
 // fluxRenderInput is the context helm-controller renders the templates of a
@@ -645,37 +655,39 @@ func fluxRenderInput(dir string, release *bundleinfo.Release, component string) 
 
 // bundledCRDNames returns the CRD names in the bundle's copies of the
 // manifest files the recipe lists under component, which the release installs
-// as the deployer rendered them.
+// as the deployer rendered them. A reason they cannot be known comes second,
+// with no names.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
-	component string, files []string) ([]string, error) {
+	component string, files []string) ([]string, string, error) {
 
 	var names []string
 	for _, file := range files {
 		data, err := bundledManifest(ctx, dir, d, release, component, file)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"the CRDs manifest file %s of component %s installs cannot be read", file, component), err)
+			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
+				file, component, err), nil
 		}
 		names = append(names, found...)
 	}
-	return names, nil
+	return names, "", nil
 }
 
 // renderedFluxCRDNames returns the CRD names the release's manifest files
 // install once helm-controller renders them with input. It renders the files
 // as one chart, so a template can include a define from a partial beside it.
+// A reason they cannot be known comes second, with no names.
 func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.Release, component string,
-	files []string, input manifest.RenderInput) ([]string, error) {
+	files []string, input manifest.RenderInput) ([]string, string, error) {
 
 	chart := make(map[string][]byte, len(files))
 	for _, file := range files {
 		data, err := bundledManifest(ctx, dir, inventory.DeployerFlux, release, component, file)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if data != nil {
 			chart[fluxTemplateName(release.Name, file)] = data
@@ -683,9 +695,8 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 	}
 	rendered, err := manifest.RenderChart(chart, input)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"the manifest files of component %s do not render with release %s's values, "+
-				"so the CRDs they install are unknown", component, release.Name), err)
+		return nil, fmt.Sprintf("the manifest files of component %s do not render with release %s's values, "+
+			"so the CRDs they install are unknown: %v", component, release.Name, err), nil
 	}
 	var names []string
 	for _, file := range files {
@@ -695,12 +706,12 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 		}
 		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"the CRDs manifest file %s of component %s installs cannot be read", file, component), err)
+			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
+				file, component, err), nil
 		}
 		names = append(names, found...)
 	}
-	return names, nil
+	return names, "", nil
 }
 
 // fluxManifestRender renders a recipe's manifest files as a Flux bundle built
@@ -817,15 +828,16 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequ
 		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoHelmRelease}, nil
 	}
 	var owners []inventory.CRDOwner
+	var unknown []inventory.UnknownRelease
 	if dir, targetIsBundle := bundleDirectory(req.To); targetIsBundle {
-		bundled, reason, err := bundleCRDOwners(ctx, dir, inventory.Deployer(deployer), to)
+		bundled, unread, reason, err := bundleCRDOwners(ctx, dir, inventory.Deployer(deployer), to)
 		if err != nil {
 			return failed(err)
 		}
 		if reason != "" {
 			return &upgrade.CRDOwnersReport{Reason: reason}, nil
 		}
-		owners = bundled
+		owners, unknown = bundled, unread
 	} else {
 		var render recipe.ManifestRender
 		if inventory.Deployer(deployer) == inventory.DeployerFlux {
@@ -835,9 +847,16 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequ
 		if err != nil {
 			return failed(err)
 		}
-		owners, _ = inventory.CRDOwners(inventory.Deployer(deployer), comps)
+		owners, unknown, _ = inventory.CRDOwners(inventory.Deployer(deployer), comps)
 	}
-	out := &upgrade.CRDOwnersReport{Checked: true, Expected: len(owners)}
+	out := &upgrade.CRDOwnersReport{Checked: true}
+	for _, gap := range unknown {
+		out.Unchecked = append(out.Unchecked, upgrade.CRDOwnersGap{Component: gap.Component, Release: gap.Release,
+			Namespace: gap.Namespace, Reason: gap.Reason})
+	}
+	if len(out.Unchecked) > 0 {
+		out.Checked, out.Reason = false, upgrade.CRDOwnersPartial
+	}
 	if len(owners) == 0 {
 		return out, nil
 	}
@@ -845,7 +864,18 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequ
 	if err != nil {
 		return failed(err)
 	}
-	out.Installed = result.Installed
+	out.Expected, out.Installed = result.Compared, result.Installed
+	for _, conflict := range result.Conflicts {
+		entry := upgrade.CRDOwnerConflict{Name: conflict.Name}
+		for _, owner := range conflict.Owners {
+			entry.InstalledFrom = append(entry.InstalledFrom, upgrade.CRDOwnerRelease{Component: owner.Component,
+				Release: owner.Release, Namespace: owner.Namespace})
+		}
+		out.Conflicts = append(out.Conflicts, entry)
+	}
+	if len(out.Conflicts) > 0 && out.Checked {
+		out.Checked, out.Reason = false, upgrade.CRDOwnersConflicting
+	}
 	for _, finding := range result.Findings {
 		out.Findings = append(out.Findings, upgrade.CRDOwnerFinding{
 			Name:          finding.Name,

@@ -162,7 +162,7 @@ func TestUpgradeCheckFromClusterReportsCRDOwners(t *testing.T) {
 				Release: tt.wantReleases[0], Namespace: "example-system"}
 			routes := inventory.CRDOwner{Name: "routes.example.io", Component: "example-gateway",
 				Release: tt.wantReleases[1], Namespace: "gateway-system"}
-			f.crdResult = inventory.CRDOwnersResult{Installed: 1, Findings: []inventory.CRDOwnerMismatch{
+			f.crdResult = inventory.CRDOwnersResult{Compared: 2, Installed: 1, Findings: []inventory.CRDOwnerMismatch{
 				{CRDOwner: widgets, LiveRelease: "old-post", LiveNamespace: "old-system"},
 			}}
 			kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
@@ -392,6 +392,7 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		{name: "flux with a templated CRD file", deployer: bundleconfig.DeployerFlux,
 			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
 		{name: "flux with values a ConfigMap supplies", deployer: bundleconfig.DeployerFlux,
+			want:    [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"},
 			dynamic: map[string][]string{"example-crds": {"region"}},
 			unread:  "which helm-controller reads from a ConfigMap or Secret"},
 	}
@@ -451,10 +452,20 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
 			if tt.unread != "" {
-				unread := !report.CRDOwners.Checked && strings.Contains(report.CRDOwners.Reason, tt.unread)
-				if !unread || len(f.crdOpts) != 0 {
-					t.Errorf("CRDOwners = %+v after %d reads, want not checked naming %q and no read",
-						report.CRDOwners, len(f.crdOpts), tt.unread)
+				// Both releases whose values helm-controller reads later are
+				// unknown, and the other component's is still compared.
+				gaps := report.CRDOwners.Unchecked
+				unread := report.CRDOwners.Reason == upgrade.CRDOwnersPartial && len(gaps) == 2
+				for _, gap := range gaps {
+					unread = unread && gap.Component == "example-crds" && strings.Contains(gap.Reason, tt.unread)
+				}
+				routes := []inventory.CRDOwner{{Name: "routes.example.io", Component: "example-gateway",
+					Release: tt.want[1], Namespace: "gateway-system"}}
+				if report.CRDOwners.Checked || !unread || len(f.crdOpts) != 1 ||
+					!reflect.DeepEqual(f.crdOpts[0].Owners, routes) {
+
+					t.Errorf("CRDOwners = %+v after reads %+v, want partly checked naming %q, reading only %+v",
+						report.CRDOwners, f.crdOpts, tt.unread, routes)
 				}
 				return
 			}
@@ -655,6 +666,9 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		wantReason string
 		// exact compares the whole reason, for one that carries guidance.
 		exact bool
+		// partial is a reason only example-crds's release is listed with,
+		// the other release still being compared.
+		partial bool
 	}{
 		{name: "built before the record existed", wantReason: upgrade.CRDOwnersBundleNoRecord, exact: true},
 		{name: "built for another deployer", built: "flux", files: [2]string{crdsOnlyManifest, gatewayManifest},
@@ -676,7 +690,7 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "holding a file that does not parse", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
 			templated: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
 				"metadata:\n  name: {{ .Values.crdName }}\n",
-			wantReason: "example-crds installs cannot be read"},
+			wantReason: "example-crds installs cannot be read", partial: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -717,6 +731,17 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: deployer})
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if tt.partial {
+				gaps := report.CRDOwners.Unchecked
+				if report.CRDOwners.Checked || report.CRDOwners.Reason != upgrade.CRDOwnersPartial ||
+					len(gaps) != 1 || gaps[0].Release != "example-crds" ||
+					!strings.Contains(gaps[0].Reason, tt.wantReason) || len(f.crdOpts) != 1 {
+
+					t.Errorf("CRDOwners = %+v after %d reads, want example-crds unchecked naming %q, "+
+						"the other release read", report.CRDOwners, len(f.crdOpts), tt.wantReason)
+				}
+				return
 			}
 			if len(f.crdOpts) != 0 {
 				t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
@@ -799,7 +824,8 @@ func TestUpgradeCheckCRDOwnersFailure(t *testing.T) {
 }
 
 // A target the check cannot read in full is reported unchecked with the cause
-// named, and never as a clean check of the part it could read.
+// named, and never as a clean check of the part it could read: a release whose
+// CRDs cannot be known is listed with its reason.
 func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 	t.Parallel()
 
@@ -810,6 +836,8 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 		ref        string
 		wantReads  int
 		wantReason string
+		// gap is a reason the release is listed with, not the section's.
+		gap bool
 	}{
 		{
 			name: "a CRD whose name cannot be read",
@@ -818,6 +846,7 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 			},
 			ref:        ref + "    namespace: example-system\n",
 			wantReason: crdsOnlyManifest,
+			gap:        true,
 		},
 		{
 			// A bundle built from other data names files this client lacks.
@@ -825,6 +854,7 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 			files:      map[string][]byte{},
 			ref:        ref + "    namespace: example-system\n",
 			wantReason: crdsOnlyManifest + " of component example-crds is not in the data",
+			gap:        true,
 		},
 		{
 			name:       "a component with no namespace",
@@ -858,7 +888,14 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
-			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
+			reason := report.CRDOwners.Reason
+			if tt.gap {
+				if reason != upgrade.CRDOwnersPartial || len(report.CRDOwners.Unchecked) != 1 {
+					t.Fatalf("CRDOwners = %+v, want one release unchecked", report.CRDOwners)
+				}
+				reason = report.CRDOwners.Unchecked[0].Reason
+			}
+			if report.CRDOwners.Checked || !strings.Contains(reason, tt.wantReason) {
 				t.Errorf("CRDOwners = %+v, want it unchecked with a reason containing %q",
 					report.CRDOwners, tt.wantReason)
 			}
@@ -944,10 +981,11 @@ func TestRenderedFluxCRDNamesRendersTheReleaseAsOneChart(t *testing.T) {
 		}
 	}
 
-	got, err := renderedFluxCRDNames(t.Context(), dir, release, "example-gateway", []string{helpers, crds, notes},
+	got, unknown, err := renderedFluxCRDNames(t.Context(), dir, release, "example-gateway",
+		[]string{helpers, crds, notes},
 		manifest.RenderInput{ComponentName: "example-gateway", Values: map[string]any{"group": "example.io"}})
-	if err != nil {
-		t.Fatalf("renderedFluxCRDNames: %v", err)
+	if err != nil || unknown != "" {
+		t.Fatalf("renderedFluxCRDNames: %q, %v", unknown, err)
 	}
 	if want := []string{"routes.example.io"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("renderedFluxCRDNames = %v, want %v", got, want)
@@ -971,6 +1009,7 @@ func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 				crds = crdsOnlyManifest
 			}
 			bundle := crdOwnerBundle(t, recipePath, deployer, [2]string{crds, ""}, "example-gateway-post")
+			f.crdResult = inventory.CRDOwnersResult{Compared: 1}
 			if err := os.MkdirAll(filepath.Join(bundle, "002-example-gateway", "templates"), 0o750); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
@@ -1094,8 +1133,9 @@ func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 }
 
 // A Flux target whose files do not render, or render a CRD without a name,
-// and a Flux bundle whose chart cannot be read leave the section unchecked
-// and read no CRD, where swallowing the failure would read as no CRDs.
+// lists the release unchecked and still compares the -pre release beside it,
+// and a Flux bundle whose chart cannot be read leaves the section unchecked
+// and reads no CRD, where swallowing the failure would read as no CRDs.
 func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 	t.Parallel()
 
@@ -1114,13 +1154,17 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		// empty means example-system.
 		namespace  string
 		wantReason string
+		// gaps is how many releases are listed unchecked, and the section
+		// reason is wantReason when there are none.
+		gaps int
 	}{
-		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release"},
-		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name"},
+		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release", gaps: 1},
+		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name", gaps: 1},
 		{name: "recipe component without a namespace", file: crdManifest("widgets.example.io"),
-			namespace: `""`, wantReason: "bundle's Flux namespace"},
-		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release"},
-		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name"},
+			namespace: `""`, wantReason: "bundle's Flux namespace", gaps: 2},
+		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release", gaps: 1},
+		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name",
+			gaps: 1},
 		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
 			remove: true, wantReason: "holds no Chart.yaml"},
 		{name: "bundle with an unparsable Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
@@ -1174,11 +1218,24 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
-			if report.CRDOwners.Checked || len(f.crdOpts) != 0 ||
-				!strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
+			if tt.gaps == 0 {
+				if report.CRDOwners.Checked || len(f.crdOpts) != 0 ||
+					!strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
 
-				t.Errorf("CRDOwners = %+v after %d reads, want not checked naming %q and no read",
-					report.CRDOwners, len(f.crdOpts), tt.wantReason)
+					t.Errorf("CRDOwners = %+v after %d reads, want not checked naming %q and no read",
+						report.CRDOwners, len(f.crdOpts), tt.wantReason)
+				}
+				return
+			}
+			gaps := report.CRDOwners.Unchecked
+			// The -pre release still renders, unless neither has a namespace.
+			wantReads := 2 - tt.gaps
+			if report.CRDOwners.Checked || report.CRDOwners.Reason != upgrade.CRDOwnersPartial ||
+				len(gaps) != tt.gaps || !strings.Contains(gaps[len(gaps)-1].Reason, tt.wantReason) ||
+				len(f.crdOpts) != wantReads {
+
+				t.Errorf("CRDOwners = %+v after %d reads, want %d releases unchecked naming %q and %d reads",
+					report.CRDOwners, len(f.crdOpts), tt.gaps, tt.wantReason, wantReads)
 			}
 		})
 	}
@@ -1208,8 +1265,102 @@ func TestEveryLeafManifestCRDsRenderUnderFlux(t *testing.T) {
 			t.Errorf("leaf %s failed to resolve: %v", leaf.Entry.Name, leaf.Err)
 			continue
 		}
-		if _, err := leaf.Result.ManifestCRDs(t.Context(), render); err != nil {
+		comps, err := leaf.Result.ManifestCRDs(t.Context(), render)
+		if err != nil {
 			t.Errorf("ManifestCRDs(%s) under Flux: %v", leaf.Entry.Name, err)
+			continue
 		}
+		for _, c := range comps {
+			if c.PreUnknown != "" || c.PostUnknown != "" {
+				t.Errorf("ManifestCRDs(%s) under Flux, %s: %q %q",
+					leaf.Entry.Name, c.Component, c.PreUnknown, c.PostUnknown)
+			}
+		}
+	}
+}
+
+// writeRecipe writes a recipe with componentRefs, as YAML list entries.
+func writeRecipe(t *testing.T, componentRefs string) string {
+	t.Helper()
+	to := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" + componentRefs
+	if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", to, err)
+	}
+
+	return to
+}
+
+// Two components that install one CRD from different releases are reported
+// as a conflict, and no handover row is made for it: no owner on the cluster
+// could satisfy both releases. The section is not checked, so a consumer that
+// reads checked with no findings as clean does not. With nothing else to
+// compare no cluster is read.
+func TestUpgradeCheckCRDOwnersReportsConflictingReleases(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+		gatewayManifest:  crdManifest("widgets.example.io"),
+	})}
+	absent := filepath.Join(t.TempDir(), "absent")
+	f.crdRead = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
+		opts.Kubeconfig = absent
+		return inventory.ScanCRDOwners(ctx, opts)
+	}
+	to := writeRecipe(t,
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+			"    manifestFiles:\n      - "+crdsOnlyManifest+"\n"+
+			"  - name: example-gateway\n    type: Helm\n    namespace: gateway-system\n"+
+			"    manifestFiles:\n      - "+gatewayManifest+"\n")
+
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	want := upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersConflicting, Conflicts: []upgrade.CRDOwnerConflict{{
+		Name: "widgets.example.io", InstalledFrom: []upgrade.CRDOwnerRelease{
+			{Component: "example-crds", Release: "example-crds", Namespace: "example-system"},
+			{Component: "example-gateway", Release: "example-gateway", Namespace: "gateway-system"},
+		},
+	}}}
+	if !reflect.DeepEqual(report.CRDOwners, want) {
+		t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
+	}
+}
+
+// A release whose CRDs cannot be known leaves the section unchecked, and the
+// mismatch found among the others is still reported.
+func TestUpgradeCheckCRDOwnersReportsFindingsBesideAnUncheckedRelease(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{gatewayManifest: crdManifest("routes.example.io")})}
+	routes := inventory.CRDOwner{Name: "routes.example.io", Component: "example-gateway",
+		Release: "example-gateway", Namespace: "gateway-system"}
+	f.crdResult = inventory.CRDOwnersResult{Compared: 1, Installed: 1,
+		Findings: []inventory.CRDOwnerMismatch{{CRDOwner: routes, LiveRelease: "old", LiveNamespace: "old-system"}}}
+	to := writeRecipe(t,
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+			"    manifestFiles:\n      - "+crdsOnlyManifest+"\n"+
+			"  - name: example-gateway\n    type: Helm\n    namespace: gateway-system\n"+
+			"    manifestFiles:\n      - "+gatewayManifest+"\n")
+
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	got := report.CRDOwners
+	if len(got.Unchecked) != 1 || !strings.Contains(got.Unchecked[0].Reason, crdsOnlyManifest) {
+		t.Fatalf("Unchecked = %+v, want example-crds listed with its missing file", got.Unchecked)
+	}
+	got.Unchecked = nil
+	want := upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersPartial, Expected: 1, Installed: 1,
+		Findings: []upgrade.CRDOwnerFinding{{Name: routes.Name, Component: routes.Component, Release: routes.Release,
+			Namespace: routes.Namespace, LiveRelease: "old", LiveNamespace: "old-system"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("CRDOwners = %+v, want %+v", got, want)
+	}
+	if !reflect.DeepEqual(f.crdOpts[0].Owners, []inventory.CRDOwner{routes}) {
+		t.Errorf("read Owners = %+v, want only %+v", f.crdOpts[0].Owners, routes)
 	}
 }

@@ -58,7 +58,9 @@
 // which of the CRDs a bundle installs from manifest files carry Helm ownership
 // that does not match the release the bundle installs them from, including
 // none at all. Whether that release then fails to install depends on whether
-// its deployer takes ownership over.
+// its deployer takes ownership over. A CRD the bundle installs from more than
+// one release is a conflict and is not compared, since no single owner
+// satisfies both.
 //
 // # Caller-owned access
 //

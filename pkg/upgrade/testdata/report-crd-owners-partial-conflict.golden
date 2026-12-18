@@ -1,0 +1,45 @@
+UPGRADE CHECK
+  from      cluster
+  to        recipe.yaml
+  deployer  helm
+
+NO COMPONENT CHANGES
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  No crossed transition record names a resource kind, so nothing was examined.
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  Partly checked. The CRDs these releases install from manifest files are
+  unknown, so what follows covers only the others. Resolve each reason and run
+  the check again before you act on it:
+
+    loose, release unknown: component loose sets no namespace
+
+  1 CRD from the target's manifest files compared with the cluster, 1 of them
+  installed there.
+
+  CRD                                 COMPONENT          INSTALLED FROM
+  ---                                 ---------          --------------
+  gateways.gateway.networking.k8s.io  gateway-api-crds   gateway-api-system/gateway-api-crds
+                                      agentgateway-crds  agentgateway-system/agentgateway-crds-post
+
+  The target installs each of these from more than one release. Helm records
+  one owning release per object, so whichever release installs second fails
+  Helm's ownership check or, where the deployer takes ownership, takes the CRD
+  from the first. Hand none of them over: fix the target first, by enabling
+  only one of the components or dropping the file that carries the CRD from
+  one of them.
+
+  No CRD compared changes hands, but this is not a clean result: a release
+  listed above may install one that does.
+
