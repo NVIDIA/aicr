@@ -69,6 +69,23 @@ Two facts shape the design:
   Kubernetes creates it with the namespace. Nothing in AICR checks a deployed
   cluster for section 5 today.
 
+### What AICR answers for
+
+AICR answers for what its recipes install and what the components it
+installs do: the objects its charts and manifests render, the objects the
+operators it installs create, and the changes the admission webhooks it
+installs make to pods. A recipe that installs an operator which mutates pods
+owns that mutation.
+
+It does not answer for what anything else on a cluster does. A webhook,
+policy engine or controller run by the cloud provider, the cluster owner or
+another tool can change a pod too, and a cluster AICR does not provision can
+hold any number of them. This design does not try to prove compliance on
+such clusters. The cluster audit runs on the clusters AICR's UAT lanes
+provision, where the only other parties are the cloud provider's own
+components, and it separates their changes from AICR's as section 3 of the
+decision describes.
+
 ## Goals and Non-Goals
 
 **Goals**
@@ -90,6 +107,10 @@ Two facts shape the design:
   render and could be added to both verifiers later. 5.1.2 and 5.1.4 ask what
   any authenticated user can do across the cluster, which no single
   component decides.
+- **Other parties' changes, and other clusters.** What a cloud provider,
+  cluster owner or other tool changes on a cluster, and the compliance of
+  clusters AICR does not provision. A user scanning their own cluster can
+  find failures this design does not, and the page says so.
 - **Proving that a cluster is compliant.** Both verifiers cover seven of
   section 5's checks, on the recipes and clusters described below.
 - **Fixing the findings.** The epic's sub-issues do that, component by
@@ -118,9 +139,9 @@ checked.
 
 **E. Render audit on pull requests, cluster audit on a schedule (chosen).**
 Option D for everything a render contains, plus the same checks run against
-the clusters the UAT lanes already deploy. It needs no new cluster, and every
-kind of object has a verifier, though cluster coverage is limited to the
-recipes the lanes deploy.
+the clusters the UAT lanes already deploy. It needs no new cluster and leaves
+the least unchecked, though cluster coverage is limited to the recipes the
+lanes deploy, and the decision lists what each verifier does not see.
 
 [ADR-019](019-k8s-aibom-runtime-inventory.md) reviewed rendered manifests for
 RBAC and pod security when k8s-aibom was added to the registry (its Decision
@@ -136,25 +157,53 @@ and adds a check of the running result.
 | 5.1.3 | A Role or ClusterRole has `*` in the `apiGroups`, `resources`, `verbs` or `nonResourceURLs` of a rule | Both |
 | 5.1.5 | A workload names no service account, or names `default` | Both |
 | 5.1.5 | A namespace's `default` service account does not turn token mounting off | Cluster audit |
-| 5.1.6 | A workload mounts a service account token, automatically or through a projected volume | Both |
-| 5.2.2 | A container is privileged | Both |
+| 5.1.6 | A workload is given a token that can call the Kubernetes API, as listed below | Both |
+| 5.2.2 | A container, init container or ephemeral container is privileged | Both |
 | 5.2.3 | A workload uses the host PID namespace | Both |
 | 5.2.4 | A workload uses the host IPC namespace | Both |
 | 5.2.5 | A workload uses the host network namespace | Both |
 
-Both verifiers use the same code. The numbers are those of CIS Kubernetes
-Benchmark 1.12, which kube-bench v0.17.0 runs as `cis-2.0`. The main
+Both verifiers use the same code, and judge each object only by the rules
+this section gives. Anything those rules do not describe is not checked: the
+lists below of what each verifier does not see name the cases most likely to
+matter, not every one. The numbers are those of CIS Kubernetes Benchmark
+1.12, which kube-bench v0.17.0 runs as `cis-2.0`. The main
 differences from kube-bench:
 
-- **5.1.6** asks whether a token is mounted, as Kubernetes decides it: the
-  pod's `automountServiceAccountToken` if set, otherwise its service
-  account's, and mounted when neither is set. A projected volume with a
-  `serviceAccountToken` source also mounts one, unless it names an audience
-  other than the API server's: a token for another audience, such as the one
-  EKS injects for AWS credentials, cannot call the Kubernetes API. kube-bench
-  checks neither projected volumes nor the pod's setting on its own, so it
-  also flags a pod that turns mounting off while its service account leaves
-  the field unset, although no token is mounted. On
+- **5.1.6** asks whether a workload is given a token that can call the
+  Kubernetes API through Kubernetes' token mechanisms. A pod spec can give it
+  one in five ways, and each fails the check:
+
+  1. **Automatic mounting**, as Kubernetes decides it: the pod's
+     `automountServiceAccountToken` if set, otherwise its service account's,
+     and mounted when neither is set.
+  2. **A projected volume** with a `serviceAccountToken` source that names
+     no audience, and so gets the API server's. One that names an audience
+     does not count: a token for another audience, such as the one EKS
+     injects for AWS credentials, cannot call the Kubernetes API. The
+     audiences an API server accepts are set per cluster, so neither audit
+     tries to tell whether a named audience is one of them.
+  3. **A Secret volume** whose Secret has type
+     `kubernetes.io/service-account-token`: a long-lived token that does not
+     expire or rotate.
+  4. **A projected volume** with a `secret` source naming such a Secret.
+  5. **An environment variable** read from such a Secret, through `env` or
+     `envFrom`.
+
+  The render audit judges ways 3 to 5 when the Secret is in the render. A
+  Secret it cannot see, such as one another controller creates, is left to
+  the cluster audit, which reads its type on the cluster; a pod spec mounts
+  Secrets of many kinds, so the render audit cannot treat every unrendered
+  Secret as a token. Neither audit sees a token that reaches a workload
+  another way: one it requests from the API at run time, which its RBAC
+  grants (`create` on `serviceaccounts/token`); one copied into an ordinary
+  Secret; a projected token that names an API audience explicitly; or
+  credentials reachable through a host path, such as the kubelet's
+  directory.
+
+  kube-bench checks only the first way, and judges it by the two fields
+  separately, so it also flags a pod that turns mounting off while its
+  service account leaves the field unset, although no token is mounted. On
   [#4206](https://github.com/NVIDIA/aicr/issues/4206) the maintainers and
   NVKE agreed to record such workloads as compliant with a note about the
   scanner, so they pass here. NVKE's scan will still report them.
@@ -177,7 +226,9 @@ something none of its leaves does. Each recipe is audited as it resolves.
 It stops with an error, instead of passing, when it meets something it cannot
 judge: a workload with no pod spec, an audited field that is not a boolean, a
 built-in kind it does not know, or an enabled component it cannot render,
-such as a Kustomize component.
+such as a Kustomize component. So every component a stock recipe installs is
+judged, and the only components the record lists as not judged are those no
+stock recipe installs.
 
 It does not judge the following, and the record says so:
 
@@ -186,6 +237,12 @@ It does not judge the following, and the record says so:
   cluster audit.
 - **Namespaces' `default` service accounts**, which no chart renders.
 - **Helm test hooks**, which an install does not create.
+- **What the recipe's own objects become on the cluster.** A ClusterRole with
+  an `aggregationRule` renders with no rules and is filled in from the
+  ClusterRoles the recipe labels for it, and a chart can render differently
+  when it can see the cluster, for example when it creates OpenShift
+  security-context RBAC only where that API exists. The cluster audit sees
+  the result.
 - **Objects the `aicr` CLI creates itself**, such as the validator Jobs and
   the snapshot agent, which are not part of a bundle, and **the readiness
   gate** that `aicr bundle --readiness-hooks` adds, which is not part of a
@@ -209,16 +266,30 @@ install it, so the audit needs no cluster of its own.
   record, which describes a different stack.
 - **What it reads.** Every workload, Role, ClusterRole and ServiceAccount it
   can attribute to one of the deployed recipe's components, and the `default`
-  service account of each namespace only those components use. An object is
+  service account of each namespace only those components use. It judges
+  the running Pods as well as the workloads that own them, so a change an
+  admission webhook made is seen. It reads a Secret a Pod uses only to learn
+  its type, and records nothing else from it. An object is
   attributed by the marker its deployer writes, the
   `meta.helm.sh/release-name` annotation for the Helm-based deployers or
   `argocd.argoproj.io/tracking-id` for Argo CD, as `pkg/inventory` already
   does, or through its owner references to an object that has one. That is
   how a DaemonSet the GPU Operator creates traces back to the operator's
-  `ClusterPolicy`. A component installed into `kube-system` therefore does not
-  bring the cloud provider's own objects with it. An object in a namespace
-  only the recipe's components use, which cannot be attributed, is reported
-  as unattributed.
+  `ClusterPolicy`.
+  A namespace's `default` service account is attributed to the components
+  installed into that namespace, and a row for it may sit with any of them.
+  A component installed into `kube-system` therefore does not bring the cloud
+  provider's own objects with it. An object in a namespace only the recipe's
+  components use, which cannot be attributed, is reported as unattributed.
+- **Whose change a failure is.** A failure a Pod has but its workload's
+  pod template does not was made at admission. The audit lists the cluster's
+  mutating webhooks whose rules match that Pod, attributed like any other
+  object. If one of them belongs to a recipe component, the failure is that
+  component's and is matched against the record like any other. If none
+  does, it was made by another party, such as the cloud provider's own
+  webhook, and is reported as such but is not a finding. A webhook whose
+  match the audit cannot evaluate, such as one with CEL match conditions,
+  counts as matching.
 - **What it compares.** Each failure it finds is matched against the record,
   as section 4 describes.
 - **What it reports.** A findings file uploaded with the lane's artifacts, and
@@ -227,6 +298,17 @@ install it, so the audit needs no cluster of its own.
 
 Its coverage is the recipes the UAT lanes deploy. No lane runs GB200 or NVKE
 today, so some of what NVKE's scan reports will not be checked until one does.
+It also does not see, and does not report:
+
+- an object with no deployer marker and no owner reference that leads to one,
+  outside the namespaces only the recipe's components use, such as a
+  ClusterRole an operator creates without an owner reference;
+- under the Helm-based deployers, a Helm hook, which Helm writes no release
+  name onto;
+- objects in a namespace other components share, such as `kube-system`,
+  unless they can be attributed, and the `default` service account of such a
+  namespace.
+
 AICR's own validator Jobs and snapshot agent run in `aicr-validation`, outside
 the recipe's namespaces, and are deleted or expire after they finish, so the
 cluster audit does not cover them either.
@@ -240,12 +322,19 @@ one entry for every component in the registry:
 
 - whether any stock recipe installs it;
 - whether the render audit judged it, or why not;
-- for each check, the number of distinct rendered objects (by kind and name)
-  that fail, and the cloud services (`service` in the recipe criteria) whose
-  recipes render them failing;
+- for each check, whether any rendered object is in scope for it, the number
+  of distinct rendered objects (by kind and name) that fail, and the cloud
+  services (`service` in the recipe criteria, `any` for a recipe that names
+  none) whose recipes render them failing;
 - whether it creates objects at run time, which the render cannot show: it
-  renders custom resources, or its rendered RBAC lets it create pods or
-  workloads. The log names the custom-resource kinds.
+  renders custom resources; its rendered RBAC lets it create pods or
+  workloads, or grants `bind`, `escalate` or `impersonate`, which can lead to
+  that; or it binds a ClusterRole whose rules the render cannot read, because
+  the render does not contain it (such as `cluster-admin`, `admin` or `edit`)
+  or it is filled in by aggregation. The log names the custom-resource
+  kinds;
+- whether it installs a mutating admission webhook, whose changes only the
+  cluster audit sees.
 
 A recipe's cloud service is the dimension where the same component most often
 differs: a value one service's overlay sets can make a container privileged
@@ -253,8 +342,10 @@ on that service only. The log records services, not recipe names or counts of
 recipes, so adding a recipe changes it only where a component's coverage
 changes.
 
-A component passes a check in the log when none of its rendered objects fail
-it. That says nothing about the objects it creates at run time. For a
+A component passes a check in the log when it renders at least one object in
+scope for that check and none of them fail it. One that renders nothing in
+scope, such as a chart of only CRDs, shows as having nothing to check, not as
+passing. A pass says nothing about the objects it creates at run time. For a
 component that creates them, the page says its run-time objects are not
 checked by the render audit, lists its rows found by a cluster scan, and
 links to the cluster audit's latest reports. The log is committed, and
@@ -287,10 +378,13 @@ A row is one of two kinds:
   both directions: a rendered failure with no row, or a row whose object no
   longer fails, is a problem. A row names an object by kind and name, and
   covers it in every recipe and namespace that installs it.
-- **Found by a cluster scan** (`foundBy: cluster-scan`). Objects a render does
-  not contain: operator-created workloads and namespaces' `default` service
-  accounts. A row can also name a namespace, since the `default` service
-  accounts differ only by namespace. The cluster audit checks these.
+- **Found by a cluster scan** (`foundBy: cluster-scan`). Objects that fail
+  only on a running cluster: those a render does not contain, such as
+  operator-created workloads and namespaces' `default` service accounts, and
+  rendered objects that fail only once the cluster fills them in, such as a
+  ClusterRole built by aggregation. A row can also name a namespace,
+  since the `default` service accounts differ only by namespace. The cluster
+  audit checks these.
 
 A cluster-scan row never excuses a rendered failure. If a chart starts to
 render an object that fails a check, and its row is marked as found by a
@@ -298,10 +392,16 @@ cluster scan, the render audit fails until the row is marked as rendered. A
 hand-written row cannot hide a regression the render audit could see.
 
 The cluster audit matches each failure it finds against both kinds of row,
-and reports a failure no row lists. It reports a cluster-scan row as stale
-when the cluster shows its object passing. A row whose object the lane never
-created, such as the MIG manager on a GPU without MIG, is reported as not
-checked on that lane, not as stale.
+and reports a failure no row lists. A row matches only an object attributed
+to the row's component, so a rendered row cannot excuse another component's
+object of the same kind and name.
+
+For each cluster-scan row of a component the lane deploys, the cluster audit
+reports whether the object failed, passed or was not created on that lane.
+Because a component can differ by cloud service, one lane showing an object
+passing does not make its row stale. A contributor removes a row once some
+lane shows the object passing and no lane shows it failing. A row for a
+component no lane deploys stays, unverified.
 
 The render audit's work seeds the rendered rows. No cluster-scan rows are
 seeded. Contributors add them in pull requests, with a reason or the issue
@@ -371,6 +471,9 @@ cluster instead, which shows what the operator actually created.
 - **A pass covers rendered objects only.** For a component that creates
   objects at run time, the page cannot say they pass until the cluster audit
   has checked them, and says so.
+- **Both verifiers have blind spots.** Sections 2 and 3 list what each does
+  not see. An object in both lists, such as a ClusterRole an operator creates
+  without an owner reference, is checked by neither.
 - **Identity is by kind and name.** A row does not record the object's
   content, so a ClusterRole with a documented reason keeps it if a bump widens
   its rules under the same name. The contributor guide asks whoever bumps a
