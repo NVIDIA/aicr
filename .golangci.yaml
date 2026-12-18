@@ -158,6 +158,15 @@ linters:
           deny:
             - pkg: aicr.run
               desc: "pkg/valuepath may import only pkg/errors from this module, so that every package can import it without a cycle."
+        # Every package of this module may import pkg/digestform, so it imports
+        # none of them.
+        digestform-leaf:
+          list-mode: lax
+          files:
+            - "**/pkg/digestform/*.go"
+          deny:
+            - pkg: aicr.run
+              desc: "pkg/digestform imports no package of this module, so that every package can import it without a cycle."
 
   exclusions:
     generated: lax

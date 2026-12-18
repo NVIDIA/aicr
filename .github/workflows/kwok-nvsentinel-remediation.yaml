@@ -41,6 +41,7 @@ on:
       - 'tests/chainsaw/kwok/**'
       - 'pkg/recipe/**'
       - 'pkg/valuepath/**'
+      - 'pkg/digestform/**'
       - 'pkg/bundler/**'
       - 'pkg/cli/**'
       - 'cmd/aicr/**'

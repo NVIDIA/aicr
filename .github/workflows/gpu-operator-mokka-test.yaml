@@ -79,6 +79,7 @@ on:
       - 'recipes/data.go'
       - 'pkg/recipe/**'
       - 'pkg/valuepath/**'
+      - 'pkg/digestform/**'
       - 'pkg/bundler/**'
       - 'pkg/component/**'
       - 'pkg/client/**'

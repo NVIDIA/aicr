@@ -180,7 +180,8 @@ read. Partial results may also include budget omissions. Node facts are
 optional, and an unscheduled Pod has an empty `context.node`. Each item
 keeps the requested image verbatim. Its `status` is `observed`,
 `status-missing`, `status-ambiguous`, or `image-id-missing`. A parsed digest
-is present only for a recognized runtime ID form.
+is present only for a recognized runtime ID form that holds a sha256 or sha512
+digest.
 
 Recipe constraints can address `K8s.workload-images.coverage` and individual
 items. An item predicate resolves only when it matches exactly one row. For

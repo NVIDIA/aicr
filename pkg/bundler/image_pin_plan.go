@@ -22,9 +22,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/opencontainers/go-digest"
-
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/oci"
 )
@@ -109,7 +108,7 @@ type unpinnedImage struct {
 	BlockedBy string
 	// Err is the lookup error of an unpinnedLookupFailed image, or an
 	// ErrCodeInternal error when the resolver returned no error and no
-	// sha256 digest.
+	// digest digestform.IsAccepted accepts.
 	Err error
 }
 
@@ -126,8 +125,9 @@ type unpinnedImage struct {
 // is read at latest. An image the render shows by tag is a pin when an item
 // with pins names it at that tag and its digest is found, and is unpinned
 // otherwise, with the kind that says why. A failed lookup, including a result
-// with neither an error nor a sha256 digest, is an unpinnedLookupFailed image,
-// not an error. An item whose image the render does not show is ignored.
+// with neither an error nor a digest digestform.IsAccepted accepts, is an
+// unpinnedLookupFailed image, not an error. An item whose image the render
+// does not show is ignored.
 // resolver is called once, with the image of each item to pin, and not at all
 // when no image needs a lookup. The plan writes no values and logs nothing.
 //
@@ -294,9 +294,9 @@ func resolvePins(ctx context.Context, scope string, items []bom.RenderedImage, t
 		}
 		lookupErr := r.Err
 		if lookupErr == nil {
-			if d, parseErr := digest.Parse(r.Digest); parseErr != nil || d.Algorithm() != digest.SHA256 {
+			if !digestform.IsAccepted(r.Digest) {
 				lookupErr = errors.New(errors.ErrCodeInternal,
-					fmt.Sprintf("the resolver returned %q for %s, which is not a sha256 digest", r.Digest, items[i].Image))
+					fmt.Sprintf("the resolver returned %q for %s, which is not a digest AICR accepts", r.Digest, items[i].Image))
 			}
 		}
 		if lookupErr != nil {

@@ -233,6 +233,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
 | `pkg/valuepath` | Dependency-free lookup of a value at a dotted path in a Helm values map |
+| `pkg/digestform` | Dependency-free form check of a content digest string, against one table of the digest algorithms AICR accepts |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 

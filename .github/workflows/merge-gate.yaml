@@ -181,6 +181,7 @@ jobs:
               - 'recipes/components/*/images.yaml'
               - 'tools/bom/**'
               - 'pkg/bom/**'
+              - 'pkg/digestform/**'
             nvcre:
               # The NVCRE wiring guard reads the "Enabling NVCRE" fragment out
               # of the component catalog and resolves it against the real
@@ -232,6 +233,7 @@ jobs:
               - 'pkg/constraints/expr/*.go'
               - 'pkg/defaults/*.go'
               - 'pkg/deprecation/*.go'
+              - 'pkg/digestform/*.go'
               - 'pkg/errors/*.go'
               - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'

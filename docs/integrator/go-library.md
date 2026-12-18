@@ -198,7 +198,7 @@ measurement is unavailable, as it is for older snapshots. The existing
 | `context.node-uid`, `node-os`, `node-architecture` | Optional facts read by that node name during capture |
 | `data.requested-image` | Full requested image reference, including any requested digest |
 | `data.runtime-image-id` | Raw kubelet-reported `imageID`, when present and unambiguous |
-| `data.runtime-digest` | Digest parsed from a recognized runtime ID form, when available |
+| `data.runtime-digest` | Digest parsed from a recognized runtime ID form, when it is a sha256 or sha512 digest |
 | `data.status` | `observed`, `status-missing`, `image-id-missing`, or `status-ambiguous` |
 
 Check `workload-images.data.coverage` before interpreting the list.

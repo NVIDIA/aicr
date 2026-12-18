@@ -16,8 +16,6 @@ package k8s
 
 import (
 	"context"
-	_ "crypto/sha256" // Register the OCI digest algorithm.
-	_ "crypto/sha512" // Register SHA-384 and SHA-512 with go-digest.
 	"encoding/json"
 	stderrors "errors"
 	"log/slog"
@@ -27,10 +25,10 @@ import (
 	"sync/atomic"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/measurement"
 	"github.com/distribution/reference"
-	digest "github.com/opencontainers/go-digest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -168,17 +166,20 @@ func observedImageDigest(raw string) string {
 			return ""
 		}
 	}
-	if parsed, err := digest.Parse(value); err == nil {
-		return parsed.String()
+	if digestform.IsAccepted(value) {
+		return value
 	}
-	parsed, err := reference.Parse(value)
-	if err != nil {
+	// The name is parsed without its digest, so digestform.IsAccepted alone
+	// decides the digest and go-digest's own list of algorithms plays no part.
+	// A second '@' lands in dgst, which IsAccepted refuses.
+	name, dgst, found := strings.Cut(value, "@")
+	if !found || !digestform.IsAccepted(dgst) {
 		return ""
 	}
-	if digested, ok := parsed.(reference.Digested); ok {
-		return digested.Digest().String()
+	if _, err := reference.Parse(name); err != nil {
+		return ""
 	}
-	return ""
+	return dgst
 }
 
 // workloadImageItemBytes measures the compact JSON item. Both maps contain
