@@ -99,10 +99,11 @@ the whole site. To switch buckets without losing history:
 2. Note the time, then copy the old bucket's runs into the new bucket's
    empty `results/` prefix, for example
    `gcloud storage rsync -r gs://OLD/results gs://NEW/results`.
-3. Set the bucket, provider and both account variables together, and wait
-   for ingest runs that started before the change to finish.
-4. Recopy in full, as described below, each old-bucket run whose
-   `meta.json` was created after the time noted in step 2. Ingest can
+3. Note the time, set the bucket, provider and both account variables
+   together, and wait for ingest runs already in progress to finish.
+4. Recopy in full, as described below, each old-bucket run that has any
+   object created after the time noted in step 2, unless its new-bucket
+   `meta.json` was created after the time noted in step 3. Ingest can
    rewrite such a run while step 2 copies it, and the new bucket's copy
    then looks newer than its source.
 5. Dispatch this workflow.
@@ -111,7 +112,8 @@ Ingest replaces each run directory, the one that holds `meta.json`, as a
 unit, so a re-ingested run can have
 fewer phase reports than before. A copy into a `results/` prefix that
 already holds runs, such as when switching back or in step 4, must keep
-that. Drain and re-run failed ingests first, as in step 1. For
+that. When switching back, drain and re-run failed ingests first, as in
+step 1. For
 a run that exists in both buckets, compare the creation times of the two
 `meta.json` objects (`gcloud storage ls -l`). If the
 source's is newer, or in step 4, copy the run on its own with
