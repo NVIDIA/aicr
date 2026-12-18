@@ -70,11 +70,15 @@ const (
 // ImageOrigin says where the image of an ImageRecord came from.
 type ImageOrigin string
 
-// The ImageOrigin values name the three places an image can come from.
-// ImageOriginChartDefault marks an image the chart's default values choose.
-// ImageOriginAICROverride marks an image the bundle's values set in place of
-// the chart's default. ImageOriginOperator marks an image launched at run time
-// by an operator the component deploys, which no chart template shows.
+// The ImageOrigin values name the three places an image can come from. For an
+// image a chart or manifest shows, the origin depends on its repository and
+// tag, whoever added its digest. ImageOriginChartDefault marks an image whose
+// repository and tag are the ones the chart's default values give, even when
+// the bundle's values restate them. ImageOriginAICROverride marks an image
+// whose repository or tag differs from the chart's defaults, set in values
+// AICR or the user gives, and an image a manifest AICR ships names.
+// ImageOriginOperator marks an image launched at run time by an operator the
+// component deploys, which no chart template or manifest shows.
 const (
 	ImageOriginChartDefault ImageOrigin = "chart-default"
 	ImageOriginAICROverride ImageOrigin = "aicr-override"
@@ -84,9 +88,9 @@ const (
 // ImageRecord is one entry of the images list in provenance.yaml. Every field
 // is required and has no leading or trailing whitespace.
 type ImageRecord struct {
-	// Image is the image reference as the chart rendered it, or for
-	// ImageOriginOperator, as the operator launches it. When the reference
-	// carries a digest, that digest is Digest.
+	// Image is the pinned image reference as the bundle renders it, or for
+	// ImageOriginOperator, as the operator launches it. It is a name, then
+	// one @, then Digest.
 	Image string `json:"image"`
 	// Digest is the digest the image is pinned to, in a form
 	// digestform.IsAccepted accepts.
@@ -120,14 +124,14 @@ type provenanceFile struct {
 // are written in order of name, and the image records in order of component,
 // then image, then origin. The slices of p are not modified. With no vendored
 // charts the file has an empty vendoredCharts list, and with no image records
-// it has no images key. One image can be recorded under more than one origin,
-// and only with the same digest.
+// it has no images key. One image of a component can be recorded under more
+// than one origin. Its reference carries its digest, so those records share
+// one digest.
 //
 // The error codes are:
 //   - ErrCodeInternal when p has no vendored charts and no image records, when
-//     an image record breaks a rule of ImageRecord, when two image records
-//     name the same component and image with different digests or are equal,
-//     and when the document cannot be marshaled or written.
+//     an image record breaks a rule of ImageRecord, when two image records are
+//     equal, and when the document cannot be marshaled or written.
 //   - ErrCodeInvalidRequest when outputDir cannot be resolved.
 //   - ErrCodeCanceled when ctx is canceled before the write, and
 //     ErrCodeTimeout when ctx has passed its deadline before the write.
@@ -150,9 +154,8 @@ func WriteProvenance(ctx context.Context, outputDir string, p Provenance) (path 
 		return sorted[i].Name < sorted[j].Name
 	})
 
-	// Records with the same component and image must share a digest, so
-	// Origin breaks the remaining ties and the order never depends on the
-	// order of p.Images.
+	// Image carries Digest, so Component, Image and Origin identify a record,
+	// and the order never depends on the order of p.Images.
 	images := slices.Clone(p.Images)
 	slices.SortFunc(images, func(a, b ImageRecord) int {
 		return cmp.Or(
@@ -162,19 +165,10 @@ func WriteProvenance(ctx context.Context, outputDir string, p Provenance) (path 
 		)
 	})
 	for i := 1; i < len(images); i++ {
-		r, prev := images[i], images[i-1]
-		if r.Component != prev.Component || r.Image != prev.Image {
-			continue
-		}
-		if r.Digest != prev.Digest {
+		if r := images[i]; r == images[i-1] {
 			return "", 0, errors.New(errors.ErrCodeInternal,
-				fmt.Sprintf("image records for component %q, image %q have digests %q and %q",
-					r.Component, r.Image, prev.Digest, r.Digest))
-		}
-		if r.Origin == prev.Origin {
-			return "", 0, errors.New(errors.ErrCodeInternal,
-				fmt.Sprintf("duplicate image record (component %q, image %q, digest %q, origin %q)",
-					r.Component, r.Image, r.Digest, r.Origin))
+				fmt.Sprintf("duplicate image record (component %q, image %q, origin %q)",
+					r.Component, r.Image, r.Origin))
 		}
 	}
 
@@ -233,7 +227,13 @@ func validateImageRecord(i int, r ImageRecord) error {
 	if !digestform.IsAccepted(r.Digest) {
 		return fail("has digest %q, which is not in a form AICR accepts", r.Digest)
 	}
-	if _, pinned, ok := strings.Cut(r.Image, "@"); ok && pinned != r.Digest {
+	name, pinned, ok := strings.Cut(r.Image, "@")
+	switch {
+	case !ok:
+		return fail("is not pinned by digest in its reference")
+	case name == "":
+		return fail("has no name in its reference")
+	case pinned != r.Digest:
 		return fail("is pinned to %q in its reference, not to its digest %q", pinned, r.Digest)
 	}
 	return nil

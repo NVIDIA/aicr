@@ -379,7 +379,7 @@ func TestADR022ProvenanceEmitsStableTrack(t *testing.T) {
 		{
 			name: "image record",
 			provenance: localformat.Provenance{Images: []localformat.ImageRecord{{
-				Image:     "nvcr.io/nvidia/gpu-operator:v25.3.0",
+				Image:     "nvcr.io/nvidia/gpu-operator:v25.3.0@sha256:" + strings.Repeat("b", 64),
 				Digest:    "sha256:" + strings.Repeat("b", 64),
 				Component: "gpu-operator",
 				Origin:    localformat.ImageOriginChartDefault,

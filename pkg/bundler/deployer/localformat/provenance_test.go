@@ -102,14 +102,15 @@ func TestWriteAndRecordProvenance(t *testing.T) {
 func TestWriteProvenance(t *testing.T) {
 	digestA := "sha256:" + strings.Repeat("a", 64)
 	digestB := "sha256:" + strings.Repeat("b", 64)
+	pin := func(ref, digest string) string { return ref + "@" + digest }
 	charts := []VendorRecord{
 		{Name: "zoo", Chart: "zoo", Version: "1", Repository: "https://r/z", SHA256: "z", TarballName: "zoo-1.tgz", PullerVersion: "helm-cli v3"},
 		{Name: "alpha", Chart: "alpha", Version: "2", Repository: "oci://r/a", SHA256: "a", TarballName: "alpha-2.tgz"},
 	}
 	images := []ImageRecord{
-		{Image: "nvcr.io/mellanox/network-operator:v1", Digest: digestB, Component: "network-operator", Origin: ImageOriginOperator},
-		{Image: "nvcr.io/nvidia/gpu-operator:v2", Digest: digestA, Component: "gpu-operator", Origin: ImageOriginChartDefault},
-		{Image: "nvcr.io/nvidia/dcgm-exporter:v3", Digest: digestB, Component: "gpu-operator", Origin: ImageOriginAICROverride},
+		{Image: pin("nvcr.io/mellanox/network-operator:v1", digestB), Digest: digestB, Component: "network-operator", Origin: ImageOriginOperator},
+		{Image: pin("nvcr.io/nvidia/gpu-operator:v2", digestA), Digest: digestA, Component: "gpu-operator", Origin: ImageOriginChartDefault},
+		{Image: pin("nvcr.io/nvidia/dcgm-exporter:v3", digestB), Digest: digestB, Component: "gpu-operator", Origin: ImageOriginAICROverride},
 	}
 	with := func(edit func(*ImageRecord)) []ImageRecord {
 		r := images[1]
@@ -134,15 +135,15 @@ func TestWriteProvenance(t *testing.T) {
 	imagesYAML := `images:
 - component: gpu-operator
   digest: ` + digestB + `
-  image: nvcr.io/nvidia/dcgm-exporter:v3
+  image: nvcr.io/nvidia/dcgm-exporter:v3@` + digestB + `
   origin: aicr-override
 - component: gpu-operator
   digest: ` + digestA + `
-  image: nvcr.io/nvidia/gpu-operator:v2
+  image: nvcr.io/nvidia/gpu-operator:v2@` + digestA + `
   origin: chart-default
 - component: network-operator
   digest: ` + digestB + `
-  image: nvcr.io/mellanox/network-operator:v1
+  image: nvcr.io/mellanox/network-operator:v1@` + digestB + `
   origin: operator
 `
 	apiVersion := "apiVersion: " + ProvenanceAPIVersion + "\n"
@@ -176,39 +177,39 @@ func TestWriteProvenance(t *testing.T) {
 		{
 			name: "image records with the same component and image",
 			provenance: Provenance{Images: []ImageRecord{
-				{Image: "nvcr.io/x:1", Digest: digestA, Component: "c", Origin: ImageOriginOperator},
-				{Image: "nvcr.io/x:1", Digest: digestA, Component: "c", Origin: ImageOriginChartDefault},
-				{Image: "nvcr.io/x:1", Digest: digestA, Component: "c", Origin: ImageOriginAICROverride},
+				{Image: pin("nvcr.io/x:1", digestA), Digest: digestA, Component: "c", Origin: ImageOriginOperator},
+				{Image: pin("nvcr.io/x:1", digestA), Digest: digestA, Component: "c", Origin: ImageOriginChartDefault},
+				{Image: pin("nvcr.io/x:1", digestA), Digest: digestA, Component: "c", Origin: ImageOriginAICROverride},
 			}},
 			want: apiVersion + `images:
 - component: c
   digest: ` + digestA + `
-  image: nvcr.io/x:1
+  image: nvcr.io/x:1@` + digestA + `
   origin: aicr-override
 - component: c
   digest: ` + digestA + `
-  image: nvcr.io/x:1
+  image: nvcr.io/x:1@` + digestA + `
   origin: chart-default
 - component: c
   digest: ` + digestA + `
-  image: nvcr.io/x:1
+  image: nvcr.io/x:1@` + digestA + `
   origin: operator
 ` + kind + "vendoredCharts: []\n",
 		},
 		{
 			name: "image records ordered by image before origin",
 			provenance: Provenance{Images: []ImageRecord{
-				{Image: "nvcr.io/b:1", Digest: digestB, Component: "c", Origin: ImageOriginAICROverride},
-				{Image: "nvcr.io/a:1", Digest: digestA, Component: "c", Origin: ImageOriginOperator},
+				{Image: pin("nvcr.io/b:1", digestB), Digest: digestB, Component: "c", Origin: ImageOriginAICROverride},
+				{Image: pin("nvcr.io/a:1", digestA), Digest: digestA, Component: "c", Origin: ImageOriginOperator},
 			}},
 			want: apiVersion + `images:
 - component: c
   digest: ` + digestA + `
-  image: nvcr.io/a:1
+  image: nvcr.io/a:1@` + digestA + `
   origin: operator
 - component: c
   digest: ` + digestB + `
-  image: nvcr.io/b:1
+  image: nvcr.io/b:1@` + digestB + `
   origin: aicr-override
 ` + kind + "vendoredCharts: []\n",
 		},
@@ -218,23 +219,33 @@ func TestWriteProvenance(t *testing.T) {
 			want:       apiVersion + kind + chartsYAML,
 		},
 		{
-			name:       "image record with a sha512 digest",
-			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Digest = "sha512:" + strings.Repeat("c", 128) })},
+			name: "image record with a sha512 digest",
+			provenance: Provenance{Images: with(func(r *ImageRecord) {
+				r.Digest = "sha512:" + strings.Repeat("c", 128)
+				r.Image = pin("nvcr.io/nvidia/gpu-operator:v2", r.Digest)
+			})},
 			want: apiVersion + `images:
 - component: gpu-operator
   digest: sha512:` + strings.Repeat("c", 128) + `
-  image: nvcr.io/nvidia/gpu-operator:v2
+  image: nvcr.io/nvidia/gpu-operator:v2@sha512:` + strings.Repeat("c", 128) + `
   origin: chart-default
 ` + kind + "vendoredCharts: []\n",
 		},
 		{
-			name:       "image record whose reference carries its digest",
-			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Image = "nvcr.io/nvidia/gpu-operator:v2@" + digestA })},
+			name: "image records with the same image and different components",
+			provenance: Provenance{Images: []ImageRecord{
+				{Image: pin("nvcr.io/x:1", digestA), Digest: digestA, Component: "b", Origin: ImageOriginOperator},
+				{Image: pin("nvcr.io/x:1", digestA), Digest: digestA, Component: "a", Origin: ImageOriginOperator},
+			}},
 			want: apiVersion + `images:
-- component: gpu-operator
+- component: a
   digest: ` + digestA + `
-  image: nvcr.io/nvidia/gpu-operator:v2@` + digestA + `
-  origin: chart-default
+  image: nvcr.io/x:1@` + digestA + `
+  origin: operator
+- component: b
+  digest: ` + digestA + `
+  image: nvcr.io/x:1@` + digestA + `
+  origin: operator
 ` + kind + "vendoredCharts: []\n",
 		},
 		{
@@ -273,10 +284,13 @@ func TestWriteProvenance(t *testing.T) {
 			wantErr:    `unknown origin "upstream"`,
 		},
 		{
-			name:       "image record with a sha384 digest",
-			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Digest = "sha384:" + strings.Repeat("c", 96) })},
-			wantCode:   errors.ErrCodeInternal,
-			wantErr:    `which is not in a form AICR accepts`,
+			name: "image record with a sha384 digest",
+			provenance: Provenance{Images: with(func(r *ImageRecord) {
+				r.Digest = "sha384:" + strings.Repeat("c", 96)
+				r.Image = pin("nvcr.io/nvidia/gpu-operator:v2", r.Digest)
+			})},
+			wantCode: errors.ErrCodeInternal,
+			wantErr:  `which is not in a form AICR accepts`,
 		},
 		{
 			name:       "image record with a blank image",
@@ -303,6 +317,18 @@ func TestWriteProvenance(t *testing.T) {
 			wantErr:    "has whitespace around its origin",
 		},
 		{
+			name:       "image record whose reference has no digest",
+			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Image = "nvcr.io/nvidia/gpu-operator:v2" })},
+			wantCode:   errors.ErrCodeInternal,
+			wantErr:    "is not pinned by digest in its reference",
+		},
+		{
+			name:       "image record whose reference has no name",
+			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Image = "@" + r.Digest })},
+			wantCode:   errors.ErrCodeInternal,
+			wantErr:    "has no name in its reference",
+		},
+		{
 			name:       "image record whose reference carries another digest",
 			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Image = "nvcr.io/nvidia/gpu-operator:v2@" + digestB })},
 			wantCode:   errors.ErrCodeInternal,
@@ -319,24 +345,6 @@ func TestWriteProvenance(t *testing.T) {
 			provenance: Provenance{Images: with(func(r *ImageRecord) { r.Image = "nvcr.io/nvidia/gpu-operator:v2@" + digestA + "@" + digestA })},
 			wantCode:   errors.ErrCodeInternal,
 			wantErr:    "is pinned to",
-		},
-		{
-			name: "image records with the same component, image and origin and different digests",
-			provenance: Provenance{Images: []ImageRecord{
-				{Image: "nvcr.io/x:1", Digest: digestB, Component: "c", Origin: ImageOriginOperator},
-				{Image: "nvcr.io/x:1", Digest: digestA, Component: "c", Origin: ImageOriginOperator},
-			}},
-			wantCode: errors.ErrCodeInternal,
-			wantErr:  "have digests",
-		},
-		{
-			name: "image records with the same component and image and different digests",
-			provenance: Provenance{Images: []ImageRecord{
-				{Image: "nvcr.io/x:1", Digest: digestA, Component: "c", Origin: ImageOriginChartDefault},
-				{Image: "nvcr.io/x:1", Digest: digestB, Component: "c", Origin: ImageOriginOperator},
-			}},
-			wantCode: errors.ErrCodeInternal,
-			wantErr:  "have digests",
 		},
 		{
 			name:       "duplicate image records",
