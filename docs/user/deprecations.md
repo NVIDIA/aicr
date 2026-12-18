@@ -137,7 +137,8 @@ The embedded catalog is counted separately. Every file under `--data` counts,
 VCS metadata included, so a git clone's `.git/` directory counts toward both
 limits. Symbolic links are not part of this change: `--data` already rejected
 them. A catalog with an artifact inventory is unchanged too, since it was
-already captured under the same limits.
+already captured under the same limits, except time: its read shares the
+two-minute deadline for composing the catalog with the inventory.
 
 Through v1.x, a directory the capture refuses still loads as before, reading
 files as they are needed. Recipes resolved from it carry no

@@ -999,7 +999,9 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   such a directory instead; see
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
   With an inventory, the directory was already captured under these limits,
-  and exceeding them fails the command.
+  and exceeding them fails the command. Its time limit is two minutes rather
+  than 30 seconds, because the read shares the deadline for composing the
+  catalog with the inventory.
 - **Write outputs outside the directory.** The identity covers every file
   under `--data`, so a recipe, bundle or other output written there changes
   the identity of the next read. A command that writes one there still does
