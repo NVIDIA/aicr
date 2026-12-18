@@ -60,8 +60,8 @@ cat >"${STUB_DIR}/go" <<'STUB'
 if [[ "$#" -eq 1 && "${1}" == "version" ]]; then
     # Like cmd/go, switch to and report the toolchain GOTOOLCHAIN names, read
     # from the GOENV file that `go env -w` writes when the variable is unset.
-    # The fixture go.mod needs no newer Go, so a "+auto" suffix never switches
-    # further and a bare "auto" runs the local Go.
+    # Simplified: "+auto" and a bare "auto" never switch to a newer Go that the
+    # repository's go.mod needs, as cmd/go would. No case relies on that switch.
     toolchain="${GOTOOLCHAIN-}"
     if [[ -z "${toolchain}" && -n "${GOENV:-}" && -r "${GOENV}" ]]; then
         toolchain=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
