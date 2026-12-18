@@ -324,7 +324,8 @@ func TestDefaultInferenceGatewayProfile(t *testing.T) {
 }
 
 // Through v1.x agentgateway is recognized by name, as v1.5 did, for an input
-// older than InferenceGatewayInputVersion and for one that declares no gateway.
+// older than InferenceGatewayInputVersion and for one in which no enabled ref
+// carries recipe.InferenceGatewayConfig.
 func TestResolveInputInferenceGatewayProfile(t *testing.T) {
 	agentgateway := recipe.ComponentRef{Name: "agentgateway", Namespace: "gw-system"}
 	custom := recipe.ComponentRef{Name: "edge", Namespace: "edge-system",
@@ -398,12 +399,11 @@ func TestResolveInputInferenceGatewayProfile(t *testing.T) {
 				GatewayName: DefaultInferenceGatewayName, Namespace: "edge-system", Probe: GatewayProbeServiceEndpoints},
 		},
 		{
-			name: "current input: the deprecated override is a declaration",
+			// The v1.5 shape: agentgateway was a gateway by name beside it.
+			name: "current input: a deprecated override elsewhere is a second gateway",
 			input: &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{agentgateway,
 				{Name: "edge", Namespace: "edge-system", Overrides: declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}},
-			wantFound: true,
-			want: InferenceGatewayProfile{Component: "edge", GatewayClass: "edge-class",
-				GatewayName: DefaultInferenceGatewayName, Namespace: "edge-system", Probe: GatewayProbeServiceEndpoints},
+			wantErr: "more than one inference gateway component",
 		},
 		{
 			name: "current input: a disabled declaration declares nothing",
@@ -449,4 +449,41 @@ func TestResolveInferenceGatewayProfileNamesTheFieldsSource(t *testing.T) {
 		Overrides:        declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}
 	_, _, err := ResolveInferenceGatewayProfile(refs)
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `component "edge": inferenceGateway.gateway "Bad_Name"`)
+}
+
+// An image that predates InferenceGatewayInputVersion reads agentgateway by
+// name and the deprecated override, never the typed declaration.
+func TestOlderImageResolvesAnotherInferenceGateway(t *testing.T) {
+	agentgateway := func(cfg *recipe.InferenceGatewayConfig) recipe.ComponentRef {
+		return recipe.ComponentRef{Name: "agentgateway", Namespace: "agentgateway-system", InferenceGateway: cfg}
+	}
+	tests := []struct {
+		name string
+		in   *ValidationInput
+		want bool
+	}{
+		{name: "no input"},
+		{name: "no gateway", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
+			ComponentRefs: []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}}},
+		{name: "agentgateway as the registry declares it", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
+			ComponentRefs: []recipe.ComponentRef{agentgateway(&recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"})}}},
+		{name: "agentgateway renamed by the deprecated override", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
+			ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "agentgateway-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"},
+				Overrides:        declareInferenceGateway(map[string]any{"gateway": "edge-gateway"})}}}},
+		{name: "agentgateway renamed by the typed field", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
+			ComponentRefs: []recipe.ComponentRef{agentgateway(&recipe.InferenceGatewayConfig{GatewayClass: "agentgateway", Gateway: "edge-gateway"})}},
+			want: true},
+		{name: "another component declared by the typed field", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
+			ComponentRefs: []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"}}}},
+			want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := OlderImageResolvesAnotherInferenceGateway(tt.in); got != tt.want {
+				t.Errorf("OlderImageResolvesAnotherInferenceGateway() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }

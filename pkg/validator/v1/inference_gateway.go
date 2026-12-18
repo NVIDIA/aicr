@@ -146,14 +146,17 @@ var overrideKeyNormalizer = strings.NewReplacer("-", "", "_", "")
 // ResolveInputInferenceGatewayProfile resolves the inference gateway of a
 // validation input. Through v1.x an enabled agentgateway ref is read as
 // declaring the default profile, as v1.5 recognized it by name, when the input
-// predates InferenceGatewayInputVersion or no other enabled component declares
-// a gateway: a standalone catalog copied before the registry declaration, or an
-// input built without the registry fill. Nil-safe: a nil input reports not found.
+// predates InferenceGatewayInputVersion or no enabled ref carries
+// recipe.InferenceGatewayConfig: a standalone catalog copied before the registry
+// declaration, or an input built without the registry fill. A deprecated
+// override does not count, so a component declared only by one is a second
+// gateway beside agentgateway, as in v1.5. Nil-safe: a nil input reports not
+// found.
 func ResolveInputInferenceGatewayProfile(in *ValidationInput) (InferenceGatewayProfile, bool, error) {
 	if in == nil {
 		return InferenceGatewayProfile{}, false, nil
 	}
-	if in.InputVersion >= InferenceGatewayInputVersion && declaresInferenceGateway(in.ComponentRefs) {
+	if in.InputVersion >= InferenceGatewayInputVersion && carriesInferenceGatewayConfig(in.ComponentRefs) {
 		return ResolveInferenceGatewayProfile(in.ComponentRefs)
 	}
 	refs := make([]recipe.ComponentRef, len(in.ComponentRefs))
@@ -163,26 +166,36 @@ func ResolveInputInferenceGatewayProfile(in *ValidationInput) (InferenceGatewayP
 			continue
 		}
 		refs[i].InferenceGateway = &recipe.InferenceGatewayConfig{GatewayClass: defaultInferenceGatewayProfile.GatewayClass}
-		if refs[i].Namespace == "" {
-			refs[i].Namespace = defaultInferenceGatewayProfile.Namespace
-		}
 	}
 	return ResolveInferenceGatewayProfile(refs)
 }
 
-// declaresInferenceGateway reports whether an enabled ref carries
-// InferenceGateway, or another component than agentgateway carries the
-// deprecated override. agentgateway's own override only adjusts the profile
-// v1.5 gave it by name, as a Gateway rename without a class does.
-func declaresInferenceGateway(refs []recipe.ComponentRef) bool {
+// OlderImageResolvesAnotherInferenceGateway reports whether an image that
+// predates InferenceGatewayInputVersion would resolve a different inference
+// gateway for in than this one does. Such an image reads neither
+// recipe.InferenceGatewayConfig nor the input version, only agentgateway by
+// name and the deprecated override, so its verdict on a gateway in declares
+// through the typed field is about another Gateway. Nil-safe.
+func OlderImageResolvesAnotherInferenceGateway(in *ValidationInput) bool {
+	if in == nil {
+		return false
+	}
+	profile, found, err := ResolveInputInferenceGatewayProfile(in)
+	older := &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1,
+		ComponentRefs: make([]recipe.ComponentRef, len(in.ComponentRefs))}
+	for i := range in.ComponentRefs {
+		older.ComponentRefs[i] = in.ComponentRefs[i]
+		older.ComponentRefs[i].InferenceGateway = nil
+	}
+	olderProfile, olderFound, olderErr := ResolveInputInferenceGatewayProfile(older)
+	return found != olderFound || profile != olderProfile || (err == nil) != (olderErr == nil)
+}
+
+// carriesInferenceGatewayConfig reports whether an enabled ref carries
+// recipe.InferenceGatewayConfig.
+func carriesInferenceGatewayConfig(refs []recipe.ComponentRef) bool {
 	for i := range refs {
-		if !refs[i].IsEnabled() {
-			continue
-		}
-		if refs[i].Name == defaultInferenceGatewayProfile.Component && refs[i].InferenceGateway == nil {
-			continue
-		}
-		if _, legacy := refs[i].Overrides[recipe.InferenceGatewayOverrideKey]; legacy || refs[i].InferenceGateway != nil {
+		if refs[i].IsEnabled() && refs[i].InferenceGateway != nil {
 			return true
 		}
 	}
@@ -297,8 +310,12 @@ func inferenceGatewayProfileFromRef(ref *recipe.ComponentRef) (InferenceGatewayP
 		}
 		return "inferenceGateway." + field
 	}
-	if ref.Namespace != "" {
+	switch {
+	case ref.Namespace != "":
 		profile.Namespace = ref.Namespace
+	case ref.Name == defaultInferenceGatewayProfile.Component:
+		// Through v1.x, as v1.5 resolved a saved ref that names none.
+		profile.Namespace = defaultInferenceGatewayProfile.Namespace
 	}
 	if profile.GatewayClass == "" {
 		return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,

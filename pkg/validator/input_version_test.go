@@ -401,3 +401,32 @@ func TestRequireCatalogInputVersionWithABundle(t *testing.T) {
 		})
 	}
 }
+
+// Under the embedded catalog an image older than the inference gateway
+// declaration is credited unless the input declares a gateway that image would
+// not resolve, and then only for the checks that read it.
+func TestRequireCatalogInputVersionForTheRecipesGateway(t *testing.T) {
+	tests := []struct {
+		name     string
+		selected catalogSelection
+		check    string
+		withheld bool
+	}{
+		{name: "gateway the image resolves alike", check: v1.InferenceGatewayCheckName},
+		{name: "gateway check", selected: catalogSelection{gatewayDeclared: true}, check: v1.InferenceGatewayCheckName, withheld: true},
+		{name: "inference-perf", selected: catalogSelection{gatewayDeclared: true}, check: v1.InferencePerfCheckName, withheld: true},
+		{name: "check that reads no gateway", selected: catalogSelection{gatewayDeclared: true}, check: v1.ExpectedResourcesCheckName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &ctrf.ValidatorResult{Name: tt.check, InputVersion: v1.InferenceGatewayInputVersion - 1, FromContainer: true}
+			requireCatalogInputVersion(tt.selected, tt.check, result)
+			if withheld := result.CTRFStatus() == ctrf.StatusOther; withheld != tt.withheld {
+				t.Fatalf("withheld = %v (%q), want %v", withheld, result.TerminationMsg, tt.withheld)
+			}
+			if tt.withheld && !strings.Contains(result.TerminationMsg, "inference gateway the recipe declares") {
+				t.Errorf("message = %q, want it to name the recipe's declaration", result.TerminationMsg)
+			}
+		})
+	}
+}

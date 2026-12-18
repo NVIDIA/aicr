@@ -742,3 +742,40 @@ func TestToValidationInputWithContextFillsInferenceGateway(t *testing.T) {
 		t.Error("the recipe's own ref was changed")
 	}
 }
+
+// An agentgateway ref saved without a namespace resolves to the namespace the
+// default profile names, as it did before the registry declared the gateway,
+// whether or not the registry entry carries a defaultNamespace.
+func TestToValidationInputWithContextKeepsAgentgatewayNamespace(t *testing.T) {
+	const replacement = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"- name: agentgateway\n  displayName: agentgateway\n  inferenceGateway:\n    gatewayClass: agentgateway\n" +
+		"  helm:\n    defaultRepository: https://charts.example.com\n"
+	tests := []struct {
+		name string
+		dp   recipe.DataProvider
+	}{
+		{"embedded registry", nil},
+		{"replacement entry without defaultNamespace", providertest.NewMap(map[string][]byte{"registry.yaml": []byte(replacement)})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.dp != nil {
+				t.Cleanup(func() { recipe.EvictCachedRegistry(tt.dp) })
+			}
+			r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: "agentgateway"}, draDriverRef(true, true), gpuOperatorRef(false),
+			}}
+			if tt.dp != nil {
+				r.BindDataProvider(tt.dp)
+			}
+			in, err := ToValidationInputWithContext(context.Background(), r)
+			if err != nil {
+				t.Fatalf("ToValidationInputWithContext() = %v", err)
+			}
+			profile, found, err := ResolveInputInferenceGatewayProfile(in)
+			if err != nil || !found || profile.Namespace != "agentgateway-system" {
+				t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v, want namespace agentgateway-system", profile, found, err)
+			}
+		})
+	}
+}

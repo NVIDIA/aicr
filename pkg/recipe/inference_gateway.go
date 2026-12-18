@@ -120,39 +120,60 @@ func (c *InferenceGatewayConfig) withDefaults(defaults *InferenceGatewayConfig) 
 }
 
 // InferenceGatewayRefs returns a copy of the recipe's componentRefs for the
-// inference-gateway validators. When no enabled ref carries InferenceGateway,
-// the recipe was written before componentRefs carried it, and each enabled ref
-// takes the declaration of the registry entry of the same name, from the
-// registry this recipe was loaded with. Without this the validators would skip
-// a gateway such a recipe names only by component, or find one whose
-// deprecated override sets only some fields without the registry's class. The
-// registry is read only in that case, and a failure to read it is returned.
+// inference-gateway validators, filled by FillInferenceGateways from the
+// registry this recipe was loaded with. Without the fill the validators would
+// skip a gateway a recipe written before componentRefs carried
+// InferenceGateway names only by component, or find one whose deprecated
+// override sets only some fields without the registry's class. The registry is
+// read only when no enabled ref carries InferenceGateway, and a failure to read
+// it is returned.
 func (r *RecipeResult) InferenceGatewayRefs() ([]ComponentRef, error) {
 	if r == nil {
 		return nil, nil
 	}
 	warnInferenceGatewayOverride(r.ComponentRefs)
-	refs := make([]ComponentRef, len(r.ComponentRefs))
-	for i := range r.ComponentRefs {
-		refs[i] = cloneComponentRef(r.ComponentRefs[i])
-	}
-	for i := range refs {
-		if refs[i].IsEnabled() && refs[i].InferenceGateway != nil {
-			return refs, nil
-		}
+	if carriesInferenceGateway(r.ComponentRefs) {
+		return FillInferenceGateways(nil, r.ComponentRefs), nil
 	}
 	registry, err := GetComponentRegistryFor(r.provider)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to load component registry to find the recipe's inference gateway")
 	}
+	return FillInferenceGateways(registry, r.ComponentRefs), nil
+}
+
+// FillInferenceGateways returns a copy of refs in which, when no enabled ref
+// carries InferenceGateway, each enabled ref takes the declaration of
+// registry's entry of the same name. Refs written before componentRefs carried
+// the declaration name their gateway only by component; refs that carry one
+// are copied as they are. A nil registry fills nothing.
+func FillInferenceGateways(registry *ComponentRegistry, refs []ComponentRef) []ComponentRef {
+	out := make([]ComponentRef, len(refs))
 	for i := range refs {
-		if !refs[i].IsEnabled() {
+		out[i] = cloneComponentRef(refs[i])
+	}
+	if registry == nil || carriesInferenceGateway(out) {
+		return out
+	}
+	for i := range out {
+		if !out[i].IsEnabled() {
 			continue
 		}
-		if cfg := registry.Get(refs[i].Name); cfg != nil {
-			refs[i].InferenceGateway = cfg.InferenceGateway.clone()
+		if cfg := registry.Get(out[i].Name); cfg != nil {
+			out[i].InferenceGateway = cfg.InferenceGateway.clone()
 		}
 	}
-	return refs, nil
+	return out
+}
+
+// carriesInferenceGateway reports whether an enabled ref carries
+// InferenceGateway.
+func carriesInferenceGateway(refs []ComponentRef) bool {
+	for i := range refs {
+		if refs[i].IsEnabled() && refs[i].InferenceGateway != nil {
+			return true
+		}
+	}
+	return false
 }

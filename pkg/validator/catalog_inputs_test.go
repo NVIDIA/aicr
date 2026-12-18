@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
@@ -603,5 +604,27 @@ func TestDerivedSecondaryNetworksSurviveTheConfigMap(t *testing.T) {
 				t.Errorf("secondary networks after the round trip = %+v, want %+v", inputs.SecondaryNetworks, vi.Catalog.SecondaryNetworks)
 			}
 		})
+	}
+}
+
+// A controller that builds its input from refs written before componentRefs
+// carried the inference gateway declaration still finds a gateway that only
+// the catalog's registry declares.
+func TestDeriveCatalogInputsFillsTheInferenceGateway(t *testing.T) {
+	const registry = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"- name: edge\n  displayName: edge\n  inferenceGateway:\n    gatewayClass: edge-class\n" +
+		"  helm:\n    defaultRepository: https://charts.example.com\n"
+	dp := providertest.NewMap(map[string][]byte{"registry.yaml": []byte(registry)})
+	t.Cleanup(func() { recipe.EvictCachedRegistry(dp) })
+	vi := validationWithChecks(nil)
+	vi.InputVersion = v1.ValidationInputVersion
+	vi.ComponentRefs = []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system"}}
+
+	if err := DeriveCatalogInputs(t.Context(), dp, deploymentCatalog(), vi); err != nil {
+		t.Fatalf("DeriveCatalogInputs() error = %v", err)
+	}
+	profile, found, err := v1.ResolveInputInferenceGatewayProfile(vi)
+	if err != nil || !found || profile.Component != "edge" || profile.GatewayClass != "edge-class" {
+		t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v, want edge with gatewayClass edge-class", profile, found, err)
 	}
 }

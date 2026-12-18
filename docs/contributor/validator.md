@@ -896,9 +896,14 @@ that carries its inputs:
   gateway declaration on `componentRefs`, which a `--data` registry can give a
   component the embedded registry does not declare. In the other direction, an
   image recognizes agentgateway by its component name, as v1.5 did, when the
-  input is older than version 4 or no other enabled component declares a gateway,
-  as with a standalone catalog copied before the declaration existed
-  (`v1.ResolveInputInferenceGatewayProfile`, through v1.x).
+  input is older than version 4 or no enabled ref carries an `inferenceGateway`
+  field, as with a standalone catalog copied before the declaration existed
+  (`v1.ResolveInputInferenceGatewayProfile`, through v1.x). A component declared
+  only by the deprecated override is then a second gateway beside it, as in
+  v1.5. Under any catalog, an image below version 4 has these two verdicts
+  reported `other` when the input declares a gateway that image would resolve
+  differently (`v1.OlderImageResolvesAnotherInferenceGateway`), such as a
+  Gateway renamed through the typed field.
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
@@ -918,7 +923,9 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. That function derives what `expected-resources` or
+fail. It also fills the inference gateway declarations of the input's
+`componentRefs` from the selected registry when none carries one, as
+`aicr validate` does for a recipe written before they existed. That function derives what `expected-resources` or
 `secondary-network-attachment` reads whenever the input declares an entry
 that runs the check, whichever Jobs the controller
 goes on to plan, so a manifest that fails to render stops such a controller
@@ -1036,7 +1043,9 @@ records no identity, or was composed with an artifact inventory:
 
 With the embedded catalog and no inventory, no verdict is withheld, except
 the `secondary-network-attachment` verdict of a run given the deploying
-bundle (see above). An image
+bundle (see above), and the `inference-gateway` and `inference-perf` verdicts
+of an image below version 4 when the input declares a gateway that image
+resolves differently (see version 4 above). An image
 that reads the version a check needs takes the caller's inputs, which then
 come from the embedded catalog; an image that predates it reads the catalog
 built into it, as before. A result that reports no version does not say
@@ -1063,7 +1072,9 @@ and `digest` a recipe records as `metadata.catalog`. Every check that derives
 its expectations from the recipe catalog is listed in
 `v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
 unless it is reported `other` as above. The exception is the embedded catalog
-with no inventory and no deploying bundle, where no verdict is withheld; with
+with no inventory and no deploying bundle, where no verdict is withheld
+except an older image's verdict on an inference gateway it would resolve
+differently; with
 a bundle, an image below version 3 has its `secondary-network-attachment`
 verdict reported `other`. The cutoff is per check: an
 image that reports a version below a check's minimum computes that check's

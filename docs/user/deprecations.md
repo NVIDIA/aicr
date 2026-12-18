@@ -499,8 +499,8 @@ A `--data` registry entry replaces the embedded entry of the same name whole,
 so a copy of agentgateway's entry written before the field existed has none.
 Through v1.x such a copy keeps the embedded declaration, with a warning. A
 standalone (`--external-only`) catalog has no embedded entry to keep; through
-v1.x its agentgateway is recognized by name, as before, when no other component
-declares a gateway. From v2.0.0 the component such a copy describes is no
+v1.x its agentgateway is recognized by name, as before, when no component
+carries an `inferenceGateway` field. From v2.0.0 the component such a copy describes is no
 longer the recipe's inference gateway, and the `inference-gateway` check skips.
 
 **What to do.** Move the fields from `overrides.inferenceGateway` to an
