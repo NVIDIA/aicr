@@ -881,14 +881,20 @@ charts:
   `values.yaml` leaves off. It goes on a `launched` or `rendered` item of a
   `charts` entry, not on an item of a `manifests` entry. Its value names
   that chart value as a dot-separated path of map keys into the chart's
-  values, with the same rules as a pin path. The item's `image`,
+  values, with the same rules as a pin path. That chart value must be a
+  bool. It is on at `true` and off at `false` or when the values do not
+  set it, so the component's values must set it unless the chart
+  defaults it to `false`. The item's `image`,
   `template` and `pins` then describe the chart rendered at the
   component's values with that value on. An item without the key, or with
   `enabledBy:` and no value, describes the chart rendered at the
   component's values. The path cannot equal, contain or lie under a path
   that a pin of the entry's `launched` or `rendered` list writes, since
   the pin would overwrite the value. Several items can name the same
-  value. An item names one value, and a list names an image once, so one
+  value, but the values that items of one entry name cannot contain or
+  lie under one another, since the values that turn the items on set each
+  of them to true, and a value set to true cannot hold another. An item
+  names one value, and a list names an image once, so one
   list cannot name an image behind two different values. `launched`
   compares images as written, and `rendered` in fully qualified form. An
   image in both lists of an entry can name a different value in each.
@@ -957,8 +963,9 @@ charts:
   `pins` on a `manifests` entry, or whose `pins` or `blockedBy` breaks a
   rule above for a rendered item, apart from having neither or sharing an
   identical pin. So is an `enabledBy` that is an empty string, that is not a
-  well-formed dotted path, or that equals, contains or lies under a path a
-  pin of the same entry writes, and an `enabledBy` with a value on an
+  well-formed dotted path, that equals, contains or lies under a path a
+  pin of the same entry writes, or that contains or lies under another
+  `enabledBy` of the same entry, and an `enabledBy` with a value on an
   image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
   whose operators launch images. Every entry of such a component must list
