@@ -470,7 +470,7 @@ jobs:
           # AICR's own pins in recipes/components/{psmdb-operator,nvsentinel-mongodb};
           # TestRemediationImagesPinnedEverywhere fails if these drift apart.
           - image: docker.io/percona/percona-server-mongodb-operator
-            tag: 1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a
+            tag: 1.24.0@sha256:3175d33bdf68922a694947cf200180fe99b329361255a7553c78ede9c9654af3
           - image: docker.io/percona/percona-server-mongodb
             tag: 8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97
           - image: docker.io/percona/mongodb_exporter

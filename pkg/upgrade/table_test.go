@@ -803,8 +803,42 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 	}
 }
 
-// TestWriteTableEscapesDetailBlock covers the prose path the row test cannot:
-// writeDetail renders only for manual and blocked verdicts.
+func TestWriteDetailSafe(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		precondition string
+		want         string
+	}{
+		{name: "no precondition", want: ""},
+		{
+			name:         "precondition without steps",
+			precondition: "Check disruption budgets.",
+			want: "\nwidget 1.2.0 -> 1.3.0  (safe)\n  Evicts more pods.\n" +
+				"\n  PRECONDITION\n    Check disruption budgets.\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := ReportComponent{
+				Component: "widget", Change: ChangeVersion, From: "1.2.0", To: "1.3.0",
+				Verdict: VerdictSafe, Summary: "Evicts more pods.", Precondition: tt.precondition,
+			}
+			var sb strings.Builder
+			if err := writeDetail(&errWriter{w: &sb}, &c, "helm"); err != nil {
+				t.Fatal(err)
+			}
+			if got := sb.String(); got != tt.want {
+				t.Errorf("writeDetail() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestWriteTableEscapesDetailBlock covers the prose path the row test cannot.
 func TestWriteTableEscapesDetailBlock(t *testing.T) {
 	t.Parallel()
 

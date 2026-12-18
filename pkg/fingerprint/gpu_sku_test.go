@@ -37,6 +37,11 @@ func TestParseGPUSKU(t *testing.T) {
 		{"A100 SXM4 80GB", "NVIDIA A100-SXM4-80GB", "a100"},
 		{"A100 PCIE 40GB", "NVIDIA A100-PCIE-40GB", "a100"},
 		{"A100 80GB PCIe", "NVIDIA A100 80GB PCIe", "a100"},
+		// A40 (distinct silicon from A100).
+		{"A40 bare", "NVIDIA A40", "a40"},
+		{"A40 lowercase", "nvidia a40", "a40"},
+		{"A40 GFD label", "NVIDIA-A40", "a40"},
+		{"A40 GKE accelerator label", "nvidia-a40", "a40"},
 		// B300 remains distinct from GB300.
 		{"B300 bare", "NVIDIA B300", "b300"},
 		{"B300 label", "NVIDIA-B300-SXM6-AC", "b300"},
@@ -76,6 +81,7 @@ func TestParseGPUSKU(t *testing.T) {
 		{"label H100 PCIe", "NVIDIA-H100-PCIe", "h100"},
 		{"label H200", "NVIDIA-H200", "h200"},
 		{"label A100 SXM4 80GB", "NVIDIA-A100-SXM4-80GB", "a100"},
+		{"label A40", "NVIDIA-A40", "a40"},
 		{"label B200", "NVIDIA-B200", "b200"},
 		{"label GB10", "NVIDIA-GB10", "gb10"},
 		{"label GB200 NVL72", "NVIDIA-GB200-NVL72", "gb200"},
@@ -102,10 +108,10 @@ func TestParseGPUSKU(t *testing.T) {
 		{"L4 longer token", "NVIDIA L4X", ""},
 		{"L20", "NVIDIA L20", ""},
 		{"L2", "NVIDIA L2", ""},
-		// A800 / A40 / A30 / A16 / A10 / A2 vs A100.
+		// A800 / A30 / A16 / A10 / A2 vs A100 / A40.
 		{"A800 80GB PCIe", "NVIDIA A800 80GB PCIe", ""},
 		{"A800 SXM4", "NVIDIA A800-SXM4-80GB", ""},
-		{"A40", "NVIDIA A40", ""},
+		{"A40 is not a100", "NVIDIA A40", "a40"},
 		{"A30", "NVIDIA A30", ""},
 		{"A16", "NVIDIA A16", ""},
 		{"A10", "NVIDIA A10", ""},
@@ -115,11 +121,12 @@ func TestParseGPUSKU(t *testing.T) {
 		{"H20", "NVIDIA H20", ""},
 		// B100 vs B200.
 		{"B100", "NVIDIA B100", ""},
-		// RTX Ampere workstation cards vs A100 (RTX A1000 substring-matched A100).
+		// RTX Ampere workstation cards vs A100 / A40 (RTX A1000 substring-matched
+		// A100; RTX A4000 must not be read as A40 under exact-token matching).
 		{"RTX A1000", "NVIDIA RTX A1000", ""},
 		{"RTX A1000 Laptop", "NVIDIA RTX A1000 Laptop GPU", ""},
 		{"RTX A2000", "NVIDIA RTX A2000", ""},
-		{"RTX A4000", "NVIDIA RTX A4000", ""},
+		{"RTX A4000 is not a40", "NVIDIA RTX A4000", ""},
 		{"RTX A5000", "NVIDIA RTX A5000", ""},
 		{"RTX A6000", "NVIDIA RTX A6000", ""},
 		// Other "RTX ... 6000" cards lacking the PRO token vs RTX PRO 6000.

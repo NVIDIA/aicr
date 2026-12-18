@@ -524,7 +524,7 @@ Generate recipes using direct system parameters:
 | Flag | Short | Type | Description |
 |------|-------|------|-------------|
 | `--service` | | string | K8s service: eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral. `mk8s` identifies Nebius Managed Service for Kubernetes, `nvke` identifies NVIDIA Kubernetes Engine (Forge/NICo bare metal), and `mistral` identifies Mistral Compute (Metal3 nodes with a non-empty `mistralcompute.ai/node-pool` label; an empty value stays `metal3`); presence in this list does not imply recipe qualification. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; `self-managed`, `self`, and `vanilla` are accepted aliases) — unlike the `any` wildcard, which matches every service and does not select `generic` recipes. `generic` is never detected from a snapshot (the fingerprint reports the provisioner it sees, such as `metal3` or `rke2`), so `generic` recipes require this flag as an explicit opt-in, also alongside `--snapshot`; recipe evidence records the service dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
+| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, a40, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
 | `--intent` | | string | Workload intent: training, inference |
 | `--os` | | string | OS family: ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky |
 | `--platform` | | string | Platform/framework type: dynamo, kubeflow, kueue, nim, runai, slurm |
@@ -1976,7 +1976,7 @@ Findings **never change the exit code**. A kind the cluster does not serve is re
 
 | Verdict | Meaning | Fails a strict run |
 |---------|---------|--------------------|
-| `safe` | Upgrade in place. Nothing to do. | no |
+| `safe` | Upgrade in place. No steps; confirm the `PRECONDITION` first when the row shows one. | no |
 | `manual` | Operator steps are required first. | yes |
 | `blocked` | Do not make this jump in one step. The report names the boundary it stops at. | yes |
 | `unknown` | No record covers this transition. A gap in the **data**. | yes |
@@ -2928,7 +2928,7 @@ The `--readiness-hooks` flag makes a deploy block on **component-specific readin
 With the flag set, the bundler emits an extra folder, `NNN-<name>-readiness/`, immediately after each opted-in component. The folder is a small chart containing a Kubernetes `Job` (plus the ServiceAccount/RBAC and a ConfigMap holding the Chainsaw test). The Job runs the `gate` CLI (`ghcr.io/nvidia/aicr-gate`), which polls the test until it passes continuously for a stability window or a `--max-wait` ceiling elapses. The deploy blocks on that Job:
 
 - **`helm`** — `deploy.sh` runs the readiness folder with `helm upgrade --install --wait`. The gate Job is a `post-install,post-upgrade` hook, and `--wait` blocks on hook completion regardless of `--wait-for-jobs`, so the latter is not needed. Helm's own `--timeout` is derived by the bundler from the gate's `--max-wait` plus a buffer, so the gate owns the deadline (Helm never preempts it).
-- **`argocd` / `argocd-helm`**: the readiness folder inherits the next sync-wave after its component, and Argo CD blocks that wave on the gate Job via its built-in `batch/Job` health (Progressing -> Healthy on success, Degraded on failure). No custom health Lua and no direct `ClusterPolicy` watch. The readiness logic stays encapsulated in the Chainsaw test the Job runs.
+- **`argocd` / `argocd-helm`**: the readiness folder inherits the next sync-wave after its component, and Argo CD blocks that wave on the gate Job via its built-in `batch/Job` health (Progressing -> Healthy on success, Degraded on failure). The Job name includes a revision of the gate spec, effective placement, and readiness test. The Job mounts an immutable ConfigMap named for the test payload, so a test change cannot reuse an older mounted copy. Argo CD prunes replaced Jobs and unused test ConfigMaps, including the unsuffixed resources from older bundles. An unchanged gate keeps its Job and does not rerun on resync.
 
 - **`terraform`** — the readiness folder becomes the last `helm_release` inside its component's module, and every dependent's `depends_on` on that module already waits for it. The gate Job is the same `post-install,post-upgrade` hook as under `helm`, so the release blocks on the Job's completion and re-runs the gate on every upgrade of that release; the slot's `timeout` is derived from the gate's `--max-wait` plus the same buffer `deploy.sh` uses, so the gate owns the deadline.
 

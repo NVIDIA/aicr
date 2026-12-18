@@ -364,6 +364,22 @@ const (
 	// one helm list or helm get values call.
 	ClusterCleanupHelmOutputLimit int64 = 16 << 20
 
+	// ClusterCleanupHelmListAttempts bounds the helm list calls tools/cleanup
+	// makes before it gives up on the release list. A slow API server can
+	// push one call past K8sCleanupTimeout.
+	ClusterCleanupHelmListAttempts = 3
+
+	// ClusterCleanupHelmListRetryWait is the pause between helm list attempts.
+	ClusterCleanupHelmListRetryWait = 5 * time.Second
+
+	// ClusterCleanupHelmStderrLogLimit caps the helm stderr tools/cleanup logs
+	// for one failed helm uninstall.
+	ClusterCleanupHelmStderrLogLimit = 4 << 10
+
+	// ClusterCleanupNamedReleasesLimit caps how many releases a tools/cleanup
+	// error names before it summarizes the rest as a count.
+	ClusterCleanupNamedReleasesLimit = 5
+
 	// K8sServiceAccountVerifyTimeout bounds the read-only ServiceAccount Get
 	// and SubjectAccessReview that vet an administrator-provisioned validator
 	// ServiceAccount before a run uses it.

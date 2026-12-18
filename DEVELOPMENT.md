@@ -825,14 +825,49 @@ Some namespaces are kept without any flag:
   release in them that is not in `uninstalled` status. On OpenShift the
   platform team often installs these operators through OperatorHub. The list
   is `sharedNamespaces` in `tools/cleanup/namespaces.go`.
-- Every phase 4 namespace, when helm is not installed or `helm list` fails. Without the
-  release list, cleanup cannot tell which namespaces hold releases it would
-  orphan.
+- Every phase 4 namespace, when helm is not installed, or when `helm list`
+  fails under `--dry-run`. Without the release list, cleanup cannot tell which
+  namespaces hold releases it would orphan.
+- A namespace, `aicr-validation` included, holding an AICR release whose
+  `helm uninstall` failed and whose record may remain. Deleting the namespace
+  would delete the record, and the next run would delete the release's CRDs.
+  See [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete) below.
 
 `--keep-namespaces` keeps `aicr-validation` too, but still deletes what
 `aicr validate` left there: the validator Jobs and ConfigMaps, and the snapshot
 agent's Job, ServiceAccount, Role and RoleBinding. The snapshot agent's
 staging ConfigMap (`aicr-agent-snapshot-<runID>`) is left in place.
+
+### When Cleanup Stops Before Changing the Cluster
+
+The exit codes in this section and below are those of a built `tools/cleanup`
+binary (`go build -o cleanup ./tools/cleanup`). `make cleanup` runs it with
+`go run`, which exits 1 for any non-zero exit of the program, and make then
+exits 2.
+
+Deleting the CRDs of a release that is still installed leaves the release
+unremovable, since helm can no longer map its custom resources. So cleanup
+stops, before its confirmation prompt and before any change, and exits
+non-zero, in these cases:
+
+- `helm list` fails. Any failure is retried a few times first. When the last
+  attempt timed out on the client side, cleanup exits with the timeout exit
+  code (5); any other failure, an unreachable or erroring API server
+  included, exits with the internal error code (8). Retry once the cluster
+  responds.
+- helm is not installed, and the cluster holds AICR Helm release records:
+  those of AICR components or carrying the AICR stamp, in AICR namespaces,
+  not excluded, not managed by Flux, and not in `uninstalled` status (records
+  `helm uninstall --keep-history` leaves are skipped). The error names a few
+  of them.
+  Install helm and retry. A cluster with no such records, such as one
+  deployed with Argo CD, is cleaned as before. The check always covers
+  `aicr-validation`, which phase 2 deletes. With `--bundle`, it also covers
+  the registry's namespaces outside the bundle, since phase 3 deletes CRDs
+  cluster-wide.
+- helm is not installed, and cleanup cannot read the release records.
+
+`--dry-run` never stops. It warns about each of these and goes on.
 
 ### How Cleanup Decides Which Releases AICR Owns
 
@@ -850,6 +885,20 @@ a release is owned when any of these recognizes it:
 - The registry's release names, plus the few retired components in
   `legacyComponents` (`tools/cleanup/helm.go`), which predate the stamp. This
   is also the fallback when an inventory read fails.
+
+Known limitation: cleanup cannot recognize an AICR-stamped release that is
+not a catalog component when it has records under both helm storage drivers
+(Secret and ConfigMap), for example a `--data` custom component installed
+again after a `HELM_DRIVER` switch. The release reader treats it as unproven
+and drops its stamp, with or without helm installed. Cleanup then skips the
+release as one AICR does not own, and still deletes its CRDs. Installing
+helm does not help. Reconcile the release's records to one storage driver and
+set `HELM_DRIVER` to match it (`secret` or `configmap`), since phase 1
+uninstalls only the releases `helm list` returns. Confirm that `--dry-run`
+selects the release for uninstall before running cleanup for real.
+Alternatively, keep that installation with
+`--exclude-ns <namespace> --keep-crds`. See
+[#4462](https://github.com/NVIDIA/aicr/issues/4462).
 
 ### Limiting Cleanup to One Bundle
 
@@ -894,12 +943,53 @@ Service is gone: deleting any namespace hangs until its operator is
 reinstalled. Reinstall the operator before deleting namespaces, or run with
 `--keep-namespaces` as well.
 
-Cleanup ends by checking once more for CRDs and namespaces it deleted that are
-still `Terminating`. It names each one, with the namespace's deletion-failure
-condition, and finishes with "AICR cleanup finished with resources still
-terminating" instead of "AICR cleanup complete". A namespace whose delete was
-refused, for example by RBAC or admission, is reported as not deleted rather
-than as `Terminating`. Its exit status stays 0.
+### When Cleanup Ends Incomplete
+
+Cleanup ends by checking once more for every CRD and namespace it tried to
+delete, `aicr-validation` included, and for each CRD whose delete call failed,
+since the API server may have accepted it. It names each object left:
+
+- still `Terminating`, with the namespace's deletion-failure condition;
+- not marked for deletion, when the object has no deletion timestamp: RBAC
+  or admission refused the delete, the delete failed before it was applied
+  (for example on a timeout), cleanup never sent it because reading the
+  object first failed, or a controller recreated the object after it was
+  deleted;
+- not confirmed gone, when it cannot read the object.
+
+A failed `helm uninstall` does not stop cleanup. Cleanup runs helm uninstall
+with `--debug`, since helm prints the cause of a failure only then. The
+warning carries the end of helm's stderr before the `Error:` line, each line
+prefixed with `helm|` so it is not mistaken for cleanup's own output.
+
+Right after phase 1, cleanup lists the releases again. If a release whose
+uninstall failed still has its record, as after a failed pre-delete hook, or
+the list fails, cleanup keeps every CRD and the namespace holding that
+release, `aicr-validation` included, and names the releases. The namespace is
+kept under `--keep-crds` too. In `aicr-validation`, phase 2 still removes the
+`aicr validate` objects, which never include a release's Secret. Deleting the
+namespace would delete the release record, so the next run would no longer see
+the release and would delete the CRDs. A release whose record helm removed
+despite the failure blocks neither.
+
+A list that fails skips its step but does not stop cleanup, which goes on
+through the later phases. This covers listing CRDs (phase 3 deletes none),
+each validator artifact sweep, and listing namespaces to find the per-run
+`gang-scheduling-test-*` namespaces conformance checks leave behind. A
+validator artifact whose delete fails counts the same way. So does a failed
+read of the installed releases under any naming, since a stamped release
+outside the catalog then goes unrecognized. When CRDs are kept for a release
+whose uninstall failed and one of them converts through a webhook whose
+Service is gone, namespace deletion is skipped too, since it would hang until
+the operator is reinstalled. Each skipped step is named with the namespace it
+ran in, when it has one, and the error that caused it.
+
+When any uninstall failed, any object is left, or any step was skipped,
+cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup
+complete". It then exits non-zero, with an error naming the failed releases,
+those whose CRDs and namespaces were kept, the objects left in each state,
+and each skipped step with its reason. `--dry-run` changes nothing, so it
+never fails this way.
 
 ### Debugging Tests
 
