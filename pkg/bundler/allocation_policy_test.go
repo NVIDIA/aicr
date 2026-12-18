@@ -48,6 +48,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 		wantErr     bool
 		wantErrMsg  string
 		wantWarning string // substring expected in r.warnings, or "" for none
+		component   string // component the warning is recorded under
 	}{
 		{
 			name: "dynamic on the DRA switch via alias is rejected",
@@ -86,6 +87,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"gpuoperator": {"devicePlugin.enabled": "false"},
 			})},
 			wantWarning: "devicePlugin.enabled",
+			component:   "gpu-operator",
 		},
 		{
 			name: "static --set on the DRA switch via canonical name warns",
@@ -93,6 +95,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"nvidia-dra-driver-gpu": {"resources.gpus.enabled": "true"},
 			})},
 			wantWarning: "resources.gpus.enabled",
+			component:   "nvidia-dra-driver-gpu",
 		},
 		{
 			name: "typed --set-json parent-object override warns",
@@ -102,6 +105,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				}},
 			})},
 			wantWarning: "resources",
+			component:   "nvidia-dra-driver-gpu",
 		},
 		{
 			name: "static overrides on unrelated paths stay silent",
@@ -118,6 +122,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"dradriver": {"enabled": "false"},
 			})},
 			wantWarning: "enabled",
+			component:   "nvidia-dra-driver-gpu",
 		},
 		{
 			name: "static --set gpu-operator:enabled=false warns (canonical form)",
@@ -125,6 +130,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"gpu-operator": {"enabled": "false"},
 			})},
 			wantWarning: "enabled",
+			component:   "gpu-operator",
 		},
 		{
 			name: "static --set gpu-operator-ocp:enabled=false warns",
@@ -132,6 +138,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"gpu-operator-ocp": {"enabled": "false"},
 			})},
 			wantWarning: "enabled",
+			component:   "gpu-operator-ocp",
 		},
 		{
 			name: "static --set on gpu-operator-ocp devicePlugin.enabled via alias warns",
@@ -139,6 +146,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 				"gpuoperatorocp": {"devicePlugin.enabled": "false"},
 			})},
 			wantWarning: "devicePlugin.enabled",
+			component:   "gpu-operator-ocp",
 		},
 		{
 			name: "dynamic component-level enabled toggle is rejected (alias form)",
@@ -197,6 +205,7 @@ func TestEnforceAllocationPolicyOverrides(t *testing.T) {
 					t.Errorf("warning %q lacks the %q prefix used by other bundle warnings", w, "Warning: ")
 				}
 			}
+			wantRecordedWarnings(t, r, recordWant{code: warnGPUAllocationPolicyOverrideDeprecated, component: tt.component})
 		})
 	}
 }

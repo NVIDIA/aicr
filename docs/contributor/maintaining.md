@@ -514,9 +514,12 @@ starts its CI.
 
 `PR Approval Reminder` (`.github/workflows/pr-approval-notify.yaml`) runs at
 06:07, 11:07 and 15:07 Pacific time. It posts one Slack message listing the
-open, non-draft PRs whose latest commit is waiting for that approval, bot PRs
-included, oldest wait first. When nothing is waiting, it posts nothing. If the
-lookup of waiting PRs fails or hangs, it posts a link to the run instead. A
+open, non-draft PRs whose latest commit is waiting for that approval, oldest
+wait first. Bot PRs are listed too, except Renovate's dependency PRs (opened by
+`github-actions[bot]` from a `renovate/` branch), which maintainers land with
+the [`aicr-batching-bot-prs`](https://github.com/NVIDIA/aicr/blob/main/.agents/skills/aicr-batching-bot-prs/SKILL.md)
+skill. When nothing is waiting, it posts nothing. If the lookup of waiting PRs
+fails or hangs, it posts a link to the run instead. A
 Slack delivery failure or a scheduled run that GitHub drops still leaves the
 channel quiet, so check the workflow's run history if reminders stop. A manual
 `workflow_dispatch` run only logs the message unless `notify_slack` is set. The
@@ -639,8 +642,7 @@ own failures. A security finding opens an issue and posts to Slack at once, and
 an operational one opens an issue after three failed runs in a row. That count
 reads the workflow's own run history, and a failed read counts nothing, so a
 GitHub API outage that fails both the run and that read reports nowhere, and the
-notifier does not post it either. The operator nightly's failure posts through
-`main-red-notify.yaml`, which ignores a timeout and a run that never started.
+notifier does not post it either.
 
 A run that would post stays quiet when the previous run would also have posted
 by the rules above, completed on the same UTC date, and the notifier's run for
@@ -708,9 +710,8 @@ watched, saying which of its failures reach someone and how. A workflow that
 posts only when it succeeds is not exempt. The test also fails on an exemption
 that names no scheduled workflow, so when you rename an exempt workflow, rename
 its `scheduledRunNotifyExempt` entry too, or remove the entry if you add the new
-name to the `workflows:` list instead. A watched workflow that
-`main-red-notify.yaml` also watches must be listed in `POSTED_BY_MAIN_RED` in
-the notifier's decide step, so its failure posts once.
+name to the `workflows:` list instead. The test also fails on a workflow that
+`main-red-notify.yaml` watches too, since its failure would post twice.
 
 UAT Nightly Batch is exempt. One failing cell fails the whole batch, so it often
 fails, and a message for each failure would repeat the UAT Status Dashboard's

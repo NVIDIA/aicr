@@ -28,7 +28,7 @@
 # artifact, so the summary's own subject is only compared against it.
 #
 # The signer is the reusable workflow whose job runs this action, so callers
-# must run it from check-images.yaml or check-operator.yaml.
+# must run it from check-images.yaml.
 
 name: Attest Check Results
 description: 'Sign the five release check results on one platform digest as a Test Result attestation'
@@ -59,9 +59,6 @@ inputs:
   source_digest:
     description: 'Expected digest of the source checks summary (sha256:...)'
     required: true
-  push_to_registry:
-    description: 'Also push the attestation to the registry (true or false); false for images not yet published'
-    required: true
 
 runs:
   using: composite
@@ -77,7 +74,6 @@ runs:
         INPUT_IMAGE_SUMMARIES: ${{ inputs.image_summaries }}
         INPUT_SOURCE_SUMMARY: ${{ inputs.source_summary }}
         INPUT_SOURCE_DIGEST: ${{ inputs.source_digest }}
-        INPUT_PUSH_TO_REGISTRY: ${{ inputs.push_to_registry }}
       run: |
         set -euo pipefail
         fail() { echo "::error::$*" >&2; exit 1; }
@@ -86,7 +82,6 @@ runs:
         [[ "${INPUT_PLATFORM}" == linux/amd64 || "${INPUT_PLATFORM}" == linux/arm64 ]] || fail "platform must be linux/amd64 or linux/arm64"
         [[ "${INPUT_MANIFEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "manifest is not a sha256 digest"
         [[ "${INPUT_SOURCE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "source_digest is not a sha256 digest"
-        [[ "${INPUT_PUSH_TO_REGISTRY}" == true || "${INPUT_PUSH_TO_REGISTRY}" == false ]] || fail "push_to_registry must be true or false"
         # download-artifact extracts a pattern that matched one artifact
         # straight into the path, and more than one into a directory each. A
         # rerun of failed checks leaves the legs that passed on their first
@@ -172,7 +167,7 @@ runs:
         subject-digest: ${{ steps.predicate.outputs.subject }}
         predicate-type: https://in-toto.io/attestation/test-result/v0.1
         predicate-path: ${{ steps.predicate.outputs.path }}
-        push-to-registry: ${{ inputs.push_to_registry }}
+        push-to-registry: true
         # The provenance attest-images.yaml writes already records where the
         # image is stored; a check result is not a storage event.
         create-storage-record: false

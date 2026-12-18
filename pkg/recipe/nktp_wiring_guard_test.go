@@ -18,8 +18,8 @@ import (
 	"context"
 	"testing"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 const (
@@ -60,7 +60,7 @@ func TestNKTPComponentRefsUseAICRValues(t *testing.T) {
 			t.Errorf("%s: resolve %s values: %v", leaf.Entry.Name, nktpComponent, valuesErr)
 			continue
 		}
-		if got, ok := component.GetValueByPath(values, nktpInstallPrometheusCRDsPath); !ok || got != false {
+		if got, ok := valuepath.Get(values, nktpInstallPrometheusCRDsPath); !ok || got != false {
 			t.Errorf("%s: %s = %v, want false", leaf.Entry.Name, nktpInstallPrometheusCRDsPath, got)
 		}
 	}

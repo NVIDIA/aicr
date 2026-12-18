@@ -30,7 +30,7 @@ import (
 // dependency node, image-locality reinforces affinity on subsequent runs.
 const preferredAffinityWeight = 100
 
-// BuildOrchestratorAffinity composes the orchestrator pod's full affinity from
+// BuildOrchestratorAffinity composes the orchestrator pod's planned affinity from
 // the validator's declared dependencies and the resolved recipe's component
 // refs. The result always includes the default prefer-CPU NodeAffinity; each
 // resolvable dependency adds one PodAffinity term.

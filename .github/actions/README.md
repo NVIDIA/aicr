@@ -93,7 +93,7 @@ whole suite, and the composite's default `task: full` preserves existing callers
 
 #### `malware-scan/`
 **Purpose**: ClamAV malware scan of a path, with SARIF upload
-**When to use**: Release binaries, the `kubectl-aicr` plugin, the repository in the merge gate, and image layers (through `image-checks`)
+**When to use**: Release binaries, the repository in the merge gate, and image layers (through `image-checks`)
 **Inputs**:
 - `scan_path` (optional): Path to scan (default: ".")
 - `database_dir` (optional): Signature database from `clamav-database`; empty downloads one for this scan
@@ -110,17 +110,17 @@ Installs the ClamAV `.deb` pinned in `.settings.yaml`. Fails closed: a missing s
 
 #### `image-checks/`
 **Purpose**: Release checks on one platform of a release image: vulnerabilities (Grype), malware (ClamAV) and secrets (Gitleaks, `.gitleaks.toml`)
-**When to use**: Only from `.github/workflows/check-images.yaml` and `check-operator.yaml`
-**Inputs**: `key`, `image`, `layout`, `index` (the index digest the layout must hold), `platform`, `clamav_database`, `grype_source` (`registry` for a pushed candidate, so OpenVEX statements apply; `layout` otherwise)
+**When to use**: Only from `.github/workflows/check-images.yaml`
+**Inputs**: `key`, `image`, `layout`, `index` (the index digest the layout must hold), `platform`, `clamav_database`
 
-`tools/image-unpack` verifies the layout and unpacks each layer separately, so files a later layer deletes are still on disk. ClamAV must read every non-empty file the layers ship. Gitleaks reads the layers, the image config and the strings of AICR executables, except the paths its default allowlist skips (third-party package trees, binaries and documents by extension) and executables not built from AICR; `RELEASE.md` lists that scope and `checks.json` records it. Grype catalogs the image's final filesystem and must report the manifest digest the unpack verified. All three checks run whatever the others conclude; the last step fails if any did not pass. A `checks.json` summary and the scanner reports upload as the `image-checks-<key>-<arch>-attempt-<n>` artifact; the Grype report is an allowlisted projection without the raw image config.
+`tools/image-unpack` verifies the layout and unpacks each layer separately, so files a later layer deletes are still on disk. ClamAV must read every non-empty file the layers ship. Gitleaks reads the layers, the image config and the strings of AICR executables, except the paths its default allowlist skips (third-party package trees, binaries and documents by extension) and executables not built from AICR; `RELEASE.md` lists that scope and `checks.json` records it. Grype catalogs the image's final filesystem from the registry (`image@index`), so OpenVEX statements apply, and must report the manifest digest the unpack verified. All three checks run whatever the others conclude; the last step fails if any did not pass. A `checks.json` summary and the scanner reports upload as the `image-checks-<key>-<arch>-attempt-<n>` artifact; the Grype report is an allowlisted projection without the raw image config.
 
 #### `check-results-attest/`
 **Purpose**: Sign the five release check results on one platform's manifest digest as an in-toto Test Result attestation
-**When to use**: Only from the `attest` jobs of `.github/workflows/check-images.yaml` and `check-operator.yaml`, which makes that reusable workflow the signer: `check-images.yaml` ran all five checks; `check-operator.yaml` ran the three image checks and binds the source summary from `check-images.yaml`'s run by digest
-**Inputs**: `image`, `index`, `platform`, `manifest` (the platform manifest digest the caller resolved from the index or `candidate.json`; the subject), `image_summaries` (every attempt of that leg's `image-checks-<key>-<arch>-attempt-<n>` artifact; the latest is used), `source_summary` and `source_digest` (the `source-checks.json` from `check-images.yaml`), `push_to_registry` (`false` for the operator's images, which are not pushed yet)
+**When to use**: Only from the `attest` job of `.github/workflows/check-images.yaml`, which makes that reusable workflow, which ran all five checks, the signer
+**Inputs**: `image`, `index`, `platform`, `manifest` (the platform manifest digest the caller resolved from the index; the subject), `image_summaries` (every attempt of that leg's `image-checks-<key>-<arch>-attempt-<n>` artifact; the latest is used), `source_summary` and `source_digest` (the `source-checks.json` from `check-images.yaml`)
 
-Refuses unless the image summary is for that image, index, platform and manifest, the source summary matches its digest and names this repository, commit and ref, and all five checks passed. The predicate embeds both summaries and binds `.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest. `release-images.sh preflight` and the `operator-check-results` job verify it before promotion.
+Refuses unless the image summary is for that image, index, platform and manifest, the source summary matches its digest and names this repository, commit and ref, and all five checks passed. The predicate embeds both summaries and binds `.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest. `release-images.sh preflight` verifies it before promotion.
 
 ### Development Environment Actions
 
@@ -288,7 +288,7 @@ paths are fully specified in `.goreleaser.yaml` under `kos.repositories`.
 resolve its per-platform manifest digests, and generate SBOM + VEX + provenance
 **When to use**: Attesting candidate images in the AICR release workflow
 **Inputs**:
-- `image_name` (required): One of the fixed release image names: the seven AICR images, `aicr-operator` and `aicr-registry` (`release-input-validation.sh`)
+- `image_name` (required): One of the seven fixed AICR release image names (`release-input-validation.sh`)
 - `candidate_tag` (required): Validated `candidate-<run-id>-<run-attempt>` tag
 - `expected_digest` (required): Authoritative `sha256:<64 lowercase hex>` digest
 - `crane_version` (optional): crane version (default: "v0.20.6")
@@ -311,7 +311,7 @@ resolve its per-platform manifest digests, and generate SBOM + VEX + provenance
 attestations for an image whose digests are already known
 **When to use**: When you already have the digests (e.g., from build output)
 **Inputs**:
-- `image_name` (required): One of the fixed release image names: the seven AICR images, `aicr-operator` and `aicr-registry` (`release-input-validation.sh`)
+- `image_name` (required): One of the seven fixed AICR release image names (`release-input-validation.sh`)
 - `image_digest` (required): Multi-platform index digest; subject for the index provenance attestation
 - `amd64_digest` (required): `linux/amd64` manifest digest; subject for the amd64 SBOM, VEX and provenance
 - `arm64_digest` (required): `linux/arm64` manifest digest; subject for the arm64 SBOM, VEX and provenance
@@ -403,9 +403,8 @@ Pull requests run the same `qualification.yaml` through `merge-gate.yaml`.
    tagged commit's licenses and CodeQL alerts are checked, and the five
    results are signed on each platform digest
 5. **Attestation**: Platform SBOMs and reusable-workflow provenance for the same digests
-6. **Promotion**: Read-only preflight, then the validator and gate version
-   aliases the operator gate reads; after the release integrity check, the
-   remaining version aliases, then stable `latest` aliases only after every
+6. **Promotion**: After the release integrity check, a read-only preflight,
+   then every version alias, then stable `latest` aliases only after every
    version alias is verified
 7. **Publication**: Require the exact release asset set, then publish the
    validated numeric GitHub release ID

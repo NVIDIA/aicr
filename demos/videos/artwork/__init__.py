@@ -15,7 +15,7 @@
 
 from bisect import bisect_right
 
-from . import boards, dynamo_reference, inference, nim_reference, revision, trust
+from . import boards, dynamo_reference, inference, nim_reference, trust
 from . import shared as a
 from .shared import HEIGHT, SCALE, WIDTH, wrap_caption
 
@@ -24,13 +24,11 @@ __all__ = ["HEIGHT", "SCALE", "WIDTH", "draw", "wrap_caption"]
 _CUSTOM_SCENES = {
     "overview": a.OVERVIEW_SCENES,
     "trust": trust.SCENES,
-    "revision": revision.SCENES,
     "inference": inference.SCENES,
     "dynamo_reference": dynamo_reference.SCENES,
     "nim_reference": nim_reference.SCENES,
 }
 _OUTRO_COPY = {
-    "revision": "Check the Operator readiness guide",
     "inference": "Compare the inference examples",
     "dynamo_reference": "Try the Dynamo inference walkthrough",
     "nim_reference": "Try the NVIDIA NIM workload example",

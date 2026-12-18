@@ -706,5 +706,3 @@ by following this section.
   `helmfile`, `install.sh` could read an `AICR_NODE_COUNT` environment
   variable and layer per-tier values files. `argocd`, `flux`, `fleet` and
   `terraform` are not yet designed.
-- **Passing a count from the AICR Operator**
-  ([ADR-027](027-aicr-operator.md)) to the bundle step it runs.

@@ -23,6 +23,7 @@ import (
 
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/valuepath"
 )
 
 // dynamoSnapshotMixin is the opt-in mixin that links Snapshot to Dynamo the
@@ -94,14 +95,17 @@ func snapshotRuntimeMismatch(gpuOperator, snapshot map[string]any) string {
 	if gpuOperator == nil {
 		return "no gpu-operator, so nothing creates the agent's RuntimeClass"
 	}
-	if nri, _ := lookupPath(gpuOperator, "cdi.nriPluginEnabled").(bool); nri {
+	raw, _ := valuepath.Get(gpuOperator, "cdi.nriPluginEnabled")
+	if nri, _ := raw.(bool); nri {
 		return "the GPU Operator runs in NRI mode, which creates no RuntimeClass"
 	}
-	operatorClass, _ := lookupPath(gpuOperator, "operator.runtimeClass").(string)
+	raw, _ = valuepath.Get(gpuOperator, "operator.runtimeClass")
+	operatorClass, _ := raw.(string)
 	if operatorClass == "" {
 		operatorClass = snapshotAgentRuntimeClass
 	}
-	agentClass, ok := lookupPath(snapshot, "daemonset.runtimeClassName").(string)
+	raw, _ = valuepath.Get(snapshot, "daemonset.runtimeClassName")
+	agentClass, ok := raw.(string)
 	if !ok {
 		agentClass = snapshotAgentRuntimeClass
 	}

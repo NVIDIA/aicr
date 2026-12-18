@@ -103,3 +103,56 @@ transitions:
     references:
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#nktp-telemetry-pipeline
       - https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/tree/main/nktp
+  - from: ">=0.2.0 <0.4.0"
+    to: "0.4.0"
+    verdict: manual
+    summary: >-
+      Exporters that send to the watchdog now use a blueprint and ignore
+      overrides for the node collector's otlp_grpc/watchdog and the
+      non-watchdog sidecars' otlp_grpc. The node collector needs writable
+      host storage for log checkpoints by default.
+    stepsByDeployer:
+      - deployers: [helmfile, terraform, fleet]
+        steps:
+          - &nktp040Prepare
+            id: prepare-collectors
+            description: >-
+              When moving from 0.2.x, allow the node collector to write
+              /var/lib/nktp/log-checkpoints or use NKTP's memory-only example.
+              Move custom node otlp_grpc/watchdog and non-watchdog sidecar
+              otlp_grpc overrides to the blueprint/otlp_watchdog parameters.
+              Refresh mirrors from the new bundle, including the GHCR collector image.
+            reason: >-
+              Persistent checkpoints need a writable directory. The first
+              restart can skip unread logs. The new internal exporters no
+              longer read the old override paths.
+          - id: apply-new-crds
+            description: >-
+              Apply the CRDs before deployment using "Upgrading components
+              that own CRDs" in the component catalog with CHART=nktp,
+              REPO=https://helm.ngc.nvidia.com/nvidia, VERSION=0.4.0 and
+              EXCLUDE_SUBCHARTS="prometheus-crds opentelemetry-operator".
+              Set MANAGER to helm for helmfile, terraform-provider-helm for
+              terraform or the installed field manager for fleet.
+            reason: >-
+              These deployers skip changes to the chart's crds/ directory.
+              The OpenTelemetryCollector and Instrumentation schemas changed
+              since 0.2.0.
+          - &nktp040Apply
+            id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: The bundle installs NKTP 0.4.0 with the updated collector configuration.
+          - &nktp040Verify
+            id: verify-telemetry
+            description: >-
+              Check the nodeless metrics collector and target allocator are
+              ready and verify fresh telemetry at the backend.
+            reason: >-
+              The operator creates collector workloads asynchronously after deployment.
+      - steps:
+          - *nktp040Prepare
+          - *nktp040Apply
+          - *nktp040Verify
+    references:
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#nktp-telemetry-pipeline
+      - https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/216ee7c852dbce2308bd487255688e5db723509a/docs/upgrading.md

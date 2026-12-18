@@ -29,8 +29,6 @@ import (
 	"testing/fstest"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/upgrade"
 )
@@ -154,8 +152,8 @@ var applyStepExempt = map[string]string{"runai-cluster": "helm"}
 
 // TestManualRecordsNameTheirApplyStep checks that every group of a manual
 // transition or replacement names its deployer's apply step "apply", exactly
-// once, so the AICR Operator can tell the steps before the apply from those
-// after it. It asserts the step's id, not a verdict.
+// once, so a reader can tell the steps before the apply from those after it.
+// It asserts the step's id, not a verdict.
 func TestManualRecordsNameTheirApplyStep(t *testing.T) {
 	set, _, err := LoadUpgradeRecords(context.Background(), defaultEmbeddedProvider)
 	if err != nil {
@@ -284,60 +282,40 @@ func TestApplyStepViolations(t *testing.T) {
 	}
 }
 
-// The RuntimeRollout CRD's bounds on the steps the AICR Operator holds for
-// acknowledgement (RolloutStep.PostApplySteps in api/operator/v1alpha1),
-// which the operator checks an assessed record against before it creates a
-// rollout.
+// The authoring limits on a manual group's held steps: the steps after its
+// apply step, or every step when it names none. They are short enough for
+// tooling that holds those steps for a person to confirm to record each in a
+// bounded Kubernetes field.
 const (
-	operatorHeldSteps        = 16
-	operatorHeldStepIDLength = 63
+	heldStepsLimit   = 16
+	heldStepIDLength = 63
 )
 
-// operatorHeldSteps and operatorHeldStepIDLength are the bounds the chart's
-// RuntimeRollout CRD puts on a step's postApplySteps, in every version.
-func TestOperatorHoldBoundsMatchTheCRD(t *testing.T) {
-	crdPath := filepath.Join("..", "..", "charts", "aicr-operator", "files", "crds", "operator.aicr.run_runtimerollouts.yaml")
-	data, err := os.ReadFile(crdPath) //nolint:gosec // fixed in-repo CRD path
+// TestHeldStepLimitsMatchTheDoc fails when the held-step limits and the
+// authoring guide that publishes them disagree, so raising a limit is a
+// deliberate, documented change rather than a way to admit one record.
+func TestHeldStepLimitsMatchTheDoc(t *testing.T) {
+	docPath := filepath.Join("..", "..", "docs", "contributor", "upgrade-records.md")
+	data, err := os.ReadFile(docPath) //nolint:gosec // fixed in-repo doc path
 	if err != nil {
-		t.Fatalf("read %s: %v", crdPath, err)
+		t.Fatalf("read %s: %v", docPath, err)
 	}
-	var crd map[string]any
-	if err = yaml.Unmarshal(data, &crd); err != nil {
-		t.Fatalf("parse %s: %v", crdPath, err)
-	}
-	dig := func(node any, keys ...string) map[string]any {
-		t.Helper()
-		m, ok := node.(map[string]any)
-		for _, k := range keys {
-			if !ok {
-				break
-			}
-			m, ok = m[k].(map[string]any)
-		}
-		if !ok {
-			t.Fatalf("%s has no %v", crdPath, keys)
-		}
-		return m
-	}
-	versions, _ := dig(crd, "spec")["versions"].([]any)
-	if len(versions) == 0 {
-		t.Fatalf("%s has no versions", crdPath)
-	}
-	for _, v := range versions {
-		held := dig(v, "schema", "openAPIV3Schema", "properties", "spec", "properties", "steps", "items", "properties", "postApplySteps")
-		if held["maxItems"] != operatorHeldSteps || dig(held, "items")["maxLength"] != operatorHeldStepIDLength {
-			t.Errorf("postApplySteps maxItems %v, items.maxLength %v; the record gate checks %d and %d",
-				held["maxItems"], dig(held, "items")["maxLength"], operatorHeldSteps, operatorHeldStepIDLength)
+	text := strings.Join(strings.Fields(string(data)), " ")
+	for _, want := range []string{
+		fmt.Sprintf("holds at most %d steps", heldStepsLimit),
+		fmt.Sprintf("each id at most %d characters", heldStepIDLength),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s does not say %q", docPath, want)
 		}
 	}
 }
 
-// TestManualRecordsFitTheOperatorsHold checks that no group of a manual
-// transition or replacement holds more steps after its apply step (or steps
-// in all, when it names none) than the AICR Operator records for
-// acknowledgement, nor a longer held step id. Past either, an operator
-// upgrade stalls with TransitionBlocked.
-func TestManualRecordsFitTheOperatorsHold(t *testing.T) {
+// TestManualRecordsFitTheHeldStepLimits checks that no group of a manual
+// transition or replacement holds more steps after its apply step (or steps in
+// all, when it names none) than heldStepsLimit, nor a held step id longer than
+// heldStepIDLength.
+func TestManualRecordsFitTheHeldStepLimits(t *testing.T) {
 	set, _, err := LoadUpgradeRecords(context.Background(), defaultEmbeddedProvider)
 	if err != nil {
 		t.Fatalf("loading upgrade records: %v", err)
@@ -348,8 +326,8 @@ func TestManualRecordsFitTheOperatorsHold(t *testing.T) {
 }
 
 // holdViolations returns, in component order, a message for each group of a
-// manual transition or replacement in set whose held steps exceed what the
-// AICR Operator records.
+// manual transition or replacement in set whose held steps exceed the
+// authoring limits.
 func holdViolations(set upgrade.Set) []string {
 	var violations []string
 	eachManualRecord(set, func(component, where string, groups []upgrade.StepGroup) {
@@ -358,14 +336,14 @@ func holdViolations(set upgrade.Set) []string {
 			if i := slices.IndexFunc(g.Steps, func(s upgrade.Step) bool { return s.ID == applyStepID }); i >= 0 {
 				held = g.Steps[i+1:]
 			}
-			if len(held) > operatorHeldSteps {
-				violations = append(violations, fmt.Sprintf("%s %s group %d holds %d steps for the AICR Operator to acknowledge, more than %d; "+
-					"see docs/contributor/upgrade-records.md", component, where, gi, len(held), operatorHeldSteps))
+			if len(held) > heldStepsLimit {
+				violations = append(violations, fmt.Sprintf("%s %s group %d holds %d steps after its apply step, more than %d; "+
+					"see docs/contributor/upgrade-records.md", component, where, gi, len(held), heldStepsLimit))
 			}
 			for _, step := range held {
-				if n := utf8.RuneCountInString(step.ID); n > operatorHeldStepIDLength {
+				if n := utf8.RuneCountInString(step.ID); n > heldStepIDLength {
 					violations = append(violations, fmt.Sprintf("%s %s group %d holds step id %q of %d characters, more than %d; "+
-						"see docs/contributor/upgrade-records.md", component, where, gi, step.ID, n, operatorHeldStepIDLength))
+						"see docs/contributor/upgrade-records.md", component, where, gi, step.ID, n, heldStepIDLength))
 				}
 			}
 		}
@@ -390,7 +368,7 @@ func TestHoldViolations(t *testing.T) {
 		}
 		return out
 	}
-	long := strings.Repeat("x", operatorHeldStepIDLength+1)
+	long := strings.Repeat("x", heldStepIDLength+1)
 	record := func(verdict upgrade.Verdict, s []upgrade.Step) upgrade.Set {
 		return upgrade.Set{"nfd": {Component: "nfd", Transitions: []upgrade.Transition{
 			{From: "<1.0.0", To: "1.0.0", Verdict: verdict, StepsByDeployer: []upgrade.StepGroup{{Steps: s}}}}}}
@@ -400,19 +378,19 @@ func TestHoldViolations(t *testing.T) {
 		set  upgrade.Set
 		want []string
 	}{
-		{"at the limit after the apply", record(upgrade.VerdictManual, steps(append([]string{"before", "apply"}, ids(operatorHeldSteps)...)...)), nil},
-		{"one too many after the apply", record(upgrade.VerdictManual, steps(append([]string{"apply"}, ids(operatorHeldSteps+1)...)...)),
-			[]string{fmt.Sprintf("holds %d steps", operatorHeldSteps+1)}},
-		{"no apply step holds every step", record(upgrade.VerdictManual, steps(ids(operatorHeldSteps+1)...)),
-			[]string{fmt.Sprintf("holds %d steps", operatorHeldSteps+1)}},
-		{"a held id at the limit", record(upgrade.VerdictManual, steps("apply", strings.Repeat("x", operatorHeldStepIDLength))), nil},
+		{"at the limit after the apply", record(upgrade.VerdictManual, steps(append([]string{"before", "apply"}, ids(heldStepsLimit)...)...)), nil},
+		{"one too many after the apply", record(upgrade.VerdictManual, steps(append([]string{"apply"}, ids(heldStepsLimit+1)...)...)),
+			[]string{fmt.Sprintf("holds %d steps", heldStepsLimit+1)}},
+		{"no apply step holds every step", record(upgrade.VerdictManual, steps(ids(heldStepsLimit+1)...)),
+			[]string{fmt.Sprintf("holds %d steps", heldStepsLimit+1)}},
+		{"a held id at the limit", record(upgrade.VerdictManual, steps("apply", strings.Repeat("x", heldStepIDLength))), nil},
 		{"a long held id", record(upgrade.VerdictManual, steps("apply", long)), []string{fmt.Sprintf("of %d characters", len(long))}},
 		// Characters, not bytes, as the API server counts them.
-		{"a multibyte held id at the limit", record(upgrade.VerdictManual, steps("apply", strings.Repeat("é", operatorHeldStepIDLength))), nil},
-		{"a multibyte held id too long", record(upgrade.VerdictManual, steps("apply", strings.Repeat("é", operatorHeldStepIDLength+1))),
-			[]string{fmt.Sprintf("of %d characters", operatorHeldStepIDLength+1)}},
+		{"a multibyte held id at the limit", record(upgrade.VerdictManual, steps("apply", strings.Repeat("é", heldStepIDLength))), nil},
+		{"a multibyte held id too long", record(upgrade.VerdictManual, steps("apply", strings.Repeat("é", heldStepIDLength+1))),
+			[]string{fmt.Sprintf("of %d characters", heldStepIDLength+1)}},
 		{"a long id before the apply", record(upgrade.VerdictManual, steps(long, "apply")), nil},
-		{"a safe record", record(upgrade.VerdictSafe, steps(ids(operatorHeldSteps+1)...)), nil},
+		{"a safe record", record(upgrade.VerdictSafe, steps(ids(heldStepsLimit+1)...)), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

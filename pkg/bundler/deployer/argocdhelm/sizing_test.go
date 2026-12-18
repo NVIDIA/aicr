@@ -26,12 +26,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 // Fixture rows only; real tiers are validated empirically, not in unit tests.
@@ -255,8 +255,8 @@ func TestHelmTemplate_Sizing(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(valuesText), &values); err != nil {
 				t.Fatalf("child values: %v", err)
 			}
-			gotReq, _ := component.GetValueByPath(values, "operator.resources.requests.memory")
-			gotLim, _ := component.GetValueByPath(values, "operator.resources.limits.memory")
+			gotReq, _ := valuepath.Get(values, "operator.resources.requests.memory")
+			gotLim, _ := valuepath.Get(values, "operator.resources.limits.memory")
 			if gotReq != tt.wantReq || gotLim != tt.wantLim {
 				t.Errorf("rendered %v/%v, want %s/%s", gotReq, gotLim, tt.wantReq, tt.wantLim)
 			}

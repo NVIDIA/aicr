@@ -138,10 +138,9 @@ release-to-release upgrade and rollback with retained evidence
 release pair, verify a representative GPU workload before the change, after
 the upgrade, and after rollback.
 
-The opt-in [AICR Operator](https://github.com/NVIDIA/aicr/issues/3285) is one
-adoption path. Additional orchestration surfaces need an adopter and a
-maintenance owner. A tested version pair does not qualify a range, and a
-fresh-install result does not establish upgrade safety.
+Additional orchestration surfaces need an adopter and a maintenance owner. A
+tested version pair does not qualify a range, and a fresh-install result does
+not establish upgrade safety.
 
 ## Project governance and release practices
 
@@ -202,8 +201,8 @@ An integrator can implement the snapshot, recipe, bundle, validate, and
 evidence workflows through `aicr.run/pkg/client/v1` without
 importing another AICR `pkg/*` package. [RELEASE.md](RELEASE.md#deprecation-policy)
 defines breaking changes and the deprecation policy for every surface; breaking
-changes after v1 require a major version bump. Artifact maturity is a separate
-axis, governed by [ADR-022](docs/design/022-artifact-maturity-and-deprecation.md).
+changes after v1 require a major version bump, apart from the exceptions it
+lists. Artifact maturity is a separate axis, governed by [ADR-022](docs/design/022-artifact-maturity-and-deprecation.md).
 
 ### Maturity
 

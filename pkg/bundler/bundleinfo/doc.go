@@ -30,5 +30,6 @@
 // It indexes rather than duplicates. recipe.yaml sits beside it and remains
 // the source of truth for component inventory; bundle-info.yaml does not
 // restate what the recipe resolved to, only which deployer and settings
-// produced this bundle and where each release ended up on disk.
+// produced this bundle, where each release ended up on disk, and the
+// warnings the run reported.
 package bundleinfo

@@ -20,7 +20,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
+	"aicr.run/pkg/valuepath"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -54,7 +54,7 @@ func TestApplyNodeSchedulingOverrides_SnapshotAgentFollowsAcceleratedSelector(t 
 
 			b.applyNodeSchedulingOverrides("snapshot", values, nil, schedulingPathPolicy{})
 
-			raw, ok := component.GetValueByPath(values, agentPath)
+			raw, ok := valuepath.Get(values, agentPath)
 			if !ok {
 				t.Fatalf("%s missing after scheduling overrides", agentPath)
 			}
@@ -68,7 +68,7 @@ func TestApplyNodeSchedulingOverrides_SnapshotAgentFollowsAcceleratedSelector(t 
 			if !maps.Equal(got, tt.want) {
 				t.Errorf("%s = %v, want %v", agentPath, raw, tt.want)
 			}
-			if op, set := component.GetValueByPath(values, "operator.nodeSelector"); set {
+			if op, set := valuepath.Get(values, "operator.nodeSelector"); set {
 				t.Errorf("operator.nodeSelector = %v; the accelerated selector must not reach the operator", op)
 			}
 		})
@@ -93,7 +93,7 @@ func TestApplyNodeSchedulingOverrides_SnapshotSystemAndAcceleratedPaths(t *testi
 
 	b.applyNodeSchedulingOverrides("snapshot", values, nil, schedulingPathPolicy{})
 
-	raw, _ := component.GetValueByPath(values, "operator.nodeSelector")
+	raw, _ := valuepath.Get(values, "operator.nodeSelector")
 	got := map[string]string{}
 	if m, isMap := raw.(map[string]any); isMap {
 		for k, v := range m {
@@ -112,14 +112,14 @@ func TestApplyNodeSchedulingOverrides_SnapshotSystemAndAcceleratedPaths(t *testi
 			t.Errorf("%s keys = %v, want %v", path, keys, want)
 		}
 	}
-	if sel, set := component.GetValueByPath(values, "daemonset.nodeSelector"); set {
+	if sel, set := valuepath.Get(values, "daemonset.nodeSelector"); set {
 		t.Errorf("daemonset.nodeSelector = %v; the system selector must not reach the agent", sel)
 	}
 }
 
 // tolerationKeysAt returns the key of each toleration at path.
 func tolerationKeysAt(values map[string]any, path string) []string {
-	raw, ok := component.GetValueByPath(values, path)
+	raw, ok := valuepath.Get(values, path)
 	if !ok {
 		return nil
 	}

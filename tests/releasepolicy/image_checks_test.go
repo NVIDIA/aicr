@@ -177,14 +177,12 @@ func TestImageChecksVulnerabilityScanFailsClosed(t *testing.T) {
 		scanned string
 		noJSON  bool
 		// raw replaces the JSON report Grype writes.
-		raw    string
-		source string
-		want   string
+		raw  string
+		want string
 	}{
 		{name: "passed", scanned: manifest, want: "passed"},
 		{name: "truncated report", raw: `{"source":{"target":{"manifestDigest":"` + manifest + `"`, want: "error"},
 		{name: "report that is not an object", raw: `[]`, want: "error"},
-		{name: "passed from the registry", scanned: manifest, source: "registry", want: "passed"},
 		{name: "finding at the threshold", exit: 2, scanned: manifest, want: "failed"},
 		{name: "grype error", exit: 1, scanned: manifest, want: "error"},
 		{name: "no report", noJSON: true, want: "error"},
@@ -223,16 +221,12 @@ done
 				body += fmt.Sprintf("cp %q \"${json}\"\nprintf '{}' > \"${sarif}\"\n", content)
 			}
 			path := fakeBin(t, "grype", body+fmt.Sprintf("exit %d\n", tt.exit))
-			source := tt.source
-			if source == "" {
-				source = "layout"
-			}
 			rawPath := filepath.Join(dir, "work", "grype-raw.json")
 			if err := os.MkdirAll(filepath.Dir(rawPath), 0o750); err != nil {
 				t.Fatal(err)
 			}
-			outputs, log, err := runStep(t, script, dir, "PATH="+path, "LAYOUT=layout", "PLATFORM=linux/amd64",
-				"IMAGE=ghcr.io/nvidia/aicr", "INDEX="+index, "SOURCE="+source, "MANIFEST="+manifest, "REPORTS="+reports, "RAW="+rawPath)
+			outputs, log, err := runStep(t, script, dir, "PATH="+path, "PLATFORM=linux/amd64",
+				"IMAGE=ghcr.io/nvidia/aicr", "INDEX="+index, "MANIFEST="+manifest, "REPORTS="+reports, "RAW="+rawPath)
 			uploaded, readErr := os.ReadFile(filepath.Join(reports, "grype.json"))
 			switch {
 			case readErr != nil && tt.want == "passed":
@@ -251,8 +245,7 @@ done
 				}
 			}
 			target := strings.SplitN(string(readFileAt(t, args)), "\n", 2)[0]
-			wantTarget := map[string]string{"layout": "oci-dir:layout", "registry": "registry:ghcr.io/nvidia/aicr@" + index}[source]
-			if target != wantTarget {
+			if wantTarget := "registry:ghcr.io/nvidia/aicr@" + index; target != wantTarget {
 				t.Errorf("grype read %q, want %q", target, wantTarget)
 			}
 			if outputs["result"] != tt.want {
@@ -366,7 +359,7 @@ func TestImageChecksSummarySurvivesAnUnreadableGrypeReport(t *testing.T) {
 			}
 			outputs, log, err := runStep(t, script, repositoryRoot(t),
 				"IMAGE=ghcr.io/nvidia/aicr", "INDEX=sha256:3", "PLATFORM=linux/amd64", "MANIFEST=sha256:1",
-				"REPORTS="+reports, "CVE_RESULT="+tt.cveResult, "CVE_STARTED=t", "GRYPE_SOURCE=layout",
+				"REPORTS="+reports, "CVE_RESULT="+tt.cveResult, "CVE_STARTED=t",
 				"MALWARE_OUTCOME=clean", "MALWARE_STARTED=t", "MALWARE_SCANNED=8", "MALWARE_VERSION=ClamAV 1.5.5",
 				"SECRET_RESULT=passed", "SECRET_STARTED=t", "SECRET_FINDINGS=0", "GITLEAKS_VERSION=v8.30.1")
 			if err != nil {
@@ -467,87 +460,6 @@ func TestReleaseImageCheckInputValidation(t *testing.T) {
 		}
 		if !tc.wantErr && outputs["digest_map"] != digestMap {
 			t.Errorf("check-images %s: digest_map = %q", name, outputs["digest_map"])
-		}
-	}
-
-	operator := validate(t, ".github/workflows/check-operator.yaml")
-	const (
-		candidate = "aicr-operator-candidate-candidate-123-1-attempt-2"
-		source    = "source-checks-attempt-1"
-	)
-	sourceDigest := "sha256:" + strings.Repeat("a", 64)
-	for name, tc := range map[string]struct {
-		artifact, source, digest string
-		wantErr                  bool
-	}{
-		"candidate artifact":         {artifact: candidate},
-		"other artifact":             {artifact: "release-candidate-digests-candidate-123-1-attempt-2", wantErr: true},
-		"path":                       {artifact: "../" + candidate, wantErr: true},
-		"newline":                    {artifact: candidate + "\nx=y", wantErr: true},
-		"empty":                      {artifact: "", wantErr: true},
-		"other source artifact":      {artifact: candidate, source: "image-checks-aicr-amd64-attempt-1", wantErr: true},
-		"source artifact newline":    {artifact: candidate, source: source + "\nx=y", wantErr: true},
-		"empty source artifact":      {artifact: candidate, source: "-", wantErr: true},
-		"source digest not sha256":   {artifact: candidate, digest: "sha512:" + strings.Repeat("a", 64), wantErr: true},
-		"uppercase source digest":    {artifact: candidate, digest: "sha256:" + strings.Repeat("A", 64), wantErr: true},
-		"source digest with newline": {artifact: candidate, digest: sourceDigest + "\nx=y", wantErr: true},
-	} {
-		switch tc.source {
-		case "":
-			tc.source = source
-		case "-":
-			tc.source = ""
-		}
-		if tc.digest == "" {
-			tc.digest = sourceDigest
-		}
-		outputs, log, err := runStep(t, operator, t.TempDir(), "INPUT_ARTIFACT="+tc.artifact,
-			"INPUT_SOURCE_CHECKS_ARTIFACT="+tc.source, "INPUT_SOURCE_CHECKS_DIGEST="+tc.digest)
-		if (err != nil) != tc.wantErr {
-			t.Errorf("check-operator %s: err = %v, wantErr %v\n%s", name, err, tc.wantErr, log)
-		}
-		if !tc.wantErr && (outputs["source_checks_artifact"] != source || outputs["source_checks_digest"] != sourceDigest) {
-			t.Errorf("check-operator %s: outputs %v do not carry the validated source summary", name, outputs)
-		}
-	}
-}
-
-// The operator's two images are checked from the candidate's own layouts,
-// before anything is pushed, and the operator publishes only after them.
-func TestReleaseChecksOperatorLayoutsBeforePush(t *testing.T) {
-	t.Parallel()
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
-	checks := mapValue(t, jobs, "operator-checks")
-	if fmt.Sprint(checks["uses"]) != "./.github/workflows/check-operator.yaml" ||
-		fmt.Sprint(mapValue(t, checks, "with")["artifact"]) != "${{ needs.operator-candidate.outputs.artifact }}" {
-
-		t.Error("operator-checks must check the operator candidate artifact")
-	}
-	if !slices.Contains(stringSlice(mapValue(t, jobs, "operator-publish")["needs"]), "operator-checks") {
-		t.Error("operator-publish must wait for operator-checks")
-	}
-
-	check := mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/check-operator.yaml"), "jobs"), "check")
-	matrix := mapValue(t, mapValue(t, check, "strategy"), "matrix")
-	want := map[string]string{
-		"ghcr.io/nvidia/aicr-operator": "image/operator",
-		"ghcr.io/nvidia/aicr-registry": "registry-image/registry",
-	}
-	got := map[string]string{}
-	for _, raw := range sliceValue(t, matrix, "image") {
-		entry := raw.(map[string]any)
-		got[fmt.Sprint(entry["ref"])] = fmt.Sprint(entry["layout"]) + "/" + fmt.Sprint(entry["field"])
-	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("operator check matrix = %v, want %v", got, want)
-	}
-	if len(sliceValue(t, matrix, "platform")) != 2 {
-		t.Error("operator checks must cover both platforms")
-	}
-	text := marshalYAML(t, check)
-	for _, required := range []string{"candidate/candidate.json", "candidate/${{ matrix.image.layout }}", "index: ${{ steps.digest.outputs.index }}"} {
-		if !strings.Contains(text, required) {
-			t.Errorf("operator checks must read the layout and its digest from the candidate: missing %q", required)
 		}
 	}
 }
@@ -699,8 +611,7 @@ func TestImageChecksUnpackFailsOnIncompleteCoverage(t *testing.T) {
 }
 
 // The malware scan reads the per-layer tree with the shared database and the
-// unpack's file count; the main images' Grype reads the registry so OpenVEX
-// statements apply, the operator's the layout.
+// unpack's file count.
 func TestImageChecksWiring(t *testing.T) {
 	t.Parallel()
 	steps := sliceValue(t, mapValue(t, loadYAML(t, ".github/actions/image-checks/action.yml"), "runs"), "steps")
@@ -714,26 +625,6 @@ func TestImageChecksWiring(t *testing.T) {
 			t.Errorf("Malware scan %s = %v, want %s", key, malware[key], want)
 		}
 	}
-	validate := compositeStep(t, ".github/actions/image-checks/action.yml", "Validate inputs")
-	for source, wantErr := range map[string]bool{"registry": false, "layout": false, "docker": true, "": true} {
-		_, log, err := runStep(t, validate, t.TempDir(), "RUNNER_TEMP="+t.TempDir(),
-			"GITHUB_ACTION_PATH="+filepath.Join(repositoryRoot(t), ".github/actions/image-checks"),
-			"INPUT_KEY=aicr", "INPUT_IMAGE=ghcr.io/nvidia/aicr",
-			"INPUT_INDEX=sha256:"+strings.Repeat("0", 64), "INPUT_PLATFORM=linux/amd64", "INPUT_GRYPE_SOURCE="+source)
-		if (err != nil) != wantErr {
-			t.Errorf("grype_source %q: err = %v, wantErr %v\n%s", source, err, wantErr, log)
-		}
-	}
-	for workflow, want := range map[string]string{
-		".github/workflows/check-images.yaml":   "registry",
-		".github/workflows/check-operator.yaml": "<nil>",
-	} {
-		check := mapValue(t, mapValue(t, loadYAML(t, workflow), "jobs"), "check")
-		uses := jobUses(t, check, "./.github/actions/image-checks")
-		if len(uses) != 1 || fmt.Sprint(mapValue(t, uses[0], "with")["grype_source"]) != want {
-			t.Errorf("%s grype_source = %v, want %s", workflow, uses, want)
-		}
-	}
 }
 
 // Every artifact a check writes carries the attempt that wrote it, and a rerun
@@ -742,8 +633,7 @@ func TestImageChecksWiring(t *testing.T) {
 func TestImageChecksArtifactsAreAttemptScoped(t *testing.T) {
 	t.Parallel()
 	for workflow, prefix := range map[string]string{
-		".github/workflows/check-images.yaml":   "clamav-db-images-attempt-",
-		".github/workflows/check-operator.yaml": "clamav-db-operator-attempt-",
+		".github/workflows/check-images.yaml": "clamav-db-images-attempt-",
 	} {
 		jobs := mapValue(t, loadYAML(t, workflow), "jobs")
 		database := mapValue(t, jobs, "clamav-database")
