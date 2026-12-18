@@ -92,10 +92,14 @@ there looking authoritative.
 
 If a `safe` upgrade needs a check before applying it, put the check in
 `precondition`. Keep `summary` for what changes. This lets `aicr upgrade-check`
-and `kubectl aicr describe` show the check separately from the summary. A jump
-across consecutive `safe` records is reported as one move that shows only the
-last record's `summary` and `precondition`, so an earlier record's check does
-not appear when the jump continues past that record.
+and `kubectl aicr describe` show the check separately from the summary.
+
+A move shows only the `summary` and `precondition` of the record it ends on. A
+jump across consecutive `safe` records ends on the last of them, and a record
+whose `skips` lists a boundary stands in for that boundary's record, so an
+earlier record's check does not appear. When a jump can pass a check this way,
+repeat the check, worded for the versions it applies to, in the `precondition`
+of each record that jump can end on.
 
 **Your `blocked` steps do get shown.** `blocked` requires steps for the same
 reason `manual` does: the verdict says "not in one step", and the steps are you
