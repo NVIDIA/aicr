@@ -743,6 +743,29 @@ func TestToValidationInputWithContextFillsInferenceGateway(t *testing.T) {
 	}
 }
 
+// A recipe file whose agentgateway ref renames its Gateway through the
+// deprecated override keeps that Gateway after the registry fill adds the
+// typed declaration: the override applies over the declaration.
+func TestToValidationInputWithContextKeepsTheOverridesGateway(t *testing.T) {
+	r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "agentgateway", Namespace: "gw-system",
+			Overrides: declareInferenceGateway(map[string]any{"gateway": "edge-gateway"})},
+		draDriverRef(true, true), gpuOperatorRef(false),
+	}}
+	in, err := ToValidationInputWithContext(context.Background(), r)
+	if err != nil {
+		t.Fatalf("ToValidationInputWithContext() = %v", err)
+	}
+	if in.ComponentRefs[0].InferenceGateway == nil {
+		t.Fatal("the registry fill added no declaration, so this does not test the override over one")
+	}
+	want := InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+		GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints}
+	if got, found, err := ResolveInputInferenceGatewayProfile(in); err != nil || !found || got != want {
+		t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v; want %+v", got, found, err, want)
+	}
+}
+
 // An agentgateway ref saved without a namespace resolves to the namespace the
 // default profile names, as it did before the registry declared the gateway,
 // whether or not the registry entry carries a defaultNamespace.
