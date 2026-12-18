@@ -110,12 +110,11 @@
 //
 //	import "aicr.run/pkg/k8s/client"
 //
-//	// Automatically uses in-cluster config when running as pod, or kubeconfig
-//	clientset, config, err := client.GetKubeClient()
+//	clientset, config, err := client.GetKubeClientWithConfig(kubeconfigPath)
 //
-// The client is cached using sync.Once for efficient reuse across multiple
-// collector calls. The k8s/client package handles both in-cluster (service account)
-// and out-of-cluster (kubeconfig) authentication automatically.
+// The factory supplies the explicit kubeconfig path when set. An empty path
+// uses default kubeconfig and in-cluster discovery. Clients are cached for
+// reuse by collectors.
 //
 // # Provider Detection
 //
@@ -166,7 +165,7 @@
 //   - Requires appropriate RBAC permissions
 //
 // Out-of-cluster (running on workstation):
-//   - Uses kubeconfig from ~/.kube/config or KUBECONFIG env var
+//   - Uses the explicit kubeconfig path when set, otherwise default discovery
 //   - Requires cluster access and proper authentication
 //
 // # RBAC Requirements
