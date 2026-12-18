@@ -15,7 +15,8 @@
 package v1
 
 import (
-	"reflect"
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -424,6 +425,13 @@ func TestResolveInputInferenceGatewayProfile(t *testing.T) {
 				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
 		},
 		{
+			name:      "unversioned input, by name without a namespace",
+			input:     &ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "agentgateway-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
 			name:      "by name without a namespace: the namespace agentgateway installs to",
 			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}}},
 			wantFound: true,
@@ -433,20 +441,26 @@ func TestResolveInputInferenceGatewayProfile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var refs []recipe.ComponentRef
+			// A serialized snapshot shares no pointer or map with the input.
+			var before []byte
 			if tt.input != nil {
-				refs = append(refs, tt.input.ComponentRefs...)
+				var err error
+				if before, err = json.Marshal(tt.input.ComponentRefs); err != nil {
+					t.Fatalf("snapshot: %v", err)
+				}
 			}
 			got, found, err := ResolveInputInferenceGatewayProfile(tt.input)
+			if tt.input != nil {
+				if after, _ := json.Marshal(tt.input.ComponentRefs); !bytes.Equal(after, before) {
+					t.Errorf("the input's refs were changed: %s, want %s", after, before)
+				}
+			}
 			if tt.wantErr != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 				return
 			}
 			if err != nil || found != tt.wantFound || got != tt.want {
 				t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v; want %+v, %v", got, found, err, tt.want, tt.wantFound)
-			}
-			if tt.input != nil && !reflect.DeepEqual(tt.input.ComponentRefs, refs) {
-				t.Error("the input's refs were changed")
 			}
 		})
 	}
