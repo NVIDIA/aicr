@@ -141,16 +141,24 @@ device plugin can scan before the VFs settle and advertise fewer
 so default renderings are unchanged elsewhere.
 
 On SUSE nodes, the `nvidia-tuned` bootloader step that `tuning-rke2.yaml`
-enables needs a GRUB2 boot. SLES 15 SP7, 16.0 and 16.1 boot with GRUB2 by
-default, so the step works on a default install. A node whose
-`/etc/sysconfig/bootloader` sets `LOADER_TYPE` to `grub2-bls` or
-`systemd-boot` fails the step, because those loaders build the kernel command
-line from boot entries that tuned does not write. Check a node with
-`grep LOADER_TYPE /etc/sysconfig/bootloader`. On such a node, set
-`CONFIGURE_BOOTLOADER=false` in the `nvidia-tuned` package env and set the
-kernel arguments by another route, or use an image that boots with GRUB2
-(`LOADER_TYPE` `grub2` or `grub2-efi`). See the [nvidia-tuned
-README](https://github.com/NVIDIA/nodewright-packages/tree/main/nvidia-tuned#readme).
+enables runs only on SLES or openSUSE Leap whose `/etc/sysconfig/bootloader`
+sets `LOADER_TYPE` to `grub2` or `grub2-efi`. It fails on other SUSE variants
+such as SLE Micro, on a node with no `LOADER_TYPE`, and on `grub2-bls` or
+`systemd-boot`, because those loaders build the kernel command line from boot
+entries that tuned does not write. Upstream verifies the step on SLES 15 SP7
+and 16.0. Check a node with `grep LOADER_TYPE /etc/sysconfig/bootloader`.
+
+No AICR value reaches the `nvidia-tuned` package env: `tuning-rke2.yaml` sets
+it in the manifest, on the one `tuning` CR that selects every accelerated
+node, and an edit to the live CR is reverted on the next upgrade or sync. To
+turn the step off, supply a same-path copy of
+`components/nodewright-customizations/manifests/tuning-rke2.yaml` through
+`--data` (see [Precedence rules](../data-extension.md#precedence-rules)) with
+`CONFIGURE_BOOTLOADER=false` added to that env, and set the kernel arguments by
+another route. The setting applies to every node the CR selects, so it also
+turns the step off on nodes that meet the conditions above. Otherwise, use an
+image that meets them. See the [nvidia-tuned 0.11.0
+README](https://github.com/NVIDIA/nodewright-packages/blob/cdd6977221e4196d77ebaa8b71429994c7986acb/nvidia-tuned/README.md).
 
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
