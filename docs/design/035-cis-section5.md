@@ -20,7 +20,9 @@ fails with the reason.
   on the clusters AICR's UAT lanes deploy, for what only a running cluster
   shows, such as the workloads an operator creates.
 - **One record.** A generated coverage log says, for each component, whether
-  it was audited and which checks it passes. A register of exceptions lists
+  it was audited, which checks its rendered objects pass and on which cloud
+  services they fail, and whether it creates objects at run time that only
+  the cluster audit can check. A register of exceptions lists
   each object that fails a check, with the reason it needs the access once
   one is written. Both are published on one page in the user docs.
 - **Advisory first.** Both verifiers report without blocking. A project
@@ -134,7 +136,7 @@ and adds a check of the running result.
 | 5.1.3 | A Role or ClusterRole has `*` in the `apiGroups`, `resources`, `verbs` or `nonResourceURLs` of a rule | Both |
 | 5.1.5 | A workload names no service account, or names `default` | Both |
 | 5.1.5 | A namespace's `default` service account does not turn token mounting off | Cluster audit |
-| 5.1.6 | A workload mounts a service account token | Both |
+| 5.1.6 | A workload mounts a service account token, automatically or through a projected volume | Both |
 | 5.2.2 | A container is privileged | Both |
 | 5.2.3 | A workload uses the host PID namespace | Both |
 | 5.2.4 | A workload uses the host IPC namespace | Both |
@@ -146,9 +148,13 @@ differences from kube-bench:
 
 - **5.1.6** asks whether a token is mounted, as Kubernetes decides it: the
   pod's `automountServiceAccountToken` if set, otherwise its service
-  account's, and mounted when neither is set. kube-bench also flags a pod
-  that turns mounting off while its service account leaves the field unset,
-  although no token is mounted. On
+  account's, and mounted when neither is set. A projected volume with a
+  `serviceAccountToken` source also mounts one, unless it names an audience
+  other than the API server's: a token for another audience, such as the one
+  EKS injects for AWS credentials, cannot call the Kubernetes API. kube-bench
+  checks neither projected volumes nor the pod's setting on its own, so it
+  also flags a pod that turns mounting off while its service account leaves
+  the field unset, although no token is mounted. On
   [#4206](https://github.com/NVIDIA/aicr/issues/4206) the maintainers and
   NVKE agreed to record such workloads as compliant with a note about the
   scanner, so they pass here. NVKE's scan will still report them.
@@ -216,7 +222,8 @@ install it, so the audit needs no cluster of its own.
 - **What it compares.** Each failure it finds is matched against the record,
   as section 4 describes.
 - **What it reports.** A findings file uploaded with the lane's artifacts, and
-  a summary on the run. While advisory it does not fail the step.
+  a summary on the run, each naming the cloud service and recipe the lane
+  deployed. While advisory it does not fail the step.
 
 Its coverage is the recipes the UAT lanes deploy. No lane runs GB200 or NVKE
 today, so some of what NVKE's scan reports will not be checked until one does.
@@ -233,13 +240,24 @@ one entry for every component in the registry:
 
 - whether any stock recipe installs it;
 - whether the render audit judged it, or why not;
-- for each check, the number of distinct objects (by kind and name) that fail
-  in its renders, and the number of rows found by a cluster scan it has. A
-  component passes a check only when both are zero;
-- the custom-resource kinds it renders, which the render audit does not judge.
+- for each check, the number of distinct rendered objects (by kind and name)
+  that fail, and the cloud services (`service` in the recipe criteria) whose
+  recipes render them failing;
+- whether it creates objects at run time, which the render cannot show: it
+  renders custom resources, or its rendered RBAC lets it create pods or
+  workloads. The log names the custom-resource kinds.
 
-It records no recipe names or counts of recipes, so adding a recipe changes
-the log only where a component's coverage changes. The log is committed, and
+A recipe's cloud service is the dimension where the same component most often
+differs: a value one service's overlay sets can make a container privileged
+on that service only. The log records services, not recipe names or counts of
+recipes, so adding a recipe changes it only where a component's coverage
+changes.
+
+A component passes a check in the log when none of its rendered objects fail
+it. That says nothing about the objects it creates at run time. For a
+component that creates them, the page says its run-time objects are not
+checked by the render audit, lists its rows found by a cluster scan, and
+links to the cluster audit's latest reports. The log is committed, and
 the render audit reports it stale when a render no longer matches, as
 `tools/crd-inventory` does for its inventories. While the render audit is
 advisory, a stale log can merge; the next run reports it, and
@@ -250,10 +268,10 @@ loader, which skips unmarked files when it walks a `--data` directory, never
 reads it as recipe data. It sits under `recipes/` so that it falls under the
 same CODEOWNERS rule as the components it describes.
 
-The log is what lets the page say that a component was checked and passed. A
-component with no exceptions is otherwise indistinguishable from one nobody
-checked. The cluster audit's results are per run, so the page links to the
-latest reports instead of committing them.
+The log is what lets the page say that a component's rendered objects were
+checked and passed. A component with no exceptions is otherwise
+indistinguishable from one nobody checked. The cluster audit's results are
+per run, so the page links to the latest reports instead of committing them.
 
 #### Exceptions
 
@@ -350,6 +368,9 @@ cluster instead, which shows what the operator actually created.
   every row is "No reason yet". The page says what that means.
 - **The page and kube-bench differ** on 5.1.6, 5.1.5 and 5.1.3, as section 1
   describes.
+- **A pass covers rendered objects only.** For a component that creates
+  objects at run time, the page cannot say they pass until the cluster audit
+  has checked them, and says so.
 - **Identity is by kind and name.** A row does not record the object's
   content, so a ClusterRole with a documented reason keeps it if a bump widens
   its rules under the same name. The contributor guide asks whoever bumps a
