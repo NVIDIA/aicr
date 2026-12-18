@@ -214,6 +214,10 @@ validators:
         value: "30m"
 ```
 
+Keep `image` at `:latest`, which aicr resolves to the validator image of its
+own version. A performance image older than `inference-gpu-memory-utilization`
+ignores the setting, and the worker is OOM-killed again.
+
 Pass the directory with `--data my-data` to `aicr recipe`, `aicr bundle` and
 `aicr validate`.
 
