@@ -247,7 +247,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
-| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
+| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nkp`, `nvke`, `cks`, `mistral` |
 | `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `a40`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
@@ -525,7 +525,7 @@ such as `gb200-any.yaml` (match `service: any`) and
 spec:
   base: base
   criteria:
-    service: any        # wildcard — matches eks, oke, gke, ...
+    service: any        # wildcard — matches eks, oke, gke, nkp, ...
     accelerator: gb200
   validation:
     deployment:

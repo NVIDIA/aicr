@@ -749,7 +749,7 @@ The gate is an allowlist, not a denylist: a platform is permitted only once some
 | `ocp` | the privileged DaemonSet needs a SecurityContextConstraints binding AICR does not ship — it would bundle cleanly, then fail admission |
 | `os: talos` | `os-talos` relocates privileged components into `privileged-*` namespaces for Pod Security Admission, but not NPD, so it would land in a restricted namespace |
 | `cks` | not allowlisted; the reference RTX PRO 6000 cluster already runs NPD, so a second installation has not been qualified |
-| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
+| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nkp`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
 | no criteria at all | the platform is unknown, and could be any of the above |
 
 Each rejection names what would resolve it. Disabling the component explicitly (`--set node-problem-detector:enabled=false`) always skips the gate.
