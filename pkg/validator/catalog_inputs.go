@@ -127,7 +127,8 @@ func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.Val
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load the component registry for check inputs")
 	}
 	// An input built from refs that predate the declaration names its
-	// gateway only by component; the registry this run selected declares it.
+	// gateway only by component, and a partial one lacks fields; the registry
+	// this run selected completes both.
 	vi.ComponentRefs = recipe.FillInferenceGateways(registry, vi.ComponentRefs)
 	inputs := &v1.CatalogInputs{}
 	if trainer := registry.Get(kubeflowTrainerComponent); trainer != nil {

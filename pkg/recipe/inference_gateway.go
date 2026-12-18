@@ -124,17 +124,13 @@ func (c *InferenceGatewayConfig) withDefaults(defaults *InferenceGatewayConfig) 
 // registry this recipe was loaded with. Without the fill the validators would
 // skip a gateway a recipe written before componentRefs carried
 // InferenceGateway names only by component, or find one whose deprecated
-// override sets only some fields without the registry's class. The registry is
-// read only when no enabled ref carries InferenceGateway, and a failure to read
-// it is returned.
+// override sets only some fields without the registry's class. A failure to
+// read the registry is returned.
 func (r *RecipeResult) InferenceGatewayRefs() ([]ComponentRef, error) {
 	if r == nil {
 		return nil, nil
 	}
 	warnInferenceGatewayOverride(r.ComponentRefs)
-	if carriesInferenceGateway(r.ComponentRefs) {
-		return FillInferenceGateways(nil, r.ComponentRefs), nil
-	}
 	registry, err := GetComponentRegistryFor(r.provider)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
@@ -143,26 +139,29 @@ func (r *RecipeResult) InferenceGatewayRefs() ([]ComponentRef, error) {
 	return FillInferenceGateways(registry, r.ComponentRefs), nil
 }
 
-// FillInferenceGateways returns a copy of refs in which, when no enabled ref
-// carries InferenceGateway, each enabled ref takes the declaration of
-// registry's entry of the same name. Refs written before componentRefs carried
-// the declaration name their gateway only by component; refs that carry one
-// are copied as they are. A nil registry fills nothing.
+// FillInferenceGateways returns a copy of refs whose enabled declarations are
+// completed from registry's entries of the same name, as recipe resolution
+// completes them: a declaration takes the fields it leaves empty from its
+// entry. When no enabled ref carries InferenceGateway, as with refs written
+// before componentRefs carried it, each enabled ref takes its entry's whole
+// declaration. No other field is filled: resolution already gave a Helm ref its
+// registry namespace, and every check reads these refs. A nil registry fills
+// nothing.
 func FillInferenceGateways(registry *ComponentRegistry, refs []ComponentRef) []ComponentRef {
 	out := make([]ComponentRef, len(refs))
 	for i := range refs {
 		out[i] = cloneComponentRef(refs[i])
 	}
-	if registry == nil || carriesInferenceGateway(out) {
-		return out
-	}
+	undeclared := !carriesInferenceGateway(out)
 	for i := range out {
 		if !out[i].IsEnabled() {
 			continue
 		}
-		if cfg := registry.Get(out[i].Name); cfg != nil {
-			out[i].InferenceGateway = cfg.InferenceGateway.clone()
+		cfg := registry.Get(out[i].Name)
+		if cfg == nil || (out[i].InferenceGateway == nil && !undeclared) {
+			continue
 		}
+		out[i].InferenceGateway = out[i].InferenceGateway.withDefaults(cfg.InferenceGateway)
 	}
 	return out
 }

@@ -519,14 +519,23 @@ func TestInferenceGatewayRefs(t *testing.T) {
 		})
 	}
 
-	t.Run("a recipe that carries a declaration reads no registry", func(t *testing.T) {
+	t.Run("a partial declaration is completed from the registry", func(t *testing.T) {
 		r := &RecipeResult{ComponentRefs: []ComponentRef{
-			{Name: "gw", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "own"}}, {Name: "plain"},
-		}, provider: failingRegistryProvider{}}
+			{Name: "gw", InferenceGateway: &InferenceGatewayConfig{Gateway: "edge"}}, {Name: "plain"},
+		}}
+		r.BindDataProvider(dp)
 		got, err := r.InferenceGatewayRefs()
-		if err != nil || got[1].InferenceGateway != nil {
-			t.Errorf("InferenceGatewayRefs() = %+v, %v, want the refs as they are and no registry read", got, err)
+		want := &InferenceGatewayConfig{GatewayClass: "registry-class", Gateway: "edge"}
+		if err != nil || !reflect.DeepEqual(got[0].InferenceGateway, want) || got[1].InferenceGateway != nil {
+			t.Errorf("InferenceGatewayRefs() = %+v, %v, want gw completed to %+v and plain left alone", got, err, want)
 		}
+	})
+	t.Run("a recipe that carries a declaration still needs its registry", func(t *testing.T) {
+		r := &RecipeResult{ComponentRefs: []ComponentRef{
+			{Name: "gw", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "own"}},
+		}, provider: failingRegistryProvider{}}
+		_, err := r.InferenceGatewayRefs()
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 	})
 	t.Run("a deprecated override keeps the registry declaration under it", func(t *testing.T) {
 		// An older recipe could set only the Gateway name through the
@@ -612,11 +621,12 @@ func TestInferenceGatewayOverrideIsDeprecated(t *testing.T) {
 
 func TestFillInferenceGateways(t *testing.T) {
 	registry := &ComponentRegistry{byName: map[string]*ComponentConfig{
-		"edge":  {Name: "edge", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "edge-class"}},
-		"other": {Name: "other"},
+		"edge": {Name: "edge", Helm: HelmConfig{DefaultNamespace: "edge-system"},
+			InferenceGateway: &InferenceGatewayConfig{GatewayClass: "edge-class", Gateway: "edge-gateway"}},
+		"other": {Name: "other", Helm: HelmConfig{DefaultNamespace: "other-system"}},
 	}}
 
-	t.Run("a declaration on any ref leaves every ref as it is", func(t *testing.T) {
+	t.Run("a declaration on any ref fills no other ref", func(t *testing.T) {
 		refs := []ComponentRef{{Name: "other", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "other-class"}}, {Name: "edge"}}
 		got := FillInferenceGateways(registry, refs)
 		if got[0].InferenceGateway == nil || got[0].InferenceGateway.GatewayClass != "other-class" {
@@ -636,10 +646,21 @@ func TestFillInferenceGateways(t *testing.T) {
 		}
 	})
 
-	t.Run("an undeclared ref takes the registry's declaration", func(t *testing.T) {
-		got := FillInferenceGateways(registry, []ComponentRef{{Name: "edge"}})
+	t.Run("an undeclared ref takes the registry's declaration and nothing else", func(t *testing.T) {
+		got := FillInferenceGateways(registry, []ComponentRef{{Name: "edge"}, {Name: "other"}})
 		if got[0].InferenceGateway == nil || got[0].InferenceGateway.GatewayClass != "edge-class" {
 			t.Errorf("InferenceGateway = %+v, want edge-class", got[0].InferenceGateway)
+		}
+		if got[0].Namespace != "" || got[1].Namespace != "" || got[1].InferenceGateway != nil {
+			t.Errorf("refs = %+v, want no namespace filled and other left alone", got)
+		}
+	})
+
+	t.Run("a partial declaration is completed field-wise", func(t *testing.T) {
+		got := FillInferenceGateways(registry, []ComponentRef{{Name: "edge", InferenceGateway: &InferenceGatewayConfig{Gateway: "other"}}})
+		want := &InferenceGatewayConfig{GatewayClass: "edge-class", Gateway: "other"}
+		if !reflect.DeepEqual(got[0].InferenceGateway, want) {
+			t.Errorf("InferenceGateway = %+v, want %+v", got[0].InferenceGateway, want)
 		}
 	})
 }

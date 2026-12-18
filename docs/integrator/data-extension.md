@@ -550,10 +550,13 @@ component's resolved namespace (its `componentRef.namespace`, else the registry
 `namespace` on its ref).
 
 A recipe file resolved before componentRefs carried this field has no
-declaration on its refs. `aicr validate` fills it from the registry it loads
-(the embedded one merged with any `--data` directory, or an `--external-only`
-catalog alone) for each enabled component, but only when no enabled ref in the
-recipe carries a declaration, so a recipe that carries one is read as it is.
+declaration on its refs. `aicr validate` completes the refs from the registry
+it loads (the embedded one merged with any `--data` directory, or an
+`--external-only` catalog alone), as resolution does: a declaration takes the
+fields it leaves empty from the registry entry. When no enabled ref carries a
+declaration, each enabled component takes its entry's whole declaration. The
+namespace is not filled: resolution already wrote the registry default onto
+a Helm ref.
 
 Through v1.x the validators also read the earlier form, a reserved
 `overrides.inferenceGateway` key with the same fields, whose fields apply over
