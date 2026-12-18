@@ -129,8 +129,8 @@ Only demonstrated passes (✓) and failures (✕) from allowlisted signers count
 toward the five consensus states. For example, one pass and one observation
 give `SINGLE`, while one failure and one observation give `FAILING`. In
 `data/series/<recipe>.json`, observations alone do not set
-`health.lastPassBuild` and do not count as a pass/fail switch in
-`health.flakePct`.
+`health.<signer>.lastPassBuild` and do not count as a pass/fail switch in
+`health.<signer>.flakePct`.
 
 | State | Meaning |
 |-------|---------|
