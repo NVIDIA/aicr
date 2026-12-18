@@ -33,8 +33,21 @@ To be considered, contributors should:
 
 The authoritative source is the
 [`@nvidia/aicr-maintainer`](https://github.com/orgs/NVIDIA/teams/aicr-maintainer)
-GitHub team, which grants maintainer access; [GOVERNANCE.md](GOVERNANCE.md#current-maintainers)
-carries a readable snapshot of it.
+GitHub team, which grants maintainer access. The table below lists its members,
+sorted by GitHub handle, and must match the snapshot in
+[GOVERNANCE.md](GOVERNANCE.md#current-maintainers).
+
+| Name | GitHub | Company |
+|---|---|---|
+| Carlos Arango Gutierrez | [@ArangoGutierrez](https://github.com/ArangoGutierrez) | NVIDIA |
+| Atif Mahmood | [@atif1996](https://github.com/atif1996) | NVIDIA |
+| Alex Yuskauskas | [@ayuskauskas](https://github.com/ayuskauskas) | NVIDIA |
+| Davanum Srinivas | [@dims](https://github.com/dims) | NVIDIA |
+| Lalit Adithya V | [@lalitadithya](https://github.com/lalitadithya) | NVIDIA |
+| Brian Lockwood | [@lockwobr](https://github.com/lockwobr) | NVIDIA |
+| Mark Chmarny (lead maintainer) | [@mchmarny](https://github.com/mchmarny) | NVIDIA |
+| Nathan Hensley | [@njhensley](https://github.com/njhensley) | NVIDIA |
+| Yuan Chen | [@yuanchen8911](https://github.com/yuanchen8911) | NVIDIA |
 
 ## Emeritus Maintainers
 
