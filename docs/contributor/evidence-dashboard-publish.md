@@ -92,35 +92,45 @@ can appear on the dashboard. Restrict WIF impersonation to the canonical
 repository and trusted refs.
 
 The dashboard shows only the configured bucket, and each deploy replaces
-the whole site. To switch buckets without losing history:
+the whole site. To switch buckets without losing history, pause every
+writer and deploy for the whole switch:
 
-1. Wait for in-flight ingest runs to finish, and re-run any that failed,
-   so no run is left partly written.
-2. Note the time, then copy the old bucket's runs into the new bucket's
-   empty `results/` prefix, for example
-   `gcloud storage rsync -r gs://OLD/results gs://NEW/results`.
-3. Note the time, set the bucket, provider and both account variables
-   together, and wait for ingest runs already in progress to finish.
-4. Recopy in full, as described below, each old-bucket run that has any
-   object created after the time noted in step 2, unless its new-bucket
-   `meta.json` was created after the time noted in step 3. Ingest can
-   rewrite such a run while step 2 copies it, and the new bucket's copy
-   then looks newer than its source.
-5. Dispatch this workflow.
+1. Disable the `UAT Run`, `Evidence: Ingest` and
+   `Evidence: Dashboard Publish` workflows (`gh workflow disable`), and
+   wait until none of their runs is queued or in progress. UAT ingests
+   evidence in the `ingest-evidence` job of a `UAT Run` run, and UAT
+   batches cannot dispatch `UAT Run` while it is disabled. Hold merges that touch
+   `recipes/evidence/` until step 4, because a push while ingest is
+   disabled starts no run.
+2. Copy every run from the current bucket into the new one, each run on
+   its own, replacing that run whole at the destination. Repeat any copy
+   the loop reports as failed. Leave runs that exist only in the
+   destination alone:
 
-Ingest replaces each run directory, the one that holds `meta.json`, as a
-unit, so a re-ingested run can have
-fewer phase reports than before. A copy into a `results/` prefix that
-already holds runs, such as when switching back or in step 4, must keep
-that. When switching back, drain and re-run failed ingests first, as in
-step 1. For
-a run that exists in both buckets, compare the creation times of the two
-`meta.json` objects (`gcloud storage ls -l`). If the
-source's is newer, or in step 4, copy the run on its own with
-`gcloud storage rsync -r --delete-unmatched-destination-objects gs://FROM/results/RUN gs://TO/results/RUN`,
-where `RUN` is that directory's path under `results/`; otherwise leave it
-alone. Copy runs that exist only in the source, and leave runs that exist
-only in the destination alone. Configure DNS and the Pages custom domain before setting
+   ```bash
+   gcloud storage ls 'gs://FROM/results/**/meta.json' | while read -r m; do
+     run="${m%/meta.json}"
+     gcloud storage rsync -r --delete-unmatched-destination-objects \
+       "$run" "gs://TO/${run#gs://FROM/}" || echo "copy failed: $run"
+   done
+   ```
+
+3. Set the bucket, provider and both account variables together.
+4. Enable the three workflows, then re-run every ingest that failed and
+   has not since succeeded, whether an `Evidence: Ingest` run or a UAT
+   `ingest-evidence` job. Ingest rewrites the run whole in the new bucket.
+   Confirm each re-run succeeds before treating the switch as done.
+5. Dispatch `Evidence: Dashboard Publish`.
+
+Switching back follows the same steps. Ingest replaces each run directory,
+the one that holds `meta.json`, as a unit, so a re-ingested run can have
+fewer phase reports than before. The per-run copy replaces each run as a unit too; a single
+`rsync` of `results/` would leave the old reports in a destination that
+already holds the run. Nothing writes while the workflows are disabled, and
+each switch copies every run forward, so the current bucket holds the
+latest version of every run it shares with the destination.
+
+Configure DNS and the Pages custom domain before setting
 `EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
 provision resources, move historical evidence or change Pages settings.
 
