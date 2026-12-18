@@ -46,6 +46,13 @@ func TestCRDNames(t *testing.T) {
 			want:     []string{"l.example.io"},
 		},
 		{
+			// The local bundle formats re-emit each document, which drops
+			// the directive a plain read fails on.
+			name:     "a %YAML directive",
+			rendered: "%YAML 1.1\n---\n" + crd("directive.example.io"),
+			want:     []string{"directive.example.io"},
+		},
+		{
 			// Helm strips every "<no value>" an unset key renders as.
 			name:     "a name built from an unset key",
 			rendered: crd("<no value>widgets.example.io"),
