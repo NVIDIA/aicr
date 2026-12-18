@@ -160,20 +160,24 @@ transitions:
       - https://github.com/percona/k8spsmdb-docs/blob/main/docs/update-operator.md
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#graded-remediation
   # Written at chart pin 1.23.1 (operator 1.23.0), describing the next minor
-  # above it. stepLimit ends its to at 1.25.0, so a jump over two minors is
-  # reported blocked. It lists the 1.23.2 patch boundary because Percona
-  # upgrades past patch versions in one step. 1.24 is unreleased. The steps are
-  # transcribed from Percona's upgrade docs, which remain the authoritative
-  # account, and are re-read against the 1.24 release notes before the bump.
+  # above it, and re-read against the operator 1.24.0 release notes at the
+  # bump to chart 1.24.0. stepLimit ends its to at 1.25.0, so a jump over two
+  # minors is reported blocked. It lists the 1.23.2 patch boundary because
+  # Percona upgrades past patch versions in one step. The steps are transcribed
+  # from Percona's upgrade docs, which remain the authoritative account.
+  #
+  # verdict is manual and carries no verifiedBy: no UAT lane or KWOK run has
+  # exercised this transition.
   - from: ">=1.23.0 <1.24.0"
     to: ">=1.24.0"
     skips: ["1.23.2"]
     verdict: manual
     summary: >-
-      Percona moves the operator one minor at a time, CRDs before the operator.
-      The nvsentinel-mongodb cluster then rolls its members one at a time when
-      its crVersion and images move to the same minor, which AICR requires
-      (CheckNVSentinelMongoDBCoherent), so both components move in one bundle.
+      Percona moves the operator one minor at a time, CRDs before the operator;
+      chart 1.24.0 changes all four CRDs. The nvsentinel-mongodb cluster then
+      rolls its members one at a time when its crVersion and init image move
+      to 1.24.0, which AICR requires (CheckNVSentinelMongoDBCoherent), so both
+      components move in one bundle.
     precondition: >-
       The nvsentinel-mongodb cluster is healthy. Check with `kubectl get
       perconaservermongodb nvsentinel-mongodb -n nvsentinel`; STATUS must be
@@ -189,7 +193,7 @@ transitions:
           - id: apply-new-crds
             description: >-
               helm show crds psmdb-operator --repo
-              https://percona.github.io/percona-helm-charts/ --version <new> |
+              https://percona.github.io/percona-helm-charts/ --version 1.24.0 |
               kubectl apply --server-side --force-conflicts -f -
             reason: >-
               helmfile upgrades through Helm, which never applies a changed
@@ -216,7 +220,7 @@ transitions:
               the CRD-apply command under "Upgrading components that own CRDs"
               in docs/user/component-catalog.md, with CHART=psmdb-operator,
               REPO=https://percona.github.io/percona-helm-charts/,
-              VERSION=<new> and MANAGER=terraform-provider-helm.
+              VERSION=1.24.0 and MANAGER=terraform-provider-helm.
             reason: >-
               helm_release upgrades through Helm, which never applies a changed
               crds/ directory, and Percona requires the new CRDs before the new
@@ -243,7 +247,7 @@ transitions:
               CRD-apply command under "Upgrading components that own CRDs" in
               docs/user/component-catalog.md, with CHART=psmdb-operator,
               REPO=https://percona.github.io/percona-helm-charts/,
-              VERSION=<new> and MANAGER set to the manager that section's
+              VERSION=1.24.0 and MANAGER set to the manager that section's
               managed-fields check reports for the installed CRDs.
             reason: >-
               Fleet's Helm upgrade skips crds/, so Fleet never applies a
@@ -296,6 +300,7 @@ transitions:
               The members restart one at a time; ready means all three rejoined
               on the new images.
     references:
+      - https://github.com/percona/percona-server-mongodb-operator/releases/tag/v1.24.0
       - https://github.com/percona/k8spsmdb-docs/blob/main/docs/update.md
       - https://github.com/percona/k8spsmdb-docs/blob/main/docs/update-operator.md
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#graded-remediation

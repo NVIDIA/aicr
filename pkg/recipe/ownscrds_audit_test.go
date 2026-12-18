@@ -45,7 +45,7 @@ var auditedOwnsCRDs = map[string]string{
 	"nktp":           "0.4.0",
 	"nvcre":          "v0.16.0",
 	"nvsentinel":     "v1.36.0",
-	"psmdb-operator": "1.23.2",
+	"psmdb-operator": "1.24.0",
 }
 
 func TestOwnsCRDsPinsMatchAuditedVersions(t *testing.T) {
