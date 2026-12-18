@@ -501,12 +501,11 @@ var announceUnattributedRemovals = func(components []string) {
 // ownership a Helm-sourced cluster read cannot establish. It changes no
 // row: attribution is by release name (namespace-composed under flux;
 // namespace only a tiebreak among same-named installs under helm,
-// helmfile, terraform, and fleet), and an
-// absent stamp proves
-// nothing either way, because AICR's default bundles install upstream
-// charts directly with no wrapper stamp (as do pre-stamp installs), so
-// the warned set mixes genuine AICR installs with possibly foreign ones
-// and no available signal separates them. The warning names the affected
+// helmfile, terraform, and fleet), and an absent stamp proves nothing
+// either way, because AICR's default bundles install upstream charts
+// directly with no wrapper stamp (as do pre-stamp installs), so the
+// warned set mixes genuine AICR installs with possibly foreign ones and
+// no available signal separates them. The warning names the affected
 // components once per run so no row is read as proof of ownership in
 // either direction; the bundle or recipe actually deployed is the proof.
 //
@@ -525,10 +524,9 @@ var announceUnattributedRemovals = func(components []string) {
 //
 // A stamped row drawing no warning is not verified ownership either:
 // annotations are chart metadata anyone publishing or installing the
-// chart can set, so silence must not be read as proof AICR installed it.
-// An Argo CD read
-// passes helmSourced false and never warns, since an Application carries
-// no stamp to check.
+// chart can set, so silence must not be read as proof AICR installed
+// it. An Argo CD read passes helmSourced false and never warns, since
+// an Application carries no stamp to check.
 func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
 	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
