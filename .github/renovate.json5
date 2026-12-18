@@ -356,6 +356,16 @@
       groupName: "percona",
       matchPackageNames: ["docker.io/percona/**"],
     },
+    // A new operator minor needs the psmdb-operator and psmdb-db chart pins
+    // and nvsentinel-mongodb's crVersion to move with it
+    // (CheckNVSentinelMongoDBCoherent), and Renovate never PRs registry chart
+    // pins, so its image-only PR cannot pass the gate (#4475, #4534). The
+    // weekly registry drift report surfaces the new chart minor instead.
+    {
+      matchPackageNames: ["docker.io/percona/percona-server-mongodb-operator"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
     // Cross-manager: requirements.txt (pip_requirements) and the Dockerfile
     // ARG (custom.regex) must move together; see the aiperf customManager.
     {

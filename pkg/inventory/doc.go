@@ -32,20 +32,26 @@
 // A component the read places but cannot version is kept in the table with
 // no version, never dropped: an absent component reads as newly installed,
 // which drops its transition and fails nothing. That covers a record that
-// cannot be read, a release held by both storage drivers, and a loosely
-// matched Application deploying outside the component's namespaces.
+// cannot be read, a release with a well-formed record under each storage
+// driver, and a loosely matched Application deploying outside the
+// component's namespaces.
 //
 // ReadReleases reads the same source with the same naming but stops before the
-// version table. It returns every record attributed to each component, plus
-// the AICR-stamped Helm records that match none, for a caller that acts on the
-// records themselves, such as one removing what AICR installed. Its Record
-// projection contains only source, release or Application name, storage
-// namespace or an Application's destination namespace, install namespace, status
-// and the injected-folder flag. It does not expose chart
-// name/version, revision or app version, even though the internal version
-// reader decodes them. Neither result retains Secret objects, release values,
-// manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
-// transiently during newest-revision selection and discarded after decoding.
+// version table, for a caller that acts on the records themselves, such as one
+// removing what AICR installed. It returns every record attributed to each
+// component, plus the AICR-stamped Helm records that match none, and the Helm
+// releases with a well-formed record under each storage driver that match none
+// or, under Flux, match only by their name's suffix and so are omitted from
+// Components; those are not decoded, so they may or may not be AICR's. A
+// release whose records under one driver are all malformed is not listed, so
+// absence proves nothing. Its Record projection contains only source, release
+// or Application name, storage namespace or an
+// Application's destination namespace, install namespace, status and the
+// injected-folder flag. It does not expose chart name/version, revision or app
+// version, even though the internal version reader decodes them. Neither result
+// retains Secret objects, release values, manifests, hooks or arbitrary
+// annotations. Encoded Helm payloads are held transiently during
+// newest-revision selection and discarded after decoding.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
 // same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:
@@ -111,10 +117,9 @@
 // a record that goes missing reads as a component being installed for the
 // first time. It is not owed to the rest of the cluster: another team's Argo
 // Application with no destination namespace, or a Helm record written in a
-// storage format this build cannot read, are well-formed for their own
-// purposes, and failing an upgrade check on them would be this package's bug.
-// The rule is that a record which cannot affect the comparison cannot fail it
-// either.
+// storage format this build cannot read, are valid for their own purposes,
+// and failing an upgrade check on them would be this package's bug. The rule
+// is that a record which cannot affect the comparison cannot fail it either.
 //
 // A component's name is not the name the cluster stores it under. Only helm,
 // helmfile and terraform install under the component's own name; Flux composes

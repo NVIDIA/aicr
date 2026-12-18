@@ -24,7 +24,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `validators/performance/requirements-overrides.txt` (transitive overrides, e.g. pillow) | `pip_requirements` (default file pattern; needs the same `make python-licenses` refresh) |
 | `validators/performance/aiperf-bench.Dockerfile` `ARG AIPERF_VERSION` | dedicated `pypi` customManager (`aiperf` group, so it moves with `requirements.txt`) |
 | `infra/**/*.tf` | `terraform` (grouped) |
-| `recipes/components/*/values.yaml` | `helm-values` (partial — see limitations; `docker.io/percona/*` images share the `percona` group) |
+| `recipes/components/*/values.yaml` | `helm-values` (partial — see limitations; `docker.io/percona/*` images share the `percona` group; the operator image gets patch and digest updates only, because its minor moves with the chart pins and `crVersion`) |
 | `recipes/components/*/manifests/*.yaml` image references | `kubernetes` (digest rotations share the `component-manifest-digests` group) |
 | `recipes/components/*/manifests/*.yaml` digests in CRD fields (NicClusterPolicy `version: sha256:<hex>`, Skyhook Package `containerSHA`) | dedicated `crd-digest` customManager: digest PRs only, never auto-merged. A NicClusterPolicy digest needs a `# renovate: datasource=docker depName=<image> tag=<tag>` line directly above it, because the digest replaces the tag; change `tag=` and the digest together, or the next rotation moves the digest back to the tag the line still names. `recipes/manifest_digest_renovate_test.go` fails on a digest the manager cannot read, and on a `network-operator-v*` tag that differs from the chart pin |
 | `tools/mdx/package.json` | `npm` (non-major bumps share the `mdx-tools` group) |
