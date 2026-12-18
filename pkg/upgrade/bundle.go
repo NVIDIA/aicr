@@ -52,7 +52,7 @@ type BundleNote struct {
 //
 // A bundle knows where it lands and not where the operator starts, so this is
 // deliberately not Match: every selected transition is guidance conditional on
-// its `from`, which the renderers state. A safe transition asks nothing and is
+// its `from`, which the renderers state. A safe transition has no steps and is
 // left out; a pin that is not semver has no range to fall inside.
 func BundleNotes(set Set, pins []BundlePin) []BundleNote {
 	var notes []BundleNote

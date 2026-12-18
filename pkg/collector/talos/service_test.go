@@ -16,6 +16,8 @@ package talos
 
 import (
 	"context"
+	"maps"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -23,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -50,7 +53,11 @@ func TestNewCollectors_SharedConfigFetchesNodeOnce(t *testing.T) {
 		return false, nil, nil
 	})
 
-	svc, osCol := NewCollectors(WithClientSet(cs), WithNodeName("talos-node-0"))
+	svc, osCol := NewCollectors(
+		WithClientSet(cs),
+		WithNodeName("talos-node-0"),
+		WithKubeconfigPath(filepath.Join(t.TempDir(), "unused-kubeconfig")),
+	)
 
 	if _, err := svc.Collect(context.Background()); err != nil {
 		t.Fatalf("ServiceCollector.Collect() error = %v", err)
@@ -61,6 +68,64 @@ func TestNewCollectors_SharedConfigFetchesNodeOnce(t *testing.T) {
 
 	if got := gets.Load(); got != 1 {
 		t.Errorf("expected exactly 1 Node Get across both collectors, got %d", got)
+	}
+}
+
+func TestNewCollectors_NodeSourceContext(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kubeconfig string
+		uid        types.UID
+	}{
+		{name: "default path", uid: "node-uid"},
+		{name: "blank path", kubeconfig: " 	", uid: "node-uid"},
+		{name: "explicit path", kubeconfig: "unused-kubeconfig", uid: "node-uid"},
+		{name: "missing UID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "talos-node-0",
+					UID:    tc.uid,
+					Labels: map[string]string{"extensions.talos.dev/nvidia-container-toolkit": "1.16.1"},
+				},
+				Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{
+					ContainerRuntimeVersion: "containerd://1.7.20",
+					KubeletVersion:          "v1.32.4",
+					OSImage:                 "Talos (v1.7.6)",
+				}},
+			}
+			svc, osCol := NewCollectors(
+				WithClientSet(fake.NewSimpleClientset(node)),
+				WithNodeName(node.Name),
+				WithKubeconfigPath(tc.kubeconfig),
+			)
+			want := map[string]string{"kubernetes-node-name": node.Name}
+			if tc.uid != "" {
+				want["kubernetes-node-uid"] = string(tc.uid)
+			}
+			for _, collector := range []struct {
+				collect  func(context.Context) (*measurement.Measurement, error)
+				subtypes []string
+			}{
+				{svc.Collect, []string{"containerd.service", "kubelet.service"}},
+				{osCol.Collect, []string{"release", "extensions"}},
+			} {
+				got, err := collector.collect(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range collector.subtypes {
+					subtype := got.GetSubtype(name)
+					if subtype == nil {
+						t.Fatalf("missing %s subtype in %s", name, got.Type)
+					}
+					if !maps.Equal(want, subtype.Context) {
+						t.Errorf("%s context = %v, want %v", subtype.Name, subtype.Context, want)
+					}
+				}
+			}
+		})
 	}
 }
 

@@ -24,7 +24,7 @@
 #   - A PR that changes .settings.yaml and also edits this file,
 #     tools/settings-routes or .github/actions/settings-route selects every
 #     group. An edit to this file or the tool alone triggers none of the
-#     routed workflows. An edit to the action alone triggers the five whose
+#     routed workflows. An edit to the action alone triggers the six whose
 #     pull_request paths list it; they run in full, which exercises only the
 #     action's unchanged-settings branch, not pin selection.
 #   - `groups: []` marks keys none of the routed workflows read. The merge
@@ -46,24 +46,25 @@
 #                cells, and kwok-nvsentinel-remediation's argocd-oci cell
 #   kwok-flux    the flux-oci and flux-git kwok-recipes cells, and
 #                kwok-nvsentinel-remediation's flux-oci cell
+#   argocd-readiness  argocd-readiness-upgrade-e2e
 #
 # Run `go run ./tools/settings-routes -check` after editing, and
 # `go run ./tools/settings-routes -replay <range>` to see what past changes
 # would have selected.
 
-groups: [nvsentinel, signing, mirror, kwok, kwok-git, kwok-argocd, kwok-flux]
+groups: [nvsentinel, signing, mirror, kwok, kwok-git, kwok-argocd, kwok-flux, argocd-readiness]
 
 routes:
   # load-versions validates the mirror URL and fails the step on a bad value;
   # every routed workflow calls it.
   - keys: [build.dockerhub_mirror]
-    groups: [nvsentinel, signing, mirror, kwok]
+    groups: [nvsentinel, signing, mirror, kwok, argocd-readiness]
 
   # Cluster tools installed by nearly every group.
   - keys: [testing_tools.kind, testing_tools.kubectl, testing_tools.helm]
-    groups: [nvsentinel, signing, mirror, kwok]
+    groups: [nvsentinel, signing, mirror, kwok, argocd-readiness]
   - keys: [testing_tools.yq]
-    groups: [nvsentinel, mirror, kwok]
+    groups: [nvsentinel, mirror, kwok, argocd-readiness]
 
   - keys: [build_tools.goreleaser]
     groups: [mirror, signing]
@@ -85,11 +86,11 @@ routes:
   - keys: [testing_tools.flux_version]
     groups: [kwok-flux]
   - keys: [testing_tools.argocd_chart]
-    groups: [kwok-argocd]
+    groups: [kwok-argocd, argocd-readiness]
   - keys: [testing_tools.argocd_redis_image]
     groups: [kwok-argocd]
   - keys: [testing.kind_node_image]
-    groups: [kwok, signing]
+    groups: [kwok, signing, argocd-readiness]
 
   # Signing.
   - keys: [security_tools.cosign]

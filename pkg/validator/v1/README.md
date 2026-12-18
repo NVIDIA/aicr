@@ -134,6 +134,12 @@ Notes:
   tolerate-all scheduling and gets its affinity from
   `BuildOrchestratorAffinity` (prefer-CPU NodeAffinity, plus PodAffinity
   for any `dependencyAffinity` declarations).
+- A plan has no cluster input, so its affinity carries no node-affinity
+  rule excluding control-plane nodes. AICR's own deployer adds a required
+  `node-role.kubernetes.io/control-plane` `DoesNotExist` term to
+  `Affinity.NodeAffinity` when its node lookup succeeds and finds a Ready,
+  uncordoned node without that label. External controllers can add the
+  same term after their own node check.
 - `componentRefs` is the resolved recipe's component list and is used
   exclusively to resolve `dependencyAffinity.componentRef` entries to
   namespaces. Pass `nil` when no component-targeted affinity applies.
@@ -364,7 +370,9 @@ Parameter notes shared by both functions:
 
 - `tolerations`, `nodeSelector` — forwarded to inner workloads via the
   `AICR_TOLERATIONS` and `AICR_NODE_SELECTOR` env vars. The orchestrator
-  Pod itself is tolerate-all and has no node selector.
+  Pod itself is tolerate-all and has no node selector. The plan's affinity
+  has no control-plane exclusion; AICR's own deployer adds one after its
+  node lookup (see the notes under the quick start).
 - `imageRegistryOverride` — replaces the registry prefix on every
   validator image. Matches `AICR_VALIDATOR_IMAGE_REGISTRY`. Empty
   disables the override.

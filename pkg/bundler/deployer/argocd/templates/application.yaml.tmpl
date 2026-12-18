@@ -5,6 +5,10 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "{{ .SyncWave }}"
+{{- if .PreserveSlinkyAuthKeys }}
+    # Argo CD 3.6's dry-run fails on regenerated keys before ignoreDifferences runs.
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
+{{- end }}
 {{- if .CascadeDelete }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -39,6 +43,12 @@ spec:
   destination:
     server: {{ printf "%q" .DestinationServer }}
     namespace: {{ printf "%q" .Namespace }}
+{{- if .PreserveSlinkyAuthKeys }}
+  ignoreDifferences:
+    - kind: Secret
+      jqPathExpressions:
+        - 'select(.immutable == true) | .data'
+{{- end }}
   syncPolicy:
     automated:
       prune: true
@@ -72,12 +82,6 @@ spec:
       # per-Application template branching and a confusing mix of sync
       # strategies in a single bundle.
       - ServerSideApply=true
-{{- if .ApplyOutOfSyncOnly }}
-      # ApplyOutOfSyncOnly: scoped to the readiness-gate Application only.
-      # Paired with the Job's Replace=true,Force=true annotation
-      # (pkg/bundler/gatemanifest/manifest.go), this skips resources ArgoCD's
-      # diff already considers in-sync so a no-op resync does not
-      # delete-and-recreate the readiness-gate Job (and rerun its checks)
-      # when nothing changed. See #2367.
-      - ApplyOutOfSyncOnly=true
+{{- if .PreserveSlinkyAuthKeys }}
+      - RespectIgnoreDifferences=true
 {{- end }}

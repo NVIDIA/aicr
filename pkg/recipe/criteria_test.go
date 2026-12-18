@@ -108,6 +108,9 @@ func TestParseCriteriaAcceleratorType(t *testing.T) {
 		{"GB10 uppercase", "GB10", CriteriaAcceleratorGB10, false},
 		{"gb300 distinct", "gb300", CriteriaAcceleratorGB300, false},
 		{"a100", "a100", CriteriaAcceleratorA100, false},
+		{"a40", "a40", CriteriaAcceleratorA40, false},
+		{"A40 uppercase", "A40", CriteriaAcceleratorA40, false},
+		{"a40 whitespace", " a40 ", CriteriaAcceleratorA40, false},
 		{"l4", "l4", CriteriaAcceleratorL4, false},
 		{"L4 uppercase", "L4", CriteriaAcceleratorL4, false},
 		{"l4 whitespace", " l4 ", CriteriaAcceleratorL4, false},
@@ -766,7 +769,7 @@ func TestGetCriteriaAcceleratorTypes(t *testing.T) {
 	types := GetCriteriaAcceleratorTypes()
 
 	// Should return sorted list
-	expected := []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l4", "l40", "l40s", "rtx-pro-6000", "vera-rubin-nvl72"}
+	expected := []string{"a100", "a40", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l4", "l40", "l40s", "rtx-pro-6000", "vera-rubin-nvl72"}
 	if len(types) != len(expected) {
 		t.Errorf("GetCriteriaAcceleratorTypes() returned %d types, want %d", len(types), len(expected))
 	}

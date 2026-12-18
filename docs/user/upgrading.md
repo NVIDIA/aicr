@@ -218,7 +218,7 @@ Like the at-risk findings, these never fail the run. The section reads only the 
 
 Full flag and verdict reference lives in the [CLI reference](cli-reference.md#aicr-upgrade-check). What to *do*:
 
-**`safe`:** nothing. Apply the new bundle.
+**`safe`:** no steps. If the row shows a `PRECONDITION`, confirm it holds, then apply the new bundle.
 
 **`manual`:** read the steps under the table. They are scoped to the deployer you named, and they are ordered. Check the `PRECONDITION` line first: it states a cluster state that must hold before you start, and it is prose for you to verify, not something the tool evaluates. Run the steps in order: the step named `apply` is where that component is applied. When several rows are `manual`, check each one's `PRECONDITION` and do each one's steps before `apply` first, then do every row's `apply` step, then each one's steps after `apply`. Before a row's steps after `apply`, confirm its component runs the new version: one command or sync does not always cover every component. A step that says what to do if the `apply` failed in a specific way is the exception: do it only when that failure happened, then confirm the new version runs before the steps after it. A record without an `apply` step does not mark when to apply, so check the component's own upgrade guidance.
 

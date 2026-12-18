@@ -1535,6 +1535,118 @@ func TestBuildApplicationData_OCIHandling(t *testing.T) {
 	}
 }
 
+func TestBuildApplicationData_PreserveSlinkyAuthKeys(t *testing.T) {
+	tests := []struct {
+		name, component, chart, folder string
+		componentType                  recipe.ComponentType
+		want                           bool
+	}{
+		{"primary Slinky Slurm chart", "slinky-slurm", "slurm", "slinky-slurm", recipe.ComponentTypeHelm, true},
+		{"different chart", "slinky-slurm", "other-chart", "slinky-slurm", recipe.ComponentTypeHelm, false},
+		{"different component", "other-component", "slurm", "other-component", recipe.ComponentTypeHelm, false},
+		{"non-Helm component", "slinky-slurm", "slurm", "slinky-slurm", recipe.ComponentTypeKustomize, false},
+		{"readiness folder", "slinky-slurm", "slurm", "slinky-slurm-readiness", recipe.ComponentTypeHelm, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			comp := recipe.ComponentRef{Name: tt.component, Type: tt.componentType, Chart: tt.chart}
+			folder := localformat.Folder{Name: tt.folder}
+			data, err := buildApplicationData(comp, folder, 0, "", "", nil, false)
+			if err != nil {
+				t.Fatalf("buildApplicationData() error = %v", err)
+			}
+			if data.PreserveSlinkyAuthKeys != tt.want {
+				t.Errorf("PreserveSlinkyAuthKeys = %v, want %v", data.PreserveSlinkyAuthKeys, tt.want)
+			}
+		})
+	}
+}
+
+func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
+	result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+		Service:     recipe.CriteriaServiceEKS,
+		Accelerator: recipe.CriteriaAcceleratorH100,
+		Intent:      recipe.CriteriaIntentTraining,
+		OS:          recipe.CriteriaOSUbuntu,
+		Platform:    recipe.CriteriaPlatformSlurm,
+	})
+	if err != nil {
+		t.Fatalf("build embedded Slurm recipe: %v", err)
+	}
+	slurm := result.GetComponentRef("slinky-slurm")
+	operator := result.GetComponentRef("slinky-slurm-operator")
+	if slurm == nil || operator == nil {
+		t.Fatal("embedded Slurm recipe no longer selects the Slinky cluster and operator")
+	}
+	// Keep the rendered fixture limited to the two Slinky charts.
+	refs := []recipe.ComponentRef{*slurm, *operator}
+	for i := range refs {
+		refs[i].DependencyRefs = nil
+	}
+
+	for _, tt := range []struct {
+		name, repo   string
+		inlineValues bool
+	}{
+		{name: "git", repo: "https://github.com/example/bundle.git"},
+		{name: "oci", repo: "oci://registry.example.com/bundle", inlineValues: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := &recipe.RecipeResult{
+				ComponentRefs:   refs,
+				DeploymentOrder: []string{"slinky-slurm-operator", "slinky-slurm"},
+			}
+			rr.Metadata.Version = testVersion
+			g := &Generator{
+				RecipeResult: rr, Version: testVersion, RepoURL: tt.repo, TargetRevision: testVersion,
+				NamePrefix: "tenant-", InlineUpstreamValues: tt.inlineValues,
+				ComponentReadiness: map[string]map[string][]byte{
+					"slinky-slurm": {"readiness.yaml": []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: check\n")},
+				},
+			}
+			dir := t.TempDir()
+			output, err := g.Generate(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("generate bundle: %v", err)
+			}
+			for _, name := range []string{"slinky-slurm", "slinky-slurm-operator", "slinky-slurm-readiness"} {
+				raw, err := os.ReadFile(manifestFor(t, dir, output.Releases, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var app map[string]any
+				if parseErr := sigsyaml.Unmarshal(raw, &app); parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				wantPreserve := name == "slinky-slurm"
+				compare, _, err := unstructured.NestedString(app, "metadata", "annotations", "argocd.argoproj.io/compare-options")
+				if err != nil || (compare == "ServerSideDiff=false") != wantPreserve {
+					t.Errorf("%s compare options = %q, error = %v", name, compare, err)
+				}
+				options, _, err := unstructured.NestedStringSlice(app, "spec", "syncPolicy", "syncOptions")
+				respectsIgnores := slices.Contains(options, "RespectIgnoreDifferences=true")
+				if err != nil || !slices.Contains(options, "ServerSideApply=true") || respectsIgnores != wantPreserve {
+					t.Errorf("%s sync options = %v, error = %v", name, options, err)
+				}
+				ignores, found, err := unstructured.NestedSlice(app, "spec", "ignoreDifferences")
+				if err != nil || found != wantPreserve {
+					t.Fatalf("%s ignoreDifferences = %v, error = %v", name, ignores, err)
+				}
+				if wantPreserve {
+					if len(ignores) != 1 {
+						t.Fatalf("ignoreDifferences = %v, want one rule", ignores)
+					}
+					rule := ignores[0].(map[string]any)
+					expr, _, err := unstructured.NestedStringSlice(rule, "jqPathExpressions")
+					if err != nil || rule["kind"] != "Secret" || !slices.Equal(expr, []string{"select(.immutable == true) | .data"}) {
+						t.Errorf("ignoreDifferences rule = %v, error = %v", rule, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestGenerate_InlineUpstreamValues verifies that an OCI-bound bundle
 // inlines per-component values under helm.valuesObject and drops the
 // multi-source $values ref. Closes #960: Argo CD's $values multi-source
@@ -2643,79 +2755,8 @@ func TestGenerate_ChildNameLimits(t *testing.T) {
 	}
 }
 
-// TestBuildApplicationData_ApplyOutOfSyncOnly is the regression-proofing
-// test for the SCOPING of ApplicationData.ApplyOutOfSyncOnly, not just its
-// presence: it exercises all four folder kinds for the same parent
-// component so a test that only checked the readiness case could not pass
-// if the predicate degenerated to unconditionally true. Paired with the
-// Job-level Replace=true,Force=true annotation in
-// pkg/bundler/gatemanifest/manifest.go, ApplyOutOfSyncOnly (set only for
-// the readiness Application) stops ArgoCD from delete-and-recreating the
-// readiness-gate Job on every no-op resync. See #2367.
-func TestBuildApplicationData_ApplyOutOfSyncOnly(t *testing.T) {
-	comp := recipe.ComponentRef{
-		Name:    "gpu-operator",
-		Source:  "https://helm.ngc.nvidia.com/nvidia",
-		Chart:   "gpu-operator",
-		Version: "v25.3.3",
-	}
-
-	tests := []struct {
-		name   string
-		folder localformat.Folder
-		want   bool
-	}{
-		{
-			name:   "primary folder",
-			folder: localformat.Folder{Name: "gpu-operator", Dir: "001-gpu-operator", Kind: localformat.KindUpstreamHelm, Parent: "gpu-operator"},
-			want:   false,
-		},
-		{
-			name:   "-pre folder",
-			folder: localformat.Folder{Name: "gpu-operator-pre", Dir: "001-gpu-operator-pre", Kind: localformat.KindLocalHelm, Parent: "gpu-operator"},
-			want:   false,
-		},
-		{
-			name:   "-post folder",
-			folder: localformat.Folder{Name: "gpu-operator-post", Dir: "003-gpu-operator-post", Kind: localformat.KindLocalHelm, Parent: "gpu-operator"},
-			want:   false,
-		},
-		{
-			name:   "-readiness folder",
-			folder: localformat.Folder{Name: "gpu-operator-readiness", Dir: "004-gpu-operator-readiness", Kind: localformat.KindLocalHelm, Parent: "gpu-operator"},
-			want:   true,
-		},
-		{
-			// Adversarial: a primary folder whose NAME merely contains
-			// "-readiness" (not the synthetic suffix pattern relative to
-			// its own Parent) must not be scoped in. f.Parent+"-readiness"
-			// = "foo-readiness-readiness" != "foo-readiness", so the
-			// predicate correctly evaluates false.
-			name:   "primary folder whose name happens to contain -readiness",
-			folder: localformat.Folder{Name: "foo-readiness", Dir: "005-foo-readiness", Kind: localformat.KindUpstreamHelm, Parent: "foo-readiness"},
-			want:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			data, err := buildApplicationData(comp, tt.folder, 0, "https://github.com/example/repo.git", "main", nil, false)
-			if err != nil {
-				t.Fatalf("buildApplicationData() error = %v", err)
-			}
-			if data.ApplyOutOfSyncOnly != tt.want {
-				t.Errorf("ApplyOutOfSyncOnly = %v, want %v (folder=%+v)", data.ApplyOutOfSyncOnly, tt.want, tt.folder)
-			}
-		})
-	}
-}
-
-// TestGenerate_ApplyOutOfSyncOnlySyncOptions asserts the rendered
-// application.yaml for a -readiness folder carries the exact
-// "- ApplyOutOfSyncOnly=true" syncOptions entry, and that a non-readiness
-// folder's rendered application.yaml does not mention ApplyOutOfSyncOnly
-// anywhere. See #2367.
-func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
+// TestGenerate_ReadinessPrune verifies that the gate Application prunes old Job revisions.
+func TestGenerate_ReadinessPrune(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
 
@@ -2751,19 +2792,11 @@ func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 
-	primary, err := os.ReadFile(filepath.Join(outputDir, "001-gpu-operator", "application.yaml"))
-	if err != nil {
-		t.Fatalf("read primary application.yaml: %v", err)
-	}
-	if strings.Contains(string(primary), "ApplyOutOfSyncOnly") {
-		t.Errorf("primary Application must not mention ApplyOutOfSyncOnly:\n%s", primary)
-	}
-
 	readiness, err := os.ReadFile(filepath.Join(outputDir, "002-gpu-operator-readiness", "application.yaml"))
 	if err != nil {
 		t.Fatalf("read readiness application.yaml: %v", err)
 	}
-	if !strings.Contains(string(readiness), "- ApplyOutOfSyncOnly=true") {
-		t.Errorf("readiness Application must contain \"- ApplyOutOfSyncOnly=true\":\n%s", readiness)
+	if !strings.Contains(string(readiness), "prune: true") || !strings.Contains(string(readiness), "- ServerSideApply=true") {
+		t.Errorf("readiness Application must prune and use server-side apply:\n%s", readiness)
 	}
 }

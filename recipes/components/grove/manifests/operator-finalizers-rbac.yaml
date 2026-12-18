@@ -1,0 +1,58 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Grove's owner references set blockOwnerDeletion. Where the API server
+# enables OwnerReferencesPermissionEnforcement (NVKE, OpenShift), that needs
+# update on the owner's finalizers subresource, which the chart's ClusterRole
+# lacks as of v0.2.2-beta1; without it Grove creates no pods for a PodCliqueSet.
+# The subject is the chart's serviceAccount.name, default grove-operator.
+{{- $sa := "grove-operator" }}
+{{- with index .Values "grove" }}{{ with .serviceAccount }}{{ with .name }}{{ $sa = . }}{{ end }}{{ end }}{{ end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: grove-operator-finalizers
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+rules:
+  - apiGroups:
+      - grove.io
+    resources:
+      - podcliquesets/finalizers
+      - podcliques/finalizers
+      - podcliquescalinggroups/finalizers
+      - clustertopologybindings/finalizers
+    verbs:
+      - update
+  - apiGroups:
+      - scheduler.grove.io
+    resources:
+      - podgangs/finalizers
+    verbs:
+      - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: grove-operator-finalizers
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: grove-operator-finalizers
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}

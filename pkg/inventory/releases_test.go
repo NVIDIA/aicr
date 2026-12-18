@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/header"
 )
 
 // fluxRec is a Helm record as helm-controller stores it: in the HelmRelease's
@@ -396,5 +398,126 @@ func TestHelmReleaseName(t *testing.T) {
 					tt.deployer, tt.name, tt.namespace, got, ok, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+// TestReadReleasesReportsUnattributedDualDriverReleases drives a release with
+// well-formed records under both storage drivers through the whole read. Its
+// records cannot be versioned, so their AICR stamp is not trusted either: one
+// named like no component cannot be told apart from a foreign release, and is
+// reported rather than dropped (#4462). One named like a component is still
+// attributed to it.
+func TestReadReleasesReportsUnattributedDualDriverReleases(t *testing.T) {
+	comps := []Component{fixtureGPUOperator, fixtureCertManager}
+	stampedPayload := func(release string, revision int) string {
+		return encodeReleaseFixture(t, fmt.Sprintf(
+			`{"info":{"status":"deployed"},"chart":{"metadata":{"name":%q,"version":"0.1.0","appVersion":"1.0.0",`+
+				`"annotations":{%q:"v1.0.0",%q:"v0.23.0"}}},"version":%d}`,
+			release, header.AnnotationComponentVersion, header.AnnotationGeneratedBy, revision))
+	}
+	client := fake.NewSimpleClientset(
+		// A --data component's release, stamped, installed once under each
+		// driver.
+		helmSecret("extras", "extras", 1, "deployed", stampedPayload("extras", 1)),
+		helmConfigMap("extras", "extras", 1, "deployed", stampedPayload("extras", 1)),
+		helmSecret("nvidia-gpu-operator", "gpu-operator", 1, "deployed",
+			releasePayload(t, "gpu-operator", "nvidia-gpu-operator", "deployed", "gpu-operator", "v25.3.3", 1)),
+		helmConfigMap("nvidia-gpu-operator", "gpu-operator", 7, "deployed",
+			releasePayload(t, "gpu-operator", "nvidia-gpu-operator", "deployed", "gpu-operator", "v24.9.0", 7)),
+	)
+
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerHelm, Components: comps})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := Releases{
+		Components: map[string][]Record{"gpu-operator": {
+			{Source: "helm", Name: "gpu-operator", Namespace: "nvidia-gpu-operator",
+				InstallNamespace: "nvidia-gpu-operator"},
+		}},
+		UnmatchedDualDriver: []UnprovenRecord{
+			{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("readReleases() =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord keeps a
+// release with well-formed records under both drivers in UnmatchedDualDriver
+// whether a malformed record of it comes before or after them. A release with
+// records under both drivers of which only one is well-formed is not
+// dual-driver.
+func TestReadReleasesReportsDualDriverReleasesBehindAnUnreadableRecord(t *testing.T) {
+	payload := func(release string, revision int) string {
+		return releasePayload(t, release, "extras", "deployed", release, "v1.0.0", revision)
+	}
+	unreadable := helmSecret("extras", "extras", 1, "superseded", payload("extras", 1))
+	unreadable.Type = "helm.sh/release.v2"
+	halfUnreadable := helmSecret("extras", "half", 1, "deployed", payload("half", 1))
+	halfUnreadable.Type = "helm.sh/release.v2"
+	lateUnreadable := helmConfigMap("extras", "late", 2, "deployed", payload("late", 2))
+	lateUnreadable.Labels["version"] = "two"
+	client := fake.NewSimpleClientset(
+		unreadable,
+		helmSecret("extras", "extras", 2, "deployed", payload("extras", 2)),
+		helmConfigMap("extras", "extras", 2, "deployed", payload("extras", 2)),
+		halfUnreadable,
+		helmConfigMap("extras", "half", 1, "deployed", payload("half", 1)),
+		helmSecret("extras", "late", 1, "deployed", payload("late", 1)),
+		helmConfigMap("extras", "late", 1, "deployed", payload("late", 1)),
+		lateUnreadable,
+	)
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerHelm, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := []UnprovenRecord{
+		{Source: "helm", Name: "extras", Namespace: "extras", Reason: UnprovenDualDriver},
+		{Source: "helm", Name: "late", Namespace: "extras", Reason: UnprovenDualDriver},
+	}
+	if !reflect.DeepEqual(got.UnmatchedDualDriver, want) {
+		t.Errorf("UnmatchedDualDriver = %+v, want %+v", got.UnmatchedDualDriver, want)
+	}
+}
+
+// TestReadReleasesOfAnEmptyClusterIsEmpty keeps a cluster with no release
+// reading as one: nothing is unattributed.
+func TestReadReleasesOfAnEmptyClusterIsEmpty(t *testing.T) {
+	got, err := readReleases(context.Background(), fake.NewSimpleClientset(), argoClient(),
+		Options{Deployer: DeployerHelm, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	if len(got.Components) != 0 || len(got.Stamped) != 0 || len(got.UnmatchedDualDriver) != 0 {
+		t.Errorf("readReleases() = %+v, want nothing", got)
+	}
+}
+
+// TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent keeps a
+// dual-driver Flux record matched only by its name's suffix, which Components
+// omits, from vanishing.
+func TestReadReleasesReportsFluxDualDriverReleasesNamedLikeAComponent(t *testing.T) {
+	payload := releasePayload(t, "gpu-operator", "extras", "deployed", "gpu-operator", "v25.3.3", 1)
+	client := fake.NewSimpleClientset(
+		helmSecret("extras", "custom-gpu-operator", 1, "deployed", payload),
+		helmConfigMap("extras", "custom-gpu-operator", 1, "deployed", payload),
+		// A corrupt release named the same way is no reason to hold, so it
+		// is listed nowhere.
+		helmSecret("extras", "other-gpu-operator", 1, "deployed", undecodablePayload),
+	)
+	got, err := readReleases(context.Background(), client, argoClient(),
+		Options{Deployer: DeployerFlux, Components: []Component{fixtureGPUOperator}})
+	if err != nil {
+		t.Fatalf("readReleases() error = %v", err)
+	}
+	want := []UnprovenRecord{
+		{Source: "helm", Name: "custom-gpu-operator", Namespace: "extras", Reason: UnprovenDualDriver},
+	}
+	if len(got.Components) != 0 || !reflect.DeepEqual(got.UnmatchedDualDriver, want) {
+		t.Errorf("readReleases() = %+v, want no component and UnmatchedDualDriver %+v", got, want)
 	}
 }

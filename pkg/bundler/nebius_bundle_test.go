@@ -46,9 +46,9 @@ func TestNebiusBundleSystemSubcharts(t *testing.T) {
 		t.Fatal(makeErr)
 	}
 	for _, tc := range []struct{ folder, path string }{
-		{"003-network-operator", "node-feature-discovery.master"},
-		{"003-network-operator", "node-feature-discovery.gc"},
-		{"008-dynamo-platform", "nats.podTemplate.merge.spec"},
+		{"004-network-operator", "node-feature-discovery.master"},
+		{"004-network-operator", "node-feature-discovery.gc"},
+		{"009-dynamo-platform", "nats.podTemplate.merge.spec"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			var values map[string]any
