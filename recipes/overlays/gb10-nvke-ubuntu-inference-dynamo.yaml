@@ -18,8 +18,9 @@
 # plain inference leaf cannot establish that MUST. Follows
 # gb200-nvke-ubuntu-inference-dynamo.
 #
-# Operators only: no model has been served through them on a Spark, and a
-# model's runtime image must support arm64 and GB10.
+# The performance phase serves Qwen/Qwen3-8B through these operators with the
+# arm64 vLLM runtime image; docs/integrator/nvke-gb10-setup.md covers the
+# Spark-specific settings it needs.
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
@@ -71,8 +72,31 @@ spec:
         - kai-scheduler
 
   validation:
-    # TODO: no performance phase yet. inference-perf needs a measured
-    # throughput and TTFT floor; add it once one is measured on a Spark.
+    performance:
+      checks:
+        - inference-perf
+      # Measured 2026-12-18 on NVKE with two DGX Sparks (Qwen/Qwen3-8B, one
+      # vLLM worker, dynamo-router, 256 concurrent requests): 2,212 tok/s and
+      # TTFT p99 1,146 ms. inference-perf pins its workers to one node, so this
+      # is one Spark's GPU. The floor is ~72% of measured, between the GB200
+      # (~76%) and GB300 (~71%) leaves; the TTFT ceiling is the catalog-wide 2000 ms.
+      #
+      # GB10's GPU memory is the Spark's unified system memory. At vLLM's
+      # default share the worker reserved ~109 GiB of KV cache and was
+      # OOM-killed; at 0.5 it keeps 42 GiB, far more than this load needs.
+      constraints:
+        - name: inference-model
+          value: Qwen/Qwen3-8B
+        - name: inference-concurrency-per-gpu
+          value: "256"
+        - name: inference-routing-mode
+          value: dynamo-router
+        - name: inference-gpu-memory-utilization
+          value: "0.5"
+        - name: inference-throughput
+          value: ">= 1600"
+        - name: inference-ttft-p99
+          value: "<= 2000"
     conformance:
       # Union-merged onto the base's checks.
       checks:

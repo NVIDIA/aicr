@@ -211,18 +211,20 @@ const (
 	envRouterMode = "AICR_INFERENCE_PERF_ROUTER_MODE"
 
 	// perfConstraintModel / perfConstraintConcurrency / perfConstraintRoutingMode /
-	// perfConstraintModelCacheStorageClass name recipe performance.constraints
-	// entries that configure the benchmark per accelerator, symmetric with how
-	// inference-throughput / inference-ttft-p99 thresholds already live in the
-	// recipe. Resolution precedence is recipe > catalog env > compiled default
-	// for model, concurrency, and model-cache-storage-class. Routing mode
-	// resolves recipe > compiled default, with no catalog env. Unlike the
-	// throughput/TTFT entries these carry bare values, not comparator
+	// perfConstraintModelCacheStorageClass / perfConstraintGPUMemoryUtilization
+	// name recipe performance.constraints entries that configure the benchmark
+	// per accelerator, symmetric with how inference-throughput /
+	// inference-ttft-p99 thresholds already live in the recipe. Resolution
+	// precedence is recipe > catalog env > compiled default for model,
+	// concurrency, and model-cache-storage-class. Routing mode and
+	// GPU memory utilization resolve from the recipe only, with no catalog env.
+	// Unlike the throughput/TTFT entries these carry bare values, not comparator
 	// expressions.
 	perfConstraintModel                  = "inference-model"
 	perfConstraintConcurrency            = "inference-concurrency-per-gpu"
 	perfConstraintRoutingMode            = "inference-routing-mode"
 	perfConstraintModelCacheStorageClass = "inference-model-cache-storage-class"
+	perfConstraintGPUMemoryUtilization   = "inference-gpu-memory-utilization"
 
 	// inferenceDeploymentName is the DynamoGraphDeployment name for the benchmark
 	// workload. Passed to the template via ${DEPLOYMENT_NAME}.
@@ -418,6 +420,7 @@ type inferenceWorkloadConfig struct {
 	gatewayProfile                   *validators.InferenceGatewayProfile // gateway-epp: resolved once while deploying; nil until then
 	gatewayTarget                    *gatewayAddressTarget               // gateway-epp with gateway-address: the listener the benchmark targets
 	routerMode                       string                              // Dynamo frontend DYN_ROUTER_MODE (dynamo-router path only); env > default (see resolveRouterMode)
+	gpuMemoryUtilization             string                              // vLLM --gpu-memory-utilization for each worker; empty keeps vLLM's default (see resolveGPUMemoryUtilization)
 
 	// gpuAllocMode is the cluster's detected GPU allocation capability
 	// (allocmode.Detect), probed once per run. Carried for evidence output
@@ -782,6 +785,11 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 		return nil, err
 	}
 
+	gpuMemoryUtilization, err := resolveGPUMemoryUtilization(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	routerMode, err := resolveRouterMode()
 	if err != nil {
 		return nil, err
@@ -808,6 +816,7 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 		gpuNodeInstanceType:              chosen.Labels[instanceTypeLabel],
 		routingMode:                      routingMode,
 		routerMode:                       routerMode,
+		gpuMemoryUtilization:             gpuMemoryUtilization,
 		gpuAllocMode:                     mode,
 		draWorkerWiring:                  draWiring,
 		dynamoRuntimeTag:                 dynamoRuntimeTag,
@@ -1747,7 +1756,8 @@ func deployInferenceWorkload(ctx *validators.Context, config *inferenceWorkloadC
 	}
 	slog.Info("Applied DynamoGraphDeployment",
 		"name", inferenceDeploymentName, "gpuWorkers", config.gpuCount,
-		"routingMode", config.routingMode, "routerMode", config.routerMode)
+		"routingMode", config.routingMode, "routerMode", config.routerMode,
+		"gpuMemoryUtilization", config.gpuMemoryUtilization)
 
 	// Wait for the deployment to become ready.
 	if err := waitForDynamoDeploymentReady(ctx, config); err != nil {
@@ -1838,7 +1848,8 @@ func applyWorkerClaimTemplate(ctx *validators.Context, config *inferenceWorkload
 // GPU limits (resources.limits["nvidia.com/gpu"]) otherwise. Every component
 // also gets imagePullSecrets referencing config.pullSecrets. Operating on the
 // unstructured object (rather than text-substituting into the YAML template)
-// keeps taint values safe from YAML special characters.
+// keeps taint values safe from YAML special characters. Workers' main
+// container also gets --gpu-memory-utilization when the recipe sets it.
 func applyInferenceWorkerScheduling(obj *unstructured.Unstructured,
 	config *inferenceWorkloadConfig) error {
 
@@ -1903,6 +1914,11 @@ func applyInferenceWorkerScheduling(obj *unstructured.Unstructured,
 		// on nodes bearing raw node-local GPU ResourceSlices), device-plugin limits everywhere
 		// else — no gpu.nvidia.com DeviceClass required (#1327).
 		if isInferenceGPUComponent(componentName, componentType) {
+			// Before the GPU wiring, which adds a bare main container when it is missing.
+			if gmu := config.gpuMemoryUtilization; gmu != "" && !appendMainContainerArgs(podSpec, "--gpu-memory-utilization", gmu) {
+				return errors.New(errors.ErrCodeInternal,
+					fmt.Sprintf("component %s has no %s container for --gpu-memory-utilization", componentName, mainContainerName))
+			}
 			if config.useDRAWorkerClaims() {
 				podSpec["resourceClaims"] = claimBindings
 				ensureMainContainerResourceClaims(podSpec, containerClaimRefs)
@@ -1991,6 +2007,24 @@ func ensureMainContainerResourceClaims(podSpec map[string]any, claims []any) {
 	container["resources"] = resources
 	containers[mainIdx] = container
 	podSpec["containers"] = containers
+}
+
+// appendMainContainerArgs appends args to the main container; false if there is none.
+func appendMainContainerArgs(podSpec map[string]any, args ...string) bool {
+	containers, _ := podSpec["containers"].([]any)
+	for _, raw := range containers {
+		container, ok := raw.(map[string]any)
+		if !ok || container[keyName] != mainContainerName {
+			continue
+		}
+		existing, _ := container["args"].([]any)
+		for _, a := range args {
+			existing = append(existing, a)
+		}
+		container["args"] = existing
+		return true
+	}
+	return false
 }
 
 // ensureMainContainerGPULimit sets resources.limits["nvidia.com/gpu"] on the
@@ -3438,6 +3472,25 @@ func resolveConcurrencyPerGPU(ctx *validators.Context) (int, error) {
 		}
 	}
 	return intFromEnv(envConcurrencyPerGPU, aiperfConcurrencyPerGPU)
+}
+
+// resolveGPUMemoryUtilization returns the vLLM --gpu-memory-utilization value
+// from the `inference-gpu-memory-utilization` performance constraint, or ""
+// (vLLM's default) when absent or blank. Recipe only, like the routing mode.
+// Anything but a decimal in (0, 1] fails closed with ErrCodeInvalidRequest.
+func resolveGPUMemoryUtilization(ctx *validators.Context) (string, error) {
+	if c, ok := findPerformanceConstraint(ctx, perfConstraintGPUMemoryUtilization); ok {
+		if raw := strings.TrimSpace(c.Value); raw != "" {
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || !(v > 0 && v <= 1) { // the negated form also rejects NaN
+				return "", errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("invalid %s=%q: must be a decimal in (0, 1]", perfConstraintGPUMemoryUtilization, raw))
+			}
+			// Normalized so Go-only spellings (hex, underscores) reach vLLM as plain decimals.
+			return strconv.FormatFloat(v, 'f', -1, 64), nil
+		}
+	}
+	return "", nil
 }
 
 // durationFromEnv reads a Go duration string (e.g. "30m") from the named env

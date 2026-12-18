@@ -5,7 +5,10 @@
 # Recipe-evidence gate: discover leaf overlays affected by a PR diff,
 # then per affected recipe check for an evidence pointer, verify the
 # bundle, and compare its signed digest against the current recipe's
-# canonical digest. Writes a Markdown report; never blocks the PR.
+# canonical digest (the hydrated overlay digest or, for a pointer that is
+# unprofiled or records the overlay's default profile, the default bundle
+# recipe.yaml digest; either counts as current). Writes a Markdown report;
+# never blocks the PR.
 #
 # A recipe is "affected" when the PR touches its overlay, an ancestor
 # overlay in its base chain, a referenced component values file, a
@@ -562,6 +565,53 @@ if [[ "$protected_count" -gt 0 ]]; then
   } >> "$REPORT_OUT"
 fi
 
+# overlay_digest <profile> <warn|quiet>: cache in digest_by_profile the digest
+# of $overlay hydrated with <profile> ("" = no selection); "" when it fails.
+# A quiet failure is recorded in probe_failed instead, so a later warn call
+# retries and logs the warning.
+overlay_digest() {
+  local profile="$1" mode="$2" key="p:$1" out err
+  if [[ -n "${digest_by_profile[$key]+x}" ]]; then return 0; fi
+  if [[ "$mode" == quiet && -n "${probe_failed[$key]+x}" ]]; then return 0; fi
+  local args=( evidence digest -r "$overlay" )
+  if [[ -n "$profile" ]]; then args+=( --profile "$profile" ); fi
+  err=$(mktemp)
+  if out=$(timeout "$AICR_TIMEOUT" "$AICR" "${args[@]}" 2>"$err"); then
+    digest_by_profile[$key]="$out"
+  else
+    if [[ "$mode" == warn ]]; then
+      echo "::warning::digest failed for $(log_sanitize "$overlay") (profile '$(log_sanitize "$profile")'): $(log_sanitize "$(head -c 500 "$err")")"
+      digest_by_profile[$key]=""
+    else
+      probe_failed[$key]=1
+    fi
+  fi
+  rm -f "$err"
+}
+
+# default_bundle: once per overlay, bundle $overlay with default settings and
+# set default_bundle_digest to its recipe.yaml digest ("" on failure) and
+# default_bundle_note to what a row using it was compared against.
+default_bundle() {
+  if [[ "$bundle_done" == true ]]; then return 0; fi
+  bundle_done=true
+  local tmp b_out
+  tmp=$(mktemp -d)
+  if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule --accelerated-node-selector aicr.run/evidence-gate=accelerated --system-node-selector aicr.run/evidence-gate=system >/dev/null 2>"${tmp}/err" && [[ -f "${tmp}/bundle/recipe.yaml" ]]; then
+    if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${tmp}/bundle/recipe.yaml" 2>"${tmp}/derr"); then
+      default_bundle_digest="$b_out"
+      default_bundle_note="overlay and bundle"
+    else
+      echo "::warning::bundle digest failed for $(log_sanitize "$overlay"); comparing the overlay digest only: $(log_sanitize "$(tail -c 300 "${tmp}/derr" 2>/dev/null)")"
+      default_bundle_note="overlay only (bundle digest failed)"
+    fi
+  else
+    echo "::warning::bundle failed for $(log_sanitize "$overlay"); comparing the overlay digest only: $(log_sanitize "$(tail -c 300 "${tmp}/err" 2>/dev/null)")"
+    default_bundle_note="overlay only (bundle failed)"
+  fi
+  rm -rf "$tmp"
+}
+
 # `while IFS= read -r` (not `for x in $(...)`) so slugs with shell
 # metachars don't word-split or glob-expand.
 while IFS= read -r slug; do
@@ -614,13 +664,27 @@ while IFS= read -r slug; do
     fi
   done < <(base_pointer_dirs_for_slug "$slug")
 
-  # The recipe's current canonical digest, computed lazily once per
-  # recorded profile selection ("" = unprofiled): a profiled pointer's
-  # signed digest was produced with `--profile name=value`, so the
-  # recompute must hydrate the same selection. Keys are prefixed ("p:")
-  # because bash rejects an empty associative-array subscript.
-  unset digest_by_profile
+  # Two digests can be current. `aicr validate -r recipes/overlays/<slug>.yaml`
+  # (the contributor path in evidence-publishing.md) signs the hydrated
+  # overlay; a UAT lane signs the bundle's recipe.yaml (#2848) and its
+  # evidence is ingested by reference, not committed.
+  #
+  # The overlay digest is computed lazily once per recorded profile selection
+  # ("" = unprofiled): a profiled pointer's signed digest was produced from a
+  # recipe hydrated with that selection, explicit or the declared default, so
+  # the recompute must hydrate the same selection.
+  # Keys are prefixed ("p:") because bash rejects an empty associative-array
+  # subscript. The default bundle is built at most once per overlay. aicr
+  # bundle takes no --profile and applies the overlay's default profile, so
+  # its digest is compared for an unprofiled pointer and for a pointer whose
+  # profile is that default, recognized by hydrating to the same digest as
+  # no selection.
+  unset digest_by_profile probe_failed
   declare -A digest_by_profile=()
+  declare -A probe_failed=()
+  bundle_done=false
+  default_bundle_digest=""
+  default_bundle_note=""
 
   for pointer in "${pointers[@]}"; do
     if [[ "$rows_written" -ge "$MAX_ROWS" ]]; then rows_truncated=$((rows_truncated + 1)); continue; fi
@@ -630,19 +694,26 @@ while IFS= read -r slug; do
     ptr_profile=$(yq eval '.profile // ""' "$pointer" 2>/dev/null || true)
     [[ "$ptr_profile" == "null" ]] && ptr_profile=""
     profile_key="p:${ptr_profile}"
-    if [[ -z "${digest_by_profile[$profile_key]+x}" ]]; then
-      digest_args=( evidence digest -r "$overlay" )
-      if [[ -n "$ptr_profile" ]]; then digest_args+=( --profile "$ptr_profile" ); fi
-      digest_err=$(mktemp)
-      if d_out=$(timeout "$AICR_TIMEOUT" "$AICR" "${digest_args[@]}" 2>"$digest_err"); then
-        digest_by_profile[$profile_key]="$d_out"
-      else
-        echo "::warning::digest failed for $(log_sanitize "$overlay") (profile '$(log_sanitize "$ptr_profile")'): $(log_sanitize "$(head -c 500 "$digest_err")")"
-        digest_by_profile[$profile_key]=""
-      fi
-      rm -f "$digest_err"
-    fi
+    overlay_digest "$ptr_profile" warn
     current_digest="${digest_by_profile[$profile_key]}"
+
+    use_bundle=false
+    if [[ -z "$ptr_profile" ]]; then
+      use_bundle=true
+    else
+      overlay_digest "" quiet
+      if [[ -n "$current_digest" && "$current_digest" == "${digest_by_profile[p:]-}" ]]; then use_bundle=true; fi
+    fi
+
+    bundle_digest=""
+    if [[ "$use_bundle" == true ]]; then
+      default_bundle
+      bundle_digest="$default_bundle_digest"
+      compared="$default_bundle_note"
+    else
+      compared="overlay only (non-default profile)"
+    fi
+    if [[ -z "$current_digest" && -n "$bundle_digest" ]]; then compared="bundle only (overlay digest failed)"; fi
     # Pointer identifier = bundle-digest filename (the immutable <bundle-digest>
     # leaf), so two pointers committed under the same source remain
     # distinguishable. Strip the .yaml suffix; the basename is already the
@@ -749,14 +820,18 @@ while IFS= read -r slug; do
       esac
     fi
 
-    if [[ -z "$current_digest" ]]; then
+    if [[ -z "$current_digest" && -z "$bundle_digest" ]]; then
       digest_cell=":warning: could not compute current digest"
       warnings=$((warnings + 1))
     elif [[ -n "$signed_digest" ]]; then
-      if [[ "$signed_digest" == "$current_digest" ]]; then
-        digest_cell=":white_check_mark: matches"
+      if [[ -n "$current_digest" && "$signed_digest" == "$current_digest" ]]; then
+        digest_cell=":white_check_mark: matches (overlay digest)"
+      elif [[ -n "$bundle_digest" && "$signed_digest" == "$bundle_digest" ]]; then
+        digest_cell=":white_check_mark: matches (bundle digest)"
       else
-        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs current \`${current_digest:0:12}…\`)"
+        ov="n/a"; if [[ -n "$current_digest" ]]; then ov="${current_digest:0:12}…"; fi
+        bu="n/a"; if [[ -n "$bundle_digest" ]]; then bu="${bundle_digest:0:12}…"; fi
+        digest_cell=":warning: stale (\`${signed_digest:0:12}…\` vs overlay \`${ov}\` / bundle recipe \`${bu}\`; compared: ${compared})"
         warnings=$((warnings + 1))
       fi
     else

@@ -388,5 +388,5 @@ versions, except `nodewright-operator` at v0.20.0.
   tenant: no measurement yet shows pods still starting more than an hour
   after multus starts.
 - No `inference-perf` floor on the Dynamo leaf: nothing has measured Dynamo
-  serving on NVKE.
+  serving on GB200 NVKE.
 - KWOK profiles model scheduling only; they cannot validate RDMA traffic.
