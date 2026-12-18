@@ -1831,6 +1831,17 @@ items:
       spec:
         containers: [{name: op, image: example.com/op/wrong-group:1.0.0}]
 `, want: []string{"example.com/op/daemon:1.0.0", "example.com/op/job:1.0.0", "example.com/op/pod:1.0.0"}},
+		{name: "workload in the items of a custom resource, which Helm creates as its own object", data: `apiVersion: example.com/v1
+kind: Fleet
+items:
+- apiVersion: apps/v1
+  kind: Deployment
+  metadata: {name: op}
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, want: []string{"example.com/op/operator:1.0.0"}},
 		{name: "StatefulSet, ReplicaSet and ReplicationController", data: `apiVersion: apps/v1
 kind: StatefulSet
 spec:

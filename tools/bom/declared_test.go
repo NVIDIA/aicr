@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/manifest"
 )
@@ -824,10 +826,16 @@ func TestTemplateRead(t *testing.T) {
 }
 
 func TestTemplateReadAcceptsKubeflowTrainingOperator(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "recipes", "components", "kubeflow-training-operator",
-		"manifests", "*.yaml"))
+	var files []string
+	err := filepath.WalkDir(filepath.Join("..", "..", "recipes", "components", "kubeflow-training-operator",
+		"manifests"), func(path string, d fs.DirEntry, werr error) error {
+		if werr == nil && !d.IsDir() && fileformat.IsYAML(path) {
+			files = append(files, path)
+		}
+		return werr
+	})
 	if err != nil || len(files) == 0 {
-		t.Fatalf("glob kubeflow-training-operator manifests = %v, %v", files, err)
+		t.Fatalf("walk kubeflow-training-operator manifests = %v, %v", files, err)
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
