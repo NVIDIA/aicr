@@ -20,6 +20,7 @@ import (
 	"sort"
 	"testing"
 
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/server"
@@ -452,7 +453,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 			t.Errorf("ConfiguredRecipeResponse componentRefs does not allow %s", field)
 		}
 	}
-	if got := openAPIObjectAt(t, componentProperties, "archiveDigest")["pattern"]; got != `^sha256:[0-9a-f]{64}$` {
+	if got := openAPIObjectAt(t, componentProperties, "archiveDigest")["pattern"]; got != digestform.SHA256Pattern() {
 		t.Errorf("RecipeResponse componentRefs.archiveDigest pattern = %v, want the sha256 digest pattern", got)
 	}
 	expectedResource := openAPIObjectAt(t, profileComponent,

@@ -20,10 +20,9 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/opencontainers/go-digest"
-
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/component"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/valuepath"
 )
@@ -38,7 +37,7 @@ import (
 // whatever it held. It returns an ErrCodeInvalidRequest error naming the image,
 // and leaves values unchanged, when:
 //   - values is nil,
-//   - dgst is not sha256: followed by 64 lowercase hex characters,
+//   - digestform.IsAccepted refuses dgst,
 //   - item has a blockedBy or no pins,
 //   - a pin names no form,
 //   - the pins name a path twice, or a path their form does not write, such
@@ -58,8 +57,8 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 	if values == nil {
 		return refuse("the values are nil")
 	}
-	if d, err := digest.Parse(dgst); err != nil || d.Algorithm() != digest.SHA256 {
-		return refuse(fmt.Sprintf("%q is not a sha256 digest", dgst))
+	if !digestform.IsAccepted(dgst) {
+		return refuse(fmt.Sprintf("%q is not a digest AICR accepts, such as sha256:<64 lowercase hex>", dgst))
 	}
 	if item.BlockedBy != nil {
 		return refuse("the image is blocked upstream, so no values path can pin it")

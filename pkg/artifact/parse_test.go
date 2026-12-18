@@ -69,7 +69,8 @@ func TestParseInventory(t *testing.T) {
 		{"wrong field case", strings.Replace(base, "manifestDigest:", "manifestdigest:", 1), false},
 		{"duplicate field case", base + "  manifestdigest: sha256:" + strings.Repeat("c", 64) + "\n", false},
 		{"uppercase reference", strings.Replace(base, "charts/controller", "charts/Controller", 1), false},
-		{"uppercase digest", strings.Replace(base, strings.Repeat("a", 64), strings.Repeat("A", 64), 1), false},
+		{"sha512 manifest digest", strings.Replace(base, "sha256:"+strings.Repeat("a", 64), "sha512:"+strings.Repeat("a", 128), 1), false},
+		{"sha512 archive digest", strings.Replace(base, "sha256:"+strings.Repeat("b", 64), "sha512:"+strings.Repeat("b", 128), 1), false},
 		{"oversize", strings.Repeat(" ", defaults.ArtifactDocumentBytes+1), false},
 		{"invalid UTF8", base + string([]byte{255}), false},
 	}
