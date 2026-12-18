@@ -26,16 +26,24 @@ import (
 )
 
 func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
-	bothOwnersRecipe := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-		{Name: "workload-map"},
-		{Name: "runai-cluster"},
-	}}
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	workloadMap := recipe.ComponentRef{Name: "workload-map"}
+	workloadMap.ApplyRegistryDefaults(registry.Get(workloadMap.Name))
+	runai := recipe.ComponentRef{Name: "runai-cluster"}
+	runai.ApplyRegistryDefaults(registry.Get(runai.Name))
+	disabledWorkloadMap, disabledRunai := workloadMap, runai
+	disabledWorkloadMap.Overrides = map[string]any{"enabled": false}
+	disabledRunai.Overrides = map[string]any{"enabled": false}
+	bothOwnersRecipe := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{workloadMap, runai}}
 	// Subset bundles filter the output refs, but keep both owners declared.
 	workloadMapSubset := (&recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-		{Name: "workload-map"},
+		workloadMap,
 	}}).WithDeclaredComponents(bothOwnersRecipe.ComponentRefs)
 	runaiSubset := (&recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-		{Name: "runai-cluster"},
+		runai,
 	}}).WithDeclaredComponents(bothOwnersRecipe.ComponentRefs)
 	tests := []struct {
 		name         string
@@ -46,11 +54,11 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 		{name: "skip missing recipe"},
 		{
 			name:         "allow recipe declaring only workload-map",
-			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "workload-map"}}},
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{workloadMap}},
 		},
 		{
 			name:         "allow recipe declaring only runai-cluster",
-			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "runai-cluster"}}},
+			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{runai}},
 		},
 		{
 			name:         "reject recipe declaring both owners enabled",
@@ -60,13 +68,13 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 		{
 			name: "allow both declared when runai-cluster is disabled in recipe",
 			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-				{Name: "workload-map"}, {Name: "runai-cluster", Overrides: map[string]any{"enabled": false}},
+				workloadMap, disabledRunai,
 			}},
 		},
 		{
 			name: "allow both declared when workload-map is disabled in recipe",
 			recipeResult: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-				{Name: "workload-map", Overrides: map[string]any{"enabled": false}}, {Name: "runai-cluster"},
+				disabledWorkloadMap, runai,
 			}},
 		},
 		{

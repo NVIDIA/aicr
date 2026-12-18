@@ -23,16 +23,30 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// CheckWorkloadMapKartaOwnership rejects two charts owning the shared Karta CRD.
+// CheckWorkloadMapKartaOwnership rejects the known charts that share the Karta CRD.
 // The standalone chart's CRD upgrade hook runs even with its operator disabled.
 func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.RecipeResult, cfg *config.Config, conditions map[string][]string) ([]string, []error) {
 	if result == nil || !checkConditions(result, conditions) {
 		return nil, nil
 	}
 	declared := declaredUnionView(result)
+	// Use the embedded catalog's chart identities. A custom catalog can reuse
+	// the component names for different artifacts.
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		return nil, []error{aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load catalog chart identities for Karta ownership")}
+	}
 	for _, name := range []string{"workload-map", "runai-cluster"} {
 		ref := declared.GetComponentRef(name)
-		if ref == nil || componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
+		if ref == nil || !ref.HasExternalChart() {
+			return nil, nil
+		}
+		known := recipe.ComponentRef{Name: name}
+		known.ApplyRegistryDefaults(registry.Get(name))
+		if ref.Source != known.Source || ref.EffectiveChart() != known.EffectiveChart() {
+			return nil, nil
+		}
+		if componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
 			return nil, nil
 		}
 	}
