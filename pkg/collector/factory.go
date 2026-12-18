@@ -84,9 +84,7 @@ func WithDiscoverNetwork(enabled bool) Option {
 	}
 }
 
-// WithKubeconfigPath threads a kubeconfig override into the network
-// collector's live-discovery path. Empty falls back to the usual
-// kubeconfig resolution order (KUBECONFIG env, in-cluster).
+// WithKubeconfigPath selects the kubeconfig for Kubernetes-backed collectors.
 func WithKubeconfigPath(path string) Option {
 	return func(f *DefaultFactory) {
 		f.KubeconfigPath = path
@@ -111,9 +109,7 @@ type DefaultFactory struct {
 	// DiscoverNetwork, when true, opts the network collector into read-only
 	// live l8k discovery (DiscoverReadOnly).
 	DiscoverNetwork bool
-	// KubeconfigPath overrides the kubeconfig used by the network
-	// collector's discovery path. Empty falls back to KUBECONFIG /
-	// in-cluster resolution.
+	// KubeconfigPath overrides the kubeconfig for Kubernetes-backed collectors.
 	KubeconfigPath string
 
 	// Lazily-initialized Talos collector pair sharing one config so a
@@ -155,7 +151,7 @@ func (f *DefaultFactory) CreateGPUCollector() Collector {
 // fetch even when the snapshotter runs them in parallel.
 func (f *DefaultFactory) ensureTalosCollectors() {
 	if f.talosService == nil {
-		f.talosService, f.talosOS = talos.NewCollectors()
+		f.talosService, f.talosOS = talos.NewCollectors(talos.WithKubeconfigPath(f.KubeconfigPath))
 	}
 }
 
@@ -189,7 +185,7 @@ func (f *DefaultFactory) CreateOSCollector() Collector {
 
 // CreateKubernetesCollector creates a Kubernetes API collector.
 func (f *DefaultFactory) CreateKubernetesCollector() Collector {
-	return &k8s.Collector{}
+	return &k8s.Collector{KubeconfigPath: f.KubeconfigPath}
 }
 
 // CreateNodeTopologyCollector creates a node topology collector that gathers
@@ -197,6 +193,7 @@ func (f *DefaultFactory) CreateKubernetesCollector() Collector {
 func (f *DefaultFactory) CreateNodeTopologyCollector() Collector {
 	return &topology.Collector{
 		MaxNodesPerEntry: f.MaxNodesPerEntry,
+		KubeconfigPath:   f.KubeconfigPath,
 	}
 }
 
