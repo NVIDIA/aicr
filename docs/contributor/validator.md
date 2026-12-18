@@ -2216,6 +2216,8 @@ validation:
         value: Qwen/Qwen3-8B          # HF model ID (bare value, no comparator)
       - name: inference-concurrency-per-gpu
         value: "256"                  # positive integer
+      - name: inference-gpu-memory-utilization
+        value: "0.5"                  # decimal in (0, 1]; recipe only
       - name: inference-throughput
         value: ">= 50000"
       - name: inference-ttft-p99
@@ -2228,6 +2230,13 @@ default** (`Qwen/Qwen3-8B` at 256/GPU). A non-positive / non-integer
 model-weights cache's StorageClass resolves with the same precedence via the
 `inference-model-cache-storage-class` constraint (see the
 `AICR_INFERENCE_PERF_MODEL_CACHE_STORAGE_CLASS` row below).
+
+`inference-gpu-memory-utilization` has no catalog env and no default: when the
+recipe sets it, `applyInferenceWorkerScheduling` appends
+`--gpu-memory-utilization <value>` to the vLLM worker's `main` container in
+both routing modes (needed on unified-memory GPUs such as GB10, where vLLM's
+default reservation can OOM-kill the worker); a value outside (0, 1] fails
+closed with `ErrCodeInvalidRequest`.
 
 | Variable | Default | Effect |
 |----------|---------|--------|

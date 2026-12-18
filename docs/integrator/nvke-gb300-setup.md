@@ -97,4 +97,4 @@ with every applicable MUST established. `cluster_autoscaling` is N/A on NVKE.
 
 - No east-west NIC path is qualified.
 - No `inference-perf` floor on the Dynamo leaf: nothing has measured Dynamo
-  serving on NVKE.
+  serving on GB300 NVKE.
