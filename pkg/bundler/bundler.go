@@ -1991,7 +1991,7 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		// (recipe overlay's inline overrides + CLI --set). These take
 		// precedence over CLI/config defaults inside
 		// applyNodeSchedulingOverrides. Component default valuesFile values
-		// are intentionally excluded — see authoritativeSchedulingPaths godoc.
+		// are intentionally excluded — see schedulingPathPolicy's godoc.
 		policy := b.computeSchedulingPathPolicy(&ref, provider, setOverrides)
 
 		// Paths declared via --dynamic must not have scheduling values baked in.
@@ -2890,6 +2890,69 @@ func pathSet(paths []string) map[string]struct{} {
 	return set
 }
 
+// applyKeyedTolerationPaths adds the keyed entries of tolerations to the list
+// the values hold at each path, skipping opt-out paths. Unlike
+// applyTolerationPaths it reads the component's values file as well as the
+// overlay: the recipe's entries are what a keyed path exists to keep. An
+// entry the list already tolerates is not added, so a flag that repeats the
+// recipe changes nothing. A path whose values hold no list is left unset, so
+// a manifest's own fallback for it still applies; that includes a list that
+// is not a []any, which only a caller building values in Go can supply.
+func applyKeyedTolerationPaths(values map[string]any, tolerations []corev1.Toleration, paths []string, policy schedulingPathPolicy) {
+	keyed := component.KeyedTolerations(tolerations)
+	if len(keyed) == 0 {
+		return
+	}
+	for _, path := range filterPaths(paths, policy.optOut) {
+		existing, found := valuepath.Get(values, path)
+		if !found {
+			continue
+		}
+		list, ok := existing.([]any)
+		if !ok || len(list) == 0 {
+			continue
+		}
+		var additions []corev1.Toleration
+		for _, toleration := range keyed {
+			if !toleratedByList(list, toleration) {
+				additions = append(additions, toleration)
+			}
+		}
+		if len(additions) > 0 {
+			component.AppendTolerationsOverrides(values, additions, path)
+		}
+	}
+}
+
+// toleratedByList reports whether list has an entry that tolerates every
+// taint toleration does, for as long: the same key, either operator Exists or
+// the same value under Equal, either no effect or the same one, and no
+// tolerationSeconds.
+func toleratedByList(list []any, toleration corev1.Toleration) bool {
+	for _, entry := range list {
+		existing, ok := entry.(map[string]any)
+		if !ok || existing["key"] != toleration.Key {
+			continue
+		}
+		if _, bounded := existing["tolerationSeconds"]; bounded {
+			continue
+		}
+		if effect, _ := existing["effect"].(string); effect != "" && effect != string(toleration.Effect) {
+			continue
+		}
+		operator, _ := existing["operator"].(string)
+		if operator == string(corev1.TolerationOpExists) {
+			return true
+		}
+		// An absent operator is Equal, in the list and in toleration.
+		equal := func(op string) bool { return op == string(corev1.TolerationOpEqual) || op == "" }
+		if value, _ := existing["value"].(string); equal(operator) && equal(string(toleration.Operator)) && value == toleration.Value {
+			return true
+		}
+	}
+	return false
+}
+
 // applyNodeSchedulingOverrides applies node selectors and tolerations to component values.
 // Uses the component registry to determine the correct paths for each component.
 // The provider argument scopes the registry lookup to the recipe's bound DataProvider;
@@ -2902,7 +2965,9 @@ func pathSet(paths []string) map[string]struct{} {
 // coexist with --system-node-toleration); other paths use REPLACE semantics.
 // A toleration path declared under both tiers (component.SharedTolerationPaths)
 // is written once with component.SharedTolerations, so NFD's worker DaemonSet
-// tolerates both system and GPU taints (#3135).
+// tolerates both system and GPU taints (#3135). A keyed toleration path
+// (SchedulingPaths.KeyedTolerationPaths) has its tier's keyed entries added to
+// the list the values hold there; see applyKeyedTolerationPaths.
 //
 // Does not enforce requireNodeSelector: a later --set-json/--set-file
 // override can null out an injected selector, so validateRequiredNodeSelectors
@@ -2958,6 +3023,9 @@ func (b *DefaultBundler) applyNodeSchedulingOverrides(componentName string, valu
 	applyTolerationPaths(values, acceleratedTols, filterPaths(acceleratedTolPaths, sharedSet), policy)
 
 	applyTolerationPaths(values, component.SharedTolerations(systemTols, acceleratedTols), shared, policy)
+
+	applyKeyedTolerationPaths(values, systemTols, comp.GetSystemKeyedTolerationPaths(), policy)
+	applyKeyedTolerationPaths(values, acceleratedTols, comp.GetAcceleratedKeyedTolerationPaths(), policy)
 
 	// Apply workload selector
 	if workloadSelector := b.Config.WorkloadSelector(); len(workloadSelector) > 0 {
