@@ -464,8 +464,8 @@ func surveyComponent(
 	if err != nil {
 		return res, err
 	}
-	// A declared operator's image can come only from a value, which the
-	// unrendered scan above cannot see.
+	// A value can supply a declared operator's image, which the unrendered
+	// scan above cannot see.
 	for _, i := range containerImages {
 		images[i] = struct{}{}
 	}

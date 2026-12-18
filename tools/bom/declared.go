@@ -458,6 +458,9 @@ func manifestContainerImages(repoRoot string, c component, files map[string][]by
 //     differently;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
+//   - a file's render mentions helm.sh/hook, as hookMention reports;
+//   - primary or pre is non-empty and input's values do not read as JSON, as
+//     helm-controller reads them;
 //   - primary or pre is non-empty and input names no namespace, since Flux then
 //     installs in the namespace of its HelmRelease, which only the bundle sets;
 //   - a file in primary or pre renders other container images as Flux renders
@@ -554,7 +557,8 @@ func fluxTemplateName(chart, p string) string {
 // compareFluxRender renders chartFiles, the files of the named component's
 // chart keyed by template name, as one chart with input, and returns an
 // ErrCodeInvalidRequest error unless each file renders the container images
-// local holds for its path, read as Flux applies them.
+// local holds for its path, read as Flux applies them. It also returns one
+// when a file's render mentions helm.sh/hook, as hookMention reports.
 func compareFluxRender(name, chart string, chartFiles map[string][]byte, input manifest.RenderInput,
 	local map[string][]string) error {
 

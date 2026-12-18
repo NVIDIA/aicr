@@ -866,6 +866,8 @@ func TestCompareFluxRender(t *testing.T) {
 			data: "apiVersion: v1\nkind: PodList\nitems:\n- metadata: {name: op}\n" +
 				"  spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}\n",
 			wantMsg: p + " does not read as Flux's post-renderer reads it: missing kind"},
+		{name: "unset optional key, which both renders print as nothing",
+			data: pod("{name: op, image: \"example.com/op/operator:1.0.0{{ .Values.op.suffix }}\"}"), values: map[string]any{"tag": "1.0.0"}},
 		{name: "small whole number, which prints the same as a float64",
 			data: pod("{name: op, image: \"example.com/op/operator:1.{{ .Values.op.minor }}\"}"), values: map[string]any{"minor": 7}},
 		{name: "large whole number, which Flux passes as a float64 that prints in exponent form",
