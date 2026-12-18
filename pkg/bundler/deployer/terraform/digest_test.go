@@ -17,10 +17,10 @@ package terraform
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"testing"
 
 	"aicr.run/pkg/bundler/deployer/localformat"
+	"aicr.run/pkg/digestform"
 )
 
 // writeFolder lays out one bundled chart folder under root and returns the
@@ -79,7 +79,7 @@ func TestChartDigests(t *testing.T) {
 	if _, has := got[upstream.Dir]; has {
 		t.Errorf("an upstream chart got a digest: %q", got[upstream.Dir])
 	}
-	if !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(got[base.Dir]) {
+	if !digestform.IsSHA256(got[base.Dir]) {
 		t.Errorf("digest has the wrong shape: %q", got[base.Dir])
 	}
 	if got[base.Dir] != got[renumbered.Dir] {

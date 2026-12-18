@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"cmp"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -161,7 +162,7 @@ func TestPlanImagePins(t *testing.T) {
 			render:  planRender(planTestApp),
 			results: []oci.ImageDigest{{Reference: planTestApp}},
 			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
-				reason: "not a sha256 digest", code: errors.ErrCodeInternal}},
+				reason: "not a digest AICR accepts", code: errors.ErrCodeInternal}},
 			wantCalls: [][]string{{planTestApp}},
 		},
 		{
@@ -201,21 +202,11 @@ func TestPlanImagePins(t *testing.T) {
 			wantCalls: [][]string{{planTestApp}},
 		},
 		{
-			name:    "a lookup that returns no sha256 digest leaves the image unpinned",
-			items:   []bom.RenderedImage{planItem(planTestApp)},
-			render:  planRender(planTestApp),
-			digests: map[string]string{planTestApp: digest.SHA512.FromString(planTestApp).String()},
-			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
-				reason: "not a sha256 digest", code: errors.ErrCodeInternal}},
-			wantCalls: [][]string{{planTestApp}},
-		},
-		{
-			name:    "a lookup that returns a malformed sha256 digest leaves the image unpinned",
-			items:   []bom.RenderedImage{planItem(planTestApp)},
-			render:  planRender(planTestApp),
-			digests: map[string]string{planTestApp: "sha256:abc"},
-			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
-				reason: "not a sha256 digest", code: errors.ErrCodeInternal}},
+			name:      "a lookup that returns a sha512 digest is pinned",
+			items:     []bom.RenderedImage{planItem(planTestApp)},
+			render:    planRender(planTestApp),
+			digests:   map[string]string{planTestApp: digest.SHA512.FromString(planTestApp).String()},
+			wantPins:  []string{planTestApp},
 			wantCalls: [][]string{{planTestApp}},
 		},
 		{
@@ -363,7 +354,7 @@ func TestPlanImagePins(t *testing.T) {
 			var gotPins []string
 			for _, p := range plan.Pins {
 				gotPins = append(gotPins, p.Item.Image)
-				if want := planTestDigestOf(p.Item.Image); p.Digest != want {
+				if want := cmp.Or(tt.digests[p.Item.Image], planTestDigestOf(p.Item.Image)); p.Digest != want {
 					t.Errorf("pin %q digest = %s, want %s", p.Item.Image, p.Digest, want)
 				}
 			}

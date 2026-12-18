@@ -24,7 +24,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +32,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 )
 
@@ -65,10 +65,6 @@ func (c *CatalogIdentity) Clone() *CatalogIdentity {
 	return &out
 }
 
-// catalogIdentityDigest matches a recorded catalog digest, as the REST contract
-// declares it.
-var catalogIdentityDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // validate checks a recorded identity: a known mode, a sha256 digest, and,
 // when the recipe carries artifact provenance, the same digest as its
 // baseCatalogDigest. A nil identity is valid. It checks the record's shape,
@@ -83,7 +79,7 @@ func (c *CatalogIdentity) validate(artifacts *artifact.Provenance) error {
 		return errors.New(errors.ErrCodeInvalidRequest, "metadata.catalog.mode "+strconv.Quote(c.Mode)+
 			" is not one of "+CatalogModeEmbedded+", "+CatalogModeLayered+" or "+CatalogModeStandalone)
 	}
-	if !catalogIdentityDigest.MatchString(c.Digest) {
+	if !digestform.IsSHA256(c.Digest) {
 		return errors.New(errors.ErrCodeInvalidRequest, "metadata.catalog.digest "+strconv.Quote(c.Digest)+" is not a sha256 digest")
 	}
 	if artifacts != nil && artifacts.BaseCatalogDigest != c.Digest {

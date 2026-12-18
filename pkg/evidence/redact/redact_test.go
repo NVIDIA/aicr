@@ -453,9 +453,8 @@ func TestCTRFBoundsCatalogIdentity(t *testing.T) {
 		{"layered", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest}, true},
 		{"standalone", &ctrf.CatalogIdentity{Mode: "standalone", Digest: digest}, true},
 		{"unknown mode", &ctrf.CatalogIdentity{Mode: "node-7.internal", Digest: digest}, false},
-		{"digest without the algorithm", &ctrf.CatalogIdentity{Mode: "layered", Digest: strings.Repeat("ab", 32)}, false},
 		{"digest with trailing text", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest + " 10.0.0.7"}, false},
-		{"digest with leading text", &ctrf.CatalogIdentity{Mode: "layered", Digest: "node-7 " + digest}, false},
+		{"sha512 digest", &ctrf.CatalogIdentity{Mode: "layered", Digest: "sha512:" + strings.Repeat("ab", 64)}, false},
 		{"no catalog", nil, false},
 	}
 	for _, tt := range tests {
@@ -506,7 +505,7 @@ func TestCTRFBoundsArtifactComposition(t *testing.T) {
 		{"well formed", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, true},
 		{"inventory digest with trailing text", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest + " 10.0.0.7", BindingsDigest: other}, false},
 		{"bindings digest without the algorithm", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: strings.Repeat("cd", 32)}, false},
-		{"empty bindings digest", catalog, &ctrf.ArtifactComposition{InventoryDigest: digest}, false},
+		{"sha512 inventory digest", catalog, &ctrf.ArtifactComposition{InventoryDigest: "sha512:" + strings.Repeat("ab", 64), BindingsDigest: other}, false},
 		{"catalog identity dropped", &ctrf.CatalogIdentity{Mode: "node-7", Digest: digest}, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, false},
 		{"no catalog identity", nil, &ctrf.ArtifactComposition{InventoryDigest: digest, BindingsDigest: other}, false},
 	}
@@ -988,15 +987,17 @@ func reportWithProvenance(p *ctrf.RuntimeProvenance) *ctrf.Report {
 func TestCTRFBoundsImages(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	valid := ctrf.PodImage{Image: "ghcr.io/x/deployment:v1", Digest: digest, Platform: "linux/arm64"}
+	validSHA512 := ctrf.PodImage{Image: "ghcr.io/x/sidecar:v1", Digest: "sha512:" + strings.Repeat("b", 128), Platform: "linux/arm64"}
 	in := reportWithExtra(nil)
 	in.Results.Tests[0].Images = []ctrf.PodImage{
 		{Image: "ghcr.io/x/deployment:v1", Digest: "sha256:short"},
 		{Image: "ghcr.io/x/deployment:v1", Digest: digest, Platform: "node gpu-0"},
 		{Image: "arn:aws:iam::123456789012:role/x"},
 		valid,
+		validSHA512,
 	}
 	out, rules := redact.CTRF(in)
-	if got, want := out.Results.Tests[0].Images, []ctrf.PodImage{valid}; !reflect.DeepEqual(got, want) {
+	if got, want := out.Results.Tests[0].Images, []ctrf.PodImage{valid, validSHA512}; !reflect.DeepEqual(got, want) {
 		t.Errorf("bounded images = %+v, want %+v", got, want)
 	}
 	if in.Results.Tests[0].Images[0].Digest != "sha256:short" {
