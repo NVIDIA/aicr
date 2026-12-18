@@ -15,10 +15,13 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -679,6 +682,158 @@ func TestArtifactRebindsCatalogDocumentsOutsideConventionalDirectories(t *testin
 	}
 	if !strings.Contains(string(data), "oci://new.test/charts") || !strings.Contains(string(data), "v2.0.0_build.1") {
 		t.Fatalf("catalog defaults were not rebound: %s", data)
+	}
+}
+
+func TestArtifactRebindingSkipsFilesTheStoreDoesNotLoadAsNodes(t *testing.T) {
+	files, _ := artifactCatalogFixture()
+	node := files["overlays/runner.yaml"]
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"components/other/manifest.yaml", node},
+		{"components/other/manifests.yaml", append(slices.Clone(node), "---\n{}\n"...)},
+		{"checks/runner/health-check.yaml", node},
+		{"overlays/runner-copy.yml", node},
+		{"registry-notes/data-v1.yaml", node},
+		{"overlays/runner-mixin.yaml", append(bytes.Replace(slices.Clone(node), []byte("kind: RecipeMetadata"), []byte("kind: RecipeMixin"), 1), "---\n{}\n"...)},
+		{"mixins/runner-metadata.yaml", node},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, inventory := artifactCatalogFixture()
+			files[tt.name] = tt.data
+			p, err := composeCapturedArtifacts(t.Context(), map[string][]byte{}, files, inventory, artifact.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := p.ReadFile(t.Context(), tt.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != string(tt.data) {
+				t.Fatalf("a file the metadata store does not load as a node was rewritten:\n%s", data)
+			}
+		})
+	}
+}
+
+func TestArtifactCaptureStatsClassifyErrors(t *testing.T) {
+	inventoryLookup := func(ctx context.Context, layered *LayeredDataProvider) error {
+		_, err := artifactInventoryActive(ctx, layered, artifact.Options{})
+		return err
+	}
+	directoryCheck := func(ctx context.Context, layered *LayeredDataProvider) error {
+		_, err := captureExternalLayer(ctx, layered, nil)
+		return err
+	}
+	replaceWithFile := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("not a directory\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name     string
+		canceled bool
+		change   func(t *testing.T, dir string)
+		call     func(context.Context, *LayeredDataProvider) error
+		wantCode errors.ErrorCode
+		wantText func(dir string) string
+	}{
+		{
+			name:     "inventory lookup returns once the context ends",
+			canceled: true,
+			call:     inventoryLookup,
+			wantCode: errors.ErrCodeCanceled,
+			wantText: func(dir string) string {
+				return "external path " + strconv.Quote(filepath.Join(dir, artifactInventoryPath))
+			},
+		},
+		{
+			name:     "inventory lookup under a file is an invalid request",
+			change:   func(t *testing.T, dir string) { replaceWithFile(t, filepath.Join(dir, "artifacts")) },
+			call:     inventoryLookup,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: func(string) string { return "locate artifact inventory" },
+		},
+		{
+			name:     "directory check returns once the context ends",
+			canceled: true,
+			call:     directoryCheck,
+			wantCode: errors.ErrCodeCanceled,
+			wantText: func(dir string) string { return "external path " + strconv.Quote(dir) },
+		},
+		{
+			name: "removed directory is an invalid request",
+			change: func(t *testing.T, dir string) {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+			},
+			call:     directoryCheck,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: func(string) string { return "external catalog directory unavailable during capture" },
+		},
+		{
+			name:     "directory replaced by a file is an invalid request",
+			change:   replaceWithFile,
+			call:     directoryCheck,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: func(string) string { return "external catalog directory unavailable during capture" },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, _ := artifactCatalogFixture()
+			dir := writeArtifactCatalog(t, files)
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.change != nil {
+				tt.change(t, dir)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
+			errorstest.WantError(t, tt.call(ctx, layered), tt.wantCode, tt.wantText(dir))
+		})
+	}
+}
+
+func TestArtifactRebindsMixinAndBaseDocuments(t *testing.T) {
+	files, _ := artifactCatalogFixture()
+	overlay := files["overlays/runner.yaml"]
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"mixins/runner.yaml", bytes.Replace(slices.Clone(overlay), []byte("kind: RecipeMetadata"), []byte("kind: RecipeMixin"), 1)},
+		{"overlays/base.yaml", overlay},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, inventory := artifactCatalogFixture()
+			files[tt.name] = tt.data
+			p, err := composeCapturedArtifacts(t.Context(), map[string][]byte{}, files, inventory, artifact.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := p.ReadFile(t.Context(), tt.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "oci://new.test/charts") || !strings.Contains(string(data), "v2.0.0_build.1") {
+				t.Fatalf("catalog defaults were not rebound: %s", data)
+			}
+		})
 	}
 }
 

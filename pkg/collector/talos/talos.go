@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/collector/k8s"
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/measurement"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -60,6 +61,11 @@ func WithClientSet(cs kubernetes.Interface) Option {
 	return func(c *config) { c.clientSet = cs }
 }
 
+// WithKubeconfigPath selects the kubeconfig used to fetch the Node.
+func WithKubeconfigPath(path string) Option {
+	return func(c *config) { c.kubeconfigPath = path }
+}
+
 // WithNodeName overrides the node whose state is fetched. When unset, the
 // collector resolves the node name from the NODE_NAME env var (set by the
 // agent Job spec via the downward API).
@@ -74,8 +80,9 @@ func WithNodeName(name string) Option {
 // API round-trip per snapshot, even when they run in parallel from the
 // snapshotter's errgroup.
 type config struct {
-	clientSet kubernetes.Interface
-	nodeName  string
+	clientSet      kubernetes.Interface
+	nodeName       string
+	kubeconfigPath string
 
 	once sync.Once
 	node *corev1.Node
@@ -137,11 +144,22 @@ func (c *config) doFetchNode(ctx context.Context) *corev1.Node {
 	return node
 }
 
+// annotateNodeSource identifies the API object behind readings that share
+// a snapshot with measurements collected from the local host.
+func annotateNodeSource(subtypes []measurement.Subtype, node *corev1.Node) {
+	for i := range subtypes {
+		subtypes[i].Context = map[string]string{"kubernetes-node-name": node.Name}
+		if node.UID != "" {
+			subtypes[i].Context["kubernetes-node-uid"] = string(node.UID)
+		}
+	}
+}
+
 func (c *config) resolveClient() (kubernetes.Interface, error) {
 	if c.clientSet != nil {
 		return c.clientSet, nil
 	}
-	cs, _, err := k8sclient.GetKubeClient()
+	cs, _, err := k8sclient.GetKubeClientWithConfig(c.kubeconfigPath)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to get kubernetes client", err)
 	}
