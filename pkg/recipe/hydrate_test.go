@@ -609,3 +609,37 @@ func TestInferenceGatewayOverrideIsDeprecated(t *testing.T) {
 		}
 	})
 }
+
+func TestFillInferenceGateways(t *testing.T) {
+	registry := &ComponentRegistry{byName: map[string]*ComponentConfig{
+		"edge":  {Name: "edge", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "edge-class"}},
+		"other": {Name: "other"},
+	}}
+
+	t.Run("a declaration on any ref leaves every ref as it is", func(t *testing.T) {
+		refs := []ComponentRef{{Name: "other", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "other-class"}}, {Name: "edge"}}
+		got := FillInferenceGateways(registry, refs)
+		if got[0].InferenceGateway == nil || got[0].InferenceGateway.GatewayClass != "other-class" {
+			t.Errorf("other's InferenceGateway = %+v, want its own other-class", got[0].InferenceGateway)
+		}
+		if got[1].InferenceGateway != nil {
+			t.Errorf("edge's InferenceGateway = %+v, want none beside the declared gateway", got[1].InferenceGateway)
+		}
+	})
+
+	t.Run("the result does not alias the input", func(t *testing.T) {
+		refs := []ComponentRef{{Name: "other", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "other-class"}}}
+		got := FillInferenceGateways(nil, refs)
+		got[0].InferenceGateway.GatewayClass = "changed"
+		if refs[0].InferenceGateway.GatewayClass != "other-class" {
+			t.Errorf("input GatewayClass = %q after changing the result, want other-class", refs[0].InferenceGateway.GatewayClass)
+		}
+	})
+
+	t.Run("an undeclared ref takes the registry's declaration", func(t *testing.T) {
+		got := FillInferenceGateways(registry, []ComponentRef{{Name: "edge"}})
+		if got[0].InferenceGateway == nil || got[0].InferenceGateway.GatewayClass != "edge-class" {
+			t.Errorf("InferenceGateway = %+v, want edge-class", got[0].InferenceGateway)
+		}
+	})
+}
