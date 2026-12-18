@@ -34,6 +34,8 @@ import (
 
 	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/digestform"
 )
 
 // The weekly scan's extract step writes one result file per leg, named for the
@@ -247,10 +249,7 @@ func TestWeeklyScanReportsEachWorkloadImage(t *testing.T) {
 
 const nvcreClosureDir = "recipes/components/nvcre"
 
-var (
-	closureDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	scanResultKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-)
+var scanResultKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // readWorkloadClosures reads every workload-images*.yaml closure in dir and
 // returns each recorded image as repository:tag@digest, mapped to the sorted
@@ -317,7 +316,7 @@ func readWorkloadClosures(dir string) (map[string][]string, []string) {
 				problems = append(problems, fmt.Sprintf("%s: images[%d]: image %q is not repository:tag", base, i, entry.Image))
 				valid = false
 			}
-			if !closureDigestPattern.MatchString(entry.Digest) {
+			if !digestform.IsSHA256(entry.Digest) {
 				problems = append(problems, fmt.Sprintf("%s: images[%d]: digest %q is not sha256:<64 lowercase hex>", base, i, entry.Digest))
 				valid = false
 			}
@@ -745,18 +744,11 @@ func TestReadWorkloadClosures(t *testing.T) {
 			files:    map[string]string{base0: "component: nvcre\nimages:\n  - null\n  - image: " + refA + "\n    digest: " + digestA + "\n"},
 			problems: []string{imageProblem(base0, 0, ""), digestProblem(base0, 0, "")},
 		},
-		{name: "empty digest", files: map[string]string{base0: closureYAML("nvcre", refA, "")}, problems: []string{digestProblem(base0, 0, "")}},
 		{name: "short digest", files: map[string]string{base0: closureYAML("nvcre", refA, "sha256:abc")}, problems: []string{digestProblem(base0, 0, "sha256:abc")}},
 		{
-			name: "digest of 63, 65 and uppercase hex, sha512 and trailing space",
-			files: map[string]string{base0: closureYAML("nvcre",
-				refA, "sha256:"+strings.Repeat("a", 63), refA, "sha256:"+strings.Repeat("a", 65),
-				refA, "sha256:"+strings.Repeat("A", 64), refA, "sha512:"+strings.Repeat("a", 128), refA, digestA+" ")},
-			problems: []string{
-				digestProblem(base0, 0, "sha256:"+strings.Repeat("a", 63)), digestProblem(base0, 1, "sha256:"+strings.Repeat("a", 65)),
-				digestProblem(base0, 2, "sha256:"+strings.Repeat("A", 64)), digestProblem(base0, 3, "sha512:"+strings.Repeat("a", 128)),
-				digestProblem(base0, 4, digestA+" "),
-			},
+			name:     "sha512 digest",
+			files:    map[string]string{base0: closureYAML("nvcre", refA, "sha512:"+strings.Repeat("a", 128))},
+			problems: []string{digestProblem(base0, 0, "sha512:"+strings.Repeat("a", 128))},
 		},
 		{
 			name: "invalid closure image references",

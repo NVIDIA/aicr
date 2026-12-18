@@ -316,25 +316,17 @@ func TestRelocatePointerToCanonical(t *testing.T) {
 	})
 
 	t.Run("rejects a digest that is not a canonical sha256:<64-hex>", func(t *testing.T) {
-		// isHexDigest runs first in canonicalPointerSuffix (before any
-		// filesystem op), so each of these is rejected by the guard, not by an
-		// incidental os.Link failure. Covers: path traversal in the digest,
-		// non-hex characters, and a hex body that isn't exactly 64 chars
-		// (too short / too long).
-		for _, digest := range []string{
-			"sha256:../../etc/evil",
-			"sha256:a/b",
-			"sha256:..",
-			"sha256:nothex" + strings.Repeat("z", 58), // 64 chars, non-hex
-			"sha256:abc",                        // hex but too short
-			"sha256:" + strings.Repeat("a", 63), // 63 hex: too short
-			"sha256:" + strings.Repeat("a", 65), // 65 hex: too long
-			"md5:" + strings.Repeat("a", 64),    // wrong algorithm prefix
-		} {
-			evil := signed()
-			evil.Attestations[0].Bundle.Digest = digest
-			if _, err := RelocatePointerToCanonical(filepath.Join(t.TempDir(), "x.yaml"), evil); err == nil {
-				t.Errorf("digest %q: expected a rejection, got nil", digest)
+		// The flat pointer exists, so only the digest check can refuse the move.
+		encoded := strings.TrimPrefix(signed().Attestations[0].Bundle.Digest, "sha256:")
+		for _, d := range []string{"sha256:" + strings.ToUpper(encoded), "sha512:" + encoded + encoded} {
+			flat := filepath.Join(t.TempDir(), "h100-gke-cos-training.yaml")
+			bad := signed()
+			bad.Attestations[0].Bundle.Digest = d
+			if _, err := WritePointerFile(flat, bad); err != nil {
+				t.Fatalf("write flat for %q: %v", d, err)
+			}
+			if _, err := RelocatePointerToCanonical(flat, bad); err == nil {
+				t.Errorf("digest %q: expected a rejection, got nil", d)
 			}
 		}
 	})

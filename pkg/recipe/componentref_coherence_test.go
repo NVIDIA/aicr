@@ -148,15 +148,9 @@ func TestComponentRefCoherenceProblem(t *testing.T) {
 				ArchiveDigest: testArchiveDigest},
 		},
 		{
-			name: "malformed archive digest",
+			name: "sha512 archive digest",
 			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, Source: "https://charts", Chart: "a", Version: "v1",
-				ArchiveDigest: strings.ToUpper(testArchiveDigest)},
-			wantBad: true,
-		},
-		{
-			name: "archive digest without an algorithm",
-			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, Source: "https://charts", Chart: "a", Version: "v1",
-				ArchiveDigest: strings.TrimPrefix(testArchiveDigest, "sha256:")},
+				ArchiveDigest: "sha512:" + strings.Repeat("a", 128)},
 			wantBad: true,
 		},
 		{

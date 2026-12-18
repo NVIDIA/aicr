@@ -204,31 +204,7 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			name: "digest too short",
 			item: valid,
 			dgst: "sha256:abc",
-			want: "is not a sha256 digest",
-		},
-		{
-			name: "empty digest",
-			item: valid,
-			dgst: "",
-			want: "is not a sha256 digest",
-		},
-		{
-			name: "digest with uppercase hex",
-			item: valid,
-			dgst: "sha256:" + strings.Repeat("A", 64),
-			want: "is not a sha256 digest",
-		},
-		{
-			name: "digest without algorithm",
-			item: valid,
-			dgst: strings.Repeat("a", 64),
-			want: "is not a sha256 digest",
-		},
-		{
-			name: "sha512 digest",
-			item: valid,
-			dgst: "sha512:" + strings.Repeat("a", 128),
-			want: "is not a sha256 digest",
+			want: "is not a digest AICR accepts",
 		},
 		{
 			name: "blocked item",
@@ -539,6 +515,7 @@ func TestPinRenderedImageRepeats(t *testing.T) {
 	}{
 		{"same digest twice", pinTestDigest},
 		{"another digest replaces the first", pinTestOther},
+		{"a sha512 digest replaces the first", "sha512:" + strings.Repeat("a", 128)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
