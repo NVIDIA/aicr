@@ -24,9 +24,14 @@
 # Floor = the first stable release containing the required binary change or
 # whose recipe installs the required component. If no stable release meets
 # the requirement yet, use the NEXT release (vX.Y.Z+1, vX.Y+1.0, or vX+1.0.0).
-# `uat-broker compat check` blames each min-release line and rejects an
-# over-high floor, both at PR time and nightly; an under-low floor shows up
-# as a red cell. Delete a row once no scheduled window reaches below it.
+# `uat-broker compat check` blames each min-release line and rejects a floor
+# above the first tag containing that line's commit, both at PR time and
+# nightly. That proves a binary floor, which lands with its change. A
+# recipe-content floor lands after its component shipped, so the check
+# passes it even above the first release whose recipe installs the
+# component: its reason must name that release for the reviewer to verify.
+# An under-low floor shows up as a red cell. Delete a row once no scheduled
+# window reaches below it.
 #
 # Fields (strict: unknown keys fail the parse):
 #   lane         a reservation `cloud` (aws | gcp | azure | kind), which is
@@ -48,8 +53,8 @@ floors:
     min-release: v1.2.0
     reason: >-
       #4083: GKE inference serve requires a Ready AIBOM for the served
-      DynamoGraphDeployment. Earlier releases do not install k8s-aibom
-      in the stock Dynamo recipe.
+      DynamoGraphDeployment. v1.2.0 is the first release whose stock
+      Dynamo recipe installs k8s-aibom (v1.1.2 declines it).
   - lane: aws
     intents: [inference]
     min-release: v1.5.0
