@@ -186,7 +186,9 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 // ManifestRender renders the manifest files a component installs in one
 // release, its pre-manifest files when pre is set. files maps each file the
 // recipe lists to its content, and the result maps each file that deploys to
-// its rendered output; a file the result leaves out installs nothing.
+// its rendered output; a file the result leaves out installs nothing. An
+// error coded ErrCodeInvalidRequest says what the files install cannot be
+// known, and any other error is a failure.
 type ManifestRender func(ref *ComponentRef, pre bool, values map[string]any,
 	files map[string][]byte) (map[string][]byte, error)
 
@@ -200,9 +202,10 @@ type ManifestRender func(ref *ComponentRef, pre bool, values map[string]any,
 // (ManifestRenderInput).
 //
 // A manifest file the data does not hold, files that do not render, and a
-// rendered CRD without a name are errors here, where ValidateCRDOwnership
+// rendered CRD without a name leave the CRDs of that release unknown, which
+// the entry's PreUnknown or PostUnknown says, where ValidateCRDOwnership
 // skips the file: a listing without that file's CRDs would pass for a
-// complete one.
+// complete one. Values that cannot be resolved and a failed read are errors.
 func (r *RecipeResult) ManifestCRDs(ctx context.Context, render ManifestRender) ([]inventory.ManifestCRDs, error) {
 	if r == nil {
 		return nil, nil
@@ -228,25 +231,32 @@ func (r *RecipeResult) ManifestCRDs(ctx context.Context, render ManifestRender) 
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve the values of component "+ref.Name)
 		}
-		pre, err := renderedCRDNames(ctx, provider, ref, true, values, render)
+		pre, preUnknown, err := renderedCRDNames(ctx, provider, ref, true, values, render)
 		if err != nil {
 			return nil, err
 		}
-		post, err := renderedCRDNames(ctx, provider, ref, false, values, render)
+		post, postUnknown, err := renderedCRDNames(ctx, provider, ref, false, values, render)
 		if err != nil {
 			return nil, err
 		}
-		if len(pre)+len(post) == 0 {
+		// A read or render the caller abandoned answers nothing, whatever it
+		// returned.
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+		}
+		if len(pre)+len(post) == 0 && preUnknown == "" && postUnknown == "" {
 			continue
 		}
 		out = append(out, inventory.ManifestCRDs{
 			Component: ref.Name,
 			Namespace: ref.Namespace,
 			// The rule the bundle writer splits a component's folders on.
-			WithChart: ref.Source != "" && ref.Tag == "" && ref.Path == "",
-			ChartOnly: ref.Chart != "" && ref.Source == "",
-			Pre:       pre,
-			Post:      post,
+			WithChart:   ref.Source != "" && ref.Tag == "" && ref.Path == "",
+			ChartOnly:   ref.Chart != "" && ref.Source == "",
+			Pre:         pre,
+			Post:        post,
+			PreUnknown:  preUnknown,
+			PostUnknown: postUnknown,
 		})
 	}
 	return out, nil
@@ -274,54 +284,68 @@ func renderEachManifest(ref *ComponentRef, _ bool, values map[string]any,
 
 // renderedCRDNames returns the CRD names the pre- or post-manifest files of
 // ref install once render renders them, in the order the recipe lists them.
+// A reason they cannot be known comes second, with no names.
 func renderedCRDNames(ctx context.Context, provider DataProvider, ref *ComponentRef, pre bool,
-	values map[string]any, render ManifestRender) ([]string, error) {
+	values map[string]any, render ManifestRender) ([]string, string, error) {
 
 	listed := ref.ManifestFiles
 	if pre {
 		listed = ref.PreManifestFiles
 	}
 	if len(listed) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 	files := make(map[string][]byte, len(listed))
 	for _, file := range listed {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+			return nil, "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
 		}
 		data, found, err := readManifest(ctx, provider, file)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if !found {
-			return nil, errors.NewWithContext(errors.ErrCodeNotFound,
-				fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read against, "+
-					"so the CRDs it installs are unknown", file, ref.Name),
-				map[string]any{ctxKeyFile: file})
+			return nil, fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read "+
+				"against, so the CRDs it installs are unknown", file, ref.Name), nil
 		}
 		files[file] = data
 	}
 	rendered, err := render(ref, pre, values, files)
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"the manifest files of component %s do not render with its values, so the CRDs they install are unknown",
-			ref.Name))
+		var structured *errors.StructuredError
+		if ctx.Err() == nil && stderrors.As(err, &structured) && structured.Code == errors.ErrCodeInvalidRequest {
+			return nil, errorText(structured), nil
+		}
+		return nil, "", errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to render the manifest files of component "+ref.Name)
 	}
-	var out []string
+	var names []string
 	for _, file := range listed {
 		data, deployed := rendered[file]
 		if !deployed {
 			continue
 		}
-		names, err := manifest.CRDNames(data)
+		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read", file, ref.Name),
-				err, map[string]any{ctxKeyFile: file})
+			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+				file, ref.Name, errorText(err)), nil
 		}
-		out = append(out, names...)
+		names = append(names, found...)
 	}
-	return out, nil
+	return names, "", nil
+}
+
+// errorText is err as a reason reads: the message and cause of the first
+// structured error in its chain, without their codes.
+func errorText(err error) string {
+	var structured *errors.StructuredError
+	if !stderrors.As(err, &structured) {
+		return err.Error()
+	}
+	if structured.Cause == nil {
+		return structured.Message
+	}
+	return structured.Message + ": " + errorText(structured.Cause)
 }
 
 // readManifest reads a manifest file. found is false, with no data, for a

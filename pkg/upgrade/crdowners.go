@@ -18,16 +18,17 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"text/tabwriter"
 )
 
 // Reasons a run leaves CRDOwnersReport unchecked: one that refused the
-// at-risk scan, which the check runs with, and three that scanned the cluster
-// all the same. A run that never asked for a cluster gives the at-risk
-// section's reason. The rest are composed as the check runs: a bundle built for
-// another deployer, a manifest file that does not render, a flux release that
-// takes values through valuesFrom, a flux recipe component with no namespace,
-// and a read that failed, which carries its error.
+// at-risk scan, which the check runs with, three that scanned the cluster all
+// the same, one for releases listed under Unchecked and one for CRDs listed
+// under Conflicts, which takes second place when both apply. A run that never
+// asked for a cluster gives the at-risk section's reason. The rest are
+// composed as the check runs: a bundle built for another deployer and a read
+// that failed, which carries its error.
 const (
 	CRDOwnersDeclined       = "the CRD owner check runs with the at-risk scan, which was explicitly turned off"
 	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
@@ -35,6 +36,10 @@ const (
 	CRDOwnersBundleNoRecord = "the target bundle has no bundle-info.yaml, so the release each of its " +
 		"manifest files installs from is unknown. It was built before build-record stamping; rebuild " +
 		"it with a current AICR to include this check"
+	CRDOwnersPartial = "the CRDs some releases install from manifest files are unknown, so the check covers " +
+		"only the others; each one is listed under unchecked with its reason"
+	CRDOwnersConflicting = "the target installs some CRDs from more than one release; each is listed under " +
+		"conflicts, and none of them was compared"
 )
 
 // CRDOwnersReport is the advisory check of the CustomResourceDefinitions the
@@ -47,8 +52,9 @@ const (
 //
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, read from each file's render, not
-// those an upstream chart or a Kustomize build carries. A manifest file that
-// does not render leaves the check unrun, as does a flux release that takes
+// those an upstream chart or a Kustomize build carries. A release whose CRDs
+// cannot be known is listed under Unchecked and the others are still
+// compared: one whose manifest files do not render, a flux release that takes
 // values through valuesFrom, from a ConfigMap or Secret that helm-controller
 // reads only when it reconciles the release, and a flux recipe component with
 // no namespace, which helm-controller renders in the bundle's Flux namespace,
@@ -62,12 +68,52 @@ type CRDOwnersReport struct {
 	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
 
 	// Expected is how many CRDs the target installs from manifest files, and
-	// Installed how many of those the cluster already holds. A CRD that is
-	// not installed has no owner to disagree with.
+	// Installed how many of those the cluster already holds; when not Checked,
+	// only of the CRDs compared. A CRD that is not installed has no owner to
+	// disagree with.
 	Expected  int `json:"expected" yaml:"expected"`
 	Installed int `json:"installed" yaml:"installed"`
 
+	// Findings are found among the CRDs compared, so they stand when Reason
+	// is CRDOwnersPartial or CRDOwnersConflicting.
 	Findings []CRDOwnerFinding `json:"findings,omitempty" yaml:"findings,omitempty"`
+
+	// Unchecked is the releases whose CRDs could not be known. Any of them may
+	// install a CRD a finding or a conflict names.
+	Unchecked []CRDOwnersGap `json:"unchecked,omitempty" yaml:"unchecked,omitempty"`
+
+	// Conflicts is the CRDs the target installs from more than one release.
+	// They are not compared: Helm records one owning release per object, so
+	// whichever release installs second fails Helm's ownership check or, where
+	// the deployer takes ownership, takes the CRD from the first.
+	Conflicts []CRDOwnerConflict `json:"conflicts,omitempty" yaml:"conflicts,omitempty"`
+}
+
+// CRDOwnerRelease is a release the target installs manifest files from.
+type CRDOwnerRelease struct {
+	Component string `json:"component" yaml:"component"`
+
+	// Release and Namespace are the Helm release and the namespace it
+	// installs into.
+	Release   string `json:"release" yaml:"release"`
+	Namespace string `json:"namespace" yaml:"namespace"`
+}
+
+// CRDOwnersGap is a release whose CRDs could not be known. Namespace is empty
+// for a component with no namespace, and Release too under flux, where
+// helm-controller names the release from the bundle's Flux namespace.
+type CRDOwnersGap struct {
+	Component string `json:"component" yaml:"component"`
+	Release   string `json:"release,omitempty" yaml:"release,omitempty"`
+	Namespace string `json:"namespace,omitempty" yaml:"namespace,omitempty"`
+	Reason    string `json:"reason" yaml:"reason"`
+}
+
+// CRDOwnerConflict is a CRD the target installs from more than one release.
+type CRDOwnerConflict struct {
+	Name string `json:"name" yaml:"name"`
+
+	InstalledFrom []CRDOwnerRelease `json:"installedFrom" yaml:"installedFrom"`
 }
 
 // CRDOwnerFinding is an installed CRD whose ownership metadata does not name
@@ -93,6 +139,11 @@ type CRDOwnerFinding struct {
 func (c *CRDOwnersReport) clone() CRDOwnersReport {
 	out := *c
 	out.Findings = slices.Clone(c.Findings)
+	out.Unchecked = slices.Clone(c.Unchecked)
+	out.Conflicts = slices.Clone(c.Conflicts)
+	for i := range out.Conflicts {
+		out.Conflicts[i].InstalledFrom = slices.Clone(c.Conflicts[i].InstalledFrom)
+	}
 
 	return out
 }
@@ -105,6 +156,22 @@ const (
 
 	crdOwnersClean = "Nothing changes hands: every one of them that is installed belongs to the release " +
 		"the target installs it from."
+
+	crdOwnersPartlyClean = "No CRD compared changes hands, but this is not a clean result: a release " +
+		"listed above may install one that does."
+
+	crdOwnersOthersClean = "No other CRD changes hands: every other one that is installed belongs to the " +
+		"release the target installs it from."
+
+	crdOwnersPartial = "Partly checked. The CRDs these releases install from manifest files are unknown, so " +
+		"what follows covers only the others. Resolve each reason and run the check again before you act " +
+		"on it:"
+
+	crdOwnersConflict = "The target installs each of these from more than one release. Helm records one " +
+		"owning release per object, so whichever release installs second fails Helm's ownership check or, " +
+		"where the deployer takes ownership, takes the CRD from the first. Hand none of them over: fix the " +
+		"target first, by enabling only one of the components or dropping the file that carries the CRD " +
+		"from one of them."
 
 	crdOwnersKeep = "Keep it: make sure each one carries helm.sh/resource-policy=keep. When the release " +
 		"under OWNED BY is upgraded to a version without the CRD, Helm deletes it with every object of " +
@@ -138,39 +205,73 @@ func writeCRDOwners(w io.Writer, ew *errWriter, c *CRDOwnersReport) error {
 	writeParagraph(ew, "  ", crdOwnersIntro)
 	ew.println("")
 
-	if !c.Checked {
+	if !c.Checked && len(c.Unchecked)+len(c.Conflicts) == 0 {
 		writeParagraph(ew, "  ", "not checked: "+c.Reason)
 		ew.println("")
 
 		return nil
 	}
-	writeParagraph(ew, "  ", fmt.Sprintf("%s in the target's manifest files, %d installed on the cluster.",
-		plural(c.Expected, "CRD", "CRDs"), c.Installed))
+	if len(c.Unchecked) > 0 {
+		writeParagraph(ew, "  ", crdOwnersPartial)
+		ew.println("")
+		for _, gap := range c.Unchecked {
+			release := "release unknown"
+			if gap.Release != "" || gap.Namespace != "" {
+				release = releaseCell(gap.Namespace, gap.Release)
+			}
+			writeParagraph(ew, "    ", fmt.Sprintf("%s, %s: %s", gap.Component, release, gap.Reason))
+		}
+		ew.println("")
+	}
+	counted := "%s in the target's manifest files, %d installed on the cluster."
+	if len(c.Unchecked)+len(c.Conflicts) > 0 {
+		counted = "%s from the target's manifest files compared with the cluster, %d of them installed there."
+	}
+	writeParagraph(ew, "  ", fmt.Sprintf(counted, plural(c.Expected, "CRD", "CRDs"), c.Installed))
 	ew.println("")
+	if len(c.Conflicts) > 0 {
+		var rows [][]string
+		for _, conflict := range c.Conflicts {
+			for i, from := range conflict.InstalledFrom {
+				name := escapeControlChars(conflict.Name)
+				if i > 0 {
+					name = ""
+				}
+				rows = append(rows, []string{name, tableCell(from.Component), releaseCell(from.Namespace, from.Release)})
+			}
+		}
+		if err := writeCRDTable(w, []string{"CRD", "COMPONENT", "INSTALLED FROM"}, rows); err != nil {
+			return err
+		}
+		ew.println("")
+		writeParagraph(ew, "  ", crdOwnersConflict)
+		ew.println("")
+	}
 	if len(c.Findings) == 0 {
-		writeParagraph(ew, "  ", crdOwnersClean)
+		switch {
+		case len(c.Unchecked) > 0:
+			writeParagraph(ew, "  ", crdOwnersPartlyClean)
+		case len(c.Conflicts) > 0:
+			writeParagraph(ew, "  ", crdOwnersOthersClean)
+		default:
+			writeParagraph(ew, "  ", crdOwnersClean)
+		}
 		ew.println("")
 
 		return nil
 	}
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	rows := &errWriter{w: tw}
-	rows.println("  COMPONENT\tCRD\tOWNED BY\tINSTALLED FROM")
-	rows.println("  ---------\t---\t--------\t--------------")
+	rows := make([][]string, 0, len(c.Findings))
 	for _, f := range c.Findings {
 		owner := crdOwnersNoOwner
 		if f.LiveRelease != "" || f.LiveNamespace != "" {
 			owner = releaseCell(f.LiveNamespace, f.LiveRelease)
 		}
-		rows.printf("  %s\t%s\t%s\t%s\n", tableCell(f.Component), escapeControlChars(f.Name),
-			owner, releaseCell(f.Namespace, f.Release))
+		rows = append(rows, []string{tableCell(f.Component), escapeControlChars(f.Name),
+			owner, releaseCell(f.Namespace, f.Release)})
 	}
-	if rows.err != nil {
-		return wrapTableErr(rows.err)
-	}
-	if err := tw.Flush(); err != nil {
-		return wrapTableErr(err)
+	if err := writeCRDTable(w, []string{"COMPONENT", "CRD", "OWNED BY", "INSTALLED FROM"}, rows); err != nil {
+		return err
 	}
 	ew.println("")
 	writeParagraph(ew, "  ", fmt.Sprintf("%s owned by something else. Before applying:",
@@ -182,6 +283,27 @@ func writeCRDOwners(w io.Writer, ew *errWriter, c *CRDOwnersReport) error {
 	ew.println("")
 	writeParagraph(ew, "  ", crdOwnersUninstall)
 	ew.println("")
+
+	return nil
+}
+
+// writeCRDTable writes rows of escaped cells under header, aligned.
+func writeCRDTable(w io.Writer, header []string, rows [][]string) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	out := &errWriter{w: tw}
+	rules := make([]string, len(header))
+	for i, h := range header {
+		rules[i] = strings.Repeat("-", len(h))
+	}
+	for _, row := range append([][]string{header, rules}, rows...) {
+		out.println("  " + strings.Join(row, "\t"))
+	}
+	if out.err != nil {
+		return wrapTableErr(out.err)
+	}
+	if err := tw.Flush(); err != nil {
+		return wrapTableErr(err)
+	}
 
 	return nil
 }

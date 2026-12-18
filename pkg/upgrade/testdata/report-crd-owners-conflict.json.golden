@@ -1,0 +1,47 @@
+{
+  "from": "cluster",
+  "to": "recipe.yaml",
+  "deployer": "helm",
+  "objectNamesCompared": false,
+  "components": [],
+  "summary": {
+    "components": 0,
+    "failing": 0
+  },
+  "atRisk": {
+    "scanned": true
+  },
+  "crdOwners": {
+    "checked": false,
+    "reason": "the target installs some CRDs from more than one release; each is listed under conflicts, and none of them was compared",
+    "expected": 1,
+    "installed": 1,
+    "findings": [
+      {
+        "name": "httproutes.gateway.networking.k8s.io",
+        "component": "gateway-api-crds",
+        "release": "gateway-api-crds",
+        "namespace": "gateway-api-system",
+        "liveRelease": "old",
+        "liveNamespace": "old-system"
+      }
+    ],
+    "conflicts": [
+      {
+        "name": "gateways.gateway.networking.k8s.io",
+        "installedFrom": [
+          {
+            "component": "gateway-api-crds",
+            "release": "gateway-api-crds",
+            "namespace": "gateway-api-system"
+          },
+          {
+            "component": "agentgateway-crds",
+            "release": "agentgateway-crds-post",
+            "namespace": "agentgateway-system"
+          }
+        ]
+      }
+    ]
+  }
+}

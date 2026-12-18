@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -80,14 +81,35 @@ type ManifestCRDs struct {
 	// and manifestFiles.
 	Pre  []string
 	Post []string
+
+	// PreUnknown and PostUnknown say why the CRDs of the pre-manifest or
+	// manifest files could not be read, and are empty when they were. Pre or
+	// Post is then empty too, since it would list them short.
+	PreUnknown  string
+	PostUnknown string
+}
+
+// UnknownRelease is a release whose manifest files' CRDs could not be read.
+type UnknownRelease struct {
+	Component string
+
+	// Release and Namespace are the release and the namespace it installs
+	// into. Namespace is empty for a component with no namespace, and Release
+	// too under flux, where helm-controller names the release from the
+	// bundle's Flux namespace.
+	Release   string
+	Namespace string
+
+	Reason string
 }
 
 // CRDOwners returns the Helm release d installs each CRD in comps from, in
-// the order given with Pre ahead of Post. ok is false when d writes no Helm
-// release, since nothing then reads a CRD's ownership metadata.
-func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, ok bool) {
+// the order given with Pre ahead of Post, and each release whose CRDs could
+// not be read, in the same order. ok is false when d writes no Helm release,
+// since nothing then reads a CRD's ownership metadata.
+func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, unknown []UnknownRelease, ok bool) {
 	if _, ok = HelmReleaseName(d, "", ""); !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	for _, c := range comps {
 		post := c.Component
@@ -97,15 +119,24 @@ func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, ok bool) {
 		for _, phase := range []struct {
 			folder string
 			crds   []string
-		}{{c.Component + nameSeparator + folderPhasePre, c.Pre}, {post, c.Post}} {
-			release, _ := HelmReleaseName(d, phase.folder, c.Namespace)
+			reason string
+		}{{c.Component + nameSeparator + folderPhasePre, c.Pre, c.PreUnknown}, {post, c.Post, c.PostUnknown}} {
+			var release string
+			if c.Namespace != "" || d != DeployerFlux {
+				release, _ = HelmReleaseName(d, phase.folder, c.Namespace)
+			}
+			if phase.reason != "" {
+				unknown = append(unknown, UnknownRelease{Component: c.Component, Release: release,
+					Namespace: c.Namespace, Reason: phase.reason})
+				continue
+			}
 			for _, name := range phase.crds {
 				owners = append(owners, CRDOwner{Name: name, Component: c.Component, Release: release, Namespace: c.Namespace})
 			}
 		}
 	}
 
-	return owners, true
+	return owners, unknown, true
 }
 
 // CRDOwnersOptions is one read of the cluster's CRD owners.
@@ -120,14 +151,31 @@ type CRDOwnersOptions struct {
 
 // CRDOwnersResult is what the read looked at and what it found.
 type CRDOwnersResult struct {
-	// Installed is how many of the requested owners name a CRD the cluster
-	// holds, which separates "checked and clean" from "none of them is
-	// installed here".
+	// Compared is how many requested CRDs were compared with the cluster:
+	// each one once, however often it was requested, and none in Conflicts.
+	Compared int
+
+	// Installed is how many of the compared CRDs the cluster holds, which
+	// separates "checked and clean" from "none of them is installed here".
 	Installed int
 
-	// Findings is one entry per requested owner whose CRD something else
-	// holds, in request order.
+	// Findings is one entry per compared CRD that something else holds, in
+	// request order.
 	Findings []CRDOwnerMismatch
+
+	// Conflicts is the CRDs requested from more than one release, in request
+	// order. They are not compared: Helm records one owning release per
+	// object, so no owner the cluster could name satisfies every release that
+	// installs the CRD, and handing it to one leaves the others failing.
+	Conflicts []CRDOwnerConflict
+}
+
+// CRDOwnerConflict is a CRD requested from more than one release.
+type CRDOwnerConflict struct {
+	Name string
+
+	// Owners is one requested owner per release, in request order.
+	Owners []CRDOwner
 }
 
 // CRDOwnerMismatch is an installed CRD whose ownership metadata does not
@@ -145,13 +193,16 @@ type CRDOwnerMismatch struct {
 // ScanCRDOwners reports the installed CRDs that carry other ownership
 // metadata than the release opts names for them. Installing such a release
 // fails Helm's ownership check on each one unless the deployer has Helm take
-// ownership. A CRD the cluster does not hold is not a finding.
+// ownership. A CRD the cluster does not hold is not a finding, and a CRD
+// opts names more than one release for is a conflict, read before and
+// instead of the cluster.
 func ScanCRDOwners(ctx context.Context, opts CRDOwnersOptions) (CRDOwnersResult, error) {
-	if len(opts.Owners) == 0 {
-		return CRDOwnersResult{}, nil
-	}
 	if err := validateCRDOwners(opts.Owners); err != nil {
 		return CRDOwnersResult{}, err
+	}
+	compare, conflicts := splitCRDOwners(opts.Owners)
+	if len(compare) == 0 {
+		return CRDOwnersResult{Conflicts: conflicts}, nil
 	}
 
 	_, restConfig, err := k8sclient.GetKubeClientWithConfig(opts.Kubeconfig)
@@ -167,12 +218,13 @@ func ScanCRDOwners(ctx context.Context, opts CRDOwnersOptions) (CRDOwnersResult,
 }
 
 // scanCRDOwners is ScanCRDOwners with the client supplied.
-func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDOwner) (CRDOwnersResult, error) {
-	if len(owners) == 0 {
-		return CRDOwnersResult{}, nil
-	}
-	if err := validateCRDOwners(owners); err != nil {
+func scanCRDOwners(ctx context.Context, client metadata.Interface, requested []CRDOwner) (CRDOwnersResult, error) {
+	if err := validateCRDOwners(requested); err != nil {
 		return CRDOwnersResult{}, err
+	}
+	owners, conflicts := splitCRDOwners(requested)
+	if len(owners) == 0 {
+		return CRDOwnersResult{Conflicts: conflicts}, nil
 	}
 
 	wanted := make(map[string]struct{}, len(owners))
@@ -203,7 +255,7 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 			"restart", restarts+1, "limit", defaults.CRDOwnersListRestarts)
 	}
 
-	var out CRDOwnersResult
+	out := CRDOwnersResult{Compared: len(owners), Conflicts: conflicts}
 	for _, owner := range owners {
 		crd, installed := live[owner.Name]
 		if !installed {
@@ -220,6 +272,37 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 	}
 
 	return out, nil
+}
+
+// splitCRDOwners returns the first requested owner of each CRD requested from
+// one release, and each CRD requested from several as a conflict, both in
+// request order. An owner repeating an earlier one's release is dropped,
+// whichever component it names, since Helm checks the release alone.
+func splitCRDOwners(requested []CRDOwner) (owners []CRDOwner, conflicts []CRDOwnerConflict) {
+	type destination struct{ release, namespace string }
+	byName := make(map[string][]CRDOwner)
+	var order []string
+	for _, owner := range requested {
+		seen := byName[owner.Name]
+		if seen == nil {
+			order = append(order, owner.Name)
+		}
+		if !slices.ContainsFunc(seen, func(o CRDOwner) bool {
+			return destination{o.Release, o.Namespace} == destination{owner.Release, owner.Namespace}
+		}) {
+
+			byName[owner.Name] = append(seen, owner)
+		}
+	}
+	for _, name := range order {
+		if distinct := byName[name]; len(distinct) > 1 {
+			conflicts = append(conflicts, CRDOwnerConflict{Name: name, Owners: distinct})
+			continue
+		}
+		owners = append(owners, byName[name][0])
+	}
+
+	return owners, conflicts
 }
 
 // listCRDs reads the cluster's CRDs named in wanted from one snapshot of the

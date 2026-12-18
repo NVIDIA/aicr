@@ -1422,6 +1422,9 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		want     []inventory.ManifestCRDs
 		wantCode errors.ErrorCode
 		wantText string
+		// wantUnknown is text each unknown reason in want holds; want gives
+		// the reasons as "?".
+		wantUnknown string
 		// unbound leaves the result without a data provider, as one built
 		// outside recipe resolution is.
 		unbound bool
@@ -1456,20 +1459,23 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		},
 		{
 			// Resolution tolerates the gap; a listing that left the file's
-			// CRDs out would let a caller report them as checked.
+			// CRDs out would let a caller report them as checked. The other
+			// phase is still read.
 			name: "a manifest file the data does not hold",
 			ctx:  context.Background(),
 			refs: []ComponentRef{{Name: "gone", Namespace: "gone-system",
-				ManifestFiles: []string{"a.yaml", "missing.yaml"}}},
-			wantCode: errors.ErrCodeNotFound,
-			wantText: "missing.yaml",
+				PreManifestFiles: []string{"pre.yaml"}, ManifestFiles: []string{"a.yaml", "missing.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "gone", Namespace: "gone-system",
+				Pre: []string{"early.example.io"}, PostUnknown: "?"}},
+			wantUnknown: "missing.yaml",
 		},
 		{
-			name:     "a pre-manifest file the data does not hold",
-			ctx:      context.Background(),
-			refs:     []ComponentRef{{Name: "gone", Namespace: "gone-system", PreManifestFiles: []string{"missing.yaml"}}},
-			wantCode: errors.ErrCodeNotFound,
-			wantText: "component gone",
+			name: "a pre-manifest file the data does not hold",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "gone", Namespace: "gone-system", PreManifestFiles: []string{"missing.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "gone", Namespace: "gone-system",
+				PreUnknown: "?"}},
+			wantUnknown: "component gone",
 		},
 		{
 			// Rendering without the component's values would read a gated
@@ -1543,18 +1549,26 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		{
 			// A guess at what a failing template would install could pass for
 			// a complete listing.
-			name:     "a template that calls fail",
-			ctx:      context.Background(),
-			refs:     []ComponentRef{{Name: "failing", ManifestFiles: []string{"failing.yaml"}}},
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantText: "failing.yaml",
+			name: "a template that calls fail",
+			ctx:  context.Background(),
+			refs: []ComponentRef{
+				{Name: "failing", ManifestFiles: []string{"failing.yaml"}},
+				{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
+					ManifestFiles: []string{"b.yaml"}},
+			},
+			want: []inventory.ManifestCRDs{
+				{Component: "failing", PostUnknown: "?"},
+				{Component: "with-chart", Namespace: "chart-system", WithChart: true,
+					Post: []string{"backends.example.io"}},
+			},
+			wantUnknown: "failing.yaml",
 		},
 		{
-			name:     "a CRD that renders without a name",
-			ctx:      context.Background(),
-			refs:     []ComponentRef{{Name: "nameless", ManifestFiles: []string{"nameless-crd.yaml"}}},
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantText: "nameless-crd.yaml",
+			name:        "a CRD that renders without a name",
+			ctx:         context.Background(),
+			refs:        []ComponentRef{{Name: "nameless", ManifestFiles: []string{"nameless-crd.yaml"}}},
+			want:        []inventory.ManifestCRDs{{Component: "nameless", PostUnknown: "?"}},
+			wantUnknown: "nameless-crd.yaml",
 		},
 		{
 			name: "a templated file that names no CRD",
@@ -1565,11 +1579,11 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 				Post: []string{"backends.example.io"}}},
 		},
 		{
-			name:     "a CRD whose name cannot be read",
-			ctx:      context.Background(),
-			refs:     []ComponentRef{{Name: "broken", ManifestFiles: []string{"broken.yaml"}}},
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantText: "broken.yaml",
+			name:        "a CRD whose name cannot be read",
+			ctx:         context.Background(),
+			refs:        []ComponentRef{{Name: "broken", ManifestFiles: []string{"broken.yaml"}}},
+			want:        []inventory.ManifestCRDs{{Component: "broken", PostUnknown: "?"}},
+			wantUnknown: "broken.yaml",
 		},
 		{
 			// No bound provider reads the embedded catalog, where a recipe's
@@ -1604,10 +1618,62 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}
+			for i := range got {
+				for _, reason := range []*string{&got[i].PreUnknown, &got[i].PostUnknown} {
+					if *reason == "" {
+						continue
+					}
+					if !strings.Contains(*reason, tt.wantUnknown) || strings.HasPrefix(*reason, "[") {
+						t.Errorf("%s unknown reason = %q, want it to name %q without an error code",
+							got[i].Component, *reason, tt.wantUnknown)
+					}
+					*reason = "?"
+				}
+			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ManifestCRDs() = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestManifestCRDsFailsOnARenderError keeps a render error other than an
+// unknown answer, here a read the renderer could not make, from passing for
+// one: it fails the listing.
+func TestManifestCRDsFailsOnARenderError(t *testing.T) {
+	result := &RecipeResult{ComponentRefs: []ComponentRef{{Name: "a", Namespace: "a-system",
+		ManifestFiles: []string{"a.yaml"}}}}
+	result.BindDataProvider(providertest.NewMap(map[string][]byte{"a.yaml": []byte(crdDoc("gateways.example.io"))}))
+	render := func(*ComponentRef, bool, map[string]any, map[string][]byte) (map[string][]byte, error) {
+		return nil, errors.New(errors.ErrCodeInternal, "renderer broke")
+	}
+
+	_, err := result.ManifestCRDs(context.Background(), render)
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "renderer broke")
+
+	// An unknown answer given once the caller has given up is that, not an
+	// unknown release.
+	ctx, cancel := context.WithCancel(context.Background())
+	unknown := func(*ComponentRef, bool, map[string]any, map[string][]byte) (map[string][]byte, error) {
+		cancel()
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "does not render")
+	}
+	comps, err := result.ManifestCRDs(ctx, unknown)
+	if err == nil {
+		t.Errorf("ManifestCRDs() after cancel = %+v, want an error, not a release left unknown", comps)
+	}
+
+	// Nor is a render that succeeds once the caller has given up and leaves a
+	// CRD without a name.
+	ctx, cancel = context.WithCancel(context.Background())
+	nameless := func(*ComponentRef, bool, map[string]any, map[string][]byte) (map[string][]byte, error) {
+		cancel()
+		return map[string][]byte{"a.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n")}, nil
+	}
+	comps, err = result.ManifestCRDs(ctx, nameless)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("ManifestCRDs() after cancel = %+v, %v, want the abort reported as canceled", comps, err)
 	}
 }
 
@@ -1632,8 +1698,14 @@ func TestEveryLeafManifestCRDsRender(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildRecipeResult(%s): %v", name, err)
 			}
-			if _, err := result.ManifestCRDs(ctx, nil); err != nil {
-				t.Errorf("ManifestCRDs(%s): %v", name, err)
+			comps, err := result.ManifestCRDs(ctx, nil)
+			if err != nil {
+				t.Fatalf("ManifestCRDs(%s): %v", name, err)
+			}
+			for _, c := range comps {
+				if c.PreUnknown != "" || c.PostUnknown != "" {
+					t.Errorf("ManifestCRDs(%s) %s: %q %q", name, c.Component, c.PreUnknown, c.PostUnknown)
+				}
 			}
 		})
 	}

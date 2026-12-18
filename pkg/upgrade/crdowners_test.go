@@ -61,6 +61,92 @@ func crdOwnersCleanReport(t *testing.T) *Report {
 	})
 }
 
+// crdOwnersPartialReport is a check that compared some releases and could not
+// read two others: its finding stands, and the section must not read clean.
+func crdOwnersPartialReport(t *testing.T) *Report {
+	t.Helper()
+	return NewReport(nil, ReportOptions{
+		From:     "cluster",
+		To:       "./bundles-v0.18.0",
+		Deployer: "flux",
+		AtRisk:   &AtRiskReport{Scanned: true},
+		CRDOwners: &CRDOwnersReport{
+			Reason:    CRDOwnersPartial,
+			Expected:  3,
+			Installed: 1,
+			Findings: []CRDOwnerFinding{
+				{Name: "gateways.gateway.networking.k8s.io", Component: "gateway-api-crds",
+					Release: "gateway-api-system-gateway-api-crds", Namespace: "gateway-api-system",
+					LiveRelease: "agentgateway-system-agentgateway-crds-post", LiveNamespace: "agentgateway-system"},
+			},
+			Unchecked: []CRDOwnersGap{
+				{Component: "dynamo-platform", Release: "dynamo-system-dynamo-platform-post",
+					Namespace: "dynamo-system", Reason: "release dynamo-platform-post takes values through spec.valuesFrom"},
+				{Component: "loose", Reason: "component loose sets no namespace"},
+			},
+		},
+	})
+}
+
+// crdOwnersPartialCleanReport compared every release it could read and found
+// nothing, which is still not a clean answer.
+func crdOwnersPartialCleanReport(t *testing.T) *Report {
+	t.Helper()
+	report := crdOwnersPartialReport(t)
+	report.CRDOwners.Findings = nil
+	report.CRDOwners.Unchecked = report.CRDOwners.Unchecked[:1]
+
+	return report
+}
+
+// crdOwnersConflictReport is a target that installs one CRD from two releases
+// beside one ordinary finding.
+func crdOwnersConflictReport(t *testing.T) *Report {
+	t.Helper()
+	return NewReport(nil, ReportOptions{
+		From:     "cluster",
+		To:       "recipe.yaml",
+		Deployer: "helm",
+		AtRisk:   &AtRiskReport{Scanned: true},
+		CRDOwners: &CRDOwnersReport{
+			Reason:    CRDOwnersConflicting,
+			Expected:  1,
+			Installed: 1,
+			Findings: []CRDOwnerFinding{
+				{Name: "httproutes.gateway.networking.k8s.io", Component: "gateway-api-crds",
+					Release: "gateway-api-crds", Namespace: "gateway-api-system",
+					LiveRelease: "old", LiveNamespace: "old-system"},
+			},
+			Conflicts: []CRDOwnerConflict{{Name: "gateways.gateway.networking.k8s.io", InstalledFrom: []CRDOwnerRelease{
+				{Component: "gateway-api-crds", Release: "gateway-api-crds", Namespace: "gateway-api-system"},
+				{Component: "agentgateway-crds", Release: "agentgateway-crds-post", Namespace: "agentgateway-system"},
+			}}},
+		},
+	})
+}
+
+// crdOwnersConflictOnlyReport is a conflict beside CRDs that are all clean,
+// which still must not read clean.
+func crdOwnersConflictOnlyReport(t *testing.T) *Report {
+	t.Helper()
+	report := crdOwnersConflictReport(t)
+	report.CRDOwners.Findings = nil
+
+	return report
+}
+
+// crdOwnersPartialConflictReport has both a release it could not read and a
+// conflict among the others.
+func crdOwnersPartialConflictReport(t *testing.T) *Report {
+	t.Helper()
+	report := crdOwnersConflictReport(t)
+	report.CRDOwners.Reason = CRDOwnersPartial
+	report.CRDOwners.Findings = nil
+	report.CRDOwners.Unchecked = []CRDOwnersGap{{Component: "loose", Reason: "component loose sets no namespace"}}
+
+	return report
+}
+
 // crdOwnersNotCheckedReport is a run that scanned the cluster and still could
 // not make this check, which the section has to say for itself.
 func crdOwnersNotCheckedReport(t *testing.T) *Report {
@@ -146,11 +232,23 @@ func TestNewReportCopiesCRDOwners(t *testing.T) {
 	t.Parallel()
 
 	given := &CRDOwnersReport{Checked: true, Expected: 1, Installed: 1,
-		Findings: []CRDOwnerFinding{{Name: "widgets.example.io", Component: "a", Release: "a", Namespace: "a-system"}}}
+		Findings:  []CRDOwnerFinding{{Name: "widgets.example.io", Component: "a", Release: "a", Namespace: "a-system"}},
+		Unchecked: []CRDOwnersGap{{Component: "b", Reason: "unknown"}},
+		Conflicts: []CRDOwnerConflict{{Name: "gadgets.example.io",
+			InstalledFrom: []CRDOwnerRelease{{Component: "c", Release: "c", Namespace: "c-system"}}}},
+	}
 	report := NewReport(nil, ReportOptions{CRDOwners: given})
 	given.Findings[0].Name = "changed"
+	given.Unchecked[0].Component = "changed"
+	given.Conflicts[0].InstalledFrom[0].Release = "changed"
 	if got := report.CRDOwners.Findings[0].Name; got != "widgets.example.io" {
 		t.Errorf("report finding = %q, want the report to own its findings", got)
+	}
+	if got := report.CRDOwners.Unchecked[0].Component; got != "b" {
+		t.Errorf("report gap = %q, want the report to own its gaps", got)
+	}
+	if got := report.CRDOwners.Conflicts[0].InstalledFrom[0].Release; got != "c" {
+		t.Errorf("report conflict release = %q, want the report to own its conflicts", got)
 	}
 }
 

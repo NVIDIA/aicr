@@ -50,9 +50,9 @@ func TestCRDOwnersNameTheReleaseFluxEmits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}
-			owners, ok := inventory.CRDOwners(inventory.DeployerFlux, comps)
-			if !ok || len(owners) != 1 {
-				t.Fatalf("CRDOwners() = %+v, %v, want one owner", owners, ok)
+			owners, unknown, ok := inventory.CRDOwners(inventory.DeployerFlux, comps)
+			if !ok || len(owners) != 1 || unknown != nil {
+				t.Fatalf("CRDOwners() = %+v, %+v, %v, want one owner", owners, unknown, ok)
 			}
 
 			emitted := terminalReleaseNameFor(ref, map[string]map[string][]byte{ref.Name: files})

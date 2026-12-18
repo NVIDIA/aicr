@@ -139,12 +139,13 @@ func TestScanCRDOwnersFindingsFollowRequestOrder(t *testing.T) {
 
 	routes := CRDOwner{Name: "httproutes.gateway.networking.k8s.io", Component: "gateway-api-crds",
 		Release: "gateway-api-crds", Namespace: "gateway-api-system"}
-	second := gatewayOwner()
-	second.Component, second.Release = "example-crds", "example-crds"
+	second := CRDOwner{Name: "widgets.example.io", Component: "example-crds",
+		Release: "example-crds", Namespace: "gateway-api-system"}
 	owners := []CRDOwner{routes, gatewayOwner(), second}
 	client := scanClient(
 		helmOwnedCRD(gatewayOwner().Name, "old", "old-system"),
 		helmOwnedCRD(routes.Name, "old", "old-system"),
+		helmOwnedCRD(second.Name, "old", "old-system"),
 	)
 
 	got, err := scanCRDOwners(t.Context(), client, owners)
@@ -160,6 +161,47 @@ func TestScanCRDOwnersFindingsFollowRequestOrder(t *testing.T) {
 	}
 	if got.Installed != len(owners) {
 		t.Errorf("Installed = %d, want one per owner, %d", got.Installed, len(owners))
+	}
+}
+
+// TestScanCRDOwnersSetsAsideConflictingDestinations keeps a CRD the request
+// installs from two releases out of the findings, since no single owner
+// satisfies both, and compares an owner requested twice once.
+func TestScanCRDOwnersSetsAsideConflictingDestinations(t *testing.T) {
+	t.Parallel()
+
+	first := gatewayOwner()
+	second := gatewayOwner()
+	second.Component, second.Release = "example-crds", "example-crds"
+	sameRelease := gatewayOwner()
+	sameRelease.Component = "gateway-api-crds-again"
+	routes := CRDOwner{Name: "httproutes.gateway.networking.k8s.io", Component: "gateway-api-crds",
+		Release: "gateway-api-crds", Namespace: "gateway-api-system"}
+	client := scanClient(
+		helmOwnedCRD(first.Name, "old", "old-system"),
+		helmOwnedCRD(routes.Name, "old", "old-system"),
+	)
+
+	got, err := scanCRDOwners(t.Context(), client, []CRDOwner{first, routes, second, sameRelease, routes})
+	if err != nil {
+		t.Fatalf("scanCRDOwners() error = %v", err)
+	}
+	want := CRDOwnersResult{
+		Compared:  1,
+		Installed: 1,
+		Findings:  []CRDOwnerMismatch{{CRDOwner: routes, LiveRelease: "old", LiveNamespace: "old-system"}},
+		Conflicts: []CRDOwnerConflict{{Name: first.Name, Owners: []CRDOwner{first, second}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("scanCRDOwners() =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// With every CRD in conflict nothing is left to compare, so no cluster
+	// is read, here through a kubeconfig that does not exist.
+	got, err = ScanCRDOwners(t.Context(),
+		CRDOwnersOptions{Kubeconfig: "/nonexistent/kubeconfig", Owners: []CRDOwner{first, second}})
+	if err != nil || got.Compared != 0 || len(got.Conflicts) != 1 {
+		t.Errorf("ScanCRDOwners() of conflicts only = %+v, %v, want the conflict and no read", got, err)
 	}
 }
 
@@ -280,22 +322,25 @@ func TestScanCRDOwnersFailsWhenCRDsAreNotServed(t *testing.T) {
 
 // Installed counts what Expected counts, so the two agree when nothing is
 // missing even if one CRD was asked about twice.
-func TestScanCRDOwnersCountsInstalledPerOwner(t *testing.T) {
+// TestScanCRDOwnersCountsInstalledOfCompared counts each compared CRD the
+// cluster holds once, however often it was requested.
+func TestScanCRDOwnersCountsInstalledOfCompared(t *testing.T) {
 	t.Parallel()
 
 	first, second := gatewayOwner(), gatewayOwner()
-	second.Component, second.Release = "other-crds", "other-crds"
+	second.Name = "httproutes.gateway.networking.k8s.io"
 	absent := gatewayOwner()
 	absent.Name = "absent.example.io"
 
 	got, err := scanCRDOwners(t.Context(),
-		scanClient(helmOwnedCRD(first.Name, first.Release, first.Namespace)),
-		[]CRDOwner{first, second, absent})
+		scanClient(helmOwnedCRD(first.Name, first.Release, first.Namespace),
+			helmOwnedCRD(second.Name, "old", "old-system")),
+		[]CRDOwner{first, second, absent, first})
 	if err != nil {
 		t.Fatalf("scanCRDOwners() error = %v", err)
 	}
-	if got.Installed != 2 {
-		t.Errorf("Installed = %d, want 2 of the 3 owners", got.Installed)
+	if got.Compared != 3 || got.Installed != 2 {
+		t.Errorf("Compared, Installed = %d, %d, want 2 of the 3 CRDs installed", got.Compared, got.Installed)
 	}
 }
 
@@ -520,13 +565,59 @@ func TestCRDOwners(t *testing.T) {
 		t.Run(string(tt.deployer), func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := CRDOwners(tt.deployer, comps)
-			if !reflect.DeepEqual(got, tt.want) || ok != tt.wantOK {
+			got, unknown, ok := CRDOwners(tt.deployer, comps)
+			if !reflect.DeepEqual(got, tt.want) || unknown != nil || ok != tt.wantOK {
 				t.Errorf("CRDOwners() = %+v, %v, want %+v, %v", got, ok, tt.want, tt.wantOK)
 			}
 			// A deployer that checks ownership says so with nothing to check.
-			if _, ok = CRDOwners(tt.deployer, nil); ok != tt.wantOK {
+			if _, _, ok = CRDOwners(tt.deployer, nil); ok != tt.wantOK {
 				t.Errorf("CRDOwners() with no components ok = %v, want %v", ok, tt.wantOK)
+			}
+		})
+	}
+}
+
+// TestCRDOwnersReportsUnknownReleases names the release a phase whose CRDs
+// could not be read installs from, and leaves the component's other phase
+// compared. With no namespace a flux release's name is not known either.
+func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
+	t.Parallel()
+
+	comps := []ManifestCRDs{
+		{Component: "agentgateway-crds", Namespace: "agentgateway-system", WithChart: true,
+			PreUnknown: "pre does not render", Post: []string{"late.example.io"}},
+		{Component: "loose", PostUnknown: "no namespace"},
+	}
+	tests := []struct {
+		deployer    Deployer
+		wantOwners  []CRDOwner
+		wantUnknown []UnknownRelease
+	}{
+		{DeployerHelm,
+			[]CRDOwner{{Name: "late.example.io", Component: "agentgateway-crds",
+				Release: "agentgateway-crds-post", Namespace: "agentgateway-system"}},
+			[]UnknownRelease{
+				{Component: "agentgateway-crds", Release: "agentgateway-crds-pre", Namespace: "agentgateway-system",
+					Reason: "pre does not render"},
+				{Component: "loose", Release: "loose", Reason: "no namespace"},
+			}},
+		{DeployerFlux,
+			[]CRDOwner{{Name: "late.example.io", Component: "agentgateway-crds",
+				Release: "agentgateway-system-agentgateway-crds-post", Namespace: "agentgateway-system"}},
+			[]UnknownRelease{
+				{Component: "agentgateway-crds", Release: "agentgateway-system-agentgateway-crds-pre",
+					Namespace: "agentgateway-system", Reason: "pre does not render"},
+				{Component: "loose", Reason: "no namespace"},
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.deployer), func(t *testing.T) {
+			t.Parallel()
+
+			owners, unknown, ok := CRDOwners(tt.deployer, comps)
+			if !ok || !reflect.DeepEqual(owners, tt.wantOwners) || !reflect.DeepEqual(unknown, tt.wantUnknown) {
+				t.Errorf("CRDOwners() =\n%+v\n%+v, %v\nwant\n%+v\n%+v", owners, unknown, ok,
+					tt.wantOwners, tt.wantUnknown)
 			}
 		})
 	}
