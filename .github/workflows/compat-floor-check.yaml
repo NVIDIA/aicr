@@ -117,7 +117,8 @@ jobs:
           done < <(jq -r '.[] | [(.line | tostring), (.kind // "unknown"),
               ((.message // "") | gsub("[\r\n\t]+"; " "))] | @tsv' <<<"$problems")
           if [[ -n "$failed" ]]; then
-            echo "::error::${COMPAT_FILE} has over-high or unverifiable floors. A new floor must be the next release (the first stable release that will contain this change)."
+            echo "::error::${COMPAT_FILE} has over-high or unverifiable floors. A binary floor must be the next release (the first stable release that will contain this change)."
+            echo "::error::A recipe-content floor is the first stable release whose recipe installs the required component; name that release in the row's reason."
             exit 1
           fi
           echo "All harness-compat floors verified."
