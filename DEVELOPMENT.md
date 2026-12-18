@@ -17,8 +17,8 @@ alias aicrup='curl -sfL https://get.aicr.run | bash -s -- -d ~/.local/bin'
 #    instead, then: git remote add upstream https://github.com/NVIDIA/aicr.git
 git clone https://github.com/NVIDIA/aicr.git && cd aicr
 make tools-setup    # Install all required tools (first-time)
-make tools-update   # Upgrade existing tools to versions in .settings.yaml
-make tools-check    # Verify versions match .settings.yaml
+make tools-update   # Upgrade existing tools to the pinned versions
+make tools-check    # Verify versions match .go-version, go.mod and .settings.yaml
 
 # 2. Develop
 make test           # Run tests with race detector
@@ -189,7 +189,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 | Tool | Purpose | Installation |
 |------|---------|--------------|
-| **Go 1.27+** | Language runtime (exact CI toolchain pinned in `.go-version`) | [golang.org/dl](https://golang.org/dl/) |
+| **Go**, the exact version in `.go-version` | Language runtime. `make tools-check` warns on any other version | [golang.org/dl](https://golang.org/dl/) |
 | **make** | Build automation | Pre-installed on macOS; `apt install make` on Ubuntu/Debian |
 | **git** | Version control | Pre-installed on most systems |
 | **Docker** | Container builds | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
@@ -215,7 +215,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 | cosign | Artifact signing and attestation |
 | helmfile | Declarative Helm release management |
 
-This table is a summary — run `make tools-check` for the full pinned set from `.settings.yaml`.
+This table is a summary — run `make tools-check` for the full pinned set.
 
 ### Linux-Specific Setup
 
@@ -236,7 +236,7 @@ The docs checks (`make lint`, `make test`) need gawk: mawk, the default `awk` on
 
 ### Automated Setup (Recommended)
 
-The project uses `.settings.yaml` as a single source of truth for tool versions. This ensures consistency between local development and CI.
+The project pins the Go toolchain in `.go-version`, apidiff and go-licenses in `go.mod`, and every other tool in `.settings.yaml`. Local development and CI read the same pins, which keeps them consistent.
 
 ```bash
 # Install all required tools (first-time, interactive mode)
@@ -245,7 +245,7 @@ make tools-setup
 # Or skip prompts for CI/scripts
 AUTO_MODE=true make tools-setup
 
-# Upgrade existing tools to the pinned versions in .settings.yaml
+# Upgrade existing tools to the pinned versions
 # (run periodically — see "Keeping the toolchain in sync" below)
 make tools-update
 
@@ -272,20 +272,20 @@ grype                <pinned>        <installed>     ✓
 ko                   <pinned>        <installed>     ✓
 ...
 
-(Expected versions come from `.settings.yaml` — the single source of truth.)
+(The go row's expected version comes from `.go-version`, the apidiff and go-licenses rows' from `go.mod`, and every other row's from `.settings.yaml`.)
 
 Legend: ✓ = installed, ⚠ = version mismatch, ✗ = missing
 ```
 
 ### Version Management
 
-All tool versions are centrally managed in `.settings.yaml`, the single source of truth used by:
+The Go toolchain version is pinned in `.go-version`. The apidiff and go-licenses versions are pinned in `go.mod`, because both are built from this module. Every other tool version is managed in `.settings.yaml`. Together these files are the single source of truth used by:
 - `make tools-setup` - Local development setup (first-time install)
 - `make tools-update` - Upgrade existing tools to the pinned versions
 - `make tools-check` - Version verification
 - GitHub Actions CI - Ensures CI uses identical versions
 
-Edit `.settings.yaml` to update versions; changes propagate everywhere automatically.
+Edit `.go-version` to update Go, run `go get -tool <package>@<version>` to update apidiff or go-licenses, or edit `.settings.yaml` to update any other tool. Changes propagate everywhere automatically.
 
 ### Finalize Setup
 
@@ -737,7 +737,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 |--------|-------------|
 | `make tools-check` | Check tools and compare versions |
 | `make tools-setup` | Install all development tools (first-time) |
-| `make tools-update` | Upgrade existing tools to versions pinned in `.settings.yaml` |
+| `make tools-update` | Upgrade existing tools to the pinned versions |
 
 ### Utilities
 
@@ -756,7 +756,8 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows version mismatch | Run `make tools-update` to upgrade tools to versions pinned in `.settings.yaml` |
+| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it with `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting applies to every module you build, and `+auto` still lets a module whose `go.mod` needs a newer Go switch to it. It keeps selecting that version, even over a newer Go you install later, until you re-run it after a `.go-version` bump or undo it with `go env -u GOTOOLCHAIN`. A `GOTOOLCHAIN` exported in your shell overrides the setting, and `make tools-check` does not see that export, so remove it from your shell first |
+| `make tools-check` shows a version mismatch for another tool | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | Tests fail with race conditions | Ensure `context.Done()` is checked in loops |
 | Linter errors about `errors.Is()` | Use `errors.Is()` instead of `==` for error comparison |
