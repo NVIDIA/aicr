@@ -125,9 +125,9 @@ spec:
           name: k8s-nim-operator
 
     # Ordering only -- the k8s-aibom ref and its values come from
-    # h100-gke-cos-inference. Keep lws first until late LeaderWorkerSet
-    # installation is verified on GKE (https://github.com/NVIDIA/aicr/issues/4468).
-    # NIMService late installation was verified on GKE.
+    # h100-gke-cos-inference. lws stays first until
+    # https://github.com/NVIDIA/aicr/issues/4468 removes the edge; v1.7.0
+    # discovers LeaderWorkerSet and NIMService installed after it starts.
     - name: k8s-aibom
       type: Helm
       dependencyRefs:

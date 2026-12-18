@@ -3371,14 +3371,12 @@ the operator next rewrites it, without a restart. `k8s-nim-operator` deploys
 after `lws` because it decides when it starts whether to watch
 `LeaderWorkerSet` objects.
 
-On a fresh install of the GKE leaf, `k8s-aibom` deploys after `lws` pending
-[verification of late `LeaderWorkerSet` installation](https://github.com/NVIDIA/aicr/issues/4468). When moving
-from `h100-gke-cos-inference` to the Run:ai leaf, `lws` installs after the
-running k8s-aibom controller. Restart k8s-aibom once after `lws` is ready to
-ensure it watches `LeaderWorkerSet`.
-
-The pinned k8s-aibom v1.7.0 starts watching `NIMService` when its CRD is
-installed without a restart. See the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
+On the GKE leaf, `k8s-aibom` still deploys after `lws` until
+[#4468](https://github.com/NVIDIA/aicr/issues/4468) removes that edge. The
+pinned k8s-aibom v1.7.0 starts watching `LeaderWorkerSet` and `NIMService`
+when their CRDs are installed after it starts, without a restart. A cluster
+moving from `h100-gke-cos-inference` to the Run:ai leaf, where `lws` installs
+after the running controller, therefore needs no restart. See the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
 With k8s-aibom versions before v1.7.0, restart the controller once after
 `k8s-nim-operator` and `lws` are ready if either CRD was installed after
 k8s-aibom started. This applies to fresh installs and migrations:

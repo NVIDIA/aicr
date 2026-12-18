@@ -209,8 +209,8 @@ func TestApplyRuntimeInventoryGrantsOnGKE(t *testing.T) {
 	}
 }
 
-// Dynamo and NIMService late discovery is verified. Grant-time ordering
-// still waits for LWS when it is enabled.
+// Dynamo, NIMService and LeaderWorkerSet late discovery is verified. The
+// grant keeps the lws edge, when lws is enabled, until #4468 removes it.
 func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 	t.Parallel()
 
