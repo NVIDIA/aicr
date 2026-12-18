@@ -692,9 +692,10 @@ func TestInstalledVersions(t *testing.T) {
 		{
 			// The stamp is recorded provenance, not proof AICR wrote the
 			// record. An unstamped record still answers the version
-			// here, because a cluster installed before stamping shipped has
-			// no other evidence; deciding what that provenance means for a
-			// removed row is the comparison's job, not this mapping's.
+			// here, because a cluster installed before stamping shipped,
+			// or one a bundle installed directly from an upstream chart,
+			// has no other evidence; deciding what that provenance means
+			// for a removed row is the comparison's job, not this mapping's.
 			name: "a stamped primary record marks its component stamped", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
