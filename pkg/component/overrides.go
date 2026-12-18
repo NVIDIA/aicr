@@ -25,8 +25,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 )
 
 // ApplyMapOverrides applies overrides to a map[string]any using dot-notation
@@ -480,45 +480,17 @@ func TolerationsToPodSpec(tolerations []corev1.Toleration) []map[string]any {
 	return result
 }
 
-// navigateParent walks target along path's parent segments without mutating
-// the map. Returns (parent, finalKey, true) when every intermediate segment
-// resolves to a nested map, or (nil, "", false) if any intermediate is
-// missing or exists but is not a map. The final segment is not looked up —
-// callers read, write, or delete it themselves.
-func navigateParent(target map[string]any, path string) (map[string]any, string, bool) {
-	parts := strings.Split(path, ".")
-	current := target
-	for _, part := range parts[:len(parts)-1] {
-		next, ok := current[part]
-		if !ok {
-			return nil, "", false
-		}
-		nextMap, ok := next.(map[string]any)
-		if !ok {
-			return nil, "", false
-		}
-		current = nextMap
-	}
-	return current, parts[len(parts)-1], true
-}
-
-// GetValueByPath retrieves a value from a nested map using dot-notation path.
-// Returns the value and true if found, or nil and false if any path segment is missing.
-func GetValueByPath(target map[string]any, path string) (any, bool) {
-	parent, key, ok := navigateParent(target, path)
-	if !ok {
-		return nil, false
-	}
-	val, ok := parent[key]
-	return val, ok
-}
-
 // RemoveValueByPath removes a value from a nested map at the given dot-notation path.
 // Returns true if the value existed and was removed, false otherwise.
 func RemoveValueByPath(target map[string]any, path string) bool {
-	parent, key, ok := navigateParent(target, path)
-	if !ok {
-		return false
+	parent, key := target, path
+	if i := strings.LastIndexByte(path, '.'); i >= 0 {
+		value, _ := valuepath.Get(target, path[:i])
+		m, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		parent, key = m, path[i+1:]
 	}
 	if _, exists := parent[key]; !exists {
 		return false
@@ -560,7 +532,7 @@ func SplitDynamicValues(values map[string]any, dynamicPaths []string) (static, d
 		return cmp.Or(cmp.Compare(strings.Count(a, "."), strings.Count(b, ".")), cmp.Compare(a, b))
 	})
 	for _, path := range slices.Compact(paths) {
-		val, found := GetValueByPath(values, path)
+		val, found := valuepath.Get(values, path)
 		if !found {
 			missing = append(missing, path)
 			continue
@@ -573,7 +545,7 @@ func SplitDynamicValues(values map[string]any, dynamicPaths []string) (static, d
 	// one that is not a map.
 	var named []string
 	for _, path := range missing {
-		if _, state := recipe.ValueAtPath(dynamic, path); state != recipe.PathBlocked {
+		if _, state := valuepath.Lookup(dynamic, path); state != valuepath.Blocked {
 			named = append(named, path)
 		}
 	}

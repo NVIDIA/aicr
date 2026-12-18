@@ -16,6 +16,7 @@ package derive
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -332,5 +333,182 @@ func TestRendersNoObjectsIgnoresHelmNotes(t *testing.T) {
 	got, err := RendersNoObjects(t.Context(), dp, ref)
 	if err != nil || !got {
 		t.Errorf("RendersNoObjects() = %v, %v; want true, nil", got, err)
+	}
+}
+
+// TestDerivationsFailOnContentTheReaderRejects checks that content
+// renderedObjects rejects fails every function that reads its objects, so it
+// never reads as no object to check.
+func TestDerivationsFailOnContentTheReaderRejects(t *testing.T) {
+	const path = "components/custom/manifests/objects.yaml"
+	tests := []struct {
+		name    string
+		content string
+		wantErr string
+	}{
+		{"empty mapping", "{}\n", "names no kind"},
+		{"null item in a generic List", "kind: List\nitems:\n- null\n", "has an item that names no kind"},
+		{"list in a list", "kind: List\nitems:\n- {kind: List, items: []}\n", "is itself a list"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.content)})
+			ref := recipe.ComponentRef{Name: "custom", Namespace: "apps", ManifestFiles: []string{path}}
+			_, err := RendersNoObjects(t.Context(), dp, ref)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = NodewrightCRNames(t.Context(), dp, ref)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = SecondaryNetworks(t.Context(), dp, []recipe.ComponentRef{ref})
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = nicClusterPolicyResources([]byte(tt.content))
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			_, err = sriovNodePolicyResources([]byte(tt.content), SriovOperatorResourcePrefix)
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+		})
+	}
+}
+
+// TestRenderedObjects checks that renderedObjects reads a document as the
+// unstructured scheme decodes it, and fails on a list item that names no
+// kind or is itself a list.
+func TestRenderedObjects(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noKind     = "a rendered manifest document names no kind"
+		itemNoKind = "a rendered list document has an item that names no kind"
+		notDecoded = "failed to decode a rendered manifest document"
+		nestedList = "a rendered list document has an item that is itself a list"
+	)
+	tests := []struct {
+		name    string
+		content string
+		want    []map[string]any
+		wantErr string
+	}{
+		{
+			name:    "typed list item naming neither kind nor apiVersion takes the list's",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- metadata: {name: a}\n",
+			want: []map[string]any{{"apiVersion": "example.com/v1", "kind": "NodeWright",
+				"metadata": map[string]any{"name": "a"}}},
+		},
+		{
+			name:    "list item naming its own kind keeps it",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- {kind: ConfigMap}\n",
+			want:    []map[string]any{{"kind": "ConfigMap"}},
+		},
+		{
+			name:    "list item naming only an apiVersion names no kind",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- {apiVersion: v1}\n",
+			wantErr: itemNoKind,
+		},
+		{
+			name:    "list item whose kind is not a string beside an apiVersion names no kind",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- {kind: 5, apiVersion: v1}\n",
+			wantErr: itemNoKind,
+		},
+		{
+			name:    "list item whose kind and apiVersion are not strings takes the list's",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- {kind: true, apiVersion: 1}\n",
+			want:    []map[string]any{{"apiVersion": "example.com/v1", "kind": "NodeWright"}},
+		},
+		{
+			name:    "typed list whose apiVersion is not a string gives its items an empty one",
+			content: "apiVersion: 1\nkind: NodeWrightList\nitems:\n- metadata: {name: a}\n",
+			want: []map[string]any{{"apiVersion": "", "kind": "NodeWright",
+				"metadata": map[string]any{"name": "a"}}},
+		},
+		{
+			name:    "generic List item naming no kind",
+			content: "apiVersion: v1\nkind: List\nitems:\n- metadata: {name: a}\n",
+			wantErr: itemNoKind,
+		},
+		{
+			name:    "null item in a typed list takes the list's kind and apiVersion",
+			content: "apiVersion: example.com/v1\nkind: NodeWrightList\nitems:\n- null\n",
+			want:    []map[string]any{{"apiVersion": "example.com/v1", "kind": "NodeWright"}},
+		},
+		{name: "null item in a generic List names no kind", content: "apiVersion: v1\nkind: List\nitems:\n- null\n", wantErr: itemNoKind},
+		{
+			name:    "JSON document",
+			content: `{"kind": "List", "items": [{"kind": "NodeWright", "metadata": {"name": "a"}, "spec": {"n": 8}}]}`,
+			want: []map[string]any{{"kind": "NodeWright", "metadata": map[string]any{"name": "a"},
+				"spec": map[string]any{"n": int64(8)}}},
+		},
+		{name: "null items field lists nothing", content: "kind: List\nitems: null\n"},
+		{name: "empty list", content: "kind: List\nitems: []\n"},
+		{
+			name:    "object with an items field is a list whatever its kind",
+			content: "apiVersion: apps/v1\nkind: Deployment\nitems:\n- metadata: {name: a}\n",
+			want: []map[string]any{{"apiVersion": "apps/v1", "kind": "Deployment",
+				"metadata": map[string]any{"name": "a"}}},
+		},
+		{
+			name:    "list kind without an items field is an object",
+			content: "kind: NodeWrightList\nmetadata: {name: a}\n",
+			want:    []map[string]any{{"kind": "NodeWrightList", "metadata": map[string]any{"name": "a"}}},
+		},
+		{
+			name:    "list item whose items field is null is an object",
+			content: "kind: List\nitems:\n- {kind: List, items: null}\n",
+			want:    []map[string]any{{"kind": "List", "items": nil}},
+		},
+		{
+			name:    "list item whose items field is not a sequence is an object",
+			content: "kind: List\nitems:\n- {kind: List, items: {a: b}}\n",
+			want:    []map[string]any{{"kind": "List", "items": map[string]any{"a": "b"}}},
+		},
+		{
+			name:    "integers decode as int64 and dates as strings",
+			content: "kind: X\nspec: {numVfs: 8, mtu: 1.5, date: 2026-12-08}\n",
+			want: []map[string]any{{"kind": "X",
+				"spec": map[string]any{"numVfs": int64(8), "mtu": 1.5, "date": "2026-12-08"}}},
+		},
+		{name: "empty, null and comment-only documents", content: "---\n# off\n---\nnull\n---\n"},
+		{
+			name:    "list nested in a list",
+			content: "kind: List\nitems:\n- kind: List\n  items:\n  - {kind: NodeWright}\n",
+			wantErr: nestedList,
+		},
+		{name: "empty list nested in a list", content: "kind: List\nitems:\n- {kind: List, items: []}\n", wantErr: nestedList},
+		{
+			name:    "typed list nested in a list",
+			content: "kind: List\nitems:\n- kind: NodeWrightList\n  items:\n  - metadata: {name: a}\n",
+			wantErr: nestedList,
+		},
+		{name: "items field that is not a sequence", content: "kind: List\nitems: {a: b}\n", wantErr: notDecoded},
+		{name: "list item that is not an object", content: "kind: List\nitems:\n- 5\n", wantErr: notDecoded},
+		{name: "document naming no kind", content: "metadata: {name: a}\n", wantErr: noKind},
+		{name: "document whose kind is not a string", content: "kind: 5\nmetadata: {name: a}\n", wantErr: noKind},
+		{
+			name:    "document whose apiVersion does not parse",
+			content: "apiVersion: a/b/c\nkind: ConfigMap\n",
+			wantErr: "names no kind, or an apiVersion that does not parse",
+		},
+		{name: "empty mapping document", content: "{}\n", wantErr: noKind},
+		{name: "document naming no kind after one that does", content: "kind: X\n---\n{}\n", wantErr: noKind},
+		{name: "list naming no kind", content: "items:\n- {kind: NodeWright}\n", wantErr: noKind},
+		{name: "scalar document", content: "just text\n", wantErr: notDecoded},
+		{name: "invalid YAML", content: "kind: [unclosed\n", wantErr: "failed to parse a rendered manifest document"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := renderedObjects([]byte(tc.content))
+			if tc.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tc.wantErr)
+				if got != nil {
+					t.Errorf("objects = %v with an error, want none", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("renderedObjects() error = %v", err)
+			}
+			if (len(got) != 0 || len(tc.want) != 0) && !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("renderedObjects() = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

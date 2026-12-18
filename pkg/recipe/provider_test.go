@@ -628,6 +628,118 @@ func TestReadExternalFileContextEnds(t *testing.T) {
 	}
 }
 
+func TestStatExternalContextEnds(t *testing.T) {
+	tests := []struct {
+		name          string
+		deadline      time.Duration
+		cancelBefore  bool
+		stall         bool
+		cancelStalled bool
+		cancelOnStat  bool
+		wantCode      aicrerrors.ErrorCode
+	}{
+		{name: "stat that completes before the deadline returns its info", deadline: defaults.FileReadTimeout},
+		{name: "stat stalled past the deadline times out", deadline: 50 * time.Millisecond, stall: true, wantCode: aicrerrors.ErrCodeTimeout},
+		{name: "cancel during a stalled stat returns canceled", stall: true, cancelStalled: true, wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "context canceled before the stat returns canceled", cancelBefore: true, wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "stat that finishes after cancel returns canceled", cancelOnStat: true, wantCode: aicrerrors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tt.deadline > 0 {
+					var cancelDeadline context.CancelFunc
+					ctx, cancelDeadline = context.WithTimeout(ctx, tt.deadline)
+					defer cancelDeadline()
+				}
+				release := make(chan struct{})
+				stat := func(name string) (fs.FileInfo, error) {
+					if tt.stall {
+						<-release
+					}
+					if tt.cancelOnStat {
+						cancel()
+					}
+					return os.Stat(name)
+				}
+				switch {
+				case tt.cancelBefore:
+					cancel()
+				case tt.cancelStalled:
+					time.AfterFunc(time.Second, cancel)
+				}
+
+				info, err := statExternal(ctx, dir, stat)
+				close(release)
+				if tt.wantCode != "" {
+					errorstest.WantError(t, err, tt.wantCode, dir)
+					if info != nil {
+						t.Errorf("info = %v, want nil alongside the context error", info)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("statExternal: %v", err)
+				}
+				if !info.IsDir() {
+					t.Errorf("info.IsDir() = false for %s", dir)
+				}
+			})
+		})
+	}
+}
+
+// errOnlyContext reports its end through Err alone: Done never closes, so
+// awaitExternal can notice it only by checking Err.
+type errOnlyContext struct {
+	context.Context
+	ended atomic.Bool
+}
+
+func (c *errOnlyContext) Done() <-chan struct{} { return nil }
+
+func (c *errOnlyContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestAwaitExternalChecksErrAroundTheCall(t *testing.T) {
+	tests := []struct {
+		name      string
+		endBefore bool
+		wantCalls int32
+	}{
+		{name: "context that ended before the call never starts it", endBefore: true, wantCalls: 0},
+		{name: "context that ended during the call discards its result", wantCalls: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &errOnlyContext{Context: t.Context()}
+			ctx.ended.Store(tt.endBefore)
+			var calls atomic.Int32
+			value, err := awaitExternal(ctx, func() (string, error) {
+				calls.Add(1)
+				ctx.ended.Store(true)
+				return "result", nil
+			}, func(err error) error {
+				return externalCheckEnded(err, "path")
+			})
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+			if value != "" {
+				t.Errorf("value = %q, want empty alongside the context error", value)
+			}
+			if got := calls.Load(); got != tt.wantCalls {
+				t.Errorf("call ran %d times, want %d", got, tt.wantCalls)
+			}
+		})
+	}
+}
+
 // TestLayeredDataProvider_FallsBackToEmbedded tests fallback behavior.
 func TestLayeredDataProvider_FallsBackToEmbedded(t *testing.T) {
 	tmpDir := providertest.WriteDir(t, map[string][]byte{

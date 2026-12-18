@@ -19,5 +19,6 @@ Do not duplicate that content here. Read the canonical sources directly:
   architecture and component documentation.
 
 Tool versions and quality thresholds are defined once in
-[`.settings.yaml`](../.settings.yaml) (the single source of truth); never
-hardcode them in prose.
+[`.settings.yaml`](../.settings.yaml). The Go toolchain is pinned in
+[`.go-version`](../.go-version), and apidiff and go-licenses in
+[`go.mod`](../go.mod). Never hardcode any of them in prose.

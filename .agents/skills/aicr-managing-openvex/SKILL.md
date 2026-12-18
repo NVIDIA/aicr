@@ -98,9 +98,9 @@ the primary ID is usually the **GHSA**; the CVE shows up only as a
 a CVE in the VEX file will not match a GHSA primary ID even though they
 describe the same advisory.
 
-Use the ID that appears in the `HIGH+:` line of the scan artifact /
-Slack notification (which prints `<pkg> <primary-id> (<aliases>)`), or
-extract it directly from the JSON:
+Use the ID that appears in the `HIGH+:` line of the scan artifact
+(which prints `<pkg> <primary-id> (<aliases>)`) or in the Advisory column
+of the run's job summary, or extract it directly from the JSON:
 
 ```bash
 jq -r '.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")
@@ -286,9 +286,12 @@ grype invocation CI runs and confirm the finding moves from `.matches[]`
 to `.ignoredMatches[]`. The recipe:
 
 ```bash
-# 1. Build the image locally with the title label the workflow sets
+# 1. Build the image locally with the title label the workflow sets.
+#    --no-cache because pip resolves the closure inside one layer, which a
+#    cached build replays with old transitive versions (#2086)
 docker buildx build \
   --load \
+  --no-cache \
   --platform linux/amd64 \
   -f validators/performance/aiperf-bench.Dockerfile \
   -t aicr-aiperf-bench:test \
@@ -321,32 +324,65 @@ A new statement is correct **only** when step 4 returns `[]` for the
 vulnerability it targets and step 5 lists it under `appliedIgnoreRules`
 with `namespace = "vex"`.
 
-### Shortcut: scan CI's exact images instead of building
+### Shortcut: scan CI-built images instead of building
 
-The scan workflow builds and pushes every image with tag
-`scan-<full-head-sha>` before scanning. Those tags stay on GHCR, so you
-can scan the **exact bytes CI scanned** — all seven matrix images, not
-just aiperf-bench — without a local docker build:
+The images the weekly scan reads do not outlive the run. It pushes them
+as `scan-<full-head-sha>` and `scan-<full-head-sha>-<arch>`, and its last
+job, `Cleanup Scan Images`, deletes every one whether the scan passed or
+failed. Its `scan-*` artifacts keep only the text summary, for one day.
+
+On Push Qualification (`on-push.yaml`) publishes images that stay. On
+every push to `main` except docs-only ones, it builds the four validator
+images, aiperf-bench included, and tags each
+`ghcr.io/nvidia/aicr-validators/<phase>:sha-<full-commit-sha>-<arch>`
+and `:edge-<arch>`. Scan those without a local docker build:
 
 ```bash
+IMAGE=ghcr.io/nvidia/aicr-validators/aiperf-bench
+ARCH=amd64
+
+# The commit the last scheduled weekly scan ran on (no image if that push
+# was docs-only); for the latest main build use TAG="edge-${ARCH}" instead
 SHA=$(gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml \
+      --branch main --event schedule \
       --limit 1 --json headSha --jq '.[0].headSha')
-/tmp/grype-vex "ghcr.io/nvidia/aicr-validators/aiperf-bench:scan-${SHA}" \
-  --only-fixed --vex .openvex.json -c .grype.yaml -o json --file /tmp/scan.json
+TAG="sha-${SHA}-${ARCH}"
+
+# Scan by digest: edge-* moves on every push and sha-* when on-push is
+# re-run, and the stale audit rescans the same bytes after its edit
+DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
+         --format '{{json .Manifest}}' | jq -r .digest)
+/tmp/grype-vex "${IMAGE}@${DIGEST}" \
+  --only-fixed --vex .openvex.json -c .grype.yaml -o json \
+  --file "/tmp/scan-aiperf-bench-${ARCH}.json"
 ```
 
-Use this for triage and the stale audit (it covers `aicr-gate` and
-`aicr`, which have no local Dockerfile build path). Use the docker-build
-recipe above only when validating a Dockerfile change before it is
-pushed. Caveat: a local grype DB newer than this morning's CI run can
-surface advisories CI hasn't seen yet — treat those as *incoming*
-findings, not discrepancies.
+Then repeat with `ARCH=arm64`, the platform the release check scans; each
+architecture keeps its own file, the path the stale audit reads. Record
+both digests for the audit's rescan. To run the recipe's steps 4 and 5 on
+a shortcut scan, give them that file instead of `/tmp/scan.json`. Two
+limits:
+
+- aiperf-bench resolves its Python closure when the image is built, and
+  on-push builds it at a different time than the weekly scan does. Two
+  images of the same commit can carry different transitive versions, and
+  so different findings: compare the matched package versions before
+  calling a difference a discrepancy.
+- `aicr`, `aicrd` and `aicr-gate` are not built on push. Their only
+  CI-built images that persist are release tags, such as
+  `ghcr.io/nvidia/aicr-gate:<release-tag>`.
+
+Use this for triage and the stale audit. Use the docker-build recipe
+above only when validating a Dockerfile change before it is pushed.
+Caveat: a local grype DB newer than the weekly scan's can surface
+advisories CI hasn't seen yet — treat those as *incoming* findings, not
+discrepancies.
 
 ## Triage a new finding from the scan workflow
 
 The weekly scan (Thursdays, 06:00 UTC) emits HIGH+ identifiers in the
-per-image artifact and
-Slack notification:
+per-image artifact and the run's job summary; the Slack notification
+carries only counts and links the run:
 
 ```
 aiperf-bench: 0 critical, 2 high, 6 medium, 0 low, 0 negligible (10 VEX-suppressed)
@@ -410,13 +446,14 @@ rule found 12 dead statements out of 70.)
 Scan every image the document has product entries for (only
 `aiperf-bench` since the `aicr-gate` and `aicr` statements were retired
 at revisions 12 and earlier; a document with no statements has nothing
-to audit) using the `scan-<sha>` shortcut above, then diff declared
-statements against applied rules:
+to audit) using the CI-built images from the shortcut above, once per
+architecture, then diff declared statements against applied rules in each
+scan:
 
 ```bash
 # Applied: unique vuln IDs suppressed via the vex namespace
 jq -r '[.ignoredMatches[]? | select((.appliedIgnoreRules//[]) | any(.namespace=="vex"))
-        | .vulnerability.id] | unique[]' /tmp/scan-<image>.json | sort > /tmp/applied.txt
+        | .vulnerability.id] | unique[]' /tmp/scan-<image>-<arch>.json | sort > /tmp/applied.txt
 
 # Declared: statement names scoped to that image's product PURL
 jq -r '.statements[] | select([.products[]["@id"]] | any(test("<image>")))
@@ -440,7 +477,7 @@ the whole statement only when none does.
 
 For each candidate, classify before deleting — four distinct cases:
 
-1. **Gone entirely** (`grep <id> /tmp/scan-<image>.json` → 0 hits,
+1. **Gone entirely** (`grep <id> /tmp/scan-<image>-<arch>.json` → 0 hits,
    including aliases): the finding no longer exists (package upgraded
    past the fix, advisory withdrawn). **Delete.**
 2. **Present but ignored by `fix-state: wont-fix`** (appears in
@@ -464,9 +501,37 @@ subcomponents are gone or ignored by `wont-fix`, remove just those
 subcomponents and keep the statement, so the suppression for the packages that
 still match is not lost.
 
-After deleting, re-run the scans for **all** covered images and confirm
-the vex-suppressed counts still match the latest CI run for the
-statements that remain (deleting must be count-neutral).
+Before editing, record each architecture's vex-suppressed row count, since
+the rescan overwrites its scan file:
+
+```bash
+jq '[.ignoredMatches[]? | select((.appliedIgnoreRules//[]) | any(.namespace=="vex"))]
+    | length' /tmp/scan-<image>-<arch>.json
+```
+
+After deleting, re-scan the same digests with the edited document and
+confirm each one's vex-suppressed count is unchanged (deleting must be
+count-neutral). Compare an image only with itself: the on-push and weekly
+images can carry different findings, so their counts can differ for
+reasons that have nothing to do with the edit.
+
+When the audit ran on on-push images, count-neutral still does not make a
+deletion safe. A newer build can carry a finding the on-push image lacks,
+and a swap (one image suppressing one finding, another image a different
+one) leaves a count unchanged. So before deleting on on-push evidence,
+build the image with the recipe above twice, with `--platform
+linux/amd64` and with `--platform linux/arm64`, and scan each with the
+edited document. Delete only when each shows the VEX-suppressed rows you
+predicted and none of the removed IDs among its matches. Build arm64 even
+though the weekly scan reads only amd64
+(`arm64-aiperf-bench-is-never-scanned` in `vex-state.yaml`): the release
+check scans both.
+
+Then dispatch the scan on the branch carrying the deletion (`gh workflow
+run "Weekly Image Vulnerability Scan" --repo NVIDIA/aicr --ref <branch>`)
+and confirm its job summary shows the predicted VEX-suppressed rows for
+the image. The summary lists only HIGH+ IDs, so it is the local scans,
+not this run, that rule out every removed ID.
 
 The workflow counts suppressed **rows**, not statements: a statement
 whose CVE matches two packages counts twice. Revision 14's 18 statements

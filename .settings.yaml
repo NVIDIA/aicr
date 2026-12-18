@@ -19,7 +19,7 @@
 # Build Tools
 build_tools:
   # renovate: datasource=github-releases depName=goreleaser/goreleaser depType=build_tools
-  goreleaser: 'v2.20.5'
+  goreleaser: 'v2.20.6'
   # renovate: datasource=github-releases depName=ko-build/ko depType=build_tools
   ko: 'v0.19.1'
   # renovate: datasource=github-releases depName=google/go-containerregistry depType=build_tools
@@ -34,7 +34,7 @@ linting:
   # followed immediately by `key: 'value'`, so any comment between them silently
   # drops this pin from Renovate's scan (#2657).
   # renovate: datasource=github-releases depName=oasdiff/oasdiff depType=linting
-  oasdiff: 'v1.42.0'
+  oasdiff: 'v1.45.0'
   # Refreshed automatically by tools/update-oasdiff-checksums via Renovate
   # postUpgradeTasks whenever the version above is bumped. Same reasoning as the
   # oras pin in security_tools: the checksums.txt served beside the tarball
@@ -52,9 +52,9 @@ linting:
   #
   # linux/amd64 only: this feeds the setup-build-tools action, which runs on
   # ubuntu runners. tools/setup-tools handles local dev on other platforms.
-  oasdiff_sha256_linux_amd64: '38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462'
+  oasdiff_sha256_linux_amd64: 'faf630348c2618d855cefa27ecb3b35dd72e3cc4b8d938b9bc3a6cc2689c7d38'
   # renovate: datasource=github-releases depName=golangci/golangci-lint depType=linting
-  golangci_lint: 'v2.15.0'
+  golangci_lint: 'v2.16.0'
   # renovate: datasource=pypi depName=yamllint depType=linting
   yamllint: '1.38.0'
   # renovate: datasource=github-releases depName=google/addlicense depType=linting
@@ -223,7 +223,7 @@ testing_tools:
     darwin_amd64: 'ddb56002ff8c6265f55ec40c82eb0ef0dddec5127dd12d4fc5e7953453481f4b'
     darwin_arm64: '502bef17dd822217e82590e9ccf01c1e26a56b3fa34a835789b9af73e82a169a'
   # renovate: datasource=github-releases depName=mikefarah/yq depType=testing_tools
-  yq: 'v4.54.3'
+  yq: 'v4.55.1'
   # AWS CLI used by the KMS e2e to provision keys against the MiniStack emulator.
   # renovate: datasource=pypi depName=awscli depType=testing_tools
   awscli: '1.46.3'
@@ -251,7 +251,7 @@ testing_tools:
     linux_amd64: '6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52'
     linux_arm64: 'b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0'
   # renovate: datasource=github-releases depName=kubernetes-sigs/karpenter depType=testing_tools
-  karpenter: 'v1.15.2'
+  karpenter: 'v1.15.3'
   # OCI registry for KWOK deployer-matrix CI (issue #843) and the ctlptl
   # registry `make cluster-create` starts.
   # Pulled from ECR Public (AWS's first-party mirror of Docker official
@@ -260,10 +260,9 @@ testing_tools:
   # bare Docker Hub pin on bump.
   # renovate: datasource=docker depName=public.ecr.aws/docker/library/registry depType=testing_tools
   registry_image: 'public.ecr.aws/docker/library/registry:3.1.3'
-  # Argo CD Helm chart for KWOK deployer-matrix CI, the operator kind lanes and
-  # UAT. v10.20.x pins app v3.6.x; app v3.4 was the first stable line with
-  # native OCI artifact source (#843). docs/operator/{argocd,support,
-  # eks-installation}.md name the Argo CD release CI tests; update them on a bump.
+  # Argo CD Helm chart for KWOK deployer-matrix CI and UAT. v10.20.x pins app
+  # v3.6.x; app v3.4 was the first stable line with native OCI artifact source
+  # (#843).
   # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm depType=testing_tools
   argocd_chart: '10.20.6'
   # Redis as rendered by argocd_chart above, cached so the KWOK lanes do not
@@ -306,8 +305,8 @@ quality:
   coverage_threshold: '85'
   lint_timeout: '10m'
   # pkg/recipe alone runs 5-10 minutes under -race on hosted runners, depending
-  # on the runner. Keep this under the Race + coverage job's timeout-minutes (30)
-  # and merge-gate operator-generated's (20), less their few minutes of setup.
+  # on the runner. Keep this under the Race + coverage job's timeout-minutes (30),
+  # less its few minutes of setup.
   test_timeout: '15m'
 
 # Build Configuration
@@ -382,38 +381,3 @@ testing:
     cluster_name: 'aicr-component-test'
     helm_timeout: '300s'
     health_check_timeout: '5m'
-
-operator:
-  # Supported AICR range; the chart and the operator enforce it. The floor
-  # moves only by decision, never with aicr_e2e.
-  aicr_version_range: '>=1.3.0, <2.0.0'
-  # AICR release the operator is built and qualified against outside a
-  # release; a release tag's chart defaults to that tag's own AICR. Digests resolved
-  # from ghcr.io on 2026-12-01; v1.4.0 is commit 6760b116fb73b2f09c283179dbbcefd032d26949.
-  # `make operator-aicr-pins` checks these pins and aicr_e2e when adopting a release.
-  aicr_version: 'v1.4.0'
-  aicr_image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
-  aicr_validator_images:
-    deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266'
-    conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727'
-    performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
-  # AICR releases `make operator-e2e` runs against in CI: one release of each
-  # of the newest three minors, ending at aicr_version's, none below
-  # aicr_version_range. `make test` refuses any other set.
-  aicr_e2e:
-    - version: 'v1.3.0'
-      image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
-      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51,ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a,ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
-    - version: 'v1.4.0'
-      image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
-      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266,ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727,ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
-  # Kubernetes floor (support policy): newest 1.34 patch in kind v0.33.0.
-  kind_node_image_floor: 'kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d'
-  # Generates deep copies and CRDs (`make generate`). Run with `go run
-  # pkg@version` so its dependencies stay out of go.mod; v0.23.0 is built on
-  # k8s.io v0.37.0, the same minor as the API machinery in go.mod.
-  # renovate: datasource=github-releases depName=kubernetes-sigs/controller-tools depType=build_tools
-  controller_gen: 'v0.23.0'
-  # Kubernetes floor `make operator-envtest-floor` runs the CRD tests against;
-  # `make test` runs them on the newest envtest release.
-  envtest_kubernetes_floor: '1.34.x'

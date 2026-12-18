@@ -591,6 +591,26 @@ func TestCleanupAbandonedCheckMessages(t *testing.T) {
 // abandons them with no pod ever found.
 func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.Clientset {
 	t.Helper()
+	if !waitFails {
+		return jobOutcomeClient(t, batchv1.JobComplete, &corev1.PodStatus{
+			Phase: corev1.PodSucceeded,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "validator", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: "completed"}},
+			}},
+		}, objs...)
+	}
+	cs := jobOutcomeClient(t, "", nil, objs...)
+	cs.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
+		return true, nil, apierrors.NewServiceUnavailable("injected wait failure")
+	})
+	return cs
+}
+
+// jobOutcomeClient is a fake cluster whose validator Jobs are created already
+// carrying cond, when it is not empty, and one pod with podStatus, when it is
+// not nil.
+func jobOutcomeClient(t *testing.T, cond batchv1.JobConditionType, podStatus *corev1.PodStatus, objs ...runtime.Object) *fake.Clientset {
+	t.Helper()
 	cs := fake.NewSimpleClientset(objs...)
 	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
 		var j batchv1.Job
@@ -598,13 +618,13 @@ func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.C
 			t.Error(err)
 			return true, nil, err
 		}
-		if !waitFails {
-			j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		if cond != "" {
+			j.Status.Conditions = []batchv1.JobCondition{{Type: cond, Status: corev1.ConditionTrue}}
+		}
+		if podStatus != nil {
 			p := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: j.Name + "-pod", Namespace: j.Namespace, Labels: map[string]string{"batch.kubernetes.io/job-name": j.Name}},
-				Status: corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{
-					Name: "validator", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: "completed"}},
-				}}},
+				Status:     *podStatus.DeepCopy(),
 			}
 			if err := cs.Tracker().Add(p); err != nil {
 				t.Error(err)
@@ -617,15 +637,200 @@ func abandonClient(t *testing.T, waitFails bool, objs ...runtime.Object) *fake.C
 		}
 		return true, &j, nil
 	})
-	if waitFails {
-		cs.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
-			return true, nil, apierrors.NewServiceUnavailable("injected wait failure")
-		})
-	}
 	cs.PrependReactor("patch", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, &corev1.ConfigMap{}, nil
 	})
 	return cs
+}
+
+// unknownFateLog is the warning runPhase logs when it cannot tell whether a
+// failed check's pod was killed.
+const unknownFateLog = "leaving workload namespaces of failed validator: could not tell whether its pod was killed"
+
+// TestRunPhaseKilledCheckCleansRunNamespaces covers issue #4395: a check whose
+// Job ends Failed because its pod was killed, not because the check exited on
+// its own, never ran its own teardown, so the orchestrator deletes the run's
+// workload namespaces as it does for an abandoned check.
+func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
+	const ncclCheck = "nccl-all-reduce-bw"
+	terminated := func(exitCode int32, reason string) []corev1.ContainerStatus {
+		return []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
+		}}}
+	}
+	oomKilled := &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")}
+	tests := []struct {
+		name      string
+		check     string
+		cond      batchv1.JobConditionType
+		pod       *corev1.PodStatus
+		podLists  podListFailure
+		noCleanup bool
+		retain    string // AICR_INFERENCE_PERF_NO_CLEANUP
+		wantGone  bool
+		wantWarn  bool
+	}{
+		{
+			name: "check that exited non-zero on its own leaves cleanup to the check",
+			cond: batchv1.JobFailed,
+			pod:  &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(1, "Error")},
+		},
+		{
+			name:     "OOMKilled check's namespace is deleted",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "OOMKilled")},
+			wantGone: true,
+		},
+		{
+			name:     "SIGKILLed check's namespace is deleted",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(137, "Error")},
+			wantGone: true,
+		},
+		{
+			name: "evicted check's namespace is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase: corev1.PodFailed, Reason: "Evicted",
+				ContainerStatuses: terminated(3, "Error"),
+			},
+			wantGone: true,
+		},
+		{
+			name: "lost node with no terminated record is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:      corev1.PodFailed,
+				Conditions: []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+					Running: &corev1.ContainerStateRunning{},
+				}}},
+			},
+			wantGone: true,
+		},
+		{
+			// A lingering DisruptionTarget must not turn a same-run retry's
+			// own exit into a reap of the live worker's namespace.
+			name: "disrupted check that exited non-zero on its own leaves the live namespace",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(1, "Error"),
+			},
+		},
+		{
+			name: "disrupted check that caught SIGTERM leaves cleanup to the check",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(3, "Error"),
+			},
+		},
+		{
+			name: "disrupted check that was SIGKILLed is deleted",
+			cond: batchv1.JobFailed,
+			pod: &corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: "DeletionByPodGC"}},
+				ContainerStatuses: terminated(137, "Error"),
+			},
+			wantGone: true,
+		},
+		{
+			name:     "check with no pod termination record is deleted",
+			cond:     batchv1.JobFailed,
+			wantGone: true,
+		},
+		{
+			name: "succeeded check with no pod termination record leaves cleanup to the check",
+			cond: batchv1.JobComplete,
+		},
+		{
+			name: "succeeded check leaves cleanup to the check",
+			cond: batchv1.JobComplete,
+			pod:  &corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: terminated(0, "Completed")},
+		},
+		{
+			name:      "no-cleanup keeps the killed check's namespace",
+			cond:      batchv1.JobFailed,
+			pod:       oomKilled,
+			noCleanup: true,
+		},
+		{
+			// A same-run retry that exits on a conflict protects a live
+			// worker's namespace; a later failed pod List must not reap it.
+			name:     "exited check is classified from the pod already read",
+			cond:     batchv1.JobFailed,
+			pod:      &corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminated(1, "Error")},
+			podLists: failSecondPodLookup,
+		},
+		{
+			name:     "unknown pod fate is not reaped and is logged",
+			cond:     batchv1.JobFailed,
+			pod:      oomKilled,
+			podLists: failEveryPodList,
+			wantWarn: true,
+		},
+		{
+			name:      "no-cleanup skips the classification",
+			cond:      batchv1.JobFailed,
+			pod:       oomKilled,
+			podLists:  failEveryPodList,
+			noCleanup: true,
+		},
+		{
+			name:     "retained namespace skips the classification",
+			check:    v1.InferencePerfCheckName,
+			cond:     batchv1.JobFailed,
+			pod:      oomKilled,
+			podLists: failEveryPodList,
+			retain:   "1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", tt.retain)
+			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+			check := tt.check
+			if check == "" {
+				check = ncclCheck
+			}
+			ours := ncclNS(testRunID)
+			otherRun := ncclNS("another-run")
+			cs := jobOutcomeClient(t, tt.cond, tt.pod, ours, otherRun)
+			failPodLists(cs, tt.podLists)
+			cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+				{Name: check, Phase: "performance", Image: "example.com/check:v1"},
+			}}
+			v := New(WithRunID(testRunID), WithCleanup(!tt.noCleanup))
+
+			if _, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+				validationWithChecks(map[Phase][]string{PhasePerformance: {check}})); err != nil {
+				t.Fatalf("runPhase: %v", err)
+			}
+
+			if warned := strings.Contains(logs.String(), unknownFateLog); warned != tt.wantWarn {
+				t.Errorf("logged unknown pod fate = %v, want %v", warned, tt.wantWarn)
+			}
+			if tt.wantWarn {
+				if rec := loggingtest.FindRecord(t, logs.Bytes(), unknownFateLog); rec["name"] != check || rec["runID"] != testRunID {
+					t.Errorf("unknown pod fate log = %v, want name %s and runID %s", rec, check, testRunID)
+				}
+			}
+
+			if exists := namespaceExists(t, cs, ours.Name); exists == tt.wantGone {
+				t.Errorf("run namespace exists = %v, want gone = %v", exists, tt.wantGone)
+			}
+			if !tt.wantGone && namespaceDeleted(cs) {
+				t.Error("issued a namespace delete")
+			}
+			if !namespaceExists(t, cs, otherRun.Name) {
+				t.Errorf("namespace %s of another run was deleted", otherRun.Name)
+			}
+		})
+	}
 }
 
 // TestRunPhaseAbandonCleansRunNamespaces covers issue #3709: a check the
@@ -692,7 +897,7 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 				t.Errorf("message=%q, cleanup failure recorded = %v, want %v", result.Message, has, tt.wantCleanupMsg)
 			}
 			if tt.wantCleanupMsg {
-				rec := loggingtest.FindRecord(t, logs.Bytes(), "failed to clean up workload namespaces of abandoned validator")
+				rec := loggingtest.FindRecord(t, logs.Bytes(), "failed to clean up workload namespaces of abandoned or killed validator")
 				if rec["runID"] != testRunID {
 					t.Errorf("cleanup failure log = %v, want runID %s", rec, testRunID)
 				}
@@ -709,5 +914,80 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// podListFailure selects which pod Lists failPodLists fails.
+type podListFailure int
+
+const (
+	podListsSucceed podListFailure = iota
+	// failSecondPodLookup fails, once, the second pod List made without a
+	// field selector (the first is the result capture's), and every List the
+	// Job pod observer makes, so the observer records nothing.
+	failSecondPodLookup
+	// failEveryPodList fails every pod List with a non-transient error.
+	failEveryPodList
+)
+
+func failPodLists(cs *fake.Clientset, mode podListFailure) {
+	if mode == podListsSucceed {
+		return
+	}
+	var lookups atomic.Int32
+	cs.PrependReactor("list", "pods", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if mode == failEveryPodList {
+			return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", nil)
+		}
+		if !a.(clienttesting.ListAction).GetListRestrictions().Fields.Empty() {
+			return true, nil, apierrors.NewServiceUnavailable("injected observer List failure")
+		}
+		if lookups.Add(1) == 2 {
+			return true, nil, apierrors.NewServiceUnavailable("injected pod lookup failure")
+		}
+		return false, nil, nil
+	})
+}
+
+// TestRunPhaseCanceledSkipsKilledClassification checks that a run canceled
+// while capturing a failed check's result neither classifies its pod nor
+// deletes its workload namespace: the capture's pod lookup cancels the run and
+// fails, so a classification would log the unknown-fate warning.
+func TestRunPhaseCanceledSkipsKilledClassification(t *testing.T) {
+	const ncclCheck = "nccl-all-reduce-bw"
+	t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+	logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ours := ncclNS(testRunID)
+	cs := jobOutcomeClient(t, batchv1.JobFailed, &corev1.PodStatus{
+		Phase: corev1.PodFailed,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "validator", State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"},
+		}}},
+	}, ours)
+	cs.PrependReactor("list", "pods", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.(clienttesting.ListAction).GetListRestrictions().Fields.Empty() {
+			cancel()
+		}
+		return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+	})
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: ncclCheck, Phase: "performance", Image: "example.com/check:v1"},
+	}}
+	v := New(WithRunID(testRunID), WithCleanup(true))
+
+	// The run is interrupted, so its error is expected and not the subject.
+	_, _ = v.runPhase(ctx, cs, nil, cat, catalogSelection{}, PhasePerformance,
+		validationWithChecks(map[Phase][]string{PhasePerformance: {ncclCheck}}))
+
+	if ctx.Err() == nil {
+		t.Fatal("the pod lookup never ran, so the run was not canceled")
+	}
+	if strings.Contains(logs.String(), unknownFateLog) {
+		t.Error("classified a check's pod after the run was canceled")
+	}
+	if !namespaceExists(t, cs, ours.Name) {
+		t.Error("deleted the run's workload namespace after the run was canceled")
 	}
 }

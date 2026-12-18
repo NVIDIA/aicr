@@ -217,7 +217,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, chart inspection, BOM extraction |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |
-| `pkg/oci` | OCI artifact push/pull for evidence and bundles |
+| `pkg/oci` | OCI artifact push/pull for evidence and bundles, and image tag to digest lookup |
 | `pkg/mirror` | Air-gap mirror for charts and images |
 | `pkg/trust` | Sigstore trust root management |
 | `pkg/corroborate` | Recipe corroboration consensus over distinct verified signers; emits the interim evidence dashboard |
@@ -232,6 +232,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
+| `pkg/valuepath` | Dependency-free lookup of a value at a dotted path in a Helm values map |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 

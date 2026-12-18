@@ -39,8 +39,13 @@
 //     version or the vendored operator image they were read for, and, when
 //     recorded for a chart version, the images its chart renders by tag, each
 //     with the values paths that pin it or the upstream issue that blocks
-//     pinning it. An image of a chart version may name the chart value that
-//     turns on what deploys it.
+//     pinning it. A launched image may record its pin the same way, except
+//     on a manifests entry, which takes no pins. An image of a chart version
+//     may name the chart value that turns on what deploys it.
+//     GateOn reports whether that value is on, and GateValues gives the
+//     values that turn it on.
+//     DeclaredImage.PinValues and RenderedImage.PinValues give the values
+//     that pin an image to a digest.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them
 //     with its template.

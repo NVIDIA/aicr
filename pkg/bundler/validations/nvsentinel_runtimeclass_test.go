@@ -571,7 +571,7 @@ func TestNVSentinelRuntimeClassPlatformSpotChecks(t *testing.T) {
 	}
 }
 
-// TestResolvedStringValue covers the shared path walker.
+// TestResolvedStringValue covers reading a string at a values path.
 func TestResolvedStringValue(t *testing.T) {
 	t.Parallel()
 
@@ -583,13 +583,11 @@ func TestResolvedStringValue(t *testing.T) {
 		wantOK    bool
 		wantValid bool
 	}{
-		{"absent top-level key", map[string]any{}, "a.b", "", false, true},
 		{"absent leaf", map[string]any{"a": map[string]any{}}, "a.b", "", false, true},
 		{"present string", map[string]any{"a": map[string]any{"b": "x"}}, "a.b", "x", true, true},
 		{"present empty string", map[string]any{"a": map[string]any{"b": ""}}, "a.b", "", true, true},
 		{"non-string leaf", map[string]any{"a": map[string]any{"b": 7}}, "a.b", "", false, false},
 		{"non-map intermediate", map[string]any{"a": "scalar"}, "a.b", "", false, true},
-		{"single segment", map[string]any{"a": "x"}, "a", "x", true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

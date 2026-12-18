@@ -24,9 +24,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Values CheckNVSentinelCSPHealthMonitorCoherent reads and compares against.
@@ -182,7 +182,7 @@ func CheckNVSentinelCSPHealthMonitorCoherent(ctx context.Context, componentName 
 	want, known := cspMonitorProviderServices[cspName]
 	switch {
 	case !known:
-		raw, _ := component.GetValueByPath(values, cspMonitorNamePath)
+		raw, _ := valuepath.Get(values, cspMonitorNamePath)
 		fail("%s is %#v, but AICR supports the CSP Health Monitor only with aws on eks and gcp on gke -- compose "+
 			"%saws or %sgcp", cspMonitorNamePath, raw, cspMonitorMixinPrefix, cspMonitorMixinPrefix)
 		return nil, errs
@@ -199,7 +199,7 @@ func CheckNVSentinelCSPHealthMonitorCoherent(ctx context.Context, componentName 
 	}
 
 	if strategy, _, _ := resolvedStringValue(values, cspMonitorProcessingStrategyPath); strategy != cspMonitorStoreOnly {
-		raw, _ := component.GetValueByPath(values, cspMonitorProcessingStrategyPath)
+		raw, _ := valuepath.Get(values, cspMonitorProcessingStrategyPath)
 		fail("%s is %#v, but AICR supports only %s: at NVSentinel v1.36.0 a maintenance event fault-quarantine "+
 			"acts on can release a node another notice still holds (two notices for one instance, or a notice "+
 			"stored under %s ending after a switch), uncordoning it during active maintenance -- keep the %s%s "+
@@ -235,7 +235,7 @@ func CheckNVSentinelCSPHealthMonitorCoherent(ctx context.Context, componentName 
 // with why it is needed.
 func cspMonitorRequiredString(values map[string]any, path, why string, fail func(string, ...any)) (string, bool) {
 	v, _, valid := resolvedStringValue(values, path)
-	raw, _ := component.GetValueByPath(values, path)
+	raw, _ := valuepath.Get(values, path)
 	switch {
 	case !valid && raw != nil:
 		fail("%s is %v, not a string: --set parses an all-digit or boolean value as a number or boolean -- pass it "+
@@ -252,7 +252,7 @@ func cspMonitorRequiredString(values map[string]any, path, why string, fail func
 // cspMonitorIntervalViolations checks the timing values present in values.
 func cspMonitorIntervalViolations(values map[string]any, cspName string, fail func(string, ...any)) {
 	for _, interval := range cspMonitorIntervals {
-		raw, present := component.GetValueByPath(values, interval.path)
+		raw, present := valuepath.Get(values, interval.path)
 		if !present {
 			continue
 		}
@@ -295,7 +295,7 @@ func cspMonitorWholeNumber(raw any) (int64, bool) {
 // cspMonitorAWSViolations checks the values the IRSA annotation and the AWS
 // Health client are built from.
 func cspMonitorAWSViolations(values map[string]any, clusterName string, fail func(string, ...any)) {
-	raw, present := component.GetValueByPath(values, cspMonitorAWSAccountIDPath)
+	raw, present := valuepath.Get(values, cspMonitorAWSAccountIDPath)
 	accountID, isString := raw.(string)
 	switch {
 	case !present || raw == nil || (isString && accountID == ""):
@@ -322,7 +322,7 @@ func cspMonitorAWSViolations(values map[string]any, clusterName string, fail fun
 			regions, regions)
 	}
 
-	roleRaw, rolePresent := component.GetValueByPath(values, cspMonitorAWSRoleNamePath)
+	roleRaw, rolePresent := valuepath.Get(values, cspMonitorAWSRoleNamePath)
 	roleName, roleIsString := roleRaw.(string)
 	source := cspMonitorAWSRoleNamePath
 	switch {

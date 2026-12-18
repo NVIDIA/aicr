@@ -65,6 +65,8 @@ func TestCheckNKTPExportersHaveBackend(t *testing.T) {
 	}{
 		{name: "otel-lgtm enabled by default", recipe: recipeOf(nil)},
 		{name: "otel-lgtm enabled by shipped values", recipe: shipped},
+		{name: "otel-lgtm enabled by a non-bool value Helm treats as true",
+			recipe: recipeOf(map[string]any{"otel-lgtm": map[string]any{"enabled": "true"}})},
 		{name: "disabled, all five set", recipe: recipeOf(allSet())},
 		{name: "disabled, all five set with --set", recipe: recipeOf(nil), cfg: sets(map[string]string{
 			nktpLGTMEnabledPath:  "false",

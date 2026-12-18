@@ -1248,7 +1248,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nktp
       # renovate: datasource=helm depName=nktp registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: "0.2.0"
+      defaultVersion: "0.4.0"
       # The node collector is privileged: a platform that enforces Pod
       # Security needs this namespace labeled privileged (os-talos pattern).
       defaultNamespace: nktp
@@ -1266,6 +1266,8 @@ components:
           - watchdog.kubernetes.targetAllocator.nodeSelector
           - large_target_metrics.kubernetes.nodeSelector
           - large_target_metrics.kubernetes.targetAllocator.nodeSelector
+          - nodeless_metrics.kubernetes.nodeSelector
+          - nodeless_metrics.kubernetes.targetAllocator.nodeSelector
           - cluster_events.kubernetes.nodeSelector
           - daemonset.kubernetes.targetAllocator.nodeSelector
           - kube-state-metrics.deployments.unscheduled-pods.kubernetes.nodeSelector
@@ -1285,6 +1287,8 @@ components:
           - watchdog.kubernetes.targetAllocator.tolerations
           - large_target_metrics.kubernetes.tolerations
           - large_target_metrics.kubernetes.targetAllocator.tolerations
+          - nodeless_metrics.kubernetes.tolerations
+          - nodeless_metrics.kubernetes.targetAllocator.tolerations
           - cluster_events.kubernetes.tolerations
           - daemonset.kubernetes.targetAllocator.tolerations
           - kube-state-metrics.deployments.unscheduled-pods.kubernetes.tolerations
@@ -1430,6 +1434,8 @@ components:
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
       defaultVersion: "v0.1.0-alpha.17"
       defaultNamespace: dynamo-system
+    manifestFiles:
+      - components/grove/manifests/operator-finalizers-rbac.yaml
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -2011,10 +2017,9 @@ components:
   # the cluster (base.yaml or a dependencyRef).
   #
   # NVCRE pins kubeflowTrainerVersion = "v2.2.1", and its `setup status`
-  # reports any other Trainer as unsupported. The registry's kubeflow-trainer
-  # default is newer. The H100 overlays take that default from
-  # platform-kubeflow, on which the CRE checks have passed on aks x h100 only;
-  # the GB300 overlay declares Trainer at 2.2.1 instead (#3949).
+  # reports any other Trainer as unsupported. Both CRE checks passed with
+  # the H100 overlays' registry Trainer 2.4.0 on AKS (CRE v0.12.0) and EKS
+  # (CRE v0.16.0). The GB300 overlay pins Trainer 2.2.1 instead (#3949).
   #
   # Only the overlays in nvcreAdoptingOverlays reference this component
   # (TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays); ADR-025 admits them.
@@ -2041,7 +2046,7 @@ components:
       defaultRepository: oci://ghcr.io/nvidia
       defaultChart: cluster-readiness-engine
       # renovate: datasource=docker depName=ghcr.io/nvidia/cluster-readiness-engine
-      defaultVersion: v0.12.0
+      defaultVersion: v0.16.0
       defaultNamespace: nvcre
     nodeScheduling:
       # tolerationPaths only: the Deployment template has no nodeSelector

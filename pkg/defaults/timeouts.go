@@ -188,7 +188,8 @@ const (
 	// (65m, which covers the model-cache populate + cold-start benchmark
 	// phases): 65m + 3m headroom + 60s grace + 5s margin + 30s capture + 90s
 	// termination wait = 71m05s, plus 3m of workload-namespace cleanup
-	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed =
+	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed or the
+	// check's pod was killed =
 	// 74m05s — not CheckExecutionTimeout (55m, the fallback when no catalog
 	// timeout is set). 75m keeps margin above that for orchestration overhead
 	// (snapshot agent, RBAC, namespace setup). The catalog-vs-facade
@@ -248,9 +249,10 @@ const (
 	// timestamp, while its pods terminate — and the next check's Job appears
 	// only after the remaining pod-termination wait
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
-	// follows a check whose wait failed
+	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
-	// result ConfigMap write, the dependency-affinity scan and the Job apply.
+	// result ConfigMap write, the node lookup (ControlPlaneNodeLookupTimeout),
+	// the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
 	// proven bound: the window is a conservative margin over the usual gap,
 	// and a run stalled between checks for longer cannot be told from a
@@ -263,8 +265,17 @@ const (
 		ValidatorWorkloadNamespaceCleanupTimeout
 )
 
-// StaticValidationTimeout bounds a complete static recipe validation run.
-const StaticValidationTimeout = 30 * time.Second
+// Whole-catalog recipe timeouts bound reading and decoding every embedded and
+// external catalog file; the reads inside have no deadline of their own.
+// ArtifactCompositionTimeout bounds composing the catalog with an artifact
+// inventory. StaticValidationTimeout bounds a complete static recipe
+// validation run, including reading its input and any composition it runs.
+// Composition alone ran past 30 seconds under the race detector on a loaded
+// CI runner.
+const (
+	StaticValidationTimeout    = 2 * time.Minute
+	ArtifactCompositionTimeout = 2 * time.Minute
+)
 
 // Health computation timeouts.
 const (
@@ -405,6 +416,11 @@ const (
 	// with limit=1 against a local apiserver is fast; 5s matches
 	// PodAffinitySelectorLookupTimeout (same best-effort preflight category).
 	GPUNodeDetectionTimeout = 5 * time.Second
+
+	// ControlPlaneNodeLookupTimeout bounds the paginated node List that
+	// decides whether validator Jobs must avoid control-plane nodes. Same
+	// best-effort preflight category as GPUNodeDetectionTimeout.
+	ControlPlaneNodeLookupTimeout = 5 * time.Second
 )
 
 // Local filesystem timeouts.
@@ -1613,8 +1629,9 @@ const (
 
 	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
 	// deletion of, and wait for, the namespaces labeled with a run's ID after
-	// it abandons a check whose wait failed: the check's pod is killed with
-	// its Job, so its own namespace cleanup never runs. It covers the 2-3
+	// it abandons a check whose wait failed, or finds a check's Job failed
+	// because its pod was killed: either way the pod died before its own
+	// namespace cleanup ran. It covers the 2-3
 	// minute Dynamo finalizer cascade InferenceNamespaceTerminationWait
 	// allows for, but stays shorter so the longest embedded check's
 	// abandon-path envelope fits under ValidationOperationTimeout (asserted
@@ -2096,6 +2113,33 @@ const (
 
 	// MaxOCIRecipeFiles caps all materialized filesystem nodes.
 	MaxOCIRecipeFiles = 4096
+)
+
+// Image digest lookup bounds.
+const (
+	// ImageDigestLookupTimeout bounds one tag-to-digest lookup against a
+	// registry, from the credential read to the manifest requests, retries
+	// included. A lookup in a retry wait ends when that wait does.
+	ImageDigestLookupTimeout = 30 * time.Second
+
+	// ImageDigestLookupConcurrency caps the lookups one list resolves at
+	// once, so a long list of images neither sends a registry a burst of
+	// requests nor holds many connections open.
+	ImageDigestLookupConcurrency = 8
+
+	// ImageManifestMaxBytes caps each registry response body read while
+	// looking up a digest, the manifest included. The OCI distribution
+	// specification asks registries to accept manifests of at least 4 MiB.
+	ImageManifestMaxBytes int64 = 4 << 20
+
+	// ImageLookupErrorBodyMaxBytes is where a lookup cuts off an error
+	// response's body. It must not exceed go-containerregistry's own 64 KiB
+	// cap on error bodies, past which the response's status is lost.
+	ImageLookupErrorBodyMaxBytes int64 = 64 << 10
+
+	// ImageLookupMaxRedirects is the most redirects one registry request
+	// follows.
+	ImageLookupMaxRedirects = 10
 )
 
 // Secondary-network attachment probe budget (the deployment-phase

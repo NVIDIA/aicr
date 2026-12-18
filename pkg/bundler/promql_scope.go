@@ -325,7 +325,7 @@ func (r *bundleRun) injectPromQLScrapeScope(
 		return err
 	}
 	if scope.Server != "" && len(scope.Series) == 0 {
-		r.appendWarning(fmt.Sprintf("%s is enabled but no enabled component declares telemetry.promql "+
+		r.appendWarning(warnPromQLSeriesEmpty, scope.Server, fmt.Sprintf("%s is enabled but no enabled component declares telemetry.promql "+
 			"and the bundle sets no runtimeMetrics.series, so its Prometheus keeps no series", scope.Server))
 	}
 	return nil

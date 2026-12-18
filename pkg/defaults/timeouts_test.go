@@ -31,6 +31,7 @@ func TestTimeoutConstants(t *testing.T) {
 		{"CollectorK8sTimeout", CollectorK8sTimeout, 30 * time.Second, 120 * time.Second},
 		{"NFDDetectionTimeout", NFDDetectionTimeout, 1 * time.Second, 15 * time.Second},
 		{"HostReadTimeout", HostReadTimeout, 100 * time.Millisecond, 5 * time.Second},
+		{"ControlPlaneNodeLookupTimeout", ControlPlaneNodeLookupTimeout, 1 * time.Second, 15 * time.Second},
 		{"CollectorTopologyTimeout", CollectorTopologyTimeout, 60 * time.Second, 180 * time.Second},
 
 		// Handler timeouts
@@ -60,6 +61,7 @@ func TestTimeoutConstants(t *testing.T) {
 		// HTTP client timeouts
 		{"HTTPClientTimeout", HTTPClientTimeout, 10 * time.Second, 60 * time.Second},
 		{"HTTPConnectTimeout", HTTPConnectTimeout, 1 * time.Second, 15 * time.Second},
+		{"ImageDigestLookupTimeout", ImageDigestLookupTimeout, 10 * time.Second, 2 * time.Minute},
 
 		// Validation phase timeouts
 		{"ResourceVerificationTimeout", ResourceVerificationTimeout, 5 * time.Second, 30 * time.Second},
@@ -99,6 +101,10 @@ func TestTimeoutConstants(t *testing.T) {
 		// dependency bump from silently making either wildly short or long.
 		{"ConfigMapReadTimeout", ConfigMapReadTimeout, 10 * time.Second, 60 * time.Second},
 		{"ConfigMapWriteTimeout", ConfigMapWriteTimeout, 10 * time.Second, 60 * time.Second},
+
+		// Whole-catalog recipe work passed 30 seconds under -race on a loaded runner.
+		{"StaticValidationTimeout", StaticValidationTimeout, 1 * time.Minute, 5 * time.Minute},
+		{"ArtifactCompositionTimeout", ArtifactCompositionTimeout, 1 * time.Minute, 5 * time.Minute},
 	}
 
 	for _, tt := range tests {
@@ -371,14 +377,16 @@ func TestValidationSweepMinAgeInvariant(t *testing.T) {
 
 // TestValidationSweepSettleWindowInvariant pins the floor of the `aicr
 // sweep` settle observation — at least one pod-termination wait, the
-// workload-namespace cleanup after a failed wait, and one bounded API call.
+// workload-namespace cleanup after a failed wait or a killed check pod, one
+// bounded API call and the between-phase node lookup.
 // The real between-checks gap adds unbudgeted work (the phase-boundary result
 // write, the dependency-affinity scan, the Job apply), so the window is a
 // conservative margin and this test pins a floor, not a derivation.
 func TestValidationSweepSettleWindowInvariant(t *testing.T) {
-	floor := K8sPodTerminationWaitTimeout + ValidatorWorkloadNamespaceCleanupTimeout + K8sCleanupTimeout
+	floor := K8sPodTerminationWaitTimeout + ValidatorWorkloadNamespaceCleanupTimeout + K8sCleanupTimeout +
+		ControlPlaneNodeLookupTimeout
 	if ValidationSweepSettleWindow < floor {
-		t.Errorf("ValidationSweepSettleWindow (%v) must cover a pod-termination wait, the workload-namespace cleanup and a bounded API call (%v)",
+		t.Errorf("ValidationSweepSettleWindow (%v) must cover a pod-termination wait, the workload-namespace cleanup, a bounded API call and the between-phase node lookup (%v)",
 			ValidationSweepSettleWindow, floor)
 	}
 }
@@ -502,5 +510,21 @@ func TestOCIRecipeResourceLimitInvariants(t *testing.T) {
 	if MaxOCIRecipeRetryTrafficBytes != wantTraffic {
 		t.Fatalf("OCI recipe retry traffic limit = %d, want %d",
 			MaxOCIRecipeRetryTrafficBytes, wantTraffic)
+	}
+}
+
+// The node lookup runs before a phase deploys its first Job; it must stay a
+// short best-effort probe, no longer than the other preflight lookups.
+func TestControlPlaneNodeLookupTimeoutBounds(t *testing.T) {
+	if ControlPlaneNodeLookupTimeout != 5*time.Second {
+		t.Errorf("ControlPlaneNodeLookupTimeout = %v, want 5s", ControlPlaneNodeLookupTimeout)
+	}
+	for name, sibling := range map[string]time.Duration{
+		"PodAffinitySelectorLookupTimeout": PodAffinitySelectorLookupTimeout,
+		"GPUNodeDetectionTimeout":          GPUNodeDetectionTimeout,
+	} {
+		if ControlPlaneNodeLookupTimeout > sibling {
+			t.Errorf("ControlPlaneNodeLookupTimeout (%v) must not exceed %s (%v)", ControlPlaneNodeLookupTimeout, name, sibling)
+		}
 	}
 }

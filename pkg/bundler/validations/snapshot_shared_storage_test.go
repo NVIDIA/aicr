@@ -84,6 +84,8 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			},
 			wantWarning: true},
 		{name: "create true still warns", rr: result(pvc(map[string]any{"create": true})), wantWarning: true},
+		{name: "create as a non-bool value Helm treats as true still warns",
+			rr: result(pvc(map[string]any{"create": "true"})), wantWarning: true},
 		{name: "--dynamic class", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCClassPath)}},
 		{name: "--dynamic create warns as if true", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCCreatePath)},
 			wantWarning: true, warnText: createDeferred},

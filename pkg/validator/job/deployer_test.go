@@ -30,12 +30,14 @@ import (
 	v1 "aicr.run/pkg/validator/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -476,25 +478,53 @@ func TestDeployJobVolumes(t *testing.T) {
 }
 
 func TestDeployJobAffinity(t *testing.T) {
-	ns := createUniqueNamespace(t)
-	job := deployAndGet(t, NewDeployer(Config{Clientset: testClientset, Factory: testFactory(t, ns), Namespace: ns, RunID: "run1", Entry: testEntry()}))
-
-	affinity := job.Spec.Template.Spec.Affinity
-	if affinity == nil || affinity.NodeAffinity == nil {
-		t.Fatal("affinity should be set")
+	tests := []struct {
+		name    string
+		exclude bool
+	}{
+		{"control-plane nodes not excluded", false},
+		{"control-plane nodes excluded", true},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := createUniqueNamespace(t)
+			job := deployAndGet(t, NewDeployer(Config{
+				Clientset: testClientset, Factory: testFactory(t, ns), Namespace: ns, RunID: "run1", Entry: testEntry(),
+				ExcludeControlPlaneNodes: tt.exclude,
+			}))
 
-	prefs := affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-	if len(prefs) != 1 || prefs[0].Weight != 100 {
-		t.Fatalf("preferred scheduling = %v, want weight=100", prefs)
-	}
+			affinity := job.Spec.Template.Spec.Affinity
+			if affinity == nil || affinity.NodeAffinity == nil {
+				t.Fatal("affinity should be set")
+			}
 
-	exprs := prefs[0].Preference.MatchExpressions
-	if len(exprs) != 1 || exprs[0].Key != "nvidia.com/gpu.present" {
-		t.Errorf("affinity key = %v, want nvidia.com/gpu.present", exprs)
-	}
-	if exprs[0].Operator != corev1.NodeSelectorOpDoesNotExist {
-		t.Errorf("affinity operator = %q, want %q", exprs[0].Operator, corev1.NodeSelectorOpDoesNotExist)
+			prefs := affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+			if len(prefs) != 1 || prefs[0].Weight != 100 {
+				t.Fatalf("preferred scheduling = %v, want weight=100", prefs)
+			}
+
+			exprs := prefs[0].Preference.MatchExpressions
+			if len(exprs) != 1 || exprs[0].Key != "nvidia.com/gpu.present" {
+				t.Errorf("affinity key = %v, want nvidia.com/gpu.present", exprs)
+			}
+			if exprs[0].Operator != corev1.NodeSelectorOpDoesNotExist {
+				t.Errorf("affinity operator = %q, want %q", exprs[0].Operator, corev1.NodeSelectorOpDoesNotExist)
+			}
+
+			req := affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+			if !tt.exclude {
+				if req != nil {
+					t.Errorf("required node term = %+v, want nil", req)
+				}
+			} else if !equality.Semantic.DeepEqual(req, controlPlaneExclusion()) {
+				t.Errorf("required node term = %+v, want exactly the control-plane exclusion", req)
+			}
+
+			tols := job.Spec.Template.Spec.Tolerations
+			if len(tols) != 1 || tols[0].Operator != corev1.TolerationOpExists || tols[0].Key != "" {
+				t.Errorf("orchestrator tolerations = %v, want single tolerate-all", tols)
+			}
+		})
 	}
 }
 
@@ -1443,6 +1473,231 @@ func TestWaitForCompletionRebasesOntoJobStartTime(t *testing.T) {
 					t.Errorf("wait ended after %v, want it to outlast the creationTimestamp envelope %v", elapsed, envelope)
 				}
 			})
+		})
+	}
+}
+
+func killedTestPod(status corev1.PodStatus) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "check-pod", Namespace: "aicr-validation",
+			Labels: map[string]string{"batch.kubernetes.io/job-name": "check-job"},
+		},
+		Status: status,
+	}
+}
+
+func terminatedValidator(exitCode int32, reason string) []corev1.ContainerStatus {
+	return []corev1.ContainerStatus{{Name: ValidatorContainerName, State: corev1.ContainerState{
+		Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason},
+	}}}
+}
+
+// TestValidatorKilled covers the classification behind issue #4395: only a
+// validator container that exited on its own is assumed to have run its own
+// teardown.
+func TestValidatorKilled(t *testing.T) {
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want bool
+	}{
+		{name: "no pod", pod: nil, want: true},
+		{name: "exited non-zero on its own", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, "Error")})},
+		{name: "handled SIGTERM", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(3, "Error")})},
+		{name: "unhandled SIGTERM (143)", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(143, "Error")})},
+		{name: "exited zero", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(0, "Completed")})},
+		{name: "OOMKilled", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}), want: true},
+		{name: "OOMKilled with another exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(1, containerReasonOOMKilled)}), want: true},
+		{name: "SIGKILL exit code", pod: killedTestPod(corev1.PodStatus{ContainerStatuses: terminatedValidator(137, "Error")}), want: true},
+		{name: "evicted", pod: killedTestPod(corev1.PodStatus{Reason: podReasonEvicted, ContainerStatuses: terminatedValidator(3, "Error")}), want: true},
+		{
+			name: "disruption target, check exited on its own",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
+				ContainerStatuses: terminatedValidator(1, "Error"),
+			}),
+		},
+		{
+			name: "disruption target, caught SIGTERM",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
+				ContainerStatuses: terminatedValidator(3, "Error"),
+			}),
+		},
+		{
+			name: "disruption target, SIGKILL",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
+				ContainerStatuses: terminatedValidator(137, "Error"),
+			}),
+			want: true,
+		},
+		{
+			name: "disruption target, no terminated record",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions: []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue}},
+				ContainerStatuses: []corev1.ContainerStatus{{
+					Name: ValidatorContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				}},
+			}),
+			want: true,
+		},
+		{
+			name: "disruption target not true",
+			pod: killedTestPod(corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionFalse}},
+				ContainerStatuses: terminatedValidator(1, "Error"),
+			}),
+		},
+		{
+			name: "validator still running (node lost)",
+			pod: killedTestPod(corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: ValidatorContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+			}}}),
+			want: true,
+		},
+		{
+			name: "only a sidecar status",
+			pod: killedTestPod(corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "sidecar", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
+			}}}),
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validatorKilled(tt.pod); got != tt.want {
+				t.Errorf("validatorKilled() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestKilledBeforeTeardown checks that only a Failed Job's killed pod counts,
+// that the pod is the one ExtractResult read, with no further API call, and
+// that a failed lookup is reported rather than read as a killed pod.
+func TestKilledBeforeTeardown(t *testing.T) {
+	oom := corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)}
+	exited := corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(1, "Error")}
+	tests := []struct {
+		name      string
+		jobFailed bool
+		pod       *corev1.Pod
+		observed  *corev1.Pod // lastTerminated
+		failFrom  int         // pod Lists from this one on fail; 0 never
+		want      bool
+		wantErr   bool
+	}{
+		{name: "completed Job with a killed pod", pod: killedTestPod(oom)},
+		{name: "failed Job with an OOMKilled pod", jobFailed: true, pod: killedTestPod(oom), want: true},
+		{name: "failed Job whose check exited on its own", jobFailed: true, pod: killedTestPod(exited)},
+		{name: "exited pod captured before later Lists fail", jobFailed: true, pod: killedTestPod(exited), failFrom: 2},
+		{name: "failed Job with no pod confirmed", jobFailed: true, want: true},
+		{name: "pod List fails with nothing observed", jobFailed: true, pod: killedTestPod(exited), failFrom: 1, wantErr: true},
+		{name: "pod List fails, observed pod OOMKilled", jobFailed: true, failFrom: 1, observed: killedTestPod(oom), want: true},
+		{name: "terminated-pod List fails with nothing observed", jobFailed: true, failFrom: 2, wantErr: true},
+		{name: "terminated-pod List fails, observed pod OOMKilled", jobFailed: true, failFrom: 2, observed: killedTestPod(oom), want: true},
+		{name: "completed Job whose pod List fails", failFrom: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var objs []runtime.Object
+			if tt.pod != nil {
+				objs = append(objs, tt.pod)
+			}
+			//nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
+			client := fake.NewSimpleClientset(objs...)
+			lists := 0
+			client.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				lists++
+				if tt.failFrom > 0 && lists >= tt.failFrom {
+					return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+				}
+				return false, nil, nil
+			})
+			d := &Deployer{
+				config: Config{
+					Clientset: client, Namespace: "aicr-validation",
+					LogReader: func(context.Context, kubernetes.Interface, string, string, string) (string, error) { return "", nil },
+				},
+				jobName:        "check-job",
+				jobFailed:      tt.jobFailed,
+				lastTerminated: tt.observed,
+			}
+			d.ExtractResult(t.Context())
+			client.ClearActions()
+
+			got, err := d.KilledBeforeTeardown()
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("KilledBeforeTeardown() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
+			}
+			if n := len(client.Actions()); n != 0 {
+				t.Errorf("KilledBeforeTeardown made %d API calls, want 0", n)
+			}
+		})
+	}
+}
+
+// TestKilledBeforeTeardownUsesLatestExtraction checks that a repeated
+// ExtractResult replaces an earlier failed lookup.
+func TestKilledBeforeTeardownUsesLatestExtraction(t *testing.T) {
+	oom := killedTestPod(corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: terminatedValidator(137, containerReasonOOMKilled)})
+	//nolint:staticcheck // SA1019: fake.NewSimpleClientset is sufficient for tests
+	client := fake.NewSimpleClientset(oom)
+	failing := true
+	client.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if failing {
+			return true, nil, apierrors.NewServiceUnavailable("injected pod List failure")
+		}
+		return false, nil, nil
+	})
+	d := &Deployer{
+		config: Config{
+			Clientset: client, Namespace: "aicr-validation",
+			LogReader: func(context.Context, kubernetes.Interface, string, string, string) (string, error) { return "", nil },
+		},
+		jobName:   "check-job",
+		jobFailed: true,
+	}
+	d.ExtractResult(t.Context())
+	if _, err := d.KilledBeforeTeardown(); err == nil {
+		t.Fatal("KilledBeforeTeardown after a failed lookup returned no error")
+	}
+	failing = false
+	d.ExtractResult(t.Context())
+	if got, err := d.KilledBeforeTeardown(); !got || err != nil {
+		t.Errorf("KilledBeforeTeardown() = %v, %v; want true, nil", got, err)
+	}
+}
+
+func TestJobConditionTrue(t *testing.T) {
+	tests := []struct {
+		name string
+		job  *batchv1.Job
+		want bool
+	}{
+		{name: "nil Job"},
+		{name: "no conditions", job: &batchv1.Job{}},
+		{
+			name: "Failed true",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}},
+			want: true,
+		},
+		{
+			name: "Failed false",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionFalse}}}},
+		},
+		{
+			name: "Complete true",
+			job:  &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := jobConditionTrue(tt.job, batchv1.JobFailed); got != tt.want {
+				t.Errorf("jobConditionTrue() = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }
