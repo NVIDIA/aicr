@@ -567,9 +567,12 @@ fi
 
 # overlay_digest <profile> <warn|quiet>: cache in digest_by_profile the digest
 # of $overlay hydrated with <profile> ("" = no selection); "" when it fails.
+# A quiet failure is recorded in probe_failed instead, so a later warn call
+# retries and logs the warning.
 overlay_digest() {
   local profile="$1" mode="$2" key="p:$1" out err
   if [[ -n "${digest_by_profile[$key]+x}" ]]; then return 0; fi
+  if [[ "$mode" == quiet && -n "${probe_failed[$key]+x}" ]]; then return 0; fi
   local args=( evidence digest -r "$overlay" )
   if [[ -n "$profile" ]]; then args+=( --profile "$profile" ); fi
   err=$(mktemp)
@@ -578,8 +581,10 @@ overlay_digest() {
   else
     if [[ "$mode" == warn ]]; then
       echo "::warning::digest failed for $(log_sanitize "$overlay") (profile '$(log_sanitize "$profile")'): $(log_sanitize "$(head -c 500 "$err")")"
+      digest_by_profile[$key]=""
+    else
+      probe_failed[$key]=1
     fi
-    digest_by_profile[$key]=""
   fi
   rm -f "$err"
 }
@@ -592,7 +597,7 @@ default_bundle() {
   bundle_done=true
   local tmp b_out
   tmp=$(mktemp -d)
-  if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule >/dev/null 2>"${tmp}/err" && [[ -f "${tmp}/bundle/recipe.yaml" ]]; then
+  if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule --accelerated-node-selector aicr.run/evidence-gate=placeholder >/dev/null 2>"${tmp}/err" && [[ -f "${tmp}/bundle/recipe.yaml" ]]; then
     if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${tmp}/bundle/recipe.yaml" 2>"${tmp}/derr"); then
       default_bundle_digest="$b_out"
       default_bundle_note="overlay and bundle"
@@ -665,16 +670,18 @@ while IFS= read -r slug; do
   # evidence is ingested by reference, not committed.
   #
   # The overlay digest is computed lazily once per recorded profile selection
-  # ("" = unprofiled): a profiled pointer's signed digest was produced with
-  # `--profile name=value`, so the recompute must hydrate the same selection.
+  # ("" = unprofiled): a profiled pointer's signed digest was produced from a
+  # recipe hydrated with that selection, explicit or the declared default, so
+  # the recompute must hydrate the same selection.
   # Keys are prefixed ("p:") because bash rejects an empty associative-array
   # subscript. The default bundle is built at most once per overlay. aicr
   # bundle takes no --profile and applies the overlay's default profile, so
   # its digest is compared for an unprofiled pointer and for a pointer whose
   # profile is that default, recognized by hydrating to the same digest as
   # no selection.
-  unset digest_by_profile
+  unset digest_by_profile probe_failed
   declare -A digest_by_profile=()
+  declare -A probe_failed=()
   bundle_done=false
   default_bundle_digest=""
   default_bundle_note=""
@@ -695,7 +702,7 @@ while IFS= read -r slug; do
       use_bundle=true
     else
       overlay_digest "" quiet
-      if [[ -n "$current_digest" && "$current_digest" == "${digest_by_profile[p:]}" ]]; then use_bundle=true; fi
+      if [[ -n "$current_digest" && "$current_digest" == "${digest_by_profile[p:]-}" ]]; then use_bundle=true; fi
     fi
 
     bundle_digest=""

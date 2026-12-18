@@ -50,7 +50,7 @@ case "$1 $2" in
         case "$4" in
             */recipe.yaml)
                 [[ -f "$4" ]] || { echo "stub: no such file $4" >&2; exit 2; }
-                if [[ -n "${STUB_BUNDLE_DIGEST_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO digest early line $n" >&2; done; echo "stub bundle digest failure" >&2; exit 2; fi
+                if [[ -n "${STUB_BUNDLE_DIGEST_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO digest early line $n" >&2; done; echo "::error::injected" >&2; echo "stub bundle digest failure" >&2; exit 2; fi
                 echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
             *)
                 if [[ -n "${STUB_OVERLAY_FAIL:-}" ]]; then echo "stub overlay digest failure" >&2; exit 2; fi
@@ -60,12 +60,14 @@ case "$1 $2" in
         esac ;;
     "bundle -r")
         if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
-        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO early line $n" >&2; done; echo "stub bundle failure" >&2; exit 2; fi
-        out=""
+        if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO early line $n" >&2; done; echo "::error::injected" >&2; echo "stub bundle failure" >&2; exit 2; fi
+        out="" sel=""
         while [[ $# -gt 0 ]]; do
             if [[ "$1" == "-o" ]]; then out="$2"; fi
+            if [[ "$1" == "--accelerated-node-selector" ]]; then sel="$2"; fi
             shift
         done
+        if [[ -n "${STUB_BUNDLE_NEEDS_SELECTOR:-}" && -z "${sel}" ]]; then echo "stub: --accelerated-node-selector is not set" >&2; exit 2; fi
         if [[ -n "${STUB_BUNDLE_NOFILE:-}" ]]; then mkdir -p "${out}"; exit 0; fi
         mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
     "evidence verify") printf '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"%s"}}}\n' "${STUB_SIGNED:-sha256:0000}" ;;
@@ -249,7 +251,8 @@ expect "the stale cell prints each digest by name" "${DRIFT}/report.md" 'overlay
 FALLBACK="${TMP}/bundle-fails"
 new_repo_edit "${FALLBACK}" site-x
 STUB_BUNDLE_FAIL=1 run_ok "${FALLBACK}"
-expect "a failing bundle is reported" "${FALLBACK}/log.txt" 'bundle failed'
+expect "a failing bundle is reported" "${FALLBACK}/log.txt" '^::warning::bundle failed for .*stub bundle failure$'
+expect_not "the bundle warning neutralizes workflow commands in the error output" "${FALLBACK}/log.txt" '::error::injected'
 expect "the warning quotes the tail of the error output" "${FALLBACK}/log.txt" 'stub bundle failure'
 expect_not "the warning leaves out the start of the error output" "${FALLBACK}/log.txt" 'INFO early line 1( |$)'
 expect "a failed bundle falls back to the overlay digest" "${FALLBACK}/report.md" 'compared: overlay only \(bundle failed\)'
@@ -288,6 +291,14 @@ new_repo_edit "${PROFILED_DEFAULT_BUNDLE_FAILS}" site-x gpuStack=default
 STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DEFAULT_BUNDLE_FAILS}"
 expect "a default-profile pointer reports a failed bundle" "${PROFILED_DEFAULT_BUNDLE_FAILS}/report.md" 'compared: overlay only \(bundle failed\)'
 
+# An overlay whose bundle needs a node selector (OKE, Mistral) still builds the
+# default bundle.
+NEEDS_SELECTOR="${TMP}/needs-selector"
+new_repo_edit "${NEEDS_SELECTOR}" site-x gpuStack=default
+STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_NEEDS_SELECTOR=1 run_ok "${NEEDS_SELECTOR}"
+expect "a bundle that needs a node selector is built" "${NEEDS_SELECTOR}/report.md" ':white_check_mark: matches \(bundle digest\)'
+expect_not "a bundle that needs a node selector does not fail" "${NEEDS_SELECTOR}/log.txt" 'bundle failed'
+
 # One overlay with an unprofiled and a default-profile pointer builds one bundle.
 SHARED_BUNDLE="${TMP}/shared-bundle"
 new_repo_edit "${SHARED_BUNDLE}" site-x gpuStack=default extra
@@ -307,6 +318,35 @@ else
     sed 's/^/    /' "${SHARED_BUNDLE}/report.md" >&2
     failures=$((failures + 1))
 fi
+
+# Two affected overlays each build their own default bundle: the cache is per
+# overlay, not per run.
+TWO_OVERLAYS="${TMP}/two-overlays"
+mkdir -p "${TWO_OVERLAYS}/recipes/overlays" "${TWO_OVERLAYS}/recipes/evidence/site-x/source-a" "${TWO_OVERLAYS}/recipes/evidence/site-y/source-a"
+(
+    cd "${TWO_OVERLAYS}" || exit 1
+    git init -q
+    git config user.email test@example.invalid
+    git config user.name test
+    git config commit.gpgsign false
+    for name in site-x site-y; do
+        overlay "${name}" >"recipes/overlays/${name}.yaml"
+        printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
+    done
+    git add -A && git commit -q -m base
+    for name in site-x site-y; do printf '# touched\n' >>"recipes/overlays/${name}.yaml"; done
+    git add -A && git commit -q -m head
+) || { echo "FAIL could not build the two-overlay fixture" >&2; exit 1; }
+STUB_LOG="${TWO_OVERLAYS}/calls.log" run_ok "${TWO_OVERLAYS}"
+expect "the first overlay builds its own bundle" "${TWO_OVERLAYS}/calls.log" '^bundle -r .*recipes/overlays/site-x\.yaml'
+expect "the second overlay builds its own bundle" "${TWO_OVERLAYS}/calls.log" '^bundle -r .*recipes/overlays/site-y\.yaml'
+
+# A failed default probe for a profiled pointer does not hide the warning
+# for an unprofiled pointer of the same overlay that runs after it.
+PROBE_THEN_WARN="${TMP}/probe-then-warn"
+new_repo_edit "${PROBE_THEN_WARN}" site-x gpuStack=a extra
+STUB_UNPROFILED_FAIL=1 STUB_SIGNED=sha256:profiled run_ok "${PROBE_THEN_WARN}"
+expect "the unprofiled pointer still warns about its failed digest" "${PROBE_THEN_WARN}/log.txt" "^::warning::digest failed for .*site-x\.yaml \(profile ''\)"
 
 # A profiled pointer whose overlay cannot be hydrated without a selection is
 # compared against its own overlay digest, and the probe logs no warning.
@@ -337,7 +377,8 @@ expect "a failed overlay digest is not reported as compared" "${OVERLAY_FAILS_DR
 BUNDLE_DIGEST_FAILS="${TMP}/bundle-digest-fails"
 new_repo_edit "${BUNDLE_DIGEST_FAILS}" site-x
 STUB_BUNDLE_DIGEST_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_DIGEST_FAILS}"
-expect "a failed bundle digest is warned about" "${BUNDLE_DIGEST_FAILS}/log.txt" 'bundle digest failed'
+expect "a failed bundle digest is warned about" "${BUNDLE_DIGEST_FAILS}/log.txt" '^::warning::bundle digest failed for .*stub bundle digest failure$'
+expect_not "the bundle digest warning neutralizes workflow commands in the error output" "${BUNDLE_DIGEST_FAILS}/log.txt" '::error::injected'
 expect "the warning quotes the digest error" "${BUNDLE_DIGEST_FAILS}/log.txt" 'stub bundle digest failure'
 expect "a failed bundle digest falls back to the overlay" "${BUNDLE_DIGEST_FAILS}/report.md" 'compared: overlay only \(bundle digest failed\)'
 expect "a failed bundle digest prints n/a for the bundle recipe" "${BUNDLE_DIGEST_FAILS}/report.md" 'bundle recipe `n/a`'
@@ -346,7 +387,7 @@ expect_not "the bundle digest warning leaves out the start of the error output" 
 BUNDLE_NOFILE="${TMP}/bundle-nofile"
 new_repo_edit "${BUNDLE_NOFILE}" site-x
 STUB_BUNDLE_NOFILE=1 STUB_SIGNED=sha256:9999 run_ok "${BUNDLE_NOFILE}"
-expect "a bundle without recipe.yaml is reported as failed" "${BUNDLE_NOFILE}/log.txt" 'bundle failed for'
+expect "a bundle without recipe.yaml is reported as failed" "${BUNDLE_NOFILE}/log.txt" '^::warning::bundle failed for '
 expect "a bundle without recipe.yaml falls back to the overlay" "${BUNDLE_NOFILE}/report.md" 'compared: overlay only \(bundle failed\)'
 
 BOTH_FAIL="${TMP}/both-fail"
