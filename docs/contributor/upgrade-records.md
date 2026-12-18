@@ -92,7 +92,7 @@ there looking authoritative.
 
 If a `safe` upgrade needs a check before applying it, put the check in
 `precondition`. Keep `summary` for what changes. This lets `aicr upgrade-check`
-and `kubectl aicr describe` show the check separately from the summary.
+show the check separately from the summary.
 
 A move shows only the `summary` and `precondition` of the record it ends on. A
 jump across consecutive `safe` records ends on the last of them, and a record

@@ -63,11 +63,13 @@ transitions:
       and proceed only when nothing is actively rolling out. paused and
       disabled objects are fine to leave as they are — the mirror carries that
       state onto the NodeWright — but do not unpause or enable one until its
-      pre-upgrade package pods are gone. A jump to v0.21.0 or later also
-      drains kube-system: confirm kubectl get pdb -n kube-system shows
+      pre-upgrade package pods are gone. A jump to v0.19.1 or later raises
+      interrupt pods to 256Mi of memory: confirm the operator namespace has
+      no LimitRange with max.memory below that. A jump to v0.21.0 or later
+      also drains kube-system: confirm kubectl get pdb -n kube-system shows
       ALLOWED DISRUPTIONS of at least 1 for workloads on nodes the operator
       interrupts. A jump to v0.22.0 also rejects a dependsOn cycle: confirm
-      that no tuning CR you added yourself has one.
+      that no Skyhook you added yourself has one.
     reversible: false
     affectedResources:
       - group: skyhook.nvidia.com
@@ -297,6 +299,10 @@ transitions:
       spec.drainConfig.timeout bounds time-to-drain rather than
       time-to-accept. Nothing to change on upgrade; set that timeout if you
       want the new wait bounded.
+    precondition: >-
+      For a jump to v0.19.1, confirm the operator namespace has no LimitRange
+      with max.memory below 256Mi, which would reject interrupt pods at
+      admission.
     reversible: false
     references:
       - https://github.com/NVIDIA/nodewright/blob/main/operator/RELEASE_NOTES.md
@@ -316,9 +322,9 @@ transitions:
       Interrupt pods request and are limited to 256Mi of memory instead of
       64Mi, so the agent is no longer OOM-killed during a reboot interrupt on
       64K-page arm64 nodes, which left the node cordoned and never rebooted.
-      Nothing to change on upgrade, unless the operator namespace has a
-      LimitRange with max.memory below 256Mi, which would reject interrupt
-      pods at admission.
+    precondition: >-
+      Confirm the operator namespace has no LimitRange with max.memory below
+      256Mi, which would reject interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/pull/771
       - https://github.com/NVIDIA/nodewright/blob/main/docs/operations/resource-management.md
@@ -341,6 +347,10 @@ transitions:
       versions once autoTaintNewNodes, on by default in AICR's tuning,
       tainted a node, and aicr bundle now rejects it, so a bundle that
       builds carries a valid key. Nothing to change on upgrade.
+    precondition: >-
+      From below v0.19.1, confirm the operator namespace has no LimitRange
+      with max.memory below 256Mi, which would reject interrupt pods at
+      admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.20.0
       - https://github.com/NVIDIA/nodewright/releases/tag/agent%2Fv7.0.0
@@ -373,7 +383,9 @@ transitions:
       writing the last-logs Job annotation.
     precondition: >-
       Confirm kubectl get pdb -n kube-system shows ALLOWED DISRUPTIONS of
-      at least 1 for workloads on nodes NodeWright interrupts.
+      at least 1 for workloads on nodes NodeWright interrupts. From below
+      v0.19.1, also confirm the operator namespace has no LimitRange with
+      max.memory below 256Mi, which would reject interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.21.0
       - https://github.com/NVIDIA/nodewright/releases/tag/chart%2Fv0.21.0
@@ -399,10 +411,13 @@ transitions:
       --reuse-values fails on the chart's new packagePolicy block; pass the
       values file or --reset-then-reuse-values.
     precondition: >-
-      Confirm that no NodeWright CR you added yourself has a dependsOn cycle.
-      From below v0.21.0, also confirm kubectl get pdb -n kube-system shows
-      ALLOWED DISRUPTIONS of at least 1 for workloads on nodes NodeWright
-      interrupts, because v0.21.0 starts draining kube-system.
+      Confirm that no NodeWright or Skyhook you added yourself has a
+      dependsOn cycle. From below v0.21.0, also confirm kubectl get pdb -n
+      kube-system shows ALLOWED DISRUPTIONS of at least 1 for workloads on
+      nodes NodeWright interrupts, because v0.21.0 starts draining
+      kube-system. From below v0.19.1, also confirm the operator namespace
+      has no LimitRange with max.memory below 256Mi, which would reject
+      interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.22.0
       - https://github.com/NVIDIA/nodewright/releases/tag/chart%2Fv0.22.0
