@@ -725,7 +725,7 @@ func TestCleanupJobAfterInterruptedApply(t *testing.T) {
 				}
 				j.UID = "persisted-uid"
 				if tc == "different attempt" {
-					j.Spec.Template.Spec.Containers[0].Env = nil
+					setResultNonce(t, &j, "another-attempt")
 				}
 				if err := cs.Tracker().Add(&j); err != nil {
 					t.Fatal(err)
@@ -765,6 +765,23 @@ func TestCleanupJobAfterInterruptedApply(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setResultNonce(t *testing.T, job *batchv1.Job, nonce string) {
+	t.Helper()
+	for i := range job.Spec.Template.Spec.Containers {
+		container := &job.Spec.Template.Spec.Containers[i]
+		if container.Name != ValidatorContainerName {
+			continue
+		}
+		for j := range container.Env {
+			if container.Env[j].Name == v1.ResultNonceEnv {
+				container.Env[j].Value = nonce
+				return
+			}
+		}
+	}
+	t.Fatalf("Job %s has no %s env on the %s container", job.Name, v1.ResultNonceEnv, ValidatorContainerName)
 }
 
 func TestCleanupJobNotFound(t *testing.T) {
