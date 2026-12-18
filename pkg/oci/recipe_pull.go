@@ -46,6 +46,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	apperrors "aicr.run/pkg/errors"
 )
 
@@ -773,15 +774,11 @@ func validateRecipePullOptions(
 			"OCI recipe selector is required and must contain no surrounding whitespace")
 	}
 	if strings.Contains(opts.Selector, ":") {
-		validated.selectorDigest = digest.Digest(opts.Selector)
-		if validated.selectorDigest.Algorithm() != digest.SHA256 {
+		if !digestform.IsSHA256(opts.Selector) {
 			return recipePullValidation{}, apperrors.New(apperrors.ErrCodeInvalidRequest,
-				"OCI recipe digest selector must use sha256")
+				"OCI recipe digest selector must be sha256:<64 lowercase hex>")
 		}
-		if err := validated.selectorDigest.Validate(); err != nil {
-			return recipePullValidation{}, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
-				"invalid OCI recipe digest selector", err)
-		}
+		validated.selectorDigest = digest.Digest(opts.Selector)
 	} else if err := validateDistributionTag(opts.Selector); err != nil {
 		return recipePullValidation{}, err
 	}
@@ -798,13 +795,9 @@ func validateRecipeManifestDescriptor(desc ociv1.Descriptor, selector digest.Dig
 		return apperrors.New(apperrors.ErrCodeInvalidRequest,
 			"OCI recipe source must resolve to an OCI image manifest")
 	}
-	if desc.Digest.Algorithm() != digest.SHA256 {
+	if !digestform.IsSHA256(desc.Digest.String()) {
 		return apperrors.New(apperrors.ErrCodeInvalidRequest,
-			"resolved OCI recipe manifest must use sha256")
-	}
-	if err := desc.Digest.Validate(); err != nil {
-		return apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
-			"resolved OCI recipe manifest digest is invalid", err)
+			"resolved OCI recipe manifest digest must be sha256:<64 lowercase hex>")
 	}
 	if selector != "" && desc.Digest != selector {
 		return apperrors.New(apperrors.ErrCodeInvalidRequest,
@@ -879,13 +872,9 @@ func isCanonicalRecipeConfig(desc ociv1.Descriptor) bool {
 }
 
 func validateRecipeBlobDescriptor(desc ociv1.Descriptor, perBlobLimit, remaining int64) error {
-	if desc.Digest.Algorithm() != digest.SHA256 {
+	if !digestform.IsSHA256(desc.Digest.String()) {
 		return apperrors.New(apperrors.ErrCodeInvalidRequest,
-			"OCI recipe blob must use sha256")
-	}
-	if err := desc.Digest.Validate(); err != nil {
-		return apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
-			"OCI recipe blob digest is invalid", err)
+			"OCI recipe blob digest must be sha256:<64 lowercase hex>")
 	}
 	if desc.Size < 0 || desc.Size > perBlobLimit || desc.Size > remaining {
 		return apperrors.New(apperrors.ErrCodeInvalidRequest,
@@ -1038,12 +1027,7 @@ func isRemoteDigestHeaderMismatch(err error) bool {
 		return false
 	}
 	expected = strings.TrimSuffix(expected, `"`)
-	return isValidSHA256Digest(received) && isValidSHA256Digest(expected)
-}
-
-func isValidSHA256Digest(value string) bool {
-	parsed := digest.Digest(value)
-	return parsed.Algorithm() == digest.SHA256 && parsed.Validate() == nil
+	return digestform.IsSHA256(received) && digestform.IsSHA256(expected)
 }
 
 func waitRecipePullBackoff(ctx context.Context, backoff time.Duration) error {

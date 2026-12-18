@@ -69,6 +69,8 @@ type testLayer struct {
 	mediaType string
 	// badDiffID records a wrong diff_id for this layer in the config.
 	badDiffID bool
+	// diffID, when set, is recorded as this layer's diff_id in the config.
+	diffID string
 	// record pads the uncompressed tar with zeros to a multiple of record
 	// bytes, as GNU tar does after the end-of-archive marker.
 	record int
@@ -176,6 +178,9 @@ func (b *layoutBuilder) image(img testImage) descriptor {
 		diffID := sha(raw)
 		if l.badDiffID {
 			diffID = sha([]byte("not this layer"))
+		}
+		if l.diffID != "" {
+			diffID = l.diffID
 		}
 		diffIDs = append(diffIDs, diffID)
 		switch l.mediaType {
@@ -521,6 +526,22 @@ func TestUnpackRejects(t *testing.T) {
 				return b.dir, index
 			},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "hashes to",
+		},
+		{
+			name: "malformed diff_id",
+			build: func(t *testing.T) (string, string) {
+				b := newLayout(t)
+				return b.dir, b.index(b.image(testImage{platform: amd64, layers: []testLayer{{entries: good.entries, diffID: "sha256:../x"}}}))
+			},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "is not sha256",
+		},
+		{
+			name: "sha512 diff_id",
+			build: func(t *testing.T) (string, string) {
+				b := newLayout(t)
+				return b.dir, b.index(b.image(testImage{platform: amd64, layers: []testLayer{{entries: good.entries, diffID: "sha512:" + strings.Repeat("a", 128)}}}))
+			},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "is not sha256",
 		},
 		{
 			name: "wrong diff_id",

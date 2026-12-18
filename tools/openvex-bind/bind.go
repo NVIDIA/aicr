@@ -20,9 +20,9 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 )
 
@@ -35,11 +35,6 @@ const ociPURLPrefix = "pkg:oci/"
 // `pkg:oci/aicr-aiperf-bench` because scanners disagree on which name they
 // report for the same image, so matching normalizes it away on both sides.
 const aicrPURLPrefix = "aicr-"
-
-// digestPattern is the only accepted form for a platform manifest digest. The
-// binding is the whole point of this tool, so a malformed digest must stop the
-// release rather than produce a VEX bound to nothing.
-var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // projectionTooling is what every projection reports for `tooling`, replacing
 // whatever the source carried. OpenVEX v0.2.0 defines the field as an
@@ -94,7 +89,10 @@ type Result struct {
 // `version` pass through, which keeps provenance pointing back at the reviewed
 // file rather than at the moment the release happened to run.
 func Bind(source []byte, o Options) (*Result, error) {
-	if !digestPattern.MatchString(o.Digest) {
+	// The binding is the whole point of this tool, so a malformed digest must
+	// stop the release rather than produce a VEX bound to nothing. The release
+	// guards on either side of this tool accept only a sha256 digest.
+	if !digestform.IsSHA256(o.Digest) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("digest %q must be in the form sha256:<64 lowercase hex>", o.Digest))
 	}

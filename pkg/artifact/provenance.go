@@ -14,7 +14,11 @@
 
 package artifact
 
-import "slices"
+import (
+	"slices"
+
+	"aicr.run/pkg/digestform"
+)
 
 // Clone returns an independent provenance record, including nested targets.
 func (p *Provenance) Clone() *Provenance {
@@ -74,7 +78,7 @@ func ValidateProvenance(p *Provenance) error {
 	if p == nil {
 		return nil
 	}
-	if !digestPattern.MatchString(p.InventoryDigest) || !digestPattern.MatchString(p.BindingsDigest) || !digestPattern.MatchString(p.BaseCatalogDigest) || p.Verification != "metadata-only" {
+	if !digestform.IsSHA256(p.InventoryDigest) || !digestform.IsSHA256(p.BindingsDigest) || !digestform.IsSHA256(p.BaseCatalogDigest) || p.Verification != "metadata-only" {
 		return invalid("invalid artifact provenance digests or verification")
 	}
 	if p.AllowCatalogPins == nil || p.Applied == nil || p.Ignored == nil {

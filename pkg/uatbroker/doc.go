@@ -37,9 +37,11 @@
 // run a released binary against main's tests/uat/** fixtures and harness, so
 // a floor declares the oldest release those fixtures still accept.
 //
-// CheckFloors rejects over-high floors, which would silently skip a release
-// that passes. Its git evidence (which tags contain the commit that set each
-// floor) is computed by the calling workflow and handed in as data.
+// CheckFloors rejects over-high binary floors, which would silently skip a
+// release that passes. It cannot prove a recipe-content floor: a reviewer
+// verifies the release its row's reason names. Its git evidence (which tags
+// contain the commit that set each floor) is computed by the calling workflow
+// and handed in as data.
 //
 // The package performs no network or git I/O and holds no credentials: the
 // CLI feeds it the registry and compat files, the raw `git tag` list, and

@@ -27,8 +27,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/opencontainers/go-digest"
-
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
@@ -173,8 +172,9 @@ func IsImmutableRef(image string) bool {
 	if strings.Contains(image, "@") {
 		// Only a well-formed digest is a pin. replaceTag treats any '@' as
 		// digest-pinned because preserving a ref it does not understand is the
-		// safe move there; here the safe move is the opposite, so a ref whose
-		// digest does not parse is reported mutable rather than trusted.
+		// safe move there. Here the safe move is the opposite, so a ref whose
+		// digest digestform.IsAccepted refuses is reported mutable rather than
+		// trusted.
 		return isDigestPinned(image)
 	}
 	if !strings.HasPrefix(image, TrustedValidatorRepoPrefix) {
@@ -206,22 +206,14 @@ func isImmutableReleaseTag(tag string) bool {
 	return releaseTagPattern.MatchString(tag)
 }
 
-// isDigestPinned reports whether image ends in a digest that actually
-// identifies content (name@<algorithm>:<encoded>, with or without a tag before
-// the '@').
-//
-// Delegated to go-digest rather than matched with a regexp because the encoded
-// length is a property of the algorithm: sha256 is exactly 64 hex characters,
-// and a generic "at least 32 hex" rule would accept a truncated sha256 that
-// pins nothing. Validate also enforces lowercase hex and rejects algorithms it
-// does not implement, which is the direction this gate wants — an algorithm no
-// verifier here can compute is not evidence of anything.
+// isDigestPinned reports whether image ends in '@' and a digest
+// digestform.IsAccepted accepts, with or without a tag before the '@'.
 func isDigestPinned(image string) bool {
 	at := strings.LastIndex(image, "@")
 	if at <= 0 || at == len(image)-1 {
 		return false
 	}
-	return digest.Digest(image[at+1:]).Validate() == nil
+	return digestform.IsAccepted(image[at+1:])
 }
 
 // releaseTagPattern matches a published release image alias. Stricter than
