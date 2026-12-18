@@ -75,10 +75,35 @@ func readExternalFile(ctx context.Context, baseDir, relPath string, maxBytes int
 	})
 }
 
-// externalReadResult is the outcome of one bounded external read.
-type externalReadResult struct {
-	data []byte
-	err  error
+// externalResult is the outcome of one bounded call on external data.
+type externalResult[T any] struct {
+	value T
+	err   error
+}
+
+// awaitExternal runs call in its own goroutine and returns its result, or
+// ended(ctx.Err()) once ctx ends, as readExternalFile describes.
+func awaitExternal[T any](ctx context.Context, call func() (T, error), ended func(error) error) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, ended(err)
+	}
+	// Buffered so the worker can deliver its result and exit after the
+	// caller has stopped waiting.
+	results := make(chan externalResult[T], 1)
+	go func() {
+		value, err := call()
+		results <- externalResult[T]{value: value, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return zero, ended(ctx.Err())
+	case res := <-results:
+		if err := ctx.Err(); err != nil {
+			return zero, ended(err)
+		}
+		return res.value, res.err
+	}
 }
 
 // readExternalFileWith is readExternalFile for the file that open opens.
@@ -87,25 +112,28 @@ func readExternalFileWith(ctx context.Context, name string, maxBytes int64, open
 	if maxBytes <= 0 {
 		maxBytes = defaults.MaxExternalDataFileBytes
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, externalReadEnded(err, name)
-	}
-	// Buffered so the worker can deliver its result and exit after the
-	// caller has stopped waiting.
-	results := make(chan externalReadResult, 1)
-	go func() {
-		data, err := readBoundedExternalFile(open, name, maxBytes)
-		results <- externalReadResult{data: data, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, externalReadEnded(ctx.Err(), name)
-	case res := <-results:
-		if err := ctx.Err(); err != nil {
-			return nil, externalReadEnded(err, name)
-		}
-		return res.data, res.err
-	}
+	return awaitExternal(ctx, func() ([]byte, error) {
+		return readBoundedExternalFile(open, name, maxBytes)
+	}, func(err error) error {
+		return externalReadEnded(err, name)
+	})
+}
+
+// statExternal returns stat(name), bounded by ctx as readExternalFile bounds a
+// read. stat is os.Stat or os.Lstat.
+func statExternal(ctx context.Context, name string, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
+	return awaitExternal(ctx, func() (fs.FileInfo, error) {
+		return stat(name)
+	}, func(err error) error {
+		return externalCheckEnded(err, name)
+	})
+}
+
+// externalCheckEnded returns the error for a check of the external path name
+// whose context ended with err.
+func externalCheckEnded(err error, name string) error {
+	return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout,
+		fmt.Sprintf("context ended before external path %q was checked", name))
 }
 
 // readBoundedExternalFile reads at most maxBytes of the file that open

@@ -31,6 +31,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -263,5 +264,58 @@ func TestPromptReturnsWhenCanceled(t *testing.T) {
 	}
 	if out.String() != "Proceed? (y/N): \n" {
 		t.Errorf("prompt wrote %q", out.String())
+	}
+}
+
+// newCleaner builds clients from a kubeconfig without contacting the
+// cluster, so its wiring is checked here against a fake one.
+func TestNewCleanerWiring(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	writeKubeconfig(t, kubeconfig, "test")
+	t.Setenv("KUBECONFIG", kubeconfig)
+	t.Setenv(helmAPIServerEnv, "") // newCleaner unsets it; this restores it after the test
+	bundleDir := writeBundle(t, "helm", bundleOnlyReleases()...)
+
+	tests := []struct {
+		name   string
+		opts   options
+		bundle bool
+	}{
+		{"registry", options{}, false},
+		{"bundle", options{bundleDir: bundleDir}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := newCleaner(context.Background(), tt.opts, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatalf("newCleaner() error = %v", err)
+			}
+			if c.helmListRetryWait != defaults.ClusterCleanupHelmListRetryWait {
+				t.Errorf("helmListRetryWait = %v, want %v", c.helmListRetryWait, defaults.ClusterCleanupHelmListRetryWait)
+			}
+			if c.namespaceWait != defaults.ClusterCleanupNamespaceDeleteWait {
+				t.Errorf("namespaceWait = %v, want %v", c.namespaceWait, defaults.ClusterCleanupNamespaceDeleteWait)
+			}
+			if c.readRecords == nil {
+				t.Error("readRecords is nil")
+			}
+			if len(c.components) == 0 {
+				t.Error("components is empty, so the release record check attributes nothing")
+			}
+			if _, found := slices.BinarySearch(c.recordNamespaces, defaults.ValidationNamespace); !found {
+				t.Errorf("recordNamespaces %q lack %s", c.recordNamespaces, defaults.ValidationNamespace)
+			}
+			if got := c.bundle != nil; got != tt.bundle {
+				t.Errorf("bundle set = %v, want %v", got, tt.bundle)
+			}
+			if tt.bundle {
+				if c.readReleases != nil {
+					t.Error("readReleases is set under --bundle")
+				}
+				if _, found := slices.BinarySearch(c.recordNamespaces, "team-net"); !found {
+					t.Errorf("recordNamespaces %q lack the bundle-only namespace team-net", c.recordNamespaces)
+				}
+			}
+		})
 	}
 }

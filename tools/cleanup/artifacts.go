@@ -64,29 +64,52 @@ var validationRunSweeps = []sweep{
 	{gvr: roleBindingGVR, namespace: defaults.ValidationNamespace, match: isSnapshotAgentRunObject},
 }
 
-func (c *cleaner) removeValidatorArtifacts(ctx context.Context) {
+// removeValidatorArtifacts returns the namespace it deleted, or nil when it
+// kept defaults.ValidationNamespace or ran under --dry-run. It keeps the
+// namespace when it holds one of failedReleases, namespace/name releases whose
+// uninstall failed and that may still be installed, since deleting it deletes
+// their records. Its sweeps never match a release's Secret.
+func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases []string) []string {
 	c.log.Info("phase 2: removing AICR validator and snapshot-agent artifacts")
 	for _, s := range artifactSweeps {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		c.runSweep(ctx, s)
 	}
+	failedHere := releasesIn(failedReleases, defaults.ValidationNamespace)
 	switch {
 	case c.excludedNS(defaults.ValidationNamespace):
 		c.log.Info("skipping excluded namespace", "namespace", defaults.ValidationNamespace)
-	case c.opts.keepNamespaces:
-		c.log.Info("skipping namespace deletion, removing its aicr validate objects",
-			"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
+	case c.opts.keepNamespaces || len(failedHere) > 0:
+		if len(failedHere) > 0 {
+			c.log.Warn("keeping namespace that holds helm releases whose uninstall failed, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "releases", failedHere)
+		} else {
+			c.log.Info("skipping namespace deletion, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
+		}
 		for _, s := range validationRunSweeps {
 			if ctx.Err() != nil {
-				return
+				return nil
 			}
 			c.runSweep(ctx, s)
 		}
 	default:
 		c.deleteNamespace(ctx, defaults.ValidationNamespace)
+		if !c.opts.dryRun {
+			return []string{defaults.ValidationNamespace}
+		}
 	}
+	return nil
+}
+
+// where names the sweep's resource, and its namespace when it has one.
+func (s sweep) where() string {
+	if s.namespace == "" {
+		return s.gvr.Resource
+	}
+	return s.gvr.Resource + " in " + s.namespace
 }
 
 func (c *cleaner) runSweep(ctx context.Context, s sweep) {
@@ -96,6 +119,7 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 	cancel()
 	if err != nil {
 		c.log.Warn("could not list objects, skipping", "resource", s.gvr.Resource, "error", err)
+		c.skip("validator artifact sweep of "+s.where()+": listing failed", err)
 		return
 	}
 	background := metav1.DeletePropagationBackground
@@ -107,8 +131,13 @@ func (c *cleaner) runSweep(ctx context.Context, s sweep) {
 		if !s.match(obj) {
 			continue
 		}
-		c.deleteObject(ctx, s.gvr.Resource, s.namespace, obj.GetName(), func(ctx context.Context) error {
-			return res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
+		var delErr error
+		deleted := c.deleteObject(ctx, s.gvr.Resource, s.namespace, obj.GetName(), func(ctx context.Context) error {
+			delErr = res.Delete(ctx, obj.GetName(), metav1.DeleteOptions{PropagationPolicy: &background})
+			return delErr
 		})
+		if !deleted {
+			c.skip("validator artifact sweep of "+s.where()+": deleting "+obj.GetName()+" failed", delErr)
+		}
 	}
 }

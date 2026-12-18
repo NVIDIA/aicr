@@ -14,10 +14,12 @@
 
 # The rename record was written while the pin was still v0.17.1, under the
 # rule-2 allowance that lets manual and blocked describe a boundary above it.
-# It is the only boundary that asks anything of an operator, so its to range
-# reaches through the current pin and skips lists the safe boundaries inside
-# it. A jump from below v0.18.0 lands on the rename steps rather than being
-# told to stop partway at a safe boundary that adds no work. Upstream serves
+# It is the only boundary with migration steps, so its to range reaches
+# through the current pin and skips lists the safe boundaries inside it. A
+# jump from below v0.18.0 lands on the rename steps rather than being told to
+# stop partway at a safe boundary, and its precondition repeats the checks of
+# the safe boundaries it skips, which that jump would otherwise not show.
+# Upstream serves
 # the legacy group through v0.22.x (the removal moved from v0.21.0 to v0.22.0
 # in NVIDIA/nodewright#988, then to v0.23.0 in NVIDIA/nodewright#1093), so the
 # steps hold that far. v0.23.0 removes it and needs a record of its own.
@@ -61,7 +63,13 @@ transitions:
       and proceed only when nothing is actively rolling out. paused and
       disabled objects are fine to leave as they are — the mirror carries that
       state onto the NodeWright — but do not unpause or enable one until its
-      pre-upgrade package pods are gone.
+      pre-upgrade package pods are gone. A jump to v0.19.1 or later raises
+      interrupt pods to 256Mi of memory: confirm the operator namespace has
+      no LimitRange with max.memory below that. A jump to v0.21.0 or later
+      also drains kube-system: confirm kubectl get pdb -n kube-system shows
+      ALLOWED DISRUPTIONS of at least 1 for workloads on nodes the operator
+      interrupts. A jump to v0.22.0 also rejects a dependsOn cycle: confirm
+      that no Skyhook you added yourself has one.
     reversible: false
     affectedResources:
       - group: skyhook.nvidia.com
@@ -291,6 +299,10 @@ transitions:
       spec.drainConfig.timeout bounds time-to-drain rather than
       time-to-accept. Nothing to change on upgrade; set that timeout if you
       want the new wait bounded.
+    precondition: >-
+      For a jump to v0.19.1, confirm the operator namespace has no LimitRange
+      with max.memory below 256Mi, which would reject interrupt pods at
+      admission.
     reversible: false
     references:
       - https://github.com/NVIDIA/nodewright/blob/main/operator/RELEASE_NOTES.md
@@ -310,9 +322,9 @@ transitions:
       Interrupt pods request and are limited to 256Mi of memory instead of
       64Mi, so the agent is no longer OOM-killed during a reboot interrupt on
       64K-page arm64 nodes, which left the node cordoned and never rebooted.
-      Nothing to change on upgrade, unless the operator namespace has a
-      LimitRange with max.memory below 256Mi, which would reject interrupt
-      pods at admission.
+    precondition: >-
+      Confirm the operator namespace has no LimitRange with max.memory below
+      256Mi, which would reject interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/pull/771
       - https://github.com/NVIDIA/nodewright/blob/main/docs/operations/resource-management.md
@@ -335,6 +347,10 @@ transitions:
       versions once autoTaintNewNodes, on by default in AICR's tuning,
       tainted a node, and aicr bundle now rejects it, so a bundle that
       builds carries a valid key. Nothing to change on upgrade.
+    precondition: >-
+      From below v0.19.1, confirm the operator namespace has no LimitRange
+      with max.memory below 256Mi, which would reject interrupt pods at
+      admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.20.0
       - https://github.com/NVIDIA/nodewright/releases/tag/agent%2Fv7.0.0
@@ -364,9 +380,12 @@ transitions:
       spec.drainConfig.timeout, which AICR's tuning CRs leave unset, and with
       the default drainConfig an evicted pod's emptyDir data is deleted and a
       pod with no controller is not recreated. The operator also stops
-      writing the last-logs Job annotation. Nothing to change on upgrade;
-      before upgrading, confirm kubectl get pdb -n kube-system shows ALLOWED
-      DISRUPTIONS of at least 1 for workloads on nodes NodeWright interrupts.
+      writing the last-logs Job annotation.
+    precondition: >-
+      Confirm kubectl get pdb -n kube-system shows ALLOWED DISRUPTIONS of
+      at least 1 for workloads on nodes NodeWright interrupts. From below
+      v0.19.1, also confirm the operator namespace has no LimitRange with
+      max.memory below 256Mi, which would reject interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.21.0
       - https://github.com/NVIDIA/nodewright/releases/tag/chart%2Fv0.21.0
@@ -388,10 +407,17 @@ transitions:
       The admission webhook now rejects a NodeWright create or package edit
       that leaves a dependsOn cycle, and an existing cyclic NodeWright
       schedules no packages. AICR's tuning CRs are acyclic, so only CRs you
-      added yourself can be affected; check those for cycles before
-      upgrading. A hand-run helm upgrade with --reuse-values fails on the
-      chart's new packagePolicy block; pass the values file or
-      --reset-then-reuse-values.
+      added yourself can be affected. A hand-run helm upgrade with
+      --reuse-values fails on the chart's new packagePolicy block; pass the
+      values file or --reset-then-reuse-values.
+    precondition: >-
+      Confirm that no NodeWright or Skyhook you added yourself has a
+      dependsOn cycle. From below v0.21.0, also confirm kubectl get pdb -n
+      kube-system shows ALLOWED DISRUPTIONS of at least 1 for workloads on
+      nodes NodeWright interrupts, because v0.21.0 starts draining
+      kube-system. From below v0.19.1, also confirm the operator namespace
+      has no LimitRange with max.memory below 256Mi, which would reject
+      interrupt pods at admission.
     references:
       - https://github.com/NVIDIA/nodewright/releases/tag/operator%2Fv0.22.0
       - https://github.com/NVIDIA/nodewright/releases/tag/chart%2Fv0.22.0
