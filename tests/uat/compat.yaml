@@ -16,12 +16,14 @@
 #
 # Release cells of the nightly version matrix run a RELEASED aicr against
 # MAIN's tests/uat/** fixtures and harness. When a change here needs a newer
-# binary (a new config field, a new runtime, a phase calling a new CLI flag),
-# add or raise a floor IN THE SAME COMMIT. Release cells below the floor are
-# skipped (with a notice) for that lane and intent; main always runs.
+# binary (a new config field, a new runtime, a phase calling a new CLI flag)
+# or a component that older recipes do not install, add or raise a floor
+# IN THE SAME COMMIT. Release cells below the floor are skipped (with a notice)
+# for that lane and intent. Main always runs.
 #
-# Floor = the first stable release containing the breaking commit, which is
-# the NEXT release (vX.Y.Z+1, vX.Y+1.0, or vX+1.0.0) while it is unreleased.
+# Floor = the first stable release containing the required binary change or
+# whose recipe installs the required component. If no stable release meets
+# the requirement yet, use the NEXT release (vX.Y.Z+1, vX.Y+1.0, or vX+1.0.0).
 # `uat-broker compat check` blames each min-release line and rejects an
 # over-high floor, both at PR time and nightly; an under-low floor shows up
 # as a red cell. Delete a row once no scheduled window reaches below it.
