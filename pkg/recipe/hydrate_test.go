@@ -637,6 +637,15 @@ func TestFillInferenceGateways(t *testing.T) {
 		}
 	})
 
+	t.Run("a declaration on a disabled ref fills as if absent", func(t *testing.T) {
+		refs := []ComponentRef{{Name: "other", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "other-class"},
+			Overrides: map[string]any{componentEnabledOverrideKey: false}}, {Name: "edge"}}
+		got := FillInferenceGateways(registry, refs)
+		if got[1].InferenceGateway == nil || got[1].InferenceGateway.GatewayClass != "edge-class" {
+			t.Errorf("edge's InferenceGateway = %+v, want edge-class from the registry", got[1].InferenceGateway)
+		}
+	})
+
 	t.Run("the result does not alias the input", func(t *testing.T) {
 		refs := []ComponentRef{{Name: "other", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "other-class"}}}
 		got := FillInferenceGateways(nil, refs)

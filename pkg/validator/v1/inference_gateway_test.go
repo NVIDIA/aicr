@@ -362,6 +362,16 @@ func TestResolveInputInferenceGatewayProfile(t *testing.T) {
 				GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
 		},
 		{
+			// The by-name fallback fills only a ref that declares nothing.
+			name: "older input: agentgateway's typed declaration is kept",
+			input: &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1, ComponentRefs: []recipe.ComponentRef{
+				{Name: "agentgateway", Namespace: "gw-system", InferenceGateway: &recipe.InferenceGatewayConfig{
+					GatewayClass: "agentgateway", Gateway: "edge-gateway"}}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
 			name:    "older input: agentgateway beside a declared gateway is two gateways",
 			input:   &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1, ComponentRefs: []recipe.ComponentRef{agentgateway, custom}},
 			wantErr: "more than one inference gateway component",
@@ -481,6 +491,15 @@ func TestOlderImageResolvesAnotherInferenceGateway(t *testing.T) {
 				ComponentRefs: []recipe.ComponentRef{agentgateway(nil), {Name: "edge", Namespace: "edge-system",
 					InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"},
 					Overrides:        declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}},
+			want: true,
+		},
+		{
+			// Only this image reads the typed field and fails on it; an older
+			// image finds no gateway and would credit its skip.
+			name: "a malformed typed declaration an older image cannot see", in: &ValidationInput{
+				InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{{Name: "edge",
+					Namespace: "edge-system", InferenceGateway: &recipe.InferenceGatewayConfig{
+						GatewayClass: "edge-class", DataPlane: "tcp-dial"}}}},
 			want: true,
 		},
 		{name: "another component declared by the typed field", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
