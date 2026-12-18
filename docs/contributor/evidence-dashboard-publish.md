@@ -61,24 +61,107 @@ They can also run with
 `node --test pkg/corroborate/testdata/renderer-services.test.cjs`; renderer layout is
 checked manually in a browser.
 
+## Deployment settings
+
+Set repository variables under **Settings → Secrets and variables → Actions → Variables**.
+Unset or empty values keep the defaults below. Ingest and the dashboard use
+the same bucket and Workload Identity Federation (WIF) provider. These
+settings do not change TestGrid's own bucket or the OCI registry. A variable edit changes
+the live site without a pull request, so give these variables the same
+review as a merge to `main`.
+
+| Repository variable | Default | Purpose |
+| --- | --- | --- |
+| `EVIDENCE_BUCKET` | `aicr-testgrid-staging` | Bare GCS bucket name. Both workflows use the `results/` prefix. |
+| `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
+| `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
+| `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer, and the dashboard also refuses the shared `github-actions@eidosx` account. IAM must keep the reader read-only. |
+| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so set the same domain in the repository's Pages settings. Recipe-health Evidence deep links and the weekly `testgrid-link-check` use `pkg/testgrid.Origin`, which stays `https://validation.aicr.run` until code changes it. |
+| `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
+| `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
+| `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
+| `EVIDENCE_COMMIT_BASE_URL` | `https://github.com/NVIDIA/aicr/commit/` | The renderer appends the commit SHA. Set this separately from the project URL. |
+
+For example, to use `lab-results` with `lab.example.org`, grant
+`lab-reader@lab-project.iam.gserviceaccount.com` only
+`roles/storage.objectViewer` on that bucket. Grant a separate writer access
+to sync runs, and make sure no other principal can write the `results/`
+prefix. The generator re-derives each source class from the signer recorded
+at ingest but does not re-verify attestations, so anything written there
+can appear on the dashboard. Restrict WIF impersonation to the canonical
+repository and trusted refs.
+
+The dashboard shows only the configured bucket, and each deploy replaces
+the whole site. To switch buckets without losing history, pause every
+writer and deploy for the whole switch:
+
+1. Disable the `UAT Run`, `Evidence: Ingest` and
+   `Evidence: Dashboard Publish` workflows (`gh workflow disable`), and
+   wait until none of their runs is queued or in progress. UAT ingests
+   evidence in the `ingest-evidence` job of a `UAT Run` run, and UAT
+   batches cannot dispatch `UAT Run` while it is disabled. Hold merges that touch
+   `recipes/evidence/` until step 4, because a push while ingest is
+   disabled starts no run.
+2. Copy every run from the current bucket into the new one, each run on
+   its own, replacing that run whole at the destination. Repeat any copy
+   the loop reports as failed. Leave runs that exist only in the
+   destination alone:
+
+   ```bash
+   gcloud storage ls 'gs://FROM/results/**/meta.json' | while read -r m; do
+     run="${m%/meta.json}"
+     gcloud storage rsync -r --delete-unmatched-destination-objects \
+       "$run" "gs://TO/${run#gs://FROM/}" || echo "copy failed: $run"
+   done
+   ```
+
+3. Set the bucket, provider and both account variables together.
+4. Enable the three workflows, then re-run every ingest that failed and
+   has not since succeeded, whether an `Evidence: Ingest` run or a UAT
+   `ingest-evidence` job. Ingest rewrites the run whole in the new bucket.
+   Confirm each re-run succeeds before treating the switch as done.
+5. Dispatch `Evidence: Dashboard Publish`.
+
+Switching back follows the same steps. Ingest replaces each run directory,
+the one that holds `meta.json`, as a unit, so a re-ingested run can have
+fewer phase reports than before. The per-run copy replaces each run as a unit too; a single
+`rsync` of `results/` would leave the old reports in a destination that
+already holds the run. Nothing writes while the workflows are disabled, and
+each switch copies every run forward, so the current bucket holds the
+latest version of every run it shares with the destination.
+
+Configure DNS and the Pages custom domain before setting
+`EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
+provision resources, move historical evidence or change Pages settings.
+
+Both generator runs use the same [link flags](https://github.com/NVIDIA/aicr/blob/main/tools/corroborate/README.md#usage).
+The generator writes them to `data/index.json` under `meta.links`. They
+affect presentation only. Older indexes without `commitBase` use the GitHub
+link followed by `/commit/`.
+
 ## Identity and fork safety
 
 Two jobs, neither holding the other's scope:
 
 - **`build`** authenticates to GCS with a **read-only** (`objectViewer`)
-  identity impersonated through the existing `github-actions-pool` WIF
-  federation, syncs the tree, runs the generator, and uploads the Pages
+  identity through WIF, syncs the tree, runs the generator, and uploads the Pages
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
-  The read SA (`evidence-read@eidosx`, provisioned by
-  `infra/uat-gcp-account/evidence-dashboard.tf`) is deliberately **not** the
-  shared project-wide `github-actions@eidosx` SA and **not** the GP2
-  `evidence-publish` write SA; a Pages publish must never run with GCS write or
-  admin scope.
+  Before authentication, both workflows fail when the reader and writer
+  are the same account. After authentication, the build asks GCS whether
+  the reader can create, update or delete objects, update or delete the
+  bucket, create or delete managed folders, or change IAM on the bucket,
+  an object or a managed folder, and fails if it can or if GCS rejects the
+  request. GCS answers only for the permissions named, so a
+  permission outside that list is not checked. The check sees bucket-level grants, not
+  conditions scoped to an object prefix or IAM policies set on a managed
+  folder.
+  `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
+  access to the evidence bucket.
 - **`deploy`** holds `pages: write` + `id-token: write` and deploys the
   artifact to the `github-pages` environment. It holds **no** GCS credentials,
-  and additionally runs only on `refs/heads/main` — a `workflow_dispatch` run
-  on a branch still builds (a preview) but never publishes a branch build over
-  the single live site.
+  and runs only on `refs/heads/main`. With the default provider, a branch
+  dispatch fails at GCP authentication and a tag dispatch builds; only
+  `main` deploys.
 
 Every job is gated `if: github.repository == 'nvidia/aicr'`, so a fork never
 obtains GCS credentials or Pages write.
@@ -89,16 +172,17 @@ obtains GCS credentials or Pages write.
 actionlint cannot express: the deploy job declares `pages: write` +
 `id-token: write` and targets the `github-pages` environment; the canonical
 publish chain (`configure-pages` → `upload-pages-artifact` → `deploy-pages`)
-is present; the build job uses the read-only identity (never the shared or
-write SA); the determinism gate is wired; and every job carries the
+is present; the build job checks its identity is not the writer or the
+shared account and cannot write the bucket before it syncs; the determinism gate is wired; and every job carries the
 canonical-repo guard. Workflow syntax is covered by the repo actionlint gate
 in `merge-gate.yaml`.
 
 ## Forward limitations
 
-- The read SA's impersonation is repository-scoped (the shared
-  `github-actions-pool` provider, owned by `infra/gcp-shared`, maps only
-  the repository attribute). It is least-privilege on the resource side
+- The default read SA's impersonation is repository-scoped. The shared
+  `github-actions-pool` provider, owned by `infra/gcp-shared`, accepts only
+  this repository on `main` or a tag, so a branch dispatch fails at
+  authentication. It is least-privilege on the resource side
   (`objectViewer` on one bucket). Tightening the subject condition further
   was part of GP3 (#1403), which was closed as not planned.
 - The build passes `-allowlist recipes/evidence/allowlist.yaml` to the
@@ -107,7 +191,3 @@ in `merge-gate.yaml`.
   into `meta.json` at ingest time. `pkg/corroborate`'s loader delegates to
   the shared `pkg/evidence/allowlist` parser, so it reads the canonical
   `identityPattern`/`source` schema directly (#1505).
-- The Pages site is served at the custom domain `validation.aicr.run`: the
-  publish workflow reasserts it on every run by writing a `CNAME` file into
-  the site artifact (a deploy whose artifact omits `CNAME` would otherwise
-  silently clear the setting).

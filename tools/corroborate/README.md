@@ -22,6 +22,24 @@ go run ./tools/corroborate -in <evidence-dir> -out <output-dir> [-allowlist <all
 | `-in` | _(required)_ | Root of the source-keyed evidence tree (the GCS layout synced to disk, e.g. via `gcloud storage rsync`). Every `meta.json` beneath it is read with its sibling `ctrf/<phase>.json` reports. |
 | `-out` | `dist/corroborate` | Output directory. |
 | `-allowlist` | _(none)_ | Optional signer allowlist (`recipes/evidence/allowlist.yaml`). When set, each source's class is **re-derived** from its verified `(issuer, identity)` instead of trusting the `signer.class` baked into `meta.json`. |
+| `-project-url` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
+| `-docs-url` | `https://docs.aicr.run/` | Docs link in the header. |
+| `-install-command` | `curl -sfL https://get.aicr.run \| bash` | Single-line command to display and copy. The generator never runs it. |
+| `-commit-base-url` | `https://github.com/NVIDIA/aicr/commit/` | URL path for commit links. The generator adds a trailing slash if needed. |
+
+Omitted or empty link flags keep their individual defaults. Use absolute
+HTTP(S) URLs without credentials. The commit base cannot include a query or
+fragment because the renderer appends the SHA. For example:
+
+```sh
+go run ./tools/corroborate -in pkg/corroborate/testdata/gcs -out ./dist/lab \
+  -project-url https://project.example.org/ \
+  -docs-url https://docs.example.org/start \
+  -install-command 'curl -fsSL https://get.example.org | sh' \
+  -commit-base-url https://git.example.org/team/repo/-/commit/
+```
+
+For Pages, set the corresponding [repository variables](../../docs/contributor/evidence-dashboard-publish.md#deployment-settings).
 
 ### Output layout
 

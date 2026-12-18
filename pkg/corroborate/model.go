@@ -20,15 +20,12 @@ package corroborate
 // to series/<recipe>.json.
 const SchemaVersion = "aicr-corroboration/v1"
 
-// Outbound header targets, baked into index.json meta so the renderer stays
-// data-driven (a maintainer flips one literal here, not the template). An empty
-// value renders nothing (the renderer fails soft). LinkInstall is a shell
-// command (copied to the clipboard), not a URL; LinkDocs/LinkGitHub are http(s)
-// links opened in a new tab.
+// Default dashboard links for Generate.
 const (
-	LinkGitHub  = "https://github.com/NVIDIA/aicr"
-	LinkDocs    = "https://docs.aicr.run/"
-	LinkInstall = "curl -sfL https://get.aicr.run | bash"
+	LinkGitHub     = "https://github.com/NVIDIA/aicr"
+	LinkDocs       = "https://docs.aicr.run/"
+	LinkInstall    = "curl -sfL https://get.aicr.run | bash"
+	LinkCommitBase = LinkGitHub + "/commit/"
 )
 
 // Index is the boot payload (index.json): the facet value sets, the source
@@ -58,7 +55,7 @@ type Index struct {
 // Meta is presentation metadata for the renderer header and landing summary.
 // Purely additive — none of it feeds the consensus math.
 type Meta struct {
-	// Links are the outbound header navigation targets.
+	// Links are the dashboard's outbound targets.
 	Links Links `json:"links"`
 
 	// Counts are the landing summary tallies.
@@ -70,12 +67,13 @@ type Meta struct {
 	GeneratedAt string `json:"generatedAt,omitempty"`
 }
 
-// Links are the outbound header navigation targets. An empty value hides that
-// link in the renderer.
+// Links holds the dashboard's HTTP(S) targets and the install command copied
+// to the clipboard. The renderer appends the commit SHA to CommitBase.
 type Links struct {
-	Install string `json:"install"`
-	Docs    string `json:"docs"`
-	GitHub  string `json:"github"`
+	Install    string `json:"install"`
+	Docs       string `json:"docs"`
+	GitHub     string `json:"github"`
+	CommitBase string `json:"commitBase"`
 }
 
 // Counts are the landing-page summary tallies (validated recipes, CSPs, and
