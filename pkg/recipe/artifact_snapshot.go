@@ -292,8 +292,12 @@ func captureLayers(ctx context.Context, p *LayeredDataProvider, modes map[string
 // captureExternalLayer captures a layered provider's external directory as raw
 // unmerged bytes. modes, when non-nil, receives the files' modes.
 func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, error) {
-	if info, err := os.Stat(p.externalDir); err != nil || !info.IsDir() {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture", err)
+	info, err := statExternal(ctx, p.externalDir, os.Stat)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture")
+	}
+	if !info.IsDir() {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture")
 	}
 	// Capture a raw external-only view, never the live merged provider. Layering
 	// subsequently operates exclusively on these retained bytes.

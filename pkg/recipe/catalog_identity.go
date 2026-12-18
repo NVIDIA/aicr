@@ -411,7 +411,15 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	// disk, where a reference resolves a file under any spelling the
 	// filesystem treats as the same name. A snapshot cannot reproduce that,
 	// so such a catalog is not captured.
-	caseInsensitive := caseInsensitiveDirectory(layered.externalDir)
+	probe := caseInsensitiveDirectory
+	caseInsensitive, probeErr := awaitExternal(ctx, func() (bool, error) {
+		return probe(layered.externalDir), nil
+	}, func(err error) error {
+		return externalCheckEnded(err, layered.externalDir)
+	})
+	if probeErr != nil {
+		return nil, captureFailure(parent, ctx, probeErr)
+	}
 	if layered.externalOnly && caseInsensitive {
 		return nil, caseInsensitiveRefusal("external-only catalog on a case-insensitive filesystem is not captured")
 	}
