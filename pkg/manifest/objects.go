@@ -48,13 +48,12 @@ type readOptions struct {
 // WithYAMLRoundTrip makes ReadObjects split the stream into documents with
 // gopkg.in/yaml.v3 and decode each one as yaml.v3 re-encodes it. A %YAML
 // directive and a document that starts on the line of its "---" marker then
-// read, where they otherwise fail to parse. A stream of JSON documents with
-// no "---" between them then fails to parse. So does a top-level key whose
-// bytes start with "---" at the start of the stream or after an LF, where
-// Helm starts a document in a raw rendering, unless Helm reads it and the
-// rest of its document as a comment. Such a key is then dropped, as in a raw
-// rendering such as Flux delivers, though the round trip of the local bundle
-// formats keeps it as a field.
+// read, where they otherwise fail to parse, and a document tagged null yields
+// nothing, whatever its text. A stream of JSON documents with no "---"
+// between them then fails to parse. So does a top-level key whose bytes start
+// with "---" at the start of the stream or after an LF, where Helm starts a
+// document in a raw rendering, unless Helm reads it and the rest of its
+// document as a comment there, which drops the key.
 func WithYAMLRoundTrip() ReadOption {
 	return func(o *readOptions) { o.yamlRoundTrip = true }
 }
@@ -80,11 +79,9 @@ func WithYAMLRoundTrip() ReadOption {
 //   - a list item is not an object, has a sequence for its items field or
 //     still names no string kind.
 //
-// Helm reads a document that starts on the line of its "---" marker, and a
-// line that starts with "---" directly followed by text. It rejects a %YAML
-// directive in a raw rendering, such as Flux delivers, and reads one only
-// once a yaml.v3 round trip has dropped it, as in the local bundle formats.
-// No object the deployment would carry is left out of a successful read.
+// It can fail on input Helm reads, such as a line that starts with "---"
+// directly followed by text, but no object the deployment would carry is
+// left out of a successful read.
 func ReadObjects(rendered []byte, opts ...ReadOption) ([]map[string]any, error) {
 	var o readOptions
 	for _, opt := range opts {
@@ -216,8 +213,8 @@ func textInMarkerComment(lines []streamLine) int {
 
 // roundTrippedDocuments yields each document of rendered as yaml.v3 splits
 // and re-encodes it, as decodedDocuments yields it. It fails on a key that
-// resolveGluedMarker cannot drop, and skips a document that it drops every
-// key of.
+// resolveGluedMarker cannot drop, and skips a document tagged null or one
+// that it drops every key of.
 func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 	return func(yield func(json.RawMessage, error) bool) {
 		lines := yamlLines(rendered)
@@ -231,6 +228,9 @@ func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 			if err != nil {
 				yield(nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse a rendered manifest document", err))
 				return
+			}
+			if len(node.Content) > 0 && node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!null" {
+				continue
 			}
 			key, empty := resolveGluedMarker(&node, lines)
 			if key != nil {

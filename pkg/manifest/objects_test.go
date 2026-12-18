@@ -213,6 +213,12 @@ func TestReadObjects(t *testing.T) {
 		{name: "invalid YAML", content: "kind: [unclosed\n", wantErr: notParsed},
 		{name: "mapping as a key", content: "kind: Skyhook\nmetadata:\n  name: {{ .Chart.Name }}\n", wantErr: notParsed},
 		{name: "empty input", content: ""},
+		{
+			name:      "document tagged null with other text",
+			content:   "!!null x\n---\nkind: A\n",
+			wantErr:   notParsed,
+			roundTrip: &result{want: []map[string]any{{"kind": "A"}}},
+		},
 		{name: "text directly after a marker", content: "kind: A\n---kind: B\n", wantErr: notParsed},
 		{
 			name:      "text directly after a marker at the start",
