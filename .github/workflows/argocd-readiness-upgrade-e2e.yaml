@@ -1,0 +1,112 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Argo CD Readiness Upgrade E2E
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/argocd-readiness-upgrade-e2e.yaml'
+      - '.github/actions/load-versions/**'
+      - '.github/actions/prep-kind-runner/**'
+      - '.github/actions/setup-build-tools/**'
+      - '.github/actions/settings-route/**'
+      - '.settings.yaml'
+      - '.go-version'
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/aicr/**'
+      - 'pkg/bundler/**'
+      - 'pkg/cli/**'
+      - 'pkg/recipe/**'
+      - 'recipes/registry.yaml'
+      - 'recipes/components/gpu-operator/**'
+      - 'recipes/overlays/base.yaml'
+      - 'recipes/overlays/eks.yaml'
+      - 'recipes/overlays/eks-training.yaml'
+      - 'recipes/overlays/eks-ubuntu.yaml'
+      - 'recipes/overlays/h100-any.yaml'
+      - 'recipes/overlays/h100-eks-training.yaml'
+      - 'recipes/overlays/h100-eks-ubuntu-training.yaml'
+      - 'recipes/mixins/os-ubuntu.yaml'
+      - 'tests/e2e/argocd-readiness-upgrade/**'
+  pull_request:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  route:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: argocd-readiness
+
+  test:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: versions
+        uses: ./.github/actions/load-versions
+      - uses: ./.github/actions/prep-kind-runner
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+      - uses: ./.github/actions/setup-build-tools
+        with:
+          install_kind: 'true'
+          kind_version: ${{ steps.versions.outputs.kind }}
+          install_kubectl: 'true'
+          kubectl_version: ${{ steps.versions.outputs.kubectl }}
+          install_helm: 'true'
+          helm_version: ${{ steps.versions.outputs.helm }}
+          install_yq: 'true'
+          yq_version: ${{ steps.versions.outputs.yq }}
+      - name: Run the readiness upgrade regression
+        env:
+          KIND_NODE_IMAGE: ${{ steps.versions.outputs.kind_node_image }}
+          ARGOCD_CHART: ${{ steps.versions.outputs.argocd_chart }}
+        run: |
+          export KUBECONFIG="${RUNNER_TEMP}/argocd-readiness-kubeconfig"
+          trap 'kind delete cluster --name aicr-readiness-upgrade --kubeconfig "$KUBECONFIG"' EXIT
+          kind create cluster --name aicr-readiness-upgrade --image "$KIND_NODE_IMAGE" --wait 3m
+          helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+            --version "$ARGOCD_CHART" --namespace argocd --create-namespace --wait --timeout 5m \
+            --set dex.enabled=false --set notifications.enabled=false --set applicationSet.enabled=false
+          go build -mod=readonly -o "$RUNNER_TEMP/aicr" ./cmd/aicr
+          tests/e2e/argocd-readiness-upgrade/run.sh "$RUNNER_TEMP/aicr" "$KUBECONFIG"

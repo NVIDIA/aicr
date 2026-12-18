@@ -3237,12 +3237,8 @@ func TestGenerateReportsLayout(t *testing.T) {
 	}
 }
 
-// TestGenerate_ApplyOutOfSyncOnlySyncOptions is the empirical proof that
-// transformApplication's generic map[string]any YAML round-trip preserves
-// the ApplyOutOfSyncOnly=true syncOptions entry the delegated argocd.Generator
-// adds to the readiness folder's Application, and that it stays scoped to
-// only that folder's transformed Helm-chart-template output. See #2367.
-func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
+// TestGenerate_ReadinessPrune verifies that the gate Application prunes old Job revisions.
+func TestGenerate_ReadinessPrune(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
 
@@ -3277,20 +3273,12 @@ func TestGenerate_ApplyOutOfSyncOnlySyncOptions(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 
-	primary, err := os.ReadFile(filepath.Join(outputDir, "templates", "gpu-operator.yaml"))
-	if err != nil {
-		t.Fatalf("read primary template: %v", err)
-	}
-	if strings.Contains(string(primary), "ApplyOutOfSyncOnly") {
-		t.Errorf("primary child template must not mention ApplyOutOfSyncOnly:\n%s", primary)
-	}
-
 	readiness, err := os.ReadFile(filepath.Join(outputDir, "templates", "gpu-operator-readiness.yaml"))
 	if err != nil {
 		t.Fatalf("read readiness template: %v", err)
 	}
-	if !strings.Contains(string(readiness), "ApplyOutOfSyncOnly=true") {
-		t.Errorf("readiness child template must contain \"ApplyOutOfSyncOnly=true\":\n%s", readiness)
+	if !strings.Contains(string(readiness), "prune: true") || !strings.Contains(string(readiness), "- ServerSideApply=true") {
+		t.Errorf("readiness Application must prune and use server-side apply:\n%s", readiness)
 	}
 }
 
