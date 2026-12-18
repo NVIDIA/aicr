@@ -19,7 +19,7 @@
 # leaf cannot establish that MUST. Follows vera-rubin-nvl72-nvke-ubuntu-inference-dynamo.
 #
 # No performance block. gb300-eks-ubuntu-inference-dynamo gates inference-perf
-# on floors measured on EKS; nothing has measured Dynamo serving on NVKE, and a
+# on floors measured on EKS; nothing has measured Dynamo serving on GB300 NVKE, and a
 # floor from another service would be a claim about a platform this leaf has
 # never run on.
 kind: RecipeMetadata

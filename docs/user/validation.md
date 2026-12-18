@@ -884,8 +884,6 @@ validation:
         value: "256"
       - name: inference-routing-mode         # dynamo-router or gateway-epp
         value: dynamo-router
-      - name: inference-gpu-memory-utilization  # decimal in (0, 1]; recipe only; default: vLLM's own
-        value: "0.5"
 ```
 
 **Node-shape assumption.** The `inference-throughput` floor is a fixed

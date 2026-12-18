@@ -214,9 +214,14 @@ validators:
         value: "30m"
 ```
 
-Keep `image` at `:latest`, which aicr resolves to the validator image of its
-own version. A performance image older than `inference-gpu-memory-utilization`
-ignores the setting, and the worker is OOM-killed again.
+This entry keeps `image` at `:latest`, the exception to the explicit-tag rule in
+[Image Requirements](validator-extension.md#image-requirements). A release build
+of aicr rewrites `:latest` to its own `vX.Y.Z` image, and a build with a valid
+commit rewrites it to `sha-<commit>`; both images support
+`inference-gpu-memory-utilization`. A development build without a valid commit
+keeps `:latest`, and `AICR_VALIDATOR_IMAGE_TAG` replaces any tag: there, use a
+published image that includes the setting. An older image ignores it, and the
+worker is OOM-killed again.
 
 Pass the directory with `--data my-data` to `aicr recipe`, `aicr bundle` and
 `aicr validate`.
