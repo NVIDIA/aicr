@@ -156,10 +156,10 @@ turn the step off, put a same-path copy of
 `CONFIGURE_BOOTLOADER=false` added to that env in a `--data` directory (see
 [Precedence rules](../data-extension.md#precedence-rules)), which also needs
 the [minimal `registry.yaml`](../data-extension.md#registryyaml-is-required).
-Pass that `--data` to every command that reads the recipe (`aicr recipe`,
-`aicr validate` and `aicr bundle`, and `aicr query` or `aicr mirror list` if
-you use them): each reads manifests from the catalog it is given, not from the
-recipe. Set the kernel
+Pass that `--data` to `aicr recipe` and to every command that reads the
+recipe it writes (`aicr validate` and `aicr bundle`, and `aicr query` or
+`aicr mirror list` if you use them): each reads manifests from the catalog it
+is given, not from the recipe. Set the kernel
 arguments by another route. The setting applies to every node the CR selects,
 so it also turns the step off on nodes that meet the conditions above. The copy replaces
 the whole manifest, including the `nvidia-tuned` version and digest, so later
