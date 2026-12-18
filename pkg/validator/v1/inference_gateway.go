@@ -175,12 +175,16 @@ func ResolveInputInferenceGatewayProfile(in *ValidationInput) (InferenceGatewayP
 // gateway for in than this one does. Such an image reads neither
 // recipe.InferenceGatewayConfig nor the input version, only agentgateway by
 // name and the deprecated override, so its verdict on a gateway in declares
-// through the typed field is about another Gateway. Nil-safe.
+// through the typed field is about another Gateway. in is read as the Jobs read
+// it, at ValidationInputVersion, whatever version it carries. Both readings
+// failing counts as alike: either image's verdict is then a failure. Nil-safe.
 func OlderImageResolvesAnotherInferenceGateway(in *ValidationInput) bool {
 	if in == nil {
 		return false
 	}
-	profile, found, err := ResolveInputInferenceGatewayProfile(in)
+	current := *in
+	current.InputVersion = ValidationInputVersion
+	profile, found, err := ResolveInputInferenceGatewayProfile(&current)
 	older := &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1,
 		ComponentRefs: make([]recipe.ComponentRef, len(in.ComponentRefs))}
 	for i := range in.ComponentRefs {

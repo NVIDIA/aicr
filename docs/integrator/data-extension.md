@@ -292,7 +292,7 @@ that component. Copy the entry's `inferenceGateway` block too, when it has one
 (agentgateway's does). Through v1.x a copy that leaves it out keeps the embedded
 declaration and warns, and in a standalone (`--external-only`) catalog, which
 has no embedded entry to keep, agentgateway is still recognized by name when no
-component carries an `inferenceGateway` field. From v2.0.0 the component is no longer the
+enabled component carries an `inferenceGateway` field. From v2.0.0 the component is no longer the
 recipe's inference gateway
 ([deprecation entry](../user/deprecations.md#overridesinferencegateway-on-a-componentref)).
 To keep `--vendor-charts` verifying a version you choose,

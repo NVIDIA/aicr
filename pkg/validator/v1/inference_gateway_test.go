@@ -474,6 +474,15 @@ func TestOlderImageResolvesAnotherInferenceGateway(t *testing.T) {
 		{name: "agentgateway renamed by the typed field", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
 			ComponentRefs: []recipe.ComponentRef{agentgateway(&recipe.InferenceGatewayConfig{GatewayClass: "agentgateway", Gateway: "edge-gateway"})}},
 			want: true},
+		{
+			// The orchestrator's input is unstamped until the ConfigMap copy;
+			// the Jobs read it at ValidationInputVersion.
+			name: "unstamped input: a typed declaration beside agentgateway", in: &ValidationInput{
+				ComponentRefs: []recipe.ComponentRef{agentgateway(nil), {Name: "edge", Namespace: "edge-system",
+					InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"},
+					Overrides:        declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}},
+			want: true,
+		},
 		{name: "another component declared by the typed field", in: &ValidationInput{InputVersion: InferenceGatewayInputVersion,
 			ComponentRefs: []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
 				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"}}}},

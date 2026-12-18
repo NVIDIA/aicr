@@ -422,7 +422,7 @@ func (v *Validator) ValidatePhases(
 	if err = v.deriveCatalogInputs(ctx, cat, phases, validationInput); err != nil {
 		return nil, err
 	}
-	selected.gatewayDeclared = v1.OlderImageResolvesAnotherInferenceGateway(validationInput)
+	selected = selected.forInput(validationInput)
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -564,7 +564,7 @@ func (v *Validator) ValidatePhase(
 	if err = v.deriveCatalogInputs(ctx, cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
-	selected.gatewayDeclared = v1.OlderImageResolvesAnotherInferenceGateway(validationInput)
+	selected = selected.forInput(validationInput)
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -594,10 +594,17 @@ type catalogSelection struct {
 	// (WithBundle), whose secondary networks an image that derives them
 	// itself does not see.
 	bundle bool
-	// gatewayDeclared reports an input whose inference gateway an image
-	// before v1.InferenceGatewayInputVersion resolves differently
+	// olderImageGatewayDiffers reports an input whose inference gateway an
+	// image before v1.InferenceGatewayInputVersion resolves differently
 	// (v1.OlderImageResolvesAnotherInferenceGateway).
-	gatewayDeclared bool
+	olderImageGatewayDiffers bool
+}
+
+// forInput returns s with what it records about vi, the input the run's Jobs
+// read once deriveCatalogInputs has filled it.
+func (s catalogSelection) forInput(vi *v1.ValidationInput) catalogSelection {
+	s.olderImageGatewayDiffers = v1.OlderImageResolvesAnotherInferenceGateway(vi)
+	return s
 }
 
 // selectedCatalog identifies the catalog of v's data provider. A Validator
@@ -651,7 +658,7 @@ func (v *Validator) selectedCatalogIdentity() catalogSelection {
 // built into it, which the selected catalog can differ from. Under any catalog
 // it withholds an older image's inference-gateway and inference-perf verdicts
 // when the input declares a gateway that image resolves differently
-// (catalogSelection.gatewayDeclared). A
+// (catalogSelection.olderImageGatewayDiffers). A
 // failure or skip whose logs could not be read carries no version either, and
 // is withheld the same way. A result that is not the container's own verdict
 // is left as it is: a timeout, a crash, or an outcome the orchestrator
@@ -659,7 +666,7 @@ func (v *Validator) selectedCatalogIdentity() catalogSelection {
 func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(check)
 	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
-	fromRecipe := selected.gatewayDeclared &&
+	fromRecipe := selected.olderImageGatewayDiffers &&
 		(check == v1.InferenceGatewayCheckName || check == v1.InferencePerfCheckName)
 	if (!selected.external && !fromBundle && !fromRecipe) || !derives || !result.FromContainer || result.InputVersion >= required {
 		return

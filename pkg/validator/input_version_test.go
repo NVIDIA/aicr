@@ -413,9 +413,9 @@ func TestRequireCatalogInputVersionForTheRecipesGateway(t *testing.T) {
 		withheld bool
 	}{
 		{name: "gateway the image resolves alike", check: v1.InferenceGatewayCheckName},
-		{name: "gateway check", selected: catalogSelection{gatewayDeclared: true}, check: v1.InferenceGatewayCheckName, withheld: true},
-		{name: "inference-perf", selected: catalogSelection{gatewayDeclared: true}, check: v1.InferencePerfCheckName, withheld: true},
-		{name: "check that reads no gateway", selected: catalogSelection{gatewayDeclared: true}, check: v1.ExpectedResourcesCheckName},
+		{name: "gateway check", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.InferenceGatewayCheckName, withheld: true},
+		{name: "inference-perf", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.InferencePerfCheckName, withheld: true},
+		{name: "check that reads no gateway", selected: catalogSelection{olderImageGatewayDiffers: true}, check: v1.ExpectedResourcesCheckName},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,6 +426,30 @@ func TestRequireCatalogInputVersionForTheRecipesGateway(t *testing.T) {
 			}
 			if tt.withheld && !strings.Contains(result.TerminationMsg, "inference gateway the recipe declares") {
 				t.Errorf("message = %q, want it to name the recipe's declaration", result.TerminationMsg)
+			}
+		})
+	}
+}
+
+// The selection a run gates results with reads the input as the Jobs do,
+// stamped with the current version, though the caller's copy is not.
+func TestCatalogSelectionForInput(t *testing.T) {
+	agentgateway := recipe.ComponentRef{Name: "agentgateway", Namespace: "agentgateway-system"}
+	edge := recipe.ComponentRef{Name: "edge", Namespace: "edge-system",
+		InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"}}
+	tests := []struct {
+		name string
+		refs []recipe.ComponentRef
+		want bool
+	}{
+		{name: "agentgateway by name", refs: []recipe.ComponentRef{agentgateway}},
+		{name: "a typed declaration beside agentgateway", refs: []recipe.ComponentRef{agentgateway, edge}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := catalogSelection{external: true}.forInput(&v1.ValidationInput{ComponentRefs: tt.refs})
+			if got.olderImageGatewayDiffers != tt.want || !got.external {
+				t.Errorf("forInput() = %+v, want olderImageGatewayDiffers %v and the selection kept", got, tt.want)
 			}
 		})
 	}
