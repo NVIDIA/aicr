@@ -128,7 +128,9 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	// The local bundle formats deliver each rendered document through this
 	// round trip. Flux delivers the template bytes as authored, for Helm to
-	// decode in the cluster without it.
+	// decode in the cluster without it. The reader drops a "---#" key that
+	// Helm reads as a comment, as Flux delivers it, though the local formats
+	// keep that key as a field.
 	objects, err := manifest.ReadObjects(rendered, manifest.WithYAMLRoundTrip())
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read rendered manifests", err)

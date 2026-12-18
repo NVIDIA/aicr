@@ -215,6 +215,17 @@ func TestReadObjects(t *testing.T) {
 		{name: "empty input", content: ""},
 		{name: "text directly after a marker", content: "kind: A\n---kind: B\n", wantErr: notParsed},
 		{
+			name:      "text directly after a marker at the start",
+			content:   "---x: y\nkind: A\n",
+			wantErr:   notParsed,
+			roundTrip: &result{wantErr: notParsed + ", line 1 has text directly after its"},
+		},
+		{
+			name:    "text directly after a marker after a byte order mark",
+			content: "\ufeff---x: z\nkind: A\n",
+			want:    []map[string]any{{"---x": "z", "kind": "A"}},
+		},
+		{
 			name:      "text directly after a marker in a later document",
 			content:   "kind: A\n---\nkind: B\n---x: y\n",
 			wantErr:   notParsed,
@@ -333,6 +344,18 @@ func TestReadObjects(t *testing.T) {
 			roundTrip: &result{want: []map[string]any{{"kind": "A"}, {"kind": "C"}}},
 		},
 		{
+			name:      "comment after a marker at the start before a key after CR",
+			content:   "--- # c\rkind: C\n",
+			wantErr:   notParsed + ", line 2 follows the comment on a",
+			roundTrip: &result{want: []map[string]any{{"kind": "C"}}},
+		},
+		{
+			name:      "marker before a comment and a key after CR",
+			content:   "kind: A\n---\r# c\rkind: C\n",
+			wantErr:   notParsed + ", line 4 follows the comment on a",
+			roundTrip: &result{want: []map[string]any{{"kind": "A"}, {"kind": "C"}}},
+		},
+		{
 			name:    "text directly after a marker after NEL",
 			content: "kind: A\u0085---x: z\n",
 			want:    []map[string]any{{"kind": "A", "---x": "z"}},
@@ -344,10 +367,9 @@ func TestReadObjects(t *testing.T) {
 			roundTrip: &result{want: []map[string]any{{"kind": "A", "---#c": "B"}}},
 		},
 		{
-			name:      "comment directly after a marker in UTF-16BE",
-			content:   utf16Stream(binary.BigEndian, "kind: A\n---#c: B\n"),
-			want:      []map[string]any{{"kind": "A", "---#c": "B"}},
-			roundTrip: &result{want: []map[string]any{{"kind": "A"}}},
+			name:    "comment directly after a marker in UTF-16BE",
+			content: utf16Stream(binary.BigEndian, "kind: A\n---#c: B\n"),
+			want:    []map[string]any{{"kind": "A", "---#c": "B"}},
 		},
 		{
 			name:    "UTF-16 stream with an odd trailing byte",

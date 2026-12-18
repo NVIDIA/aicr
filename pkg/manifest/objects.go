@@ -49,10 +49,12 @@ type readOptions struct {
 // gopkg.in/yaml.v3 and decode each one as yaml.v3 re-encodes it. A %YAML
 // directive and a document that starts on the line of its "---" marker then
 // read, where they otherwise fail to parse. A stream of JSON documents with
-// no "---" between them then fails to parse. So does a top-level key that
-// starts with "---" at the start of the stream or after an LF, where Helm
-// starts a document, unless Helm reads it and the rest of its document as a
-// comment, which drops the key.
+// no "---" between them then fails to parse. So does a top-level key whose
+// bytes start with "---" at the start of the stream or after an LF, where
+// Helm starts a document in a raw rendering, unless Helm reads it and the
+// rest of its document as a comment. Such a key is then dropped, as in a raw
+// rendering such as Flux delivers, though the round trip of the local bundle
+// formats keeps it as a field.
 func WithYAMLRoundTrip() ReadOption {
 	return func(o *readOptions) { o.yamlRoundTrip = true }
 }
@@ -137,29 +139,31 @@ func decodedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 // yamlLineBreak matches each line break that yaml.v3 counts in a node's Line.
 var yamlLineBreak = regexp.MustCompile(`\r\n|[\r\n\x{85}\x{2028}\x{2029}]`)
 
-// streamLine is a line of a stream as yaml.v3 counts lines. Helm and kubectl
-// split a stream into documents only at a line that afterLF marks.
+// streamLine is a line of a stream as yaml.v3 counts lines.
 type streamLine struct {
 	text string
-	// afterLF reports whether the line starts the stream or follows an LF.
-	afterLF bool
+	// splits reports whether a "---" that begins the line would start a
+	// document for Helm and kubectl, which find one only in the bytes "---"
+	// at the start of the stream or after an LF.
+	splits bool
 }
 
 // streamLines returns the lines of s, in order.
 func streamLines(s string) []streamLine {
 	breaks := yamlLineBreak.FindAllStringIndex(s, -1)
 	lines := make([]streamLine, 0, len(breaks)+1)
-	start, afterLF := 0, true
+	start, splits := 0, true
 	for _, b := range breaks {
-		lines = append(lines, streamLine{text: s[start:b[0]], afterLF: afterLF})
-		start, afterLF = b[1], s[b[1]-1] == '\n'
+		lines = append(lines, streamLine{text: s[start:b[0]], splits: splits})
+		start, splits = b[1], s[b[1]-1] == '\n'
 	}
-	return append(lines, streamLine{text: s[start:], afterLF: afterLF})
+	return append(lines, streamLine{text: s[start:], splits: splits})
 }
 
-// yamlText returns rendered as the text yaml.v3 reads, which is UTF-16 after
-// a UTF-16 byte order mark. A trailing odd byte is left out.
-func yamlText(rendered []byte) string {
+// yamlLines returns the lines of rendered as yaml.v3 reads it, which is
+// UTF-16 after a UTF-16 byte order mark. A trailing odd byte is left out.
+// No line of UTF-16, and no first line after a byte order mark, splits.
+func yamlLines(rendered []byte) []streamLine {
 	var order binary.ByteOrder
 	switch {
 	case bytes.HasPrefix(rendered, []byte{0xff, 0xfe}):
@@ -167,24 +171,33 @@ func yamlText(rendered []byte) string {
 	case bytes.HasPrefix(rendered, []byte{0xfe, 0xff}):
 		order = binary.BigEndian
 	default:
-		return string(rendered)
+		lines := streamLines(string(rendered))
+		lines[0].splits = !bytes.HasPrefix(rendered, []byte("\ufeff"))
+		return lines
 	}
 	units := make([]uint16, 0, len(rendered)/2)
 	for i := 2; i+1 < len(rendered); i += 2 {
 		units = append(units, order.Uint16(rendered[i:]))
 	}
-	return string(utf16.Decode(units))
+	lines := streamLines(string(utf16.Decode(units)))
+	for i := range lines {
+		lines[i].splits = false
+	}
+	return lines
 }
 
 // textInMarkerComment returns the 1-based number of the first line that
 // follows the comment on a "---" line after a line break other than LF and
-// holds text that is not a comment, or 0. Kubectl reads such a line as part
-// of the comment, where Helm reads it as YAML.
+// holds text that is not a comment, or 0. Helm reads such a line as YAML.
+// Kubectl reads it as part of the comment, unless no line comes between that
+// "---" line and the start of the stream or the "---" line that ends the
+// document before it. It then reads it as YAML too, and the line counts
+// although no object is lost.
 func textInMarkerComment(lines []streamLine) int {
 	marker, commented := false, false
 	for i, l := range lines {
 		text := l.text
-		if l.afterLF {
+		if l.splits {
 			text, marker = strings.CutPrefix(text, "---")
 			commented = false
 		}
@@ -207,7 +220,7 @@ func textInMarkerComment(lines []streamLine) int {
 // key of.
 func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 	return func(yield func(json.RawMessage, error) bool) {
-		lines := streamLines(yamlText(rendered))
+		lines := yamlLines(rendered)
 		stream := yaml.NewDecoder(bytes.NewReader(rendered))
 		for {
 			var node yaml.Node
@@ -263,7 +276,7 @@ func resolveGluedMarker(document *yaml.Node, lines []streamLine) (*yaml.Node, bo
 		key, value := root.Content[i], root.Content[i+1]
 		// A plain scalar key with no anchor at column 1 is the first text on its line.
 		if key.Kind != yaml.ScalarNode || key.Column != 1 || key.Style != 0 || key.Anchor != "" ||
-			!strings.HasPrefix(key.Value, "---") || !lines[key.Line-1].afterLF {
+			!strings.HasPrefix(key.Value, "---") || !lines[key.Line-1].splits {
 
 			kept = append(kept, key, value)
 			continue
@@ -323,7 +336,7 @@ func lineParses(lines []streamLine, line int, anchors map[string]bool) bool {
 // starts a document with "---", or the end of lines.
 func onlyCommentsFollow(lines []streamLine, line int) bool {
 	for _, l := range lines[line:] {
-		if l.afterLF && strings.HasPrefix(l.text, "---") {
+		if l.splits && strings.HasPrefix(l.text, "---") {
 			return true
 		}
 		if t := strings.TrimSpace(l.text); t != "" && !strings.HasPrefix(t, "#") {
