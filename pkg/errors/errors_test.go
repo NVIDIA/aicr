@@ -372,3 +372,26 @@ func TestErrorCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestText(t *testing.T) {
+	plain := errors.New("disk full")
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"plain error", plain, "disk full"},
+		{"structured", New(ErrCodeNotFound, "no chart"), "no chart"},
+		{"structured chain", Wrap(ErrCodeInvalidRequest, "render failed", Wrap(ErrCodeInternal, "parse", plain)),
+			"render failed: parse: disk full"},
+		{"structured inside a plain wrap", fmt.Errorf("reading: %w", New(ErrCodeTimeout, "too slow")), "too slow"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Text(tt.err); got != tt.want {
+				t.Errorf("Text() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

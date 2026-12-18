@@ -78,6 +78,25 @@ func (e *StructuredError) Unwrap() error {
 	return e.Cause
 }
 
+// Text is err as a sentence for a person: the message and cause of the first
+// StructuredError in its chain, and of each one it wraps, without their
+// codes. Text added by a plain wrapper outside that first StructuredError,
+// such as fmt.Errorf("reading: %w", err), is left out. An error with no
+// StructuredError in its chain gives its Error text, and a nil error "".
+func Text(err error) string {
+	if err == nil {
+		return ""
+	}
+	var structured *StructuredError
+	if !stderrors.As(err, &structured) {
+		return err.Error()
+	}
+	if structured.Cause == nil {
+		return structured.Message
+	}
+	return structured.Message + ": " + Text(structured.Cause)
+}
+
 // Is reports whether target is a *StructuredError with the same Code, enabling
 // idiomatic code-based matching via errors.Is. The Message and Cause are not
 // compared; callers wanting cause-chain matching should rely on Unwrap.

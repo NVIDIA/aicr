@@ -95,6 +95,12 @@
 // errorstest instead. errors.Is matches a code anywhere in the chain, but
 // consumers such as ExitCodeFromError read the outermost one.
 //
+// # Text for a Person
+//
+// Error prefixes each message with its code, "[INTERNAL] failed: ...". Where
+// the error becomes a sentence in a report rather than a log line, Text
+// gives the messages and causes without their codes.
+//
 // # Thread Safety
 //
 // All functions in this package are thread-safe and can be called concurrently.

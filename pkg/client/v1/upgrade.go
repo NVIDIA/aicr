@@ -813,8 +813,8 @@ func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, rele
 		found, err := manifest.CRDNames(data)
 		if err != nil {
 			if unread == "" {
-				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
-					file, component, err)
+				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+					file, component, errors.Text(err))
 			}
 			continue
 		}
@@ -851,8 +851,8 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 	rendered, err := manifest.RenderChart(chart, *input)
 	if err != nil {
 		return manifest.StaticCRDNames(order, chart), fmt.Sprintf("the manifest files of component %s do not "+
-			"render with release %s's values, so not all the CRDs they install are known: %v",
-			component, release.Name, err), nil
+			"render with release %s's values, so not all the CRDs they install are known: %s",
+			component, release.Name, errors.Text(err)), nil
 	}
 	var names []string
 	var unread string
@@ -864,8 +864,8 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 		found, err := manifest.CRDNames(data)
 		if err != nil {
 			if unread == "" {
-				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
-					file, component, err)
+				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+					file, component, errors.Text(err))
 			}
 			continue
 		}

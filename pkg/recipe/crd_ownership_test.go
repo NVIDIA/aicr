@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1405,7 +1406,8 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		"gated-crd.yaml": []byte("{{- if (index .Values \"gated\").withCRDs }}\n" + crdDoc("gated.example.io") + "{{- end }}\n"),
 		"listed-crd.yaml": []byte("apiVersion: v1\nkind: List\nitems:\n" +
 			"- apiVersion: apiextensions.k8s.io/v1\n  kind: CustomResourceDefinition\n  metadata:\n    name: listed.example.io\n"),
-		"failing.yaml": []byte("{{ fail \"not configured\" }}\n"),
+		"failing.yaml":     []byte("{{ fail \"not configured\" }}\n"),
+		"failing-too.yaml": []byte("{{ fail \"not configured either\" }}\n"),
 		"nameless-crd.yaml": []byte("{{- /* rendered */ -}}\napiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n"),
 		"templated-plain.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Namespace }}\n"),
@@ -1460,16 +1462,16 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		{
 			// Resolution tolerates the gap; a listing that left the file's
 			// CRDs out would let a caller report them as checked. The other
-			// phase is still read, and so is a file beside it with no
-			// template action, which renders to itself.
+			// phase is still read, and so are the files beside it, each of
+			// which renders on its own, templated or not.
 			name: "a manifest file the data does not hold",
 			ctx:  context.Background(),
 			refs: []ComponentRef{{Name: "gone", Namespace: "gone-system",
 				PreManifestFiles: []string{"pre.yaml"},
-				ManifestFiles:    []string{"a.yaml", "missing.yaml", "templated-crd.yaml"}}},
+				ManifestFiles:    []string{"a.yaml", "missing.yaml", "unset-key-crd.yaml"}}},
 			want: []inventory.ManifestCRDs{{Component: "gone", Namespace: "gone-system",
 				Pre:  []string{"early.example.io"},
-				Post: []string{"gateways.example.io", "routes.example.io"}, PostUnknown: "?"}},
+				Post: []string{"gateways.example.io", "routes.example.io", "widgets.example.io"}, PostUnknown: "?"}},
 			wantUnknown: "missing.yaml",
 		},
 		{
@@ -1555,16 +1557,20 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			name: "a template that calls fail",
 			ctx:  context.Background(),
 			refs: []ComponentRef{
-				{Name: "failing", ManifestFiles: []string{"failing.yaml", "b.yaml"}},
+				// Each file renders on its own: the templated one beside the
+				// failures is still read, and the reason names the first
+				// failure in listed order.
+				{Name: "failing", ManifestFiles: []string{"failing-too.yaml", "unset-key-crd.yaml", "failing.yaml",
+					"b.yaml"}},
 				{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
 					ManifestFiles: []string{"b.yaml"}},
 			},
 			want: []inventory.ManifestCRDs{
-				{Component: "failing", Post: []string{"backends.example.io"}, PostUnknown: "?"},
+				{Component: "failing", Post: []string{"widgets.example.io", "backends.example.io"}, PostUnknown: "?"},
 				{Component: "with-chart", Namespace: "chart-system", WithChart: true,
 					Post: []string{"backends.example.io"}},
 			},
-			wantUnknown: "failing.yaml",
+			wantUnknown: "failing-too.yaml",
 		},
 		{
 			name: "a CRD that renders without a name",
@@ -1627,7 +1633,7 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 					if *reason == "" {
 						continue
 					}
-					if !strings.Contains(*reason, tt.wantUnknown) || strings.HasPrefix(*reason, "[") {
+					if !strings.Contains(*reason, tt.wantUnknown) || errorCode.MatchString(*reason) {
 						t.Errorf("%s unknown reason = %q, want it to name %q without an error code",
 							got[i].Component, *reason, tt.wantUnknown)
 					}
@@ -1644,6 +1650,57 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 // TestManifestCRDsFailsOnARenderError keeps a render error other than an
 // unknown answer, here a read the renderer could not make, from passing for
 // one: it fails the listing.
+// TestManifestCRDsWithAReleaseRenderer covers a render that renders a
+// release's files together, as the flux renderer does: without one of its
+// files it is not run, and only the files with no template action are read,
+// while after it renders each file's CRDs are read on their own.
+func TestManifestCRDsWithAReleaseRenderer(t *testing.T) {
+	files := map[string][]byte{
+		"a.yaml": []byte(crdDoc("gateways.example.io") + "---\n" + crdDoc("routes.example.io")),
+		"b.yaml": []byte(crdDoc("backends.example.io")),
+		"templated-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+			"metadata:\n  name: {{ .Values.prefix }}widgets.example.io\n"),
+		"nameless-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+			"metadata:\n  labels: {}\n"),
+	}
+	var calls int
+	var together ManifestRender = func(_ *ComponentRef, _ bool, _ map[string]any, in map[string][]byte) (map[string][]byte, error) {
+		calls++
+		return in, nil
+	}
+	tests := []struct {
+		name        string
+		files       []string
+		wantPost    []string
+		wantUnknown string
+		wantCalls   int
+	}{
+		{"a file the data does not hold", []string{"a.yaml", "missing.yaml", "templated-crd.yaml"},
+			[]string{"gateways.example.io", "routes.example.io"}, "missing.yaml", 0},
+		{"a rendered CRD without a name", []string{"nameless-crd.yaml", "b.yaml"},
+			[]string{"backends.example.io"}, "nameless-crd.yaml", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls = 0
+			result := &RecipeResult{ComponentRefs: []ComponentRef{{Name: "a", Namespace: "a-system",
+				ManifestFiles: tt.files}}}
+			result.BindDataProvider(providertest.NewMap(files))
+
+			got, err := result.ManifestCRDs(context.Background(), together)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("ManifestCRDs() = %+v, %v, want one entry", got, err)
+			}
+			if !reflect.DeepEqual(got[0].Post, tt.wantPost) || calls != tt.wantCalls {
+				t.Errorf("Post = %v after %d renders, want %v after %d", got[0].Post, calls, tt.wantPost, tt.wantCalls)
+			}
+			if reason := got[0].PostUnknown; !strings.Contains(reason, tt.wantUnknown) || errorCode.MatchString(reason) {
+				t.Errorf("PostUnknown = %q, want it to name %s without an error code", reason, tt.wantUnknown)
+			}
+		})
+	}
+}
+
 func TestManifestCRDsFailsOnARenderError(t *testing.T) {
 	result := &RecipeResult{ComponentRefs: []ComponentRef{{Name: "a", Namespace: "a-system",
 		ManifestFiles: []string{"a.yaml"}}}}
@@ -1685,8 +1742,8 @@ func TestManifestCRDsFailsOnARenderError(t *testing.T) {
 // overlay with criteria, intermediates included, with its values, as
 // upgrade-check does for a recipe target under every deployer but flux, whose
 // renderer TestEveryLeafManifestCRDsRenderUnderFlux in pkg/client/v1 sweeps. A
-// file that fails to render there leaves the CRD owner check unrun for that
-// recipe.
+// file that fails to render there lists its release as unchecked and leaves
+// the CRD owners section partly checked for that recipe.
 func TestEveryLeafManifestCRDsRender(t *testing.T) {
 	ctx := context.Background()
 	store, err := loadMetadataStore(ctx)
@@ -1714,3 +1771,7 @@ func TestEveryLeafManifestCRDsRender(t *testing.T) {
 		})
 	}
 }
+
+// errorCode matches the "[CODE]" a structured error's text carries, which a
+// reason a person reads leaves out.
+var errorCode = regexp.MustCompile(`\[[A-Z_]+\]`)
