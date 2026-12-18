@@ -427,15 +427,16 @@ digest of the recipe its signer validated:
 - A UAT lane validates the bundle's `recipe.yaml` (#2848) and signs that digest, but lane evidence is ingested by reference and never reaches this gate, so no committed pointer is known to carry the bundle digest today.
 
 For every pointer the gate computes the hydrated overlay digest with `aicr evidence digest -r <overlay>`.
-For a pointer without a recorded `profile:` it also bundles the overlay with `aicr bundle -r <overlay>` and
-computes the digest of the bundle's `recipe.yaml`. A row is current when the signed digest equals either digest.
+For a pointer without a recorded `profile:`, or one whose profile is the overlay's default, it also bundles the
+overlay with `aicr bundle -r <overlay>` and computes the digest of the bundle's `recipe.yaml`. A row is current
+when the signed digest equals either digest.
 
 A change to the hydrated recipe changes both digests, so the row reads as stale. An edit inside a file the
 recipe references does not: the recipe records `valuesFile` and `manifestFiles` as paths, so neither digest
 changes and the row still reads as a match. A match cell names the digest that matched. A stale cell prints
 both digests by name and what was compared.
 
-- A pointer with a recorded `profile:` (for example the AKS and GKE `gpuStack` families) is compared against the overlay digest only, because `aicr bundle` takes no `--profile`. No warning is logged for it.
+- `aicr bundle` takes no `--profile` and applies the overlay's default profile, so the bundle digest also serves a pointer whose recorded `profile:` is that default (for example `gpuStack=azure-managed` on the AKS overlays). The gate recognizes the default because the overlay hydrated with it has the same digest as the overlay hydrated with no selection. A pointer with any other profile is compared against the overlay digest only, and no bundle is built or warned about for it. One bundle per overlay serves all of its pointers.
 - The bundle is built with default settings plus `--accelerated-node-toleration nvidia.com/gpu:NoSchedule`, because the AKS overlays fail bundle validation on the wildcard default toleration.
 - If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a warning with the tail of the error output and compares the overlay digest only.
 - If the overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched.

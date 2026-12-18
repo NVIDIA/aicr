@@ -1542,7 +1542,8 @@ phase_conformance() {
   # to that file. Lane evidence is ingested by reference and never reaches
   # recipe-evidence-check.sh, which reads committed pointers only: it compares
   # them with the hydrated overlay digest and, for a pointer without a recorded
-  # profile, the default bundle's recipe.yaml digest (#3044).
+  # profile or with the overlay's default profile, the default bundle's
+  # recipe.yaml digest (#3044).
   local -a validate_args=(--config "${config}" --recipe bundle/recipe.yaml --phase "${VALIDATE_PHASES}" --output report.json)
   if [[ "${UAT_ALLOW_MUTABLE_VALIDATOR_TAGS:-}" == "true" ]]; then
     validate_args+=(--allow-mutable-validator-tags)

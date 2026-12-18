@@ -54,6 +54,8 @@ case "$1 $2" in
                 echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
             *)
                 if [[ -n "${STUB_OVERLAY_FAIL:-}" ]]; then echo "stub overlay digest failure" >&2; exit 2; fi
+                if [[ "${5:-}" == "--profile" ]]; then echo "${STUB_PROFILE_DIGEST:-sha256:profiled}"; exit 0; fi
+                if [[ -n "${STUB_UNPROFILED_FAIL:-}" ]]; then echo "stub unprofiled digest failure" >&2; exit 2; fi
                 echo "${STUB_OVERLAY_DIGEST:-sha256:overlay}" ;;
         esac ;;
     "bundle -r")
@@ -184,10 +186,11 @@ expect "an unrelated rename orphans the pointer" "${OTHER}/log.txt" 'Orphan evid
 # signed over the hydrated overlay; UAT-lane evidence is signed over the bundle's
 # recipe.yaml. A row is current when the signed digest equals either one.
 
-# new_repo_edit <dir> <name> [profile]: an overlay and its evidence pointer under
-# one name; the head commit edits the overlay so the recipe is affected.
+# new_repo_edit <dir> <name> [profile] [extra]: an overlay and its evidence
+# pointer under one name, plus an unprofiled second pointer when extra is set;
+# the head commit edits the overlay so the recipe is affected.
 new_repo_edit() {
-    local dir="$1" name="$2" profile="${3:-}"
+    local dir="$1" name="$2" profile="${3:-}" extra="${4:-}"
     mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${name}/source-a"
     (
         cd "${dir}" || exit 1
@@ -200,13 +203,18 @@ new_repo_edit() {
         if [[ -n "${profile}" ]]; then
             printf 'profile: %s\n' "${profile}" >>"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
         fi
+        if [[ -n "${extra}" ]]; then
+            printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-bbbb.yaml"
+        fi
         git add -A && git commit -q -m base
         printf '# touched\n' >>"recipes/overlays/${name}.yaml"
         git add -A && git commit -q -m head
     ) || { echo "FAIL could not build the fixture repository" >&2; exit 1; }
 }
 
-# Overlay digest: sha256:overlay. Bundle digest: sha256:0000 (STUB_BUNDLE_DIGEST).
+# Overlay digest: sha256:overlay, or sha256:profiled with --profile
+# (STUB_PROFILE_DIGEST; set it to sha256:overlay to make the profile the
+# overlay's default). Bundle digest: sha256:0000 (STUB_BUNDLE_DIGEST).
 # Signed digest: sha256:0000 unless STUB_SIGNED says otherwise.
 
 # run_ok <dir>: run the gate and count a non-zero exit as a failure; the gate is
@@ -248,16 +256,74 @@ expect "a failed bundle falls back to the overlay digest" "${FALLBACK}/report.md
 
 PROFILED="${TMP}/profiled"
 new_repo_edit "${PROFILED}" site-x gpuStack=a
-STUB_LOG="${PROFILED}/calls.log" STUB_SIGNED=sha256:overlay run_ok "${PROFILED}"
+STUB_LOG="${PROFILED}/calls.log" STUB_SIGNED=sha256:profiled run_ok "${PROFILED}"
 expect "a profiled pointer digests the overlay with its profile" "${PROFILED}/calls.log" \
     '^evidence digest -r .*recipes/overlays/site-x\.yaml --profile gpuStack=a$'
-expect_not "a profiled pointer runs no bundle" "${PROFILED}/calls.log" '^bundle '
+expect "a profiled pointer digests the overlay without a profile to find the default" "${PROFILED}/calls.log" \
+    '^evidence digest -r .*recipes/overlays/site-x\.yaml$'
+expect_not "a pointer with a non-default profile runs no bundle" "${PROFILED}/calls.log" '^bundle '
 expect "a profiled pointer is compared against the overlay" "${PROFILED}/report.md" ':white_check_mark: matches \(overlay digest\)'
 
 PROFILED_DRIFT="${TMP}/profiled-drift"
 new_repo_edit "${PROFILED_DRIFT}" site-x gpuStack=a
 STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DRIFT}"
-expect "a drifted profiled pointer names the overlay-only comparison" "${PROFILED_DRIFT}/report.md" 'compared: overlay only \(profiled pointer\)'
+expect "a drifted non-default profile names the overlay-only comparison" "${PROFILED_DRIFT}/report.md" 'compared: overlay only \(non-default profile\)'
+expect "a drifted non-default profile prints no bundle digest" "${PROFILED_DRIFT}/report.md" 'bundle recipe `n/a`'
+
+# A pointer whose profile is the overlay's default hydrates to the same digest
+# as no selection; the default bundle carries that profile, so it is compared.
+PROFILED_DEFAULT="${TMP}/profiled-default"
+new_repo_edit "${PROFILED_DEFAULT}" site-x gpuStack=default
+STUB_LOG="${PROFILED_DEFAULT}/calls.log" STUB_PROFILE_DIGEST=sha256:overlay run_ok "${PROFILED_DEFAULT}"
+expect "a default-profile pointer builds the default bundle" "${PROFILED_DEFAULT}/calls.log" '^bundle -r .*recipes/overlays/site-x\.yaml'
+expect "a default-profile pointer signed over the bundle recipe is current" "${PROFILED_DEFAULT}/report.md" ':white_check_mark: matches \(bundle digest\)'
+
+PROFILED_DEFAULT_DRIFT="${TMP}/profiled-default-drift"
+new_repo_edit "${PROFILED_DEFAULT_DRIFT}" site-x gpuStack=default
+STUB_PROFILE_DIGEST=sha256:overlay STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DEFAULT_DRIFT}"
+expect "a drifted default-profile pointer was compared with both digests" "${PROFILED_DEFAULT_DRIFT}/report.md" 'compared: overlay and bundle'
+
+PROFILED_DEFAULT_BUNDLE_FAILS="${TMP}/profiled-default-bundle-fails"
+new_repo_edit "${PROFILED_DEFAULT_BUNDLE_FAILS}" site-x gpuStack=default
+STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DEFAULT_BUNDLE_FAILS}"
+expect "a default-profile pointer reports a failed bundle" "${PROFILED_DEFAULT_BUNDLE_FAILS}/report.md" 'compared: overlay only \(bundle failed\)'
+
+# One overlay with an unprofiled and a default-profile pointer builds one bundle.
+SHARED_BUNDLE="${TMP}/shared-bundle"
+new_repo_edit "${SHARED_BUNDLE}" site-x gpuStack=default extra
+STUB_LOG="${SHARED_BUNDLE}/calls.log" STUB_PROFILE_DIGEST=sha256:overlay run_ok "${SHARED_BUNDLE}"
+bundle_runs=$(grep -c '^bundle ' "${SHARED_BUNDLE}/calls.log" || true)
+if [[ "${bundle_runs}" -eq 1 ]]; then
+    echo "ok   two pointers of one overlay build one bundle"
+else
+    echo "FAIL two pointers of one overlay built ${bundle_runs} bundles, want 1" >&2
+    failures=$((failures + 1))
+fi
+pointer_rows=$(grep -c 'matches (bundle digest)' "${SHARED_BUNDLE}/report.md" || true)
+if [[ "${pointer_rows}" -eq 2 ]]; then
+    echo "ok   both pointers of one overlay match the shared bundle digest"
+else
+    echo "FAIL ${pointer_rows} of 2 pointers matched the shared bundle digest" >&2
+    sed 's/^/    /' "${SHARED_BUNDLE}/report.md" >&2
+    failures=$((failures + 1))
+fi
+
+# A profiled pointer whose overlay cannot be hydrated without a selection is
+# compared against its own overlay digest, and the probe logs no warning.
+PROFILED_NO_DEFAULT="${TMP}/profiled-no-default"
+new_repo_edit "${PROFILED_NO_DEFAULT}" site-x gpuStack=a
+STUB_LOG="${PROFILED_NO_DEFAULT}/calls.log" STUB_UNPROFILED_FAIL=1 STUB_SIGNED=sha256:profiled run_ok "${PROFILED_NO_DEFAULT}"
+expect "a profiled pointer without a default still matches its overlay digest" "${PROFILED_NO_DEFAULT}/report.md" ':white_check_mark: matches \(overlay digest\)'
+expect_not "the default probe logs no warning" "${PROFILED_NO_DEFAULT}/log.txt" "profile ''"
+expect_not "a profiled pointer without a default runs no bundle" "${PROFILED_NO_DEFAULT}/calls.log" '^bundle '
+
+# With no overlay digest at all the default is unknown, so a profiled pointer
+# is not compared with the bundle.
+PROFILED_NO_DIGEST="${TMP}/profiled-no-digest"
+new_repo_edit "${PROFILED_NO_DIGEST}" site-x gpuStack=a
+STUB_LOG="${PROFILED_NO_DIGEST}/calls.log" STUB_OVERLAY_FAIL=1 STUB_SIGNED=sha256:0000 run_ok "${PROFILED_NO_DIGEST}"
+expect "a profiled pointer with no overlay digest reports no current digest" "${PROFILED_NO_DIGEST}/report.md" ':warning: could not compute current digest'
+expect_not "a profiled pointer with no overlay digest runs no bundle" "${PROFILED_NO_DIGEST}/calls.log" '^bundle '
 
 OVERLAY_FAILS="${TMP}/overlay-fails"
 new_repo_edit "${OVERLAY_FAILS}" site-x
