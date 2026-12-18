@@ -44,6 +44,7 @@ class Element {
   appendChild(child) { this.children.push(child); return child; }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
+  hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
   addEventListener() {}
   removeEventListener() {}
   contains() { return false; }
@@ -54,7 +55,7 @@ class Element {
     return [];
   }
 }
-async function renderer(index) {
+async function renderer(index, series) {
   const elements = {};
   const requests = [];
   const context = vm.createContext({
@@ -75,6 +76,7 @@ async function renderer(index) {
     location: { hash: '' },
     fetch: async url => {
       requests.push(url);
+      if (series && url === `data/series/${series.recipe}.json`) return { ok: true, json: async () => series };
       assert.equal(url, 'data/index.json');
       return { ok: true, json: async () => index };
     },
@@ -84,7 +86,7 @@ async function renderer(index) {
   assert.deepEqual(requests, ['data/index.json']);
   assert.ok(!elements['landing-host'].innerHTML.includes('error-banner'));
   // Lexically declared state lives in the VM, not on the global object.
-  const view = vm.runInContext('({esc, commitRow, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding})', context);
+  const view = vm.runInContext('({esc, commitRow, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding, renderMatrix, openTimeSeries, renderTip})', context);
   return { context: view, elements };
 }
 function fixture(service, displayName, populated = false) {
@@ -196,6 +198,40 @@ test('populated service rows retain labels, IDs and recipe routes', async () => 
   const destination = elements['tree-host'].children[0].children[0].children[1];
   assert.equal(destination.href, '#/mk8s');
   assert.equal(destination.attributes['aria-label'], `open ${name} (${id}) dashboard`);
+});
+
+test('observations are visible in the grid and history without adding a passing source', async () => {
+  const index = fixture('eks', undefined, true);
+  index.sources = {
+    a: { label: 'A', class: 'first-party', allowlisted: true },
+    b: { label: 'B', class: 'community', allowlisted: true },
+  };
+  const tab = index.groups[0].dashboards[0].tabs[0];
+  const row = { phase: 'conformance', name: 'probe' };
+  tab.combined = { tests: [{ ...row, consensus: 'SINGLE', reported: 0,
+    signers: [{ src: 'a', result: 'observed' }, { src: 'b', result: 'pass' }] }] };
+  const series = { recipe: tab.recipe, rows: [row], builds: { a: [{ id: 'run', results: { probe: 'observed' } }] } };
+  const { context: c, elements } = await renderer(index, series);
+  const recipe = c.DATA.recipes[0];
+  const probe = host => elements[host].children[0].children.at(-1).children
+    .find(tr => tr.children[0].textContent === 'probe');
+
+  c.renderMatrix(recipe);
+  const [, consensus, observed, passed] = probe('matrix-host').children;
+  assert.match(markup(consensus), />1 source</);
+  assert.equal(observed.children[0].attributes['aria-label'], 'observed');
+  assert.equal(passed.children[0].textContent, '✓');
+  assert.notEqual(observed.children[0].textContent, '✓');
+  assert.ok(c.renderTip(observed));
+  assert.match(elements.tooltip.innerHTML, /class="tt-observed">observed</);
+
+  await c.openTimeSeries(recipe, 'a');
+  const [label, result] = probe('ts-host').children;
+  assert.equal(label.textContent, 'probe');
+  assert.equal(result.children[0].attributes['aria-label'], 'observed');
+  assert.equal(result.children[0].textContent, observed.children[0].textContent);
+  assert.ok(c.renderTip(result));
+  assert.match(elements.tooltip.innerHTML, /class="tt-observed">observed</);
 });
 
 test('empty index renders without service assumptions', async () => {

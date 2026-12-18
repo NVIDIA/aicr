@@ -641,6 +641,99 @@ func TestGenerateDeterministic(t *testing.T) {
 	}
 }
 
+func TestGenerateObservations(t *testing.T) {
+	const slug = "h100-eks-ubuntu-training"
+	dir := t.TempDir()
+	writeRun := func(signer, id, when, tests string) {
+		t.Helper()
+		run := filepath.Join(dir, signer, id)
+		if err := os.MkdirAll(filepath.Join(run, "ctrf"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		meta := fmt.Sprintf(`{"coordinate":{"group":"eks","dashboard":"h100-ubuntu","tab":"training"},
+			"recipe":%q,"signer":{"issuer":%q,"identity":%q,"allowlisted":true},
+			"runId":%q,"aicrVersion":"v1.0.0","attestedAt":%q}`, slug, ghIssuer, signer, id, when)
+		if err := os.WriteFile(filepath.Join(run, "meta.json"), []byte(meta), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		report := `{"reportFormat":"CTRF","results":{"tests":` + tests + `}}`
+		if err := os.WriteFile(filepath.Join(run, "ctrf", "conformance.json"), []byte(report), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRun("a", "before", "2026-06-10T01:00:00Z", `[
+		{"name":"probe","status":"failed"},
+		{"name":"across-phases","status":"passed","extra":{"observationOnly":"true"}}
+	]`)
+	deployment := `{"results":{"tests":[{"name":"across-phases","status":"failed"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "a", "before", "ctrf", "deployment.json"), []byte(deployment), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeRun("a", "observations", "2026-06-11T01:00:00Z", `[
+		{"name":"probe","status":"passed","extra":{"observationOnly":"true"}},
+		{"name":"cluster-autoscaling","status":"passed"},
+		{"name":"mixed","status":"passed","extra":{"observationOnly":"true"}}
+	]`)
+	writeRun("b", "other", "2026-06-11T02:00:00Z", `[
+		{"name":"mixed","status":"passed"},
+		{"name":"cluster-autoscaling","status":"failed"},
+		{"name":"repeated","status":"failed","extra":{"observationOnly":"true"}},
+		{"name":"repeated","status":"passed","extra":{"observationOnly":"true"}}
+	]`)
+
+	out := t.TempDir()
+	if _, err := Generate(t.Context(), Options{InputDir: dir, OutputDir: out}); err != nil {
+		t.Fatal(err)
+	}
+	idx := readIndex(t, filepath.Join(out, "data", "index.json"))
+	data, err := os.ReadFile(filepath.Join(out, "data", "series", slug+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var series Series
+	if err := json.Unmarshal(data, &series); err != nil {
+		t.Fatal(err)
+	}
+	a := canonicalSourceID(RunMetaSigner{Issuer: ghIssuer, Identity: "a"})
+	b := canonicalSourceID(RunMetaSigner{Issuer: ghIssuer, Identity: "b"})
+	for _, tt := range []struct {
+		name, consensus string
+		results         map[string]string
+	}{
+		{"probe", "UNTESTED", map[string]string{a: "observed"}},
+		{"cluster-autoscaling", "FAILING", map[string]string{a: "observed", b: "fail"}},
+		{"mixed", "SINGLE", map[string]string{a: "observed", b: "pass"}},
+		{"repeated", "FAILING", map[string]string{b: "fail"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, row := range []Row{
+				findCombinedRow(t, idx, slug, "conformance", tt.name),
+				findRowAtVersion(t, idx, slug, "v1.0.0", "conformance", tt.name),
+			} {
+				got := map[string]string{}
+				for _, signer := range row.Signers {
+					got[signer.Src] = signer.Result
+				}
+				if row.Consensus != tt.consensus || !reflect.DeepEqual(got, tt.results) {
+					t.Errorf("grid = %s %v, want %s %v", row.Consensus, got, tt.consensus, tt.results)
+				}
+			}
+			for src, want := range tt.results {
+				cols := series.Builds[src]
+				if len(cols) == 0 || cols[0].Results[tt.name] != want {
+					t.Errorf("history for %s = %+v, want latest %s", src, cols, want)
+				}
+			}
+		})
+	}
+	if h := series.Health[a]; h.Builds != 2 || h.LastPassBuild != "" || h.FlakePct != 0 {
+		t.Errorf("failure followed by observations should count as neither a pass nor a flip: %+v", h)
+	}
+	if cols := series.Builds[a]; len(cols) != 2 || cols[1].Results["across-phases"] != "fail" {
+		t.Errorf("history lost a failure from an earlier phase: %+v", cols)
+	}
+}
+
 func TestGenerateSeries(t *testing.T) {
 	out, _ := generateInto(t, filepath.Join("testdata", "allowlist.yaml"))
 	data, err := os.ReadFile(filepath.Join(out, "data", "series", "h100-eks-ubuntu-training-kubeflow.json"))
@@ -824,7 +917,6 @@ func TestAggregateResilience(t *testing.T) {
 				Recipe:     recipeName,
 				Signer:     RunMetaSigner{IDHash: signerID, Identity: "id-" + signerID},
 			},
-			statuses: map[string]map[string]string{},
 		}
 	}
 	const validRecipe = "h100-eks-ubuntu-training-kubeflow"
@@ -862,7 +954,6 @@ func TestAggregateMergesEarlierAcceleratorSpelling(t *testing.T) {
 				// A source is identified by its issuer and identity together.
 				Signer: RunMetaSigner{IDHash: signerID, Issuer: "https://issuer.example", Identity: "id-" + signerID},
 			},
-			statuses: map[string]map[string]string{},
 		}
 	}
 	got := aggregate([]*signerRun{
@@ -973,7 +1064,6 @@ func TestAggregateProfile(t *testing.T) {
 				ProfileSelection: sel,
 				Signer:           RunMetaSigner{IDHash: signerID, Identity: "id-" + signerID},
 			},
-			statuses: map[string]map[string]string{},
 		}
 	}
 	mk := func(tab, profile, recipeName, signerID string) *signerRun {
@@ -989,7 +1079,6 @@ func TestAggregateProfile(t *testing.T) {
 				ProfileSelection: sel,
 				Signer:           RunMetaSigner{IDHash: signerID, Identity: "id-" + signerID},
 			},
-			statuses: map[string]map[string]string{},
 		}
 	}
 	tests := []struct {

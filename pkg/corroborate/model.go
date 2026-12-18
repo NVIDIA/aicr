@@ -183,8 +183,7 @@ type TabVersion struct {
 }
 
 // Row is one CTRF check within a phase, with its baked consensus and the
-// latest-per-signer results that carried it (pass/fail only; not-run signers
-// are omitted and render as empty cells).
+// latest-per-signer results. Not-run signers render as empty cells.
 type Row struct {
 	Phase     string   `json:"phase"`
 	Name      string   `json:"name"`
@@ -199,7 +198,7 @@ type Latest struct {
 	// Src is the signer-id-hash (a key into Index.Sources).
 	Src string `json:"src"`
 
-	// Result is "pass" or "fail" (not-run signers are omitted from the grid).
+	// Result is "pass", "observed" or "fail" (not-run signers are omitted).
 	Result string `json:"result"`
 
 	// AICRVer is the AICR version from the bundle predicate (a facet axis).
@@ -266,18 +265,18 @@ type SeriesBuild struct {
 	EvidenceRef string `json:"evidenceRef"`
 
 	// Results maps every CTRF name in the recipe's union test set to this
-	// build's outcome: "pass", "fail", or "not-run".
+	// build's outcome: "pass", "observed", "fail", or "not-run".
 	Results map[string]string `json:"results"`
 }
 
 // SeriesHealth is a signer's derived run-health summary for one recipe.
 type SeriesHealth struct {
-	// FlakePct is the percentage of build-to-build result transitions across
-	// the recipe's union test set (0 when there is at most one build).
+	// FlakePct is the percentage of adjacent pass/fail pairs that changed
+	// outcome. Observations and not-run results do not form pairs.
 	FlakePct int `json:"flakePct"`
 
-	// LastPassBuild is the newest build id in which every test this signer ran
-	// passed, or "" when none.
+	// LastPassBuild is the newest build ID with a demonstrated pass and no
+	// failures, or "" when none.
 	LastPassBuild string `json:"lastPassBuild"`
 
 	// Builds is the number of build columns shown.

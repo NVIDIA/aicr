@@ -23,6 +23,7 @@
 // latest in-scope CTRF status is bucketed totally and explicitly:
 //
 //	passed         -> S_pass
+//	passed, observation-only -> OBSERVED (shown, but in neither S_pass nor S_fail)
 //	failed, other  -> S_fail
 //	skipped, pending, missing -> NOT-RUN (a coverage gap, never a corroboration)
 //

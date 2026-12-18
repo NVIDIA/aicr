@@ -34,6 +34,7 @@ func notRun(id string) SignerResult {
 }
 
 func TestComputeConsensus(t *testing.T) {
+	observed := SignerResult{SignerID: "observer", Allowlisted: true, Result: ResultObserved}
 	tests := []struct {
 		name         string
 		signers      []SignerResult
@@ -42,6 +43,21 @@ func TestComputeConsensus(t *testing.T) {
 		wantFail     int
 		wantReported int
 	}{
+		{
+			name:      "observations alone have no consensus weight",
+			signers:   []SignerResult{observed, {SignerID: "unknown", Result: ResultObserved}},
+			wantState: StateUntested, wantReported: 1,
+		},
+		{
+			name:      "an observation cannot corroborate a pass",
+			signers:   []SignerResult{pass("a", true), observed},
+			wantState: StateSingle, wantPass: 1,
+		},
+		{
+			name:      "an observation cannot contest a failure",
+			signers:   []SignerResult{fail("a"), observed},
+			wantState: StateFailing, wantFail: 1,
+		},
 		{
 			name:      "CONFIRMED: two allowlisted pass",
 			signers:   []SignerResult{pass("a", true), pass("b", true)},
@@ -194,5 +210,46 @@ func TestPriorityOfUnknownState(t *testing.T) {
 	}
 	if got := RollupPhase([]State{State("MYSTERY"), StateConfirmed}); got != StateConfirmed {
 		t.Errorf("rollup with unknown = %q, want CONFIRMED", got)
+	}
+}
+
+func TestBucketTestAndMergeResult(t *testing.T) {
+	marked := map[string]string{ctrf.ExtraKeyObservationOnly: ctrf.ExtraValueTrue}
+	buckets := []struct {
+		name string
+		test ctrf.TestResult
+		want Result
+	}{
+		{"marked pass is observed", ctrf.TestResult{Name: "x", Status: ctrf.StatusPassed, Extra: marked}, ResultObserved},
+		{"marked skip stays not-run", ctrf.TestResult{Name: "x", Status: ctrf.StatusSkipped, Extra: marked}, ResultNotRun},
+		{"marked failure stays a failure", ctrf.TestResult{Name: "x", Status: ctrf.StatusFailed, Extra: marked}, ResultFail},
+		{"false marker on an ordinary check is a pass", ctrf.TestResult{Name: "x", Status: ctrf.StatusPassed, Extra: map[string]string{ctrf.ExtraKeyObservationOnly: "false"}}, ResultPass},
+		{"unmarked known observation-only check is observed", ctrf.TestResult{Name: "cluster-autoscaling", Status: ctrf.StatusPassed}, ResultObserved},
+		{"skipped known observation-only check stays not-run", ctrf.TestResult{Name: "cluster-autoscaling", Status: ctrf.StatusSkipped}, ResultNotRun},
+		{"non-canonical marker is a pass", ctrf.TestResult{Name: "x", Status: ctrf.StatusPassed, Extra: map[string]string{ctrf.ExtraKeyObservationOnly: "True"}}, ResultPass},
+	}
+	for _, tt := range buckets {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := bucketTest(tt.test); got != tt.want {
+				t.Errorf("bucketTest = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	merges := []struct {
+		prev, next, want Result
+	}{
+		{ResultPass, ResultNotRun, ResultPass},
+		{ResultNotRun, ResultPass, ResultPass},
+		{ResultObserved, ResultPass, ResultObserved},
+		{ResultPass, ResultObserved, ResultObserved},
+		{ResultObserved, ResultFail, ResultFail},
+		{ResultFail, ResultPass, ResultFail},
+		{"", ResultNotRun, ResultNotRun},
+	}
+	for _, tt := range merges {
+		if got := mergeResult(tt.prev, tt.next); got != tt.want {
+			t.Errorf("mergeResult(%q, %q) = %q, want %q", tt.prev, tt.next, got, tt.want)
+		}
 	}
 }
