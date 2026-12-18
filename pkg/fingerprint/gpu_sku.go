@@ -47,6 +47,7 @@ var gpuSKURegistry = []struct {
 	{[]string{"H100"}, "h100"},
 	{[]string{"H200"}, "h200"},
 	{[]string{"A100"}, "a100"},
+	{[]string{"A40"}, "a40"},
 	{[]string{"RTX", "PRO", "6000"}, "rtx-pro-6000"},
 	{[]string{"L4"}, "l4"},
 	{[]string{"L40S"}, "l40s"},
