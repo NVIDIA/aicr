@@ -859,7 +859,7 @@ set on one, both bounded by `PodImage.Valid` and a record cap.
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
-`v1.ValidationInputVersion` of the caller that wrote it (currently `3`).
+`v1.ValidationInputVersion` of the caller that wrote it (currently `4`).
 `validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
 overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
 with `INVALID_REQUEST` before either data ConfigMap is written.
@@ -892,6 +892,13 @@ that carries its inputs:
   as the NAD the SR-IOV Network Operator renders from a `SriovNetwork` or
   `SriovIBNetwork`, and each nv-ipam IPPool's subnet. An empty value means the
   recipe ships none; a missing one means the caller did not derive it.
+- Version 4: `inference-gateway` and `inference-perf` read the inference
+  gateway declaration on `componentRefs`, which a `--data` registry can give a
+  component the embedded registry does not declare. In the other direction, an
+  image recognizes agentgateway by its component name, as v1.5 did, when the
+  input is older than version 4 or no other enabled component declares a gateway,
+  as with a standalone catalog copied before the declaration existed
+  (`v1.ResolveInputInferenceGatewayProfile`, through v1.x).
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them

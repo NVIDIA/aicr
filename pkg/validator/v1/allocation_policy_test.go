@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -711,5 +712,33 @@ func TestResolveGPUAllocationPolicyExternalAdvertiser(t *testing.T) {
 				t.Errorf("policy = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestToValidationInputWithContextFillsInferenceGateway covers a recipe file
+// written before componentRefs carried inferenceGateway: the validators get
+// the declaration from the registry the recipe was loaded with, and the
+// gateway resolves rather than being skipped.
+func TestToValidationInputWithContextFillsInferenceGateway(t *testing.T) {
+	const registry = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"- name: gw\n  displayName: Gateway\n  inferenceGateway:\n    gatewayClass: registry-class\n" +
+		"  helm:\n    defaultRepository: https://charts.example.com\n    defaultNamespace: gw-system\n"
+	dp := providertest.NewMap(map[string][]byte{"registry.yaml": []byte(registry)})
+	t.Cleanup(func() { recipe.EvictCachedRegistry(dp) })
+	r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "gw", Namespace: "gw-system"}, draDriverRef(true, true), gpuOperatorRef(false),
+	}}
+	r.BindDataProvider(dp)
+
+	got, err := ToValidationInputWithContext(context.Background(), r)
+	if err != nil {
+		t.Fatalf("ToValidationInputWithContext() = %v", err)
+	}
+	profile, found, err := ResolveInferenceGatewayProfile(got.ComponentRefs)
+	if err != nil || !found || profile.GatewayClass != "registry-class" {
+		t.Errorf("ResolveInferenceGatewayProfile() = %+v, %v, %v, want gatewayClass registry-class", profile, found, err)
+	}
+	if r.ComponentRefs[0].InferenceGateway != nil {
+		t.Error("the recipe's own ref was changed")
 	}
 }

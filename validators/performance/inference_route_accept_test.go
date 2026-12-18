@@ -349,9 +349,10 @@ func TestInferenceGatewayProfile_Gate(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:  "recipe with the built-in gateway",
-			input: &validatorv1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}}},
-			want:  validators.DefaultInferenceGatewayName,
+			name: "recipe that declares agentgateway",
+			input: &validatorv1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway",
+				Namespace: "agentgateway-system", InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"}}}},
+			want: validators.DefaultInferenceGatewayName,
 		},
 	}
 	for _, tt := range tests {

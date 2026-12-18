@@ -372,7 +372,8 @@ without either a configured StorageClass or a cluster default fails
 validation.
 `inference-routing-mode` resolves from the recipe only, defaulting to
 `dynamo-router`; set `gateway-epp` to validate the GAIE/EPP path through the
-recipe's inference gateway (agentgateway by default). A recipe whose
+recipe's inference gateway (agentgateway in the shipped recipes; see
+[Declaring the inference gateway](data-extension.md#declaring-the-inference-gateway)). A recipe whose
 components include no inference gateway fails a `gateway-epp` run at once
 rather than benchmarking a Gateway it does not ship.
 

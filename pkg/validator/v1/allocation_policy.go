@@ -304,7 +304,9 @@ func ResolveGPUAllocationPolicy(parent context.Context, r *recipe.RecipeResult) 
 
 // ToValidationInputWithContext converts a RecipeResult to a ValidationInput
 // like ToValidationInput, and additionally resolves GPUAllocationPolicy from
-// the recipe's hydrated component values (see ResolveGPUAllocationPolicy).
+// the recipe's hydrated component values (see ResolveGPUAllocationPolicy), and
+// fills each component's inference gateway declaration a recipe file written
+// before componentRefs carried one leaves out (recipe.InferenceGatewayRefs).
 // Returns (nil, nil) for a nil RecipeResult; returns ErrCodeInvalidRequest
 // when the recipe's allocation configuration is invalid (fail closed at
 // conversion time, before any validator Job is deployed).
@@ -316,6 +318,11 @@ func ToValidationInputWithContext(ctx context.Context, r *recipe.RecipeResult) (
 	if err := r.ValidateArtifactLock(ctx, r.ComponentRefs, nil, nil); err != nil {
 		return nil, err
 	}
+	refs, err := r.InferenceGatewayRefs()
+	if err != nil {
+		return nil, err
+	}
+	validation.ComponentRefs = refs
 	policy, err := ResolveGPUAllocationPolicy(ctx, r)
 	if err != nil {
 		return nil, err

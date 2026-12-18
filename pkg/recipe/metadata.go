@@ -249,6 +249,11 @@ type ComponentRef struct {
 	// opt out without re-declaring the assert content inline via
 	// HealthCheckAsserts.
 	HealthCheckSkip bool `json:"healthCheckSkip,omitempty" yaml:"healthCheckSkip,omitempty"`
+
+	// InferenceGateway declares this component as the recipe's inference
+	// gateway. ApplyRegistryDefaults fills it from the registry entry when
+	// the ref carries none.
+	InferenceGateway *InferenceGatewayConfig `json:"inferenceGateway,omitempty" yaml:"inferenceGateway,omitempty"`
 }
 
 // IsEnabled returns whether this component is enabled for deployment.
@@ -322,6 +327,8 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 	if len(ref.ManifestFiles) == 0 && len(config.ManifestFiles) > 0 {
 		ref.ManifestFiles = currentRegistryManifests(config.Name, config.ManifestFiles)
 	}
+
+	ref.InferenceGateway = ref.InferenceGateway.withDefaults(config.InferenceGateway)
 
 	// healthCheck.assertFile hydration is NOT performed in this method.
 	// ApplyRegistryDefaults runs per-ref against a registry config and has no
@@ -1873,6 +1880,7 @@ func cloneComponentRef(ref ComponentRef) ComponentRef {
 		out.ExpectedResources = make([]ExpectedResource, len(ref.ExpectedResources))
 		copy(out.ExpectedResources, ref.ExpectedResources)
 	}
+	out.InferenceGateway = ref.InferenceGateway.clone()
 	return out
 }
 
@@ -2093,6 +2101,11 @@ func mergeComponentRef(base, overlay ComponentRef) ComponentRef {
 	// declare HealthCheckAsserts inline in the descendant overlay.
 	if overlay.HealthCheckSkip {
 		result.HealthCheckSkip = true
+	}
+
+	// InferenceGateway: overlay replaces if set
+	if overlay.InferenceGateway != nil {
+		result.InferenceGateway = overlay.InferenceGateway.clone()
 	}
 
 	return result

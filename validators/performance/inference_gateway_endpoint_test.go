@@ -151,8 +151,8 @@ func TestResolveGatewayEndpoint_AddressProbe(t *testing.T) {
 		},
 		{
 			// A recipe is present but ships no gateway: falling back to the
-			// built-in agentgateway target could pass against a stale install.
-			name:     "recipe without a gateway is an error, not the built-in target",
+			// default agentgateway target could pass against a stale install.
+			name:     "recipe without a gateway is an error, not the default target",
 			refs:     []recipe.ComponentRef{{Name: "dynamo-platform", Namespace: "dynamo-system"}},
 			wantErr:  "requires an enabled inference gateway component",
 			wantCode: errors.ErrCodeInvalidRequest,
@@ -195,7 +195,8 @@ func TestResolveGatewayEndpoint_ServiceProbe(t *testing.T) {
 	}
 	renamed := recipe.ComponentRef{
 		Name: "agentgateway", Namespace: "gw-system",
-		Overrides: map[string]any{recipe.InferenceGatewayOverrideKey: map[string]any{"gateway": "edge-gateway"}},
+		InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"},
+		Overrides:        map[string]any{recipe.InferenceGatewayOverrideKey: map[string]any{"gateway": "edge-gateway"}},
 	}
 	tests := []struct {
 		name     string
@@ -206,7 +207,8 @@ func TestResolveGatewayEndpoint_ServiceProbe(t *testing.T) {
 	}{
 		{
 			name: "lookup lists Services in the profile's namespace",
-			refs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "gw-system"}},
+			refs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "gw-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"}}},
 			mode: inferenceRoutingModeGatewayEPP,
 			want: "http://inference-gateway.gw-system.svc:80",
 		},

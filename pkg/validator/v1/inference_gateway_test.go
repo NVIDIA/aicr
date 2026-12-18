@@ -15,6 +15,7 @@
 package v1
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -32,6 +33,12 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 		Component: "agentgateway", GatewayClass: "agentgateway", GatewayName: "inference-gateway",
 		Namespace: "agentgateway-system", Probe: GatewayProbeServiceEndpoints,
 	}
+	// The registry declares agentgateway; recipe resolution and
+	// recipe.InferenceGatewayRefs copy that declaration onto its ref.
+	agentgatewayRef := func(namespace string) recipe.ComponentRef {
+		return recipe.ComponentRef{Name: "agentgateway", Namespace: namespace,
+			InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"}}
+	}
 	exampleDeclared := recipe.ComponentRef{
 		Name: "example-gateway", Namespace: "example-gateway-system",
 		Overrides: declareInferenceGateway(map[string]any{"gatewayClass": "example-gateway-class", "dataPlane": "gateway-address"}),
@@ -45,15 +52,44 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 	}{
 		{name: "no refs"},
 		{name: "no gateway component", refs: []recipe.ComponentRef{{Name: "gpu-operator"}}},
-		{name: "built-in agentgateway", refs: []recipe.ComponentRef{{Name: "agentgateway"}}, want: &agentgateway},
+		{name: "declared agentgateway", refs: []recipe.ComponentRef{agentgatewayRef("agentgateway-system")}, want: &agentgateway},
 		{
-			name: "built-in takes the resolved ref namespace",
-			refs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "gw-system"}},
+			name: "a declaration takes the resolved ref namespace",
+			refs: []recipe.ComponentRef{agentgatewayRef("gw-system")},
 			want: func() *InferenceGatewayProfile { p := agentgateway; p.Namespace = "gw-system"; return &p }(),
 		},
 		{
-			name: "disabled built-in is not a gateway",
-			refs: []recipe.ComponentRef{{Name: "agentgateway", Overrides: map[string]any{"enabled": false}}},
+			// A gateway is found by its declaration, never by its name.
+			name: "agentgateway without a declaration is not a gateway",
+			refs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "agentgateway-system"}},
+		},
+		{
+			name: "disabled gateway is not a gateway",
+			refs: []recipe.ComponentRef{func() recipe.ComponentRef {
+				r := agentgatewayRef("agentgateway-system")
+				r.Overrides = map[string]any{"enabled": false}
+				return r
+			}()},
+		},
+		{
+			name: "typed declaration sets the Gateway name and probe",
+			refs: []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class", Gateway: "edge-gateway",
+					DataPlane: "gateway-address"}}},
+			want: &InferenceGatewayProfile{Component: "edge", GatewayClass: "edge-class", GatewayName: "edge-gateway",
+				Namespace: "edge-system", Probe: GatewayProbeGatewayAddress},
+		},
+		{
+			name: "typed declaration with an unknown probe",
+			refs: []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class", DataPlane: "tcp-dial"}}},
+			wantErr: `inferenceGateway.dataPlane "tcp-dial" is not one of`,
+		},
+		{
+			name: "typed declaration without gatewayClass",
+			refs: []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
+				InferenceGateway: &recipe.InferenceGatewayConfig{Gateway: "edge-gateway"}}},
+			wantErr: "declares inferenceGateway without gatewayClass",
 		},
 		{
 			name: "declared gateway with the address probe",
@@ -75,10 +111,12 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 			},
 		},
 		{
-			name: "override on a built-in changes its class",
-			refs: []recipe.ComponentRef{{
-				Name: "agentgateway", Overrides: declareInferenceGateway(map[string]any{"gatewayClass": "agentgateway-v2"}),
-			}},
+			name: "the deprecated override applies over a typed declaration",
+			refs: []recipe.ComponentRef{func() recipe.ComponentRef {
+				r := agentgatewayRef("agentgateway-system")
+				r.Overrides = declareInferenceGateway(map[string]any{"gatewayClass": "agentgateway-v2"})
+				return r
+			}()},
 			want: func() *InferenceGatewayProfile { p := agentgateway; p.GatewayClass = "agentgateway-v2"; return &p }(),
 		},
 		{
@@ -132,7 +170,7 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 		},
 		{
 			name:    "namespace that is not a DNS-1123 label",
-			refs:    []recipe.ComponentRef{{Name: "agentgateway", Namespace: "-n=kube-system"}},
+			refs:    []recipe.ComponentRef{agentgatewayRef("-n=kube-system")},
 			wantErr: `namespace "-n=kube-system" is not a valid Kubernetes name`,
 		},
 		{
@@ -195,12 +233,12 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 		},
 		{
 			name:    "two enabled gateways",
-			refs:    []recipe.ComponentRef{{Name: "agentgateway"}, exampleDeclared},
+			refs:    []recipe.ComponentRef{agentgatewayRef("agentgateway-system"), exampleDeclared},
 			wantErr: "more than one inference gateway component [agentgateway, example-gateway]",
 		},
 		{
 			name: "a disabled second gateway does not collide",
-			refs: []recipe.ComponentRef{{Name: "agentgateway"}, {
+			refs: []recipe.ComponentRef{agentgatewayRef("agentgateway-system"), {
 				Name: "example-gateway", Namespace: "example-gateway-system",
 				Overrides: map[string]any{
 					"enabled":                          false,
@@ -283,4 +321,132 @@ func TestDefaultInferenceGatewayProfile(t *testing.T) {
 	if DefaultInferenceGatewayProfile().Namespace != "agentgateway-system" {
 		t.Error("DefaultInferenceGatewayProfile returned shared state")
 	}
+}
+
+// Through v1.x agentgateway is recognized by name, as v1.5 did, for an input
+// older than InferenceGatewayInputVersion and for one that declares no gateway.
+func TestResolveInputInferenceGatewayProfile(t *testing.T) {
+	agentgateway := recipe.ComponentRef{Name: "agentgateway", Namespace: "gw-system"}
+	custom := recipe.ComponentRef{Name: "edge", Namespace: "edge-system",
+		InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "edge-class"}}
+	legacyRename := recipe.ComponentRef{Name: "agentgateway", Namespace: "gw-system",
+		Overrides: declareInferenceGateway(map[string]any{"gateway": "edge-gateway"})}
+	tests := []struct {
+		name      string
+		input     *ValidationInput
+		wantFound bool
+		want      InferenceGatewayProfile
+		wantErr   string
+	}{
+		{name: "no input"},
+		{
+			name:      "older input: agentgateway by name",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1, ComponentRefs: []recipe.ComponentRef{agentgateway}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name:      "unversioned input: agentgateway by name",
+			input:     &ValidationInput{ComponentRefs: []recipe.ComponentRef{agentgateway}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name:      "older input: its override still renames the Gateway",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1, ComponentRefs: []recipe.ComponentRef{legacyRename}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name:    "older input: agentgateway beside a declared gateway is two gateways",
+			input:   &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1, ComponentRefs: []recipe.ComponentRef{agentgateway, custom}},
+			wantErr: "more than one inference gateway component",
+		},
+		{
+			// A standalone catalog or an input built without the registry
+			// fill declares nothing; through v1.x that reads as v1.5 did.
+			name:      "current input declaring no gateway: agentgateway by name",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{agentgateway}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name:      "current input: agentgateway's own override renames its Gateway",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{legacyRename}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name: "current input: agentgateway's own complete override applies over the default",
+			input: &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{
+				{Name: "agentgateway", Namespace: "gw-system", Overrides: declareInferenceGateway(map[string]any{
+					"gatewayClass": "custom", "dataPlane": string(GatewayProbeGatewayAddress)})}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "custom",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeGatewayAddress},
+		},
+		{
+			name:      "current input: a declared gateway is the only gateway",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{agentgateway, custom}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "edge", GatewayClass: "edge-class",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "edge-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name: "current input: the deprecated override is a declaration",
+			input: &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{agentgateway,
+				{Name: "edge", Namespace: "edge-system", Overrides: declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "edge", GatewayClass: "edge-class",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "edge-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name: "current input: a disabled declaration declares nothing",
+			input: &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{agentgateway,
+				{Name: "edge", Namespace: "edge-system", Overrides: map[string]any{"enabled": false}, InferenceGateway: custom.InferenceGateway}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints},
+		},
+		{
+			name:      "by name without a namespace: the namespace agentgateway installs to",
+			input:     &ValidationInput{InputVersion: InferenceGatewayInputVersion, ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}}},
+			wantFound: true,
+			want: InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+				GatewayName: DefaultInferenceGatewayName, Namespace: "agentgateway-system", Probe: GatewayProbeServiceEndpoints},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var refs []recipe.ComponentRef
+			if tt.input != nil {
+				refs = append(refs, tt.input.ComponentRefs...)
+			}
+			got, found, err := ResolveInputInferenceGatewayProfile(tt.input)
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+				return
+			}
+			if err != nil || found != tt.wantFound || got != tt.want {
+				t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v; want %+v, %v", got, found, err, tt.want, tt.wantFound)
+			}
+			if tt.input != nil && !reflect.DeepEqual(tt.input.ComponentRefs, refs) {
+				t.Error("the input's refs were changed")
+			}
+		})
+	}
+}
+
+// A field's error names the declaration that set it, not the last one read.
+func TestResolveInferenceGatewayProfileNamesTheFieldsSource(t *testing.T) {
+	refs := []recipe.ComponentRef{{Name: "edge", Namespace: "edge-system",
+		InferenceGateway: &recipe.InferenceGatewayConfig{Gateway: "Bad_Name"},
+		Overrides:        declareInferenceGateway(map[string]any{"gatewayClass": "edge-class"})}}
+	_, _, err := ResolveInferenceGatewayProfile(refs)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `component "edge": inferenceGateway.gateway "Bad_Name"`)
 }

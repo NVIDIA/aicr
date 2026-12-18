@@ -31,6 +31,7 @@ import (
 	"sync"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -1065,12 +1066,45 @@ func mergeRegistries(embedded, external *ComponentRegistry) *ComponentRegistry {
 		}
 	}
 
-	return &ComponentRegistry{
+	merged := &ComponentRegistry{
 		APIVersion: embedded.APIVersion,
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Components: mergeByName(embedded.Components, external.Components,
 			func(c ComponentConfig) string { return c.Name }),
+	}
+	keepReplacedGatewayDeclarations(embedded, merged)
+	return merged
+}
+
+// keepReplacedGatewayDeclarations gives an external entry that replaces an
+// embedded inference gateway, and declares none itself, the embedded
+// declaration. Such an entry was written before registry entries carried
+// one, when agentgateway was recognized by its name; without the declaration
+// the inference-gateway check would skip a gateway the recipe ships. Through
+// v1.x it is kept and warns; v2.0.0 reads the entry as it is written.
+func keepReplacedGatewayDeclarations(embedded, merged *ComponentRegistry) {
+	declared := make(map[string]*InferenceGatewayConfig)
+	for i := range embedded.Components {
+		if embedded.Components[i].InferenceGateway != nil {
+			declared[embedded.Components[i].Name] = embedded.Components[i].InferenceGateway
+		}
+	}
+	for i := range merged.Components {
+		c := &merged.Components[i]
+		embeddedDeclaration, found := declared[c.Name]
+		if !found || c.InferenceGateway != nil {
+			continue
+		}
+		c.InferenceGateway = embeddedDeclaration.clone()
+		slog.Warn("external registry entry replaces an embedded inference gateway without declaring inferenceGateway; "+
+			"the embedded declaration is kept", "component", c.Name)
+		warnDeprecated(deprecation.Notice{
+			Subject:     "a --data registry entry that replaces an inference gateway without declaring inferenceGateway",
+			Replacement: "an inferenceGateway block on the entry",
+			RemovedIn:   inferenceGatewayOverrideRemovedIn,
+			Anchor:      inferenceGatewayOverrideAnchor,
+		})
 	}
 }
 
