@@ -1434,6 +1434,8 @@ components:
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
       defaultVersion: "v0.1.0-alpha.17"
       defaultNamespace: dynamo-system
+    manifestFiles:
+      - components/grove/manifests/operator-finalizers-rbac.yaml
     nodeScheduling:
       system:
         nodeSelectorPaths:

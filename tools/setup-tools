@@ -491,7 +491,7 @@ Usage: $0 [OPTIONS]
 
 OPTIONS:
     --auto              Non-interactive mode (auto-yes to all prompts)
-    --upgrade           Reinstall/upgrade tools to versions in .settings.yaml (default: skip if already installed)
+    --upgrade           Reinstall/upgrade tools to the pinned versions (default: skip if already installed)
     --skip-go           Skip Go installation check
     --skip-docker       Skip Docker installation check
     --skip-tools        Skip development tools installation
@@ -508,7 +508,7 @@ EXAMPLES:
     # Automated CI setup
     $0 --auto
 
-    # Upgrade all tools to .settings.yaml (e.g. make tools-update)
+    # Upgrade all tools to the pinned versions (e.g. make tools-update)
     $0 --upgrade --auto
 
     # Install only tools (Go already installed)
@@ -633,11 +633,14 @@ else
     log_success "yq already installed: $(yq --version)"
 fi
 
-# Load versions from .settings.yaml
-log_info "Loading versions from .settings.yaml..."
+# Load versions from .go-version, go.mod and .settings.yaml
+log_info "Loading pinned versions..."
 cd "${REPO_ROOT}"
 
-GO_VERSION=$(yq '.languages.go' .settings.yaml)
+if ! GO_VERSION=$(go_toolchain_version .go-version); then
+    log_error ".go-version is missing or holds no Go version such as 1.27.5. Cannot resolve the Go target."
+    exit 1
+fi
 GOLANGCI_LINT_VERSION=$(yq '.linting.golangci_lint' .settings.yaml)
 # apidiff and go-licenses are built from this module (#2667), so go.mod's
 # require line is their only pin -- .settings.yaml does not carry one. Fail
@@ -715,10 +718,13 @@ if [[ "${SKIP_GO}" == "false" ]]; then
     echo "════════════════════════════════════════════════════════"
 
     if command_exists go; then
-        CURRENT_GO=$(go version | grep -o 'go[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/go//' || echo "unknown")
+        # Unsetting make's exported GOTOOLCHAIN reports the Go a terminal runs,
+        # including one selected with `go env -w GOTOOLCHAIN` as the Dev
+        # Container does. GOTOOLCHAIN=local would also override that selection.
+        CURRENT_GO=$(env -u GOTOOLCHAIN go version | grep -o 'go[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/go//' || echo "unknown")
         log_info "Current Go version: ${CURRENT_GO}"
 
-        if [[ "${CURRENT_GO}" == "${GO_VERSION}"* ]]; then
+        if [[ "${CURRENT_GO}" == "${GO_VERSION}" ]]; then
             log_success "Go ${GO_VERSION} already installed"
         else
             log_warning "Go version mismatch (current: ${CURRENT_GO}, target: ${GO_VERSION})"
