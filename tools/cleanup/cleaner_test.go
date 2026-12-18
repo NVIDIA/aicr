@@ -701,11 +701,18 @@ func TestRunReportsIncompleteCleanup(t *testing.T) {
 			name: "namespace read-back fails",
 			opts: options{assumeYes: true, keepCRDs: true},
 			setup: func(f *fixture) {
+				// Pass the Get before the delete, so the delete is sent and
+				// only the final read-back fails.
+				gets := 0
 				f.kube.PrependReactor("get", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
-					if action.(k8stesting.GetAction).GetName() == "gpu-operator" {
-						return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+					if action.(k8stesting.GetAction).GetName() != "gpu-operator" {
+						return false, nil, nil
 					}
-					return false, nil, nil
+					gets++
+					if gets == 1 {
+						return false, nil, nil
+					}
+					return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
 				})
 			},
 			wantErr: []string{"not confirmed gone: namespace/gpu-operator"},
@@ -953,8 +960,8 @@ func TestRunWithoutHelmChecksValidationNamespace(t *testing.T) {
 	}
 }
 
-// A failed release in defaults.ValidationNamespace, which a --data overlay
-// can place there, keeps phase 2 from deleting the namespace and its record.
+// CRDs kept for a failed release still get the dead-conversion-webhook
+// warning, and namespace deletion is skipped rather than left to hang.
 func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 	f := newFixture(nil, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	f.helm.releases = clusterReleases()
@@ -966,6 +973,26 @@ func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 	f.wantOutput(t, "name=dynamographdeployments.nvidia.com service=dynamo-system/op")
 }
 
+// Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
+// skips namespace deletion, which would otherwise hang Terminating.
+func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
+	f := newFixture(nil, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone")
+	for _, a := range f.kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+			t.Errorf("deleted namespace %q behind a dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
+		}
+	}
+}
+
+// A failed release in defaults.ValidationNamespace, which a --data overlay
+// can place there, keeps phase 2 from deleting the namespace and its record.
 func TestRunKeepsValidationNamespaceHoldingFailedRelease(t *testing.T) {
 	key := defaults.ValidationNamespace + "/gpu-operator"
 	for _, keepCRDs := range []bool{false, true} {

@@ -150,6 +150,11 @@ func TestReadInstalledSurvivesAFailedRead(t *testing.T) {
 	if !slices.Equal(inv.asked, inventoryDeployers) {
 		t.Errorf("read namings %q, want every one despite the failure", inv.asked)
 	}
+	// The failed naming leaves stamped releases unrecognized, so the run must
+	// not end complete.
+	if want := []string{"ownership read under flux naming ([UNAUTHORIZED] cannot list secrets)"}; !slices.Equal(c.skipped, want) {
+		t.Errorf("skipped = %q, want %q", c.skipped, want)
+	}
 	if _, ok := c.owners.releases[releaseKey{"gpu-operator", "gpu-operator"}]; !ok {
 		t.Error("the helm naming's releases were dropped after the flux read failed")
 	}

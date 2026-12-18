@@ -181,18 +181,22 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	remaining := c.remainingFailedReleases(ctx, failed)
 	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining)
 	var deletedCRDs []string
+	var deadWebhook bool
 	switch {
 	case c.opts.keepCRDs:
 		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
 		c.warnDeadConversionWebhooks(ctx)
 	case len(remaining) > 0:
-		c.warnDeadConversionWebhooks(ctx)
+		deadWebhook = c.warnDeadConversionWebhooks(ctx)
 	default:
 		deletedCRDs = c.deleteCRDs(ctx)
 	}
 	switch {
 	case c.opts.keepNamespaces:
 		c.log.Info("skipping namespace deletion", "flag", "--keep-namespaces")
+	case deadWebhook:
+		// Deleting a namespace would hang on the kept CRD's dead webhook.
+		c.skip("namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone", nil)
 	case !releasesKnown:
 		c.log.Warn("skipping namespace deletion, since deleting a namespace with no helm release list could orphan releases in it")
 	default:
@@ -674,19 +678,20 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 	}), nil
 }
 
-// warnDeadConversionWebhooks warns, for each AICR CRD kept by --keep-crds,
-// when its conversion webhook Service is gone, as it is once phase 1 has
-// uninstalled the operator. Every list of the kind then fails, so deleting any
-// namespace hangs until the operator is reinstalled.
-func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) {
+// warnDeadConversionWebhooks warns, for each kept AICR CRD, when its
+// conversion webhook Service is gone, as it is once phase 1 has uninstalled
+// the operator. Every list of the kind then fails, so deleting any namespace
+// hangs until the operator is reinstalled. It reports whether it found one.
+func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) bool {
 	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Debug("could not list CRDs to check conversion webhooks", "error", err)
-		return
+		return false
 	}
+	dead := false
 	for _, crd := range crds {
 		if ctx.Err() != nil {
-			return
+			return dead
 		}
 		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
 		if strategy != "Webhook" {
@@ -711,7 +716,9 @@ func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) {
 		}
 		c.log.Warn("kept CRD converts through a webhook whose Service is gone, so deleting any namespace hangs until its operator is reinstalled. "+advice,
 			"name", crd.GetName(), "service", svcNS+"/"+svcName)
+		dead = true
 	}
+	return dead
 }
 
 // reportStillTerminating waits once more, then warns about each CRD and

@@ -1009,9 +1009,13 @@ A list that fails skips its step but does not stop cleanup, which goes on
 through the later phases. This covers listing CRDs (phase 3 deletes none),
 each validator artifact sweep, and listing namespaces to find the per-run
 `gang-scheduling-test-*` namespaces conformance checks leave behind. A
-validator artifact whose delete fails counts the same way. Each skipped step
-is named with the namespace it ran in, when it has one, and the error that
-caused it.
+validator artifact whose delete fails counts the same way. So does a failed
+read of the installed releases under any naming, since a stamped release
+outside the catalog then goes unrecognized. When CRDs are kept for a release
+whose uninstall failed and one of them converts through a webhook whose
+Service is gone, namespace deletion is skipped too, since it would hang until
+the operator is reinstalled. Each skipped step is named with the namespace it
+ran in, when it has one, and the error that caused it.
 
 When any uninstall failed, any object is left, or any step was skipped,
 cleanup finishes with "AICR cleanup incomplete" instead of "AICR cleanup
