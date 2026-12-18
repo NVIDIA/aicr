@@ -123,6 +123,7 @@ fingerprint as `unknown-sku`:
 | `H200` | h200 (discrete H200 GPU) |
 | `H100` | h100 |
 | `A100` | a100 |
+| `A40` | a40 |
 | `L40S` | l40s |
 | `L40` | l40 |
 | `L4` | l4 |
