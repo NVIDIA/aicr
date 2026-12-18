@@ -83,13 +83,14 @@ type ManifestCRDs struct {
 	Post []string
 
 	// PreUnknown and PostUnknown say why the CRDs of the pre-manifest or
-	// manifest files could not be read, and are empty when they were. Pre or
-	// Post is then empty too, since it would list them short.
+	// manifest files could not all be read, and are empty when they were. Pre
+	// or Post then lists only the CRDs known all the same.
 	PreUnknown  string
 	PostUnknown string
 }
 
-// UnknownRelease is a release whose manifest files' CRDs could not be read.
+// UnknownRelease is a release whose manifest files' CRDs could not all be
+// read.
 type UnknownRelease struct {
 	Component string
 
@@ -105,7 +106,7 @@ type UnknownRelease struct {
 
 // CRDOwners returns the Helm release d installs each CRD in comps from, in
 // the order given with Pre ahead of Post, and each release whose CRDs could
-// not be read, in the same order. ok is false when d writes no Helm release,
+// not all be read, in the same order. ok is false when d writes no Helm release,
 // since nothing then reads a CRD's ownership metadata.
 func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, unknown []UnknownRelease, ok bool) {
 	if _, ok = HelmReleaseName(d, "", ""); !ok {
@@ -128,6 +129,12 @@ func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, unknown []U
 			if phase.reason != "" {
 				unknown = append(unknown, UnknownRelease{Component: c.Component, Release: release,
 					Namespace: c.Namespace, Reason: phase.reason})
+			}
+			if release == "" || (phase.reason != "" && c.Namespace == "") {
+				// Listed above with nowhere to compare its known CRDs: a flux
+				// component with no namespace has no release name, and none
+				// has a namespace. ScanCRDOwners refuses such an owner, which
+				// would withhold every other release's result.
 				continue
 			}
 			for _, name := range phase.crds {

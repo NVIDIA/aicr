@@ -1423,13 +1423,16 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		{
 			// Resolution tolerates the gap; a listing that left the file's
 			// CRDs out would let a caller report them as checked. The other
-			// phase is still read.
+			// phase is still read, and so is a file beside it with no
+			// template action, which renders to itself.
 			name: "a manifest file the data does not hold",
 			ctx:  context.Background(),
 			refs: []ComponentRef{{Name: "gone", Namespace: "gone-system",
-				PreManifestFiles: []string{"pre.yaml"}, ManifestFiles: []string{"a.yaml", "missing.yaml"}}},
+				PreManifestFiles: []string{"pre.yaml"},
+				ManifestFiles:    []string{"a.yaml", "missing.yaml", "templated-crd.yaml"}}},
 			want: []inventory.ManifestCRDs{{Component: "gone", Namespace: "gone-system",
-				Pre: []string{"early.example.io"}, PostUnknown: "?"}},
+				Pre:  []string{"early.example.io"},
+				Post: []string{"gateways.example.io", "routes.example.io"}, PostUnknown: "?"}},
 			wantUnknown: "missing.yaml",
 		},
 		{
@@ -1515,22 +1518,23 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			name: "a template that calls fail",
 			ctx:  context.Background(),
 			refs: []ComponentRef{
-				{Name: "failing", ManifestFiles: []string{"failing.yaml"}},
+				{Name: "failing", ManifestFiles: []string{"failing.yaml", "b.yaml"}},
 				{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
 					ManifestFiles: []string{"b.yaml"}},
 			},
 			want: []inventory.ManifestCRDs{
-				{Component: "failing", PostUnknown: "?"},
+				{Component: "failing", Post: []string{"backends.example.io"}, PostUnknown: "?"},
 				{Component: "with-chart", Namespace: "chart-system", WithChart: true,
 					Post: []string{"backends.example.io"}},
 			},
 			wantUnknown: "failing.yaml",
 		},
 		{
-			name:        "a CRD that renders without a name",
-			ctx:         context.Background(),
-			refs:        []ComponentRef{{Name: "nameless", ManifestFiles: []string{"nameless-crd.yaml"}}},
-			want:        []inventory.ManifestCRDs{{Component: "nameless", PostUnknown: "?"}},
+			name: "a CRD that renders without a name",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "nameless", ManifestFiles: []string{"nameless-crd.yaml", "b.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "nameless", Post: []string{"backends.example.io"},
+				PostUnknown: "?"}},
 			wantUnknown: "nameless-crd.yaml",
 		},
 		{

@@ -79,3 +79,30 @@ func TestCRDNames(t *testing.T) {
 		})
 	}
 }
+
+// TestStaticCRDNames reads the CRDs of the files that render to themselves:
+// those Helm deploys with no template action. The others depend on a render.
+func TestStaticCRDNames(t *testing.T) {
+	crd := func(name string) []byte {
+		return []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " +
+			name + "\n")
+	}
+	files := map[string][]byte{
+		"c/templates/static.yaml":    crd("static.example.io"),
+		"c/templates/templated.yaml": []byte("{{ required \"x\" .Values.x }}\n" + string(crd("templated.example.io"))),
+		"c/templates/_partial.yaml":  crd("partial.example.io"),
+		// Valid YAML whatever the values, but a template action all the same.
+		"c/templates/labelled.yaml": append(crd("labelled.example.io"), []byte("  labels:\n    v: \"{{ .Values.v }}\"\n")...),
+		"c/templates/NOTES.txt":     crd("notes.example.io"),
+		"c/templates/broken.yaml":   []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
+		"c/templates/listed.yaml": []byte("apiVersion: v1\nkind: List\nitems:\n" +
+			"- apiVersion: apiextensions.k8s.io/v1\n  kind: CustomResourceDefinition\n  metadata:\n    name: listed.example.io\n"),
+	}
+	order := []string{"c/templates/listed.yaml", "c/templates/templated.yaml", "c/templates/labelled.yaml", "c/templates/_partial.yaml",
+		"c/templates/NOTES.txt", "c/templates/broken.yaml", "c/templates/absent.yaml", "c/templates/static.yaml"}
+
+	got := StaticCRDNames(order, files)
+	if want := []string{"listed.example.io", "static.example.io"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("StaticCRDNames() = %v, want %v", got, want)
+	}
+}

@@ -36,8 +36,8 @@ const (
 	CRDOwnersBundleNoRecord = "the target bundle has no bundle-info.yaml, so the release each of its " +
 		"manifest files installs from is unknown. It was built before build-record stamping; rebuild " +
 		"it with a current AICR to include this check"
-	CRDOwnersPartial = "the CRDs some releases install from manifest files are unknown, so the check covers " +
-		"only the others; each one is listed under unchecked with its reason"
+	CRDOwnersPartial = "not all the CRDs some releases install from manifest files are known, so the check " +
+		"covers only those that are; each such release is listed under unchecked with its reason"
 	CRDOwnersConflicting = "the target installs some CRDs from more than one release; each is listed under " +
 		"conflicts, and none of them was compared"
 )
@@ -53,12 +53,15 @@ const (
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, read from each file's render, not
 // those an upstream chart or a Kustomize build carries. A release whose CRDs
-// cannot be known is listed under Unchecked and the others are still
-// compared: one whose manifest files do not render, a flux release that takes
-// values through valuesFrom, from a ConfigMap or Secret that helm-controller
-// reads only when it reconciles the release, and a flux recipe component with
-// no namespace, which helm-controller renders in the bundle's Flux namespace,
-// a setting the recipe does not record.
+// cannot all be known is listed under Unchecked, and every CRD that is known
+// is still compared: those of other releases, of the release's other files,
+// and of a file with no template action, which installs the same CRDs
+// whatever the values. A release is listed for a file that does not render,
+// for a flux release that takes values through valuesFrom, from a ConfigMap
+// or Secret that helm-controller reads only when it reconciles the release,
+// and for a flux recipe component with no namespace, which helm-controller
+// renders in the bundle's Flux namespace, a setting the recipe does not
+// record.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.
@@ -78,8 +81,8 @@ type CRDOwnersReport struct {
 	// is CRDOwnersPartial or CRDOwnersConflicting.
 	Findings []CRDOwnerFinding `json:"findings,omitempty" yaml:"findings,omitempty"`
 
-	// Unchecked is the releases whose CRDs could not be known. Any of them may
-	// install a CRD a finding or a conflict names.
+	// Unchecked is the releases whose CRDs could not all be known. Any of
+	// them may install a CRD a finding or a conflict names.
 	Unchecked []CRDOwnersGap `json:"unchecked,omitempty" yaml:"unchecked,omitempty"`
 
 	// Conflicts is the CRDs the target installs from more than one release.
@@ -99,8 +102,8 @@ type CRDOwnerRelease struct {
 	Namespace string `json:"namespace" yaml:"namespace"`
 }
 
-// CRDOwnersGap is a release whose CRDs could not be known. Namespace is empty
-// for a component with no namespace, and Release too under flux, where
+// CRDOwnersGap is a release whose CRDs could not all be known. Namespace is
+// empty for a component with no namespace, and Release too under flux, where
 // helm-controller names the release from the bundle's Flux namespace.
 type CRDOwnersGap struct {
 	Component string `json:"component" yaml:"component"`
@@ -163,9 +166,9 @@ const (
 	crdOwnersOthersClean = "No other CRD changes hands: every other one that is installed belongs to the " +
 		"release the target installs it from."
 
-	crdOwnersPartial = "Partly checked. The CRDs these releases install from manifest files are unknown, so " +
-		"what follows covers only the others. Resolve each reason and run the check again before you act " +
-		"on it:"
+	crdOwnersPartial = "Partly checked. Not all the CRDs these releases install from manifest files are " +
+		"known, so what follows covers only those that are. Resolve each reason and run the check again " +
+		"before you act on it:"
 
 	crdOwnersConflict = "The target installs each of these from more than one release. Helm records one " +
 		"owning release per object, so whichever release installs second fails Helm's ownership check or, " +

@@ -26,6 +26,28 @@ const crdKind = "CustomResourceDefinition"
 // noValue is what text/template renders for a key a map lacks.
 const noValue = "<no value>"
 
+// StaticCRDNames returns the CRD names in the files order lists that render
+// to themselves whatever the values, in order: each one files holds that
+// Helm deploys (not a partial or notes) and that has no template action. A
+// file that holds no such CRD names, or whose CRDs cannot be read, adds
+// none. It answers what a release installs for certain when the release as a
+// whole cannot be rendered.
+func StaticCRDNames(order []string, files map[string][]byte) []string {
+	var names []string
+	for _, name := range order {
+		data, held := files[name]
+		if !held || IsHelmPartial(name) || IsHelmNotes(name) || bytes.Contains(data, []byte("{{")) {
+			continue
+		}
+		found, err := CRDNames(data)
+		if err != nil {
+			continue
+		}
+		names = append(names, found...)
+	}
+	return names
+}
+
 // CRDNames returns the metadata.name of every CustomResourceDefinition in
 // rendered manifest content, in order. It first removes every "<no value>",
 // the text text/template renders for an unset key, because Helm strips it

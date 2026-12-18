@@ -519,7 +519,7 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 // bundleCRDOwners returns the release the bundle at dir installs each CRD in
 // its recipe's manifest files from, read from the bundle's own copy of each
 // file and its own record of the release that renders it, and each release
-// whose CRDs cannot be known. reason is set, with neither, for a bundle that
+// whose CRDs cannot all be known. reason is set, with neither, for a bundle that
 // cannot answer: one with no record, or one built for a deployer other than d.
 func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	to *RecipeResult) (owners []inventory.CRDOwner, unknown []inventory.UnknownRelease, reason string, err error) {
@@ -580,10 +580,7 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				if inputErr != nil {
 					return nil, nil, "", inputErr
 				}
-				unread = unrendered
-				if unread == "" {
-					names, unread, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, *input)
-				}
+				names, unread, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, input, unrendered)
 			} else {
 				names, unread, err = bundledCRDNames(ctx, dir, d, release, ref.Name, files)
 			}
@@ -593,7 +590,10 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			if unread != "" {
 				unknown = append(unknown, inventory.UnknownRelease{Component: ref.Name, Release: installedAs,
 					Namespace: release.Namespace, Reason: unread})
-				continue
+				if installedAs == "" || release.Namespace == "" {
+					// Nowhere to compare its known CRDs; see inventory.CRDOwners.
+					continue
+				}
 			}
 			for _, name := range names {
 				owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
@@ -655,12 +655,13 @@ func fluxRenderInput(dir string, release *bundleinfo.Release, component string) 
 
 // bundledCRDNames returns the CRD names in the bundle's copies of the
 // manifest files the recipe lists under component, which the release installs
-// as the deployer rendered them. A reason they cannot be known comes second,
-// with no names.
+// as the deployer rendered them. A reason they cannot all be known comes
+// second, with the names of the other files.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
 	component string, files []string) ([]string, string, error) {
 
 	var names []string
+	var unread string
 	for _, file := range files {
 		data, err := bundledManifest(ctx, dir, d, release, component, file)
 		if err != nil {
@@ -668,50 +669,66 @@ func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, rele
 		}
 		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
-				file, component, err), nil
+			if unread == "" {
+				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
+					file, component, err)
+			}
+			continue
 		}
 		names = append(names, found...)
 	}
-	return names, "", nil
+	return names, unread, nil
 }
 
 // renderedFluxCRDNames returns the CRD names the release's manifest files
 // install once helm-controller renders them with input. It renders the files
 // as one chart, so a template can include a define from a partial beside it.
-// A reason they cannot be known comes second, with no names.
+// A reason they cannot all be known comes second, with the names known all
+// the same: unrendered (fluxRenderInput's reason) or a failed render leaves
+// only those of the files with no template action (manifest.StaticCRDNames).
 func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.Release, component string,
-	files []string, input manifest.RenderInput) ([]string, string, error) {
+	files []string, input *manifest.RenderInput, unrendered string) ([]string, string, error) {
 
 	chart := make(map[string][]byte, len(files))
+	order := make([]string, 0, len(files))
 	for _, file := range files {
 		data, err := bundledManifest(ctx, dir, inventory.DeployerFlux, release, component, file)
 		if err != nil {
 			return nil, "", err
 		}
+		name := fluxTemplateName(release.Name, file)
+		order = append(order, name)
 		if data != nil {
-			chart[fluxTemplateName(release.Name, file)] = data
+			chart[name] = data
 		}
 	}
-	rendered, err := manifest.RenderChart(chart, input)
+	if unrendered != "" {
+		return manifest.StaticCRDNames(order, chart), unrendered, nil
+	}
+	rendered, err := manifest.RenderChart(chart, *input)
 	if err != nil {
-		return nil, fmt.Sprintf("the manifest files of component %s do not render with release %s's values, "+
-			"so the CRDs they install are unknown: %v", component, release.Name, err), nil
+		return manifest.StaticCRDNames(order, chart), fmt.Sprintf("the manifest files of component %s do not "+
+			"render with release %s's values, so not all the CRDs they install are known: %v",
+			component, release.Name, err), nil
 	}
 	var names []string
-	for _, file := range files {
-		data, deployed := rendered[fluxTemplateName(release.Name, file)]
+	var unread string
+	for i, file := range files {
+		data, deployed := rendered[order[i]]
 		if !deployed {
 			continue
 		}
 		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
-				file, component, err), nil
+			if unread == "" {
+				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %v",
+					file, component, err)
+			}
+			continue
 		}
 		names = append(names, found...)
 	}
-	return names, "", nil
+	return names, unread, nil
 }
 
 // fluxManifestRender renders a recipe's manifest files as a Flux bundle built
@@ -743,7 +760,7 @@ func fluxManifestRender(version string) recipe.ManifestRender {
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"the manifest files of component %s do not render as Flux renders release %s, "+
-					"so the CRDs they install are unknown", ref.Name, chartName), err)
+					"so not all the CRDs they install are known", ref.Name, chartName), err)
 		}
 		out := make(map[string][]byte, len(files))
 		for file := range files {

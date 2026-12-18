@@ -202,10 +202,13 @@ type ManifestRender func(ref *ComponentRef, pre bool, values map[string]any,
 // (ManifestRenderInput).
 //
 // A manifest file the data does not hold, files that do not render, and a
-// rendered CRD without a name leave the CRDs of that release unknown, which
-// the entry's PreUnknown or PostUnknown says, where ValidateCRDOwnership
-// skips the file: a listing without that file's CRDs would pass for a
-// complete one. Values that cannot be resolved and a failed read are errors.
+// rendered CRD without a name leave the CRDs of that release not all known,
+// which the entry's PreUnknown or PostUnknown says, where
+// ValidateCRDOwnership skips the file: a listing without that file's CRDs
+// would pass for a complete one. Pre or Post then lists the CRDs known all
+// the same: those of the other rendered files, or, with no render, those of
+// the files with no template action (manifest.StaticCRDNames). Values that
+// cannot be resolved and a failed read are errors.
 func (r *RecipeResult) ManifestCRDs(ctx context.Context, render ManifestRender) ([]inventory.ManifestCRDs, error) {
 	if r == nil {
 		return nil, nil
@@ -284,7 +287,8 @@ func renderEachManifest(ref *ComponentRef, _ bool, values map[string]any,
 
 // renderedCRDNames returns the CRD names the pre- or post-manifest files of
 // ref install once render renders them, in the order the recipe lists them.
-// A reason they cannot be known comes second, with no names.
+// A reason they cannot all be known comes second, with the names known all
+// the same.
 func renderedCRDNames(ctx context.Context, provider DataProvider, ref *ComponentRef, pre bool,
 	values map[string]any, render ManifestRender) ([]string, string, error) {
 
@@ -296,6 +300,7 @@ func renderedCRDNames(ctx context.Context, provider DataProvider, ref *Component
 		return nil, "", nil
 	}
 	files := make(map[string][]byte, len(listed))
+	var missing string
 	for _, file := range listed {
 		if err := ctx.Err(); err != nil {
 			return nil, "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
@@ -305,21 +310,29 @@ func renderedCRDNames(ctx context.Context, provider DataProvider, ref *Component
 			return nil, "", err
 		}
 		if !found {
-			return nil, fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read "+
-				"against, so the CRDs it installs are unknown", file, ref.Name), nil
+			if missing == "" {
+				missing = fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read "+
+					"against, so the CRDs it installs are unknown", file, ref.Name)
+			}
+			continue
 		}
 		files[file] = data
+	}
+	if missing != "" {
+		// Rendering without the file could render the others differently.
+		return manifest.StaticCRDNames(listed, files), missing, nil
 	}
 	rendered, err := render(ref, pre, values, files)
 	if err != nil {
 		var structured *errors.StructuredError
 		if ctx.Err() == nil && stderrors.As(err, &structured) && structured.Code == errors.ErrCodeInvalidRequest {
-			return nil, errorText(structured), nil
+			return manifest.StaticCRDNames(listed, files), errorText(structured), nil
 		}
 		return nil, "", errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to render the manifest files of component "+ref.Name)
 	}
 	var names []string
+	var unknown string
 	for _, file := range listed {
 		data, deployed := rendered[file]
 		if !deployed {
@@ -327,12 +340,15 @@ func renderedCRDNames(ctx context.Context, provider DataProvider, ref *Component
 		}
 		found, err := manifest.CRDNames(data)
 		if err != nil {
-			return nil, fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
-				file, ref.Name, errorText(err)), nil
+			if unknown == "" {
+				unknown = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+					file, ref.Name, errorText(err))
+			}
+			continue
 		}
 		names = append(names, found...)
 	}
-	return names, "", nil
+	return names, unknown, nil
 }
 
 // errorText is err as a reason reads: the message and cause of the first
