@@ -82,10 +82,6 @@ type chartData struct {
 	Version string
 }
 
-// RenderTemplateName is the name Render runs content as, so a define of that
-// name in content replaces the content's own body.
-const RenderTemplateName = "manifest"
-
 // Render renders manifest content as a Go template with Helm-compatible data
 // and functions. Templates can use .Values, .Release, .Chart, and functions
 // like toYaml, nindent, toString, default, and fail. A template that calls
@@ -103,7 +99,7 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 	if input.SprigDefault {
 		funcs["default"] = sprigDefault
 	}
-	tmpl, err := template.New(RenderTemplateName).Option(templateOption(input)).Funcs(funcs).Parse(string(content))
+	tmpl, err := template.New("manifest").Option(templateOption(input)).Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
 	}

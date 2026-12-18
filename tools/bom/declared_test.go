@@ -24,8 +24,6 @@ import (
 	"strings"
 	"testing"
 
-	"k8s.io/apimachinery/pkg/util/sets"
-
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -680,12 +678,7 @@ func TestSurveyComponentDeclaredManifestImages(t *testing.T) {
 		{name: "operator image tagged with the chart version", file: declaredManifestsFixture,
 			manifest: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
 				"      containers: [{name: op, image: 'example.com/op/operator:{{ .Chart.Version }}'}]\n",
-			wantMsg: "components/op/manifests/op.yaml reads .Chart.Version, which Flux renders differently"},
-		{name: "define of the name a file renders as, which reads the chart version and a value-only call names",
-			file: declaredManifestsFixture,
-			manifest: "{{ define \"manifest\" }}# {{ .Chart.Version }}{{ if false }}{{ template \"manifest\" .Values.op }}" +
-				"{{ end }}\n" + fmt.Sprintf(opManifest, "1.0.0") + "{{ end }}",
-			wantMsg: "components/op/manifests/op.yaml reads .Chart.Version, which Flux renders differently"},
+			wantMsg: "components/op/manifests/op.yaml uses .Chart.Version in a template action"},
 		{name: "manifest that does not render", file: declaredManifestsFixture, manifest: "{{ fail \"boom\" }}\n",
 			wantMsg: "render components/op/manifests/op.yaml"},
 		{name: "values that do not parse", file: declaredManifestsFixture, values: "a: [b\n",
@@ -751,119 +744,77 @@ func TestSurveyVariantDeclaredImages(t *testing.T) {
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "no entry for chart https://charts.example.com op@3.0.0")
 }
 
-func TestChartRead(t *testing.T) {
+func TestTemplateRead(t *testing.T) {
 	tests := []struct {
 		name string
 		data string
-		want string // empty when chartRead finds no read it rejects
+		want string // empty when templateRead accepts data
 	}{
-		{name: "chart name", data: "image: example.com/{{ .Chart.Name }}:1\n"},
-		{name: "helper an include passes a value, which reads that value",
-			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}tag: {{ include \"op.tag\" .Values.op }}\n"},
-		{name: "root passed to an included helper that reads only the chart name",
-			data: "{{ define \"op.labels\" }}app: {{ .Chart.Name }}{{ end }}{{ include \"op.labels\" . }}\n"},
-		{name: "root passed to an included helper that reads the chart version",
-			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
-				"tag: {{ include \"op.tag\" . }}\n", want: ".Chart.Version"},
-		{name: "include in an if pipeline that passes a value",
-			data: "{{ define \"op.on\" }}{{ .Chart.Version }}{{ end }}{{ if include \"op.on\" .Values.op }}x: 1{{ end }}\n"},
-		{name: "include in a template argument that passes a value",
-			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ define \"op.wrap\" }}{{ . }}{{ end }}" +
-				"tag: {{ template \"op.wrap\" (include \"op.tag\" .Values.op) }}\n"},
-		{name: "include whose name is computed, passed the root, which can run any named template",
-			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
-				"tag: {{ include (print \"op.tag\") $ }}\n", want: ".Chart.Version"},
-		{name: "include fed by a pipeline, whose data counts as the root",
-			data: "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}{{ template \"op.tag\" .Values.op }}" +
-				"tag: {{ .Values.op | include \"op.tag\" }}\n", want: ".Chart.Version"},
-		{name: "no chart", data: "image: {{ .Values.op.image }}\n"},
-		{name: "chart version", data: "tag: {{ .Chart.Version }}\n", want: ".Chart.Version"},
-		{name: "root chart version", data: "tag: {{ $.Chart.Version }}\n", want: "$.Chart.Version"},
-		{name: "whole chart through a variable", data: "{{ $c := .Chart }}tag: {{ $c.Version }}\n", want: ".Chart"},
-		{name: "chart by index from the root", data: "tag: {{ index . \"Chart\" }}\n", want: "."},
-		{name: "index of a values map with a Chart key", data: "{{ with .Values.op }}{{ index . \"Chart\" }}{{ end }}\n"},
-		{name: "root bound to a variable", data: "{{ $root := . }}tag: {{ $root.Chart.Version }}\n", want: "."},
-		{name: "values key named Chart through a variable", data: "{{ $v := .Values.op }}tag: {{ $v.Chart.Version }}\n"},
-		{name: "values key named Chart through a parenthesized pipeline",
-			data: "tag: {{ (.Values.op).Chart.Version }}\n"},
-		{name: "chart name from a parenthesized root", data: "tag: {{ ($).Chart.Name }}{{ (.).Chart.Name }}\n"},
-		{name: "chart version of a parenthesized pipeline that yields the root",
-			data: "tag: {{ (default . .Values.op.x).Chart.Version }}\n", want: "."},
-		{name: "root bound inside parentheses", data: "{{ ($r := .) }}tag: {{ $r.Chart.Version }}\n", want: "."},
-		{name: "parenthesized dot inside a with body", data: "{{ with .Values.op }}{{ (.).Chart.Version }}{{ end }}\n"},
-		{name: "chart version from a parenthesized dot", data: "tag: {{ (.).Chart.Version }}\n", want: "(.).Chart.Version"},
-		{name: "chart version from a parenthesized root", data: "tag: {{ ($).Chart.Version }}\n", want: "($).Chart.Version"},
-		{name: "root printed", data: "{{ toYaml . }}\n", want: "."},
-		{name: "root variable printed", data: "{{ with .Values.op }}{{ toYaml $ }}{{ end }}\n", want: "$"},
-		{name: "values key named Chart inside with and range", data: "{{ with .Values.op }}{{ .Chart.Version }}{{ end }}" +
-			"{{ range .Values.list }}{{ .Chart.Version }}{{ end }}\n"},
-		{name: "chart version inside with of the root", data: "{{ with . }}{{ .Chart.Version }}{{ end }}\n", want: "."},
-		{name: "dot inside with and range", data: "{{ with .Values.op }}{{ toYaml . }}{{ end }}" +
-			"{{ range .Values.list }}{{ . }}{{ end }}\n"},
-		{name: "root passed to a named template", data: "{{ define \"x\" }}a{{ end }}{{ template \"x\" . }}" +
-			"{{ template \"x\" $ }}\n"},
-		{name: "chart version in a helper named after its file, which the root reaches",
-			data: "{{ define \"m.yaml\" }}{{ .Chart.Version }}{{ end }}tag: {{ template \"m.yaml\" . }}\n",
-			want: ".Chart.Version"},
-		{name: "parenthesized root passed to a named template", data: "{{ define \"x\" }}{{ .Chart.Name }}{{ end }}" +
-			"{{ template \"x\" (.) }}{{ template \"x\" ($) }}\n"},
-		{name: "root bound to a variable in a template call", data: "{{ define \"x\" }}a{{ end }}" +
-			"{{ template \"x\" $r := . }}{{ toYaml $r }}\n", want: "."},
-		{name: "root variable bound in a template call", data: "{{ define \"x\" }}a{{ end }}" +
-			"{{ template \"x\" $r := $ }}{{ toYaml $r }}\n", want: "$"},
-		{name: "chart version inside a branch", data: "{{ if .Values.op.on }}{{ with .Values.op }}{{ else }}" +
-			"{{ .Chart.Version }}{{ end }}{{ end }}\n", want: ".Chart.Version"},
-		{name: "chart version in a define", data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}\n",
-			want: ".Chart.Version"},
-		{name: "named template that gets a value", data: "{{ define \"op.image\" }}{{ . }}{{ end }}" +
-			"image: {{ template \"op.image\" .Values.op.image }}\n"},
-		{name: "values key named Chart in a named template that gets values",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ $.Chart.Version }}{{ end }}{{ template \"v\" .Values.op }}\n"},
-		{name: "chart version in a named template that gets the root",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ template \"v\" $ }}\n", want: ".Chart.Version"},
-		{name: "named template that gets a value from one call and the root from another",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ template \"v\" .Values.op }}" +
-				"{{ template \"v\" . }}\n", want: ".Chart.Version"},
-		{name: "root passed on by a named template that gets the root",
-			data: "{{ define \"w\" }}{{ .Chart.Version }}{{ end }}{{ define \"v\" }}{{ template \"w\" . }}{{ end }}" +
-				"{{ template \"v\" . }}\n", want: ".Chart.Version"},
-		{name: "dot passed on by a named template that gets a value",
-			data: "{{ define \"w\" }}{{ .Chart.Version }}{{ end }}{{ define \"v\" }}{{ template \"w\" . }}{{ end }}" +
-				"{{ template \"v\" .Values.op }}\n"},
-		{name: "root passed to a named template from inside a with body",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}{{ template \"v\" $ }}{{ end }}\n",
-			want: ".Chart.Version"},
-		{name: "root passed to a named template inside an else",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ if .Values.on }}a{{ else }}{{ template \"v\" . }}{{ end }}\n",
-			want: ".Chart.Version"},
-		{name: "root passed to a named template inside an if",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ if .Values.on }}{{ template \"v\" . }}{{ end }}\n",
-			want: ".Chart.Version"},
-		{name: "root passed to a named template inside a range else",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ range .Values.list }}a{{ else }}" +
-				"{{ template \"v\" . }}{{ end }}\n", want: ".Chart.Version"},
-		{name: "root passed to a named template inside a with else",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}a{{ else }}" +
-				"{{ template \"v\" . }}{{ end }}\n", want: ".Chart.Version"},
-		{name: "dot passed to a named template from inside a range body",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ range .Values.list }}{{ template \"v\" . }}{{ end }}\n"},
-		{name: "chart read in a range pipeline", data: "{{ range $k, $v := .Chart }}{{ $k }}{{ end }}\n", want: ".Chart"},
-		{name: "values field of the root variable", data: "image: {{ $.Values.op.image }}\n"},
-		{name: "release used as a value", data: "{{ toString .Release }}\n", want: ".Release"},
-		{name: "release from the root variable used as a value", data: "{{ toYaml $.Release }}\n",
-			want: "$.Release"},
-		{name: "release namespace", data: "namespace: {{ .Release.Namespace }}\n"},
-		{name: "dot passed to a named template from inside a with body",
-			data: "{{ define \"v\" }}{{ .Chart.Version }}{{ end }}{{ with .Values.op }}{{ template \"v\" . }}{{ end }}\n"},
+		{name: "chart name, release namespace and service", data: "a: {{ .Chart.Name }}\nb: {{ $.Chart.Name }}\n" +
+			"c: {{ .Release.Namespace }}\nd: {{ .Release.Service }}\n"},
+		{name: "values read through a variable, toYaml and nindent", data: "{{- $vals := index .Values \"op\" }}\n" +
+			"{{- if $vals.nodeSelector }}\n  {{- toYaml $vals.nodeSelector | nindent 8 }}\n{{- end }}\n"},
 		{name: "values key named Chart", data: "tag: {{ .Values.op.Chart.Version }}\n"},
-		{name: "template that does not parse", data: "{{ if }}\n"},
+		{name: "words outside an action", data: "spec:\n  template:\n    # include .Chart.Version and $ .\n"},
+		{name: "words inside a string literal", data: "a: {{ \"include .Chart.Version $ . }}\" }}\n"},
+		{name: "comment with an apostrophe", data: "{{- /* the chart's .Chart.Version */}}\na: {{ .Values.a }}\n"},
+		{name: "number with a point", data: "a: {{ 1.5 }}\n"},
+		{name: "comment that names a read", data: "{{/* .Chart.Version */}}\n"},
+		{name: "comment that does not close, which the render rejects", data: "{{/* .Chart.Version\n"},
+		{name: "include", data: "a: {{ include \"op.tag\" .Values }}\n", want: "include"},
+		{name: "template", data: "a: {{ template \"op.tag\" .Values }}\n", want: "template"},
+		{name: "define", data: "{{ define \"op.tag\" }}v1{{ end }}\n", want: "define"},
+		{name: "block", data: "{{ block \"op.tag\" .Values }}v1{{ end }}\n", want: "block"},
+		{name: "chart version", data: "tag: {{ .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "chart version from $", data: "tag: {{ $.Chart.Version }}\n", want: "$.Chart.Version"},
+		{name: "chart version after the chart name", data: "a: {{ printf \"%s-%s\" .Chart.Name .Chart.Version }}\n",
+			want: ".Chart.Version"},
+		{name: "whole chart", data: "{{ $c := .Chart }}\n", want: ".Chart"},
+		{name: "release name", data: "a: {{ .Release.Name }}\n", want: ".Release.Name"},
+		{name: "whole release", data: "a: {{ toString .Release }}\n", want: ".Release"},
+		{name: "root as a value", data: "a: {{ toYaml . }}\n", want: "."},
+		{name: "bare dot", data: "a: {{.}}\n", want: "."},
+		{name: "root by index", data: "a: {{ index . \"Chart\" }}\n", want: "."},
+		{name: "root in parentheses", data: "a: {{ (.).Chart }}\n", want: "."},
+		{name: "root bound to a variable", data: "{{ $r := . }}\n", want: "."},
+		{name: "$ as a value", data: "a: {{ index $ \"Chart\" }}\n", want: "$"},
+		{name: "dot a with body rebinds", data: "{{ with .Values.op }}{{ toYaml . }}{{ end }}\n", want: "."},
+		{name: "read after a string that holds closing braces", data: "a: {{ printf \"}}%s\" .Chart.Version }}\n",
+			want: ".Chart.Version"},
+		{name: "read after a string with an escaped quote and closing braces",
+			data: "a: {{ printf \"\\\"}}%s\" .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "read after a raw string that holds closing braces",
+			data: "a: {{ printf `}}\n%s` .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "read after a comment with an apostrophe",
+			data: "{{- /* the chart's */}}\na: {{ .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "read on the line of a comment with an apostrophe",
+			data: "{{- /* the chart's */}} a: {{ .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "read after a quote a newline ends", data: "a: {{ '\n .Chart.Version }}\n", want: ".Chart.Version"},
+		{name: "action that does not close", data: "a: {{ .Chart.Version\n", want: ".Chart.Version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, got := chartRead(map[string][]byte{"m.yaml": []byte(tt.data)}, nil); got != tt.want {
-				t.Errorf("chartRead() = %q, want %q", got, tt.want)
+			if got := templateRead([]byte(tt.data)); got != tt.want {
+				t.Errorf("templateRead() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTemplateReadAcceptsKubeflowTrainingOperator(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "recipes", "components", "kubeflow-training-operator",
+		"manifests", "*.yaml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob kubeflow-training-operator manifests = %v, %v", files, err)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("ReadFile(%s) error = %v", f, err)
+		}
+		if got := templateRead(data); got != "" {
+			t.Errorf("templateRead(%s) = %q, want it accepted", f, got)
+		}
 	}
 }
 
@@ -937,48 +888,4 @@ func TestCompareFluxRender(t *testing.T) {
 func TestRenderedContainerImagesDirective(t *testing.T) {
 	_, err := renderedContainerImages("m.yaml", []byte("image: {{ .Values.op.image\n"))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "m.yaml renders a template directive")
-}
-
-func TestChartReadAcrossFiles(t *testing.T) {
-	const helpers = "{{ define \"op.tag\" }}{{ .Chart.Version }}{{ end }}"
-	const redefine = "{{ define \"op/templates/b.yaml\" }}{{ .Chart.Version }}{{ end }}" +
-		"# {{ template \"op/templates/b.yaml\" .Values.op }}\n"
-	tests := []struct {
-		name          string
-		files         map[string]string
-		fileTemplates []string
-		wantPath      string
-		want          string
-	}{
-		{name: "define that replaces a file a value-only call also names",
-			files:         map[string]string{"a.yaml": redefine, "b.yaml": "tag: v1\n"},
-			fileTemplates: []string{"op/templates/a.yaml", "op/templates/b.yaml"},
-			wantPath:      "a.yaml", want: ".Chart.Version"},
-		{name: "define of the name Render runs a file as, which a value-only call also names",
-			files: map[string]string{"a.yaml": "{{ define \"manifest\" }}{{ .Chart.Version }}{{ end }}",
-				"b.yaml": "{{ if false }}{{ template \"manifest\" .Values.op }}{{ end }}tag: v1\n"},
-			fileTemplates: []string{"manifest"},
-			wantPath:      "a.yaml", want: ".Chart.Version"},
-		{name: "same define when no file runs under its name",
-			files: map[string]string{"a.yaml": redefine, "b.yaml": "tag: v1\n"}},
-		{name: "template another file passes the root",
-			files:    map[string]string{"a.yaml": "tag: {{ template \"op.tag\" . }}\n", "b.yaml": helpers},
-			wantPath: "b.yaml", want: ".Chart.Version"},
-		{name: "template another file passes a value",
-			files: map[string]string{"a.yaml": "tag: {{ template \"op.tag\" .Values.op }}\n", "b.yaml": helpers}},
-		{name: "template no file calls, which Helm can run as a file",
-			files:    map[string]string{"a.yaml": "tag: v1\n", "b.yaml": helpers},
-			wantPath: "b.yaml", want: ".Chart.Version"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			files := map[string][]byte{}
-			for p, data := range tt.files {
-				files[p] = []byte(data)
-			}
-			if path, got := chartRead(files, sets.New(tt.fileTemplates...)); path != tt.wantPath || got != tt.want {
-				t.Errorf("chartRead() = %q, %q, want %q, %q", path, got, tt.wantPath, tt.want)
-			}
-		})
-	}
 }

@@ -935,44 +935,16 @@ func TestManifestPins(t *testing.T) {
 			deployment("example.com/op/operator:v1")...),
 		"components/op/manifests/chart-named.yaml": deployment("example.com/op/{{ .Chart.Name }}:v1"),
 		"components/op/manifests/_workload.yaml":   deployment("example.com/op/operator:v1"),
-		"components/op/manifests/_helpers.yaml":    []byte("{{- define \"op.labels\" }}app: op{{- end }}\n"),
 		"components/op/manifests/defined.yaml": append([]byte("{{- define \"op.image\" }}example.com/op/operator:v1{{ end }}\n"),
 			deployment("{{ template \"op.image\" }}")...),
-		"components/op/manifests/_override.yaml":  []byte("{{- define \"op.image\" }}example.com/op/other:v1{{ end }}\n"),
-		"components/op/manifests/namespaced.yaml": deployment("example.com/{{ .Release.Namespace }}/operator:v1"),
-		"components/op/values.yaml":               []byte("image: example.com/new/operator:v2\n"),
-		"components/op/values-off.yaml":           []byte("useNew: false\n"),
-		"components/op/manifests/target.yaml":     deployment("example.com/op/operator:v1"),
-		"components/op/manifests/_redefine.yaml": fmt.Appendf(nil,
-			"{{- define \"op/templates/components/op/manifests/target.yaml\" }}%s{{ end }}\n",
-			deployment("example.com/op/other:v1")),
+		"components/op/manifests/namespaced.yaml":  deployment("example.com/{{ .Release.Namespace }}/operator:v1"),
+		"components/op/values.yaml":                []byte("image: example.com/new/operator:v2\n"),
+		"components/op/values-off.yaml":            []byte("useNew: false\n"),
 		"components/op/manifests/unset-image.yaml": deployment("'{{ if false }}example.com/op/operator:v1{{ end }}'"),
 		"components/op/manifests/escaped.yaml":     deployment(`"\u007b\u007b .Values.op.image }}"`),
 		"components/op/manifests/pre-fails.yaml": []byte("{{ if ne .Chart.Name \"op\" }}{{ fail \"wrong chart\" }}{{ end }}\n" +
 			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
 		"components/op/manifests/pre-invalid.yaml": []byte("{{ if ne .Chart.Name \"op\" }}a: [b{{ end }}\n"),
-		"components/op/manifests/_redefine-version.yaml": fmt.Appendf(nil,
-			"{{- define \"op/templates/components/op/manifests/operator.yaml\" }}{{ if eq (toString .Chart.Version) "+
-				"\"9.9.9\" }}%s{{ else }}%s{{ end }}{{ end }}\n"+
-				"{{ if false }}{{ template \"op/templates/components/op/manifests/operator.yaml\" .Values.op }}{{ end }}\n",
-			deployment("example.com/op/other:v1"), deployment("example.com/op/operator:v1")),
-		"components/op/manifests/pre-target.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
-		"components/op/manifests/_redefine-pre.yaml": fmt.Appendf(nil,
-			"{{- define \"op-pre/templates/components/op/manifests/pre-target.yaml\" }}{{ if eq (toString "+
-				".Chart.Version) \"9.9.9\" }}%s{{ else }}apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"+
-				"{{ end }}{{ end }}\n{{ if false }}{{ template "+
-				"\"op-pre/templates/components/op/manifests/pre-target.yaml\" .Values.op }}{{ end }}\n",
-			deployment("example.com/op/other:v1")),
-		"components/op/manifests/redefine-render.yaml": fmt.Appendf(nil,
-			"{{- define \"manifest\" }}{{ if eq (toString .Chart.Version) \"9.9.9\" }}%s{{ end }}{{ end }}\n",
-			deployment("example.com/op/other:v1")),
-		"components/op/manifests/calls-render.yaml": append(deployment("example.com/op/operator:v1"),
-			"{{ if false }}{{ template \"manifest\" .Values.op }}{{ end }}\n"...),
-		"components/op/manifests/root-helper.yaml": append([]byte("{{- define \"op.helper\" }}{{ .Chart.Name }}{{ end }}\n"+
-			"# {{ template \"op.helper\" . }}\n"), deployment("example.com/op/operator:v1")...),
-		"components/op/manifests/values-helper.yaml": []byte("{{- define \"op.helper\" }}{{ if false }}{{ .Chart.Version }}" +
-			"{{ end }}{{ end }}\n{{ template \"op.helper\" .Values.op }}\napiVersion: v1\nkind: ConfigMap\n" +
-			"metadata:\n  name: c\n"),
 		"components/op/manifests/values-set.yaml": deployment("'{{ if .Values }}example.com/op/operator:v1" +
 			"{{ else }}example.com/op/other:v1{{ end }}'"),
 		"components/op/manifests/defaulted.yaml": deployment("'{{ if (default true .Values.op.useNew) }}" +
@@ -1038,10 +1010,6 @@ func TestManifestPins(t *testing.T) {
 		{name: "manifest that is not a YAML file", leaves: []recipe.ResolvedLeaf{
 			leaf("j", manifestRef([]string{"components/op/manifests/operator.json"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "file whose template another file redefines by its Helm template name", leaves: []recipe.ResolvedLeaf{
-			leaf("r", manifestRef([]string{"components/op/manifests/target.yaml", "components/op/manifests/_redefine.yaml"},
-				nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "container-less pre-manifest that fails in the chart Flux packages", leaves: []recipe.ResolvedLeaf{
 			leaf("pf", manifestRef([]string{"components/op/manifests/operator.yaml"},
 				[]string{"components/op/manifests/pre-fails.yaml"}, nil))},
@@ -1053,26 +1021,6 @@ func TestManifestPins(t *testing.T) {
 		{name: "leaf whose valuesFile is missing", leaves: []recipe.ResolvedLeaf{
 			leaf("mv", valuesRef("components/op/values-missing.yaml", "components/op/manifests/operator.yaml"))},
 			wantCode: errors.ErrCodeInternal},
-		{name: "file body a define replaces by a version, which a value-only call also names",
-			leaves: []recipe.ResolvedLeaf{leaf("rv", manifestRef([]string{"components/op/manifests/operator.yaml",
-				"components/op/manifests/_redefine-version.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "pre-manifest body a define replaces in the pre chart, which a value-only call also names",
-			leaves: []recipe.ResolvedLeaf{leaf("rp", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-target.yaml", "components/op/manifests/_redefine-pre.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "define of the name Render runs a file as, by a version, which a value-only call also names",
-			leaves: []recipe.ResolvedLeaf{leaf("rr", manifestRef([]string{"components/op/manifests/redefine-render.yaml",
-				"components/op/manifests/calls-render.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "helper the primary chart passes the root, and one of the same name the pre chart passes values",
-			leaves: []recipe.ResolvedLeaf{leaf("hs", func() recipe.ComponentRef {
-				ref := manifestRef([]string{"components/op/manifests/root-helper.yaml"},
-					[]string{"components/op/manifests/values-helper.yaml"}, nil)
-				ref.ValuesFile = "components/op/values.yaml"
-				return ref
-			}())},
-			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe hs"}}},
 		{name: "escaped directive the local-format deployers write out as one", leaves: []recipe.ResolvedLeaf{
 			leaf("e", manifestRef([]string{"components/op/manifests/escaped.yaml"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
@@ -1082,17 +1030,9 @@ func TestManifestPins(t *testing.T) {
 		{name: "workload in a file Flux treats as a Helm partial", leaves: []recipe.ResolvedLeaf{
 			leaf("u", manifestRef([]string{"components/op/manifests/_workload.yaml"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "named template another file overrides in the chart Flux packages", leaves: []recipe.ResolvedLeaf{
-			leaf("o", manifestRef([]string{"components/op/manifests/defined.yaml", "components/op/manifests/_override.yaml"},
-				nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "differ when rendered as Flux renders it, in the op chart"},
-		{name: "named template only its own file defines", leaves: []recipe.ResolvedLeaf{
+		{name: "manifest that defines a named template", leaves: []recipe.ResolvedLeaf{
 			leaf("d", manifestRef([]string{"components/op/manifests/defined.yaml"}, nil, nil))},
-			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe d"}}},
-		{name: "Helm partial that defines templates only", leaves: []recipe.ResolvedLeaf{
-			leaf("h", manifestRef([]string{"components/op/manifests/operator.yaml", "components/op/manifests/_helpers.yaml"},
-				nil, nil))},
-			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe h"}}},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "defined.yaml uses define in a template action"},
 		{name: "primary manifest that checks its chart name", leaves: []recipe.ResolvedLeaf{
 			leaf("c", manifestRef([]string{"components/op/manifests/chart-checked.yaml"}, nil, nil))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe c"}}},
@@ -1123,10 +1063,6 @@ func TestManifestPins(t *testing.T) {
 		{name: "operator image chosen by an explicit false that Helm's default replaces", leaves: []recipe.ResolvedLeaf{
 			leaf("f", valuesRef("components/op/values-off.yaml", "components/op/manifests/defaulted.yaml"))},
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "file listed as both a manifest and a pre-manifest, which an override changes only in the pre chart",
-			leaves: []recipe.ResolvedLeaf{leaf("b", manifestRef([]string{"components/op/manifests/defined.yaml"},
-				[]string{"components/op/manifests/defined.yaml", "components/op/manifests/_override.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "differ when rendered as Flux renders it, in the op-pre chart"},
 		{name: "deployment that names no namespace, whose image could depend on the one Flux picks",
 			leaves:   []recipe.ResolvedLeaf{leaf("s", noNamespace("components/op/manifests/operator.yaml"))},
 			wantCode: errors.ErrCodeInvalidRequest},

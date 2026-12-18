@@ -86,10 +86,11 @@ supply-chain dashboards without conversion.
   such a component with an `images.yaml` that does not render fails too. A file
   with no entry for a surveyed version, a manifest component whose embedded
   manifests run no declared operator image as a container or run another tag
-  or digest of one, a manifest of such a component that reads `.Chart`
-  other than `.Chart.Name`, uses `.Release` as a whole, or uses the
-  template's root data as a value, as `toYaml .` does (`$.Values` and
-  `template "x" .` and `include "x" .` stay allowed), manifests of such a
+  or digest of one, a manifest of such a component whose template actions
+  call or define a named template (`include`, `template`, `define`,
+  `block`), read `.Chart` other than `.Chart.Name` or `.Release` other than
+  `.Release.Namespace` and `.Release.Service`, or use a bare `.` or `$`
+  (`.Values` fields and variables stay allowed), manifests of such a
   component that run no container at all or a container with no image, a
   rendered manifest of such a component that Kubernetes does not decode, or that
   still holds a template directive, an

@@ -176,13 +176,13 @@ func ExtractImagesFromYAML(data []byte) ([]string, error) {
 //
 // It returns an ErrCodeInvalidRequest error for a document that does not
 // decode, names no kind or an apiVersion that does not parse, for a list item
-// that is itself a list, which Helm rejects at install, for a workload
-// whose apiVersion does not parse, whose containers do not decode into a pod
-// spec or that runs a container with no image, which Kubernetes rejects too,
-// as it does an image that a value left unset renders, and for a line that starts with "---"
-// and goes on with anything but blanks or a comment. Helm's own splitter
-// reads that line as a document marker, but the decoder kubectl reads with
-// does not.
+// that is itself a list, which Helm rejects at install, for a workload whose
+// apiVersion does not parse, whose containers do not decode into a pod spec
+// or that runs a container with no image, such as one a value left unset
+// renders, which Kubernetes rejects too, and for a line that starts with
+// "---" and goes on with anything but blanks or a comment. Helm's own
+// splitter reads that line as a document marker, but the decoder kubectl
+// reads with does not.
 func ExtractContainerImagesFromYAML(data []byte) ([]string, error) {
 	var images []string
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), manifestDecodeBufferSize)

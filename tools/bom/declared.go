@@ -23,9 +23,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
-	"text/template/parse"
 
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -453,9 +453,8 @@ func manifestContainerImages(repoRoot string, c component, files map[string][]by
 // component key under .Values when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
-//   - a file reads .Chart other than .Chart.Name, since Flux sets the rest to
-//     the AICR release, uses .Release as a whole, which Helm fills with
-//     fields no render here has, or uses the template's root data as a value;
+//   - a file uses what templateRead looks for, which Flux can render
+//     differently;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
 //   - primary or pre is non-empty and input names no namespace, since Flux then
@@ -472,35 +471,13 @@ func renderManifestImages(name string, input manifest.RenderInput, files map[str
 			"aicr bundle --flux-namespace sets, and a template could pick another operator image there. Set "+
 			"the registry entry's defaultNamespace or the leaf recipe's namespace", name))
 	}
-	// Each render set is checked by itself, since the local-format deployers
-	// render every file alone and Flux renders each chart alone.
-	type renderSet struct {
-		files         map[string][]byte
-		fileTemplates sets.Set[string]
-	}
-	var renderSets []renderSet
 	for _, p := range slices.Sorted(maps.Keys(files)) {
-		renderSets = append(renderSets, renderSet{map[string][]byte{p: files[p]}, sets.New(manifest.RenderTemplateName)})
-	}
-	for _, chart := range []struct {
-		paths sets.Set[string]
-		name  string
-	}{{primary, name}, {pre, name + "-pre"}} {
-		if chart.paths.Len() == 0 {
-			continue
-		}
-		set := renderSet{map[string][]byte{}, sets.New[string]()}
-		for p := range chart.paths {
-			set.files[p] = files[p]
-			set.fileTemplates.Insert(fluxTemplateName(chart.name, p))
-		}
-		renderSets = append(renderSets, set)
-	}
-	for _, set := range renderSets {
-		if p, read := chartRead(set.files, set.fileTemplates); read != "" {
-			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s reads %s, which "+
-				"Flux renders differently, since only .Chart.Name, .Release.Namespace and .Release.Service "+
-				"render the same, so a component with manifests entries cannot read it", name, p, read))
+		if read := templateRead(files[p]); read != "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s uses %s in a "+
+				"template action. A component with manifests entries may not call or define a named template, "+
+				"read .Chart other than .Chart.Name or .Release other than .Release.Namespace and "+
+				".Release.Service, or use the root data . or $ as a value, since Flux can render those "+
+				"differently", name, p, read))
 		}
 	}
 	local := make(map[string][]string, len(files))
@@ -693,271 +670,6 @@ func reencodeYAML(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// chartRead returns the first file of files, keyed by path, that reads .Chart
-// other than .Chart.Name, or .Release as a whole, and the read as the template
-// spells it, or "" for both when none does. The root data is $, and dot
-// outside the body of a with or range, in each file's body and in each named
-// template the root data reaches. That is one named in fileTemplates, the
-// names a render runs files as, whose define replaces a file's body, a
-// template no call names, which Helm can run as a file, and one a call passes
-// the root data, from any file. A call is a template action or an include, and
-// an include whose name is not a string literal can call any named template.
-// A read is a field such as .Chart.Version of the root data, parenthesized or
-// not, or the root data itself used as a value, since index can read it, a
-// print shows it and a variable keeps it. So only $ can hold the root data in a variable, and a
-// field of any other variable, or of a template that only gets other data, is
-// a values read. A file that does not parse is skipped, and the render then
-// reports it.
-func chartRead(files map[string][]byte, fileTemplates sets.Set[string]) (string, string) {
-	type tree struct {
-		path string
-		t    *parse.Tree
-		body bool
-	}
-	var trees []tree
-	for _, p := range slices.Sorted(maps.Keys(files)) {
-		set := map[string]*parse.Tree{}
-		body := parse.New(manifest.RenderTemplateName)
-		body.Mode = parse.SkipFuncCheck
-		if _, err := body.Parse(string(files[p]), "", "", set); err != nil {
-			continue
-		}
-		trees = append(trees, tree{path: p, t: body, body: true})
-		for _, name := range slices.Sorted(maps.Keys(set)) {
-			if set[name] != body {
-				trees = append(trees, tree{path: p, t: set[name]})
-			}
-		}
-	}
-	called := sets.New[string]()
-	for _, tr := range trees {
-		walkTemplateCalls(tr.t.Root, false, func(name string, _ bool) {
-			if name != "" {
-				called.Insert(name)
-			}
-		})
-	}
-	reached := map[*parse.Tree]bool{}
-	for _, tr := range trees {
-		if tr.body || !called.Has(tr.t.Name) || fileTemplates.Has(tr.t.Name) {
-			reached[tr.t] = true
-		}
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, tr := range trees {
-			if !reached[tr.t] {
-				continue
-			}
-			walkTemplateCalls(tr.t.Root, true, func(name string, rootData bool) {
-				if !rootData {
-					return
-				}
-				for _, callee := range trees {
-					if (name == "" || callee.t.Name == name) && !reached[callee.t] {
-						reached[callee.t] = true
-						changed = true
-					}
-				}
-			})
-		}
-	}
-	for _, tr := range trees {
-		if !reached[tr.t] {
-			continue
-		}
-		if read := chartReadIn(tr.t.Root, true); read != "" {
-			return tr.path, read
-		}
-	}
-	return "", ""
-}
-
-// walkTemplateCalls calls visit with the name of the named template each
-// template action and include call under n runs, and whether the call passes
-// it the root data, where root reports whether dot is the root data for n.
-// The name is "" for an include whose name is not a string literal, which can
-// run any named template. An include fed by a pipeline gets the output of the
-// command before it, which counts as the root data.
-func walkTemplateCalls(n parse.Node, root bool, visit func(name string, rootData bool)) {
-	switch n := n.(type) {
-	case *parse.ListNode:
-		if n == nil {
-			return
-		}
-		for _, c := range n.Nodes {
-			walkTemplateCalls(c, root, visit)
-		}
-	case *parse.ActionNode:
-		walkTemplateCalls(n.Pipe, root, visit)
-	case *parse.PipeNode:
-		if n == nil {
-			return
-		}
-		for _, c := range n.Cmds {
-			walkTemplateCalls(c, root, visit)
-		}
-	case *parse.CommandNode:
-		if name, data, ok := includeCall(n); ok {
-			visit(name, data == nil || isRootData(data, root))
-		}
-		for _, a := range n.Args {
-			walkTemplateCalls(a, root, visit)
-		}
-	case *parse.ChainNode:
-		walkTemplateCalls(n.Node, root, visit)
-	case *parse.IfNode:
-		walkTemplateCalls(n.Pipe, root, visit)
-		walkTemplateCalls(n.List, root, visit)
-		walkTemplateCalls(n.ElseList, root, visit)
-	case *parse.RangeNode:
-		walkTemplateCalls(n.Pipe, root, visit)
-		walkTemplateCalls(n.List, false, visit)
-		walkTemplateCalls(n.ElseList, root, visit)
-	case *parse.WithNode:
-		walkTemplateCalls(n.Pipe, root, visit)
-		walkTemplateCalls(n.List, false, visit)
-		walkTemplateCalls(n.ElseList, root, visit)
-	case *parse.TemplateNode:
-		visit(n.Name, n.Pipe != nil && isRootData(n.Pipe, root))
-		walkTemplateCalls(n.Pipe, root, visit)
-	}
-}
-
-// includeCall reports whether n calls include, and returns the name it
-// includes, "" when that is not a string literal, and the data it passes, nil
-// when a pipeline feeds it.
-func includeCall(n *parse.CommandNode) (string, parse.Node, bool) {
-	if len(n.Args) < 2 || len(n.Args) > 3 {
-		return "", nil, false
-	}
-	if id, ok := n.Args[0].(*parse.IdentifierNode); !ok || id.Ident != "include" {
-		return "", nil, false
-	}
-	var name string
-	if s, ok := n.Args[1].(*parse.StringNode); ok {
-		name = s.Text
-	}
-	if len(n.Args) == 2 {
-		return name, nil, true
-	}
-	return name, n.Args[2], true
-}
-
-// readsChart reports whether a field chain starting at the root data reads
-// .Chart other than .Chart.Name, or .Release as a whole, which Helm fills with
-// fields no render here has.
-func readsChart(ident []string) bool {
-	switch {
-	case len(ident) == 0:
-		return false
-	case ident[0] == "Chart":
-		return len(ident) == 1 || ident[1] != "Name"
-	case ident[0] == "Release":
-		return len(ident) == 1
-	}
-	return false
-}
-
-// chartReadIn returns the first read chartRead looks for in the tree under n.
-// root reports whether dot there is the template's root data.
-func chartReadIn(n parse.Node, root bool) string {
-	switch n := n.(type) {
-	case *parse.FieldNode:
-		if root && readsChart(n.Ident) {
-			return "." + strings.Join(n.Ident, ".")
-		}
-	case *parse.VariableNode:
-		if len(n.Ident) == 1 && n.Ident[0] == "$" {
-			return "$"
-		}
-		if n.Ident[0] == "$" && readsChart(n.Ident[1:]) {
-			return strings.Join(n.Ident, ".")
-		}
-	case *parse.DotNode:
-		if root {
-			return "."
-		}
-	case *parse.ChainNode:
-		if !isRootData(n.Node, root) {
-			return chartReadIn(n.Node, root)
-		}
-		if readsChart(n.Field) {
-			return "(" + n.Node.String() + ")." + strings.Join(n.Field, ".")
-		}
-	case *parse.ListNode:
-		if n == nil {
-			return ""
-		}
-		for _, c := range n.Nodes {
-			if read := chartReadIn(c, root); read != "" {
-				return read
-			}
-		}
-	case *parse.ActionNode:
-		return chartReadIn(n.Pipe, root)
-	case *parse.PipeNode:
-		if n == nil {
-			return ""
-		}
-		for _, c := range n.Cmds {
-			if read := chartReadIn(c, root); read != "" {
-				return read
-			}
-		}
-	case *parse.CommandNode:
-		args := n.Args
-		if _, data, ok := includeCall(n); ok && data != nil && isRootData(data, root) {
-			args = args[:len(args)-1]
-		}
-		for _, a := range args {
-			if read := chartReadIn(a, root); read != "" {
-				return read
-			}
-		}
-	case *parse.IfNode:
-		return firstChartRead(root, root, n.Pipe, n.List, n.ElseList)
-	case *parse.RangeNode:
-		return firstChartRead(root, false, n.Pipe, n.List, n.ElseList)
-	case *parse.WithNode:
-		return firstChartRead(root, false, n.Pipe, n.List, n.ElseList)
-	case *parse.TemplateNode:
-		if n.Pipe != nil && isRootData(n.Pipe, root) {
-			return ""
-		}
-		return chartReadIn(n.Pipe, root)
-	}
-	return ""
-}
-
-// isRootData reports whether n is the template's root data, $ or dot where
-// root reports that dot is the root, alone or parenthesized.
-func isRootData(n parse.Node, root bool) bool {
-	switch n := n.(type) {
-	case *parse.DotNode:
-		return root
-	case *parse.VariableNode:
-		return len(n.Ident) == 1 && n.Ident[0] == "$"
-	case *parse.PipeNode:
-		return len(n.Decl) == 0 && len(n.Cmds) == 1 && len(n.Cmds[0].Args) == 1 &&
-			isRootData(n.Cmds[0].Args[0], root)
-	}
-	return false
-}
-
-// firstChartRead returns the first read chartReadIn finds in a branch's
-// pipeline and else list, where dot is the root when root is true, and in its
-// list, where dot is the root when listRoot is true.
-func firstChartRead(root, listRoot bool, pipe *parse.PipeNode, list, elseList *parse.ListNode) string {
-	if read := chartReadIn(pipe, root); read != "" {
-		return read
-	}
-	if read := chartReadIn(list, listRoot); read != "" {
-		return read
-	}
-	return chartReadIn(elseList, root)
-}
-
 // manifestTemplate returns an ErrCodeInvalidRequest error naming the first
 // launched image of a manifests entry in d, the images.yaml of the named
 // component, that has a template. Templates resolve only against a chart
@@ -986,4 +698,82 @@ func missingDeclaredImages(name string) error {
 			"from launchingComponents in pkg/bom/declared.go",
 		name, name, bom.DeclaredImagesFile),
 		map[string]any{componentContextKey: name})
+}
+
+// Patterns templateRead looks for in a template action with its string
+// literals emptied. A call reaches a named template, a root field is .Chart or
+// .Release of the root data with the field after it, and a bare root is . or $
+// alone, which passes the root data on whole.
+var (
+	templateCallPattern = regexp.MustCompile(`(?:^|[^\w.$])(include|template|define|block)\b`)
+	rootFieldPattern    = regexp.MustCompile(`(?:^|[^\w.$)\]])(\$?\.(?:Chart|Release)\b(?:\.\w+)?)`)
+	bareRootPattern     = regexp.MustCompile(`(?:^|[\s(|=,])([.$])(?:$|[\s)|,])`)
+)
+
+// rootFieldsFluxRenders holds the reads of the root data that render the same
+// as Flux renders a manifest.
+var rootFieldsFluxRenders = sets.New("$.Chart.Name", ".Chart.Name", "$.Release.Namespace", ".Release.Namespace",
+	"$.Release.Service", ".Release.Service")
+
+// templateRead returns the first thing a template action in data, a manifest,
+// uses that Flux can render differently than the local-format deployers, or ""
+// when it uses none. That is a call or define of a named template, through
+// include, template, define or block, a read of .Chart or .Release other than
+// .Chart.Name, .Release.Namespace and .Release.Service, or the root data used
+// whole, as a bare . or $. The rule reads the action's text, not what it
+// means, so it also refuses a dot that a with or range rebinds. An action that
+// does not close runs to the end of data.
+func templateRead(data []byte) string {
+	for rest := string(data); ; {
+		start := strings.Index(rest, "{{")
+		if start < 0 {
+			return ""
+		}
+		action, end := templateAction(rest[start+2:])
+		rest = rest[start+2+end:]
+		if m := templateCallPattern.FindStringSubmatch(action); m != nil {
+			return m[1]
+		}
+		for _, m := range rootFieldPattern.FindAllStringSubmatch(action, -1) {
+			if !rootFieldsFluxRenders.Has(m[1]) {
+				return m[1]
+			}
+		}
+		if m := bareRootPattern.FindStringSubmatch(action); m != nil {
+			return m[1]
+		}
+	}
+}
+
+// templateAction returns the text of the template action s starts with, up
+// to its closing }}, with each comment and the contents of each string
+// literal removed, and the length of s it spans, closing braces included. A
+// quoted or character literal ends at a newline, where Go's lexer rejects it.
+func templateAction(s string) (string, int) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case strings.HasPrefix(s[i:], "}}"):
+			return b.String(), i + 2
+		case strings.HasPrefix(s[i:], "/*"):
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return b.String(), len(s)
+			}
+			i += end + 3
+		case c == '"' || c == '\'' || c == '`':
+			b.WriteByte(c)
+			for i++; i < len(s) && s[i] != c && (c == '`' || s[i] != '\n'); i++ {
+				if s[i] == '\\' && c != '`' {
+					i++
+				}
+			}
+			if i < len(s) {
+				b.WriteByte(s[i])
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), len(s)
 }
