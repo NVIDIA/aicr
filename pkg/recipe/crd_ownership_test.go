@@ -1610,9 +1610,6 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 	}
 }
 
-// TestManifestCRDsFailsOnARenderError keeps a render error other than an
-// unknown answer, here a read the renderer could not make, from passing for
-// one: it fails the listing.
 // TestManifestCRDsWithAReleaseRenderer covers a render that renders a
 // release's files together, as the flux renderer does: without one of its
 // files it is not run, and only the files with no template action are read,
@@ -1664,6 +1661,9 @@ func TestManifestCRDsWithAReleaseRenderer(t *testing.T) {
 	}
 }
 
+// TestManifestCRDsFailsOnARenderError keeps a render error other than an
+// unknown answer, here a read the renderer could not make, from passing for
+// one: it fails the listing.
 func TestManifestCRDsFailsOnARenderError(t *testing.T) {
 	result := &RecipeResult{ComponentRefs: []ComponentRef{{Name: "a", Namespace: "a-system",
 		ManifestFiles: []string{"a.yaml"}}}}

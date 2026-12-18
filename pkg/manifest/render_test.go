@@ -63,6 +63,13 @@ func TestRender(t *testing.T) {
 			wantSub: "helm.sh/chart: gpu-operator-pre-0.1.0_09d01b0b4d7d",
 		},
 		{
+			name:    "root values replace the values nested under the component name",
+			content: "{{ .Values.installCRDs }}|{{ .Values.mycomp }}",
+			input: RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"},
+				RootValues: map[string]any{"installCRDs": true}},
+			wantSub: "true|<no value>",
+		},
+		{
 			name:    "toYaml function",
 			content: "config: {{ toYaml .Values.mycomp }}",
 			input:   RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"}},

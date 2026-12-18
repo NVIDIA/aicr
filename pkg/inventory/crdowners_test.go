@@ -579,7 +579,9 @@ func TestCRDOwners(t *testing.T) {
 
 // TestCRDOwnersReportsUnknownReleases names the release a phase whose CRDs
 // could not be read installs from, and leaves the component's other phase
-// compared. With no namespace a flux release's name is not known either.
+// compared. With no namespace a flux release's name is not known either, and
+// a release with no namespace is listed even when its CRDs were all read,
+// while its phase with no CRDs is not.
 func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 	t.Parallel()
 
@@ -587,7 +589,10 @@ func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 		{Component: "agentgateway-crds", Namespace: "agentgateway-system", WithChart: true,
 			Pre: []string{"static.example.io"}, PreUnknown: "pre does not render", Post: []string{"late.example.io"}},
 		{Component: "loose", Post: []string{"loose.example.io"}, PostUnknown: "no namespace"},
+		{Component: "bare", Post: []string{"bare.example.io"}},
 	}
+	const bareReason = "component bare sets no namespace, so the CRDs its manifest files install cannot be " +
+		"compared with the cluster"
 	tests := []struct {
 		deployer    Deployer
 		wantOwners  []CRDOwner
@@ -606,6 +611,7 @@ func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 				{Component: "agentgateway-crds", Release: "agentgateway-crds-pre", Namespace: "agentgateway-system",
 					Reason: "pre does not render"},
 				{Component: "loose", Release: "loose", Reason: "no namespace"},
+				{Component: "bare", Release: "bare", Reason: bareReason},
 			}},
 		{DeployerFlux,
 			[]CRDOwner{
@@ -619,6 +625,7 @@ func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 				{Component: "agentgateway-crds", Release: "agentgateway-system-agentgateway-crds-pre",
 					Namespace: "agentgateway-system", Reason: "pre does not render"},
 				{Component: "loose", Reason: "no namespace"},
+				{Component: "bare", Reason: bareReason},
 			}},
 	}
 	for _, tt := range tests {

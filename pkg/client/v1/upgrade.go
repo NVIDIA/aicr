@@ -519,8 +519,9 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 // bundleCRDOwners returns the release the bundle at dir installs each CRD in
 // its recipe's manifest files from, read from the bundle's own copy of each
 // file and its own record of the release that renders it, and each release
-// whose CRDs cannot all be known. reason is set, with neither, for a bundle that
-// cannot answer: one with no record, or one built for a deployer other than d.
+// whose CRDs cannot all be known or have no namespace to be compared in.
+// reason is set, with neither, for a bundle that cannot answer: one with no
+// record, or one built for a deployer other than d.
 func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	to *RecipeResult) (owners []inventory.CRDOwner, unknown []inventory.UnknownRelease, reason string, err error) {
 
@@ -587,13 +588,17 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			if err != nil {
 				return nil, nil, "", err
 			}
+			if unread == "" && len(names) > 0 && (installedAs == "" || release.Namespace == "") {
+				unread = fmt.Sprintf("the bundle records no namespace for release %s of component %s, so the "+
+					"CRDs it installs cannot be compared with the cluster", release.Name, ref.Name)
+			}
 			if unread != "" {
 				unknown = append(unknown, inventory.UnknownRelease{Component: ref.Name, Release: installedAs,
 					Namespace: release.Namespace, Reason: unread})
-				if installedAs == "" || release.Namespace == "" {
-					// Nowhere to compare its known CRDs; see inventory.CRDOwners.
-					continue
-				}
+			}
+			if installedAs == "" || release.Namespace == "" {
+				// Nowhere to compare its known CRDs; see inventory.CRDOwners.
+				continue
 			}
 			for _, name := range names {
 				owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
@@ -606,7 +611,8 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 }
 
 // fluxRenderInput is the context helm-controller renders the templates of a
-// Flux bundle's release in: the values its HelmRelease states, the name and
+// Flux bundle's release in: the values its HelmRelease states, as the whole
+// of .Values (the release's chart carries no values.yaml), the name and
 // version of the chart the bundle wrote for it, and Helm's default. reason is
 // set, with no input, for a release whose HelmRelease also takes values
 // through valuesFrom: helm-controller reads them from a ConfigMap or Secret
@@ -640,15 +646,12 @@ func fluxRenderInput(dir string, release *bundleinfo.Release, component string) 
 		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("failed to parse the Chart.yaml of release %s", release.Name), err)
 	}
-	// The bundler nests a component's values under its name, where its
-	// manifests read them.
-	componentValues, _ := values[component].(map[string]any)
 	return &manifest.RenderInput{
 		ComponentName: component,
 		Namespace:     release.Namespace,
 		ChartName:     chart.Name,
 		ChartVersion:  chart.Version,
-		Values:        componentValues,
+		RootValues:    values,
 		SprigDefault:  true,
 	}, "", nil
 }
