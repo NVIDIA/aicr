@@ -475,7 +475,7 @@ for what the check reads and what it cannot see.
 ### `overrides.inferenceGateway` on a componentRef
 
 **Surface:** recipe, overlay and mixin files, CLI, Go SDK ·
-**Deprecated in:** v1.7 · **Removed in:** v2.0.0
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
 
 A component declared itself as the recipe's inference gateway, for the
 `inference-gateway` conformance check and the performance validator's
