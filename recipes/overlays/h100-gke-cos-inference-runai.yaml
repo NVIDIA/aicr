@@ -124,15 +124,6 @@ spec:
           namespace: nvidia-nim
           name: k8s-nim-operator
 
-    # Ordering only -- the k8s-aibom ref and its values come from
-    # h100-gke-cos-inference. lws stays first until
-    # https://github.com/NVIDIA/aicr/issues/4468 removes the edge; v1.7.0
-    # discovers LeaderWorkerSet and NIMService installed after it starts.
-    - name: k8s-aibom
-      type: Helm
-      dependencyRefs:
-        - lws
-
     # Per-cluster inputs: the control plane URL and cluster UID are --set at
     # bundle time; the bootstrap token is declared with --dynamic and written
     # into cluster-values.yaml at install time. See
