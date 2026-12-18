@@ -2171,16 +2171,42 @@ func TestMake_UndeclaredDependencyErrors(t *testing.T) {
 	}
 }
 
-func TestMakeRejectsKartaOwnershipConflict(t *testing.T) {
+func TestMakeKartaOwnership(t *testing.T) {
 	t.Parallel()
 
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	workloadMap := recipe.ComponentRef{Name: "workload-map"}
+	workloadMap.ApplyRegistryDefaults(registry.Get(workloadMap.Name))
+	runai := recipe.ComponentRef{Name: "runai-cluster"}
+	runai.ApplyRegistryDefaults(registry.Get(runai.Name))
+
 	tests := []struct {
-		name     string
-		bundlers []string
+		name              string
+		bundlers          []string
+		customWorkloadMap *recipe.ComponentRef
 	}{
 		{name: "both owners"},
 		{name: "workload-map subset", bundlers: []string{"workload-map"}},
 		{name: "runai-cluster subset", bundlers: []string{"runai-cluster"}},
+		{
+			name:     "runai-cluster subset with unrelated chart named workload-map",
+			bundlers: []string{"runai-cluster"},
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				Source: "https://charts.example.com", Chart: "karta", Version: workloadMap.Version,
+			},
+		},
+		{
+			name:     "runai-cluster subset with local manifest named workload-map",
+			bundlers: []string{"runai-cluster"},
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				ManifestFiles: []string{"components/gpu-operator/manifests/talos-namespace.yaml"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2195,16 +2221,22 @@ func TestMakeRejectsKartaOwnershipConflict(t *testing.T) {
 				t.Fatalf("New() error = %v", err)
 			}
 			result := &recipe.RecipeResult{
-				APIVersion: "aicr.run/v1",
-				Kind:       "Recipe",
-				Criteria:   &recipe.Criteria{Service: "eks", Accelerator: "h100", Intent: "training"},
-				ComponentRefs: []recipe.ComponentRef{
-					{Name: "workload-map", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "karta", Version: "1.0.0"},
-					{Name: "runai-cluster", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "runai-cluster", Version: "1.0.0"},
-				},
+				APIVersion:      "aicr.run/v1",
+				Kind:            "Recipe",
+				Criteria:        &recipe.Criteria{Service: "eks", Accelerator: "h100", Intent: "training"},
+				ComponentRefs:   []recipe.ComponentRef{workloadMap, runai},
 				DeploymentOrder: []string{"workload-map", "runai-cluster"},
 			}
+			if tt.customWorkloadMap != nil {
+				result.ComponentRefs[0] = *tt.customWorkloadMap
+			}
 			_, err = b.Make(context.Background(), result, t.TempDir())
+			if tt.customWorkloadMap != nil {
+				if err != nil {
+					t.Errorf("Make() rejected the Run:ai subset: %v", err)
+				}
+				return
+			}
 			const conflict = "both install kartas.run.ai"
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, conflict)
 			if err != nil && strings.Count(err.Error(), conflict) > 1 {

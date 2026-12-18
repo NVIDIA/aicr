@@ -18,5 +18,52 @@ webhook:
   enabled: false
 exporter:
   enabled: true
+  rbac:
+    # List/watch the built-in Karta workload and child kinds from v0.4.1 and
+    # common controller owners. The chart grants Pods, Namespaces and Kartas
+    # separately. Extend this list for custom workloads and ownership chains.
+    workloadRules:
+      - apiGroups: [""]
+        resources: [replicationcontrollers, services]
+      - apiGroups: [agents.x-k8s.io]
+        resources: [sandboxes]
+      - apiGroups: [apps]
+        resources: [daemonsets, deployments, replicasets, statefulsets]
+      - apiGroups: [apps.kruise.io]
+        resources: [clonesets]
+      - apiGroups: [apps.nvidia.com]
+        resources: [nimcaches, nimservices]
+      - apiGroups: [argoproj.io]
+        resources: [rollouts]
+      - apiGroups: [batch]
+        resources: [cronjobs, jobs]
+      - apiGroups: [batch.volcano.sh]
+        resources: [jobs]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [httproutes]
+      - apiGroups: [grove.io]
+        resources: [podcliques, podcliquescalinggroups, podcliquesets]
+      - apiGroups: [inference.networking.k8s.io]
+        resources: [inferencepools]
+      - apiGroups: [jobset.x-k8s.io]
+        resources: [jobsets]
+      - apiGroups: [kubeflow.org]
+        resources: [mpijobs, pytorchjobs]
+      - apiGroups: [kueue.x-k8s.io]
+        resources: [workloads]
+      - apiGroups: [leaderworkerset.x-k8s.io]
+        resources: [leaderworkersets]
+      - apiGroups: [milvus.io]
+        resources: [milvuses]
+      - apiGroups: [nvidia.com]
+        resources: [dynamocomponentdeployments, dynamographdeployments]
+      - apiGroups: [ray.io]
+        resources: [rayclusters, rayjobs, rayservices]
+      - apiGroups: [scheduler.grove.io]
+        resources: [podgangs]
+      - apiGroups: [serving.knative.dev]
+        resources: [configurations, revisions, services]
+      - apiGroups: [serving.kserve.io]
+        resources: [inferenceservices, llminferenceservices]
   serviceMonitor:
     enabled: true

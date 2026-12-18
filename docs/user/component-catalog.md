@@ -3207,15 +3207,17 @@ The referenced values file enables the exporter and ServiceMonitor. NKTP
 discovers the monitor where NKTP is installed.
 
 **Privileges.** The chart binds a ClusterRole to the `dsx-workload-exporter`
-ServiceAccount in `karta-system`. By default, it grants cluster-wide list and
-watch access to all resources, including Secrets. Treat the ServiceAccount and
-the `karta-system` namespace as highly privileged. To narrow the grant, replace
-the wildcard entries in the chart's `exporter.rbac.workloadRules` with the API
-groups and resources the exporter needs to watch, including workload roots and
-their controller owners.
+ServiceAccount in `karta-system`. AICR's values replace the upstream wildcard
+grant with cluster-wide list and watch access to Pods, Namespaces, Kartas, and
+an explicit list of workload and controller resources. This grant excludes
+Secrets. Protect access to the ServiceAccount and its namespace. For custom
+workloads, keep the existing `exporter.rbac.workloadRules` entries and add the
+API groups and resources for their roots and controller owners. Helm replaces
+the list when you override it.
 
 It cannot be bundled with `runai-cluster`, which already provides Karta, because
-both charts install the same CRD.
+both charts install the same CRD. If you supply custom charts or manifests,
+ensure that only one component installs `kartas.run.ai`.
 
 ## Autoscaling on a workload metric
 
