@@ -94,7 +94,8 @@ repository and trusted refs.
 The dashboard shows only the configured bucket, and each deploy replaces
 the whole site. To switch buckets without losing history:
 
-1. Wait for in-flight ingest runs to finish.
+1. Wait for in-flight ingest runs to finish, and re-run any that failed,
+   so no run is left partly written.
 2. Copy the old bucket's runs into the new bucket's empty `results/`
    prefix, for example
    `gcloud storage rsync -r gs://OLD/results gs://NEW/results`.
@@ -105,11 +106,13 @@ Ingest replaces each run directory, the one that holds `meta.json`, as a
 unit, so a re-ingested run can have
 fewer phase reports than before. A copy into a `results/` prefix that
 already holds runs, such as when switching back or copying late arrivals,
-must keep that. Copy each run that exists in both buckets on its own with
+must keep that. For a run that exists in both buckets, compare the update
+times of the two `meta.json` objects (`gcloud storage ls -l`). If the
+source's is newer, copy the run on its own with
 `gcloud storage rsync -r --delete-unmatched-destination-objects gs://FROM/results/RUN gs://TO/results/RUN`,
-where `RUN` is that directory's path under `results/`,
-copy runs that exist only in the source, and leave runs that exist only in
-the destination alone. Configure DNS and the Pages custom domain before setting
+where `RUN` is that directory's path under `results/`; otherwise leave it
+alone. Copy runs that exist only in the source, and leave runs that exist
+only in the destination alone. Configure DNS and the Pages custom domain before setting
 `EVIDENCE_DASHBOARD_DOMAIN` to `lab.example.org`. The workflow does not
 provision resources, move historical evidence or change Pages settings.
 
@@ -127,8 +130,10 @@ Two jobs, neither holding the other's scope:
   artifact. It holds `id-token: write` (for GCS WIF) but **not** `pages: write`.
   Before authentication, both workflows fail when the reader and writer
   are the same account. After authentication, the build asks GCS whether
-  the reader can create, update or delete objects or change IAM on the
-  bucket, and fails if it can. The check sees bucket-level grants, not
+  the reader can create, update or delete objects, update the bucket,
+  create managed folders, or change IAM on the bucket or a managed folder,
+  and fails if it can. GCS answers only for the permissions named, so a
+  permission outside that list is not checked. The check sees bucket-level grants, not
   conditions scoped to an object prefix.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
   access to the evidence bucket.

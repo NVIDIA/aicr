@@ -17,9 +17,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/corroborate"
@@ -131,5 +133,18 @@ func TestParseAndRun(t *testing.T) {
 				t.Errorf("parseAndRun(%v) = %d, want %d", tt.args, got, tt.want)
 			}
 		})
+	}
+}
+
+// resolve supplies the same values at run time, so only -h shows a lost flag default.
+func TestUsageShowsLinkDefaults(t *testing.T) {
+	var usage strings.Builder
+	if got := parseAndRun(t.Context(), []string{"-h"}, &usage); got != 2 {
+		t.Fatalf("parseAndRun(-h) = %d, want 2", got)
+	}
+	for _, v := range []string{corroborate.LinkGitHub, corroborate.LinkDocs, corroborate.LinkInstall, corroborate.LinkCommitBase} {
+		if want := fmt.Sprintf("(default %q)", v); !strings.Contains(usage.String(), want) {
+			t.Errorf("usage lacks %s:\n%s", want, usage.String())
+		}
 	}
 }

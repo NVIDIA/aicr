@@ -303,6 +303,7 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 		{"shared as reader", read, provider, "github-actions@eidosx.iam.gserviceaccount.com", writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", ""},
 		{"malformed reader", write, provider, strings.ToUpper(reader), writer, "lab-results", "", "out/results/run gs://lab-results/results/run", "", ""},
 		{"reader can write", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.objects.delete"]}`},
+		{"reader can update bucket", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", `{"kind": "storage#testIamPermissionsResponse", "permissions": ["storage.managedFolders.setIamPolicy"]}`},
 		{"IAM check fails", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "fail"},
 		{"IAM unexpected response", read, provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_READ_SERVICE_ACCOUNT", "{}"},
 		{"provider URL", read, "https://iam.googleapis.com/" + provider, reader, writer, "lab-results", "lab.example.org", "", "EVIDENCE_WIF_PROVIDER", ""},
@@ -313,11 +314,14 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Stand-ins for the token, the IAM permission test and the sync.
-			script := `gcloud() { if [[ "$1" == auth ]]; then echo token; else echo "sync: $*"; fi; }
+			script := `gcloud() { if [[ "$1" == auth ]]; then echo tok-7f3a9c; else echo "sync: $*"; fi; }
 curl() {
-  local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update\&permissions=storage.buckets.setIamPolicy
+  local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update
+  q+=\&permissions=storage.buckets.setIamPolicy\&permissions=storage.buckets.update
+  q+=\&permissions=storage.managedFolders.create\&permissions=storage.managedFolders.setIamPolicy
+  [[ "$*" != *tok-7f3a9c* && " $* " == *" --max-time 30 "* && " $* " == *" --retry 3 "* ]] || return 22
   [[ " $* " == *" -fsS "* && " $* " == *" -K - "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
-  [[ "$(cat)" == 'header = "Authorization: Bearer token"' && "$GRANTED" != fail ]] || return 22
+  [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' && "$GRANTED" != fail ]] || return 22
   printf '%s' "$GRANTED"
 }
 ` + tt.script
@@ -339,6 +343,9 @@ curl() {
 			}
 			if err != nil || !strings.Contains(string(out), tt.wantSync) {
 				t.Fatalf("expected sync with %q, got %v: %s", tt.wantSync, err, out)
+			}
+			if tt.script == read && !strings.Contains(string(out), "::add-mask::tok-7f3a9c\n") {
+				t.Errorf("token not masked: %s", out)
 			}
 			if tt.domain != "" {
 				if data, err := os.ReadFile(filepath.Join(cmd.Dir, "_site", "CNAME")); err != nil || string(data) != tt.domain+"\n" {
