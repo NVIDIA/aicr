@@ -585,8 +585,8 @@ func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 
 	comps := []ManifestCRDs{
 		{Component: "agentgateway-crds", Namespace: "agentgateway-system", WithChart: true,
-			PreUnknown: "pre does not render", Post: []string{"late.example.io"}},
-		{Component: "loose", PostUnknown: "no namespace"},
+			Pre: []string{"static.example.io"}, PreUnknown: "pre does not render", Post: []string{"late.example.io"}},
+		{Component: "loose", Post: []string{"loose.example.io"}, PostUnknown: "no namespace"},
 	}
 	tests := []struct {
 		deployer    Deployer
@@ -594,16 +594,27 @@ func TestCRDOwnersReportsUnknownReleases(t *testing.T) {
 		wantUnknown []UnknownRelease
 	}{
 		{DeployerHelm,
-			[]CRDOwner{{Name: "late.example.io", Component: "agentgateway-crds",
-				Release: "agentgateway-crds-post", Namespace: "agentgateway-system"}},
+			[]CRDOwner{
+				// A CRD known in a phase that is also partly unknown is compared.
+				{Name: "static.example.io", Component: "agentgateway-crds",
+					Release: "agentgateway-crds-pre", Namespace: "agentgateway-system"},
+				{Name: "late.example.io", Component: "agentgateway-crds",
+					Release: "agentgateway-crds-post", Namespace: "agentgateway-system"},
+				// No namespace to compare loose.example.io in.
+			},
 			[]UnknownRelease{
 				{Component: "agentgateway-crds", Release: "agentgateway-crds-pre", Namespace: "agentgateway-system",
 					Reason: "pre does not render"},
 				{Component: "loose", Release: "loose", Reason: "no namespace"},
 			}},
 		{DeployerFlux,
-			[]CRDOwner{{Name: "late.example.io", Component: "agentgateway-crds",
-				Release: "agentgateway-system-agentgateway-crds-post", Namespace: "agentgateway-system"}},
+			[]CRDOwner{
+				{Name: "static.example.io", Component: "agentgateway-crds",
+					Release: "agentgateway-system-agentgateway-crds-pre", Namespace: "agentgateway-system"},
+				{Name: "late.example.io", Component: "agentgateway-crds",
+					Release: "agentgateway-system-agentgateway-crds-post", Namespace: "agentgateway-system"},
+				// No release to compare loose.example.io with.
+			},
 			[]UnknownRelease{
 				{Component: "agentgateway-crds", Release: "agentgateway-system-agentgateway-crds-pre",
 					Namespace: "agentgateway-system", Reason: "pre does not render"},

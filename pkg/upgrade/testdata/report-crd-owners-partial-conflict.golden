@@ -19,9 +19,9 @@ CRD OWNERS (advisory)
   names another release, or none, has to change hands before the target owns
   it. Advisory only: this never changes the exit code.
 
-  Partly checked. The CRDs these releases install from manifest files are
-  unknown, so what follows covers only the others. Resolve each reason and run
-  the check again before you act on it:
+  Partly checked. Not all the CRDs these releases install from manifest files
+  are known, so what follows covers only those that are. Resolve each reason
+  and run the check again before you act on it:
 
     loose, release unknown: component loose sets no namespace
 

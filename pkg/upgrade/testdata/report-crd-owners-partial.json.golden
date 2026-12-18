@@ -13,7 +13,7 @@
   },
   "crdOwners": {
     "checked": false,
-    "reason": "the CRDs some releases install from manifest files are unknown, so the check covers only the others; each one is listed under unchecked with its reason",
+    "reason": "not all the CRDs some releases install from manifest files are known, so the check covers only those that are; each such release is listed under unchecked with its reason",
     "expected": 3,
     "installed": 1,
     "findings": [
