@@ -543,7 +543,13 @@ Recipe resolution copies the declaration onto the component's `componentRef`.
 An overlay can set `inferenceGateway` on the ref, with the same fields, for
 example to point agentgateway at another Gateway name or data plane; each field
 the ref leaves out comes from the registry entry, so `gateway: edge-gateway`
-alone keeps agentgateway's `gatewayClass`. The declaration is not a chart value, so a
+alone keeps agentgateway's `gatewayClass`. That works only where the overlay
+chain itself declares the component. Most inference recipes take agentgateway
+from the `platform-inference` mixin, and once an overlay names the component,
+resolution refuses the mixin's ref to it, as the `agentgateway-crds` paragraph
+below also notes. For such a recipe, change the declaration in a `--data`
+copy of the component's full registry entry instead (see
+[`registry.yaml` is required](#registryyaml-is-required)). The declaration is not a chart value, so a
 chart with a strict values schema can carry it. The Gateway's namespace is the
 component's resolved namespace (its `componentRef.namespace`, else the registry
 `defaultNamespace`; a Kustomize component has no registry default and must set

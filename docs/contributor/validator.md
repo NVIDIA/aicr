@@ -362,7 +362,7 @@ tolerations do not apply to it. The Dynamo path records the existing
 `DynamoGraphDeployment` conditions as an observation and creates no CR.
 
 `inference-gateway` reads the recipe's Gateway once (profile from
-`pkg/validator/v1.ResolveInferenceGatewayProfile`) and hands it to the
+`pkg/validator/v1.ResolveInputInferenceGatewayProfile`) and hands it to the
 data-plane, exposure and traffic steps. The traffic phase
 (`validators/conformance/inference_gateway_traffic.go`) mirrors the upstream
 `TestGatewayAPIInference` with one difference: the HTTPRoute attaches to the
@@ -917,16 +917,19 @@ stops the run before the validator prepares the cluster
 or launches a Job. Without `--snapshot`, `aicr validate` has already run its
 snapshot agent by then.
 
-A listed check fails with `INVALID_REQUEST` when it needs a derived value and
-the input predates the version that carries it or lacks its entry. It never
-falls back to the catalog built into its image. An NCCL check needs the
+A listed check that reads `catalog` fails with `INVALID_REQUEST` when it
+needs a derived value and the input predates the version that carries it or
+lacks its entry. It never falls back to the catalog built into its image.
+`inference-gateway` and `inference-perf` read no `catalog`: given an input
+without the registry fill, they recognize agentgateway by name, as the
+version 4 entry above describes, and give a verdict rather than fail. An NCCL check needs the
 catalog pin only when it has to self-install Trainer and neither the recipe
 nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. It also completes the inference gateway declarations of the input's
+that read `catalog` fail. It also completes the inference gateway declarations of the input's
 `componentRefs` from the selected registry (`recipe.FillInferenceGateways`),
 as `aicr validate` does for a recipe written before they existed. Such a
 controller credits a Job's verdict itself: the orchestrator's withholding
@@ -1396,7 +1399,7 @@ be set from the catalog or a `--data` overlay:
 | `AICR_SANDBOX_RUNTIME_CLASS` | `workload-sandboxing` | Names the sandboxed `RuntimeClass` to test instead of auto-detecting one by the gVisor/Kata keywords (the upstream `-sandbox-runtime-class` flag); a name the cluster has no class for fails the check with `ErrCodeInvalidRequest`. |
 | `AICR_SANDBOX_PROBE_IMAGE` | `workload-sandboxing` | Replaces the vanilla probe image (`docker.io/library/ubuntu:22.04`, not rewritten by `AICR_VALIDATOR_IMAGE_REGISTRY`) with a full reference for mirrors; the image must provide a POSIX `/bin/sh`, `uname`, `cat`, `ls`, `wc`, `head`, `awk` and `tr` for the probe script; the probe pods carry the `--image-pull-secret` Secrets copied into the per-run namespace, as every probe pod in this package does. |
 | `AICR_INFERENCE_PERF_NO_CLEANUP` | `inference-perf` | When true (`strconv.ParseBool`), leaves the per-run namespace in place for inspection; forwarded as `1`. |
-| `AICR_REQUIRE_SCOPED_INFERENCE_GATEWAY` | `inference-gateway` | When truthy, the check fails if the gateway is open to the internet. What is assessed follows the declared `dataPlane`, not whether the controller runs a Service: with `service-endpoints` (the default), the proxy `LoadBalancer`'s `spec.loadBalancerSourceRanges` is empty or includes an any-source CIDR (`0.0.0.0/0` or `::/0`); with `gateway-address`, Service source ranges are not read at all, and the check fails when a Gateway status address is public, or is a `Hostname` or an unspecified address (`0.0.0.0`, `::`) the check cannot classify (a Gateway with no `status.addresses` at all fails the data-plane step in every mode, before exposure is assessed). Default (unset): the open exposure is recorded and warned but the check still passes. Which gateway is assessed, and how, comes from the recipe's inference gateway profile (`pkg/validator/v1.ResolveInferenceGatewayProfile`; see [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)). |
+| `AICR_REQUIRE_SCOPED_INFERENCE_GATEWAY` | `inference-gateway` | When truthy, the check fails if the gateway is open to the internet. What is assessed follows the declared `dataPlane`, not whether the controller runs a Service: with `service-endpoints` (the default), the proxy `LoadBalancer`'s `spec.loadBalancerSourceRanges` is empty or includes an any-source CIDR (`0.0.0.0/0` or `::/0`); with `gateway-address`, Service source ranges are not read at all, and the check fails when a Gateway status address is public, or is a `Hostname` or an unspecified address (`0.0.0.0`, `::`) the check cannot classify (a Gateway with no `status.addresses` at all fails the data-plane step in every mode, before exposure is assessed). Default (unset): the open exposure is recorded and warned but the check still passes. Which gateway is assessed, and how, comes from the recipe's inference gateway profile (`pkg/validator/v1.ResolveInputInferenceGatewayProfile`; see [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)). |
 | `AICR_NCCL_RUNTIME_IMAGE` | `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net`, `nccl-all-reduce-bw-nvls` | Overrides the NCCL launcher/worker image baked into the per-platform TrainingRuntime templates; a malformed reference fails closed in the pod. |
 | `AICR_DRIVER_RUNTIME_IMAGE` | `driver-runtime-management` | Replaces the vanilla probe image (`docker.io/library/ubuntu:22.04`, not rewritten by `AICR_VALIDATOR_IMAGE_REGISTRY`) with a full reference for mirrors; the image must ship no accelerator driver or tools (finding them inside is what the check proves) and must provide a POSIX `/bin/sh`, `head` and `tr` for the probe script. |
 
@@ -2346,7 +2349,7 @@ run-to-run TTFT fluctuation (see NVIDIA/aicr#1192):
   over ZMQ; the KV router consumes them end-to-end with no NATS relay.
   Least-loaded routing does not consume those events.
   The `inference-routing-mode` recipe input defaults to `dynamo-router`; set
-  `gateway-epp` to validate the GAIE/EPP path through the recipe's inference gateway (agentgateway by default) with worker
+  `gateway-epp` to validate the GAIE/EPP path through the recipe's inference gateway (agentgateway in the shipped recipes) with worker
   frontend sidecars in direct mode. The direct-mode sidecars honor EPP routing
   headers; they do not relay KV events.
 - **The AIPerf load generator co-locates with the GPU workers, but that is not

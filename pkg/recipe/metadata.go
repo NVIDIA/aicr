@@ -251,8 +251,8 @@ type ComponentRef struct {
 	HealthCheckSkip bool `json:"healthCheckSkip,omitempty" yaml:"healthCheckSkip,omitempty"`
 
 	// InferenceGateway declares this component as the recipe's inference
-	// gateway. ApplyRegistryDefaults fills it from the registry entry when
-	// the ref carries none.
+	// gateway. ApplyRegistryDefaults fills each field the ref leaves empty
+	// from the registry entry.
 	InferenceGateway *InferenceGatewayConfig `json:"inferenceGateway,omitempty" yaml:"inferenceGateway,omitempty"`
 }
 
