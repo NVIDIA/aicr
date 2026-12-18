@@ -86,9 +86,13 @@ there looking authoritative.
 
 | Verdict | Means | Requires |
 |---|---|---|
-| `safe` | Upgrade in place. Nothing for the operator to do. | `verifiedBy`, and **no** steps |
+| `safe` | Upgrade in place. No migration steps. | `verifiedBy`, and **no** steps |
 | `manual` | The operator must do something first, or the upgrade breaks. | At least one step, for every deployer |
 | `blocked` | Do not make this jump in one step. Stop at an intermediate version. | At least one step, for every deployer |
+
+If a `safe` upgrade needs a check before applying it, put the check in
+`precondition`. Keep `summary` for what changes. This lets `aicr upgrade-check`
+and `kubectl aicr describe` show the check separately from the summary.
 
 **Your `blocked` steps do get shown.** `blocked` requires steps for the same
 reason `manual` does: the verdict says "not in one step", and the steps are you
