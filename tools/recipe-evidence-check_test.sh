@@ -196,11 +196,12 @@ expect "an unrelated rename orphans the pointer" "${OTHER}/log.txt" 'Orphan evid
 # signed over the hydrated overlay; UAT-lane evidence is signed over the bundle's
 # recipe.yaml. A row is current when the signed digest equals either one.
 
-# new_repo_edit <dir> <name> [profile] [extra]: an overlay and its evidence
-# pointer under one name, plus an unprofiled second pointer when extra is set;
-# the head commit edits the overlay so the recipe is affected.
+# new_repo_edit <dir> <name> [profile] [extra] [extra-profile]: an overlay and
+# its evidence pointer under one name, plus a second pointer when extra is set,
+# recorded with extra-profile if given; the head commit edits the overlay so the
+# recipe is affected.
 new_repo_edit() {
-    local dir="$1" name="$2" profile="${3:-}" extra="${4:-}"
+    local dir="$1" name="$2" profile="${3:-}" extra="${4:-}" extra_profile="${5:-}"
     mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${name}/source-a"
     (
         cd "${dir}" || exit 1
@@ -215,6 +216,9 @@ new_repo_edit() {
         fi
         if [[ -n "${extra}" ]]; then
             printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-bbbb.yaml"
+        fi
+        if [[ -n "${extra_profile}" ]]; then
+            printf 'profile: %s\n' "${extra_profile}" >>"recipes/evidence/${name}/source-a/sha256-bbbb.yaml"
         fi
         git add -A && git commit -q -m base
         printf '# touched\n' >>"recipes/overlays/${name}.yaml"
@@ -373,6 +377,20 @@ TWO_OVERLAY_PROBES="${TMP}/two-overlay-probes"
 new_two_overlays "${TWO_OVERLAY_PROBES}" gpuStack=a gpuStack=default
 STUB_PER_OVERLAY=1 STUB_UNPROFILED_FAIL_FOR=site-x run_ok "${TWO_OVERLAY_PROBES}"
 expect "the next overlay's default-profile pointer still uses the bundle" "${TWO_OVERLAY_PROBES}/report.md" '^\| `site-y` .*matches \(bundle digest\)'
+
+# A failed default probe is remembered, so a second profiled pointer of the
+# same overlay does not run it again.
+PROBE_ONCE="${TMP}/probe-once"
+new_repo_edit "${PROBE_ONCE}" site-x gpuStack=a extra gpuStack=b
+STUB_LOG="${PROBE_ONCE}/calls.log" STUB_UNPROFILED_FAIL=1 STUB_SIGNED=sha256:profiled run_ok "${PROBE_ONCE}"
+probes=$(grep -cE '^evidence digest -r [^ ]*site-x\.yaml$' "${PROBE_ONCE}/calls.log")
+if [[ "${probes}" == 1 ]]; then
+    echo "ok   a failed default probe runs once per overlay"
+else
+    echo "FAIL a failed default probe runs once per overlay: ${probes} unprofiled digest calls" >&2
+    sed 's/^/    /' "${PROBE_ONCE}/calls.log" >&2
+    failures=$((failures + 1))
+fi
 
 # A failed default probe for a profiled pointer does not hide the warning
 # for an unprofiled pointer of the same overlay that runs after it.
