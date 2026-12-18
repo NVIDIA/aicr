@@ -86,7 +86,7 @@ async function renderer(index, series) {
   assert.deepEqual(requests, ['data/index.json']);
   assert.ok(!elements['landing-host'].innerHTML.includes('error-banner'));
   // Lexically declared state lives in the VM, not on the global object.
-  const view = vm.runInContext('({esc, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding, renderMatrix, openTimeSeries, renderTip})', context);
+  const view = vm.runInContext('({esc, commitRow, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding, renderMatrix, openTimeSeries, renderTip})', context);
   return { context: view, elements };
 }
 function fixture(service, displayName, populated = false) {
@@ -101,6 +101,34 @@ function fixture(service, displayName, populated = false) {
 function markup(element) {
   return element.innerHTML + element.children.map(markup).join('') + (element.part ? markup(element.part) : '');
 }
+
+test('alternate deployment uses independent project and commit links', async () => {
+  const links = {
+    github: 'https://project.example.org/',
+    docs: 'https://docs.example.org/start',
+    install: 'curl -fsSL https://get.example.org | sh',
+    commitBase: 'https://git.example.org/team/repo/-/commit/',
+  };
+  const { context, elements } = await renderer({ ...fixture('eks'), meta: { links } });
+  const [install, docs, project] = elements['header-links'].children;
+  assert.equal(install.children[1].textContent, links.install);
+  assert.equal(docs.attributes.href, links.docs);
+  assert.equal(project.attributes.href, links.github);
+  assert.ok(context.commitRow('abc12345').includes('href="https://git.example.org/team/repo/-/commit/abc12345"'));
+  assert.equal(context.commitRow('not-a-sha'), '');
+});
+
+test('commit links support legacy indexes and reject non-web targets', async () => {
+  const links = { github: 'https://github.com/NVIDIA/aicr' };
+  const { context } = await renderer({ ...fixture('eks'), meta: { links } });
+  assert.ok(context.commitRow('abc1234').includes('href="https://github.com/NVIDIA/aicr/commit/abc1234"'));
+  links.github = 'https://github.com/NVIDIA/aicr/';
+  assert.ok(context.commitRow('abc1234').includes('href="https://github.com/NVIDIA/aicr/commit/abc1234"'));
+  links.commitBase = 'javascript:alert(1)';
+  assert.equal(context.commitRow('abc1234'), '');
+  links.commitBase = 'https://git.example.org/a"b/';
+  assert.ok(context.commitRow('abc1234').includes('href="https://git.example.org/a&quot;b/abc1234"'));
+});
 
 for (const [name, id, displayName] of [
   ['full name', 'eks', 'Amazon Elastic Kubernetes Service'],

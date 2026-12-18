@@ -1328,7 +1328,7 @@ let SRC_LATEST_WHEN = {};   // §8: signer-id-hash -> newest "when" string, for 
 let DATA = { recipes: [] };
 let TREE = [];
 let CRITERIA_VALUES = {};
-let META = {};   // index.meta: { links:{install,docs,github}, counts:{recipes,csps,sources}, generatedAt }
+let META = {};   // index.meta: { links:{install,docs,github,commitBase}, counts:{recipes,csps,sources}, generatedAt }
 let RECIPE_BY_NAME = {};
 let COORD_TO_IDX = {};       // "group/dashboard/tab" -> DATA.recipes index (hash routing)
 
@@ -3254,12 +3254,15 @@ function evidenceRows(ref){
   );
 }
 // The commit becomes an href, so it must be a bare lowercase hex SHA.
-const AICR_COMMIT_URL = "https://github.com/NVIDIA/aicr/commit/";
 function isCommit(c){ return typeof c === "string" && /^[0-9a-f]{7,40}$/.test(c); }
 function commitRow(c){
   if (!isCommit(c)) return "";
+  // Older indexes supplied only the GitHub repository URL.
+  const links = META.links || {};
+  const base = links.commitBase ?? `${String(links.github).replace(/\/+$/, "")}/commit/`;
+  if (typeof base !== "string" || !/^https?:\/\//i.test(base)) return "";
   return `<div class="tt-row"><span class="tt-k">commit</span>` +
-    `<a class="tt-commit mono" href="${AICR_COMMIT_URL}${c}" target="_blank" rel="noopener noreferrer" title="${c}">${c.slice(0, 7)}</a></div>`;
+    `<a class="tt-commit mono" href="${esc(base)}${c}" target="_blank" rel="noopener noreferrer" title="${c}">${c.slice(0, 7)}</a></div>`;
 }
 function renderTip(el){
   tooltip._copy = null;

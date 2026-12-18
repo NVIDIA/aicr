@@ -24,12 +24,9 @@
 # a separate surface; this is the only workflow that deploys to GitHub Pages.)
 #
 # Identity & fork safety, per hippo:reviewer-cicd norms:
-#   - The build job authenticates to GCS with a READ-ONLY identity (objectViewer
-#     only) impersonated through the existing github-actions-pool federation. It
-#     is NOT the GP2 write/publish SA and NOT the shared project-wide SA. GP3
-#     provisions the dedicated read SA; the name is overridable via the
-#     EVIDENCE_READ_SERVICE_ACCOUNT repo var so it can be retargeted without a
-#     code change.
+#   - The build job impersonates a dedicated evidence reader through WIF.
+#     Grant it only objectViewer on the evidence bucket. See
+#     docs/contributor/evidence-dashboard-publish.md for repository variables.
 #   - Every job is gated to the canonical repo, so a fork PR never obtains GCS
 #     credentials or Pages write.
 #   - The credentialed build job (id-token for GCS WIF) is separate from the
@@ -69,13 +66,37 @@ jobs:
       contents: read
       id-token: write  # GCS Workload Identity Federation only
     env:
-      GCP_WIF_PROVIDER: "projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider"
-      # Read-only (objectViewer) SA, scoped to the evidence bucket by
-      # infra/uat-gcp-account/evidence-dashboard.tf. Deliberately NOT the shared
-      # github-actions@eidosx SA and NOT the GP2 evidence-publish writer.
-      GCS_READ_SERVICE_ACCOUNT: "evidence-read@eidosx.iam.gserviceaccount.com"
-      BUCKET: "aicr-testgrid-staging"
+      GCP_WIF_PROVIDER: ${{ vars.EVIDENCE_WIF_PROVIDER || 'projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider' }}
+      GCS_READ_SERVICE_ACCOUNT: ${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}
+      EVIDENCE_WRITER: ${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}
+      BUCKET: ${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}
+      DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}
     steps:
+      - name: Check evidence destination
+        run: |
+          set -euo pipefail
+          if [[ ! "$BUCKET" =~ ^[a-z0-9][a-z0-9._-]+[a-z0-9]$ ]]; then
+            echo "::error::EVIDENCE_BUCKET must be a bare bucket name"
+            exit 1
+          fi
+          if [[ ! "$GCP_WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]; then
+            echo "::error::EVIDENCE_WIF_PROVIDER must be a full provider resource name"
+            exit 1
+          fi
+          account='^[a-z][a-z0-9-]*@[a-z0-9-]+\.iam\.gserviceaccount\.com$'
+          # The shared UAT account holds project-wide storage admin, so it never reads.
+          if [[ ! "$GCS_READ_SERVICE_ACCOUNT" =~ $account || ! "$EVIDENCE_WRITER" =~ $account ||
+                "$GCS_READ_SERVICE_ACCOUNT" == "$EVIDENCE_WRITER" ||
+                "$GCS_READ_SERVICE_ACCOUNT" == github-actions@eidosx.iam.gserviceaccount.com ]]; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT must be a service account email other than the ingest writer and the shared UAT account"
+            exit 1
+          fi
+          label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+          if [[ ! "$DASHBOARD_DOMAIN" =~ ^${label}(\.${label})+$ ]]; then
+            echo "::error::EVIDENCE_DASHBOARD_DOMAIN must be a hostname"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -103,6 +124,31 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db  # v3.0.1
 
+      # The reader is configurable, so ask IAM rather than trust its name.
+      - name: Check reader cannot write
+        run: |
+          set -euo pipefail
+          token="$(gcloud auth print-access-token)"
+          echo "::add-mask::${token}"
+          # testIamPermissions answers only for the permissions named here.
+          query='permissions=storage.objects.create&permissions=storage.objects.delete&permissions=storage.objects.update'
+          query+='&permissions=storage.objects.setIamPolicy&permissions=storage.buckets.delete'
+          query+='&permissions=storage.buckets.setIamPolicy&permissions=storage.buckets.update'
+          query+='&permissions=storage.managedFolders.create&permissions=storage.managedFolders.delete'
+          query+='&permissions=storage.managedFolders.setIamPolicy'
+          # The header goes through stdin so the token stays out of the process list.
+          if ! granted="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+                curl -fsS --max-time 30 --retry 3 --retry-delay 2 -K - \
+                  "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?${query}")"; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT permission check on gs://${BUCKET} failed"
+            exit 1
+          fi
+          # A response with no permissions omits the key; anything else fails closed.
+          if [[ "$granted" != *'"storage#testIamPermissionsResponse"'* || "$granted" == *'"permissions"'* ]]; then
+            echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT can write gs://${BUCKET} or change its IAM; grant it only roles/storage.objectViewer"
+            exit 1
+          fi
+
       - name: Sync evidence tree from GCS
         run: |
           set -euo pipefail
@@ -113,6 +159,11 @@ jobs:
           gcloud storage rsync -r "gs://${BUCKET}/results" evidence/results
 
       - name: Generate site (with determinism gate)
+        env:
+          PROJECT_URL: ${{ vars.EVIDENCE_PROJECT_URL }}
+          DOCS_URL: ${{ vars.EVIDENCE_DOCS_URL }}
+          INSTALL_COMMAND: ${{ vars.EVIDENCE_INSTALL_COMMAND }}
+          COMMIT_BASE_URL: ${{ vars.EVIDENCE_COMMIT_BASE_URL }}
         run: |
           set -euo pipefail
           # Two independent builds from the same inputs must be byte-identical
@@ -125,23 +176,26 @@ jobs:
           # loader (pkg/corroborate) delegates to the shared
           # pkg/evidence/allowlist parser, so it reads the canonical
           # identityPattern/source schema directly (#1505).
-          ./bin/corroborate -in evidence -out _site \
+          options=(
             -allowlist recipes/evidence/allowlist.yaml
-          ./bin/corroborate -in evidence -out _site_check \
-            -allowlist recipes/evidence/allowlist.yaml
+            -project-url "$PROJECT_URL"
+            -docs-url "$DOCS_URL"
+            -install-command "$INSTALL_COMMAND"
+            -commit-base-url "$COMMIT_BASE_URL"
+          )
+          ./bin/corroborate -in evidence -out _site "${options[@]}"
+          ./bin/corroborate -in evidence -out _site_check "${options[@]}"
           if ! diff -r _site _site_check; then
             echo "::error::corroborate output is not reproducible (determinism gate failed)"
             exit 1
           fi
           rm -rf _site_check
 
-      # Reassert the custom domain on every publish. With the GitHub Actions
-      # source the domain set in repo settings is authoritative, but a deploy
-      # whose artifact omits CNAME can silently clear it; writing the file makes
-      # the domain self-healing. Placed AFTER the determinism diff so the extra
-      # file never trips the byte-identical gate above.
+      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
+      # settings is authoritative. The file records the intended host. Placed
+      # AFTER the determinism diff so the extra file never trips the gate above.
       - name: Assert custom domain
-        run: echo 'validation.aicr.run' > _site/CNAME
+        run: printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
@@ -158,9 +212,9 @@ jobs:
   deploy:
     name: Deploy to Pages
     needs: build
-    # Publish only from main. A workflow_dispatch run on a non-main branch still
-    # builds (a credential-free preview of the generator output), but must never
-    # overwrite the single live Pages site with a branch build.
+    # Publish only from main. With the default provider a branch dispatch fails
+    # at GCP authentication and a tag dispatch builds; neither may overwrite the
+    # single live Pages site.
     if: github.repository == 'nvidia/aicr' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
