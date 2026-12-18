@@ -116,7 +116,10 @@ func (h helmCLI) list(ctx context.Context) ([]helmRelease, error) {
 func (h helmCLI) uninstall(ctx context.Context, rel helmRelease) error {
 	_, err := h.exec(ctx, defaults.ClusterCleanupHelmUninstallTimeout+defaults.K8sCleanupTimeout,
 		"uninstall", rel.Name, "--namespace", rel.Namespace,
-		"--wait", "--timeout", defaults.ClusterCleanupHelmUninstallTimeout.String())
+		"--wait", "--timeout", defaults.ClusterCleanupHelmUninstallTimeout.String(),
+		// Without --debug, helm prints only the outcome of a failed uninstall,
+		// not its cause.
+		"--debug")
 	return err
 }
 
