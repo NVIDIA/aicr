@@ -116,6 +116,7 @@ spec:
                 - -c
                 - export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/usr/local/nvidia/lib64"; exec python3 -m dynamo.vllm "$@"
                 - dynamo.vllm
+              # --gpu-memory-utilization is appended from Go when the recipe sets inference-gpu-memory-utilization.
               args:
                 - --model
                 - "${MODEL}"
