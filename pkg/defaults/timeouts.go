@@ -265,8 +265,17 @@ const (
 		ValidatorWorkloadNamespaceCleanupTimeout
 )
 
-// StaticValidationTimeout bounds a complete static recipe validation run.
-const StaticValidationTimeout = 30 * time.Second
+// Whole-catalog recipe timeouts bound reading and decoding every embedded and
+// external catalog file; the reads inside have no deadline of their own.
+// ArtifactCompositionTimeout bounds composing the catalog with an artifact
+// inventory. StaticValidationTimeout bounds a complete static recipe
+// validation run, including reading its input and any composition it runs.
+// Composition alone ran past 30 seconds under the race detector on a loaded
+// CI runner.
+const (
+	StaticValidationTimeout    = 2 * time.Minute
+	ArtifactCompositionTimeout = 2 * time.Minute
+)
 
 // Health computation timeouts.
 const (
