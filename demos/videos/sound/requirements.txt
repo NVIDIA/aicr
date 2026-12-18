@@ -19,7 +19,7 @@ colorlog==6.12.0
 csvw==4.2.0
 dlinfo==2.0.0
 espeakng-loader==0.2.4
-flatbuffers==25.12.19
+flatbuffers==26.12.11
 isodate==0.7.2
 joblib==1.6.0
 jsonschema==4.26.0
