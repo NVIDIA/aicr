@@ -86,9 +86,20 @@ there looking authoritative.
 
 | Verdict | Means | Requires |
 |---|---|---|
-| `safe` | Upgrade in place. Nothing for the operator to do. | `verifiedBy`, and **no** steps |
+| `safe` | Upgrade in place. No migration steps. | `verifiedBy`, and **no** steps |
 | `manual` | The operator must do something first, or the upgrade breaks. | At least one step, for every deployer |
 | `blocked` | Do not make this jump in one step. Stop at an intermediate version. | At least one step, for every deployer |
+
+If a `safe` upgrade needs a check before applying it, put the check in
+`precondition`. Keep `summary` for what changes. This lets `aicr upgrade-check`
+show the check separately from the summary.
+
+A move shows only the `summary` and `precondition` of the record it ends on. A
+jump across consecutive `safe` records ends on the last of them, and a record
+whose `skips` lists a boundary stands in for that boundary's record, so an
+earlier record's check does not appear. When a jump can pass a check this way,
+repeat the check, worded for the versions it applies to, in the `precondition`
+of each record that jump can end on.
 
 **Your `blocked` steps do get shown.** `blocked` requires steps for the same
 reason `manual` does: the verdict says "not in one step", and the steps are you
@@ -222,8 +233,9 @@ Weight it by verdict:
 - **`manual` or `blocked`:** name the breakage and its mechanism, tightly. The
   reader needs enough to understand why the steps exist and what happens if they
   skip them. One or two sentences.
-- **`safe`:** shorter still. There is nothing to act on, so say what moved and
-  stop. `verifiedBy` is carrying the weight here, not the prose.
+- **`safe`:** shorter still. There are no steps, so say what moved and stop;
+  a check to confirm first goes in `precondition`. `verifiedBy` is carrying the
+  weight here, not the prose.
 
 **Link to the component's own documentation.** That is what `references` is for,
 and it is the right home for the detail the summary deliberately leaves out:

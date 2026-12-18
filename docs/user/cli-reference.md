@@ -1976,7 +1976,7 @@ Findings **never change the exit code**. A kind the cluster does not serve is re
 
 | Verdict | Meaning | Fails a strict run |
 |---------|---------|--------------------|
-| `safe` | Upgrade in place. Nothing to do. | no |
+| `safe` | Upgrade in place. No steps; confirm the `PRECONDITION` first when the row shows one. | no |
 | `manual` | Operator steps are required first. | yes |
 | `blocked` | Do not make this jump in one step. The report names the boundary it stops at. | yes |
 | `unknown` | No record covers this transition. A gap in the **data**. | yes |
