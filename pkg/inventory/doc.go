@@ -117,10 +117,9 @@
 // a record that goes missing reads as a component being installed for the
 // first time. It is not owed to the rest of the cluster: another team's Argo
 // Application with no destination namespace, or a Helm record written in a
-// storage format this build cannot read, are well-formed for their own
-// purposes, and failing an upgrade check on them would be this package's bug.
-// The rule is that a record which cannot affect the comparison cannot fail it
-// either.
+// storage format this build cannot read, are valid for their own purposes,
+// and failing an upgrade check on them would be this package's bug. The rule
+// is that a record which cannot affect the comparison cannot fail it either.
 //
 // A component's name is not the name the cluster stores it under. Only helm,
 // helmfile and terraform install under the component's own name; Flux composes

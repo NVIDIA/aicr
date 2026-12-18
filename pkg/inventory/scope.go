@@ -61,7 +61,7 @@ const (
 // default both readers list cluster-wide, so they see every Helm release and
 // every Argo CD Application in the cluster, most of which belong to no component this
 // project knows: another team's Application with no spec.destination.namespace
-// is well-formed for its own purposes, and a release record in a format this
+// is valid for its own purposes, and a release record in a format this
 // build cannot read is only a problem if something reads it. Validating those
 // strictly would let one foreign record fail a run it has nothing to do with.
 //
