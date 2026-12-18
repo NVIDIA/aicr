@@ -606,7 +606,17 @@ func TestRunPhaseCanceledDuringDeploy(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cs := fake.NewSimpleClientset()
-	cs.PrependReactor("patch", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		// Persist the Job but lose the apply response. Cleanup must recover
+		// its identity using the detached context before requesting deletion.
+		var j batchv1.Job
+		if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &j); err != nil {
+			t.Fatal(err)
+		}
+		j.UID = "interrupted-apply"
+		if err := cs.Tracker().Add(&j); err != nil {
+			t.Fatal(err)
+		}
 		cancel()
 		return true, nil, context.Canceled
 	})

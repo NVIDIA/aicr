@@ -16,6 +16,7 @@ package job
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"strings"
 	"sync"
@@ -673,6 +674,96 @@ func TestCleanupJob(t *testing.T) {
 	}
 	if job.DeletionTimestamp == nil {
 		t.Error("Job should have a deletionTimestamp after CleanupJob")
+	}
+}
+
+func TestCleanupJobPreservesReplacement(t *testing.T) {
+	ns := createUniqueNamespace(t)
+	ctx := t.Context()
+	d := NewDeployer(Config{Clientset: testClientset, Namespace: ns, RunID: "run1", Entry: testEntry()})
+	original := deployAndGet(t, d)
+	jobs := testClientset.BatchV1().Jobs(ns)
+	background := metav1.DeletePropagationBackground
+	if err := jobs.Delete(ctx, original.Name, metav1.DeleteOptions{PropagationPolicy: &background}); err != nil {
+		t.Fatal(err)
+	}
+	// Retain even the run labels and template. Kubernetes assigns a new UID.
+	replacement, err := jobs.Create(ctx, &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: original.Name, Labels: original.Labels},
+		Spec:       batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: original.Spec.Template.Spec}},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement.UID == original.UID {
+		t.Fatal("expected a new Job UID")
+	}
+	if err = d.CleanupJob(ctx); !apierrors.IsConflict(err) {
+		t.Errorf("cleanup of a replaced Job should return a UID conflict, got %v", err)
+	}
+	got, err := jobs.Get(ctx, original.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UID != replacement.UID || got.DeletionTimestamp != nil {
+		t.Error("cleanup touched the replacement Job")
+	}
+}
+
+func TestCleanupJobAfterInterruptedApply(t *testing.T) {
+	for _, tc := range []string{"persisted", "different attempt", "absent", "read failed"} {
+		t.Run(tc, func(t *testing.T) {
+			cs := fake.NewSimpleClientset()
+			d := NewDeployer(Config{Clientset: cs, Namespace: "checks", RunID: "run1", Entry: testEntry()})
+			cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				if tc == "read failed" || tc == "absent" {
+					return true, nil, context.Canceled
+				}
+				var j batchv1.Job
+				if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &j); err != nil {
+					t.Fatal(err)
+				}
+				j.UID = "persisted-uid"
+				if tc == "different attempt" {
+					j.Spec.Template.Spec.Containers[0].Env = nil
+				}
+				if err := cs.Tracker().Add(&j); err != nil {
+					t.Fatal(err)
+				}
+				return true, nil, context.Canceled
+			})
+			if tc == "read failed" {
+				cs.PrependReactor("get", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("temporarily unavailable")
+				})
+			}
+			if err := d.DeployJob(t.Context()); err == nil {
+				t.Fatal("expected interrupted apply")
+			}
+			err := d.CleanupJob(t.Context())
+			wantErr := tc == "read failed" || tc == "different attempt"
+			if (err != nil) != wantErr {
+				t.Errorf("cleanup error = %v, want error %t", err, wantErr)
+			}
+			deletes := 0
+			for _, action := range cs.Actions() {
+				if !action.Matches("delete", "jobs") {
+					continue
+				}
+				deletes++
+				opts := action.(clienttesting.DeleteAction).GetDeleteOptions()
+				if opts.Preconditions == nil || opts.Preconditions.UID == nil || *opts.Preconditions.UID != "persisted-uid" {
+					t.Error("cleanup did not bind the delete to the recovered UID")
+				}
+			}
+			wantDeletes := 0
+			if tc == "persisted" {
+				wantDeletes = 1
+			}
+			if deletes != wantDeletes {
+				t.Errorf("got %d deletes, want %d", deletes, wantDeletes)
+			}
+		})
 	}
 }
 
