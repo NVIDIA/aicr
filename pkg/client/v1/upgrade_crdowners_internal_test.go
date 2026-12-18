@@ -866,8 +866,8 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 			name:       "a component with no namespace",
 			files:      map[string][]byte{crdsOnlyManifest: crdManifest("widgets.example.io")},
 			ref:        ref,
-			wantReads:  1,
-			wantReason: "component example-crds",
+			wantReason: "component example-crds sets no namespace",
+			gap:        true,
 		},
 	}
 	for _, tt := range tests {
@@ -1135,6 +1135,39 @@ func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 				t.Errorf("CRDs read = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// A Flux bundle's manifest files render with their HelmRelease's whole
+// spec.values as .Values, as helm-controller renders them, so a key an
+// edited bundle sets at the root of spec.values steers a template there too.
+func TestUpgradeCheckCRDOwnersRendersAFluxBundleWithItsWholeValues(t *testing.T) {
+	t.Parallel()
+
+	gated := []byte("{{- if .Values.installCRDs }}\n" + string(crdManifest("rooted.example.io")) + "{{- end }}\n")
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		fluxPreManifest: crdManifest("early.example.io"), crdsOnlyManifest: gated})}
+	client := f.client(t)
+	to := fluxTarget(t, client, true, "example-system")
+	releases, _ := filepath.Glob(filepath.Join(to, "*example-crds", "helmrelease.yaml"))
+	if len(releases) != 1 {
+		t.Fatalf("setup: HelmRelease of the example-crds release = %v, want one", releases)
+	}
+	appendFile(t, releases[0], "\n    installCRDs: true\n")
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "flux"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if !report.CRDOwners.Checked || len(f.crdOpts) != 1 {
+		t.Fatalf("CRDOwners = %+v after %d reads, want checked", report.CRDOwners, len(f.crdOpts))
+	}
+	got := make([]string, 0, len(f.crdOpts[0].Owners))
+	for _, owner := range f.crdOpts[0].Owners {
+		got = append(got, owner.Name)
+	}
+	if want := []string{"early.example.io", "rooted.example.io"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("CRDs read = %v, want %v", got, want)
 	}
 }
 
@@ -1489,7 +1522,8 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 // partly checked, and another release's finding is kept, rather than the
 // whole scan refusing an owner without a namespace. Under flux the gap names
 // no release either: helm-controller names it from the bundle's Flux
-// namespace.
+// namespace. A bundled release with no namespace is listed even when every
+// CRD it installs was read.
 func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -1503,12 +1537,20 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 		name     string
 		deployer bundleconfig.DeployerType
 		bundled  bool
-		// release is the one the gap names.
+		// allRead leaves the bundled broken file as the bundler wrote it.
+		allRead bool
+		// release is the one the gap names, and reason part of its reason.
 		release string
+		reason  string
 	}{
-		{name: "recipe", deployer: bundleconfig.DeployerHelm, release: "example-crds"},
-		{name: "helm bundle", deployer: bundleconfig.DeployerHelm, bundled: true, release: "example-crds"},
-		{name: "flux bundle", deployer: bundleconfig.DeployerFlux, bundled: true},
+		{name: "recipe", deployer: bundleconfig.DeployerHelm, release: "example-crds", reason: "no metadata.name"},
+		{name: "helm bundle", deployer: bundleconfig.DeployerHelm, bundled: true, release: "example-crds",
+			reason: "no metadata.name"},
+		{name: "flux bundle", deployer: bundleconfig.DeployerFlux, bundled: true, reason: "no metadata.name"},
+		{name: "helm bundle with every CRD read", deployer: bundleconfig.DeployerHelm, bundled: true,
+			allRead: true, release: "example-crds", reason: "records no namespace for release example-crds"},
+		{name: "flux bundle with every CRD read", deployer: bundleconfig.DeployerFlux, bundled: true,
+			allRead: true, reason: "records no namespace for release example-crds"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1550,20 +1592,20 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 				if len(copies) != 1 {
 					t.Fatalf("setup: bundled copies of %s = %v, want one", brokenManifest, copies)
 				}
-				if err = os.WriteFile(copies[0], nameless, 0o600); err != nil {
-					t.Fatalf("setup: %v", err)
+				if !tt.allRead {
+					if err = os.WriteFile(copies[0], nameless, 0o600); err != nil {
+						t.Fatalf("setup: %v", err)
+					}
 				}
 			}
+			release, _ := inventory.HelmReleaseName(inventory.Deployer(tt.deployer), "example-gateway", "gateway-system")
 			routes := inventory.CRDOwner{Name: "routes.example.io", Component: "example-gateway",
-				Release: "example-gateway", Namespace: "gateway-system"}
+				Release: release, Namespace: "gateway-system"}
 			f.crdRead = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
-				// ScanCRDOwners refuses an owner without a release or namespace,
-				// failing the whole section.
-				for _, owner := range opts.Owners {
-					if owner.Release == "" || owner.Namespace == "" {
-						return inventory.CRDOwnersResult{}, errors.New(errors.ErrCodeInvalidRequest,
-							fmt.Sprintf("owner %+v has no release or namespace", owner))
-					}
+				// None of example-crds' CRDs: it has no namespace to compare them in.
+				if want := []inventory.CRDOwner{routes}; !reflect.DeepEqual(opts.Owners, want) {
+					return inventory.CRDOwnersResult{}, errors.New(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("owners %+v, want %+v", opts.Owners, want))
 				}
 				return inventory.CRDOwnersResult{Compared: 1, Installed: 1, Findings: []inventory.CRDOwnerMismatch{
 					{CRDOwner: routes, LiveRelease: "old", LiveNamespace: "old-system"}}}, nil
@@ -1577,10 +1619,11 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 			got := report.CRDOwners
 			if got.Reason != upgrade.CRDOwnersPartial || len(got.Unchecked) != 1 ||
 				got.Unchecked[0].Component != "example-crds" || got.Unchecked[0].Release != tt.release ||
+				!strings.Contains(got.Unchecked[0].Reason, tt.reason) ||
 				len(got.Findings) != 1 || got.Findings[0].Name != routes.Name {
 
-				t.Errorf("CRDOwners = %+v, want partly checked listing example-crds as release %q with the "+
-					"routes finding", got, tt.release)
+				t.Errorf("CRDOwners = %+v, want partly checked listing example-crds as release %q for %q with "+
+					"the routes finding", got, tt.release, tt.reason)
 			}
 		})
 	}

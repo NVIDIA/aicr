@@ -59,9 +59,10 @@ const (
 // whatever the values. A release is listed for a file that does not render,
 // for a flux release that takes values through valuesFrom, from a ConfigMap
 // or Secret that helm-controller reads only when it reconciles the release,
-// and for a flux recipe component with no namespace, which helm-controller
+// for a flux recipe component with no namespace, which helm-controller
 // renders in the bundle's Flux namespace, a setting the recipe does not
-// record.
+// record, and for any other release with no namespace, whose CRDs then have
+// no namespace to be compared in.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.

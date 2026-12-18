@@ -90,7 +90,7 @@ type ManifestCRDs struct {
 }
 
 // UnknownRelease is a release whose manifest files' CRDs could not all be
-// read.
+// read, or have no namespace to be compared in.
 type UnknownRelease struct {
 	Component string
 
@@ -106,8 +106,9 @@ type UnknownRelease struct {
 
 // CRDOwners returns the Helm release d installs each CRD in comps from, in
 // the order given with Pre ahead of Post, and each release whose CRDs could
-// not all be read, in the same order. ok is false when d writes no Helm release,
-// since nothing then reads a CRD's ownership metadata.
+// not all be read or have no namespace to be compared in, in the same order.
+// ok is false when d writes no Helm release, since nothing then reads a CRD's
+// ownership metadata.
 func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, unknown []UnknownRelease, ok bool) {
 	if _, ok = HelmReleaseName(d, "", ""); !ok {
 		return nil, nil, false
@@ -126,11 +127,16 @@ func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, unknown []U
 			if c.Namespace != "" || d != DeployerFlux {
 				release, _ = HelmReleaseName(d, phase.folder, c.Namespace)
 			}
-			if phase.reason != "" {
-				unknown = append(unknown, UnknownRelease{Component: c.Component, Release: release,
-					Namespace: c.Namespace, Reason: phase.reason})
+			reason := phase.reason
+			if reason == "" && len(phase.crds) > 0 && (release == "" || c.Namespace == "") {
+				reason = fmt.Sprintf("component %s sets no namespace, so the CRDs its manifest files install "+
+					"cannot be compared with the cluster", c.Component)
 			}
-			if release == "" || (phase.reason != "" && c.Namespace == "") {
+			if reason != "" {
+				unknown = append(unknown, UnknownRelease{Component: c.Component, Release: release,
+					Namespace: c.Namespace, Reason: reason})
+			}
+			if release == "" || c.Namespace == "" {
 				// Listed above with nowhere to compare its known CRDs: a flux
 				// component with no namespace has no release name, and none
 				// has a namespace. ScanCRDOwners refuses such an owner, which
