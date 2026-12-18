@@ -156,14 +156,18 @@ turn the step off, put a same-path copy of
 `CONFIGURE_BOOTLOADER=false` added to that env in a `--data` directory (see
 [Precedence rules](../data-extension.md#precedence-rules)), which also needs
 the [minimal `registry.yaml`](../data-extension.md#registryyaml-is-required).
-Pass that `--data` to both `aicr recipe` and `aicr bundle`: the bundle reads
-manifests from the catalog it is given, not from the recipe. Set the kernel
+Pass that `--data` to every command that reads the recipe (`aicr recipe`,
+`aicr validate` and `aicr bundle`, and `aicr query` or `aicr mirror list` if
+you use them): each reads manifests from the catalog it is given, not from the
+recipe. Set the kernel
 arguments by another route. The setting applies to every node the CR selects,
 so it also turns the step off on nodes that meet the conditions above. The copy replaces
 the whole manifest, including the `nvidia-tuned` version and digest, so later
 AICR changes to it do not reach your bundles: copy it again from each AICR
-release you upgrade to and re-add the setting. Otherwise, use an image that
-meets the conditions. See the [nvidia-tuned 0.11.0
+release you upgrade to and re-add the setting. A bundle built with `--data`
+verifies at most at `attested`, so `aicr verify --min-trust-level verified`
+rejects it (see [Trust Levels](../../user/artifact-verification.md#trust-levels)).
+Otherwise, use an image that meets the conditions. See the [nvidia-tuned 0.11.0
 README](https://github.com/NVIDIA/nodewright-packages/blob/cdd6977221e4196d77ebaa8b71429994c7986acb/nvidia-tuned/README.md).
 
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
