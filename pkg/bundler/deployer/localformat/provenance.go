@@ -120,7 +120,8 @@ type provenanceFile struct {
 // are written in order of name, and the image records in order of component,
 // then image, then origin. The slices of p are not modified. With no vendored
 // charts the file has an empty vendoredCharts list, and with no image records
-// it has no images key.
+// it has no images key. One image can be recorded under more than one origin,
+// and only with the same digest.
 //
 // The error codes are:
 //   - ErrCodeInternal when p has no vendored charts and no image records, when
