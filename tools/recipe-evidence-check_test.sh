@@ -54,6 +54,12 @@ case "$1 $2" in
                 echo "${STUB_BUNDLE_DIGEST:-sha256:0000}" ;;
             *)
                 if [[ -n "${STUB_OVERLAY_FAIL:-}" ]]; then echo "stub overlay digest failure" >&2; exit 2; fi
+                if [[ -n "${STUB_PER_OVERLAY:-}" ]]; then
+                    name=$(basename "$4" .yaml)
+                    if [[ "${5:-}" == "--profile" && "${6:-}" != "gpuStack=default" ]]; then echo "sha256:profiled-${name}"; exit 0; fi
+                    if [[ "${5:-}" != "--profile" && "${name}" == "${STUB_UNPROFILED_FAIL_FOR:-}" ]]; then echo "stub unprofiled digest failure" >&2; exit 2; fi
+                    echo "sha256:overlay-${name}"; exit 0
+                fi
                 if [[ "${5:-}" == "--profile" ]]; then echo "${STUB_PROFILE_DIGEST:-sha256:profiled}"; exit 0; fi
                 if [[ -n "${STUB_UNPROFILED_FAIL:-}" ]]; then echo "stub unprofiled digest failure" >&2; exit 2; fi
                 echo "${STUB_OVERLAY_DIGEST:-sha256:overlay}" ;;
@@ -61,13 +67,15 @@ case "$1 $2" in
     "bundle -r")
         if [[ -n "${STUB_LOG:-}" ]]; then printf '%s\n' "$*" >>"${STUB_LOG}"; fi
         if [[ -n "${STUB_BUNDLE_FAIL:-}" ]]; then for n in {1..40}; do echo "INFO early line $n" >&2; done; echo "::error::injected" >&2; echo "stub bundle failure" >&2; exit 2; fi
-        out="" sel=""
+        out="" asel="" ssel=""
         while [[ $# -gt 0 ]]; do
             if [[ "$1" == "-o" ]]; then out="$2"; fi
-            if [[ "$1" == "--accelerated-node-selector" ]]; then sel="$2"; fi
+            if [[ "$1" == "--accelerated-node-selector" ]]; then asel="$2"; fi
+            if [[ "$1" == "--system-node-selector" ]]; then ssel="$2"; fi
             shift
         done
-        if [[ -n "${STUB_BUNDLE_NEEDS_SELECTOR:-}" && -z "${sel}" ]]; then echo "stub: --accelerated-node-selector is not set" >&2; exit 2; fi
+        if [[ -n "${STUB_BUNDLE_NEEDS_SELECTOR:-}" && -z "${asel}" ]]; then echo "stub: --accelerated-node-selector is not set" >&2; exit 2; fi
+        if [[ -n "${STUB_BUNDLE_NEEDS_SYSTEM_SELECTOR:-}" && -z "${ssel}" ]]; then echo "stub: --system-node-selector is not set" >&2; exit 2; fi
         if [[ -n "${STUB_BUNDLE_NOFILE:-}" ]]; then mkdir -p "${out}"; exit 0; fi
         mkdir -p "${out}" && printf 'kind: bundle\n' >"${out}/recipe.yaml" ;;
     "evidence verify") printf '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"%s"}}}\n' "${STUB_SIGNED:-sha256:0000}" ;;
@@ -291,13 +299,18 @@ new_repo_edit "${PROFILED_DEFAULT_BUNDLE_FAILS}" site-x gpuStack=default
 STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_FAIL=1 STUB_SIGNED=sha256:9999 run_ok "${PROFILED_DEFAULT_BUNDLE_FAILS}"
 expect "a default-profile pointer reports a failed bundle" "${PROFILED_DEFAULT_BUNDLE_FAILS}/report.md" 'compared: overlay only \(bundle failed\)'
 
-# An overlay whose bundle needs a node selector (OKE, Mistral) still builds the
-# default bundle.
+# An overlay whose bundle needs an accelerated node selector (GB300 OKE and
+# Mistral) or a system node selector (Slurm) still builds the default bundle.
 NEEDS_SELECTOR="${TMP}/needs-selector"
 new_repo_edit "${NEEDS_SELECTOR}" site-x gpuStack=default
 STUB_PROFILE_DIGEST=sha256:overlay STUB_BUNDLE_NEEDS_SELECTOR=1 run_ok "${NEEDS_SELECTOR}"
 expect "a bundle that needs a node selector is built" "${NEEDS_SELECTOR}/report.md" ':white_check_mark: matches \(bundle digest\)'
 expect_not "a bundle that needs a node selector does not fail" "${NEEDS_SELECTOR}/log.txt" 'bundle failed'
+NEEDS_SYSTEM_SELECTOR="${TMP}/needs-system-selector"
+new_repo_edit "${NEEDS_SYSTEM_SELECTOR}" site-x
+STUB_BUNDLE_NEEDS_SYSTEM_SELECTOR=1 run_ok "${NEEDS_SYSTEM_SELECTOR}"
+expect "a bundle that needs a system node selector is built" "${NEEDS_SYSTEM_SELECTOR}/report.md" ':white_check_mark: matches \(bundle digest\)'
+expect_not "a bundle that needs a system node selector does not fail" "${NEEDS_SYSTEM_SELECTOR}/log.txt" 'bundle failed'
 
 # One overlay with an unprofiled and a default-profile pointer builds one bundle.
 SHARED_BUNDLE="${TMP}/shared-bundle"
@@ -319,27 +332,47 @@ else
     failures=$((failures + 1))
 fi
 
-# Two affected overlays each build their own default bundle: the cache is per
-# overlay, not per run.
+# new_two_overlays <dir> [profile-x] [profile-y]: affected overlays site-x and
+# site-y, one pointer each, with an optional recorded profile.
+new_two_overlays() {
+    local dir="$1" profile_x="${2:-}" profile_y="${3:-}"
+    mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/site-x/source-a" "${dir}/recipes/evidence/site-y/source-a"
+    (
+        cd "${dir}" || exit 1
+        git init -q
+        git config user.email test@example.invalid
+        git config user.name test
+        git config commit.gpgsign false
+        for name in site-x site-y; do
+            overlay "${name}" >"recipes/overlays/${name}.yaml"
+            printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
+        done
+        if [[ -n "${profile_x}" ]]; then printf 'profile: %s\n' "${profile_x}" >>recipes/evidence/site-x/source-a/sha256-aaaa.yaml; fi
+        if [[ -n "${profile_y}" ]]; then printf 'profile: %s\n' "${profile_y}" >>recipes/evidence/site-y/source-a/sha256-aaaa.yaml; fi
+        git add -A && git commit -q -m base
+        for name in site-x site-y; do printf '# touched\n' >>"recipes/overlays/${name}.yaml"; done
+        git add -A && git commit -q -m head
+    ) || { echo "FAIL could not build the two-overlay fixture" >&2; exit 1; }
+}
+
+# Two affected overlays each build their own default bundle and digest their
+# own overlay: the caches are per overlay, not per run.
 TWO_OVERLAYS="${TMP}/two-overlays"
-mkdir -p "${TWO_OVERLAYS}/recipes/overlays" "${TWO_OVERLAYS}/recipes/evidence/site-x/source-a" "${TWO_OVERLAYS}/recipes/evidence/site-y/source-a"
-(
-    cd "${TWO_OVERLAYS}" || exit 1
-    git init -q
-    git config user.email test@example.invalid
-    git config user.name test
-    git config commit.gpgsign false
-    for name in site-x site-y; do
-        overlay "${name}" >"recipes/overlays/${name}.yaml"
-        printf 'recipe: %s\n' "${name}" >"recipes/evidence/${name}/source-a/sha256-aaaa.yaml"
-    done
-    git add -A && git commit -q -m base
-    for name in site-x site-y; do printf '# touched\n' >>"recipes/overlays/${name}.yaml"; done
-    git add -A && git commit -q -m head
-) || { echo "FAIL could not build the two-overlay fixture" >&2; exit 1; }
+new_two_overlays "${TWO_OVERLAYS}"
 STUB_LOG="${TWO_OVERLAYS}/calls.log" run_ok "${TWO_OVERLAYS}"
 expect "the first overlay builds its own bundle" "${TWO_OVERLAYS}/calls.log" '^bundle -r .*recipes/overlays/site-x\.yaml'
 expect "the second overlay builds its own bundle" "${TWO_OVERLAYS}/calls.log" '^bundle -r .*recipes/overlays/site-y\.yaml'
+
+TWO_OVERLAY_DIGESTS="${TMP}/two-overlay-digests"
+new_two_overlays "${TWO_OVERLAY_DIGESTS}"
+STUB_PER_OVERLAY=1 STUB_SIGNED=sha256:overlay-site-y run_ok "${TWO_OVERLAY_DIGESTS}"
+expect "the second overlay is compared with its own overlay digest" "${TWO_OVERLAY_DIGESTS}/report.md" '^\| `site-y` .*matches \(overlay digest\)'
+
+# A failed default probe on one overlay does not suppress the probe on the next.
+TWO_OVERLAY_PROBES="${TMP}/two-overlay-probes"
+new_two_overlays "${TWO_OVERLAY_PROBES}" gpuStack=a gpuStack=default
+STUB_PER_OVERLAY=1 STUB_UNPROFILED_FAIL_FOR=site-x run_ok "${TWO_OVERLAY_PROBES}"
+expect "the next overlay's default-profile pointer still uses the bundle" "${TWO_OVERLAY_PROBES}/report.md" '^\| `site-y` .*matches \(bundle digest\)'
 
 # A failed default probe for a profiled pointer does not hide the warning
 # for an unprofiled pointer of the same overlay that runs after it.

@@ -432,17 +432,18 @@ overlay with `aicr bundle -r <overlay>` and computes the digest of the bundle's 
 when the signed digest equals either digest.
 
 A change to a component the default bundle deploys changes both digests, so the row reads as stale. The
-bundle's `recipe.yaml` leaves out components the bundle drops, such as a disabled component or
-`dra-node-labeler` without the eviction opt-in, so a change confined to one of them changes only the overlay
-digest and a pointer signed over the bundle still reads as a match. An edit inside a file the recipe
+bundle's `recipe.yaml` leaves out components the bundle drops, such as a component the recipe disables
+(`enabled: false`) or `dra-node-labeler` without the eviction opt-in, so a change confined to one of them
+changes only the overlay digest and a pointer signed over the bundle still reads as a match. A component the
+selected profile turns off stays in `recipe.yaml`, so a change to it changes both digests. An edit inside a file the recipe
 references changes neither digest: the recipe records `valuesFile` and `manifestFiles` as paths, so the row
 still reads as a match. A match cell names the digest that matched. A stale cell prints
 both digests by name and what was compared.
 
 - `aicr bundle` takes no `--profile` and applies the overlay's default profile, so the bundle digest also serves a pointer whose recorded `profile:` is that default (for example `gpuStack=azure-managed` on the AKS overlays). The gate recognizes the default because the overlay hydrated with it has the same digest as the overlay hydrated with no selection. A pointer with any other profile is compared against the overlay digest only, and no bundle is built or warned about for it. One bundle per overlay serves all of its pointers.
-- The bundle is built with default settings plus `--accelerated-node-toleration nvidia.com/gpu:NoSchedule`, because the AKS overlays fail bundle validation on the wildcard default toleration, and a placeholder `--accelerated-node-selector`, because the OKE and Mistral overlays refuse a bundle without one. Neither flag changes the bundle's `recipe.yaml`. The Run:ai overlays still fail the bundle, because `runai-cluster` requires registration values the gate cannot supply, so their rows compare the overlay digest only and log a warning.
+- The bundle is built with default settings plus `--accelerated-node-toleration nvidia.com/gpu:NoSchedule`, because the AKS overlays fail bundle validation on the wildcard default toleration, and placeholder `--accelerated-node-selector` and `--system-node-selector` values, because the GB300 OKE and Mistral overlays refuse a bundle without an accelerated selector and the Slurm training overlays refuse one without a system selector. None of these flags changes the bundle's `recipe.yaml`. The Run:ai overlays still fail the bundle, because `runai-cluster` requires registration values the gate cannot supply, so their rows compare the overlay digest only and log a warning.
 - If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a warning with the tail of the error output and compares the overlay digest only.
-- If the overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched.
+- If an unprofiled pointer's overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched. A profiled pointer whose overlay digest fails builds no bundle, because its profile cannot be recognized as the default, so its row reads "could not compute current digest".
 - A lane that bundles with settings that change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as stale. A bundle-digest match proves currentness only for the default bundle, and an overlay-digest match says only that the evidence matches the hydrated overlay.
 
 ## See also

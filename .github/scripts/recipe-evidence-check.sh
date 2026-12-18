@@ -597,7 +597,7 @@ default_bundle() {
   bundle_done=true
   local tmp b_out
   tmp=$(mktemp -d)
-  if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule --accelerated-node-selector aicr.run/evidence-gate=placeholder >/dev/null 2>"${tmp}/err" && [[ -f "${tmp}/bundle/recipe.yaml" ]]; then
+  if timeout "$AICR_TIMEOUT" "$AICR" bundle -r "$overlay" -o "${tmp}/bundle" --accelerated-node-toleration nvidia.com/gpu:NoSchedule --accelerated-node-selector aicr.run/evidence-gate=placeholder --system-node-selector aicr.run/evidence-gate=placeholder >/dev/null 2>"${tmp}/err" && [[ -f "${tmp}/bundle/recipe.yaml" ]]; then
     if b_out=$(timeout "$AICR_TIMEOUT" "$AICR" evidence digest -r "${tmp}/bundle/recipe.yaml" 2>"${tmp}/derr"); then
       default_bundle_digest="$b_out"
       default_bundle_note="overlay and bundle"
