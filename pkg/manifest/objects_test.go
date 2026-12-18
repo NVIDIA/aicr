@@ -219,6 +219,67 @@ func TestReadObjects(t *testing.T) {
 			wantErr:   notParsed,
 			roundTrip: &result{want: []map[string]any{{"kind": "A"}}},
 		},
+		{
+			name:    "mapping tagged null",
+			content: "!!null\nkind: A\n",
+			want:    []map[string]any{{"kind": "A"}},
+		},
+		{
+			name:      "text directly after a marker in a document tagged null",
+			content:   "!!null\n---{\"kind\":\"A\"}\n",
+			wantErr:   notParsed,
+			roundTrip: &result{wantErr: notParsed + ", line 2 has text directly after its"},
+		},
+		{
+			name:      "text directly after a marker after CR in a document tagged null",
+			content:   "!!null\r---{\"kind\":\"A\"}\n",
+			wantErr:   notParsed,
+			roundTrip: &result{},
+		},
+		{
+			name:      "comment directly after a marker in a document after one tagged null",
+			content:   "!!null x\n---\nkind: A\n---#c: B\n",
+			wantErr:   notParsed,
+			roundTrip: &result{want: []map[string]any{{"kind": "A"}}},
+		},
+		{
+			name:    "text directly after a marker after CR at the start",
+			content: "\r---items:\n- {apiVersion: v1, kind: B}\nkind: A\n",
+			wantErr: notParsed + ", line 2 has text directly after its",
+		},
+		{
+			name:    "text directly after a marker after NEL at the start",
+			content: "\u0085---items:\n- {apiVersion: v1, kind: B}\nkind: A\n",
+			wantErr: notParsed + ", line 2 has text directly after its",
+		},
+		{
+			name:    "text directly after a marker after LS at the start",
+			content: "\u2028---items:\n- {apiVersion: v1, kind: B}\nkind: A\n",
+			wantErr: notParsed + ", line 2 has text directly after its",
+		},
+		{
+			name:    "text directly after a marker after PS at the start",
+			content: "\u2029---items:\n- {apiVersion: v1, kind: B}\nkind: A\n",
+			wantErr: notParsed + ", line 2 has text directly after its",
+		},
+		{
+			name:    "text directly after a marker after a no-break space at the start",
+			content: "\u00a0---items:\n- {apiVersion: v1, kind: B}\nkind: A\n",
+			wantErr: notParsed + ", line 1 has text directly after its",
+		},
+		{
+			name:    "text directly after a marker after blank lines and a space at the start",
+			content: "\n\r\n ---x: z\n kind: A\n",
+			wantErr: notParsed + ", line 3 has text directly after its",
+		},
+		{
+			name:    "comment directly after a marker after a blank line at the start",
+			content: "\n---#c: B\n---\nkind: A\n",
+			want:    []map[string]any{{"kind": "A"}},
+		},
+		{name: "marker after CR at the start", content: "\r---\nkind: A\n", want: []map[string]any{{"kind": "A"}}},
+		{name: "marker and a space after CR at the start", content: "\r--- \nkind: A\n", want: []map[string]any{{"kind": "A"}}},
+		{name: "marker and a tab after CR at the start", content: "\r---\t\nkind: A\n", want: []map[string]any{{"kind": "A"}}},
 		{name: "text directly after a marker", content: "kind: A\n---kind: B\n", wantErr: notParsed},
 		{
 			name:      "text directly after a marker at the start",

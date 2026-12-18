@@ -24,6 +24,7 @@ import (
 	"iter"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"gopkg.in/yaml.v3"
@@ -48,12 +49,13 @@ type readOptions struct {
 // WithYAMLRoundTrip makes ReadObjects split the stream into documents with
 // gopkg.in/yaml.v3 and decode each one as yaml.v3 re-encodes it. A %YAML
 // directive and a document that starts on the line of its "---" marker then
-// read, where they otherwise fail to parse, and a document tagged null yields
-// nothing, whatever its text. A stream of JSON documents with no "---"
-// between them then fails to parse. So does a top-level key whose bytes start
-// with "---" at the start of the stream or after an LF, where Helm starts a
-// document in a raw rendering, unless Helm reads it and the rest of its
-// document as a comment there, which drops the key.
+// read, where they otherwise fail to parse, and a document that is a scalar
+// tagged null yields nothing, whatever its text. A stream of JSON documents
+// with no "---" between them then fails to parse. So does a top-level key
+// whose bytes start with "---" at the start of the stream or after an LF,
+// where Helm starts a document in a raw rendering, unless Helm reads it and
+// the rest of its document as a comment there, which drops the key. So does a
+// scalar tagged null that holds such a "---" directly followed by text.
 func WithYAMLRoundTrip() ReadOption {
 	return func(o *readOptions) { o.yamlRoundTrip = true }
 }
@@ -72,6 +74,8 @@ func WithYAMLRoundTrip() ReadOption {
 //
 // It returns an ErrCodeInvalidRequest error, and no objects, when:
 //   - a document does not parse or does not decode,
+//   - the first text of the stream other than whitespace is "---" directly
+//     followed by text, and the whitespace before it does not end with an LF,
 //   - without WithYAMLRoundTrip, the comment on a "---" line holds a line
 //     break other than LF before text that is not a comment,
 //   - a document names no string kind or an apiVersion that does not parse,
@@ -87,10 +91,14 @@ func ReadObjects(rendered []byte, opts ...ReadOption) ([]map[string]any, error) 
 	for _, opt := range opts {
 		opt(&o)
 	}
+	lines := streamLines(string(rendered))
+	if line := gluedLeadMarker(lines); line != 0 {
+		return nil, gluedMarkerError(line)
+	}
 	documents := decodedDocuments
 	if o.yamlRoundTrip {
 		documents = roundTrippedDocuments
-	} else if line := textInMarkerComment(streamLines(string(rendered))); line != 0 {
+	} else if line := textInMarkerComment(lines); line != 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"failed to parse a rendered manifest document, line %d follows the comment on a \"---\" line after a line break other than LF", line))
 	}
@@ -139,9 +147,9 @@ var yamlLineBreak = regexp.MustCompile(`\r\n|[\r\n\x{85}\x{2028}\x{2029}]`)
 // streamLine is a line of a stream as yaml.v3 counts lines.
 type streamLine struct {
 	text string
-	// splits reports whether a "---" that begins the line would start a
-	// document for Helm and kubectl, which find one only in the bytes "---"
-	// at the start of the stream or after an LF.
+	// splits reports whether a "---" that begins the line starts a document
+	// for Helm and kubectl alike, which both find one in the bytes "---" at
+	// the start of the stream or after an LF.
 	splits bool
 }
 
@@ -183,6 +191,42 @@ func yamlLines(rendered []byte) []streamLine {
 	return lines
 }
 
+// gluedMarkerError reports a "---" directly followed by text on line, a
+// 1-based line number.
+func gluedMarkerError(line int) error {
+	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"failed to parse a rendered manifest document, line %d has text directly after its \"---\"", line))
+}
+
+// gluedLeadMarker returns the 1-based number of the first line of lines that
+// is not blank, or 0. It returns 0 unless the first text of that line is
+// "---" directly followed by text and the whitespace before it does not end
+// with an LF. Helm trims that whitespace and starts a document at the "---",
+// where kubectl and yaml.v3 read the line as text.
+func gluedLeadMarker(lines []streamLine) int {
+	for i, l := range lines {
+		text := strings.TrimLeftFunc(l.text, unicode.IsSpace)
+		if text == "" {
+			continue
+		}
+		if l.splits && len(text) == len(l.text) {
+			return 0
+		}
+		if gluedMarker(text) {
+			return i + 1
+		}
+		return 0
+	}
+	return 0
+}
+
+// gluedMarker reports whether text starts with "---" directly followed by
+// text other than a space or a tab.
+func gluedMarker(text string) bool {
+	rest, ok := strings.CutPrefix(text, "---")
+	return ok && rest != "" && rest[0] != ' ' && rest[0] != '\t'
+}
+
 // textInMarkerComment returns the 1-based number of the first line that
 // follows the comment on a "---" line after a line break other than LF and
 // holds text that is not a comment, or 0. Helm reads such a line as YAML.
@@ -213,8 +257,9 @@ func textInMarkerComment(lines []streamLine) int {
 
 // roundTrippedDocuments yields each document of rendered as yaml.v3 splits
 // and re-encodes it, as decodedDocuments yields it. It fails on a key that
-// resolveGluedMarker cannot drop, and skips a document tagged null or one
-// that it drops every key of.
+// resolveGluedMarker cannot drop and on a scalar tagged null followed by a
+// line that gluedMarkerAfter finds. It skips any other scalar tagged null and
+// a document that resolveGluedMarker drops every key of.
 func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 	return func(yield func(json.RawMessage, error) bool) {
 		lines := yamlLines(rendered)
@@ -229,13 +274,16 @@ func roundTrippedDocuments(rendered []byte) iter.Seq2[json.RawMessage, error] {
 				yield(nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse a rendered manifest document", err))
 				return
 			}
-			if len(node.Content) > 0 && node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!null" {
+			if root := node.Content; len(root) > 0 && root[0].Kind == yaml.ScalarNode && root[0].Tag == "!!null" {
+				if line := gluedMarkerAfter(lines, root[0].Line); line != 0 {
+					yield(nil, gluedMarkerError(line))
+					return
+				}
 				continue
 			}
 			key, empty := resolveGluedMarker(&node, lines)
 			if key != nil {
-				yield(nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"failed to parse a rendered manifest document, line %d has text directly after its \"---\"", key.Line)))
+				yield(nil, gluedMarkerError(key.Line))
 				return
 			}
 			if empty {
@@ -293,6 +341,23 @@ func resolveGluedMarker(document *yaml.Node, lines []streamLine) (*yaml.Node, bo
 	}
 	root.Content = kept
 	return nil, len(kept) == 0
+}
+
+// gluedMarkerAfter returns the 1-based number of the first line of lines
+// after line, up to the next line where yaml.v3 starts a document, that
+// splits and starts with "---" directly followed by text, or 0.
+func gluedMarkerAfter(lines []streamLine, line int) int {
+	for i := line; i < len(lines); i++ {
+		switch text := lines[i].text; {
+		case gluedMarker(text):
+			if lines[i].splits {
+				return i + 1
+			}
+		case strings.HasPrefix(text, "---"):
+			return 0
+		}
+	}
+	return 0
 }
 
 // anchorNames adds to names the name of each anchor that node and its
