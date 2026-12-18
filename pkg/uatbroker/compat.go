@@ -309,8 +309,10 @@ func (c *Compat) WithoutLines(lines []int) (*Compat, error) {
 	return out, nil
 }
 
-// CheckFloors proves no floor is over-high — the dangerous direction, since
-// an over-high floor silently skips a release that would pass. Its git inputs
+// CheckFloors proves no binary floor is over-high — the dangerous direction,
+// since an over-high floor silently skips a release that would pass. A
+// recipe-content floor lands after its component shipped, so the check cannot
+// prove it; its row's reason names the release a reviewer verifies. Its git inputs
 // are computed by the caller: tags is the raw `git tag -l 'v*'` list, and
 // containing maps each floor's Line to the tags containing the commit that
 // last touched that line (`git blame` + `git tag --contains`). A Line absent
