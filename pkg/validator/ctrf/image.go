@@ -22,9 +22,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/k8s/pod"
 	"github.com/distribution/reference"
-	"github.com/opencontainers/go-digest"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -33,9 +33,9 @@ type PodImage struct {
 	// Image is the reference the pod spec named, or the planned reference
 	// when no pod was read.
 	Image string `json:"image"`
-	// Digest is the registry digest (sha256:<hex>) from the container's
-	// imageID. Depending on the container runtime it is the image index
-	// digest or the platform manifest digest, so it identifies one image
+	// Digest is the registry digest, such as sha256:<hex>, from the
+	// container's imageID. Depending on the container runtime it is the image
+	// index digest or the platform manifest digest, so it identifies one image
 	// only together with Platform. It is empty when no container status
 	// shows a registry digest for Image's repository.
 	Digest string `json:"digest"`
@@ -112,8 +112,8 @@ func ReportedPlatform(logs string) string {
 }
 
 // Valid reports whether r.Image is at most defaults.ValidatorMaxImageRefLength
-// characters and parses as an image reference, r.Digest is empty or a
-// well-formed sha256 digest, and r.Platform is empty or has the
+// characters and parses as an image reference, r.Digest is empty or a digest
+// digestform.IsAccepted accepts, and r.Platform is empty or has the
 // os/arch[/variant] form.
 func (r PodImage) Valid() bool {
 	if len(r.Image) > defaults.ValidatorMaxImageRefLength {
@@ -122,7 +122,7 @@ func (r PodImage) Valid() bool {
 	if _, err := reference.ParseNormalizedNamed(r.Image); err != nil {
 		return false
 	}
-	if r.Digest != "" && !isSHA256Digest(r.Digest) {
+	if r.Digest != "" && !digestform.IsAccepted(r.Digest) {
 		return false
 	}
 	return r.Platform == "" || ValidPlatform(r.Platform)
@@ -161,7 +161,7 @@ func registryDigest(image, imageID string) string {
 		imageID = rest
 	}
 	at := strings.LastIndex(imageID, "@")
-	if at <= 0 || !isSHA256Digest(imageID[at+1:]) {
+	if at <= 0 || !digestform.IsAccepted(imageID[at+1:]) {
 		return ""
 	}
 	// An image loaded onto the node without a registry can carry a digest
@@ -175,10 +175,4 @@ func registryDigest(image, imageID string) string {
 		return ""
 	}
 	return imageID[at+1:]
-}
-
-// isSHA256Digest reports whether d is sha256:<64 lowercase hex>.
-func isSHA256Digest(d string) bool {
-	parsed := digest.Digest(d)
-	return parsed.Validate() == nil && parsed.Algorithm() == digest.SHA256
 }

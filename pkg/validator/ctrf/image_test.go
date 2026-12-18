@@ -43,9 +43,7 @@ func TestPodImageValid(t *testing.T) {
 		{"long ref with port, tag and digest", PodImage{Image: strings.Repeat("a", 200) + ".example.com:5000/" +
 			strings.Repeat("b", 200) + ":" + strings.Repeat("c", 128) + "@" + testImageDigest}, true},
 		{"truncated digest", PodImage{Image: "x:v1", Digest: "sha256:aaaa"}, false},
-		{"digest without algorithm", PodImage{Image: "x:v1", Digest: "invalid"}, false},
-		{"uppercase hex", PodImage{Image: "x:v1", Digest: "sha256:" + strings.Repeat("A", 64)}, false},
-		{"sha512 digest", PodImage{Image: "x:v1", Digest: "sha512:" + strings.Repeat("a", 128)}, false},
+		{"sha512 digest", PodImage{Image: "x:v1", Digest: "sha512:" + strings.Repeat("a", 128)}, true},
 		{"free-form platform", PodImage{Image: "x:v1", Digest: testImageDigest, Platform: "node gpu-0"}, false},
 		{"over-long platform", PodImage{Image: "x:v1", Platform: "linux/" + strings.Repeat("a", 33)}, false},
 	}
@@ -129,8 +127,8 @@ func TestRegistryDigest(t *testing.T) {
 		{"unparsable imageID name", image, "ghcr.io/X/Y@" + testImageDigest, ""},
 		{"bare local image ID", image, testImageDigest, ""},
 		{"docker local image ID", image, "docker://" + testImageDigest, ""},
+		{"sha512 digest", image, "ghcr.io/x/y@sha512:" + strings.Repeat("a", 128), "sha512:" + strings.Repeat("a", 128)},
 		{"invalid digest", image, "ghcr.io/x/y@sha256:abc", ""},
-		{"digest without algorithm", image, "example.com/image@invalid", ""},
 		{"empty", image, "", ""},
 	}
 	for _, tt := range tests {

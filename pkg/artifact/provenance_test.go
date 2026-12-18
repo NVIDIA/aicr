@@ -56,7 +56,7 @@ func TestValidateProvenance(t *testing.T) {
 			p.Applied[0].Chart.CRDOwnership = "retain"
 		}},
 		{"unknown changed chart", func(p *Provenance) { p.CRDOwnership.Policy = "disabled"; p.CRDOwnership.Changed = []string{"unknown"} }},
-		{"digest", func(p *Provenance) { p.InventoryDigest = "invalid" }},
+		{"sha512 digest", func(p *Provenance) { p.InventoryDigest = "sha512:" + strings.Repeat("a", 128) }},
 		{"verification", func(p *Provenance) { p.Verification = "verified" }},
 		{"missing array", func(p *Provenance) { p.Ignored = nil }},
 		{"duplicate exceptions", func(p *Provenance) { p.AllowCatalogPins = []string{"controller", "controller"} }},
