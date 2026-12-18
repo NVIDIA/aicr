@@ -514,9 +514,12 @@ starts its CI.
 
 `PR Approval Reminder` (`.github/workflows/pr-approval-notify.yaml`) runs at
 06:07, 11:07 and 15:07 Pacific time. It posts one Slack message listing the
-open, non-draft PRs whose latest commit is waiting for that approval, bot PRs
-included, oldest wait first. When nothing is waiting, it posts nothing. If the
-lookup of waiting PRs fails or hangs, it posts a link to the run instead. A
+open, non-draft PRs whose latest commit is waiting for that approval, oldest
+wait first. Bot PRs are listed too, except Renovate's dependency PRs (opened by
+`github-actions[bot]` from a `renovate/` branch), which maintainers land with
+the [`aicr-batching-bot-prs`](https://github.com/NVIDIA/aicr/blob/main/.agents/skills/aicr-batching-bot-prs/SKILL.md)
+skill. When nothing is waiting, it posts nothing. If the lookup of waiting PRs
+fails or hangs, it posts a link to the run instead. A
 Slack delivery failure or a scheduled run that GitHub drops still leaves the
 channel quiet, so check the workflow's run history if reminders stop. A manual
 `workflow_dispatch` run only logs the message unless `notify_slack` is set. The

@@ -160,6 +160,22 @@ go_mod_required_version() {
     printf '%s\n' "${module_version}"
 }
 
+# Print the Go toolchain version pinned in a .go-version file. Returns non-zero
+# when the file is missing or does not hold a bare X.Y.Z version, so no caller
+# compares an installed Go against an empty or "null" target. X.Y is rejected
+# because the Makefile exports GOTOOLCHAIN=go<version>, which cmd/go refuses
+# for a version with no patch.
+go_toolchain_version() {
+    local version_file="$1"
+    local version
+
+    [[ -f "${version_file}" && -r "${version_file}" ]] || return 1
+    version=$(<"${version_file}")
+    [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+
+    printf '%s\n' "${version}"
+}
+
 # Print the SHA-256 of a file as a bare lowercase hex digest.
 # Bridges GNU coreutils (sha256sum) and the BSD/macOS shasum, so callers do
 # not each reimplement the probe.

@@ -35,6 +35,8 @@ import (
 type Collector struct {
 	ClientSet        kubernetes.Interface
 	MaxNodesPerEntry int // 0 = no limit
+	// KubeconfigPath overrides the kubeconfig when ClientSet is unset.
+	KubeconfigPath string
 }
 
 type taintID struct {
@@ -422,7 +424,7 @@ func (c *Collector) getClient() error {
 		return nil
 	}
 	var err error
-	c.ClientSet, _, err = client.GetKubeClient()
+	c.ClientSet, _, err = client.GetKubeClientWithConfig(c.KubeconfigPath)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to get kubernetes client", err)
 	}

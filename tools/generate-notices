@@ -38,7 +38,7 @@
 #
 # Requirements:
 #   - go-licenses (version pinned by the go.mod require line)
-#   - go (version pinned in .settings.yaml languages.go)
+#   - go (version pinned in .go-version)
 #   - yq (mikefarah) — verifies the PLATFORMS matrix matches .goreleaser.yaml
 
 set -euo pipefail
