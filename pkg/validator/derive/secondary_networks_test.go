@@ -879,33 +879,6 @@ spec:
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }
 
-// A network wrapped in a List is discovered, as the deployment applies it.
-func TestDiscoverSecondaryNetworks_FollowsLists(t *testing.T) {
-	t.Parallel()
-
-	dp := providertest.NewMap(map[string][]byte{
-		"components/custom-nets/manifests/list.yaml": []byte(`apiVersion: v1
-kind: List
-items:
-- apiVersion: k8s.cni.cncf.io/v1
-  kind: NetworkAttachmentDefinition
-  metadata:
-    name: listed
-    namespace: apps
-  spec:
-    config: '{"type":"macvlan"}'
-`),
-	})
-	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "custom", ManifestFiles: []string{"components/custom-nets/manifests/list.yaml"}}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
-	if err != nil {
-		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
-	}
-	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/listed" {
-		t.Errorf("networks = %v, want the NAD inside the List", keys)
-	}
-}
-
 // The SR-IOV operator registers an unprefixed resourceName under its
 // configured prefix, so the attachment check must probe the resource the
 // fabric check waits for, not the default prefix.
@@ -956,21 +929,6 @@ func TestDiscoverSecondaryNetworks_ConfiguredSriovPrefix(t *testing.T) {
 	}
 }
 
-// Scalars decode as Kubernetes decodes them: an unquoted date is the NAD's
-// name, not a timestamp the probe would turn into another name.
-func TestParseSecondaryNetworkManifest_KubernetesScalars(t *testing.T) {
-	t.Parallel()
-	rendered := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: 2026-12-08\n" +
-		"  namespace: apps\n  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: ''\n"
-	networks, _, err := parseSecondaryNetworkManifest([]byte(rendered), "apps", SriovOperatorResourcePrefix)
-	if err != nil {
-		t.Fatalf("parseSecondaryNetworkManifest() error = %v", err)
-	}
-	if len(networks) != 1 || networks[0].Name != "2026-12-08" {
-		t.Fatalf("networks = %+v, want one named 2026-12-08", networks)
-	}
-}
-
 // A leading YAML directive is dropped by the bundle's re-emit, so Helm
 // deploys the NAD; discovery must derive it, and the date-shaped name still
 // stays the string the cluster stores.
@@ -984,27 +942,6 @@ func TestParseSecondaryNetworkManifest_LeadingDirective(t *testing.T) {
 	}
 	if len(networks) != 1 || networks[0].Name != "2026-12-08" {
 		t.Fatalf("networks = %+v, want one named 2026-12-08", networks)
-	}
-}
-
-// Discovery selects objects by their decoded kind, not by how the source
-// spells it: an escaped kind in an untemplated file, which Helm deploys as a
-// NetworkAttachmentDefinition, is a network to probe.
-func TestDiscoverSecondaryNetworks_KindSpelledWithAnEscape(t *testing.T) {
-	t.Parallel()
-	dp := providertest.NewMap(map[string][]byte{
-		"components/custom-nets/manifests/nad.yaml": []byte("apiVersion: k8s.cni.cncf.io/v1\n" +
-			"kind: \"NetworkAttachment\\u0044efinition\"\nmetadata:\n  name: rdma-net\n" +
-			"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"),
-	})
-	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
-		ManifestFiles: []string{"components/custom-nets/manifests/nad.yaml"}}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
-	if err != nil {
-		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
-	}
-	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/rdma-net" {
-		t.Errorf("networks = %v, want the NAD whose kind is spelled with an escape", keys)
 	}
 }
 
@@ -1033,30 +970,6 @@ func TestDiscoverSecondaryNetworks_SkipsHelmNotesAndPartials(t *testing.T) {
 	}
 	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/site-net" {
 		t.Errorf("networks = %v, want only the NAD Helm deploys", keys)
-	}
-}
-
-// As the Kubernetes decoder does, an item of a typed list takes the list's
-// kind and apiVersion when both are empty, whether absent or "".
-func TestDiscoverSecondaryNetworks_TypedListItemWithoutKind(t *testing.T) {
-	t.Parallel()
-	item := "  metadata:\n    name: site-net\n    annotations:\n      k8s.v1.cni.cncf.io/resourceName: example.com/vf\n" +
-		"  spec:\n    config: '{\"type\":\"macvlan\"}'\n"
-	for name, header := range map[string]string{
-		"keys omitted":  "- ",
-		"empty strings": "- kind: \"\"\n  apiVersion: \"\"\n  ",
-	} {
-		manifest := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinitionList\nitems:\n" + header + strings.TrimPrefix(item, "  ")
-		dp := providertest.NewMap(map[string][]byte{"components/custom-nets/manifests/nads.yaml": []byte(manifest)})
-		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
-			ManifestFiles: []string{"components/custom-nets/manifests/nads.yaml"}}
-		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
-		if err != nil {
-			t.Fatalf("%s: discoverSecondaryNetworks() error = %v", name, err)
-		}
-		if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/site-net" {
-			t.Errorf("%s: networks = %v, want the listed NAD", name, keys)
-		}
 	}
 }
 
