@@ -42,7 +42,6 @@ maintainers, sorted by GitHub handle, and must match the snapshot in
 | Carlos Arango Gutierrez | [@ArangoGutierrez](https://github.com/ArangoGutierrez) | NVIDIA |
 | Atif Mahmood | [@atif1996](https://github.com/atif1996) | NVIDIA |
 | Alex Yuskauskas | [@ayuskauskas](https://github.com/ayuskauskas) | NVIDIA |
-| Davanum Srinivas | [@dims](https://github.com/dims) | NVIDIA |
 | Lalit Adithya V | [@lalitadithya](https://github.com/lalitadithya) | NVIDIA |
 | Brian Lockwood | [@lockwobr](https://github.com/lockwobr) | NVIDIA |
 | Mark Chmarny — **lead maintainer** | [@mchmarny](https://github.com/mchmarny) | NVIDIA |
@@ -54,6 +53,7 @@ maintainers, sorted by GitHub handle, and must match the snapshot in
 Maintainers who are no longer actively maintaining the project:
 
 - [@cullenmcdermott](https://github.com/cullenmcdermott) — Cullen McDermott
+- [@dims](https://github.com/dims) — Davanum Srinivas
 
 ## Governance
 
