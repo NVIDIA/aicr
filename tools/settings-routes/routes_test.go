@@ -293,8 +293,9 @@ func TestRepoTableAcceptance(t *testing.T) {
 		// run; the other KWOK cells need not.
 		{"gitea only", "pr4274-gitea-head.yaml", []string{"kwok-git"}},
 		// d930457ec moved the Argo CD chart, its Redis image and the Gitea
-		// pin together, so it selects the Argo CD and Git-backed KWOK cells.
-		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git"}},
+		// pin together, so it selects the readiness regression and the Argo CD
+		// and Git-backed KWOK cells.
+		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"argocd-readiness", "kwok-argocd", "kwok-git"}},
 	}
 	t.Run("new pin in a routed section runs all", func(t *testing.T) {
 		// A map wildcard such as testing.component_test.* would route this
@@ -312,8 +313,8 @@ func TestRepoTableAcceptance(t *testing.T) {
 		}
 	})
 	t.Run("argo cd chart alone", func(t *testing.T) {
-		// The Redis pin selects the same group, so the historical fixture
-		// cannot tell if the chart lost its own route.
+		// The Redis pin also selects kwok-argocd. Isolate the chart to
+		// verify the KWOK and readiness routes independently of Redis.
 		head := strings.Replace(string(base), "argocd_chart: '9.7.1'", "argocd_chart: '10.20.6'", 1)
 		if head == string(base) {
 			t.Fatal("fixture no longer pins argocd_chart '9.7.1'")
@@ -322,7 +323,7 @@ func TestRepoTableAcceptance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"kwok-argocd"}; res.All || !slices.Equal(res.Groups, want) {
+		if want := []string{"argocd-readiness", "kwok-argocd"}; res.All || !slices.Equal(res.Groups, want) {
 			t.Errorf("got all=%v groups=%v, want groups=%v", res.All, res.Groups, want)
 		}
 	})

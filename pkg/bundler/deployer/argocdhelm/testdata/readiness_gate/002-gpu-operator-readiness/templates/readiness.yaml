@@ -44,22 +44,17 @@ roleRef:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: gpu-operator-readiness-bundle
+  name: gpu-operator-readiness-bundle-7e81184e4104
   namespace: gpu-operator
-data:
-  gpu-operator.yaml: |
-    apiVersion: chainsaw.kyverno.io/v1alpha1
-    kind: Test
-    metadata:
-      name: gpu-operator-readiness
+immutable: true
+binaryData:
+  gpu-operator.yaml: "YXBpVmVyc2lvbjogY2hhaW5zYXcua3l2ZXJuby5pby92MWFscGhhMQpraW5kOiBUZXN0Cm1ldGFkYXRhOgogIG5hbWU6IGdwdS1vcGVyYXRvci1yZWFkaW5lc3MK"
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: gpu-operator-readiness-gate
+  name: gpu-operator-readiness-gate-3e5d35281a3e
   namespace: gpu-operator
-  annotations:
-    argocd.argoproj.io/sync-options: Replace=true,Force=true
 spec:
   backoffLimit: 6
   activeDeadlineSeconds: 5580
@@ -85,4 +80,4 @@ spec:
       volumes:
         - name: bundle
           configMap:
-            name: gpu-operator-readiness-bundle
+            name: gpu-operator-readiness-bundle-7e81184e4104
