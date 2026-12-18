@@ -3865,6 +3865,38 @@ A generated recipe is a point-in-time artifact of the AICR binary that produced 
 
 **Regenerating also re-derives each component's namespace.** The namespace comes from the registry in the binary doing the regenerating, so if a component's default namespace moved between two AICR releases, the new recipe names the new one. Helm cannot move a release between namespaces, so the resulting bundle installs a second copy of the component beside the one already running. Pass `aicr recipe --inherit-from <prior recipe or bundle directory> --inherit=namespace` to preserve populated namespaces while using the new release's chart, source, kustomize path, manifest files and pre-manifest files. Omitting `--inherit`, or setting it to `all`, also restores those identity fields from the prior artifact. A component whose deployment type changed always keeps only its namespace. Empty prior fields leave the current registry defaults unchanged. `--inherit-from` does not compare the artifact with the live deployment, so supply the recipe or bundle directory that matches the deployed release. Then run [`aicr upgrade-check`](upgrading.md#when-a-component-moves-namespace) to review the remaining changes before deployment.
 
+### Slinky Slurm on Argo CD
+
+Both Argo CD deployers keep server-side apply (`ServerSideApply=true`) but use
+client-side comparison (`ServerSideDiff=false`) for the `slinky-slurm` child
+Application. Argo CD renders the chart without Helm `lookup`, so it generates
+new Slurm and JWT keys on each render. The Application preserves existing
+immutable Secret data during comparison and sync.
+
+To recover an existing Application stuck in `ComparisonError` on Argo CD 3.6:
+
+1. Regenerate and publish the fixed bundle. Leave the live Slurm and JWT
+   Secrets in place throughout the rollout.
+2. If a parent Argo CD Application manages the bundle, update its source
+   `targetRevision` in the configuration that owns it to the Git ref, chart
+   version, or OCI tag containing the fix. If the root was installed directly
+   with Helm, upgrade that release to the fixed bundle chart.
+3. After reconciliation, verify that the live `slinky-slurm` child Application
+   has `ServerSideDiff=false` in its compare-options annotation,
+   `RespectIgnoreDifferences=true` in its sync options, and no
+   `ComparisonError` condition.
+
+**Sync changes that only remove fields manually.** Client-side comparison applies
+to every resource in the child Application, not just Secrets. On Argo CD 3.6.4,
+it falls back to a two-way diff for objects without a last-applied annotation,
+as is typical with server-side apply. If a bundle only removes a field (for
+example, a `controller.extraConfMap` key), the Application can stay `Synced`
+while the live resource still has the old value. Publish the bundle, update
+any pinned revision to point at it, then run `argocd app sync <app>` using the
+generated child Application name (including any prefix). Check the affected
+fields on the live resources: server-side apply may retain fields owned by
+another field manager.
+
 ### `gpu-operator`: `dcgm-exporter` ConfigMap moved into the main release
 
 Earlier bundles shipped the `dcgm-exporter` ConfigMap as a post-manifest in a separate Helm release named `gpu-operator-post`. The in-cluster ConfigMap therefore carries ownership annotations pointing at that release:
