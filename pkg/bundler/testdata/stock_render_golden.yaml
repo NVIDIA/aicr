@@ -6191,11 +6191,11 @@ h100-kind-inference-dynamo+workload-map:
   021-workload-map/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-workload-map/install.sh: 15684f43709e9ab0f9dab03f469c98031dde4e8c527c7e73ce8cd9cb43f82dda
   021-workload-map/upstream.env: a0110d0e1e5271fcdf742ce06ae82f2a115f900b09c2ecaf572551cbe9182594
-  021-workload-map/values.yaml: 4d5024c235e8b4e70675217222d7eab7dc11aa66c20395a40d0a7898ca2ef57e
+  021-workload-map/values.yaml: ff71c3c3dc789304c51ee1223f45f4e93794294904c64a9844162dbd452b849f
   README.md: 35842bf8670b45ba7263d48ddd4f6639c2208d8badd97fa5cfa223e2cf9baaab
   UPGRADING.md: a9b37eb28ac14dfee29a32d027a2d1e21a59d40854f0a6cbb0ca6a10d1c7d376
   bundle-info.yaml: da0399392c4302cfb086d1893effbe5b25eb1f916bfd4f741cdb53e221f69ac5
-  checksums.txt: 040f412d25b01850fba8db9552348867346f5480596b8ad823929a5038eeb266
+  checksums.txt: d5b9562a2b73a5149e4bf2873acc04757899dd86afb95e298ac12712ca15cd6f
   data/overlays/stock-render-opt-in.yaml: 59b766cb4eb99747d7396d8a8617739cd25f0c75f82b3f2ff95d8a9df6447062
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 65e6c5db16ade0aa75490dc3dec75011e6f14dfc559ba810336a674fa46b5003

@@ -20,8 +20,9 @@ exporter:
   enabled: true
   rbac:
     # List/watch the built-in Karta workload and child kinds from v0.4.1 and
-    # common controller owners. The chart grants Pods, Namespaces and Kartas
-    # separately. Extend this list for custom workloads and ownership chains.
+    # common controller owners, including TrainJobs that own JobSets.
+    # The chart grants Pods, Namespaces and Kartas separately. Extend this
+    # list for custom workloads and ownership chains.
     workloadRules:
       - apiGroups: [""]
         resources: [replicationcontrollers, services]
@@ -65,5 +66,7 @@ exporter:
         resources: [configurations, revisions, services]
       - apiGroups: [serving.kserve.io]
         resources: [inferenceservices, llminferenceservices]
+      - apiGroups: [trainer.kubeflow.org]
+        resources: [trainjobs]
   serviceMonitor:
     enabled: true
