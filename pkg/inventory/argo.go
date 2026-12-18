@@ -72,7 +72,7 @@ type argoChart struct {
 // Only in-scope Applications are read, and scope is decided before an item is
 // validated. A cluster runs Applications belonging to teams that have never
 // heard of this project, and one of them omitting spec.destination.namespace
-// is well-formed for its own purposes; failing the run on it would be this
+// is valid for its own purposes; failing the run on it would be this
 // reader's bug. See the scope type. The count returned alongside is of items
 // that named nothing at all, which are excluded but not hidden.
 func argoApplications(ctx context.Context, client dynamic.Interface, within scope) (inventoryRead, error) {

@@ -28,10 +28,10 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // drainerOn is the global toggle a NVSentinel remediation step mixin sets.
@@ -41,7 +41,7 @@ func drainerOn() map[string]any {
 
 func renderedSystemNamespaces(t *testing.T, values map[string]any) *regexp.Regexp {
 	t.Helper()
-	raw, ok := component.GetValueByPath(values, drainscope.SystemNamespacesPath)
+	raw, ok := valuepath.Get(values, drainscope.SystemNamespacesPath)
 	if !ok {
 		t.Fatal("node-drainer.systemNamespaces not rendered")
 	}
@@ -253,7 +253,7 @@ func TestExtractComponentValues_NVSentinelDrainScope(t *testing.T) {
 					t.Errorf("%q is protected by %s", ns, re)
 				}
 			}
-			if user, _ := component.GetValueByPath(values, drainscope.UserNamespacesPath); !reflect.DeepEqual(user, tt.wantUser) {
+			if user, _ := valuepath.Get(values, drainscope.UserNamespacesPath); !reflect.DeepEqual(user, tt.wantUser) {
 				t.Errorf("userNamespaces = %v, want %v", user, tt.wantUser)
 			}
 		})
@@ -368,7 +368,7 @@ func TestMake_NVSentinelDrainScopeCoversFilteredComponents(t *testing.T) {
 			if err := yaml.Unmarshal(raw, &values); err != nil {
 				t.Fatalf("parse values: %v", err)
 			}
-			scope, _ := component.GetValueByPath(values, drainscope.SystemNamespacesPath)
+			scope, _ := valuepath.Get(values, drainscope.SystemNamespacesPath)
 			pattern, _ := scope.(string)
 			if !regexp.MustCompile(pattern).MatchString("cert-manager") || pattern == "" {
 				t.Errorf("systemNamespaces %q does not protect cert-manager", pattern)

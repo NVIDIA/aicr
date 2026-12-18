@@ -126,6 +126,11 @@ type ApplicationData struct {
 	// SyncRetry renders spec.syncPolicy.retry; nil omits it. See #3264.
 	SyncRetry *bundlercfg.SyncRetry
 
+	// PreserveSlinkyAuthKeys keeps chart-generated immutable Secret data on
+	// Slinky resyncs. Argo CD cannot resolve Helm lookup when rendering the
+	// chart, so the Slurm and JWT keys otherwise change on every render.
+	PreserveSlinkyAuthKeys bool
+
 	// ApplyOutOfSyncOnly adds ApplyOutOfSyncOnly=true to spec.syncPolicy.syncOptions.
 	// Set only for the -readiness folder's Application: paired with the Job-level
 	// Replace=true,Force=true annotation (see gatemanifest.jobMetadataAnnotations),
@@ -781,19 +786,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
-	// Emit provenance.yaml for vendored bundles. Same audit file as the
-	// helm deployer — operators get the chart-yank lookup surface
-	// regardless of which deployer they choose. Written before
-	// checksums.txt so the audit file is itself checksummed.
-	if len(g.vendorRecords) > 0 {
-		provPath, provSize, provErr := localformat.WriteProvenance(ctx, outputDir, g.vendorRecords)
-		if provErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				"failed to generate provenance.yaml", provErr)
-		}
-		output.Files = append(output.Files, provPath)
-		output.TotalSize += provSize
-		output.Provenance = localformat.ProvenanceFileName
+	// Written before checksums.txt so the audit file is itself checksummed.
+	if err := localformat.WriteAndRecordProvenance(ctx, outputDir, g.vendorRecords, output); err != nil {
+		return nil, err
 	}
 
 	if g.IncludeChecksums {
@@ -977,6 +972,8 @@ func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWa
 		BundleDir:          f.Dir,
 		ApplyOutOfSyncOnly: f.IsReadiness(),
 	}
+	data.PreserveSlinkyAuthKeys = f.Name == comp.Name && comp.Name == "slinky-slurm" &&
+		comp.Type == recipe.ComponentTypeHelm && chart == "slurm"
 	switch f.Kind {
 	case localformat.KindLocalHelm:
 		data.IsLocalChart = true

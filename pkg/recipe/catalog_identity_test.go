@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"aicr.run/pkg/artifact"
@@ -976,6 +977,48 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 			t.Errorf("NewCatalogSnapshot() error = %v, want a capture refusal for an expired budget", err)
 		}
 	})
+}
+
+func TestNewCatalogSnapshotBoundsTheCaseProbe(t *testing.T) {
+	tests := []struct {
+		name         string
+		cancelCaller bool
+		wantCode     aicrerrors.ErrorCode
+		wantRefusal  bool
+	}{
+		{name: "capture budget expires during a stalled probe", wantCode: aicrerrors.ErrCodeInvalidRequest, wantRefusal: true},
+		{name: "caller cancels during a stalled probe", cancelCaller: true, wantCode: aicrerrors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The bubble's clock reaches the capture budget only once the probe
+			// blocks, and the bubble fails the test if NewCatalogSnapshot waits
+			// for the probe.
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool {
+					<-release
+					return false
+				}))
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tt.cancelCaller {
+					time.AfterFunc(time.Second, cancel)
+				}
+				_, err := NewCatalogSnapshot(parent, layered)
+				close(release)
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if got := IsCatalogNotCaptured(err); got != tt.wantRefusal {
+					t.Errorf("IsCatalogNotCaptured(%v) = %v, want %v", err, got, tt.wantRefusal)
+				}
+			})
+		})
+	}
 }
 
 // identifiedProvider is a DataProvider that reports a fixed catalog identity.

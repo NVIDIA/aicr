@@ -113,6 +113,7 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/valuepath"
 )
 
 const (
@@ -1174,7 +1175,7 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 				return nil, 0, nil, keyErr
 			}
 			for _, path := range missing {
-				switch stub, named := component.GetValueByPath(stubs, path); {
+				switch stub, named := valuepath.Get(stubs, path); {
 				case !named:
 					slog.Warn("dynamic path not found in component values; no placeholder, it lies under a dynamic value that is not a map",
 						"component", ref.Name, "path", path)

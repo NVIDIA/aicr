@@ -89,6 +89,7 @@ jobs:
       crdcmd: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdcmd }}
       crdinv: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdinv }}
       classcol: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.classcol }}
+      warncodes: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.warncodes }}
       tuning: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.tuning }}
       notices: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.notices }}
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
@@ -244,6 +245,7 @@ jobs:
               - 'pkg/recipe/oskind/*.go'
               - 'pkg/serializer/*.go'
               - 'pkg/upgrade/*.go'
+              - 'pkg/valuepath/*.go'
               - 'pkg/version/*.go'
               - '.settings.yaml'
               - '.go-version'
@@ -264,6 +266,15 @@ jobs:
               # cannot skip it.
               - 'docs/user/component-catalog.md'
               - 'pkg/recipe/component_class_test.go'
+              - '.github/workflows/merge-gate.yaml'
+            warncodes:
+              # TestBundleWarningCodesDocumented keeps the warning codes table
+              # in the bundling guide equal to the code catalog. A docs-only PR
+              # editing that table skips `tests`, so it is gated here on the
+              # doc; the test file and this workflow are listed for the same
+              # reasons as classcol.
+              - 'docs/user/bundling.md'
+              - 'pkg/bundler/warnings_test.go'
               - '.github/workflows/merge-gate.yaml'
             tuning:
               # Inputs that can change the committed tuning-status table
@@ -296,11 +307,13 @@ jobs:
               # targets defined there — a new goos/goarch must re-run this check.
               # Makefile is included because the `notices` recipe is the
               # generation contract — a change to it
-              # must not be able to skip its own gate. go.mod and .settings.yaml
+              # must not be able to skip its own gate. go.mod and .go-version
               # are included because the generator's output depends on their
-              # pins: a go-licenses bump can change license classification/URL
-              # derivation, and a languages.go bump changes the `go list std`
-              # ignore set. This is a standalone job — the full `tests` suite
+              # pins: a go-licenses bump can change license
+              # classification/URL derivation, and a .go-version bump changes
+              # the `go list std` ignore set. .settings.yaml is included
+              # because load-versions parses it while supplying this job's
+              # toolchain. This is a standalone job — the full `tests` suite
               # does NOT regenerate the file.
               # The Python half of the notices file covers the aiperf-bench
               # image, whose dependency closure is an installed venv and not
@@ -312,6 +325,7 @@ jobs:
               # attributions.
               - 'Makefile'
               - '.settings.yaml'
+              - '.go-version'
               - '.goreleaser.yaml'
               - 'go.mod'
               - 'go.sum'
@@ -482,11 +496,11 @@ jobs:
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: go
       - run: go build ./...
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
 
   analyze-skip:
     needs: [check-paths]
@@ -999,6 +1013,50 @@ jobs:
       - run: echo "No catalog Class column inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # Bundle warning codes table: keeps the codes table in docs/user/bundling.md
+  # equal to the code catalog on docs-only PRs that skip the `tests` job
+  # (mirrors catalog-class-column).
+  # ---------------------------------------------------------------------------
+
+  bundle-warning-codes:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.warncodes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: true
+      - name: Verify the bundling guide's warning codes table matches the catalog
+        # Requires the PASS line: a renamed test makes `go test -run` exit 0
+        # having run nothing.
+        run: |
+          set -uo pipefail
+          out=$(go test ./pkg/bundler/ -run '^TestBundleWarningCodesDocumented$' -v -count=1 2>&1) && rc=0 || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if ! grep -q "^--- PASS: TestBundleWarningCodesDocumented" <<<"$out"; then
+            echo "::error::TestBundleWarningCodesDocumented did not execute (renamed or removed?); the warning codes table gate would silently pass. Update this job to run it."
+            exit 1
+          fi
+
+  bundle-warning-codes-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.warncodes != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No bundle warning codes table inputs changed, so the check is not required"
+
+  # ---------------------------------------------------------------------------
   # Tuning-status doc freshness — ensures the committed tuning table in
   # docs/integrator/components/nodewright.md matches the recipe catalog and the
   # nodewright package pins, on PRs touching its inputs (mirrors bom-freshness).
@@ -1202,6 +1260,8 @@ jobs:
       - crd-inventory-skip
       - catalog-class-column
       - catalog-class-column-skip
+      - bundle-warning-codes
+      - bundle-warning-codes-skip
       - tuning-freshness
       - tuning-freshness-skip
       - notices-generator

@@ -25,6 +25,13 @@ const earlierCommitLimit = 20;
 // missing a workflow edit.
 const compareFileLimit = 300;
 
+// Renovate's dependency PRs are landed through the aicr-batching-bot-prs
+// skill, not by approving each one's CI. That skill takes PRs that
+// github-actions[bot] opens from a renovate/ branch; both must hold, so a PR
+// from anyone else is listed whatever its branch is called.
+const renovateAuthor = 'github-actions[bot]';
+const renovateBranchPrefix = 'renovate/';
+
 const verdictRank = { pass: 0, pending: 1, inconclusive: 2, failed: 3 };
 
 const verdictText = {
@@ -812,6 +819,11 @@ async function advisory(core, pull, what, lookup) {
   }
 }
 
+function isRenovateUpdate(pull) {
+  const branch = pull.head?.ref;
+  return pull.user?.login === renovateAuthor && typeof branch === 'string' && branch.startsWith(renovateBranchPrefix);
+}
+
 async function findWaitingPullRequests(github, repo, core, allowlist) {
   const pulls = await github.paginate(github.rest.pulls.list, {
     ...repo,
@@ -821,7 +833,7 @@ async function findWaitingPullRequests(github, repo, core, allowlist) {
   const waiting = [];
   for (const pull of pulls) {
     const number = pullNumber(pull);
-    if (pull.draft) {
+    if (pull.draft || isRenovateUpdate(pull)) {
       continue;
     }
     const sha = headSha(pull);

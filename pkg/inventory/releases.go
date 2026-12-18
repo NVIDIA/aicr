@@ -22,7 +22,8 @@ import (
 )
 
 // Releases holds every record ReadReleases attributes, in reader order,
-// including the several installs of one component that make Read fail.
+// including the several installs of one component that make Read fail, and
+// the stamped and dual-driver releases it attributes to no component.
 type Releases struct {
 	// Components maps a component name to its records, uninstalled releases
 	// and injected -pre, -post and -readiness folders included. With non-empty
@@ -38,6 +39,19 @@ type Releases struct {
 	// or one installed under another deployer's naming. A release installed
 	// before stamping shipped has no stamp and never appears here.
 	Stamped []Record
+
+	// UnmatchedDualDriver holds the Helm releases in any read namespace that
+	// have a well-formed record under each storage driver and are attributed to
+	// no component, including a Flux release matched only by its name's suffix,
+	// which Components omits. Such a release is never decoded, so neither its
+	// version nor its stamp is read, and one installed from a --data component,
+	// which only its stamp ties to AICR, cannot be told apart from a foreign
+	// release or from records whose payloads would not decode. An entry is a
+	// reason to hold: a caller removing what AICR installed keeps what the
+	// release may still use. It is no evidence that AICR owns the release, and
+	// never a reason to remove it. Absence proves nothing: a release whose
+	// records under one driver are all malformed is not listed.
+	UnmatchedDualDriver []UnprovenRecord
 }
 
 // Record is the metadata of one release a read attributed. It contains no
@@ -68,8 +82,10 @@ type Record struct {
 }
 
 // ReadReleases returns the records opts.Deployer installed opts.Components
-// under, attributed with that deployer's naming. An unreadable record fails
-// the read only when its name is one AICR writes, and is skipped otherwise.
+// under, attributed with that deployer's naming, and the stamped and
+// dual-driver releases that naming attributes to none. An unreadable record
+// fails the read only when its name is one AICR writes, and is skipped
+// otherwise.
 // Options accepts caller-owned clients, explicit API namespaces and a List-call
 // budget; zero values preserve ambient, cluster-wide, unlimited reads. Any fatal
 // read failure returns zero Releases rather than a partial inventory.
@@ -111,17 +127,24 @@ func readReleases(ctx context.Context, typed kubernetes.Interface, dyn dynamic.I
 }
 
 // attributeReleases groups records by the component d's naming attributes
-// them to, and collects the stamped records it attributes to none.
+// them to, and collects the stamped and dual-driver records it attributes to
+// none.
 func attributeReleases(d Deployer, comps []Component, records []installedRelease) Releases {
 	out := Releases{Components: make(map[string][]Record)}
 	for _, record := range records {
 		index, kind := attributeRecord(d, comps, record)
 		switch kind {
 		case matchNone:
-			if stamped(record) {
+			switch {
+			case stamped(record):
 				out.Stamped = append(out.Stamped, publicRecord(record, false))
+			case record.UnprovenReason == UnprovenDualDriver:
+				out.UnmatchedDualDriver = append(out.UnmatchedDualDriver, unprovenRecord(record))
 			}
 		case matchUnplaced:
+			if record.UnprovenReason == UnprovenDualDriver {
+				out.UnmatchedDualDriver = append(out.UnmatchedDualDriver, unprovenRecord(record))
+			}
 		case matchPrimary, matchInjected:
 			name := comps[index].Name
 			out.Components[name] = append(out.Components[name], publicRecord(record, kind == matchInjected))
@@ -129,6 +152,10 @@ func attributeReleases(d Deployer, comps []Component, records []installedRelease
 	}
 
 	return out
+}
+
+func unprovenRecord(r installedRelease) UnprovenRecord {
+	return UnprovenRecord{Source: string(r.Source), Name: r.Name, Namespace: r.Namespace, Reason: r.UnprovenReason}
 }
 
 func publicRecord(r installedRelease, injected bool) Record {

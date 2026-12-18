@@ -23,7 +23,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/distribution/reference"
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
@@ -171,8 +170,9 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     except a pin identical to one of a rendered item of the same image,
 //     written the same way
 //   - an enabledBy of a launched or rendered image that is an empty string,
-//     is not a well-formed dotted path, or equals, contains or lies under a
-//     path a launched or rendered image of its entry pins
+//     is not a well-formed dotted path, equals, contains or lies under a path
+//     a launched or rendered image of its entry pins, or contains or lies
+//     under another enabledBy of its entry
 //   - an enabledBy with a value on a launched image of a manifests entry
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -234,13 +234,14 @@ func (d *DeclaredImages) validate() error {
 		if written, err = d.checkLaunchedPins(key, c.Launched, written); err != nil {
 			return err
 		}
+		var gates []gatePath
 		for _, i := range c.Launched {
-			if err := d.checkEnabledBy(key, launchedLabel, i.Image, i.EnabledBy, written); err != nil {
+			if gates, err = d.checkEnabledBy(key, launchedLabel, i.Image, i.EnabledBy, written, gates); err != nil {
 				return err
 			}
 		}
 		for _, i := range c.Rendered {
-			if err := d.checkEnabledBy(key, renderedLabel, i.Image, i.EnabledBy, written); err != nil {
+			if gates, err = d.checkEnabledBy(key, renderedLabel, i.Image, i.EnabledBy, written, gates); err != nil {
 				return err
 			}
 		}
@@ -337,28 +338,46 @@ func (d *DeclaredImages) checkLaunchedPins(key string, items []DeclaredImage, wr
 // checkEnabledBy validates the enabledBy of one item of the entry named key.
 // Its errors call the item label, such as "launched image" or "rendered image",
 // followed by image. written holds the paths the pins of the entry's launched
-// and rendered images write.
-func (d *DeclaredImages) checkEnabledBy(key, label, image string, enabledBy *string, written []writtenPath) error {
+// and rendered images write, and gates the enabledBy of the entry's items
+// checked before this one. It returns gates with this item's enabledBy added.
+func (d *DeclaredImages) checkEnabledBy(key, label, image string, enabledBy *string,
+	written []writtenPath, gates []gatePath) ([]gatePath, error) {
+
 	if enabledBy == nil {
-		return nil
+		return gates, nil
 	}
 	p := *enabledBy
 	if p == "" {
-		return d.invalid(fmt.Sprintf("%s: %s %q has an empty enabledBy. Name the chart value that turns it on, "+
+		return nil, d.invalid(fmt.Sprintf("%s: %s %q has an empty enabledBy. Name the chart value that turns it on, "+
 			"or remove the key", key, label, image))
 	}
 	if !wellFormedValuePath(p) {
-		return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q is not a well-formed dotted path. %s",
+		return nil, d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q is not a well-formed dotted path. %s",
 			key, label, image, p, valuePathRule))
 	}
 	for _, w := range written {
 		if atOrBelow(p, w.path) || atOrBelow(w.path, p) {
-			return d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps path %q, which %s %q pins, "+
+			return nil, d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps path %q, which %s %q pins, "+
 				"so the pin would overwrite the value that turns the image on", key, label, image, p, w.path, w.label,
 				w.image))
 		}
 	}
-	return nil
+	for _, g := range gates {
+		if p != g.path && (atOrBelow(p, g.path) || atOrBelow(g.path, p)) {
+			return nil, d.invalid(fmt.Sprintf("%s: %s %q: enabledBy %q overlaps enabledBy %q, which %s %q has. "+
+				"The values that turn an entry's items on set each enabledBy to true, and a value set to true cannot "+
+				"hold another", key, label, image, p, g.path, g.label, g.image))
+		}
+	}
+	return append(gates, gatePath{path: p, label: label, image: image}), nil
+}
+
+// gatePath is an enabledBy of an item of a charts entry, with the item's
+// label and image.
+type gatePath struct {
+	path  string
+	label string
+	image string
 }
 
 func (d *DeclaredImages) invalid(msg string) error {
@@ -405,11 +424,11 @@ func isOCI(repository string) bool {
 // validImageRef rejects a reference that does not parse or that names neither
 // a tag nor a digest, which a runtime would resolve to a moving latest tag.
 func validImageRef(ref string) error {
-	named, err := reference.ParseNormalizedNamed(ref)
+	n, err := ParseNormalizedImageRef(ref)
 	if err != nil {
-		return err
+		return stderrors.Unwrap(err)
 	}
-	if reference.IsNameOnly(named) {
+	if n.LatestAdded {
 		return stderrors.New("needs a tag or digest")
 	}
 	return nil
@@ -562,14 +581,14 @@ func (d *DeclaredImages) GatedImage() (image string, ok bool) {
 // colon, since a repository path holds none, before it is normalized.
 func imageRepository(ref string) string {
 	ref = strings.ToLower(ref)
-	if named, err := reference.ParseNormalizedNamed(ref); err == nil {
-		return named.Name()
+	if n, err := ParseNormalizedImageRef(ref); err == nil {
+		return n.Name
 	}
 	r := ParseImageRef(ref)
 	repository, _, _ := strings.Cut(r.Repository, ":")
 	name := r.Registry + "/" + repository
-	if named, err := reference.ParseNormalizedNamed(name); err == nil {
-		return named.Name()
+	if n, err := ParseNormalizedImageRef(name); err == nil {
+		return n.Name
 	}
 	return name
 }

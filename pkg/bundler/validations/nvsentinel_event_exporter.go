@@ -27,9 +27,9 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Value paths CheckNVSentinelEventExporterCoherent reads under nvsentinel, the
@@ -137,7 +137,7 @@ func CheckNVSentinelEventExporterCoherent(ctx context.Context, componentName str
 	eventExporterMetadataViolations(values, fail)
 
 	for _, path := range []string{eventExporterSinkSkipVerifyPath, eventExporterOIDCSkipVerifyPath} {
-		if raw, present := component.GetValueByPath(values, path); present && raw != false {
+		if raw, present := valuepath.Get(values, path); present && raw != false {
 			fail("%s is %#v; it must be the boolean false: health events and the OIDC client credentials leave "+
 				"the cluster, so the endpoint's certificate must be verified", path, raw)
 		}
@@ -157,7 +157,7 @@ func CheckNVSentinelEventExporterCoherent(ctx context.Context, componentName str
 // when it is not a string or holds a character the chart's TOML
 // interpolation cannot carry, and, when required, when it is absent or empty.
 func eventExporterString(values map[string]any, path string, required bool, fail func(string, ...any)) (string, bool) {
-	raw, present := component.GetValueByPath(values, path)
+	raw, present := valuepath.Get(values, path)
 	v, isString := raw.(string)
 	switch {
 	case !required && (!present || raw == nil):
@@ -181,7 +181,7 @@ func eventExporterString(values map[string]any, path string, required bool, fail
 // eventExporterMetadataViolations checks the metadata entries beyond cluster
 // and environment, which the chart also writes into its TOML config.
 func eventExporterMetadataViolations(values map[string]any, fail func(string, ...any)) {
-	raw, _ := component.GetValueByPath(values, eventExporterMetadataPath)
+	raw, _ := valuepath.Get(values, eventExporterMetadataPath)
 	metadata, _ := raw.(map[string]any)
 	keys := make([]string, 0, len(metadata))
 	for key := range metadata {

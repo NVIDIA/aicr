@@ -91,7 +91,7 @@ const perconaSetupImage = "docker.io/percona/percona-server-mongodb:8.0.38-16@sh
 // perconaImages are every image the separately bundled datastore renders,
 // pinned in recipes/components/{psmdb-operator,nvsentinel-mongodb}.
 var perconaImages = []string{
-	"docker.io/percona/percona-server-mongodb-operator:1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a",
+	"docker.io/percona/percona-server-mongodb-operator:1.24.0@sha256:3175d33bdf68922a694947cf200180fe99b329361255a7553c78ede9c9654af3",
 	perconaSetupImage,
 	"docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a",
 	"docker.io/percona/percona-backup-mongodb:2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9",
@@ -101,7 +101,7 @@ var perconaImages = []string{
 
 // genericRebootImage is the image janitor-provider's generic reboot Job runs.
 // The chart passes it as the GENERIC_REBOOT_IMAGE env var.
-const genericRebootImage = "docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+const genericRebootImage = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 
 // chartDefaultRuleSets are fault-quarantine's rule sets at chart v1.36.0, in
 // evaluation order. AICR overrides none of them.

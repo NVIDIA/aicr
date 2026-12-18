@@ -109,17 +109,32 @@ type signerRun struct {
 	class       Class
 	allowlisted bool
 	label       string
-	// statuses maps phase -> CTRF test name -> raw CTRF status.
-	statuses map[string]map[string]string
+	results     map[string]map[string]Result // phase -> CTRF test name -> outcome
 }
 
-// flatten collapses a run's per-phase statuses to a single name -> Result map
+// mergeResult combines results for a name repeated within a phase, or across
+// phases in history, with precedence fail > observed > pass > not-run, so a
+// later result never erases a failure or turns an observation into a pass.
+func mergeResult(prev, next Result) Result {
+	switch {
+	case prev == ResultFail || next == ResultFail:
+		return ResultFail
+	case prev == ResultObserved || next == ResultObserved:
+		return ResultObserved
+	case prev == ResultPass || next == ResultPass:
+		return ResultPass
+	default:
+		return next
+	}
+}
+
+// flatten collapses a run's per-phase results to a single name -> Result map
 // in PhaseOrder, for the per-name series view.
 func (r *signerRun) flatten() map[string]Result {
 	out := make(map[string]Result)
 	for _, ph := range phaseNames {
-		for name, status := range r.statuses[ph] {
-			out[name] = BucketStatus(status)
+		for name, result := range r.results[ph] {
+			out[name] = mergeResult(out[name], result)
 		}
 	}
 	return out
@@ -326,7 +341,7 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		class, allowlisted = derived, ok
 	}
 
-	statuses := make(map[string]map[string]string)
+	results := make(map[string]map[string]Result)
 	ctrfDir := filepath.Join(filepath.Dir(metaPath), "ctrf")
 	for _, phase := range phaseNames {
 		phasePath := filepath.Join(ctrfDir, phase+".json")
@@ -342,11 +357,11 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		byName := make(map[string]string, len(report.Results.Tests))
+		byName := make(map[string]Result, len(report.Results.Tests))
 		for _, t := range report.Results.Tests {
-			byName[t.Name] = t.Status
+			byName[t.Name] = mergeResult(byName[t.Name], bucketTest(t))
 		}
-		statuses[phase] = byName
+		results[phase] = byName
 	}
 
 	// A run we cannot temporally order must not contribute: silently treating a
@@ -366,7 +381,7 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		class:       class,
 		allowlisted: allowlisted,
 		label:       labelFor(*meta, class),
-		statuses:    statuses,
+		results:     results,
 	}, nil
 }
 
@@ -673,11 +688,8 @@ func buildRecipe(agg *recipeAgg, sources map[string]Source) (Tab, Series, int) {
 	return tab, series, runCount
 }
 
-// computeGrid bakes one version's consensus grid: for each (phase, CTRF) row it
-// buckets every signer's latest-at-version result, computes the consensus, and
-// records the pass/fail signers for the cell. not-run signers feed consensus but
-// are omitted from the cell's Signers list (they render as empty cells). Signers
-// that contributed a pass/fail are added to gridSigners (the series' column set).
+// computeGrid bakes one version's consensus grid. Observations retain their
+// source column and history even though they carry no consensus weight.
 func computeGrid(rowKeys []rowKey, signerIDs []string, latest map[string]*signerRun, gridSigners map[string]struct{}) ([]Row, map[string][]State) {
 	rows := make([]Row, 0, len(rowKeys))
 	statesByPhase := map[string][]State{}
@@ -686,14 +698,14 @@ func computeGrid(rowKeys []rowKey, signerIDs []string, latest map[string]*signer
 		signers := make([]Latest, 0, len(signerIDs))
 		for _, id := range signerIDs {
 			run := latest[id]
-			res := ResultNotRun
-			if status, ok := run.statuses[rk.phase][rk.name]; ok {
-				res = BucketStatus(status)
+			res, ok := run.results[rk.phase][rk.name]
+			if !ok {
+				res = ResultNotRun
 			}
 			// Anti-sybil: the consensus distinct-signer key is the VERIFIED
 			// (issuer, identity), not meta.json's contributor-controlled IDHash.
 			signerResults = append(signerResults, SignerResult{SignerID: signerIdentityKey(run.meta.Signer), Allowlisted: run.allowlisted, Result: res})
-			if res != ResultPass && res != ResultFail {
+			if res == ResultNotRun {
 				continue
 			}
 			signers = append(signers, Latest{
@@ -747,7 +759,7 @@ func orderVersionsNewestFirst(versions []string, verNewest map[string]time.Time)
 
 // addRunRows records every (phase, CTRF name) present in a single run.
 func addRunRows(seen map[rowKey]struct{}, run *signerRun) {
-	for phase, byName := range run.statuses {
+	for phase, byName := range run.results {
 		for name := range byName {
 			seen[rowKey{phase: phase, name: name}] = struct{}{}
 		}
@@ -850,7 +862,7 @@ func buildSeries(agg *recipeAgg, gridSigners map[string]struct{}, rowKeys []rowK
 			flat := run.flatten()
 			results := make(map[string]string, len(names))
 			for _, name := range names {
-				if res, ok := flat[name]; ok && (res == ResultPass || res == ResultFail) {
+				if res, ok := flat[name]; ok {
 					results[name] = string(res)
 				} else {
 					results[name] = string(ResultNotRun)
@@ -879,7 +891,7 @@ func computeHealth(cols []SeriesBuild, names []string) SeriesHealth {
 	h := SeriesHealth{Builds: len(cols)}
 
 	// lastPassBuild: newest build (cols are newest-first) in which the signer
-	// ran >= 1 test and none failed.
+	// demonstrated at least one pass and none failed.
 	for _, c := range cols {
 		ranAny, failed := false, false
 		for _, name := range names {

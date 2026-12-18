@@ -19,9 +19,9 @@ import (
 	"log/slog"
 
 	"aicr.run/pkg/bundler/drainscope"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // ApplyNVSentinelDrainScope runs drainscope.Apply on the nvsentinel values
@@ -40,8 +40,8 @@ func ApplyNVSentinelDrainScope(ctx context.Context, values map[string]any, recip
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"failed to set NVSentinel node-drainer drain scope")
 	}
-	scope, _ := component.GetValueByPath(values, drainscope.SystemNamespacesPath)
-	user, _ := component.GetValueByPath(values, drainscope.UserNamespacesPath)
+	scope, _ := valuepath.Get(values, drainscope.SystemNamespacesPath)
+	user, _ := valuepath.Get(values, drainscope.UserNamespacesPath)
 	slog.Debug("NVSentinel node-drainer drain scope set",
 		"systemNamespaces", scope, "userNamespaces", user)
 	return nil

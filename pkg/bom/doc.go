@@ -42,6 +42,8 @@
 //     pinning it. A launched image may record its pin the same way, except
 //     on a manifests entry, which takes no pins. An image of a chart version
 //     may name the chart value that turns on what deploys it.
+//     GateOn reports whether that value is on, and GateValues gives the
+//     values that turn it on.
 //     DeclaredImage.PinValues and RenderedImage.PinValues give the values
 //     that pin an image to a digest.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and

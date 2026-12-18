@@ -85,6 +85,9 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		if err != nil {
 			c.log.Warn("could not read installed releases, so only release names from the catalog are recognized",
 				"naming", d, "error", err)
+			// A stamped release outside the catalog then goes unrecognized,
+			// so phase 1 skips it while phase 3 may delete its CRDs.
+			c.skip("ownership read under "+string(d)+" naming", err)
 			continue
 		}
 		for _, component := range slices.Sorted(maps.Keys(got.Components)) {

@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/valuepath"
 )
 
 // validSizing is a fixture; its values are not real tiers.
@@ -414,31 +415,12 @@ func unsetSizedFields(sz *File, values []map[string]any) []string {
 				}
 			}
 			dotted := r.Path + "." + field + ".memory"
-			if sized && !slices.ContainsFunc(values, func(v map[string]any) bool { return hasPath(v, dotted) }) {
+			if sized && !slices.ContainsFunc(values, func(v map[string]any) bool { _, ok := valuepath.Get(v, dotted); return ok }) {
 				out = append(out, dotted)
 			}
 		}
 	}
 	return out
-}
-
-func hasPath(m map[string]any, dotted string) bool {
-	_, ok := valueAt(m, dotted)
-	return ok
-}
-
-func valueAt(m map[string]any, dotted string) (any, bool) {
-	var cur any = m
-	for _, k := range strings.Split(dotted, ".") {
-		next, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if cur, ok = next[k]; !ok {
-			return nil, false
-		}
-	}
-	return cur, true
 }
 
 // TestRegistrySizingKeepsRequestsWithinLimits fails when a values file,
@@ -452,7 +434,7 @@ func TestRegistrySizingKeepsRequestsWithinLimits(t *testing.T) {
 	}
 	fsys := recipe.GetEmbeddedFS()
 	quantity := func(m map[string]any, dotted string) (resource.Quantity, bool) {
-		v, ok := valueAt(m, dotted)
+		v, ok := valuepath.Get(m, dotted)
 		if !ok {
 			return resource.Quantity{}, false
 		}

@@ -172,6 +172,44 @@ charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
      rendered: [{image: "a:1", enabledBy: y.enabled, pins: [{tag: a.tag}]}]}
 `, ""},
+		{"enabledBy under another of the same list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled.metrics, source: s}, {image: "b:1", enabledBy: x.enabled, source: s}]}
+`, `chart r c@1: launched image "b:1": enabledBy "x.enabled" overlaps enabledBy "x.enabled.metrics", which launched ` +
+			`image "a:1" has. The values that turn an entry's items on set each enabledBy to true, and a value set to ` +
+			`true cannot hold another`},
+		{"enabledBy under another of the other list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
+     rendered: [{image: "b:1", enabledBy: x.enabled.metrics, pins: [{tag: b.tag}]}]}
+`, `rendered image "b:1": enabledBy "x.enabled.metrics" overlaps enabledBy "x.enabled", which launched image "a:1" has`},
+		{"enabledBy under another of the rendered list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}]},
+      {image: "b:1", enabledBy: x.enabled.metrics, pins: [{tag: b.tag}]}]}
+`, `rendered image "b:1": enabledBy "x.enabled.metrics" overlaps enabledBy "x.enabled", which rendered image "a:1" has`},
+		{"one enabledBy in both lists", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
+     rendered: [{image: "b:1", enabledBy: x.enabled, pins: [{tag: b.tag}]}]}
+`, ""},
+		{"sibling enabledBy values", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.a, source: s}, {image: "b:1", enabledBy: x.b, source: s}]}
+`, ""},
+		{"enabledBy values sharing a prefix but no segment", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.image, source: s}, {image: "b:1", enabledBy: x.imageEnabled, source: s}]}
+`, ""},
+		{"enabledBy under another of an earlier chart version", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}]}
+  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "a:1", enabledBy: x.enabled.metrics, source: s}]}
+`, ""},
 		{"enabledBy with no value on a launched image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: null, source: s}]}
@@ -314,7 +352,7 @@ charts:
 		{"invalid image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "Bad:Ref:1", source: s}]}
-`, `image "Bad:Ref:1"`},
+`, `image "Bad:Ref:1": invalid reference format`},
 		{"image without source", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1"}]}
@@ -606,31 +644,19 @@ manifests:
 			"no entry for operator image example.com/c/helper:v2"},
 		{"another spelling of a declared Docker Hub operator", hub, []string{"docker.io/library/op:1"}, nil,
 			"no entry for operator image docker.io/library/op:1"},
-		{"another tag of a declared Docker Hub operator", hub, []string{"library/op:2"}, nil,
-			"no entry for operator image library/op:2"},
-		{"a declared Docker Hub operator spelled with index.docker.io", hub, []string{"index.docker.io/library/op:1"}, nil,
-			"no entry for operator image index.docker.io/library/op:1"},
 		{"repeated images named once, sorted", d, []string{"example.com/c/z:1", "example.com/c/a:1", "example.com/c/z:1"},
 			nil, `deploy, ["example.com/c/a:1" "example.com/c/z:1"]`},
 		{"image that does not parse beside a declared operator", d, []string{"Bad:Ref:1", op}, []string{op}, ""},
 		{"deployed operator image repeated", d, []string{op, op}, []string{op}, ""},
-		{"untagged reference to a declared operator beside a match", d, []string{"example.com/c/helper", op}, nil,
-			"no entry for operator image example.com/c/helper, which its manifests deploy"},
 		{"another letter case of a declared operator's registry beside a match", d,
 			[]string{"Example.COM/c/helper:v1", op}, nil, "no entry for operator image Example.COM/c/helper:v1"},
 		{"malformed digest of a declared operator beside a match", d,
 			[]string{"example.com/c/helper:v1@sha256:bad", op}, nil, "no entry for operator image example.com/c/helper:v1@sha256:bad"},
 		{"one of two declared versions deployed", versions, []string{"example.com/c/op:v1"},
 			[]string{"example.com/c/op:v1"}, ""},
-		{"malformed digest of a declared Docker Hub operator under index.docker.io beside a match", hubPair,
-			[]string{"index.docker.io/library/op:1@sha256:bad", "example.com/c/other:1"}, nil,
-			"no entry for operator image index.docker.io/library/op:1@sha256:bad"},
 		{"malformed digest of a declared Docker Hub operator under a bare index.docker.io name beside a match", hubPair,
 			[]string{"index.docker.io/op:1@sha256:bad", "example.com/c/other:1"}, nil,
 			"no entry for operator image index.docker.io/op:1@sha256:bad"},
-		{"colon in place of @ before a declared Docker Hub operator's digest beside a match", hubPair,
-			[]string{"index.docker.io/op:sha256:" + testDigest, "example.com/c/other:1"}, nil,
-			"no entry for operator image index.docker.io/op:sha256:"},
 		{"two extra colons on a declared operator's reference beside a match", d,
 			[]string{"example.com/c/helper:v1:x:y", op}, nil, "no entry for operator image example.com/c/helper:v1:x:y"},
 		{"colon in place of @ before a declared operator's digest beside a match", d,

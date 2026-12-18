@@ -20,8 +20,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/valuepath"
 )
 
 // The nfd component name, values paths, stripped feature key, and label
@@ -68,6 +68,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 	hasRule := nfdLabelsMellanoxNIC(nfdValues)
 
 	var warning string
+	var code warningCode
 	switch {
 	case networkOperator && !hasRule && nfdStripsFeature(nfdValues, nfdPCIDeviceFeature):
 		msg := fmt.Sprintf(
@@ -84,10 +85,12 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 		if evaluable {
 			return errors.New(errors.ErrCodeInvalidRequest, msg)
 		}
+		code = warnNFDNICLabelRuleUnverified
 		warning = msg + fmt.Sprintf(" This is a warning, not an error, because %s sets %s, %s, a "+
 			"labelsTemplate rule or a --dynamic label input, which this check does not evaluate.",
 			nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath)
 	case !networkOperator && hasRule && len(r.Config.Bundlers()) == 0:
+		code = warnNFDNICLabelWithoutNetworkOperator
 		warning = fmt.Sprintf(
 			"%[1]s labels NVIDIA NIC nodes %[2]s (%[3]s), but %[4]s is not in this bundle. The GPU "+
 				"Operator validator waits on those nodes for the %[4]s MOFED driver when the GPU Operator "+
@@ -103,7 +106,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 	slog.Warn(warning,
 		"network_operator_in_bundle", networkOperator,
 		"nic_label_rule", hasRule)
-	r.appendWarning(warning)
+	r.appendWarning(code, nfdComponentName, warning)
 	return nil
 }
 
@@ -111,7 +114,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 // recipes/registry.yaml pins: a pattern ending in "*" matches by prefix, any
 // other pattern exactly.
 func nfdStripsFeature(nfdValues map[string]any, feature string) bool {
-	patterns, _ := component.GetValueByPath(nfdValues, nfdNoPublishFeaturesValuePath)
+	patterns, _ := valuepath.Get(nfdValues, nfdNoPublishFeaturesValuePath)
 	list, _ := patterns.([]any)
 	for _, p := range list {
 		pattern, ok := p.(string)
@@ -130,7 +133,7 @@ func nfdStripsFeature(nfdValues map[string]any, feature string) bool {
 }
 
 func nfdLabelsMellanoxNIC(nfdValues map[string]any) bool {
-	rules, _ := component.GetValueByPath(nfdValues, nfdCustomSourcesValuePath)
+	rules, _ := valuepath.Get(nfdValues, nfdCustomSourcesValuePath)
 	list, _ := rules.([]any)
 	for _, r := range list {
 		rule, ok := r.(map[string]any)
@@ -168,15 +171,15 @@ func nfdJSONShapedValues(nfdValues map[string]any) (map[string]any, bool) {
 // that nfdLabelsMellanoxNIC cannot evaluate: any worker.extraArgs, any
 // sources.pci configuration, or a sources.custom rule with a labelsTemplate.
 func nfdHasUnreplayedLabelInputs(nfdValues map[string]any) bool {
-	args, _ := component.GetValueByPath(nfdValues, nfdWorkerExtraArgsValuePath)
+	args, _ := valuepath.Get(nfdValues, nfdWorkerExtraArgsValuePath)
 	if list, _ := args.([]any); len(list) > 0 {
 		return true
 	}
-	pciSource, _ := component.GetValueByPath(nfdValues, nfdPCISourceValuePath)
+	pciSource, _ := valuepath.Get(nfdValues, nfdPCISourceValuePath)
 	if cfg, _ := pciSource.(map[string]any); len(cfg) > 0 {
 		return true
 	}
-	rules, _ := component.GetValueByPath(nfdValues, nfdCustomSourcesValuePath)
+	rules, _ := valuepath.Get(nfdValues, nfdCustomSourcesValuePath)
 	list, _ := rules.([]any)
 	for _, r := range list {
 		rule, ok := r.(map[string]any)

@@ -251,7 +251,8 @@ const (
 	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
 	// follows a check whose wait failed or whose pod was killed
 	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
-	// result ConfigMap write, the dependency-affinity scan and the Job apply.
+	// result ConfigMap write, the node lookup (ControlPlaneNodeLookupTimeout),
+	// the dependency-affinity scan and the Job apply.
 	// Not all of those carry a hard budget, so the between-checks gap has no
 	// proven bound: the window is a conservative margin over the usual gap,
 	// and a run stalled between checks for longer cannot be told from a
@@ -264,8 +265,17 @@ const (
 		ValidatorWorkloadNamespaceCleanupTimeout
 )
 
-// StaticValidationTimeout bounds a complete static recipe validation run.
-const StaticValidationTimeout = 30 * time.Second
+// Whole-catalog recipe timeouts bound reading and decoding every embedded and
+// external catalog file; the reads inside have no deadline of their own.
+// ArtifactCompositionTimeout bounds composing the catalog with an artifact
+// inventory. StaticValidationTimeout bounds a complete static recipe
+// validation run, including reading its input and any composition it runs.
+// Composition alone ran past 30 seconds under the race detector on a loaded
+// CI runner.
+const (
+	StaticValidationTimeout    = 2 * time.Minute
+	ArtifactCompositionTimeout = 2 * time.Minute
+)
 
 // Health computation timeouts.
 const (
@@ -354,6 +364,22 @@ const (
 	// one helm list or helm get values call.
 	ClusterCleanupHelmOutputLimit int64 = 16 << 20
 
+	// ClusterCleanupHelmListAttempts bounds the helm list calls tools/cleanup
+	// makes before it gives up on the release list. A slow API server can
+	// push one call past K8sCleanupTimeout.
+	ClusterCleanupHelmListAttempts = 3
+
+	// ClusterCleanupHelmListRetryWait is the pause between helm list attempts.
+	ClusterCleanupHelmListRetryWait = 5 * time.Second
+
+	// ClusterCleanupHelmStderrLogLimit caps the helm stderr tools/cleanup logs
+	// for one failed helm uninstall.
+	ClusterCleanupHelmStderrLogLimit = 4 << 10
+
+	// ClusterCleanupNamedReleasesLimit caps how many releases a tools/cleanup
+	// error names before it summarizes the rest as a count.
+	ClusterCleanupNamedReleasesLimit = 5
+
 	// K8sServiceAccountVerifyTimeout bounds the read-only ServiceAccount Get
 	// and SubjectAccessReview that vet an administrator-provisioned validator
 	// ServiceAccount before a run uses it.
@@ -406,6 +432,11 @@ const (
 	// with limit=1 against a local apiserver is fast; 5s matches
 	// PodAffinitySelectorLookupTimeout (same best-effort preflight category).
 	GPUNodeDetectionTimeout = 5 * time.Second
+
+	// ControlPlaneNodeLookupTimeout bounds the paginated node List that
+	// decides whether validator Jobs must avoid control-plane nodes. Same
+	// best-effort preflight category as GPUNodeDetectionTimeout.
+	ControlPlaneNodeLookupTimeout = 5 * time.Second
 )
 
 // Local filesystem timeouts.
@@ -807,9 +838,10 @@ const (
 	HPAWorkloadReadyTimeout = 3 * time.Minute
 
 	// HPAMetricTimeout bounds each wait for a metric change to be reported by
-	// the custom metrics API for every expected pod (kubelet ConfigMap
-	// propagation, a scrape, and the adapter's query), and the HPA's first
-	// reconcile on the metric.
+	// the custom metrics API for every expected pod (a scrape and the
+	// adapter's query after the change is pushed to the pods, or kubelet
+	// ConfigMap propagation for a pod the push did not reach), and the HPA's
+	// first reconcile on the metric.
 	HPAMetricTimeout = 3 * time.Minute
 
 	// HPAScaleTimeout bounds the HPA deciding on the raised metric and, after
@@ -843,6 +875,18 @@ const (
 	// HPAScrapeInterval is the scrape interval the check sets on the
 	// PodMonitor it creates for its metric-serving pods.
 	HPAScrapeInterval = 15 * time.Second
+
+	// HPAMetricPushTimeout bounds delivering one metric change to one Ready
+	// workload pod through the API server's pod proxy, retries included.
+	// A pod that has not accepted the value by then is left to the kubelet's
+	// ConfigMap resync, which HPAMetricTimeout covers.
+	HPAMetricPushTimeout = 15 * time.Second
+
+	// HPAMetricPushRequestTimeout bounds each step of delivering a metric
+	// change: the push-target read as a whole (the HPA, the Deployment and
+	// the workload pods), one pod proxy call, or one re-read of a pod that
+	// did not accept the value.
+	HPAMetricPushRequestTimeout = 5 * time.Second
 
 	// MetricsAPIWarmupTimeout bounds the retry while the aggregated custom
 	// metrics API warms up: prometheus-adapter registers its APIService

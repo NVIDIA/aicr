@@ -20,9 +20,9 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // Value paths CheckNVSentinelMaintenanceRequestCoherent reads under
@@ -94,7 +94,7 @@ func CheckNVSentinelMaintenanceRequestCoherent(ctx context.Context, componentNam
 
 	enabled, wellFormed := nodeValidationBool(values, maintenanceRequestControllerPath, false)
 	if !wellFormed {
-		raw, _ := component.GetValueByPath(values, maintenanceRequestControllerPath)
+		raw, _ := valuepath.Get(values, maintenanceRequestControllerPath)
 		fail("%s is %#v, not a boolean: the chart reads it as a template condition, so whether the controller "+
 			"runs would depend on how Helm coerces it", maintenanceRequestControllerPath, raw)
 		return nil, errs
@@ -129,7 +129,7 @@ func CheckNVSentinelMaintenanceRequestCoherent(ctx context.Context, componentNam
 	}
 	dryRun, dryRunWellFormed := nvsentinelDryRun(values)
 	if !dryRunWellFormed {
-		raw, _ := component.GetValueByPath(values, nvsentinelDryRunPath)
+		raw, _ := valuepath.Get(values, nvsentinelDryRunPath)
 		fail("%s is true, but %s is %#v, not a boolean: the chart passes it to fault-quarantine's --dry-run "+
 			"unchecked, so whether a MaintenanceRequest cordons its node is left to the binary's parser -- set it "+
 			"to true or false", maintenanceRequestControllerPath, nvsentinelDryRunPath, raw)
@@ -156,7 +156,7 @@ func CheckNVSentinelMaintenanceRequestCoherent(ctx context.Context, componentNam
 // trusted. It also fails on any rule set whose enabled is set to a
 // non-boolean, which the chart writes unquoted into fault-quarantine's TOML.
 func maintenanceRequestRuleSetViolations(ctx context.Context, values map[string]any, fail func(string, ...any)) error {
-	raw, present := component.GetValueByPath(values, maintenanceRequestRuleSetsPath)
+	raw, present := valuepath.Get(values, maintenanceRequestRuleSetsPath)
 	if !present {
 		return nil
 	}

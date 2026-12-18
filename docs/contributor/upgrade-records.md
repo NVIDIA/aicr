@@ -123,7 +123,8 @@ satisfy the gate.
 **Your `manual` and `blocked` records also ship in bundles.** When a bundle pins
 a version inside your record's `to` range, `aicr bundle` writes the record into
 `UPGRADING.md` at the bundle root with only the steps for the bundle's
-deployer, lists the component in the README, and prints a warning. This is the
+deployer, lists the component in the README, and prints a notice in its
+`Note:` block. This is the
 path for operators who never run `upgrade-check`, so your `precondition`, each
 step's `reason`, and `reversibleNotes` are read at the moment of applying,
 without the report around them. The bundle cannot know the operator's starting

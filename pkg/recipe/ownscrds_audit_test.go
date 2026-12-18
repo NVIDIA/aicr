@@ -42,10 +42,10 @@ import "testing"
 var auditedOwnsCRDs = map[string]string{
 	"gatekeeper":     "3.23.1",
 	"k8s-aibom":      "1.7.0",
-	"nktp":           "0.2.0",
-	"nvcre":          "v0.12.0",
+	"nktp":           "0.4.0",
+	"nvcre":          "v0.16.0",
 	"nvsentinel":     "v1.36.0",
-	"psmdb-operator": "1.23.2",
+	"psmdb-operator": "1.24.0",
 }
 
 func TestOwnsCRDsPinsMatchAuditedVersions(t *testing.T) {
