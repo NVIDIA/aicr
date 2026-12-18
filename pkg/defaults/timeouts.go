@@ -822,9 +822,10 @@ const (
 	HPAWorkloadReadyTimeout = 3 * time.Minute
 
 	// HPAMetricTimeout bounds each wait for a metric change to be reported by
-	// the custom metrics API for every expected pod (kubelet ConfigMap
-	// propagation, a scrape, and the adapter's query), and the HPA's first
-	// reconcile on the metric.
+	// the custom metrics API for every expected pod (a scrape and the
+	// adapter's query after the change is pushed to the pods, or kubelet
+	// ConfigMap propagation for a pod the push did not reach), and the HPA's
+	// first reconcile on the metric.
 	HPAMetricTimeout = 3 * time.Minute
 
 	// HPAScaleTimeout bounds the HPA deciding on the raised metric and, after
@@ -858,6 +859,18 @@ const (
 	// HPAScrapeInterval is the scrape interval the check sets on the
 	// PodMonitor it creates for its metric-serving pods.
 	HPAScrapeInterval = 15 * time.Second
+
+	// HPAMetricPushTimeout bounds delivering one metric change to one Ready
+	// workload pod through the API server's pod proxy, retries included.
+	// A pod that has not accepted the value by then is left to the kubelet's
+	// ConfigMap resync, which HPAMetricTimeout covers.
+	HPAMetricPushTimeout = 15 * time.Second
+
+	// HPAMetricPushRequestTimeout bounds each step of delivering a metric
+	// change: the push-target read as a whole (the HPA, the Deployment and
+	// the workload pods), one pod proxy call, or one re-read of a pod that
+	// did not accept the value.
+	HPAMetricPushRequestTimeout = 5 * time.Second
 
 	// MetricsAPIWarmupTimeout bounds the retry while the aggregated custom
 	// metrics API warms up: prometheus-adapter registers its APIService
