@@ -3212,12 +3212,16 @@ grant with cluster-wide list and watch access to Pods, Namespaces, Kartas, and
 an explicit list of workload and controller resources. This grant excludes
 Secrets. Protect access to the ServiceAccount and its namespace. For custom
 workloads, keep the existing `exporter.rbac.workloadRules` entries and add the
-API groups and resources for their roots and controller owners. Helm replaces
-the list when you override it.
+API groups and resources for the root kind, child kinds named by the Karta
+definition, kinds in `exporter.selection.requiredWatchKinds`, and each
+controller owner up to the root. Helm replaces the list when you override it.
 
-It cannot be bundled with `runai-cluster`, which already provides Karta, because
-both charts install the same CRD. If you supply custom charts or manifests,
-ensure that only one component installs `kartas.run.ai`.
+Install Workload Map only on clusters where it will be the sole owner of
+`kartas.run.ai`. Its install and upgrade hook applies the CRD even if another
+release already provides it. AICR rejects recipes that enable both the known
+Workload Map and Run:ai charts, including when the bundle selects only one.
+Check the target cluster and any custom charts or manifests for other owners
+before installing.
 
 ## Autoscaling on a workload metric
 

@@ -17,6 +17,7 @@ package validations
 
 import (
 	"context"
+	"path"
 
 	"aicr.run/pkg/bundler/config"
 	aicrerrors "aicr.run/pkg/errors"
@@ -30,8 +31,8 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.
 		return nil, nil
 	}
 	declared := declaredUnionView(result)
-	// Use the embedded catalog's chart identities. A custom catalog can reuse
-	// the component names for different artifacts.
+	// Match the embedded catalog's chart names across mirrors and inventory
+	// bindings, which can relocate the same chart to a different repository.
 	registry, err := recipe.GetComponentRegistry()
 	if err != nil {
 		return nil, []error{aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load catalog chart identities for Karta ownership")}
@@ -43,7 +44,7 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.
 		}
 		known := recipe.ComponentRef{Name: name}
 		known.ApplyRegistryDefaults(registry.Get(name))
-		if ref.Source != known.Source || ref.EffectiveChart() != known.EffectiveChart() {
+		if path.Base(ref.EffectiveChart()) != known.EffectiveChart() {
 			return nil, nil
 		}
 		if componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
