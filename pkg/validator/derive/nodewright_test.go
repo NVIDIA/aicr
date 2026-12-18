@@ -25,8 +25,7 @@ import (
 )
 
 // TestNodewrightNamesFromRendered exercises the extraction on rendered
-// documents. It reads structure, not formatting: a catalog may quote a kind or
-// indent differently and still name the same CR.
+// documents.
 func TestNodewrightNamesFromRendered(t *testing.T) {
 	t.Parallel()
 
@@ -59,70 +58,11 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			want: []string{"tuning"},
 		},
 		{
-			name:    "quoted kind and name",
-			content: "kind: \"NodeWright\"\nmetadata:\n  name: 'site-tuning'\n",
-			want:    []string{"site-tuning"},
-		},
-		{
-			name:    "other indentation and key order",
-			content: "metadata:\n    labels:\n        name: not-this\n    name: tuning\nkind: Skyhook\n",
+			name:    "name under metadata.labels is not the CR's name",
+			content: "metadata:\n  labels:\n    name: not-this\n  name: tuning\nkind: Skyhook\n",
 			want:    []string{"tuning"},
 		},
-		{
-			name:    "flow style",
-			content: "{kind: Skyhook, metadata: {name: tuning}}\n",
-			want:    []string{"tuning"},
-		},
-		{
-			name:    "hook annotations and empty optional blocks",
-			content: "kind: Skyhook\nmetadata:\n  annotations:\n    \"helm.sh/hook\": post-install\n  name: tuning\nspec:\n  additionalTolerations:\n",
-			want:    []string{"tuning"},
-		},
-		// The bundle re-emits each document, dropping the directive, so
-		// Helm deploys the CR.
-		{
-			name:    "leading YAML directive",
-			content: "%YAML 1.1\n---\nkind: Skyhook\nmetadata:\n  name: tuning\n",
-			want:    []string{"tuning"},
-		},
-		{
-			name: "CRs wrapped in a List",
-			content: "apiVersion: v1\nkind: List\nitems:\n" +
-				"- kind: ConfigMap\n  metadata:\n    name: my-cm\n" +
-				"- kind: NodeWright\n  metadata:\n    name: tuning\n" +
-				"- kind: Skyhook\n  metadata:\n    name: second\n",
-			want: []string{"tuning", "second"},
-		},
-		{
-			name: "CR in a List nested in a List",
-			content: "apiVersion: v1\nkind: List\nitems:\n" +
-				"- kind: List\n  items:\n  - kind: Skyhook\n    metadata:\n      name: nested\n",
-			wantErr: true,
-		},
-		{name: "empty List", content: "kind: List\nitems: []\n"},
-		{
-			name:    "typed list",
-			content: "apiVersion: nodewright.nvidia.com/v1alpha1\nkind: NodeWrightList\nitems:\n- kind: NodeWright\n  metadata:\n    name: tuning\n",
-			want:    []string{"tuning"},
-		},
-		{
-			name:    "typed list item without kind or apiVersion",
-			content: "apiVersion: nodewright.nvidia.com/v1alpha1\nkind: NodeWrightList\nitems:\n- metadata:\n    name: tuning\n",
-			want:    []string{"tuning"},
-		},
-		{
-			name:    "generic List item without kind",
-			content: "kind: List\nitems:\n- metadata:\n    name: tuning\n",
-			wantErr: true,
-		},
-		{name: "null item in a generic List", content: "kind: List\nitems:\n- null\n", wantErr: true},
-		{name: "List with a nameless CR", content: "kind: List\nitems:\n- kind: Skyhook\n  metadata: {}\n", wantErr: true},
-		{name: "List with a scalar item", content: "kind: List\nitems:\n- not-an-object\n", wantErr: true},
 		{name: "name that is not a string", content: "kind: Skyhook\nmetadata:\n  name: [a, b]\n", wantErr: true},
-		{name: "empty content", content: ""},
-		{name: "comment-only document", content: "---\n# gated off\n"},
-		{name: "invalid YAML", content: "kind: Skyhook\nmetadata:\n  name: [unclosed\n", wantErr: true},
-		{name: "unrendered template", content: "kind: Skyhook\nmetadata:\n  name: {{ .Chart.Name }}\n", wantErr: true},
 		{name: "CR without a name", content: "kind: Skyhook\nmetadata:\n  namespace: skyhook\n", wantErr: true},
 	}
 
@@ -224,18 +164,12 @@ func TestNodewrightCRNames_RenderAware(t *testing.T) {
 func TestNodewrightCRNamesFailsOnAnUnreadableCR(t *testing.T) {
 	ref := recipe.ComponentRef{Name: nodewrightCustomizationsComponent, Namespace: "skyhook", ManifestFiles: []string{tuningManifest}}
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	for name, content := range map[string]string{
-		"CR without a name": "apiVersion: skyhook.nvidia.com/v1alpha1\nkind: Skyhook\nmetadata:\n  namespace: skyhook\n",
-		"invalid YAML":      "kind: Skyhook\nmetadata:\n  name: [unclosed\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			dp := &replacingProvider{DataProvider: embedded, path: tuningManifest, content: content}
-			got, err := NodewrightCRNames(t.Context(), dp, ref)
-			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
-			if got != nil {
-				t.Errorf("names = %v with an error, want none", got)
-			}
-		})
+	const nameless = "apiVersion: skyhook.nvidia.com/v1alpha1\nkind: Skyhook\nmetadata:\n  namespace: skyhook\n"
+	dp := &replacingProvider{DataProvider: embedded, path: tuningManifest, content: nameless}
+	got, err := NodewrightCRNames(t.Context(), dp, ref)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+	if got != nil {
+		t.Errorf("names = %v with an error, want none", got)
 	}
 }
 

@@ -33,6 +33,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 )
@@ -94,7 +95,8 @@ type PodLogReader func(ctx context.Context, client kubernetes.Interface, namespa
 // Deployer manages the lifecycle of a single validator Job.
 type Deployer struct {
 	config  Config
-	jobName string // Unique name generated client-side (set by DeployJob)
+	jobName string    // Unique name generated client-side (set by DeployJob)
+	jobUID  types.UID // Returned by the API server, possibly unknown after an interrupted apply.
 	// jobStart is the apiserver-side moment Kubernetes began measuring the
 	// Job's activeDeadlineSeconds, read off the apply response by DeployJob.
 	// WaitForCompletion anchors its own deadline to it so both clocks share an
@@ -166,6 +168,7 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 
 	// Use the job name from the plan
 	d.jobName = plan.JobName
+	d.jobUID = ""
 	d.resultNonce = rand.Text()
 	plan.Env = append(plan.Env, corev1.EnvVar{Name: v1.ResultNonceEnv, Value: d.resultNonce})
 
@@ -201,6 +204,7 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 	}
 
 	d.jobName = applied.Name
+	d.jobUID = applied.UID
 	d.jobStart = observedJobStart(applied)
 
 	slog.Debug("validator Job applied",
@@ -367,14 +371,48 @@ func scanMissingPodAffinityDeps(ctx context.Context, client kubernetes.Interface
 	return warnings
 }
 
-// CleanupJob deletes the validator Job with foreground propagation
-// (waits for pod deletion).
+// matchesApply identifies a persisted Job when cancellation lost the apply
+// response. Another attempt can use the same run and validator labels.
+func (d *Deployer) matchesApply(job *batchv1.Job) bool {
+	if d.resultNonce == "" || job.Labels[labels.RunID] != d.config.RunID ||
+		job.Labels[labels.Validator] != d.config.Entry.Name {
+
+		return false
+	}
+	for _, container := range job.Spec.Template.Spec.Containers {
+		if container.Name != ValidatorContainerName {
+			continue
+		}
+		for _, env := range container.Env {
+			if env.Name == v1.ResultNonceEnv {
+				return env.Value == d.resultNonce
+			}
+		}
+	}
+	return false
+}
+
+// CleanupJob requests foreground deletion of this validator's Job. A
+// replacement under the same name must survive retries and cancellation.
 func (d *Deployer) CleanupJob(ctx context.Context) error {
 	if d.jobName == "" {
 		return nil
 	}
+	jobs := d.config.Clientset.BatchV1().Jobs(d.config.Namespace)
+	if d.jobUID == "" {
+		current, err := jobs.Get(ctx, d.jobName, metav1.GetOptions{})
+		if err != nil {
+			return k8s.IgnoreNotFound(err)
+		}
+		if !d.matchesApply(current) {
+			return errors.New(errors.ErrCodeConflict,
+				fmt.Sprintf("cannot identify Job %s as this validator attempt", d.jobName))
+		}
+		d.jobUID = current.UID
+	}
 	propagation := metav1.DeletePropagationForeground
-	err := d.config.Clientset.BatchV1().Jobs(d.config.Namespace).Delete(ctx, d.jobName, metav1.DeleteOptions{
+	err := jobs.Delete(ctx, d.jobName, metav1.DeleteOptions{
+		Preconditions:     &metav1.Preconditions{UID: &d.jobUID},
 		PropagationPolicy: &propagation,
 	})
 	return k8s.IgnoreNotFound(err)

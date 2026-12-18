@@ -608,6 +608,24 @@ func TestHelmReleases(t *testing.T) {
 			wantRecords:    3,
 		},
 		{
+			// A dual-driver release behind an unreadable revision is still
+			// one release.
+			name:         "a dual-driver release behind an unreadable revision counts once",
+			wantUnproven: []string{"gpu-operator/gpu-operator-gpu-operator"},
+			objects: []runtime.Object{
+				func() runtime.Object {
+					s := helmSecret("gpu-operator", "gpu-operator-gpu-operator", 1, "superseded", gpuOperator)
+					s.Type = "helm.sh/release.v2"
+					return s
+				}(),
+				helmSecret("gpu-operator", "gpu-operator-gpu-operator", 2, "deployed", gpuOperator),
+				helmConfigMap("gpu-operator", "gpu-operator-gpu-operator", 2, "deployed", gpuOperator),
+			},
+			want:           nil,
+			wantUnreadable: 1,
+			wantRecords:    3,
+		},
+		{
 			// The same release name in two namespaces is two releases, so
 			// poisoning one leaves the other readable.
 			name:         "poisoning is per release, not per name",

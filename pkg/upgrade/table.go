@@ -361,10 +361,10 @@ func atRiskKindName(group, kind string) string {
 }
 
 // writeDetail renders the block below the table for a row the operator has to
-// act on. A safe, unknown or unversioned row has nothing to add that the table
-// did not already say.
+// act on. A safe row can require a check before the upgrade but has no steps.
 func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
-	if c.Verdict != VerdictManual && c.Verdict != VerdictBlocked {
+	safeCheck := c.Verdict == VerdictSafe && c.Precondition != ""
+	if !safeCheck && c.Verdict != VerdictManual && c.Verdict != VerdictBlocked {
 		return nil
 	}
 	ew.println("")
@@ -404,6 +404,9 @@ func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
 		ew.println("")
 		ew.println("  PRECONDITION")
 		writeParagraph(ew, "    ", c.Precondition)
+	}
+	if safeCheck {
+		return wrapTableErr(ew.err)
 	}
 
 	ew.println("")

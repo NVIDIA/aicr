@@ -15,16 +15,19 @@
 package corroborate
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	stderrors "errors"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"aicr.run/pkg/evidence/attestation"
 
@@ -93,6 +96,33 @@ type Options struct {
 	// 3) writes them post-verification; point -allowlist at the in-tree allowlist
 	// to re-verify when the input tree is not from a trusted ingest.
 	AllowlistPath string
+
+	// Links overrides individual dashboard targets. Empty fields keep their defaults.
+	Links Links
+}
+
+func (l Links) resolve() (Links, error) {
+	l.GitHub = cmp.Or(l.GitHub, LinkGitHub)
+	l.Docs = cmp.Or(l.Docs, LinkDocs)
+	l.Install = cmp.Or(l.Install, LinkInstall)
+	l.CommitBase = cmp.Or(l.CommitBase, LinkCommitBase)
+	for _, link := range []struct{ name, value string }{
+		{"project", l.GitHub}, {"docs", l.Docs}, {"commit base", l.CommitBase},
+	} {
+		u, err := url.Parse(link.value)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+			return Links{}, errors.New(errors.ErrCodeInvalidRequest, link.name+" must be an absolute HTTP(S) URL without credentials")
+		}
+	}
+	if strings.ContainsAny(l.CommitBase, "?#") {
+		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "commit base URL must not contain a query or fragment")
+	}
+	l.CommitBase = strings.TrimRight(l.CommitBase, "/") + "/"
+	// Control and bidi characters could make the copied command differ from the displayed one.
+	if strings.IndexFunc(l.Install, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 || strings.TrimSpace(l.Install) == "" {
+		return Links{}, errors.New(errors.ErrCodeInvalidRequest, "install command must be one nonblank line of printable text")
+	}
+	return l, nil
 }
 
 // GenerateResult summarizes a Generate run for logging.
@@ -109,17 +139,32 @@ type signerRun struct {
 	class       Class
 	allowlisted bool
 	label       string
-	// statuses maps phase -> CTRF test name -> raw CTRF status.
-	statuses map[string]map[string]string
+	results     map[string]map[string]Result // phase -> CTRF test name -> outcome
 }
 
-// flatten collapses a run's per-phase statuses to a single name -> Result map
+// mergeResult combines results for a name repeated within a phase, or across
+// phases in history, with precedence fail > observed > pass > not-run, so a
+// later result never erases a failure or turns an observation into a pass.
+func mergeResult(prev, next Result) Result {
+	switch {
+	case prev == ResultFail || next == ResultFail:
+		return ResultFail
+	case prev == ResultObserved || next == ResultObserved:
+		return ResultObserved
+	case prev == ResultPass || next == ResultPass:
+		return ResultPass
+	default:
+		return next
+	}
+}
+
+// flatten collapses a run's per-phase results to a single name -> Result map
 // in PhaseOrder, for the per-name series view.
 func (r *signerRun) flatten() map[string]Result {
 	out := make(map[string]Result)
 	for _, ph := range phaseNames {
-		for name, status := range r.statuses[ph] {
-			out[name] = BucketStatus(status)
+		for name, result := range r.results[ph] {
+			out[name] = mergeResult(out[name], result)
 		}
 	}
 	return out
@@ -153,13 +198,17 @@ type recipeAgg struct {
 // ErrCodeTimeout. Pure in-memory aggregation/build between those phases is not a
 // cancellation point.
 func Generate(ctx context.Context, opts Options) (GenerateResult, error) {
+	links, err := opts.Links.resolve()
+	if err != nil {
+		return GenerateResult{}, err
+	}
+
 	var allowlist *Allowlist
 	if opts.AllowlistPath != "" {
-		al, err := LoadAllowlist(opts.AllowlistPath)
+		allowlist, err = LoadAllowlist(opts.AllowlistPath)
 		if err != nil {
 			return GenerateResult{}, err
 		}
-		allowlist = al
 	}
 
 	runs, err := collectRuns(ctx, opts.InputDir, allowlist)
@@ -169,7 +218,7 @@ func Generate(ctx context.Context, opts Options) (GenerateResult, error) {
 
 	recipes := aggregate(runs)
 
-	index, seriesByRecipe, summary := build(recipes)
+	index, seriesByRecipe, summary := build(recipes, links)
 
 	if err := emit(ctx, opts.OutputDir, index, seriesByRecipe); err != nil {
 		return GenerateResult{}, err
@@ -326,7 +375,7 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		class, allowlisted = derived, ok
 	}
 
-	statuses := make(map[string]map[string]string)
+	results := make(map[string]map[string]Result)
 	ctrfDir := filepath.Join(filepath.Dir(metaPath), "ctrf")
 	for _, phase := range phaseNames {
 		phasePath := filepath.Join(ctrfDir, phase+".json")
@@ -342,11 +391,11 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		byName := make(map[string]string, len(report.Results.Tests))
+		byName := make(map[string]Result, len(report.Results.Tests))
 		for _, t := range report.Results.Tests {
-			byName[t.Name] = t.Status
+			byName[t.Name] = mergeResult(byName[t.Name], bucketTest(t))
 		}
-		statuses[phase] = byName
+		results[phase] = byName
 	}
 
 	// A run we cannot temporally order must not contribute: silently treating a
@@ -366,7 +415,7 @@ func loadRun(metaPath string, allowlist *Allowlist) (*signerRun, error) {
 		class:       class,
 		allowlisted: allowlisted,
 		label:       labelFor(*meta, class),
-		statuses:    statuses,
+		results:     results,
 	}, nil
 }
 
@@ -489,7 +538,7 @@ func safeRecipeSlug(name string) bool {
 
 // build computes the consensus model for every recipe and assembles the Index
 // plus per-recipe Series.
-func build(recipes map[string]*recipeAgg) (Index, map[string]Series, GenerateResult) {
+func build(recipes map[string]*recipeAgg, links Links) (Index, map[string]Series, GenerateResult) {
 	sources := make(map[string]Source)
 	seriesByRecipe := make(map[string]Series)
 	present := map[string]map[string]struct{}{}
@@ -540,7 +589,7 @@ func build(recipes map[string]*recipeAgg) (Index, map[string]Series, GenerateRes
 	index := Index{
 		Schema: SchemaVersion,
 		Meta: Meta{
-			Links:       Links{Install: LinkInstall, Docs: LinkDocs, GitHub: LinkGitHub},
+			Links:       links,
 			Counts:      Counts{Recipes: len(builts), CSPs: len(groups), Sources: len(sources)},
 			GeneratedAt: generatedAt,
 		},
@@ -673,11 +722,8 @@ func buildRecipe(agg *recipeAgg, sources map[string]Source) (Tab, Series, int) {
 	return tab, series, runCount
 }
 
-// computeGrid bakes one version's consensus grid: for each (phase, CTRF) row it
-// buckets every signer's latest-at-version result, computes the consensus, and
-// records the pass/fail signers for the cell. not-run signers feed consensus but
-// are omitted from the cell's Signers list (they render as empty cells). Signers
-// that contributed a pass/fail are added to gridSigners (the series' column set).
+// computeGrid bakes one version's consensus grid. Observations retain their
+// source column and history even though they carry no consensus weight.
 func computeGrid(rowKeys []rowKey, signerIDs []string, latest map[string]*signerRun, gridSigners map[string]struct{}) ([]Row, map[string][]State) {
 	rows := make([]Row, 0, len(rowKeys))
 	statesByPhase := map[string][]State{}
@@ -686,14 +732,14 @@ func computeGrid(rowKeys []rowKey, signerIDs []string, latest map[string]*signer
 		signers := make([]Latest, 0, len(signerIDs))
 		for _, id := range signerIDs {
 			run := latest[id]
-			res := ResultNotRun
-			if status, ok := run.statuses[rk.phase][rk.name]; ok {
-				res = BucketStatus(status)
+			res, ok := run.results[rk.phase][rk.name]
+			if !ok {
+				res = ResultNotRun
 			}
 			// Anti-sybil: the consensus distinct-signer key is the VERIFIED
 			// (issuer, identity), not meta.json's contributor-controlled IDHash.
 			signerResults = append(signerResults, SignerResult{SignerID: signerIdentityKey(run.meta.Signer), Allowlisted: run.allowlisted, Result: res})
-			if res != ResultPass && res != ResultFail {
+			if res == ResultNotRun {
 				continue
 			}
 			signers = append(signers, Latest{
@@ -747,7 +793,7 @@ func orderVersionsNewestFirst(versions []string, verNewest map[string]time.Time)
 
 // addRunRows records every (phase, CTRF name) present in a single run.
 func addRunRows(seen map[rowKey]struct{}, run *signerRun) {
-	for phase, byName := range run.statuses {
+	for phase, byName := range run.results {
 		for name := range byName {
 			seen[rowKey{phase: phase, name: name}] = struct{}{}
 		}
@@ -850,7 +896,7 @@ func buildSeries(agg *recipeAgg, gridSigners map[string]struct{}, rowKeys []rowK
 			flat := run.flatten()
 			results := make(map[string]string, len(names))
 			for _, name := range names {
-				if res, ok := flat[name]; ok && (res == ResultPass || res == ResultFail) {
+				if res, ok := flat[name]; ok {
 					results[name] = string(res)
 				} else {
 					results[name] = string(ResultNotRun)
@@ -879,7 +925,7 @@ func computeHealth(cols []SeriesBuild, names []string) SeriesHealth {
 	h := SeriesHealth{Builds: len(cols)}
 
 	// lastPassBuild: newest build (cols are newest-first) in which the signer
-	// ran >= 1 test and none failed.
+	// demonstrated at least one pass and none failed.
 	for _, c := range cols {
 		ranAny, failed := false, false
 		for _, name := range names {

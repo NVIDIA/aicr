@@ -166,6 +166,8 @@ terraform/
 `argocd-helm` renders a Helm chart at the root — `Chart.yaml`, `values.yaml`,
 `values.schema.json` — with one template per component.
 
+For Slurm bundles, see [Slinky Slurm on Argo CD](component-catalog.md#slinky-slurm-on-argo-cd) for recovery and manual sync guidance.
+
 `fleet` keeps Helm's per-component folders and adds its own files. In the
 default `gitrepo` mode each folder gets a `fleet.yaml` (one Fleet bundle) and a
 `.fleetignore`, and the root gets `gitrepo.yaml`; in `helmop` mode the root gets
