@@ -127,7 +127,7 @@ func TestRegistryDigest(t *testing.T) {
 		{"unparsable imageID name", image, "ghcr.io/X/Y@" + testImageDigest, ""},
 		{"bare local image ID", image, testImageDigest, ""},
 		{"docker local image ID", image, "docker://" + testImageDigest, ""},
-		{"sha512 digest", image, "ghcr.io/x/y@sha512:" + strings.Repeat("a", 128), "sha512:" + strings.Repeat("a", 128)},
+		{"sha512 digest", image, "ghcr.io/x/y@sha512:" + strings.Repeat("a", 128), ""},
 		{"invalid digest", image, "ghcr.io/x/y@sha256:abc", ""},
 		{"empty", image, "", ""},
 	}

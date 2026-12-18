@@ -131,7 +131,8 @@ func (r PodImage) Valid() bool {
 // ContainerImage returns the image and registry digest of p's container named
 // containerName, leaving Platform for the caller. It returns false when p is
 // nil or has no such container with an image. Digest is empty when the
-// container's status shows no registry digest for the image's repository.
+// container's status shows no sha256 registry digest for the image's
+// repository.
 func ContainerImage(p *corev1.Pod, containerName string) (PodImage, bool) {
 	if p == nil {
 		return PodImage{}, false
@@ -155,13 +156,19 @@ func ContainerImage(p *corev1.Pod, containerName string) (PodImage, bool) {
 // registryDigest returns the registry digest in a container status imageID
 // for image, ignoring a runtime scheme prefix such as docker-pullable://. It
 // returns "" when imageID names no registry manifest, as a bare sha256:<hex>
-// local image ID does, or names a repository other than image's.
+// local image ID does, names a repository other than image's, or carries a
+// digest that is not sha256.
+//
+// It reports only sha256 although Valid accepts more. A validator image
+// writes these records for an orchestrator that may be older, and an older
+// Valid drops a record with any other digest, so its image would go
+// unchecked by the publication guard rather than reported as unverified.
 func registryDigest(image, imageID string) string {
 	if _, rest, ok := strings.Cut(imageID, "://"); ok {
 		imageID = rest
 	}
 	at := strings.LastIndex(imageID, "@")
-	if at <= 0 || !digestform.IsAccepted(imageID[at+1:]) {
+	if at <= 0 || !digestform.IsSHA256(imageID[at+1:]) {
 		return ""
 	}
 	// An image loaded onto the node without a registry can carry a digest
