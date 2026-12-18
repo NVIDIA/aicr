@@ -334,6 +334,99 @@ grep -q -- '--recipe bundle/recipe.yaml' "${d}/validate-args" 2>/dev/null \
     && [[ -z "$(ls -A "${d}/tmp")" ]] \
     && pass "passing gate logs no failure block and cleans up" || fail "passing gate: stray failure block or leaked scratch"
 
+# Exercise the serve phase with a fake cluster and endpoint. A stale AIBOM
+# can have the right workload name and Ready condition, so match the current
+# graph's owner UID as well.
+serve_stubs='
+kubectl() {
+    case "$*" in
+        "apply -f -") cat > serve-manifest.yaml ;;
+        *"get dynamographdeployments.nvidia.com "*" -o jsonpath="*)
+            case "${TEST_GRAPH_UID_LOOKUP:-}" in
+                error) echo graph-uid; return 1 ;;
+                empty) return 0 ;;
+                *) echo graph-uid ;;
+            esac ;;
+        *"get dynamographdeployments.nvidia.com "*" -o json") echo "{\"spec\":{\"components\":[{},{}]}}" ;;
+        *"get pods "*" -o json")
+            local pod="{\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}"
+            printf "{\"items\":[%s,%s]}\n" "${pod}" "${pod}" ;;
+        *"get aiboms.aibom.k8saibom.dev -o json")
+            : > aibom-queried
+            if [[ "${TEST_AIBOM_MISSING:-}" == true ]]; then
+                echo "{\"items\":[]}"
+                return 0
+            fi
+            jq -n --arg uid "${TEST_AIBOM_OWNER_UID:-graph-uid}" --arg ready "${TEST_AIBOM_READY:-True}" \
+                "{items:[{metadata:{name:\"graph-inventory\",ownerReferences:[{uid:\$uid,controller:true}]},
+                 spec:{workloadRef:{kind:\"DynamoGraphDeployment\",name:\"vllm-agg\"}},
+                 status:{conditions:[{type:\"Ready\",status:\$ready}]}}]}" ;;
+        *"get aiboms.aibom.k8saibom.dev -o yaml")
+            : > aibom-yaml-queried
+            if [[ "${TEST_AIBOM_DEBUG_FAIL:-}" == true ]]; then
+                echo "AIBOM YAML query failed" >&2
+                return 1
+            fi
+            echo "kind: AIBOMList" ;;
+        *"logs deployment/k8s-aibom --tail=200")
+            : > aibom-logs-queried
+            if [[ "${TEST_AIBOM_DEBUG_FAIL:-}" == true ]]; then
+                echo "AIBOM controller log query failed" >&2
+                return 1
+            fi
+            echo "AIBOM controller log" ;;
+        *) return 0 ;;
+    esac
+}
+curl() { printf "%s\n" "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}"; }
+sleep() { SECONDS=$(( SECONDS + 120 )); }
+phase_serve'
+
+d="${WORK}/serve-aibom-ready"
+run_lib "${d}" "${serve_stubs}" SERVE_REQUIRE_AIBOM=true; rc=$?
+[[ "${rc}" == 0 ]] && grep -q '^    aibom.k8saibom.dev/enabled: "true"$' "${d}/serve-manifest.yaml" \
+    && grep -q '^inventory OK: AIBOM dynamo-workload/graph-inventory is Ready' "${d}/log" \
+    && [[ ! -e "${d}/aibom-yaml-queried" && ! -e "${d}/aibom-logs-queried" ]] \
+    && pass "Dynamo serve opts in the namespace and requires a Ready AIBOM for the current graph" \
+    || { fail "Dynamo serve did not verify the current graph AIBOM (rc=${rc})"; cat "${d}/log" >&2; }
+
+for lookup in error empty; do
+    d="${WORK}/serve-graph-uid-${lookup}"
+    run_lib "${d}" "${serve_stubs}" SERVE_REQUIRE_AIBOM=true "TEST_GRAPH_UID_LOOKUP=${lookup}"; rc=$?
+    [[ "${rc}" == 1 && ! -e "${d}/aibom-queried" && ! -e "${d}/aibom-yaml-queried" && ! -e "${d}/aibom-logs-queried" ]] \
+        && grep -q '^::error::Could not read the UID of DynamoGraphDeployment ' "${d}/log" \
+        && pass "Dynamo serve rejects a graph UID lookup with ${lookup} before querying inventory" \
+        || { fail "Dynamo serve did not fail closed on graph UID lookup ${lookup} (rc=${rc})"; cat "${d}/log" >&2; }
+done
+
+for mode in TEST_AIBOM_MISSING=true TEST_AIBOM_OWNER_UID=stale-uid TEST_AIBOM_READY=False; do
+    d="${WORK}/serve-aibom-${mode}"
+    run_lib "${d}" "${serve_stubs}" SERVE_REQUIRE_AIBOM=true "${mode}"; rc=$?
+    diagnostics="${d}/serve-logs/vllm-agg-aibom.log"
+    [[ "${rc}" == 1 ]] && grep -q '^::error::No Ready AIBOM for DynamoGraphDeployment ' "${d}/log" \
+        && grep -q 'dynamo-workload/vllm-agg (expected graph UID graph-uid)' "${diagnostics}" \
+        && grep -q '^kind: AIBOMList$' "${diagnostics}" \
+        && grep -q '^AIBOM controller log$' "${diagnostics}" \
+        && pass "Dynamo serve fails and records inventory diagnostics for ${mode}" \
+        || { fail "Dynamo serve did not fail with diagnostics for ${mode} (rc=${rc})"; cat "${d}/log" >&2; }
+done
+
+d="${WORK}/serve-aibom-debug-error"
+run_lib "${d}" "${serve_stubs}" SERVE_REQUIRE_AIBOM=true TEST_AIBOM_MISSING=true TEST_AIBOM_DEBUG_FAIL=true; rc=$?
+diagnostics="${d}/serve-logs/vllm-agg-aibom.log"
+[[ "${rc}" == 1 ]] && grep -q '^::error::No Ready AIBOM for DynamoGraphDeployment ' "${d}/log" \
+    && grep -q '^AIBOM YAML query failed$' "${diagnostics}" \
+    && grep -q '^AIBOM controller log query failed$' "${diagnostics}" \
+    && pass "inventory diagnostic failures preserve the Dynamo serve timeout" \
+    || { fail "inventory diagnostic failures obscured the Dynamo serve timeout (rc=${rc})"; cat "${d}/log" >&2; }
+
+d="${WORK}/serve-without-inventory"
+run_lib "${d}" "${serve_stubs}" SERVE_REQUIRE_AIBOM=false; rc=$?
+[[ "${rc}" == 0 && ! -e "${d}/aibom-queried" && ! -e "${d}/aibom-yaml-queried" && ! -e "${d}/aibom-logs-queried" ]] \
+    && ! grep -q 'aibom.k8saibom.dev/enabled' "${d}/serve-manifest.yaml" \
+    && pass "other serve lanes do not opt in or query inventory" \
+    || { fail "serve unexpectedly required inventory (rc=${rc})"; cat "${d}/log" >&2; }
+
 if (( fails > 0 )); then
     echo "${fails} test(s) failed (${ran} attempted)" >&2
     exit 1

@@ -761,6 +761,7 @@ jobs:
         env:
           AICR_BIN: ${{ github.workspace }}/aicr
           RUN_ID: ${{ github.run_id }}
+          SERVE_REQUIRE_AIBOM: ${{ inputs.test_config_dir == 'tests/uat/gcp/tests' }}
         run: ./tests/uat/gcp/run serve "${TEST_CONFIG}"
 
       - name: UAT - verify (evidence verify)

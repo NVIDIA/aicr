@@ -23,7 +23,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +30,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/digestform"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
@@ -39,8 +39,6 @@ import (
 
 //go:embed testdata/embedded-references
 var embeddedReferencesFS embed.FS
-
-var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // hostCaseInsensitiveDirectory is the real filesystem probe. Package tests run
 // with a case-sensitive probe so capture behaves the same on macOS and Linux.
@@ -87,7 +85,7 @@ func mustIdentity(t *testing.T, p catalogIdentifier) *CatalogIdentity {
 	if err != nil {
 		t.Fatalf("CatalogIdentity() error = %v", err)
 	}
-	if identity == nil || !catalogDigestPattern.MatchString(identity.Digest) {
+	if identity == nil || !digestform.IsSHA256(identity.Digest) {
 		t.Fatalf("CatalogIdentity() = %+v, want a sha256 digest", identity)
 	}
 	return identity
@@ -236,8 +234,7 @@ func TestCatalogIdentityValidate(t *testing.T) {
 		{name: "absent", identity: nil},
 		{name: "valid", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest}},
 		{name: "unknown mode", identity: &CatalogIdentity{Mode: "foo", Digest: digest}, wantErr: true},
-		{name: "malformed digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "x"}, wantErr: true},
-		{name: "uppercase digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "sha256:" + strings.Repeat("A", 64)}, wantErr: true},
+		{name: "sha512 digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "sha512:" + strings.Repeat("a", 128)}, wantErr: true},
 		{name: "matches baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},
 			artifacts: &artifact.Provenance{BaseCatalogDigest: digest}},
 		{name: "differs from baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},

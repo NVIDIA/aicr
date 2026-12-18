@@ -31,6 +31,7 @@ import (
 	"unicode"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
@@ -669,7 +670,7 @@ func (ref *ComponentRef) coherenceProblem() string {
 	}
 
 	if ref.ArchiveDigest != "" {
-		if !helmDigestPattern.MatchString(ref.ArchiveDigest) {
+		if !digestform.IsSHA256(ref.ArchiveDigest) {
 			return fmt.Sprintf("component %q has archiveDigest %q; it must be sha256:<64 lowercase hex>, "+
 				"the SHA-256 of the chart archive", ref.Name, ref.ArchiveDigest)
 		}
