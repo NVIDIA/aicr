@@ -138,7 +138,8 @@ func healthyNKTPCluster() *nktpCluster {
 	}
 	for _, name := range []string{
 		"nktp-operator", "lgtm",
-		"nktp-daemonset-targetallocator", "nktp-large-target-metrics-targetallocator", "nktp-watchdog-targetallocator",
+		"nktp-daemonset-targetallocator", "nktp-large-target-metrics-targetallocator",
+		"nktp-nodeless-metrics-targetallocator", "nktp-watchdog-targetallocator",
 		"nktp-ksm-unscheduled-pods-0", "nktp-ksm-workloads-0", "nktp-ksm-networking-0",
 		"nktp-ksm-storage-0", "nktp-ksm-configuration-0", "nktp-ksm-cluster-0",
 	} {
@@ -146,7 +147,8 @@ func healthyNKTPCluster() *nktpCluster {
 	}
 	for _, name := range []string{
 		"nktp-gateway-metrics-collector", "nktp-gateway-logs-collector", "nktp-gateway-traces-collector",
-		"nktp-watchdog-collector", "nktp-large-target-metrics-collector", "nktp-cluster-events-collector",
+		"nktp-watchdog-collector", "nktp-large-target-metrics-collector",
+		"nktp-nodeless-metrics-collector", "nktp-cluster-events-collector",
 	} {
 		c.objects["StatefulSet/"+name] = nktpStatefulSet(name, 2, 2, "rev-2")
 	}
@@ -231,6 +233,20 @@ func TestNKTPHealthCheckClusterStates(t *testing.T) {
 		{name: "node collector on the old revision", wantOutput: "nktp-daemonset-collector",
 			fault: func(c *nktpCluster) {
 				c.objects["DaemonSet/nktp-daemonset-collector"] = nktpDaemonSet("nktp-daemonset-collector", 4, 4, 3)
+			}},
+		{name: "nodeless collector missing", wantOutput: "nktp-nodeless-metrics-collector",
+			fault: func(c *nktpCluster) { delete(c.objects, "StatefulSet/nktp-nodeless-metrics-collector") }},
+		{name: "nodeless collector partly ready", wantOutput: "nktp-nodeless-metrics-collector",
+			fault: func(c *nktpCluster) {
+				const name = "nktp-nodeless-metrics-collector"
+				c.objects["StatefulSet/"+name] = nktpStatefulSet(name, 2, 1, "rev-2")
+			}},
+		{name: "nodeless target allocator missing", wantOutput: "nktp-nodeless-metrics-targetallocator",
+			fault: func(c *nktpCluster) { delete(c.objects, "Deployment/nktp-nodeless-metrics-targetallocator") }},
+		{name: "nodeless target allocator unavailable", wantOutput: "nktp-nodeless-metrics-targetallocator",
+			fault: func(c *nktpCluster) {
+				const name = "nktp-nodeless-metrics-targetallocator"
+				c.objects["Deployment/"+name] = nktpDeployment(name, 3, 1, 0, 1, 3)
 			}},
 		{name: "target allocator missing", wantOutput: "nktp-large-target-metrics-targetallocator",
 			fault: func(c *nktpCluster) { delete(c.objects, "Deployment/nktp-large-target-metrics-targetallocator") }},

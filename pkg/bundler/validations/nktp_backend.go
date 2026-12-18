@@ -30,8 +30,7 @@ const nktpLGTMEnabledPath = "otel-lgtm.enabled"
 
 // nktpLGTMEndpoints are the endpoints of NKTP's five backend exporters, the
 // three gateways, the watchdog, and the watchdog's sidecar, whose chart
-// default is otel-lgtm (chart 0.2.0). The other collectors export to
-// these.
+// default is otel-lgtm. The other collectors export to these.
 var nktpLGTMEndpoints = []string{
 	"gateway_metrics.otelcol.config.exporters.otlp_grpc.endpoint",
 	"gateway_logs.otelcol.config.exporters.otlp_grpc.endpoint",

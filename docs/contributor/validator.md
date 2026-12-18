@@ -1074,10 +1074,22 @@ continues.
 
 With an artifact inventory, this is the identity of the catalog before the
 bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
-not identify the inventory or the bindings, so do not read equal values as
-the same inventory. The recipe's `metadata.artifacts` records the inventory
-and bindings digests; the report does not. For which files the digest
-covers, see
+not identify the inventory or the bindings, so the report also records
+`results.environment.extra.artifacts`:
+
+- **`inventoryDigest`** and **`bindingsDigest`** are taken from the
+  provider's artifact provenance, so they equal the recipe's
+  `metadata.artifacts` values for a recipe resolved under the same
+  inventory and bindings.
+- **Two runs over one base catalog** with different inventories or bindings
+  report the same `catalog` and different `artifacts`.
+- **Without an active inventory** `artifacts` is absent, so the report is
+  unchanged.
+
+Minimal evidence keeps `artifacts` only beside a kept `catalog` and only
+when both values are sha256 digests (rule
+`ctrf.environment.extra.artifacts.bound`, policy `v16`). For which files the
+catalog digest covers, see
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ### Structured evidence that survives redaction
@@ -1786,8 +1798,8 @@ deletion timestamp, while its pods terminate — and the next check's Job
 appears only after the remaining pod-termination wait, the up to 3m
 workload-namespace cleanup that follows a check whose wait failed or whose
 pod was killed and,
-between phases, the result ConfigMap write, the dependency-affinity scan and
-the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
+between phases, the result ConfigMap write, the node lookup, the
+dependency-affinity scan and the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
 against current cluster state before deleting and, while run-scoped
 candidates remain, lists the run-labeled Jobs and watches from the list's
 ResourceVersion for the settle window

@@ -912,9 +912,20 @@ metadata:
 - **`digest`** covers every regular file in the catalog, including files no
   recipe references. It is computed like the artifact inventory's
   `baseCatalogDigest`, so the two match when an inventory is active.
-- **One exception.** `artifacts/inventory.yaml` and `artifacts/bindings.yaml`
-  count only when another catalog file uses them as data, as for
-  `baseCatalogDigest`.
+- **Inventory and bindings documents are left out.** Without an active
+  artifact inventory, `artifacts/inventory.yaml` and
+  `artifacts/bindings.yaml` count only when another catalog file uses them
+  as data. With an active inventory, the digest is `baseCatalogDigest`, and
+  two more rules apply:
+  - An inventory file selected from elsewhere under the `--data` directory,
+    and its `artifacts/selected-inventory-<sha256>.yaml` capture, are left
+    out too, again unless another catalog file uses them as data.
+  - A values file that a binding targets always counts, whatever its path.
+
+  The inventory and bindings have their own digests, which the recipe
+  records in `metadata.artifacts` and validation reports record in
+  `results.environment.extra.artifacts`. See
+  [ADR-031](https://github.com/NVIDIA/aicr/blob/main/docs/design/031-artifact-inventory-and-bindings.md).
 - **Only regular files' paths, sizes and contents count.** The same files in
   another directory produce the same digest. Adding, removing or editing a
   file changes it. An empty directory or a changed execute bit does not, even
@@ -951,8 +962,11 @@ metadata:
   can differ from the catalog the recipe records. A `--no-cluster` run, or a
   catalog that records no identity, records none. With an artifact
   inventory it is the catalog before bindings are applied, so it does not
-  identify the inventory or the bindings; the recipe's `metadata.artifacts`
-  does.
+  identify the inventory or the bindings. The report records those beside
+  it, in `results.environment.extra.artifacts`, with the same
+  `inventoryDigest` and `bindingsDigest` as the recipe's
+  `metadata.artifacts` when the recipe was resolved under the same inventory
+  and bindings. Without an inventory, `artifacts` is absent.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
@@ -985,7 +999,9 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   such a directory instead; see
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
   With an inventory, the directory was already captured under these limits,
-  and exceeding them fails the command.
+  and exceeding them fails the command. Its time limit is two minutes rather
+  than 30 seconds, because the read shares the deadline for composing the
+  catalog with the inventory.
 - **Write outputs outside the directory.** The identity covers every file
   under `--data`, so a recipe, bundle or other output written there changes
   the identity of the next read. A command that writes one there still does

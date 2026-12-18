@@ -158,6 +158,9 @@ spec:
             replicas: 1
             autoscaler:
               minReplicas: 1
+        nodeless_metrics:
+          kubernetes:
+            replicas: 1
         watchdog:
           kubernetes:
             replicas: 1
@@ -169,6 +172,7 @@ spec:
         metrics-server:
           enabled: true
           args:
+            - --disable-http2-serving
             - --kubelet-insecure-tls
 
     # nvsentinel: reduce resources for local development, and assume the

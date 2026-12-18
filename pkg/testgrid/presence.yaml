@@ -51,6 +51,10 @@ coordinates:
   - eks/h100-ubuntu/inference-dynamo
   - eks/h100-ubuntu/training-kubeflow
   - k0s/h200-ubuntu/training
+  - nvke/gb10-ubuntu/inference
+  - nvke/gb10-ubuntu/inference-dynamo
+  - nvke/gb10-ubuntu/training
+  - nvke/gb10-ubuntu/training-kubeflow
   - nvke/vera-rubin-nvl72-ubuntu/inference-dynamo
   - nvke/vera-rubin-nvl72-ubuntu/training-kubeflow
   - rke2/vera-rubin-nvl72-ubuntu/inference-dynamo
