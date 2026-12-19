@@ -17,6 +17,7 @@ package componentfiles
 import (
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -300,6 +301,11 @@ func TestCompareFluxRender(t *testing.T) {
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 		})
 	}
+}
+
+func TestFluxRenderInputValuesNotJSON(t *testing.T) {
+	_, err := fluxRenderInput(manifest.RenderInput{ComponentName: "op", Values: map[string]any{"ratio": math.NaN()}}, "op")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "do not read as helm-controller reads them")
 }
 
 func TestRenderedContainerImagesDirective(t *testing.T) {

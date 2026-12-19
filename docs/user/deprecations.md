@@ -548,6 +548,46 @@ reads the bundle, not the cluster, so it holds only once every one of those
 nothing managing them, which `--from cluster` then reports as `added` rather
 than installed, and an Argo CD cascading delete removes the workloads too.
 
+### Flux `--dynamic` on a manifest-only component with `manifests` entries
+
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, `aicr bundle --deployer flux` rejects a `--dynamic` path on a
+component that deploys manifests and no Helm chart when the component's
+`images.yaml` has `manifests` entries. The error is `INVALID_REQUEST` and
+names the component, its paths and the deployer. `POST /v1/bundle` returns
+HTTP 400 for its `dynamic` parameter, and the Go SDK returns the same error
+for `BundleOptions.DynamicValues`. To decide, `aicr bundle` reads the
+component's `images.yaml`, so the same request also fails when that file is
+invalid or cannot be read. An invalid file is `INVALID_REQUEST`, like any
+invalid catalog input, so the CLI exits 2 and `POST /v1/bundle` returns
+HTTP 400, also when the file is in the server's own catalog. A file that
+cannot be read fails with the read error, which is `INTERNAL` for an I/O
+failure, so the CLI exits 8 and the server returns HTTP 500. No component in the
+embedded catalog has `manifests` entries or an invalid `images.yaml`, so
+only a catalog from `--data`, `--with` or `AICR_DATA_DIR` that adds such a
+file is affected.
+
+A `manifests` entry lists the images an operator launches at run time, and
+the operator image the component's manifests run chooses the entry. Flux
+fills a dynamic value in on the cluster, from a ConfigMap, after the bundle
+is built, so such a value could run another operator than the one the
+entries were written for.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+this aligns the permissive path with the strict ones, so it has no notice
+window. In v1.5 the `helm`, `helmfile`, `terraform`, `fleet` and
+`argocd-helm` deployers reject `--dynamic` on every manifest-only component,
+`argocd` rejects every `--dynamic` declaration, and `aicr mirror list` fails
+on an `images.yaml` with `manifests` entries.
+
+**What to do.** Set the value at bundle time instead, with `--set`,
+`--set-json`, or the node scheduling flags such as `--system-node-selector`
+and `--system-node-toleration`. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

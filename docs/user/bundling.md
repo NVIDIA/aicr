@@ -975,8 +975,18 @@ template. `aicr bundle` therefore rejects
 `terraform` and `fleet` deployers, and on a Kustomize component under
 `helm`, `helmfile` and `fleet`, as `argocd-helm` already does. `flux`
 packages a manifest-only component as a chart it renders at reconcile
-time, so `--dynamic` on one works there. (`terraform` and `flux` reject a
-Kustomize component whether or not it has `--dynamic`.)
+time, so `--dynamic` on one works there, unless the component's
+`images.yaml` has `manifests` entries. Those entries are chosen by the
+operator image the manifests run (see
+[Declared Images](../contributor/component.md#declared-images)), and Flux
+fills a dynamic value in on the cluster after the bundle is built, where
+the value could change that image. `aicr bundle` therefore rejects
+`--dynamic` on such a component under `flux` too. To decide, it reads the
+component's `images.yaml`, so under `flux` a `--dynamic` path on a
+manifest-only component also fails the bundle when that file is invalid,
+with `INVALID_REQUEST`, or cannot be read, with the read error, which is
+`INTERNAL` for an I/O failure. (`terraform` and `flux` reject a Kustomize
+component whether or not it has `--dynamic`.)
 
 - **Manifest-only component:** set the value at bundle time instead, with
   `--set`, `--set-json`, or the node scheduling flags such as

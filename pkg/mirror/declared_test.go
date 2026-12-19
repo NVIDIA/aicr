@@ -152,7 +152,7 @@ const (
 	proxyTemplate = `{{env "PROXY_REGISTRY"}}/op/proxy:1.0.0`
 )
 
-func TestDeclaredImages(t *testing.T) {
+func TestReadDeclaredImages(t *testing.T) {
 	canceled := func() context.Context {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -163,9 +163,6 @@ func TestDeclaredImages(t *testing.T) {
 		t.Cleanup(cancel)
 		return ctx
 	}
-	failRead := func(context.Context, string) ([]byte, error) {
-		return nil, errors.New(errors.ErrCodeUnavailable, "mount stalled")
-	}
 	ctxRead := func(ctx context.Context, _ string) ([]byte, error) {
 		return nil, ctx.Err()
 	}
@@ -174,7 +171,98 @@ func TestDeclaredImages(t *testing.T) {
 		if remaining := time.Until(deadline); !ok || remaining <= 0 || remaining > defaults.FileReadTimeout {
 			return nil, errors.New(errors.ErrCodeInternal, "read is not bounded by defaults.FileReadTimeout")
 		}
-		return nil, fs.ErrNotExist
+		return []byte(declaredFixture), nil
+	}
+
+	tests := []struct {
+		name     string
+		ctx      func() context.Context // context.Background when nil
+		comp     string
+		file     string // images.yaml of op, absent when empty
+		read     func(context.Context, string) ([]byte, error)
+		wantNil  bool
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string
+	}{
+		{name: "file", comp: "op", file: declaredFixture},
+		{name: "no file", comp: "op", wantNil: true},
+		{name: "read is bounded by FileReadTimeout", comp: "op", read: boundedRead},
+		{name: "read failure keeps the provider's code", comp: "op",
+			read: func(context.Context, string) ([]byte, error) {
+				return nil, errors.New(errors.ErrCodeInvalidRequest, "file too large")
+			},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "[INVALID_REQUEST] file too large"},
+		{name: "read failure without a code is internal", comp: "op",
+			read: func(context.Context, string) ([]byte, error) {
+				return nil, fs.ErrPermission
+			},
+			wantCode: errors.ErrCodeInternal,
+			wantMsg:  fmt.Sprintf("failed to read manifest file %q: permission denied", declaredPath)},
+		{name: "canceled context", ctx: canceled, comp: "op", read: ctxRead,
+			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath},
+		{name: "read that returns content after cancellation", ctx: canceled, comp: "op",
+			read: func(context.Context, string) ([]byte, error) {
+				return []byte(declaredFixture), nil
+			},
+			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath},
+		{name: "expired deadline", ctx: expired, comp: "op", read: ctxRead,
+			wantCode: errors.ErrCodeTimeout, wantMsg: "read " + declaredPath},
+		{name: "malformed file", comp: "op", file: "component: op\nbogus: 1\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse declared images"},
+		{name: "file names another component", comp: "op",
+			file:     strings.Replace(declaredFixture, "component: op", "component: other", 1),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `of component "op" name component "other"`},
+		{name: "name that leaves its directory", comp: "x/../grove",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment"},
+		{name: "parent directory name", comp: "..",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment"},
+		{name: "current directory name", comp: ".",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment"},
+		{name: "backslash in name", comp: `x\op`,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment"},
+		{name: "empty name",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.ctx != nil {
+				ctx = tt.ctx()
+			}
+			dp := &inMemoryDataProvider{files: map[string][]byte{}, readFile: tt.read}
+			if tt.file != "" {
+				dp.files[declaredPath] = []byte(tt.file)
+			}
+
+			got, err := ReadDeclaredImages(ctx, dp, tt.comp)
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ReadDeclaredImages() error = %v", err)
+			}
+			if (got == nil) != tt.wantNil {
+				t.Fatalf("ReadDeclaredImages() = %+v, want nil %v", got, tt.wantNil)
+			}
+			if got != nil && (got.Component != "op" || len(got.Charts) != 1) {
+				t.Errorf("ReadDeclaredImages() = %+v, want the one charts entry of op", got)
+			}
+		})
+	}
+}
+
+func TestDeclaredImages(t *testing.T) {
+	canceled := func() context.Context {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx
+	}
+	failRead := func(context.Context, string) ([]byte, error) {
+		return nil, errors.New(errors.ErrCodeUnavailable, "mount stalled")
+	}
+	ctxRead := func(ctx context.Context, _ string) ([]byte, error) {
+		return nil, ctx.Err()
 	}
 
 	tests := []struct {
@@ -193,11 +281,6 @@ func TestDeclaredImages(t *testing.T) {
 		{
 			name: "no images.yaml declares nothing",
 			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
-		},
-		{
-			name: "read is bounded by FileReadTimeout",
-			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			read: boundedRead,
 		},
 		{
 			name: "entry for the deployed chart version, with no template and no render",
@@ -408,7 +491,15 @@ func TestDeclaredImages(t *testing.T) {
 			name:      "read failure warns and declares nothing",
 			ref:       declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			read:      failRead,
-			wantWarns: [][]string{{"declared images omitted: "}},
+			wantWarns: [][]string{{"declared images omitted: " + errors.New(errors.ErrCodeUnavailable, "mount stalled").Error()}},
+		},
+		{
+			name: "read failure with an invalid request code warns and declares nothing",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			read: func(context.Context, string) ([]byte, error) {
+				return nil, errors.New(errors.ErrCodeInvalidRequest, "file too large")
+			},
+			wantWarns: [][]string{{"declared images omitted: " + errors.New(errors.ErrCodeInvalidRequest, "file too large").Error()}},
 		},
 		{
 			name:     "canceled context",
@@ -418,63 +509,10 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath,
 		},
 		{
-			name: "read that returns content after cancellation",
-			ctx:  canceled,
-			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			read: func(context.Context, string) ([]byte, error) {
-				return []byte(declaredFixture), nil
-			},
-			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath,
-		},
-		{
-			name:     "expired deadline",
-			ctx:      expired,
-			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			read:     ctxRead,
-			wantCode: errors.ErrCodeTimeout, wantMsg: "read " + declaredPath,
-		},
-		{
-			name:     "malformed file",
-			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			file:     "component: op\nbogus: 1\n",
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse declared images",
-		},
-		{
 			name:     "malformed file fails before the chart check",
 			ref:      recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
 			file:     "component: op\n",
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "declares no charts",
-		},
-		{
-			name:     "name that leaves its directory",
-			ref:      recipe.ComponentRef{Name: "x/../grove", Type: recipe.ComponentTypeHelm},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment",
-		},
-		{
-			name:     "parent directory name",
-			ref:      recipe.ComponentRef{Name: "..", Type: recipe.ComponentTypeHelm},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment",
-		},
-		{
-			name:     "current directory name",
-			ref:      recipe.ComponentRef{Name: ".", Type: recipe.ComponentTypeHelm},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment",
-		},
-		{
-			name:     "backslash in name",
-			ref:      recipe.ComponentRef{Name: `x\op`, Type: recipe.ComponentTypeHelm},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment",
-		},
-		{
-			name:     "empty name",
-			ref:      recipe.ComponentRef{Type: recipe.ComponentTypeHelm},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a single path segment",
-		},
-		{
-			name:     "file names another component",
-			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			file:     strings.Replace(declaredFixture, "component: op", "component: other", 1),
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `of component "op" name component "other"`,
 		},
 	}
 	for _, tt := range tests {
