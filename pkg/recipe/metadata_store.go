@@ -1258,6 +1258,7 @@ func finalizeRecipeResult(provider DataProvider, criteria *Criteria, mergedSpec 
 	if err := applyRegistryDefaults(provider, mergedSpec.ComponentRefs); err != nil {
 		return nil, err
 	}
+	warnInferenceGatewayOverride(mergedSpec.ComponentRefs)
 
 	result := &RecipeResult{
 		Kind:            RecipeResultKind,
@@ -1634,9 +1635,11 @@ func (s *MetadataStore) evaluateOverlayConstraints(overlay *RecipeMetadata, eval
 // only fields that are unconditionally safe to merge into an existing
 // component (Name, Namespace, ManifestFiles, PreManifestFiles,
 // DependencyRefs). Identity / sourcing fields (Chart, Type, Source, Version,
-// Tag, Path, ValuesFile, Patches, Cleanup, ExpectedResources, HealthCheckAsserts)
-// silently override the chain's chosen chart and so a mixin must NOT set
-// them — see ADR-005's "Silent constraint override" mitigation. Returns the
+// Tag, Path, ValuesFile, Patches, Cleanup, ExpectedResources, HealthCheckAsserts,
+// HealthCheckSkip) silently override the chain's chosen chart, and
+// InferenceGateway would silently make a chained component the recipe's
+// gateway, so a mixin must NOT set them — see ADR-005's "Silent constraint
+// override" mitigation. Returns the
 // first offending field name so the resolver's error message names the
 // violation rather than handing the recipe author a generic "conflict"
 // message.
@@ -1691,6 +1694,8 @@ func mixinComponentRefSafeForMerge(c ComponentRef) (string, bool) {
 		return "healthCheckAsserts", false
 	case c.HealthCheckSkip:
 		return "healthCheckSkip", false
+	case c.InferenceGateway != nil:
+		return "inferenceGateway", false
 	}
 	return "", true
 }

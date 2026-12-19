@@ -140,6 +140,36 @@ device plugin can scan before the VFs settle and advertise fewer
 `nvidia.com/mlnxnics` than the node has. No recipe sets it outside AKS today,
 so default renderings are unchanged elsewhere.
 
+On SUSE nodes, the `nvidia-tuned` bootloader step that `tuning-rke2.yaml`
+enables runs only on SLES or openSUSE Leap whose `/etc/sysconfig/bootloader`
+sets `LOADER_TYPE` to `grub2` or `grub2-efi`. It fails on other SUSE variants
+such as SLE Micro, on a node with no `LOADER_TYPE`, and on `grub2-bls` or
+`systemd-boot`, because those loaders build the kernel command line from boot
+entries that tuned does not write. Upstream verifies the step on SLES 15 SP7
+and 16.0. Check a node with `grep LOADER_TYPE /etc/sysconfig/bootloader`.
+
+No AICR value reaches the `nvidia-tuned` package env: `tuning-rke2.yaml` sets
+it in the manifest, on the one `tuning` CR that selects every accelerated
+node, and an edit to the live CR is reverted on the next upgrade or sync. To
+turn the step off, put a same-path copy of
+`components/nodewright-customizations/manifests/tuning-rke2.yaml` with
+`CONFIGURE_BOOTLOADER=false` added to that env in a `--data` directory (see
+[Precedence rules](../data-extension.md#precedence-rules)), which also needs
+the [minimal `registry.yaml`](../data-extension.md#registryyaml-is-required).
+Pass that `--data` to `aicr recipe` and to every command that reads the
+recipe it writes (`aicr validate` and `aicr bundle`, and `aicr query` or
+`aicr mirror list` if you use them): each reads manifests from the catalog it
+is given, not from the recipe. Set the kernel
+arguments by another route. The setting applies to every node the CR selects,
+so it also turns the step off on nodes that meet the conditions above. The copy replaces
+the whole manifest, including the `nvidia-tuned` version and digest, so later
+AICR changes to it do not reach your bundles: copy it again from each AICR
+release you upgrade to and re-add the setting. A bundle built with `--data`
+verifies at most at `attested`, so `aicr verify --min-trust-level verified`
+rejects it (see [Trust Levels](../../user/artifact-verification.md#trust-levels)).
+Otherwise, use an image that meets the conditions. See the [nvidia-tuned 0.11.0
+README](https://github.com/NVIDIA/nodewright-packages/blob/cdd6977221e4196d77ebaa8b71429994c7986acb/nvidia-tuned/README.md).
+
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
 enables). It persists the host RDMA exclusive network-namespace mode

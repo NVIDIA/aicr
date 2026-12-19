@@ -16,15 +16,22 @@
 #
 # Release cells of the nightly version matrix run a RELEASED aicr against
 # MAIN's tests/uat/** fixtures and harness. When a change here needs a newer
-# binary (a new config field, a new runtime, a phase calling a new CLI flag),
-# add or raise a floor IN THE SAME COMMIT. Release cells below the floor are
-# skipped (with a notice) for that lane and intent; main always runs.
+# binary (a new config field, a new runtime, a phase calling a new CLI flag)
+# or a component that older recipes do not install, add or raise a floor
+# IN THE SAME COMMIT. Release cells below the floor are skipped (with a notice)
+# for that lane and intent. Main always runs.
 #
-# Floor = the first stable release containing the breaking commit, which is
-# the NEXT release (vX.Y.Z+1, vX.Y+1.0, or vX+1.0.0) while it is unreleased.
-# `uat-broker compat check` blames each min-release line and rejects an
-# over-high floor, both at PR time and nightly; an under-low floor shows up
-# as a red cell. Delete a row once no scheduled window reaches below it.
+# Floor = the first stable release containing the required binary change or
+# whose recipe installs the required component. If no stable release meets
+# the requirement yet, use the NEXT release (vX.Y.Z+1, vX.Y+1.0, or vX+1.0.0).
+# `uat-broker compat check` blames each min-release line and rejects a floor
+# above the first tag containing that line's commit, both at PR time and
+# nightly. That proves a binary floor, which lands with its change. A
+# recipe-content floor lands after its component shipped, so the check
+# passes it even above the first release whose recipe installs the
+# component: its reason must name that release for the reviewer to verify.
+# An under-low floor shows up as a red cell. Delete a row once no scheduled
+# window reaches below it.
 #
 # Fields (strict: unknown keys fail the parse):
 #   lane         a reservation `cloud` (aws | gcp | azure | kind), which is
@@ -41,6 +48,13 @@ floors:
     reason: >-
       #2705: main's training config sets spec.recipe.configuration.gke.tcpxoInterfaces
       (unknown field pre-v0.22.0) and needs the torch-distributed-tcpxo runtime
+  - lane: gcp
+    intents: [inference]
+    min-release: v1.2.0
+    reason: >-
+      #4083: GKE inference serve requires a Ready AIBOM for the served
+      DynamoGraphDeployment. v1.2.0 is the first release whose stock
+      Dynamo recipe installs k8s-aibom (v1.1.2 declines it).
   - lane: aws
     intents: [inference]
     min-release: v1.5.0

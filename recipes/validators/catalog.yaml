@@ -188,8 +188,11 @@ validators:
     #       value: "256"
     #     - name: inference-routing-mode
     #       value: dynamo-router
+    #     - name: inference-gpu-memory-utilization
+    #       value: "0.5"
     # Resolution precedence is recipe > catalog env (below) > compiled default.
     # inference-routing-mode is recipe-only and accepts dynamo-router or gateway-epp.
+    # inference-gpu-memory-utilization is recipe-only, a decimal in (0, 1]; unset keeps vLLM's default.
     # The per-accelerator pass/fail thresholds live in the recipe overlays only.
     #   AICR_INFERENCE_PERF_CONCURRENCY_PER_GPU      (default 256 — empirical throughput
     #     sweet spot on 8B across RTX PRO 6000 / GB200 / H100; below the over-saturation knee)

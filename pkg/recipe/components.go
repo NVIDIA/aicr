@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -150,6 +151,9 @@ type ComponentConfig struct {
 
 	// HealthCheck defines custom health check configuration for this component.
 	HealthCheck HealthCheckConfig `yaml:"healthCheck,omitempty"`
+
+	// InferenceGateway declares this component as an inference gateway.
+	InferenceGateway *InferenceGatewayConfig `yaml:"inferenceGateway,omitempty"`
 
 	// Upgrades references this component's transition records (ADR-021).
 	Upgrades UpgradesConfig `yaml:"upgrades,omitempty"`
@@ -744,9 +748,6 @@ func validateComponentClass(comp *ComponentConfig) error {
 	return nil
 }
 
-// helmDigestPattern is the only accepted spelling of helm.defaultDigest.
-var helmDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // validateHelmDefaultDigest rejects a malformed helm.defaultDigest, and one on
 // an entry that pins no repository, chart or version, since such a digest
 // names no single archive to verify against.
@@ -755,7 +756,7 @@ func validateHelmDefaultDigest(comp *ComponentConfig) error {
 	if digest == "" {
 		return nil
 	}
-	if !helmDigestPattern.MatchString(digest) {
+	if !digestform.IsSHA256(digest) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("registry component %q declares helm.defaultDigest %q; it must be sha256:<64 lowercase hex>, the SHA-256 of the chart archive", comp.Name, digest))
 	}

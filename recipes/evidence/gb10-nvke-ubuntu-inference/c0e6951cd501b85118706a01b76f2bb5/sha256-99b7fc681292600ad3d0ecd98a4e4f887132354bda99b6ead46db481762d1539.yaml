@@ -1,0 +1,12 @@
+attestations:
+  - attestedAt: 2026-12-19T14:13:50Z
+    bundle:
+      digest: sha256:99b7fc681292600ad3d0ecd98a4e4f887132354bda99b6ead46db481762d1539
+      oci: ghcr.io/xdu31/aicr-evidence:gb10-nvke-ubuntu-inference-2e2c46dcf66e
+      predicateType: https://aicr.run/recipe-evidence/v4
+    signer:
+      identity: https://github.com/xdu31/aicr/.github/workflows/evidence-publish.yaml@refs/heads/evidence/nvke
+      issuer: https://token.actions.githubusercontent.com
+      rekorLogIndex: 306780743
+recipe: gb10-nvke-ubuntu-inference
+schemaVersion: 1.0.0

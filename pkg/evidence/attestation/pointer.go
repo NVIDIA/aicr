@@ -24,15 +24,11 @@ import (
 	"time"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/internal/boundedio"
 	"aicr.run/pkg/serializer"
 )
-
-// sha256HexLen is the number of hex characters in a SHA-256 digest body
-// (256 bits / 4 bits per hex char). A bundle digest is "sha256:" + exactly
-// this many lowercase-hex characters.
-const sha256HexLen = 64
 
 // maxPointerReadBytes caps the bytes read when comparing two pointer files for
 // content equality. Pointers are tiny; anything larger is a bug or hostile
@@ -233,7 +229,7 @@ func canonicalPointerSuffix(p *Pointer) (string, error) {
 	// "sha256:x/../../escaped" would survive and traverse on filepath.Join.
 	// Require the canonical sha256:<hex> shape here: hex carries no path
 	// separator or ".", so the derived filename cannot escape <recipe>/<source>/.
-	if !isHexDigest(att.Bundle.Digest) {
+	if !digestform.IsSHA256(att.Bundle.Digest) {
 		return "", errors.New(errors.ErrCodeInvalidRequest,
 			"pointer bundle digest is not a canonical sha256:<hex> value: "+att.Bundle.Digest)
 	}
@@ -243,30 +239,6 @@ func canonicalPointerSuffix(p *Pointer) (string, error) {
 	}
 	file := strings.ReplaceAll(att.Bundle.Digest, ":", "-") + ".yaml"
 	return filepath.Join(p.Recipe, source, file), nil
-}
-
-// isHexDigest reports whether d is a canonical bundle digest: the literal
-// "sha256:" followed by exactly sha256HexLen lowercase-hex characters. It is
-// the fail-closed check before the digest is turned into a path leaf — hex
-// contains no path separator or ".", so a value that passes cannot traverse
-// out of the canonical pointer directory — and the exact-length requirement
-// rejects malformed digests (e.g. "sha256:nothex" or a truncated hash) rather
-// than admitting any hex-ish string.
-func isHexDigest(d string) bool {
-	const prefix = "sha256:"
-	if !strings.HasPrefix(d, prefix) {
-		return false
-	}
-	hex := d[len(prefix):]
-	if len(hex) != sha256HexLen {
-		return false
-	}
-	for _, c := range hex {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // RelocatePointerToCanonical moves a freshly-signed pointer from its flat

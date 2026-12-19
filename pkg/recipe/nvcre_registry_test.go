@@ -16,11 +16,11 @@ package recipe
 
 import (
 	"io/fs"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/digestform"
 	"aicr.run/recipes"
 	"gopkg.in/yaml.v3"
 )
@@ -29,11 +29,6 @@ import (
 // values are not auto-discovered, so a ref that omits it silently renders the
 // chart defaults.
 const nvcreValuesFile = "components/nvcre/values.yaml"
-
-// sha256DigestPattern matches a complete SHA-256 OCI digest. Substring-matching
-// "sha256:" would accept sha256:not-a-digest, which pins nothing and renders an
-// image reference no runtime can resolve.
-var sha256DigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // nvcreAdoptingOverlays lists the shipped overlays that declare the nvcre
 // componentRef, per the ADR-025 stock-adoption amendment. Adding an entry is
@@ -196,7 +191,7 @@ func TestNVCREValuesPinControllerImageByDigest(t *testing.T) {
 			pinned, version, taggedPin = suffix, prefix, true
 		}
 	}
-	if !sha256DigestPattern.MatchString(pinned) {
+	if !digestform.IsSHA256(pinned) {
 		t.Errorf("%s: controller image is not digest-pinned (manager.image.tag=%q, manager.image.digest=%q); "+
 			"re-resolve with `crane digest ghcr.io/nvidia/cluster-readiness-engine/manager:<version>`",
 			nvcreValuesFile, tag, digest)

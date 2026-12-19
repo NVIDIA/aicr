@@ -15,6 +15,8 @@
 // Package manifest provides Helm-compatible template rendering for manifest files.
 // Both the bundler and validator use this package to render Go-templated manifests
 // that use .Values, .Release, .Chart, and Helm functions (toYaml, nindent, etc.).
+// ReadObjects reads a rendered manifest into its objects, as Kubernetes clients
+// read it.
 package manifest
 
 import (
@@ -48,6 +50,21 @@ type RenderInput struct {
 	// what Helm will render sets it; one whose output is the manifest does
 	// not, so that an explicit false or zero is kept.
 	SprigDefault bool
+	// OmitEmptyValues makes .Values empty, with no ComponentName key, when
+	// Values is empty, as for a Flux HelmRelease that sets no values.
+	OmitEmptyValues bool
+	// HelmMissingKey reads a missing map key as Helm's engine does, with
+	// missingkey=zero, so a field read through a missing key fails the render
+	// as it fails Helm's.
+	HelmMissingKey bool
+}
+
+// templateOption returns the text/template option input selects.
+func templateOption(input RenderInput) string {
+	if input.HelmMissingKey {
+		return "missingkey=zero"
+	}
+	return "missingkey=default"
 }
 
 // templateData provides Helm-compatible template data for rendering manifests.
@@ -84,7 +101,7 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 	if input.SprigDefault {
 		funcs["default"] = sprigDefault
 	}
-	tmpl, err := template.New("manifest").Funcs(funcs).Parse(string(content))
+	tmpl, err := template.New("manifest").Option(templateOption(input)).Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
 	}
@@ -132,7 +149,7 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 	if input.SprigDefault {
 		funcs["default"] = sprigDefault
 	}
-	root := template.New("")
+	root := template.New("").Option(templateOption(input))
 	included := make(map[string]int)
 	funcs["include"] = func(name string, data any) (string, error) {
 		if included[name] > maxIncludeDepth {
@@ -185,8 +202,12 @@ func IsHelmNotes(name string) bool {
 }
 
 func newTemplateData(input RenderInput) templateData {
+	values := map[string]any{input.ComponentName: input.Values}
+	if input.OmitEmptyValues && len(input.Values) == 0 {
+		values = map[string]any{}
+	}
 	return templateData{
-		Values: map[string]any{input.ComponentName: input.Values},
+		Values: values,
 		Release: releaseData{
 			Namespace: input.Namespace,
 			Service:   "Helm",

@@ -635,7 +635,7 @@ manifests:
 		{"no match", d, []string{"example.com/c/sidecar:2"}, nil,
 			`component "c": no entry for an operator image among the images its manifests deploy, ["example.com/c/sidecar:2"]. ` +
 				"Add a manifests entry whose operatorImage is the operator image its manifests deploy"},
-		{"no images", d, nil, nil, "no entry for an operator image among the images its manifests deploy, []"},
+		{"no images", d, nil, nil, "its manifests run no container, so no manifests entry can match them"},
 		{"another tag of a declared operator", d, []string{"example.com/c/op:v2"}, nil,
 			"no entry for operator image example.com/c/op:v2, which its manifests deploy. Add a manifests entry"},
 		{"another digest of a declared operator", d, []string{"example.com/c/op:v1@sha256:" + strings.Repeat("0", 64)},

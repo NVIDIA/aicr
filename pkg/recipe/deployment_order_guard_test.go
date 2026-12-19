@@ -25,6 +25,7 @@ func TestDeploymentOrderGuards(t *testing.T) {
 		name             string
 		criteria         func() *Criteria
 		requiredDeps     map[string][]string
+		forbiddenDeps    [][2]string
 		requiredOrdering [][2]string
 	}{
 		{
@@ -259,8 +260,9 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				"runai-cluster":    {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "lws", "knative-serving"},
 				"knative-serving":  {"knative-operator"},
 				"k8s-nim-operator": {"cert-manager", "gpu-operator", "lws"},
-				"k8s-aibom":        {"lws", "k8s-nim-operator"},
+				"k8s-aibom":        {"lws"},
 			},
+			forbiddenDeps: [][2]string{{"k8s-aibom", "k8s-nim-operator"}},
 			requiredOrdering: [][2]string{
 				{"gpu-operator", "runai-cluster"},
 				{"kube-prometheus-stack", "runai-cluster"},
@@ -270,7 +272,6 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				{"knative-operator", "knative-serving"},
 				{"lws", "k8s-nim-operator"},
 				{"lws", "k8s-aibom"},
-				{"k8s-nim-operator", "k8s-aibom"},
 				{"gpu-operator", "nvsentinel"},
 			},
 		},
@@ -459,6 +460,13 @@ func TestDeploymentOrderGuards(t *testing.T) {
 					if !slices.Contains(comp.DependencyRefs, dep) {
 						t.Errorf("component %q missing dependency %q (got %v)", compName, dep, comp.DependencyRefs)
 					}
+				}
+			}
+
+			for _, pair := range tt.forbiddenDeps {
+				comp := result.GetComponentRef(pair[0])
+				if comp != nil && slices.Contains(comp.DependencyRefs, pair[1]) {
+					t.Errorf("component %q has forbidden dependency %q (got %v)", pair[0], pair[1], comp.DependencyRefs)
 				}
 			}
 

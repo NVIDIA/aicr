@@ -913,9 +913,16 @@ with no NATS relay, but least-loaded routing does not consume those events —
 only `DYN_ROUTER_MODE=kv` does. Set it to `gateway-epp`
 to exercise GAIE/EPP: the validator deploys an EPP component, worker frontend
 sidecars in direct mode, and an HTTPRoute through the recipe's inference
-gateway (agentgateway by default; a recipe whose components include no
+gateway (agentgateway in the shipped recipes; a recipe whose components include no
 inference gateway fails the run before anything is deployed). The direct-mode sidecars honor EPP routing headers; they do not
 relay KV events.
+
+`inference-gpu-memory-utilization` passes `--gpu-memory-utilization <value>` to
+every vLLM worker, in both routing modes. It resolves from the recipe only;
+when it is unset, vLLM keeps its own default. Set it on unified-memory GPUs
+such as GB10 (DGX Spark), where the GPU's memory is system memory and the
+default reservation can get the worker OOM-killed. A value outside (0, 1]
+fails the check with `ErrCodeInvalidRequest` before anything is deployed.
 
 **Model-weights cache and `AICR_INFERENCE_PERF_MODEL_CACHE_STORAGE_CLASS`.** The benchmark downloads
 the model **once** into a PVC and serves all workers from it (on by default;

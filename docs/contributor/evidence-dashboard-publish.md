@@ -99,27 +99,44 @@ writer and deploy for the whole switch:
    `Evidence: Dashboard Publish` workflows (`gh workflow disable`), and
    wait until none of their runs is queued or in progress. UAT ingests
    evidence in the `ingest-evidence` job of a `UAT Run` run, and UAT
-   batches cannot dispatch `UAT Run` while it is disabled. Hold merges that touch
+   batches cannot dispatch `UAT Run` while it is disabled. This also prevents
+   the 02:00 UTC daytime teardown (`uat-daytime.yaml`) and the 04:00 UTC
+   nightly batch (`uat-nightly-batch.yaml`) from dispatching their runs. A
+   switch spanning 02:00 UTC leaves any held daytime cluster and its
+   reservation up. Hold merges that touch
    `recipes/evidence/` until step 4, because a push while ingest is
    disabled starts no run.
-2. Copy every run from the current bucket into the new one, each run on
-   its own, replacing that run whole at the destination. Repeat any copy
-   the loop reports as failed. Leave runs that exist only in the
+2. Require an empty `results/` prefix in the new bucket unless it was this
+   deployment's evidence bucket before. Copy every run from the current
+   bucket into the new one, each run on its own, replacing that run whole
+   at the destination. Repeat any copy
+   the loop reports as failed. If listing fails, stop and repeat step 2
+   before continuing to step 3. Leave runs that exist only in the
    destination alone:
 
    ```bash
-   gcloud storage ls 'gs://FROM/results/**/meta.json' | while read -r m; do
+   run_list_dir="$(mktemp -d)"
+   gcloud storage ls 'gs://FROM/results/**/meta.json' > "$run_list_dir/runs" || {
+     echo 'listing failed: repeat step 2' >&2
+     exit 1
+   }
+   while read -r m; do
      run="${m%/meta.json}"
      gcloud storage rsync -r --delete-unmatched-destination-objects \
        "$run" "gs://TO/${run#gs://FROM/}" || echo "copy failed: $run"
-   done
+   done < "$run_list_dir/runs"
    ```
 
 3. Set the bucket, provider and both account variables together.
-4. Enable the three workflows, then re-run every ingest that failed and
-   has not since succeeded, whether an `Evidence: Ingest` run or a UAT
-   `ingest-evidence` job. Ingest rewrites the run whole in the new bucket.
-   Confirm each re-run succeeds before treating the switch as done.
+4. Enable the three workflows. If the switch spanned 02:00 UTC, dispatch
+   `UAT Daytime Human-Access` with `action=down`. Then re-run ingests whose
+   `Publish to GCS` job failed and has not since succeeded, whether an
+   `Evidence: Ingest` run or a UAT `ingest-evidence` job. A re-run uses the
+   workflow at the original run's commit, so older workflows may still
+   write the old bucket. After each successful re-run, confirm the run's
+   `meta.json` is in the new bucket; if not, copy that run there using the
+   step-2 `rsync` command. Confirm each re-run and any required copy succeeds
+   before treating the switch as done.
 5. Dispatch `Evidence: Dashboard Publish`.
 
 Switching back follows the same steps. Ingest replaces each run directory,

@@ -25,6 +25,8 @@ import (
 // TestResolveInferenceGatewayProfile covers the Context plumbing; the
 // declaration grammar is tested in pkg/validator/v1.
 func TestResolveInferenceGatewayProfile(t *testing.T) {
+	agentgatewayRef := recipe.ComponentRef{Name: "agentgateway", Namespace: "agentgateway-system",
+		InferenceGateway: &recipe.InferenceGatewayConfig{GatewayClass: "agentgateway"}}
 	declared := recipe.ComponentRef{
 		Name: "example-gateway", Namespace: "example-gateway-system",
 		Overrides: map[string]any{recipe.InferenceGatewayOverrideKey: map[string]any{"gatewayClass": "example-gateway-class"}},
@@ -40,8 +42,15 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 		{name: "no validation input", ctx: &Context{}},
 		{name: "no gateway component", ctx: &Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "gpu-operator"}}}}},
 		{
-			name:      "built-in agentgateway",
-			ctx:       &Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}}}},
+			// The image may be newer than the caller that wrote the input.
+			name: "an older caller's input names agentgateway by name",
+			ctx: &Context{ValidationInput: &v1.ValidationInput{InputVersion: v1.InferenceGatewayInputVersion - 1,
+				ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway", Namespace: "agentgateway-system"}}}},
+			wantFound: true, wantName: "agentgateway",
+		},
+		{
+			name:      "declared agentgateway",
+			ctx:       &Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{agentgatewayRef}}},
 			wantFound: true, wantName: "agentgateway",
 		},
 		{
@@ -51,7 +60,7 @@ func TestResolveInferenceGatewayProfile(t *testing.T) {
 		},
 		{
 			name:    "two gateways",
-			ctx:     &Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{{Name: "agentgateway"}, declared}}},
+			ctx:     &Context{ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{agentgatewayRef, declared}}},
 			wantErr: "more than one inference gateway",
 		},
 	}

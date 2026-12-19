@@ -54,6 +54,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
@@ -96,7 +97,9 @@ const (
 	//     the GPU Operator, installed it.
 	//   - v16 added the report environment's artifact inventory and bindings
 	//     digests (boundEnvironment).
-	PolicyVersion = "v16"
+	//   - v17 widened the per-test images carrier (boundImages) to keep an
+	//     image record with a sha512 digest.
+	PolicyVersion = "v17"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -788,10 +791,6 @@ func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	return &out, append([]string(nil), ctrfAppliedRules...)
 }
 
-// ctrfCatalogDigest matches the digest of a recipe.CatalogIdentity and the
-// inventory and bindings digests of an artifact.Provenance.
-var ctrfCatalogDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
 // boundEnvironment returns a copy of in whose catalog identity is kept only
 // when its mode is a recipe catalog mode and its digest is a sha256 digest,
 // and whose artifact composition is kept only beside a kept catalog identity
@@ -808,12 +807,12 @@ func boundEnvironment(in *ctrf.Environment) *ctrf.Environment {
 	}
 	catalog := *in.Extra.Catalog
 	modes := []string{recipe.CatalogModeEmbedded, recipe.CatalogModeLayered, recipe.CatalogModeStandalone}
-	if !slices.Contains(modes, catalog.Mode) || !ctrfCatalogDigest.MatchString(catalog.Digest) {
+	if !slices.Contains(modes, catalog.Mode) || !digestform.IsSHA256(catalog.Digest) {
 		return &out
 	}
 	out.Extra = &ctrf.EnvironmentExtra{Catalog: &catalog}
 	a := in.Extra.Artifacts
-	if a != nil && ctrfCatalogDigest.MatchString(a.InventoryDigest) && ctrfCatalogDigest.MatchString(a.BindingsDigest) {
+	if a != nil && digestform.IsSHA256(a.InventoryDigest) && digestform.IsSHA256(a.BindingsDigest) {
 		artifacts := *a
 		out.Extra.Artifacts = &artifacts
 	}

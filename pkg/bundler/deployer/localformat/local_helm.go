@@ -183,9 +183,9 @@ func writeLocalHelmFolder(
 		// differs. keepHookAnnotations skips the FILTER, never the
 		// rewrite -- the round-trip is also this folder's only
 		// YAML-validity check, and what keeps its bytes stable. See
-		// normalizeYAMLDocs.
+		// NormalizeYAMLDocs.
 		if keepHookAnnotations {
-			normalized, normErr := normalizeYAMLDocs(rendered)
+			normalized, normErr := NormalizeYAMLDocs(rendered)
 			if normErr != nil {
 				return Folder{}, errors.PropagateOrWrap(normErr, errors.ErrCodeInternal,
 					fmt.Sprintf("normalize manifest %s for %s", p, c.Name))

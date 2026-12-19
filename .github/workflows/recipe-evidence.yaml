@@ -18,8 +18,10 @@
 # invokes `.github/scripts/recipe-evidence-check.sh` which discovers
 # affected leaf overlays, checks each for an evidence pointer, runs
 # `aicr evidence verify`, and compares the signed recipe digest against
-# the current canonical digest. Output is a Markdown report uploaded as
-# an artifact; the companion recipe-evidence-comment.yaml workflow
+# the current canonical digest (the hydrated overlay digest or, for a pointer
+# that is unprofiled or records the overlay's default profile, the default
+# bundle recipe.yaml digest; either counts as current). Output is a Markdown
+# report uploaded as an artifact; the companion recipe-evidence-comment.yaml workflow
 # posts the sticky PR comment from `workflow_run`. This split (matching
 # fern-docs-preview-build.yml + fern-docs-preview-comment.yml) keeps
 # write permissions out of the build job.
@@ -47,6 +49,7 @@ on:
       # built from Go source; a regression there must trigger this gate.
       - 'pkg/recipe/**'
       - 'pkg/valuepath/**'
+      - 'pkg/digestform/**'
       - 'pkg/bundler/**'
       - 'pkg/evidence/**'
       - 'pkg/cli/**'

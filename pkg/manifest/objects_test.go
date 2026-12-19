@@ -405,6 +405,29 @@ func TestReadObjects(t *testing.T) {
 			want:    []map[string]any{{"kind": "A"}},
 		},
 		{
+			name:    "comment directly after a marker before an indented comment after CR",
+			content: "kind: A\n---#c: B\r \t # d\n",
+			want:    []map[string]any{{"kind": "A"}},
+		},
+		{
+			name:      "comment directly after a marker before a no-break space and a comment after CR",
+			content:   "kind: A\n---#c: B\r  \u00a0# d\n",
+			wantErr:   notParsed + ", line 3 follows the comment on a",
+			roundTrip: &result{wantErr: notParsed + ", line 2 has text directly after its"},
+		},
+		{
+			name:      "form feed before a comment directly after a marker before a key after CR",
+			content:   "kind: A\n---\f# c\rkind: C\n",
+			wantErr:   notParsed + ", line 3 follows the comment on a",
+			roundTrip: &result{wantErr: notParsed},
+		},
+		{
+			name:      "marker, a space and a form feed before a comment and a key after CR",
+			content:   "kind: A\n--- \f\r# c\rkind: C\n",
+			wantErr:   notParsed + ", line 4 follows the comment on a",
+			roundTrip: &result{wantErr: notParsed},
+		},
+		{
 			name:      "comment after a marker before a comment and a key after CR",
 			content:   "kind: A\n--- # c\r# d\rkind: C\n",
 			wantErr:   notParsed + ", line 4 follows the comment on a",

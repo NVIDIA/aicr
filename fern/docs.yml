@@ -57,6 +57,13 @@ redirects:
     destination: "/aicr/integrator-guide/nvke-vera-rubin-nvl-72-setup"
   - source: "/aicr/latest/integrator-guide/nvke-vr-200-setup"
     destination: "/aicr/latest/integrator-guide/nvke-vera-rubin-nvl-72-setup"
+  # The preview Operator's section was removed after v1.5.0, when the Operator
+  # left this repository. Send its unversioned and "latest" URLs to the v1.5.0
+  # tree, the last release that documents it.
+  - source: "/aicr/operator-preview/:slug*"
+    destination: "/aicr/v1.5.0/operator-preview/:slug*"
+  - source: "/aicr/latest/operator-preview/:slug*"
+    destination: "/aicr/v1.5.0/operator-preview/:slug*"
 logo:
   href: /aicr
   right-text: AI Cluster Runtime

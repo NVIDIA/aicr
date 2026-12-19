@@ -31,6 +31,7 @@ import (
 	"unicode"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
@@ -248,6 +249,11 @@ type ComponentRef struct {
 	// opt out without re-declaring the assert content inline via
 	// HealthCheckAsserts.
 	HealthCheckSkip bool `json:"healthCheckSkip,omitempty" yaml:"healthCheckSkip,omitempty"`
+
+	// InferenceGateway declares this component as the recipe's inference
+	// gateway. ApplyRegistryDefaults fills each field the ref leaves empty
+	// from the registry entry.
+	InferenceGateway *InferenceGatewayConfig `json:"inferenceGateway,omitempty" yaml:"inferenceGateway,omitempty"`
 }
 
 // IsEnabled returns whether this component is enabled for deployment.
@@ -321,6 +327,8 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 	if len(ref.ManifestFiles) == 0 && len(config.ManifestFiles) > 0 {
 		ref.ManifestFiles = currentRegistryManifests(config.Name, config.ManifestFiles)
 	}
+
+	ref.InferenceGateway = ref.InferenceGateway.withDefaults(config.InferenceGateway)
 
 	// healthCheck.assertFile hydration is NOT performed in this method.
 	// ApplyRegistryDefaults runs per-ref against a registry config and has no
@@ -669,7 +677,7 @@ func (ref *ComponentRef) coherenceProblem() string {
 	}
 
 	if ref.ArchiveDigest != "" {
-		if !helmDigestPattern.MatchString(ref.ArchiveDigest) {
+		if !digestform.IsSHA256(ref.ArchiveDigest) {
 			return fmt.Sprintf("component %q has archiveDigest %q; it must be sha256:<64 lowercase hex>, "+
 				"the SHA-256 of the chart archive", ref.Name, ref.ArchiveDigest)
 		}
@@ -1872,6 +1880,7 @@ func cloneComponentRef(ref ComponentRef) ComponentRef {
 		out.ExpectedResources = make([]ExpectedResource, len(ref.ExpectedResources))
 		copy(out.ExpectedResources, ref.ExpectedResources)
 	}
+	out.InferenceGateway = ref.InferenceGateway.clone()
 	return out
 }
 
@@ -2092,6 +2101,11 @@ func mergeComponentRef(base, overlay ComponentRef) ComponentRef {
 	// declare HealthCheckAsserts inline in the descendant overlay.
 	if overlay.HealthCheckSkip {
 		result.HealthCheckSkip = true
+	}
+
+	// InferenceGateway: overlay replaces if set
+	if overlay.InferenceGateway != nil {
+		result.InferenceGateway = overlay.InferenceGateway.clone()
 	}
 
 	return result
