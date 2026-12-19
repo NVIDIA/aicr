@@ -822,7 +822,7 @@ if [[ "${SKIP_TOOLS}" == "false" ]]; then
 
     # flux CLI (Flux 2 GitOps toolkit — used by KWOK flux-oci lane)
     if command_exists flux && [[ "${UPGRADE}" != "true" ]]; then
-        log_success "flux already installed: $(flux --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+        log_success "flux already installed: $(installed_flux_version)"
     else
         log_info "Installing flux ${FLUX_VERSION}..."
         if prompt_continue; then
@@ -1524,7 +1524,7 @@ TOOLS=(
     "helm:helm version --short 2>/dev/null | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+'"
     "helmfile:helmfile --version 2>/dev/null | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+'"
     "chainsaw:chainsaw version 2>&1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+'"
-    "flux:flux --version 2>/dev/null | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+' | head -1"
+    "flux:installed_flux_version"
     "kubectl:kubectl version --client -o json 2>/dev/null | grep gitVersion | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+[^\"]*'"
     "yamllint:yamllint --version 2>/dev/null | awk '{print \$2}'"
     "grype:grype version 2>/dev/null | grep -E '^Version:' | awk '{print \$2}' | grep -v '^\\[' || echo installed"
