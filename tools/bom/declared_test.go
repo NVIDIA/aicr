@@ -239,6 +239,58 @@ func TestReadDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse components/op/values.yaml",
 		},
 		{
+			name: "values whose second document sets the gate to a string",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
+					"components/op/values.yaml": "agent: {enabled: false}\n---\nagent: {enabled: \"true\"}\n"})
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  "components/op/values.yaml holds more than one YAML document",
+		},
+		{
+			name: "values that end with an empty document",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
+					"components/op/values.yaml": "agent: {enabled: false}\n---\n"})
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  "components/op/values.yaml holds more than one YAML document",
+		},
+		{
+			name: "values whose second document does not parse",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
+					"components/op/values.yaml": "agent: {enabled: false}\n---\na: [b"})
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse components/op/values.yaml",
+		},
+		{
+			name: "values that hold only a comment beside an enabledBy image",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
+					"components/op/values.yaml": "# no values\n"})
+			},
+			comp:    helmOp(),
+			version: "1.0.0",
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
+			name: "values with one document after a marker beside an enabledBy image",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
+					"components/op/values.yaml": "---\nagent: {enabled: false}\n"})
+			},
+			comp:    helmOp(),
+			version: "1.0.0",
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
 			name: "values that do not parse with no enabledBy image",
 			root: func(t *testing.T) string {
 				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredFixture("op"),
@@ -609,17 +661,19 @@ func envPod(name, env, image string) string {
 
 // gateRenderer renders opDeployment followed by the documents gates holds for
 // each gate the inline values turn on, as bom.GateOn reads them, and records
-// the inline values and chart version of each render. errs holds the error of
-// a render that turns a gate on.
+// the inline values, values file and chart version of each render. errs holds
+// the error of a render that turns a gate on.
 type gateRenderer struct {
-	gates    map[string]string
-	errs     map[string]error
-	values   []map[string]any
-	versions []string
+	gates       map[string]string
+	errs        map[string]error
+	values      []map[string]any
+	valuesPaths []string
+	versions    []string
 }
 
 func (g *gateRenderer) Render(_ context.Context, in helm.ChartInput) ([]byte, error) {
 	g.values = append(g.values, in.Values)
+	g.valuesPaths = append(g.valuesPaths, in.ValuesPath)
 	g.versions = append(g.versions, in.Version)
 	out := opDeployment
 	for _, gate := range slices.Sorted(maps.Keys(g.gates)) {
@@ -699,6 +753,8 @@ func TestVerifyTemplatesGated(t *testing.T) {
 		{name: "manifests rendered with the gate on over null values", declared: []bom.DeclaredImage{agent},
 			manifest: "{{- if .Values.op.agent.enabled }}" + agentPod + "{{- end }}\n", values: "~\n",
 			want: []map[string]any{onAgent}, wantMsg: readsManifest},
+		{name: "render with the gate on over the component values", declared: []bom.DeclaredImage{agent},
+			values: "agent: {enabled: false, replicas: 2}\n", want: []map[string]any{onAgent}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -710,6 +766,13 @@ func TestVerifyTemplatesGated(t *testing.T) {
 			if tt.values != "" {
 				files["components/op/values.yaml"] = tt.values
 			}
+			root := writeRecipeTree(t, files)
+			// Each render reads the component's values.yaml under the inline
+			// values, so the gate on keeps the rest of the component values.
+			wantPath := ""
+			if tt.values != "" {
+				wantPath = filepath.Join(root, "recipes", "components", "op", "values.yaml")
+			}
 			r := &gateRenderer{gates: map[string]string{
 				agentGate: agentPod + envPod("sidecar", "SIDECAR_IMAGE", "example.com/op/sidecar:1.0.0"),
 				cacheGate: envPod("cache", "CACHE_IMAGE", "example.com/op/cache:1.0.0"),
@@ -719,8 +782,7 @@ func TestVerifyTemplatesGated(t *testing.T) {
 			if tt.canceled {
 				cancel()
 			}
-			err := verifyTemplates(ctx, writeRecipeTree(t, files), helmOp(), r, tt.declared, []byte(opDeployment),
-				manifests)
+			err := verifyTemplates(ctx, root, helmOp(), r, tt.declared, []byte(opDeployment), manifests)
 			switch {
 			case tt.wantMsg == "" && err != nil:
 				t.Fatalf("verifyTemplates() error = %v", err)
@@ -729,6 +791,11 @@ func TestVerifyTemplatesGated(t *testing.T) {
 			}
 			if !reflect.DeepEqual(r.values, tt.want) {
 				t.Errorf("renders with values %v, want %v", r.values, tt.want)
+			}
+			for i, p := range r.valuesPaths {
+				if p != wantPath {
+					t.Errorf("render %d reads values file %q, want %q", i, p, wantPath)
+				}
 			}
 		})
 	}
@@ -805,7 +872,7 @@ charts:
 
 // writeSubchartFixture writes, under dir, a local chart op whose subchart
 // agent, on only when agent.enabled is true, runs a container that sets
-// AGENT_IMAGE.
+// AGENT_IMAGE to agent.image, example.com/op/default:1.0.0 by default.
 func writeSubchartFixture(t *testing.T, dir string) {
 	t.Helper()
 	files := map[string]string{
@@ -814,7 +881,8 @@ func writeSubchartFixture(t *testing.T, dir string) {
 		"op/values.yaml":                     "agent: {enabled: false}\n",
 		"op/templates/deployment.yaml":       strings.TrimPrefix(opDeployment, "\n"),
 		"op/charts/agent/Chart.yaml":         "apiVersion: v2\nname: agent\nversion: 1.0.0\n",
-		"op/charts/agent/templates/pod.yaml": strings.TrimPrefix(envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0"), "---\n"),
+		"op/charts/agent/values.yaml":        "image: example.com/op/default:1.0.0\n",
+		"op/charts/agent/templates/pod.yaml": strings.TrimPrefix(envPod("agent", "AGENT_IMAGE", "'{{ .Values.image }}'"), "---\n"),
 	}
 	for rel, content := range files {
 		p := filepath.Join(dir, rel)
@@ -830,14 +898,20 @@ func writeSubchartFixture(t *testing.T, dir string) {
 func TestVerifyTemplatesGatedSubchart(t *testing.T) {
 	helmtest.RequireBinary(t)
 	gate := "agent.enabled"
+	values := map[string]string{"components/op/values.yaml": "agent: {enabled: false, image: example.com/op/agent:1.0.0}\n"}
 	tests := []struct {
 		name    string
 		gate    *string
-		wantMsg string // empty when no error is expected
+		values  map[string]string // the recipes tree around the component's values.yaml
+		wantMsg string            // empty when no error is expected
 	}{
-		{name: "image gated on the subchart", gate: &gate},
-		{name: "image with no gate", wantMsg: "does not match the render of chart version 1.0.0: [INVALID_REQUEST] " +
-			"resolve template of example.com/op/agent:1.0.0"},
+		{name: "image gated on the subchart", gate: &gate, values: values},
+		{name: "image with no gate", values: values,
+			wantMsg: "does not match the render of chart version 1.0.0: [INVALID_REQUEST] " +
+				"resolve template of example.com/op/agent:1.0.0"},
+		{name: "image gated on the subchart with no component values", gate: &gate,
+			wantMsg: "with agent.enabled on: template of example.com/op/agent:1.0.0 resolves to " +
+				"example.com/op/default:1.0.0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -847,7 +921,7 @@ func TestVerifyTemplatesGatedSubchart(t *testing.T) {
 			// directory.
 			t.Chdir(charts)
 			c := component{Name: "op", Helm: helmCfg{DefaultChart: "op", DefaultVersion: "1.0.0"}}
-			root := writeRecipeTree(t, nil)
+			root := writeRecipeTree(t, tt.values)
 			ctx, cancel := context.WithTimeout(context.Background(), defaults.HelmTemplateTimeout)
 			defer cancel()
 			r := helm.Default()

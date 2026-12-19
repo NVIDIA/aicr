@@ -1079,7 +1079,9 @@ container with no image, when the file is invalid, when a `manifests` entry has 
 template, when a `rendered` item has an `enabledBy` with a value, when a
 surveyed `launched` item has an `enabledBy` that the component's
 `values.yaml` does not parse, sets to a value that is not a bool, or sets a
-value on the path to that is not a map, when a Kustomize
+value on the path to that is not a map, when the `values.yaml` the BOM reads
+for an `enabledBy` or to render a component's manifests holds more than one
+YAML document, when a Kustomize
 component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries, and a manifest component with only

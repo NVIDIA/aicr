@@ -100,7 +100,9 @@ supply-chain dashboards without conversion.
   `rendered` image with `enabledBy`, which the rendered pin check does not
   read yet, an `enabledBy` of a surveyed `launched` image that the
   component's `values.yaml` does not parse, sets to a value that is not a
-  bool, or sets a value on the path to that is not a map, or a
+  bool, or sets a value on the path to that is not a map, a `values.yaml`
+  read for an `enabledBy` or to render a component's manifests that holds
+  more than one YAML document, or a
   missing file for a component in
   `launchingComponents` in `pkg/bom/declared.go` fails the run in every
   mode. An entry of such a component that lists no `launched` images makes

@@ -19,6 +19,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -482,9 +483,11 @@ func dealiasNode(n *yaml.Node) *yaml.Node {
 
 // loadBaseValues returns the named component's values.yaml under repoRoot, or
 // an empty map when it has none. A values.yaml that is a null document
-// returns a nil map. It returns an ErrCodeInvalidRequest error
-// when the file does not parse, and an ErrCodeInternal error when the recipes
-// directory cannot be opened.
+// returns a nil map. It returns an ErrCodeInvalidRequest error when the file
+// does not parse or holds more than one YAML document, and an ErrCodeInternal
+// error when the recipes directory cannot be opened. A file of more than one
+// document is refused because the recipe engine reads only the first and helm
+// merges them all.
 func loadBaseValues(repoRoot, name string) (map[string]any, error) {
 	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
 	if err != nil {
@@ -500,7 +503,15 @@ func loadBaseValues(repoRoot, name string) (map[string]any, error) {
 		return nil, err
 	}
 	values := map[string]any{}
-	if err := yaml.Unmarshal(data, &values); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&values); err != nil && !stderrors.Is(err, io.EOF) {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+rel, err)
+	}
+	var trailing any
+	switch err := dec.Decode(&trailing); {
+	case err == nil:
+		return nil, errors.New(errors.ErrCodeInvalidRequest, rel+" holds more than one YAML document")
+	case !stderrors.Is(err, io.EOF):
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+rel, err)
 	}
 	return values, nil
