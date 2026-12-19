@@ -736,7 +736,7 @@ NVSentinel watches GPUs, drivers, NVLink and syslog. It does not watch the rest 
 | OKE | ships `oke-node-problem-detector`, disabled behind the `oci.oraclecloud.com/oke-node-problem-detector-enabled=true` node label | blocked — the label is operator-settable and invisible at bundle time, so a second instance cannot be ruled out |
 | OCP | — | blocked — needs a SecurityContextConstraints binding AICR does not ship |
 | CKS | NPD observed in the reference RTX PRO 6000 cluster; provider-wide ownership is unqualified | blocked — CKS is not on the verified allowlist |
-| LKE, BCM, Metal3, k0s, MK8s, NVKE, Mistral, generic | unverified | blocked until someone confirms they run none |
+| LKE, BCM, Metal3, k0s, MK8s, NVKE, NKP, Mistral, generic | unverified | blocked until someone confirms they run none |
 
 The gate is an allowlist, not a denylist: a platform is permitted only once someone has checked it runs no NPD of its own. To qualify a new one, verify that, then add it to `npdQualifiedServices` in `pkg/bundler/validations/checks.go`.
 
@@ -749,7 +749,7 @@ The gate is an allowlist, not a denylist: a platform is permitted only once some
 | `ocp` | the privileged DaemonSet needs a SecurityContextConstraints binding AICR does not ship — it would bundle cleanly, then fail admission |
 | `os: talos` | `os-talos` relocates privileged components into `privileged-*` namespaces for Pod Security Admission, but not NPD, so it would land in a restricted namespace |
 | `cks` | not allowlisted; the reference RTX PRO 6000 cluster already runs NPD, so a second installation has not been qualified |
-| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
+| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nkp`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
 | no criteria at all | the platform is unknown, and could be any of the above |
 
 Each rejection names what would resolve it. Disabling the component explicitly (`--set node-problem-detector:enabled=false`) always skips the gate.
@@ -2188,8 +2188,7 @@ aicr recipe --service gke --accelerator a100 --os cos --intent training \
 The grant adds the same componentRef `h100-gke-cos-inference` declares by
 hand — name, type, and `valuesFile: components/k8s-aibom/values.yaml` — with
 chart, repository, and version filled in from the registry, so a granted
-recipe and a declaring one render the same artifact. If the recipe enables
-`lws`, the grant orders k8s-aibom after it. The grant is scoped to `gke`
+recipe and a declaring one render the same artifact. The grant is scoped to `gke`
 because that is the footprint qualified for the widened adoption; the same
 flag against a non-GKE recipe that does not already declare the component is
 rejected exactly as it always has been.
@@ -2238,9 +2237,6 @@ spec:
     - name: k8s-aibom
       type: Helm
       valuesFile: components/k8s-aibom/values.yaml
-      # Uncomment for recipes that enable lws.
-      # dependencyRefs:
-      #   - lws
 ```
 
 A broad criteria overlay affects every matching recipe. In particular,
@@ -3371,14 +3367,17 @@ the operator next rewrites it, without a restart. `k8s-nim-operator` deploys
 after `lws` because it decides when it starts whether to watch
 `LeaderWorkerSet` objects.
 
-On the GKE leaf, `k8s-aibom` still deploys after `lws` until
-[#4468](https://github.com/NVIDIA/aicr/issues/4468) removes that edge. The
-pinned k8s-aibom v1.7.0 starts watching `LeaderWorkerSet` and `NIMService`
-when their CRDs are installed after it starts, without a restart. A cluster
-moving from `h100-gke-cos-inference` to the Run:ai leaf, where `lws` installs
-after the running controller, therefore needs no restart. See the [GKE
-LeaderWorkerSet late-install run](https://github.com/NVIDIA/aicr/issues/4468#issuecomment-7811246526)
+The GKE leaf inherits `k8s-aibom` from `h100-gke-cos-inference` and can
+install it before `lws`. The pinned k8s-aibom v1.7.0 starts watching
+`LeaderWorkerSet` and `NIMService` when their CRDs are installed after it
+starts, without a restart. A cluster moving from `h100-gke-cos-inference`
+to the Run:ai leaf, where `lws` installs after the running controller,
+therefore needs no restart. See the
+[GKE LeaderWorkerSet late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/64bd720cf8be2a935c48ad3ae736ca076b551004/docs/evidence/v1.7.0-gke-late-install-leaderworkerset.md)
 and the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
+The LeaderWorkerSet test used the pinned charts (k8s-aibom 1.7.0 and lws
+0.10.0) on GKE without GPUs. Full Run:ai recipe deployment was outside its scope.
+
 With k8s-aibom versions before v1.7.0, restart the controller once after
 `k8s-nim-operator` and `lws` are ready if either CRD was installed after
 k8s-aibom started. This applies to fresh installs and migrations:
