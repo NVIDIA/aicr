@@ -36,6 +36,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/checksum"
@@ -2169,6 +2170,163 @@ func TestMake_UndeclaredDependencyErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMakeKartaOwnership(t *testing.T) {
+	t.Parallel()
+
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	workloadMap := recipe.ComponentRef{Name: "workload-map"}
+	workloadMap.ApplyRegistryDefaults(registry.Get(workloadMap.Name))
+	runai := recipe.ComponentRef{Name: "runai-cluster"}
+	runai.ApplyRegistryDefaults(registry.Get(runai.Name))
+
+	tests := []struct {
+		name              string
+		bundlers          []string
+		customWorkloadMap *recipe.ComponentRef
+		inventoryBinding  string
+		wantSuccess       bool
+	}{
+		{name: "both owners"},
+		{name: "workload-map subset", bundlers: []string{"workload-map"}},
+		{name: "runai-cluster subset", bundlers: []string{"runai-cluster"}},
+		{
+			name:     "runai-cluster subset with mirrored Karta chart",
+			bundlers: []string{"runai-cluster"},
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				Source: "https://charts.example.com", Chart: "karta", Version: workloadMap.Version,
+			},
+		},
+		{
+			name:     "runai-cluster subset with trailing slash in Karta repository",
+			bundlers: []string{"runai-cluster"},
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				Source: workloadMap.Source + "/", Chart: workloadMap.Chart, Version: workloadMap.Version,
+			},
+		},
+		{
+			name:     "runai-cluster subset with Karta under a mirrored OCI path",
+			bundlers: []string{"runai-cluster"},
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				Source: "oci://charts.example.com", Chart: "mirror/karta", Version: workloadMap.Version,
+			},
+		},
+		{name: "inventory-bound Workload Map", inventoryBinding: "workload-map"},
+		{name: "inventory-bound Run:ai", inventoryBinding: "runai-cluster"},
+		{
+			name:        "runai-cluster subset with different chart under workload-map",
+			bundlers:    []string{"runai-cluster"},
+			wantSuccess: true,
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				Source: workloadMap.Source, Chart: "unrelated-chart", Version: workloadMap.Version,
+			},
+		},
+		{
+			name:        "runai-cluster subset with local manifest named workload-map",
+			bundlers:    []string{"runai-cluster"},
+			wantSuccess: true,
+			customWorkloadMap: &recipe.ComponentRef{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				ManifestFiles: []string{"components/gpu-operator/manifests/talos-namespace.yaml"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := []config.Option{config.WithDeployer(config.DeployerHelm), config.WithBundlers(tt.bundlers)}
+			if len(tt.bundlers) == 0 || slices.Contains(tt.bundlers, "runai-cluster") {
+				opts = append(opts, runaiStockRenderInputs()...)
+			}
+			b, err := New(WithConfig(config.NewConfig(opts...)))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			result := &recipe.RecipeResult{
+				APIVersion:      "aicr.run/v1",
+				Kind:            "Recipe",
+				Criteria:        &recipe.Criteria{Service: "eks", Accelerator: "h100", Intent: "training"},
+				ComponentRefs:   []recipe.ComponentRef{workloadMap, runai},
+				DeploymentOrder: []string{"workload-map", "runai-cluster"},
+			}
+			if tt.customWorkloadMap != nil {
+				result.ComponentRefs[0] = *tt.customWorkloadMap
+			}
+			if tt.inventoryBinding != "" {
+				bindKartaChartInventory(t, result, tt.inventoryBinding)
+			}
+			_, err = b.Make(t.Context(), result, t.TempDir())
+			if tt.wantSuccess {
+				if err != nil {
+					t.Errorf("Make() rejected the Run:ai subset: %v", err)
+				}
+				return
+			}
+			const conflict = "both install kartas.run.ai"
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, conflict)
+			if err != nil && strings.Count(err.Error(), conflict) > 1 {
+				t.Errorf("Make() reported the Karta ownership conflict more than once: %v", err)
+			}
+		})
+	}
+}
+
+func bindKartaChartInventory(t *testing.T, result *recipe.RecipeResult, component string) {
+	t.Helper()
+
+	ref := result.GetComponentRef(component)
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		"artifacts/bindings.yaml": fmt.Appendf(nil, `apiVersion: aicr.run/v1beta1
+kind: ArtifactBindings
+charts:
+  mirrored: {component: %s}
+images: {}
+`, component),
+		"artifacts/inventory.yaml": fmt.Appendf(nil, `apiVersion: aicr.run/v1beta1
+kind: ArtifactInventory
+artifacts:
+- name: mirrored
+  type: chart
+  reference: oci://mirror.example.com/charts/%s
+  version: %s
+  manifestDigest: sha256:%s
+  archiveDigest: sha256:%s
+`, ref.EffectiveChart(), ref.Version, strings.Repeat("a", 64), strings.Repeat("b", 64)),
+	})
+	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalogPins []string
+	for _, candidate := range result.ComponentRefs {
+		if candidate.Name != component {
+			catalogPins = append(catalogPins, candidate.Name)
+		}
+	}
+	provider, err := recipe.ComposeArtifacts(t.Context(), layered, artifact.Options{AllowCatalogPins: catalogPins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := recipe.GetComponentRegistryFor(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*ref = recipe.ComponentRef{Name: component}
+	ref.ApplyRegistryDefaults(registry.Get(component))
+	result.Kind = recipe.RecipeResultKind
+	result.APIVersion = recipe.ConfiguredRecipeResultAPIVersion
+	result.BindDataProvider(provider)
+	result.Metadata.Artifacts = provider.(*recipe.ArtifactProvider).ArtifactProvenance()
 }
 
 // TestMake_BundlersFilter pins the semantics of the `bundlers` positive
