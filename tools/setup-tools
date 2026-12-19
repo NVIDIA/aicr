@@ -21,7 +21,7 @@
 # Usage:
 #   ./tools/setup-tools                    # Interactive mode
 #   ./tools/setup-tools --auto             # Non-interactive mode
-#   ./tools/setup-tools --skip-go          # Skip Go installation check
+#   ./tools/setup-tools --skip-go          # Skip the Go check and install
 #   ./tools/setup-tools --skip-docker      # Skip Docker check
 #   ./tools/setup-tools --skip-tools       # Skip development tools installation
 #   ./tools/setup-tools --help             # Show help
@@ -492,7 +492,7 @@ Usage: $0 [OPTIONS]
 OPTIONS:
     --auto              Non-interactive mode (auto-yes to all prompts)
     --upgrade           Reinstall/upgrade tools to the pinned versions (default: skip if already installed)
-    --skip-go           Skip Go installation check
+    --skip-go           Skip the Go check and install
     --skip-docker       Skip Docker installation check
     --skip-tools        Skip development tools installation
     --help              Show this help message
@@ -718,17 +718,31 @@ if [[ "${SKIP_GO}" == "false" ]]; then
     echo "════════════════════════════════════════════════════════"
 
     if command_exists go; then
-        # Unsetting make's exported GOTOOLCHAIN reports the Go a terminal runs,
-        # including one selected with `go env -w GOTOOLCHAIN` as the Dev
-        # Container does. GOTOOLCHAIN=local would also override that selection.
-        CURRENT_GO=$(env -u GOTOOLCHAIN go version | grep -o 'go[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/go//' || echo "unknown")
+        CURRENT_GO=$(installed_go_version || echo "unknown")
         log_info "Current Go version: ${CURRENT_GO}"
 
         if [[ "${CURRENT_GO}" == "${GO_VERSION}" ]]; then
             log_success "Go ${GO_VERSION} already installed"
         else
             log_warning "Go version mismatch (current: ${CURRENT_GO}, target: ${GO_VERSION})"
-            log_info "Please install Go ${GO_VERSION} from https://go.dev/dl/"
+            log_info "Installing Go ${GO_VERSION} as a Go toolchain..."
+            if prompt_continue; then
+                # Go downloads the toolchain this setting names the next time
+                # it runs. The setting is per user, and "+auto" still lets a
+                # module whose go.mod needs a newer Go switch to it.
+                previous_toolchain=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)
+                if env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=go${GO_VERSION}+auto"; then
+                    CURRENT_GO=$(installed_go_version || echo "unknown")
+                fi
+                if [[ "${CURRENT_GO}" != "${GO_VERSION}" ]]; then
+                    # A setting that names a toolchain Go cannot download fails
+                    # every go command this user runs, so it is put back.
+                    env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous_toolchain}" || true
+                    log_error "Go ${GO_VERSION} could not be installed (go reports ${CURRENT_GO}). Install it from https://go.dev/dl/"
+                    exit 1
+                fi
+                log_success "Go ${GO_VERSION} installed (GOTOOLCHAIN was ${previous_toolchain})"
+            fi
         fi
     else
         log_warning "Go not found"
@@ -1505,7 +1519,7 @@ echo ""
 # Check all tools - each entry is "name:command" where command extracts a clean version string
 TOOLS=(
     "yq:yq --version 2>/dev/null | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+'"
-    "go:go version 2>/dev/null | grep -oE 'go[0-9]+\\.[0-9]+\\.[0-9]+' | head -1"
+    "go:installed_go_version"
     "docker:docker version --format '{{.Server.Version}}' 2>/dev/null"
     "helm:helm version --short 2>/dev/null | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+'"
     "helmfile:helmfile --version 2>/dev/null | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+'"

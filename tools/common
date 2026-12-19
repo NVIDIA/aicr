@@ -176,6 +176,14 @@ go_toolchain_version() {
     printf '%s\n' "${version}"
 }
 
+# Print the installed Go version. Returns non-zero when it cannot be read.
+# Unsetting make's exported GOTOOLCHAIN reports the Go a terminal runs,
+# including one selected with `go env -w GOTOOLCHAIN`. GOTOOLCHAIN=local would
+# also override that selection.
+installed_go_version() {
+    env -u GOTOOLCHAIN go version | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/go//'
+}
+
 # Print the SHA-256 of a file as a bare lowercase hex digest.
 # Bridges GNU coreutils (sha256sum) and the BSD/macOS shasum, so callers do
 # not each reimplement the probe.
