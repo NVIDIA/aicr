@@ -179,8 +179,8 @@
 // pkg/client/v1 and --scan-cluster on the CLI. It lists the CRDs the target
 // installs from manifest files that another Helm release, or no release, owns
 // on the cluster, reading every CRD there to find them; CRDOwnersReport says
-// which CRDs it covers. A release whose CRDs cannot all be known leaves the
-// section partly checked, listing it, and a CRD the target installs from two
+// which CRDs it covers. A release whose CRDs cannot all be known, or have no
+// namespace to be compared in, leaves the section partly checked, listing it, and a CRD the target installs from two
 // releases is a conflict, never a finding. Like the at-risk section it states
 // why it is empty, is advisory, and never fails the run.
 //

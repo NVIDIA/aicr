@@ -36,8 +36,9 @@ const (
 	CRDOwnersBundleNoRecord = "the target bundle has no bundle-info.yaml, so the release each of its " +
 		"manifest files installs from is unknown. It was built before build-record stamping; rebuild " +
 		"it with a current AICR to include this check"
-	CRDOwnersPartial = "not all the CRDs some releases install from manifest files are known, so the check " +
-		"covers only those that are; each such release is listed under unchecked with its reason"
+	CRDOwnersPartial = "the CRDs some releases install from manifest files are not all known, or have no " +
+		"namespace to be compared in, so the check covers only the others; each such release is listed " +
+		"under unchecked with its reason"
 	CRDOwnersConflicting = "the target installs some CRDs from more than one release; each is listed under " +
 		"conflicts, and none of them was compared"
 )
@@ -53,8 +54,9 @@ const (
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, read from each file's render, not
 // those an upstream chart or a Kustomize build carries. A release whose CRDs
-// cannot all be known is listed under Unchecked, and every CRD that is known
-// is still compared: those of other releases, of the release's other files,
+// cannot all be known, or have no namespace to be compared in, is listed under
+// Unchecked, and every other CRD that is known is still compared: those of
+// other releases, of the release's other files,
 // and of a file with no template action, which installs the same CRDs
 // whatever the values. A release is listed for a file that does not render,
 // for a flux release that takes values through valuesFrom, from a ConfigMap
@@ -167,8 +169,9 @@ const (
 	crdOwnersOthersClean = "No other CRD changes hands: every other one that is installed belongs to the " +
 		"release the target installs it from."
 
-	crdOwnersPartial = "Partly checked. Not all the CRDs these releases install from manifest files are " +
-		"known, so what follows covers only those that are. Resolve each reason and run the check again " +
+	crdOwnersPartial = "Partly checked. The CRDs these releases install from manifest files are not all " +
+		"known, or have no namespace to be compared in, so what follows covers only the others. Resolve " +
+		"each reason and run the check again " +
 		"before you act on it:"
 
 	crdOwnersConflict = "The target installs each of these from more than one release. Helm records one " +
