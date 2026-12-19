@@ -343,11 +343,14 @@
       matchManagers: ["gomod"],
       matchPackageNames: ["github.com/sigstore/**"],
     },
-    // aws-sdk-go-v2 releases every service module in one train.
+    // aws-sdk-go-v2 releases every service module in one train. Its changelog
+    // tag lookup can return GitHub GraphQL 502s and fail an otherwise complete
+    // run (renovatebot/renovate#41498).
     {
       groupName: "aws-sdk-go-v2",
       matchManagers: ["gomod"],
       matchPackageNames: ["github.com/aws/aws-sdk-go-v2", "github.com/aws/aws-sdk-go-v2/**"],
+      fetchChangeLogs: "off",
     },
     // The Percona images in the psmdb-operator and nvsentinel-mongodb values
     // are one MongoDB stack that Percona releases together (#3179-#3184 opened
