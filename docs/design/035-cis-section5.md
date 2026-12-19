@@ -166,38 +166,32 @@ and adds a check of the running result.
 Both verifiers use the same code, and judge each object only by the rules
 this section gives. Anything those rules do not describe is not checked: the
 lists below of what each verifier does not see name the cases most likely to
-matter, not every one. The numbers are those of CIS Kubernetes Benchmark
+matter, not every one. An object whose result depends on something the
+verifier cannot see, such as a Secret the render does not contain, is not
+judged for that check rather than passed. This section sets what each check
+means; the exact rules that implement it, and the tests that pin them, live
+with `tools/cis-audit` and its contributor guide. The numbers are those of CIS Kubernetes Benchmark
 1.12, which kube-bench v0.17.0 runs as `cis-2.0`. The main
 differences from kube-bench:
 
-- **5.1.6** asks whether a workload is given a token that can call the
-  Kubernetes API through Kubernetes' token mechanisms. A pod spec can give it
-  one in five ways, and each fails the check:
+- **5.1.6** asks whether a container can read a service account token that
+  can call the Kubernetes API, through Kubernetes' token mechanisms:
+  automatic mounting (the pod's `automountServiceAccountToken` if set,
+  otherwise its service account's), a projected token volume, or a Secret of
+  type `kubernetes.io/service-account-token` that a container mounts or reads
+  into its environment. A token a pod declares but no container reads does
+  not count, and neither does a projected token for another audience, such as
+  the one EKS injects for AWS credentials, which cannot call the Kubernetes
+  API.
 
-  1. **Automatic mounting**, as Kubernetes decides it: the pod's
-     `automountServiceAccountToken` if set, otherwise its service account's,
-     and mounted when neither is set.
-  2. **A projected volume** with a `serviceAccountToken` source that names
-     no audience, and so gets the API server's. One that names an audience
-     does not count: a token for another audience, such as the one EKS
-     injects for AWS credentials, cannot call the Kubernetes API. The
-     audiences an API server accepts are set per cluster, so neither audit
-     tries to tell whether a named audience is one of them.
-  3. **A Secret volume** whose Secret has type
-     `kubernetes.io/service-account-token`: a long-lived token that does not
-     expire or rotate.
-  4. **A projected volume** with a `secret` source naming such a Secret.
-  5. **An environment variable** read from such a Secret, through `env` or
-     `envFrom`.
-
-  The render audit judges ways 3 to 5 when the Secret is in the render. A
-  Secret it cannot see, such as one another controller creates, is left to
-  the cluster audit, which reads its type on the cluster; a pod spec mounts
-  Secrets of many kinds, so the render audit cannot treat every unrendered
-  Secret as a token. Neither audit sees a token that reaches a workload
-  another way: one it requests from the API at run time, which its RBAC
-  grants (`create` on `serviceaccounts/token`); one copied into an ordinary
-  Secret; a projected token that names an API audience explicitly; or
+  The render audit judges a token Secret when the Secret is in the render. A
+  Secret it cannot see, such as one another controller creates, leaves the
+  workload not judged for 5.1.6 in the render; the cluster audit reads the
+  Secret's type on the cluster. Neither audit sees a token that reaches a
+  workload another way: one it requests from the API at run time, which its
+  RBAC grants (`create` on `serviceaccounts/token`); one copied into an
+  ordinary Secret; a projected token that names an API audience explicitly,
+  since the audiences an API server accepts are set per cluster; or
   credentials reachable through a host path, such as the kubelet's
   directory.
 
@@ -284,12 +278,18 @@ install it, so the audit needs no cluster of its own.
 - **Whose change a failure is.** A failure a Pod has but its workload's
   pod template does not was made at admission. The audit lists the cluster's
   mutating webhooks whose rules match that Pod, attributed like any other
-  object. If one of them belongs to a recipe component, the failure is that
-  component's and is matched against the record like any other. If none
-  does, it was made by another party, such as the cloud provider's own
-  webhook, and is reported as such but is not a finding. A webhook whose
-  match the audit cannot evaluate, such as one with CEL match conditions,
-  counts as matching.
+  object; a webhook whose match the audit cannot evaluate, such as one with
+  CEL match conditions, counts as matching.
+  - If every matching webhook belongs to one recipe component, the failure is
+    that component's, even when the Pod belongs to another, and is matched
+    against that component's rows.
+  - If none belongs to a recipe component, another party made the change,
+    such as the cloud provider's own webhook. It is reported as such but is
+    not a finding.
+  - If webhooks of different owners match, the audit cannot tell which made
+    the change. It reports the failure as unresolved, naming the webhooks,
+    and matches it against no component's rows. A contributor works out the
+    cause from the report.
 - **What it compares.** Each failure it finds is matched against the record,
   as section 4 describes.
 - **What it reports.** A findings file uploaded with the lane's artifacts, and
@@ -343,7 +343,8 @@ recipes, so adding a recipe changes it only where a component's coverage
 changes.
 
 A component passes a check in the log when it renders at least one object in
-scope for that check and none of them fail it. One that renders nothing in
+scope for that check, none of them fail it, and none were left not judged.
+One with an object not judged shows that, not a pass. One that renders nothing in
 scope, such as a chart of only CRDs, shows as having nothing to check, not as
 passing. A pass says nothing about the objects it creates at run time. For a
 component that creates them, the page says its run-time objects are not
@@ -392,16 +393,20 @@ cluster scan, the render audit fails until the row is marked as rendered. A
 hand-written row cannot hide a regression the render audit could see.
 
 The cluster audit matches each failure it finds against both kinds of row,
-and reports a failure no row lists. A row matches only an object attributed
-to the row's component, so a rendered row cannot excuse another component's
-object of the same kind and name.
+and reports a failure no row lists. A failure is matched against the rows of
+the component it is attributed to: the object's own component, or for a
+change made at admission, the component whose webhook made it. A rendered row
+therefore cannot excuse another component's object of the same kind and
+name.
 
 For each cluster-scan row of a component the lane deploys, the cluster audit
 reports whether the object failed, passed or was not created on that lane.
 Because a component can differ by cloud service, one lane showing an object
-passing does not make its row stale. A contributor removes a row once some
-lane shows the object passing and no lane shows it failing. A row for a
-component no lane deploys stays, unverified.
+passing does not make its row stale. Each cluster-scan row records where its
+failure was found, such as a cloud service and recipe, or NVKE's scan of a
+release. A contributor removes a row only once that configuration shows the
+object passing, whether in a lane or in the scan that reported it. A row
+whose configuration no lane runs stays until that evidence exists.
 
 The render audit's work seeds the rendered rows. No cluster-scan rows are
 seeded. Contributors add them in pull requests, with a reason or the issue
