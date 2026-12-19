@@ -19,7 +19,7 @@
 # expected versions of the Go toolchain come from .go-version, and those of
 # apidiff and go-licenses from go.mod.
 # Adding a new tool to .settings.yaml automatically includes it in the check
-# (as long as the tool metadata is defined in TOOL_METADATA below).
+# (as long as the tool metadata is defined in get_tool_metadata below).
 #
 # Usage:
 #   ./tools/check-tools              # Run tool check
@@ -68,11 +68,8 @@ fi
 get_tool_metadata() {
     local yaml_key="$1"
     case "$yaml_key" in
-        # Go toolchain. Unsetting make's exported GOTOOLCHAIN reports the Go a
-        # terminal runs, including one selected with `go env -w GOTOOLCHAIN`.
-        # GOTOOLCHAIN=local would also override that selection.
         go)
-            echo "go:::env -u GOTOOLCHAIN go version 2>/dev/null | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/go//':::exact"
+            echo "go:::installed_go_version:::exact"
             ;;
         # Build tools
         goreleaser)
@@ -117,7 +114,7 @@ get_tool_metadata() {
             echo "syft:::syft version 2>/dev/null | grep -E '^Version:' | awk '{print \$2}':::major_minor"
             ;;
         oras)
-            echo "oras:::oras version 2>/dev/null | grep -E '^Version:' | awk '{print \$2}' | sed 's/+.*$//':::strict_exact"
+            echo "oras:::installed_oras_version:::strict_exact"
             ;;
         # Testing tools
         kubectl)
@@ -148,7 +145,7 @@ get_tool_metadata() {
             echo "aws:::aws --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1:::major_minor"
             ;;
         hauler)
-            echo "hauler:::hauler version 2>&1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+':::major_minor"
+            echo "hauler:::installed_hauler_version:::major_minor"
             ;;
         zarf)
             echo "zarf:::zarf version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+':::major_minor"
@@ -336,5 +333,5 @@ check_tool docker any
 
 echo ""
 echo "Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing"
-echo "        <os>-binary = built for another OS. Reinstall with 'make tools-setup'."
+echo "        <os>-binary = built for another OS. Reinstall with 'make tools-update'."
 exit "${CHECK_FAILED}"

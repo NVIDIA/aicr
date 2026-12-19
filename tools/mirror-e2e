@@ -210,7 +210,7 @@ check_tools() {
 
     if command -v hauler &>/dev/null; then
         HAS_HAULER=true
-        msg "hauler found: $(hauler version 2>&1 | head -1)"
+        msg "hauler found: $(installed_hauler_version)"
     else
         msg "hauler not found — Hauler sync test will be skipped"
     fi

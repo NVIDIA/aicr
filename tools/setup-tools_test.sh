@@ -271,8 +271,8 @@ if ! grep -qE '^if ! GO_VERSION=\$\(go_toolchain_version \.go-version\); then$' 
     echo "FAIL: setup-tools no longer resolves GO_VERSION through go_toolchain_version .go-version" >&2
     exit 1
 fi
-# Without the exit, setup-tools runs on with an empty target and prints
-# "target: " and "Please install Go ".
+# Without the exit, setup-tools runs on with an empty target, prints
+# "target: " and tries to install Go with no version.
 go_target_block=$(awk '
     $0 == "if ! GO_VERSION=$(go_toolchain_version .go-version); then" { inside = 1; next }
     inside && $0 == "fi" { exit }
@@ -285,8 +285,8 @@ fi
 # Under make, the exported GOTOOLCHAIN makes a bare `go version` report the pin,
 # so the check would pass whatever Go is on PATH. GOTOOLCHAIN=local instead
 # would ignore a `go env -w GOTOOLCHAIN` selection such as the Dev Container's.
-if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(env -u GOTOOLCHAIN go version \|' "${SETUP_TOOLS}"; then
-    echo "FAIL: setup-tools no longer probes the installed Go with make's GOTOOLCHAIN unset" >&2
+if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(installed_go_version ' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer probes the installed Go with installed_go_version" >&2
     exit 1
 fi
 if ! grep -qE '^[[:space:]]+if \[\[ "\$\{CURRENT_GO\}" == "\$\{GO_VERSION\}" \]\]; then$' "${SETUP_TOOLS}"; then
