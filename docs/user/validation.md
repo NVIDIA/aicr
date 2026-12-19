@@ -11,6 +11,14 @@ For the architectural view of how snapshot + recipe flow into the validator, see
 
 ## When to validate
 
+The experimental NVKE multi-pool catalog supports configuration generation,
+not runtime validation. `aicr validate` rejects recipes declaring that pool
+configuration, including the one-pool form, before snapshot capture or validator
+execution. The restriction also applies to `--no-cluster`; selecting phases,
+skipping checks or disabling failure exits does not bypass it. Recipe and bundle
+generation remain available. This guard does not discover mixed hardware in an
+ordinary legacy recipe.
+
 | Phase | What it answers | Typical trigger |
 |-------|-----------------|-----------------|
 | `deployment` | Are the components the recipe asks for actually installed and healthy? | After `./deploy.sh` finishes, before running any workload |

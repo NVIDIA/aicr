@@ -1276,6 +1276,14 @@ func (r *RecipeResult) ValidateCoherence() error {
 				r.APIVersion, header.RetirementNoteWithAbsent(r.APIVersion),
 				header.GroupVersionV1, header.GroupVersionV1Beta2))
 	}
+	if r.Configuration != nil && r.Configuration.Pools != nil {
+		if r.APIVersion != ConfiguredRecipeResultAPIVersion {
+			return errors.New(errors.ErrCodeInvalidRequest, "pool recipes require strict aicr.run/v1beta2")
+		}
+		if err := ValidatePoolInputs(r.Configuration.Pools.PoolLabelKey, r.Configuration.Pools.Inputs); err != nil {
+			return err
+		}
+	}
 	if err := r.validateAccountingConfiguration(); err != nil {
 		return err
 	}
@@ -1798,6 +1806,7 @@ func (r *RecipeResult) DeepCopy() *RecipeResult {
 
 	if r.Configuration != nil {
 		out.Configuration = &RecipeConfiguration{}
+		out.Configuration.Pools = clonePoolConfiguration(r.Configuration.Pools)
 		if r.Configuration.Slurm != nil {
 			out.Configuration.Slurm = &SlurmConfiguration{}
 			if r.Configuration.Slurm.Accounting != nil {

@@ -69,6 +69,8 @@ func ParseAccountingMode(value string) (AccountingMode, error) {
 // RecipeConfiguration records typed desired-state choices that affect the
 // resolved recipe without participating in catalog matching.
 type RecipeConfiguration struct {
+	// Pools retains pool inputs and their resolved catalog state.
+	Pools *PoolConfiguration  `json:"pools,omitempty" yaml:"pools,omitempty"`
 	Slurm *SlurmConfiguration `json:"slurm,omitempty" yaml:"slurm,omitempty"`
 
 	// Selections remain typed because each needs component-specific validation

@@ -1,0 +1,69 @@
+# Generated from ../aicr-config.yaml; do not edit.
+# Regenerate: AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
+# Generation fixture only; deployment and runtime sharing are unqualified.
+---
+apiVersion: nodewright.nvidia.com/v1alpha1
+kind: NodeWright
+metadata:
+    annotations:
+        aicr/skip-hook-validation: "true"
+    labels:
+        app.kubernetes.io/created-by: aicr
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/part-of: skyhook-operator
+        helm.sh/chart: rdma-modules-0.1.0
+    name: aicr-gb200-rdma-modules
+    namespace: nodewright
+spec:
+    additionalTolerations:
+        - operator: Exists
+    autoTaintNewNodes: true
+    nodeSelectors:
+        matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+        matchLabels:
+            example.com/gpu-pool: gb200
+    packages:
+        rdma-ulp:
+            configMap:
+                apply.sh: |-
+                    #!/bin/bash
+                    set -euo pipefail
+                    printf 'rdma_ucm\nib_umad\nib_ipoib\n' > /etc/modules-load.d/aicr-rdma-ulp.conf
+                    modprobe rdma_ucm
+                    modprobe ib_umad
+                    modprobe ib_ipoib
+                apply_check.sh: |-
+                    #!/bin/bash
+                    set -euo pipefail
+                    grep -qx 'rdma_ucm' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -qx 'ib_umad' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -qx 'ib_ipoib' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -q '^rdma_ucm ' /proc/modules
+                    grep -q '^ib_umad ' /proc/modules
+                    grep -q '^ib_ipoib ' /proc/modules
+                    test -c /dev/infiniband/rdma_cm
+                    ls /dev/infiniband/umad* > /dev/null
+                config.sh: |-
+                    #!/bin/bash
+                    set -euo pipefail
+                    printf 'rdma_ucm\nib_umad\nib_ipoib\n' > /etc/modules-load.d/aicr-rdma-ulp.conf
+                    modprobe rdma_ucm
+                    modprobe ib_umad
+                    modprobe ib_ipoib
+                config_check.sh: |-
+                    #!/bin/bash
+                    set -euo pipefail
+                    grep -qx 'rdma_ucm' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -qx 'ib_umad' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -qx 'ib_ipoib' /etc/modules-load.d/aicr-rdma-ulp.conf
+                    grep -q '^rdma_ucm ' /proc/modules
+                    grep -q '^ib_umad ' /proc/modules
+                    grep -q '^ib_ipoib ' /proc/modules
+                    test -c /dev/infiniband/rdma_cm
+                    ls /dev/infiniband/umad* > /dev/null
+            containerSHA: sha256:5414b06e52c090d0842704f2580798064362d771f12421ccc8888186b5f5a3cf
+            image: ghcr.io/nvidia/skyhook-packages/shellscript
+            version: 1.1.1
+    runtimeRequired: true

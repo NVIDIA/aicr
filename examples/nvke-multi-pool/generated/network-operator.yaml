@@ -1,0 +1,46 @@
+# Generated from ../aicr-config.yaml; do not edit.
+# Regenerate: AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
+# Generation fixture only; deployment and runtime sharing are unqualified.
+---
+apiVersion: mellanox.com/v1alpha1
+kind: NicClusterPolicy
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    labels:
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: network-operator-26.10.0
+    name: nic-cluster-policy
+spec:
+    deploymentTolerations:
+        - key: CriticalAddonsOnly
+          operator: Exists
+    nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+                - matchExpressions:
+                    - key: example.com/gpu-pool
+                      operator: In
+                      values:
+                        - gb200
+    nvIpam:
+        enableWebhook: false
+        image: nvidia-k8s-ipam
+        repository: nvcr.io/nvidia/mellanox
+        version: sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32
+    secondaryNetwork:
+        cniPlugins:
+            image: plugins
+            repository: nvcr.io/nvidia/mellanox
+            version: sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf
+        multus:
+            deploymentType: thick
+            image: multus-cni
+            repository: nvcr.io/nvidia/mellanox
+            version: sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8
+    tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+        - key: CriticalAddonsOnly
+          operator: Exists

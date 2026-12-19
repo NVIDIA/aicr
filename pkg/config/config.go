@@ -112,6 +112,9 @@ type SnapshotExecutionSpec struct {
 
 // RecipeSpec captures the inputs to `aicr recipe`.
 type RecipeSpec struct {
+	// Pools opts into independent catalog resolution and composition.
+	PoolLabelKey  string                   `yaml:"poolLabelKey,omitempty" json:"poolLabelKey,omitempty"`
+	Pools         []recipe.PoolInput       `yaml:"pools,omitempty" json:"pools,omitempty"`
 	Artifacts     *artifact.Options        `yaml:"artifacts,omitempty" json:"artifacts,omitempty"`
 	ExternalOnly  bool                     `yaml:"externalOnly,omitempty" json:"externalOnly,omitempty"`
 	Criteria      *CriteriaSpec            `yaml:"criteria,omitempty" json:"criteria,omitempty"`
