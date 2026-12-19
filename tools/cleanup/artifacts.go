@@ -93,10 +93,6 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases [
 		case len(failedHere) > 0:
 			c.log.Warn("keeping namespace that holds helm releases whose uninstall failed, removing its aicr validate objects",
 				"namespace", defaults.ValidationNamespace, "releases", failedHere)
-		case len(heldHere) > 0:
-			c.heldKeptNamespace = c.heldKeptNamespace || !c.opts.keepNamespaces
-			c.log.Warn("keeping namespace that holds helm releases cleanup holds, removing its aicr validate objects",
-				"namespace", defaults.ValidationNamespace, "releases", heldHere)
 		case c.opts.keepNamespaces:
 			c.log.Info("skipping namespace deletion, removing its aicr validate objects",
 				"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
@@ -109,9 +105,15 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases [
 		case len(servingHere) > 0:
 			c.log.Warn("keeping namespace that serves a kept CRD's conversion webhook, removing its aicr validate objects",
 				"namespace", defaults.ValidationNamespace, "crds", servingHere)
-		default:
+		case c.holdReadFailed:
 			c.log.Warn("keeping namespace, since a failed helm release read may have hidden a release cleanup must hold in it, "+
 				"removing its aicr validate objects", "namespace", defaults.ValidationNamespace)
+		// Last, so the hold counts only when nothing else keeps the namespace,
+		// as in phase 4.
+		default:
+			c.heldKeptNamespace = true
+			c.log.Warn("keeping namespace that holds helm releases cleanup holds, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "releases", heldHere)
 		}
 		for _, s := range validationRunSweeps {
 			if ctx.Err() != nil {

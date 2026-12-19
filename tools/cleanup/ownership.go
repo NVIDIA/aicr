@@ -191,11 +191,12 @@ func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord, attributed 
 		c.log.Warn("holding helm release, which has records under both helm storage drivers and matches no component, "+
 			"so cleanup cannot tell whether AICR installed it", "release", name, "namespace", ns)
 	}
-	// Said before the prompt: --dry-run uninstalls nothing, so it finds each
-	// conversion webhook live and cannot show what the kept CRDs cost.
+	// Said before the prompt, since --dry-run never ends incomplete.
+	// warnUninstalledWebhooks warns about a kept CRD whose webhook phase 1
+	// removes.
 	if len(c.held) > 0 && !c.opts.keepCRDs {
 		c.log.Warn("keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; " +
-			"the run ends incomplete if there is one to keep, and skips namespace deletion if a kept CRD converts through a webhook an uninstalled release served")
+			"the run ends incomplete if there is one to keep")
 	}
 }
 

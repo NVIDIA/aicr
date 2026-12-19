@@ -23,7 +23,10 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
@@ -225,7 +228,7 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 		holdingLine = `msg="holding helm release, which has records under both helm storage drivers and matches no component, ` +
 			`so cleanup cannot tell whether AICR installed it"`
 		keepingCRDs = `level=WARN msg="keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; ` +
-			`the run ends incomplete if there is one to keep, and skips namespace deletion if a kept CRD converts through a webhook an uninstalled release served"`
+			`the run ends incomplete if there is one to keep"`
 	)
 	tests := []struct {
 		name           string
@@ -407,6 +410,10 @@ func TestRunKeepsCRDsAndNamespacesWhenHoldReadFails(t *testing.T) {
 					t.Errorf("namespace %s exists = %v, want %v", ns, got, tt.wantKept)
 				}
 			}
+			if tt.wantKept {
+				f.wantOutput(t, `level=WARN msg="keeping namespace, since a failed helm release read may have hidden a release cleanup must hold in it, `+
+					`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
+			}
 			if strings.Contains(f.out.String(), "keeping every AICR CRD, since a held release") {
 				t.Errorf("warned about held releases, with none held\noutput:\n%s", f.out.String())
 			}
@@ -496,15 +503,25 @@ func TestRunHoldingDualDriverReleaseWithUnreadableWebhookKeepsNoCRD(t *testing.T
 // A held release in defaults.ValidationNamespace, which a --data overlay can
 // place there, keeps phase 2 from deleting the namespace and its records.
 func TestRunKeepsValidationNamespaceHoldingDualDriverRelease(t *testing.T) {
+	const heldLine = `level=WARN msg="keeping namespace that holds helm releases cleanup holds, removing its aicr validate objects" namespace=` +
+		defaults.ValidationNamespace + " releases=[extras]"
 	tests := []struct {
-		name    string
-		opts    options
-		wantErr string // empty for success
+		name     string
+		opts     options
+		wantErr  string // empty for success
+		wantLine string
 	}{
-		{name: "default", wantErr: "CRDs and the namespaces of " + defaults.ValidationNamespace + "/extras kept"},
-		{name: "--keep-crds", opts: options{keepCRDs: true}, wantErr: "incomplete: the namespaces of " + defaults.ValidationNamespace + "/extras kept"},
+		{name: "default", wantErr: "CRDs and the namespaces of " + defaults.ValidationNamespace + "/extras kept", wantLine: heldLine},
+		{
+			name: "--keep-crds", opts: options{keepCRDs: true},
+			wantErr: "incomplete: the namespaces of " + defaults.ValidationNamespace + "/extras kept", wantLine: heldLine,
+		},
 		// --keep-namespaces already keeps it, so the hold kept nothing.
-		{name: "--keep-crds --keep-namespaces", opts: options{keepCRDs: true, keepNamespaces: true}},
+		{
+			name: "--keep-crds --keep-namespaces", opts: options{keepCRDs: true, keepNamespaces: true},
+			wantLine: `msg="skipping namespace deletion, removing its aicr validate objects" namespace=` +
+				defaults.ValidationNamespace + " flag=--keep-namespaces",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -529,8 +546,94 @@ func TestRunKeepsValidationNamespaceHoldingDualDriverRelease(t *testing.T) {
 			if !f.namespaceExists(t, defaults.ValidationNamespace) {
 				t.Errorf("namespace %s, which holds the held release, was deleted", defaults.ValidationNamespace)
 			}
-			f.wantOutput(t, `level=WARN msg="keeping namespace that holds helm releases cleanup holds, removing its aicr validate objects" namespace=`+
-				defaults.ValidationNamespace+" releases=[extras]")
+			f.wantOutput(t, tt.wantLine)
+		})
+	}
+}
+
+// A held release in defaults.ValidationNamespace counts as keeping it only
+// when nothing else does, as in phase 4: then the hold kept nothing the run
+// would remove.
+func TestRunHoldInValidationNamespaceCountsLast(t *testing.T) {
+	const heldNamespaces = "the namespaces of " + defaults.ValidationNamespace + "/extras kept"
+	tests := []struct {
+		name     string
+		svc      bool // the webhook Service exists in defaults.ValidationNamespace
+		noHook   bool // the kept CRD converts through no webhook
+		react    func(*fixture)
+		failFlux bool
+		wantErr  string // empty for success
+		wantLine string
+	}{
+		{
+			name: "it serves a kept CRD's live webhook", svc: true,
+			wantLine: `level=WARN msg="keeping namespace that serves a kept CRD's conversion webhook, removing its aicr validate objects" ` +
+				"namespace=" + defaults.ValidationNamespace + " crds=[dynamographdeployments.nvidia.com]",
+		},
+		{
+			name:    "a kept CRD's webhook is dead",
+			wantErr: "skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone",
+		},
+		{
+			name: "a kept CRD's webhook cannot be checked", svc: true,
+			react: func(f *fixture) {
+				f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs",
+		},
+		{
+			name: "a hold read failed", noHook: true, failFlux: true,
+			wantErr: "namespace deletion: " + holdReadFailedReason,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			if err := unstructured.SetNestedField(webhook.Object, defaults.ValidationNamespace,
+				"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+				t.Fatal(err)
+			}
+			objs := clusterObjects()
+			if tt.svc {
+				objs = append(objs, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: defaults.ValidationNamespace}})
+			}
+			kept := runtime.Object(webhook)
+			if tt.noHook {
+				kept = crd("clusterpolicies.nvidia.com", "nvidia.com")
+			}
+			f := newFixture(objs, kept)
+			if tt.react != nil {
+				tt.react(f)
+			}
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: defaults.ValidationNamespace}}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", defaults.ValidationNamespace)}},
+			}}
+			if tt.failFlux {
+				inv.errs = map[inventory.Deployer]error{inventory.DeployerFlux: errors.New(errors.ErrCodeUnauthorized, "cannot list")}
+			}
+			c := f.cleaner(options{assumeYes: true, keepCRDs: true})
+			c.setScope(testNamespaces, nil)
+			c.readReleases = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v, want nil", err)
+				}
+			} else {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+				if strings.Contains(err.Error(), heldNamespaces) {
+					t.Errorf("run() error = %v, want the hold to count for no namespace", err)
+				}
+			}
+			if !f.namespaceExists(t, defaults.ValidationNamespace) {
+				t.Errorf("namespace %s was deleted", defaults.ValidationNamespace)
+			}
+			f.wantOutput(t, tt.wantLine)
 		})
 	}
 }

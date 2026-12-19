@@ -805,7 +805,9 @@ protects a namespace from Helm uninstall and namespace deletion; `--exclude-crd`
 protects CRDs whose name contains the given match from deletion. It is applied
 *after* group matching, so it can fence out a group AICR otherwise owns
 (`skyhook.nvidia.com`, and its v0.18.0 rename `nodewright.nvidia.com`). Run
-with `--dry-run` first to confirm what will and will not be removed.
+with `--dry-run` first to confirm what will and will not be removed. A dry run
+also reports when phase 1 would remove the conversion webhook of a CRD
+`--exclude-crd` keeps, which skips namespace deletion (see below).
 
 Phase 3 only deletes CRDs whose API group exactly matches a group AICR
 components install (`aicrCRDGroups` in `tools/cleanup/cleaner.go`). An unrelated
@@ -984,6 +986,15 @@ whose Service is gone: deleting any namespace hangs until its operator is
 reinstalled, so namespace deletion is skipped (see
 [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete)). Reinstall the
 operator before deleting namespaces, or run with `--keep-namespaces` as well.
+
+Unless `--keep-namespaces` is set, cleanup also warns before the prompt about
+each kept CRD whose webhook Service carries the `meta.helm.sh/release-name`
+and `meta.helm.sh/release-namespace` annotations of a release phase 1
+uninstalls, since that Service is gone once phase 1 runs. A `--dry-run`, which
+uninstalls nothing, treats that Service as gone too, so it reports the
+skipped namespace deletion the real run will have. A Service without those
+annotations, or one marked `helm.sh/resource-policy: keep`, is checked as it
+is found.
 
 ### When Cleanup Ends Incomplete
 

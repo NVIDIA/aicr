@@ -86,6 +86,15 @@ const (
 	gpuOperatorRelease  = "gpu-operator"
 )
 
+// Helm stamps every object it installs with the release-name and
+// release-namespace annotations, and leaves one annotated with
+// helmResourcePolicyAnnotation=keep in place on uninstall.
+const (
+	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
+	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
+	helmResourcePolicyAnnotation   = "helm.sh/resource-policy"
+)
+
 // disableConversionPatch drops a CRD's conversion webhook. The webhook field
 // must be cleared, since the API server rejects it unless the strategy is
 // Webhook.
@@ -146,6 +155,9 @@ type cleaner struct {
 	// failed, each with its reason. A run that skipped anything ends
 	// incomplete.
 	skipped []string
+	// uninstalledWebhooks holds the namespace/name of each kept CRD's
+	// conversion webhook Service that a release phase 1 uninstalls installed.
+	uninstalledWebhooks map[string]bool
 }
 
 func (c *cleaner) run(ctx context.Context, confirm prompt) error {
@@ -179,6 +191,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	if driverManaged {
 		c.driverGuidance()
 	}
+	c.warnUninstalledWebhooks(ctx, releases)
 
 	question := fmt.Sprintf("Remove AICR resources from context %q (server %s)?", c.kubeContext, c.server)
 	if !c.opts.assumeYes && !c.opts.dryRun && !confirm(ctx, question) {
@@ -206,6 +219,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		c.log.Info("skipping namespace deletion", "flag", "--keep-namespaces")
 	case webhooks.dead:
 		// Deleting a namespace would hang on the kept CRD's dead webhook.
+		c.log.Warn("skipping namespace deletion, since a kept CRD converts through a webhook whose Service is gone")
 		c.skip("namespace deletion: a kept CRD converts through a webhook whose Service is gone", nil)
 	case webhooks.err != nil:
 		c.skip("namespace deletion: could not check the conversion webhooks of kept CRDs", webhooks.err)
@@ -261,17 +275,75 @@ func (c *cleaner) crdRetention(ctx context.Context, remaining []string) (bool, w
 	switch {
 	case c.opts.keepCRDs:
 		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
-	case len(remaining) > 0 || len(c.held) > 0 || c.holdReadFailed:
-		if c.holdReadFailed {
-			c.log.Warn("skipping CRD deletion, since a failed helm release read may have hidden a release cleanup must hold")
-			c.skip("CRD deletion: "+holdReadFailedReason, nil)
-		}
-	case len(c.opts.excludeCRD) > 0:
-		return false, c.checkConversionWebhooks(ctx, c.excludedCRD)
-	default:
+	case c.holdReadFailed:
+		c.log.Warn("skipping CRD deletion, since a failed helm release read may have hidden a release cleanup must hold")
+		c.skip("CRD deletion: "+holdReadFailedReason, nil)
+	}
+	kept, all := c.keptCRDs(remaining)
+	if kept == nil {
 		return false, webhookCheck{}
 	}
-	return true, c.checkConversionWebhooks(ctx, func(string) bool { return true })
+	return all, c.checkConversionWebhooks(ctx, kept)
+}
+
+// keptCRDs returns which AICR CRDs phase 3 keeps, or nil when it keeps none,
+// and whether it keeps every one.
+func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
+	switch {
+	case c.opts.keepCRDs || len(remaining) > 0 || len(c.held) > 0 || c.holdReadFailed:
+		return func(string) bool { return true }, true
+	case len(c.opts.excludeCRD) > 0:
+		return c.excludedCRD, false
+	}
+	return nil, false
+}
+
+// warnUninstalledWebhooks warns, before the prompt, about each CRD phase 3
+// keeps whose conversion webhook Service names, in the annotations Helm
+// stamps on it, a release phase 1 uninstalls: the webhook then dies, and
+// namespace deletion is skipped. It records each such Service in
+// c.uninstalledWebhooks, which a dry run, uninstalling nothing, treats as
+// gone. A Service without the annotations, or one helm keeps on uninstall, is
+// left to the live check, since nothing shows that phase 1 removes it. A
+// failure to list the CRDs or read a Service is left to
+// checkConversionWebhooks, which reads them again and reports it.
+func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
+	kept, _ := c.keptCRDs(nil)
+	if c.opts.keepNamespaces || kept == nil {
+		return
+	}
+	uninstalled := map[string]bool{}
+	for _, rel := range releases {
+		if c.uninstalls(rel) {
+			uninstalled[rel.Namespace+"/"+rel.Name] = true
+		}
+	}
+	crds, _ := c.listAICRCRDs(ctx)
+	for _, crd := range crds {
+		if ctx.Err() != nil {
+			return
+		}
+		svcNS, svcName, ok := conversionService(crd)
+		if !ok || !kept(crd.GetName()) {
+			continue
+		}
+		getCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+		svc, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
+		cancel()
+		if err != nil || svc.Annotations[helmResourcePolicyAnnotation] == "keep" {
+			continue
+		}
+		release := svc.Annotations[helmReleaseNamespaceAnnotation] + "/" + svc.Annotations[helmReleaseNameAnnotation]
+		if !uninstalled[release] {
+			continue
+		}
+		c.log.Warn("kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, so namespace deletion will be skipped",
+			"name", crd.GetName(), "service", svcNS+"/"+svcName, "release", release)
+		if c.uninstalledWebhooks == nil {
+			c.uninstalledWebhooks = map[string]bool{}
+		}
+		c.uninstalledWebhooks[svcNS+"/"+svcName] = true
+	}
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the
@@ -609,7 +681,7 @@ func (c *cleaner) uninstallReleases(ctx context.Context, releases []helmRelease)
 		case !c.owned(rel.Namespace):
 		case !owned:
 			log.Info("skipping helm release AICR does not own")
-		case managedBy != "":
+		case !c.uninstalls(rel):
 			log.Warn("skipping helm release a controller manages", "reason", managedBy)
 		default:
 			log.Info("uninstalling helm release")
@@ -627,6 +699,12 @@ func (c *cleaner) uninstallReleases(ctx context.Context, releases []helmRelease)
 		}
 	}
 	return failed
+}
+
+// uninstalls reports whether phase 1 uninstalls rel.
+func (c *cleaner) uninstalls(rel helmRelease) bool {
+	owned, managedBy := c.owners.owns(rel)
+	return !c.excludedNS(rel.Namespace) && c.owned(rel.Namespace) && owned && managedBy == ""
 }
 
 // helmFailureCause returns the end of the stderr a failed helm command left
@@ -802,20 +880,20 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name st
 		if ctx.Err() != nil {
 			return check
 		}
-		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
-		if strategy != "Webhook" || !kept(crd.GetName()) {
+		svcNS, svcName, ok := conversionService(crd)
+		if !ok || !kept(crd.GetName()) {
 			continue
 		}
-		// Read the fields one by one: the API server defaults the integer port,
-		// which NestedStringMap rejects.
-		svcName, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "name")
-		svcNS, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "namespace")
-		if svcName == "" || svcNS == "" {
-			continue
+		var err error
+		// A dry run uninstalls nothing, so it shows the real run by treating
+		// the Service of a release phase 1 uninstalls as gone.
+		if c.opts.dryRun && c.uninstalledWebhooks[svcNS+"/"+svcName] {
+			err = apierrors.NewNotFound(corev1.Resource("services"), svcName)
+		} else {
+			getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+			_, err = c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
+			getCancel()
 		}
-		getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
-		_, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
-		getCancel()
 		if err == nil {
 			c.checkServingNamespace(ctx, &check, crd.GetName(), svcNS, svcName)
 			continue
@@ -837,6 +915,20 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name st
 		check.dead = true
 	}
 	return check
+}
+
+// conversionService returns the namespace and name of crd's conversion
+// webhook Service, and false when crd does not convert through one.
+func conversionService(crd unstructured.Unstructured) (namespace, name string, ok bool) {
+	strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
+	if strategy != "Webhook" {
+		return "", "", false
+	}
+	// Read the fields one by one: the API server defaults the integer port,
+	// which NestedStringMap rejects.
+	name, _, _ = unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "name")
+	namespace, _, _ = unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "namespace")
+	return namespace, name, name != "" && namespace != ""
 }
 
 // checkServingNamespace records svcNS as serving crd's live webhook Service,
