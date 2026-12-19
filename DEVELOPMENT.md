@@ -1007,8 +1007,9 @@ still removes the `aicr validate` objects in it. Each skipped step is
 named with the namespace it ran in, when it has one, and the error that
 caused it.
 
-When any uninstall failed, any release is held, any object is left, or any
-step was skipped, cleanup finishes with "AICR cleanup incomplete" instead of
+When any uninstall failed, any object is left, any step was skipped, or a
+held release keeps a CRD or namespace that cleanup would otherwise remove,
+cleanup finishes with "AICR cleanup incomplete" instead of
 "AICR cleanup complete". It then exits non-zero, with an error naming the
 failed releases, the failed and held releases whose CRDs and namespaces were
 kept, the objects left in each state, and each skipped step with its reason. `--dry-run` changes nothing, so it
