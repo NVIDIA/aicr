@@ -1265,6 +1265,31 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
+	// MaxImageSiteBytes caps what bom.ExtractImageSitesFromYAML and
+	// bom.ExtractImageSitesWithListsFromYAML keep for one render, the sites,
+	// image references, document and list element keys, and the positional
+	// lists and claim groups. A YAML alias is walked at each place it is
+	// used, so nested aliases can expand a small render into far more sites
+	// than it has bytes. 64 MiB bounds such a render before it exhausts
+	// memory.
+	MaxImageSiteBytes int64 = 64 * 1024 * 1024 // 64 MiB
+
+	// MaxImageSiteAliasVisits caps the nodes bom.ExtractImageSitesFromYAML
+	// and bom.ExtractImageSitesWithListsFromYAML walk through YAML aliases
+	// and merge keys for one render, where a scalar reached through an alias
+	// or merge counts one more node for every 64 bytes of its value. Nested
+	// aliases and merges can make the walk visit far more nodes than the
+	// render has, and MaxImageSiteBytes counts only what the walk keeps, not
+	// the nodes it visits. Without either, the walk visits each node of the
+	// render once.
+	MaxImageSiteAliasVisits int64 = 1 << 22
+
+	// MaxImageSiteEmbeddedDepth caps how deeply YAML embedded in a scalar
+	// may nest when bom.ExtractImageSitesFromYAML or
+	// bom.ExtractImageSitesWithListsFromYAML reads it, since each level is
+	// parsed again from the text of the level above.
+	MaxImageSiteEmbeddedDepth = 8
+
 	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
 	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
 	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000

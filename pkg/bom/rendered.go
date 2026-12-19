@@ -234,7 +234,7 @@ func compareSegments(a, b string) int {
 // an https URL with a hostname and no credentials.
 func (r RenderedImage) checkPinsOrBlocker() ([]writtenPath, error) {
 	if r.Pins == nil && r.BlockedBy == nil {
-		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it")
+		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it or the check cannot verify its pin")
 	}
 	return pinPaths(r.Pins, r.BlockedBy, "Give a pin for every values path that renders the image, or a blockedBy URL")
 }
