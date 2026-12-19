@@ -504,9 +504,10 @@ v1.x its agentgateway is recognized by name, as before, when no enabled
 component carries an `inferenceGateway` field. From v2.0.0 the component such a copy describes is no
 longer the recipe's inference gateway, and the `inference-gateway` check skips.
 
-aicrd serving an `AICR_DATA_DIR` catalog reaches both warnings. This is a
-notice to the server's operator: the warnings are in the server's log only,
-and responses carry no `Deprecation` or `Link` header for them.
+aicrd serving a layered `AICR_DATA_DIR` catalog reaches both warnings; with
+`AICR_EXTERNAL_ONLY` it reaches only the override warning. This is a notice to
+the server's operator: the warnings are in the server's log only, and
+responses carry no `Deprecation` or `Link` header for them.
 
 **What to do.** Move the fields from `overrides.inferenceGateway` to an
 `inferenceGateway` field on the component's `componentRef`, or on its registry

@@ -48,11 +48,14 @@ const InferenceGatewayInputVersion = 4
 // input carries everything the check derives from the recipe catalog. A check
 // listed here that reads CatalogInputs no longer reads the catalog built into
 // its image; the inference checks read the componentRefs' declarations and,
-// without one, fall back to agentgateway by name. An image that
-// predates that version still does, so with a layered or standalone catalog
-// its verdict describes the wrong files. A result that reports no version may
-// come from such an image, or from logs that could not be read; either way
-// the caller cannot tell which catalog the verdict describes.
+// without one, fall back to agentgateway by name. An image of a check that
+// reads CatalogInputs and predates that version still reads the catalog built
+// into it, so with a layered or standalone catalog its verdict describes the
+// wrong files. An inference image that predates that version can resolve a
+// different gateway under any catalog (OlderImageResolvesAnotherInferenceGateway).
+// A result that reports no version may come from such an image, or from logs
+// that could not be read; either way the caller cannot tell which catalog the
+// verdict describes.
 var catalogInputVersions = map[string]int{
 	// CatalogInputs.KubeflowTrainerVersion, for the Trainer self-install.
 	"nccl-all-reduce-bw":      2,
