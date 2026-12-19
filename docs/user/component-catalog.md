@@ -5210,11 +5210,18 @@ first, as the bundle's dependency order already does. What changes:
   created. An overlay that turns `kubernetesServiceMonitors` back on should
   also set `prometheus.controlPlaneScrapeClass.enabled: true`. That scrape
   class authenticates them with the Prometheus pod's rotated projected token,
-  so no Secret is needed, and they use it in place of any default scrape
-  class the bundle writes, so the PromQL scrape scope's keep list does not
-  filter them. Without it, the chart fails to render until the overlay sets
-  `createTokenSecret: true` or gives each control-plane ServiceMonitor an
-  `authorization` of its own, as the chart's
+  so no Secret is needed. They use it in place of any default scrape class
+  the bundle writes, so the PromQL scrape scope's keep list no longer filters
+  them and Prometheus stores every apiserver, kubelet, cAdvisor, etcd and
+  other control-plane series they expose. Its resources (1Gi memory) and
+  `emptyDir` (2Gi) are sized for the declared series, so on a large cluster
+  it can be OOMKilled or evicted, which breaks the metrics prometheus-adapter
+  serves to the HPA. The overlay must also give
+  `prometheus.controlPlaneScrapeClass` `metricRelabelings` that keep only the
+  series it needs, or raise `prometheus.prometheusSpec.resources` and
+  `storageSpec`. Without the scrape class, the chart fails to render until
+  the overlay sets `createTokenSecret: true` or gives each control-plane
+  ServiceMonitor an `authorization` of its own, as the chart's
   [UPGRADE.md](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md#from-89x-to-90x)
   describes. An overlay that uses the token Secret should also drop the
   operator's `88.x` `secretFieldSelector` that AICR's values keep, which

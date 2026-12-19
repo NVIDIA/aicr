@@ -115,7 +115,9 @@ func assertOperatorRulesNameEverything(t *testing.T, manifests []stackManifest) 
 			"verbs":           rule.Verbs,
 			"nonResourceURLs": rule.NonResourceURLs,
 		} {
-			if slices.Contains(values, "*") {
+			// RBAC also treats "*" inside a value as a wildcard, as in
+			// "*/scale" or "/healthz/*".
+			if slices.ContainsFunc(values, func(v string) bool { return strings.Contains(v, "*") }) {
 				t.Errorf("ClusterRole %s rules[%d].%s = %v, want no wildcard",
 					prometheusOperator, i, field, values)
 			}

@@ -84,11 +84,13 @@ prometheusOperator:
 prometheus:
   # From 90.0.0 the chart creates a non-expiring service account token Secret
   # for the control-plane ServiceMonitors to authenticate with.
-  # kubernetesServiceMonitors is off, so nothing reads it. To turn those
-  # ServiceMonitors back on, enable prometheus.controlPlaneScrapeClass, which
-  # authenticates them with the pod's rotated projected token. Otherwise set
-  # this to true or give each component an authorization of its own, or the
-  # chart fails to render.
+  # kubernetesServiceMonitors is off, so nothing reads it. Turning those
+  # ServiceMonitors back on needs one of: prometheus.controlPlaneScrapeClass,
+  # which authenticates them with the pod's rotated projected token; this set
+  # to true; or an authorization for each component. Otherwise the chart
+  # fails to render. With the scrape class they skip the default class's keep
+  # list, so also give it metricRelabelings or raise the resources and
+  # storage below, which are sized for the declared series.
   serviceAccount:
     createTokenSecret: false
   serviceMonitor:
