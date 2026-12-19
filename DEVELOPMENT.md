@@ -1011,10 +1011,11 @@ whose uninstall failed, for a held release, or after a failed Helm release
 read, and one of them converts through a webhook whose Service is gone,
 namespace deletion is skipped too, since it would hang until the operator is
 reinstalled. Phase 2 then keeps `aicr-validation` for the same reason, and
-still removes the `aicr validate` objects in it. When phase 2 deletes
-`aicr-validation` instead, phase 4 counts a webhook Service the check found
-there as gone, since it goes once the namespace finishes terminating, without
-reading the cluster again. Each skipped step is
+still removes the `aicr validate` objects in it. Phases 2 and 4 also keep a
+namespace serving a kept CRD's live conversion webhook, since deleting it
+leaves the webhook dead. When cleanup cannot check the webhooks, because the
+CRDs cannot be listed or a webhook Service cannot be read, phase 2 keeps
+`aicr-validation` and namespace deletion is skipped. Each skipped step is
 named with the namespace it ran in, when it has one, and the error that
 caused it.
 

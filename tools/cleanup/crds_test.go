@@ -238,7 +238,7 @@ func TestWarnDeadConversionWebhooks(t *testing.T) {
 				}
 			}
 
-			f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true}).warnDeadConversionWebhooks(context.Background())
+			f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true}).checkConversionWebhooks(context.Background())
 
 			out := f.out.String()
 			warned := strings.Contains(out, "name=dynamographdeployments.nvidia.com service=dynamo-system/op")
