@@ -29,12 +29,14 @@ import (
 const kubeflowTrainerComponent = "kubeflow-trainer"
 
 // DeriveCatalogInputs fills vi.Catalog from the recipe catalog dp serves (nil
-// reads the embedded catalog), replacing any value the input carried. The
-// checks listed in v1.CatalogInputVersion read their expectations from it and
-// fail without it. Validator.ValidatePhases and ValidatePhase do this
-// themselves; a controller that calls EnsureDataConfigMaps and plans the Jobs
-// itself must call it first, with the provider it resolved the recipe from
-// and the validator catalog it plans from. What only the expected-resources
+// reads the embedded catalog), replacing any value the input carried, and
+// fills vi.ComponentRefs' inference gateway declarations from its registry as
+// recipe.FillInferenceGateways does. The checks listed in
+// v1.CatalogInputVersion read their expectations from it and fail without it.
+// Validator.ValidatePhases and ValidatePhase do this themselves; a controller
+// that calls EnsureDataConfigMaps and plans the Jobs itself must call it
+// first, with the provider it resolved the recipe from and the validator
+// catalog it plans from. What only the expected-resources
 // or secondary-network-attachment check reads is derived when vi declares an
 // entry of cat that runs that check, under any name and in any phase.
 //
@@ -124,6 +126,10 @@ func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.Val
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load the component registry for check inputs")
 	}
+	// An input built from refs that predate the declaration names its
+	// gateway only by component, and a partial one lacks fields; the registry
+	// this run selected completes both.
+	vi.ComponentRefs = recipe.FillInferenceGateways(registry, vi.ComponentRefs)
 	inputs := &v1.CatalogInputs{}
 	if trainer := registry.Get(kubeflowTrainerComponent); trainer != nil {
 		inputs.KubeflowTrainerVersion = trainer.Helm.DefaultVersion

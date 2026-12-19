@@ -65,6 +65,24 @@
               "healthCheckSkip": {
                 "type": "boolean"
               },
+              "inferenceGateway": {
+                "type": "object",
+                "properties": {
+                  "dataPlane": {
+                    "type": "string",
+                    "enum": [
+                      "gateway-address",
+                      "service-endpoints"
+                    ]
+                  },
+                  "gateway": {
+                    "type": "string"
+                  },
+                  "gatewayClass": {
+                    "type": "string"
+                  }
+                }
+              },
               "manifestFiles": {
                 "type": "array",
                 "items": {

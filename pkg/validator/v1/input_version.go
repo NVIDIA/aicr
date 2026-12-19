@@ -34,7 +34,15 @@ import (
 //     component values and manifests.
 //   - 3: CatalogInputs also carries the secondary networks the recipe
 //     ships, for secondary-network-attachment.
-const ValidationInputVersion = 3
+//   - 4: componentRefs carry the registry's inference gateway declaration
+//     (InferenceGatewayInputVersion).
+const ValidationInputVersion = 4
+
+// InferenceGatewayInputVersion is the first ValidationInputVersion whose
+// componentRefs carry recipe.InferenceGatewayConfig. An input from an earlier
+// caller names its gateway only by component, so
+// ResolveInputInferenceGatewayProfile reads agentgateway by name for it.
+const InferenceGatewayInputVersion = 4
 
 // catalogInputVersions maps a check to the first ValidationInputVersion whose
 // input carries everything the check derives from the recipe catalog. A check
@@ -53,6 +61,11 @@ var catalogInputVersions = map[string]int{
 	ExpectedResourcesCheckName: 2,
 	// CatalogInputs.SecondaryNetworks.
 	SecondaryNetworkAttachmentCheckName: 3,
+	// The inference gateway declaration on componentRefs, which a --data
+	// registry can give a component the embedded one does not declare;
+	// inference-perf reads it only in gateway-epp routing mode.
+	InferenceGatewayCheckName: InferenceGatewayInputVersion,
+	InferencePerfCheckName:    InferenceGatewayInputVersion,
 }
 
 // CatalogInputs holds what the caller derives from the selected recipe

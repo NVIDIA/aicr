@@ -1285,10 +1285,10 @@ func TestMergeMixins_DeferredIntroductionRulesWarn(t *testing.T) {
 	}
 }
 
-// TestMixinIntroductionDeprecationsAreDocumented checks each notice's
-// removal release and that its anchor names a heading on
-// docs/user/deprecations.md.
-func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
+// deprecationEntryAnchors returns the anchor of each entry heading on
+// docs/user/deprecations.md, slugged as GitHub does.
+func deprecationEntryAnchors(t *testing.T) map[string]bool {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -1300,6 +1300,14 @@ func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
 			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
 		}
 	}
+	return slugs
+}
+
+// TestMixinIntroductionDeprecationsAreDocumented checks each notice's
+// removal release and that its anchor names a heading on
+// docs/user/deprecations.md.
+func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
+	slugs := deprecationEntryAnchors(t)
 	for name, notice := range mixinIntroductionDeprecations {
 		if notice.RemovedIn != "v2.0.0" {
 			t.Errorf("%s notice removal release = %q, want v2.0.0", name, notice.RemovedIn)
