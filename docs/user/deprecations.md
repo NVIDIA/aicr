@@ -474,7 +474,8 @@ for what the check reads and what it cannot see.
 
 ### `overrides.inferenceGateway` on a componentRef
 
-**Surface:** recipe, overlay and mixin files, CLI, Go SDK ·
+**Surface:** recipe, overlay and mixin files, CLI, Go SDK, aicrd serving an
+`AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.6 · **Removed in:** v2.0.0
 
 A component declared itself as the recipe's inference gateway, for the
@@ -502,6 +503,11 @@ standalone (`--external-only`) catalog has no embedded entry to keep; through
 v1.x its agentgateway is recognized by name, as before, when no enabled
 component carries an `inferenceGateway` field. From v2.0.0 the component such a copy describes is no
 longer the recipe's inference gateway, and the `inference-gateway` check skips.
+
+aicrd serving a layered `AICR_DATA_DIR` catalog reaches both warnings; with
+`AICR_EXTERNAL_ONLY` it reaches only the override warning. This is a notice to
+the server's operator: the warnings are in the server's log only, and
+responses carry no `Deprecation` or `Link` header for them.
 
 **What to do.** Move the fields from `overrides.inferenceGateway` to an
 `inferenceGateway` field on the component's `componentRef`, or on its registry

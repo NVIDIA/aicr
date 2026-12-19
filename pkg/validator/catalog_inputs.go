@@ -32,7 +32,10 @@ const kubeflowTrainerComponent = "kubeflow-trainer"
 // reads the embedded catalog), replacing any value the input carried, and
 // fills vi.ComponentRefs' inference gateway declarations from its registry as
 // recipe.FillInferenceGateways does. The checks listed in
-// v1.CatalogInputVersion read their expectations from it and fail without it.
+// v1.CatalogInputVersion that read vi.Catalog take their expectations from it
+// and fail without it; the inference-gateway and inference-perf checks read
+// the componentRefs' declarations instead and, without one, fall back to
+// agentgateway by name.
 // Validator.ValidatePhases and ValidatePhase do this themselves; a controller
 // that calls EnsureDataConfigMaps and plans the Jobs itself must call it
 // first, with the provider it resolved the recipe from and the validator
