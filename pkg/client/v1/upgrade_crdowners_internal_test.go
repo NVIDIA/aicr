@@ -1629,6 +1629,55 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 	}
 }
 
+// A bundled release with no namespace that installs no CRD has nothing to
+// compare, so it is not listed unchecked and leaves the section checked.
+func TestUpgradeCheckCRDOwnersChecksBesideAReleaseWithoutNamespaceOrCRDs(t *testing.T) {
+	t.Parallel()
+
+	const configMapManifest = "components/example-crds/manifests/config.yaml"
+	recipeDoc := "  - name: example-crds\n    type: Helm\n" +
+		"    manifestFiles:\n      - " + configMapManifest + "\n" +
+		"  - name: example-gateway\n    type: Helm\n    namespace: gateway-system\n" +
+		"    manifestFiles:\n      - " + gatewayManifest + "\n"
+	for _, deployer := range []bundleconfig.DeployerType{bundleconfig.DeployerHelm, bundleconfig.DeployerFlux} {
+		t.Run(string(deployer), func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				configMapManifest: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n"),
+				gatewayManifest:   crdManifest("routes.example.io"),
+			})}
+			client := f.client(t)
+			loaded, err := client.LoadRecipe(t.Context(), writeRecipe(t, recipeDoc), "")
+			if err != nil {
+				t.Fatalf("setup: LoadRecipe: %v", err)
+			}
+			bundle := t.TempDir()
+			artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+				Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(deployer)), OutputDir: bundle,
+			})
+			if err != nil || artifact.HasErrors() {
+				t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+			}
+
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: string(deployer)})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.CRDOwners.Checked || len(report.CRDOwners.Unchecked) != 0 {
+				t.Fatalf("CRDOwners = %+v, want checked with nothing unchecked", report.CRDOwners)
+			}
+			release, _ := inventory.HelmReleaseName(inventory.Deployer(deployer), "example-gateway", "gateway-system")
+			want := []inventory.CRDOwner{{Name: "routes.example.io", Component: "example-gateway",
+				Release: release, Namespace: "gateway-system"}}
+			if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+				t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, want)
+			}
+		})
+	}
+}
+
 // errorCode matches the "[CODE]" a structured error's text carries, which a
 // reason a person reads leaves out.
 var errorCode = regexp.MustCompile(`\[[A-Z_]+\]`)
