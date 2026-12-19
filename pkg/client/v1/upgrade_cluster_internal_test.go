@@ -303,8 +303,8 @@ func TestUpgradeCheckFromClusterStillReportsUnstampedRemovals(t *testing.T) {
 		{
 			// Helmfile shares the helm gate and the bare-name transform,
 			// and is named in #3031 itself, so it gets its own row rather
-			// than riding on helm's: dropping it from HelmReleaseName's
-			// case list would otherwise pass every test here.
+			// than riding on helm's. The helmSourced gate itself is
+			// pinned by TestUpgradeCheckWarnsOnUnattributedRemovals.
 			name:     "helmfile still reports the foreign release with its stamped removal",
 			deployer: "helmfile",
 			want: map[string]upgrade.ChangeKind{
