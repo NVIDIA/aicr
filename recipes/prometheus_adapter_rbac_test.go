@@ -20,6 +20,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/manifest"
 )
 
 type prometheusAdapterRule struct {
@@ -99,5 +101,68 @@ func checkPrometheusAdapterRBACNames(t *testing.T, rulesPath string, rules []pro
 		if name != "*" && !slices.Contains(served, name) {
 			t.Errorf("%s lists %q, which no %s entry serves", listPath, name, rulesPath)
 		}
+	}
+}
+
+// TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount renders
+// prometheus-adapter-ocp's ClusterRoleBinding with the component's values as
+// Helm renders it and checks that its subject is the ServiceAccount the chart
+// creates. The values must name that ServiceAccount: the chart otherwise
+// derives it from the release name, which differs between deployers, and
+// Thanos Querier rejects the adapter when the binding names any other.
+func TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount(t *testing.T) {
+	t.Parallel()
+
+	const component = "prometheus-adapter-ocp"
+	data, err := fs.ReadFile(FS, "components/"+component+"/values.yaml")
+	if err != nil {
+		t.Fatalf("read values: %v", err)
+	}
+	values := map[string]any{}
+	if unmarshalErr := yaml.Unmarshal(data, &values); unmarshalErr != nil {
+		t.Fatalf("parse values: %v", unmarshalErr)
+	}
+	serviceAccount, _ := values["serviceAccount"].(map[string]any)
+	if serviceAccount["create"] == false {
+		t.Fatal("values set serviceAccount.create: false; the binding's subject would not exist")
+	}
+	name, _ := serviceAccount["name"].(string)
+	if name == "" {
+		t.Error("values do not set serviceAccount.name")
+	}
+
+	content, err := fs.ReadFile(FS, "components/"+component+"/manifests/rbac.yaml")
+	if err != nil {
+		t.Fatalf("read rbac.yaml: %v", err)
+	}
+	rendered, err := manifest.Render(content, manifest.RenderInput{
+		ComponentName:  component,
+		Namespace:      "monitoring",
+		ChartName:      component + "-post",
+		ChartVersion:   "0.0.0",
+		Values:         values,
+		SprigDefault:   true,
+		HelmMissingKey: true,
+	})
+	if err != nil {
+		t.Fatalf("render rbac.yaml as Helm renders it: %v", err)
+	}
+	var binding struct {
+		Kind     string `yaml:"kind"`
+		Subjects []struct {
+			Kind      string `yaml:"kind"`
+			Name      string `yaml:"name"`
+			Namespace string `yaml:"namespace"`
+		} `yaml:"subjects"`
+	}
+	if unmarshalErr := yaml.Unmarshal(rendered, &binding); unmarshalErr != nil {
+		t.Fatalf("decode rendered rbac.yaml: %v", unmarshalErr)
+	}
+	if binding.Kind != "ClusterRoleBinding" || len(binding.Subjects) != 1 {
+		t.Fatalf("rendered %s with %d subjects, want one ClusterRoleBinding subject", binding.Kind, len(binding.Subjects))
+	}
+	subject := binding.Subjects[0]
+	if subject.Kind != "ServiceAccount" || subject.Name != name || subject.Namespace != "monitoring" {
+		t.Errorf("subject = %+v, want ServiceAccount monitoring/%s", subject, name)
 	}
 }
