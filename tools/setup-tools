@@ -355,12 +355,25 @@ install_release_binary() {
     esac
 }
 
+# require_active_version fails when the version just installed to
+# /usr/local/bin is not the one that runs, which happens when an earlier copy
+# on PATH shadows it.
+require_active_version() {
+    local binary="$1" want="$2" got="$3" active
+
+    [[ "${got}" == "${want}" ]] && return 0
+    active=$(command -v "${binary}" || true)
+    log_error "Installed ${binary} ${want} to /usr/local/bin, but ${active:-no ${binary}} (${got:-unknown version}) runs first on PATH."
+    log_error "Remove it, or put /usr/local/bin ahead of it on PATH, then re-run."
+    return 1
+}
+
 # install_pinned_yq installs the Linux yq pinned in .settings.yaml, then fails
 # unless that version is the yq that runs: an earlier yq on PATH shadows the one
 # written to /usr/local/bin. The version check matches install-e2e-tools', which
 # gates the CI tool cache on it.
 install_pinned_yq() {
-    local version release active got
+    local version release got
     version=$(settings_yq_version "${VERSIONS_FILE}")
     if [[ -z "${version}" ]]; then
         log_error "No yq version pinned under testing_tools in .settings.yaml"
@@ -376,13 +389,8 @@ install_pinned_yq() {
         log_error "Failed to install yq. Please install manually."
         return 1
     fi
-    active=$(command -v yq || true)
     got=$(yq --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-    if [[ "${got}" != "${version}" ]]; then
-        log_error "Installed yq ${version} to /usr/local/bin, but ${active:-no yq} (${got:-unknown version}) runs first on PATH."
-        log_error "Remove it, or put /usr/local/bin ahead of it on PATH, then re-run."
-        return 1
-    fi
+    require_active_version yq "${version}" "${got}"
 }
 
 # oasdiff_release_asset prints the oasdiff release archive name for version.
@@ -1074,23 +1082,19 @@ if [[ "${SKIP_TOOLS}" == "false" ]]; then
     # referrer; see tools/generate-aiperf-source. Cosign cannot attach arbitrary
     # artifacts, so this is a separate dependency from the signing path.)
     if command_exists oras && [[ "${UPGRADE}" != "true" ]]; then
-        log_success "oras already installed: $(oras version 2>/dev/null | grep -E '^Version:' | awk '{print $2}')"
+        log_success "oras already installed: $(installed_oras_version)"
     else
         log_info "Installing oras ${ORAS_VERSION}..."
         if prompt_continue; then
-            if [[ "${OS}" == "darwin" ]]; then
-                brew install oras
+            ORAS_VER="${ORAS_VERSION#v}"
+            ORAS_RELEASE="https://github.com/oras-project/oras/releases/download/v${ORAS_VER}"
+            if install_release_binary "${ORAS_RELEASE}/oras_${ORAS_VER}_${OS}_${GO_ARCH}.tar.gz" \
+                "manifest:${ORAS_RELEASE}/oras_${ORAS_VER}_checksums.txt" \
+                oras "oras ${ORAS_VERSION} for ${OS} ${GO_ARCH}"; then
+                require_active_version oras "${ORAS_VER}" "$(installed_oras_version || true)" || exit 1
                 log_success "oras installed"
-            elif [[ "${OS}" == "linux" ]]; then
-                ORAS_VER="${ORAS_VERSION#v}"
-                ORAS_RELEASE="https://github.com/oras-project/oras/releases/download/v${ORAS_VER}"
-                if install_release_binary "${ORAS_RELEASE}/oras_${ORAS_VER}_linux_${GO_ARCH}.tar.gz" \
-                    "manifest:${ORAS_RELEASE}/oras_${ORAS_VER}_checksums.txt" \
-                    oras "oras ${ORAS_VERSION} for Linux ${GO_ARCH}"; then
-                    log_success "oras installed"
-                else
-                    log_error "Failed to install oras. Please install manually."
-                fi
+            else
+                log_error "Failed to install oras. Please install manually."
             fi
         fi
     fi

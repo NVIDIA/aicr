@@ -114,7 +114,7 @@ get_tool_metadata() {
             echo "syft:::syft version 2>/dev/null | grep -E '^Version:' | awk '{print \$2}':::major_minor"
             ;;
         oras)
-            echo "oras:::oras version 2>/dev/null | grep -E '^Version:' | awk '{print \$2}' | sed 's/+.*$//':::strict_exact"
+            echo "oras:::installed_oras_version:::strict_exact"
             ;;
         # Testing tools
         kubectl)
