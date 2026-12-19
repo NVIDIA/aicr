@@ -15,12 +15,16 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +34,7 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
+	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/upgrade"
 )
 
@@ -177,7 +182,13 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 				"synthetic-beta":  "0.18.0",
 				"synthetic-gone":  "2.0.0",
 			},
-			Source: distinctSourceInfo(),
+			// synthetic-gone is absent from the target and stamped, so its
+			// removed row carries no ownership warning. synthetic-beta is
+			// unstamped and in the target, and still compares; unstamped
+			// removed rows likewise still report, with the warning naming
+			// the components whose ownership cannot be established.
+			Stamped: map[string]bool{"synthetic-gone": true},
+			Source:  distinctSourceInfo(),
 		},
 	}
 	client := f.client(t)
@@ -259,6 +270,956 @@ func TestUpgradeCheckFromClusterReadsTheInstalledInventory(t *testing.T) {
 	if report.ObjectNamesCompared || !strings.Contains(report.ObjectNamesSkipped, "cluster read") {
 		t.Errorf("ObjectNamesCompared = %v, ObjectNamesSkipped = %q; a cluster source must withdraw the "+
 			"object-name axis and say why", report.ObjectNamesCompared, report.ObjectNamesSkipped)
+	}
+}
+
+// TestUpgradeCheckFromClusterStillReportsUnstampedRemovals pins the
+// ownership limitation behind #3031: a Helm release installed under a
+// component's name still reports as removed when the target does not
+// carry the component, because an absent stamp cannot distinguish
+// another team's install from AICR's own direct upstream installs
+// (the warning itself is pinned by
+// TestWarnUnattributedRemovalsNamesComponents). A stamped release absent
+// from the target reports removed as before, an unstamped release the
+// target does carry compares, and an Argo CD read is unchanged because an
+// Application carries no stamp to check.
+func TestUpgradeCheckFromClusterStillReportsUnstampedRemovals(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		deployer string
+		want     map[string]upgrade.ChangeKind
+	}{
+		{
+			name:     "helm still reports the foreign release with its stamped removal",
+			deployer: "helm",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+		{
+			// Helmfile shares the helm gate and the bare-name transform,
+			// and is named in #3031 itself, so it gets its own row rather
+			// than riding on helm's. The helmSourced gate itself is
+			// pinned by TestUpgradeCheckWarnsOnUnattributedRemovals.
+			name:     "helmfile still reports the foreign release with its stamped removal",
+			deployer: "helmfile",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+		{
+			name:     "argocd keeps both removals, having no stamp to check",
+			deployer: "argocd",
+			want: map[string]upgrade.ChangeKind{
+				"synthetic-beta":    upgrade.ChangeVersion,
+				"synthetic-foreign": upgrade.ChangeRemoved,
+				"synthetic-retired": upgrade.ChangeRemoved,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-beta": "0.19.0",
+			})
+			f := &fakeCluster{result: inventory.Result{
+				Versions: map[string]string{
+					// In the target and unstamped: still compared, since a
+					// pre-stamp cluster or a direct upstream-chart install
+					// has no stamp to offer.
+					"synthetic-beta": "0.18.0",
+					// Absent from the target with no stamp: a foreign
+					// same-named install under helm, an ordinary Argo CD
+					// Application under argocd.
+					"synthetic-foreign": "2.0.0",
+					// Absent from the target and stamped: genuinely removed.
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			}}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			got := map[string]upgrade.ChangeKind{}
+			for _, c := range report.Components {
+				got[c.Component] = c.Change
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("rows = %v, want %v", got, tt.want)
+			}
+			// Matched accounts for the read, not the comparison: the read
+			// resolved all three records either way, so reporting policy
+			// must not rewrite what the read found.
+			if report.Source == nil || report.Source.Matched != 3 {
+				t.Errorf("report.Source = %+v, want Matched 3", report.Source)
+			}
+		})
+	}
+}
+
+// replacementSource is a two-component registry whose arriving component
+// declares a manual replacement of the departing one. The shipped registry
+// declares no replacement today, so the joined-row behavior a cluster read
+// must preserve can only be exercised against a synthetic record like this.
+func replacementSource(t *testing.T) RecipeSourceOption {
+	t.Helper()
+
+	const registry = "apiVersion: aicr.run/v1beta1\n" +
+		"kind: ComponentRegistry\n" +
+		"components:\n" +
+		"  - name: synthetic-oldgate\n" +
+		"    helm:\n" +
+		"      defaultVersion: \"0.17.0\"\n" +
+		"  - name: synthetic-newgate\n" +
+		"    helm:\n" +
+		"      defaultVersion: \"0.18.0\"\n" +
+		"    upgrades:\n" +
+		"      file: components/synthetic-newgate/upgrades.yaml\n"
+	const record = "apiVersion: aicr.run/v1beta1\n" +
+		"kind: ComponentUpgrades\n" +
+		"component: synthetic-newgate\n" +
+		"transitions:\n" +
+		"  - from: \"<0.18.0\"\n" +
+		"    to: \">=0.18.0 <=0.18.0\"\n" +
+		"    verdict: manual\n" +
+		"    summary: synthetic-newgate replaces synthetic-oldgate\n" +
+		"    stepsByDeployer:\n" +
+		"      - steps:\n" +
+		"          - id: rename\n" +
+		"            description: do the thing\n" +
+		"replaces:\n" +
+		"  component: synthetic-oldgate\n" +
+		"  verdict: manual\n" +
+		"  summary: synthetic-newgate supersedes synthetic-oldgate\n" +
+		"  stepsByDeployer:\n" +
+		"    - steps:\n" +
+		"        - id: uninstall-oldgate\n" +
+		"          description: uninstall synthetic-oldgate before installing synthetic-newgate\n"
+
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(registry),
+		"components/synthetic-newgate/upgrades.yaml": []byte(record),
+	})
+
+	return FilesystemSource(dir)
+}
+
+// TestUpgradeCheckFromClusterPreservesDeclaredReplacement pins replacement
+// joining from a cluster read: a validated replaces declaration joins its
+// attributed predecessor (stamped or not) into the arriving component's
+// manual replaced row with steps, or the arrival reads as plain added and
+// exits zero. The join checks predecessor presence only, so a selected
+// foreign version (the mixed-tenant case, where inventory selection picked
+// an unstamped record over a stamped one elsewhere) still joins, while no
+// declaration at all leaves the ordinary foreign removal reporting as
+// before. Diagnostics keyed by the departing
+// component, passed-over stamped or unproven, are carried onto the
+// replaced row rather than orphaned under a name no row carries.
+func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		deployer       string
+		versions       map[string]string
+		passedOver     map[string][]inventory.Record
+		unproven       map[string][]inventory.UnprovenRecord
+		wantRows       map[string]upgrade.ChangeKind
+		wantTicker     string // component expected to carry the manual verdict, or ""
+		wantReason     string // unproven reason expected carried onto that row, or ""
+		wantPassedOver bool   // a passed-over stamp expected carried onto that row
+	}{
+		{
+			name:     "unstamped predecessor joins the declared replacement",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-oldgate": "0.17.0"},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker: "synthetic-newgate",
+		},
+		{
+			name:     "selected foreign version does not block the declared replacement",
+			deployer: "helmfile",
+			versions: map[string]string{"synthetic-oldgate": "9.9.9"},
+			passedOver: map[string][]inventory.Record{
+				"synthetic-oldgate": {
+					{Source: "helm", Name: "synthetic-oldgate", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+				},
+			},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker:     "synthetic-newgate",
+			wantPassedOver: true,
+		},
+		{
+			name:     "undecodable predecessor joins and carries its diagnostic",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-oldgate": ""},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-oldgate": {
+					{Source: "helm", Name: "synthetic-oldgate", Namespace: "oldgate-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeReplaced,
+			},
+			wantTicker: "synthetic-newgate",
+			wantReason: "unreadable",
+		},
+		{
+			name:     "no declaration joins an unrelated foreign release",
+			deployer: "helm",
+			versions: map[string]string{"synthetic-foreign": "2.0.0"},
+			wantRows: map[string]upgrade.ChangeKind{
+				"synthetic-newgate": upgrade.ChangeAdded,
+				"synthetic-foreign": upgrade.ChangeRemoved,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-newgate": "0.18.0",
+			})
+			src := replacementSource(t)
+			f := &fakeCluster{
+				source: &src,
+				result: inventory.Result{
+					Versions:          tt.versions,
+					PassedOverStamped: tt.passedOver,
+					Unproven:          tt.unproven,
+					Source:            distinctSourceInfo(),
+				},
+			}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			rows := map[string]upgrade.ReportComponent{}
+			got := map[string]upgrade.ChangeKind{}
+			for _, c := range report.Components {
+				rows[c.Component] = c
+				got[c.Component] = c.Change
+			}
+			if !reflect.DeepEqual(got, tt.wantRows) {
+				t.Errorf("rows = %v, want %v", got, tt.wantRows)
+			}
+			if tt.wantTicker != "" {
+				row := rows[tt.wantTicker]
+				if row.Verdict != upgrade.VerdictManual || !row.FailsRun || len(row.Steps) == 0 {
+					t.Errorf("%s row = verdict %q, failsRun %v, %d steps; want manual, failing, with steps",
+						tt.wantTicker, row.Verdict, row.FailsRun, len(row.Steps))
+				}
+				if !strings.Contains(row.Notes, "synthetic-oldgate") && !strings.Contains(row.Explanation, "synthetic-oldgate") {
+					t.Errorf("%s row names no predecessor: notes %q, explanation %q",
+						tt.wantTicker, row.Notes, row.Explanation)
+				}
+				// Diagnostics keyed by the departing component ride onto
+				// the replaced row in their own fields: matching consumed
+				// that component, and the report looks diagnostics up by
+				// the arriving name.
+				if tt.wantReason == "" && !tt.wantPassedOver && (len(row.Unproven) != 0 || len(row.PassedOverStamped) != 0) {
+					t.Errorf("%s row carries unproven %+v and passed-over %+v, want no diagnostics",
+						tt.wantTicker, row.Unproven, row.PassedOverStamped)
+				}
+				if tt.wantReason != "" {
+					carried := len(row.Unproven) == 1 && row.Unproven[0].Reason == tt.wantReason && row.Unproven[0].Name == "synthetic-oldgate"
+					if !carried {
+						t.Errorf("%s Unproven = %+v, want one %q diagnostic naming synthetic-oldgate",
+							tt.wantTicker, row.Unproven, tt.wantReason)
+					}
+				}
+				if tt.wantPassedOver {
+					carried := len(row.PassedOverStamped) == 1 && row.PassedOverStamped[0].Name == "synthetic-oldgate" && len(row.Unproven) == 0
+					if !carried {
+						t.Errorf("%s PassedOverStamped = %+v with Unproven %+v, want one passed-over stamp naming synthetic-oldgate and no unproven records",
+							tt.wantTicker, row.PassedOverStamped, row.Unproven)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics pins unproven
+// diagnostics on removed rows: an attributed release the reader could not
+// decode (unreadable, or held by both storage drivers) carries no
+// annotations, so its row survives at an empty version with the records
+// named and no verdict, preserving the diagnostic without presenting a
+// confirmed version or changing strict-mode behavior.
+func TestUpgradeCheckFromClusterKeepsUnprovenDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		versions  map[string]string
+		unproven  map[string][]inventory.UnprovenRecord
+		component string
+		wantFrom  string
+		wantFail  bool
+	}{
+		{
+			name: "undecodable release absent from the target keeps its diagnostic",
+			versions: map[string]string{
+				"synthetic-beta":   "1.0.0",
+				"synthetic-broken": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-broken": {
+					{Source: "helm", Name: "synthetic-broken", Namespace: "broken-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			component: "synthetic-broken",
+		},
+		{
+			name: "dual-driver release absent from the target keeps its diagnostic",
+			versions: map[string]string{
+				"synthetic-beta":     "1.0.0",
+				"synthetic-poisoned": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-poisoned": {
+					{Source: "helm", Name: "synthetic-poisoned", Namespace: "poisoned-ns", Reason: inventory.UnprovenDualDriver},
+				},
+			},
+			component: "synthetic-poisoned",
+		},
+		{
+			name: "unproven release in the target still fails as unversioned",
+			versions: map[string]string{
+				"synthetic-beta": "",
+			},
+			unproven: map[string][]inventory.UnprovenRecord{
+				"synthetic-beta": {
+					{Source: "helm", Name: "synthetic-beta", Namespace: "beta-ns", Reason: inventory.UnprovenUnreadable},
+				},
+			},
+			component: "synthetic-beta",
+			wantFail:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-beta": "1.0.0",
+			})
+			f := &fakeCluster{result: inventory.Result{
+				Versions: tt.versions,
+				Unproven: tt.unproven,
+				Source:   distinctSourceInfo(),
+			}}
+			client := f.client(t)
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: "helm",
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+
+			rows := map[string]upgrade.ReportComponent{}
+			for _, c := range report.Components {
+				rows[c.Component] = c
+			}
+			row, ok := rows[tt.component]
+			if !ok {
+				t.Fatalf("rows = %v, want a row for %q carrying its unproven diagnostic", rows, tt.component)
+			}
+			if row.From != tt.wantFrom {
+				t.Errorf("%s From = %q, want %q", tt.component, row.From, tt.wantFrom)
+			}
+			if row.FailsRun != tt.wantFail {
+				t.Errorf("%s FailsRun = %v, want %v (verdict %q)", tt.component, row.FailsRun, tt.wantFail, row.Verdict)
+			}
+			if len(row.Unproven) == 0 {
+				t.Fatalf("%s row names no unproven records: %+v", tt.component, row)
+			}
+			wantRecords := tt.unproven[tt.component]
+			if len(row.Unproven) != len(wantRecords) {
+				t.Errorf("%s Unproven = %+v, want %+v", tt.component, row.Unproven, wantRecords)
+			} else if row.Unproven[0].Name != wantRecords[0].Name || row.Unproven[0].Reason != string(wantRecords[0].Reason) {
+				t.Errorf("%s Unproven = %+v, want %+v", tt.component, row.Unproven, wantRecords)
+			}
+			if _, present := rows["synthetic-beta"]; tt.component != "synthetic-beta" && present {
+				t.Errorf("synthetic-beta is installed at the target version and must not report a row: %+v", rows["synthetic-beta"])
+			}
+		})
+	}
+}
+
+// TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate pins
+// passed-over naming on removed rows: when selection picks an unstamped record
+// in the expected namespace over a stamped install elsewhere (recorded
+// provenance, unverified), and no replacement declaration joins the
+// component, the stamped candidate must not vanish without a trace. Its
+// row reports at the selected version with the passed-over release named
+// alongside it as a diagnostic, without presenting the selected version
+// as the stamped install's.
+func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta":    "1.0.0",
+			"synthetic-retired": "9.9.9",
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-retired": {
+				{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+
+	if len(report.Components) != 1 {
+		t.Fatalf("rows = %+v, want only the synthetic-retired diagnostic row", report.Components)
+	}
+	row := report.Components[0]
+	if row.Component != "synthetic-retired" || row.Change != upgrade.ChangeRemoved {
+		t.Errorf("row = %s/%s, want synthetic-retired removed", row.Component, row.Change)
+	}
+	if row.From != "9.9.9" {
+		t.Errorf("From = %q, want the selected version 9.9.9: the row reports as before, with the diagnostic beside it", row.From)
+	}
+	if row.Verdict != "" || row.FailsRun {
+		t.Errorf("verdict %q, failsRun %v; want no verdict and no strict failure", row.Verdict, row.FailsRun)
+	}
+	wantPassedOver := []upgrade.ReportPassedOver{
+		{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a"},
+	}
+	if !reflect.DeepEqual(row.PassedOverStamped, wantPassedOver) {
+		t.Errorf("PassedOverStamped = %+v, want %+v", row.PassedOverStamped, wantPassedOver)
+	}
+	if len(row.Unproven) != 0 {
+		t.Errorf("Unproven = %+v, want none: a passed-over stamp left the component versioned", row.Unproven)
+	}
+	wantNotes := "stays installed; AICR does not uninstall it, stamped-passed-over release synthetic-retired in tenant-a"
+	if row.Notes != wantNotes {
+		t.Errorf("Notes = %q, want %q", row.Notes, wantNotes)
+	}
+}
+
+// TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
+// unstamped ordinary removals are named once per run, rows themselves are
+// untouched, and the silent cases are a stamped-only run, an Argo CD read
+// (helmSourced false), and a row carrying an unproven diagnostic.
+// Not parallel: it swaps the package-level warning
+// hook, which parallel tests would race, so subtests stay sequential and
+// each resets the captured announcements.
+func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
+	var announced [][]string
+	restore := announceUnattributedRemovals
+	announceUnattributedRemovals = func(components []string) {
+		announced = append(announced, components)
+	}
+	t.Cleanup(func() { announceUnattributedRemovals = restore })
+
+	removed := []upgrade.ComponentResult{
+		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+		{Component: "synthetic-versioned", Change: upgrade.ChangeVersion, From: "1.0.0", To: "2.0.0"},
+		{Component: "synthetic-arriving", Change: upgrade.ChangeReplaced, ReplacedComponent: "synthetic-oldgate", To: "2.0.0"},
+	}
+	stamped := map[string]bool{"synthetic-retired": true}
+
+	tests := []struct {
+		name        string
+		results     []upgrade.ComponentResult
+		unproven    map[string][]upgrade.ReportUnproven
+		helmSourced bool
+		want        []string
+	}{
+		{
+			name:        "names only the unattributed removal",
+			results:     removed,
+			helmSourced: true,
+			want:        []string{"synthetic-foreign"},
+		},
+		{
+			name: "names both unattributed removals in one announcement",
+			results: []upgrade.ComponentResult{
+				{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+				{Component: "synthetic-other", Change: upgrade.ChangeRemoved, From: "3.0.0"},
+				{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+			},
+			helmSourced: true,
+			want:        []string{"synthetic-foreign", "synthetic-other"},
+		},
+		{
+			name:        "silent for an Argo CD read",
+			results:     removed,
+			helmSourced: false,
+		},
+		{
+			name:        "silent when an unreadable diagnostic explains the row",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "unreadable"}},
+			},
+		},
+		{
+			// Passed-over stamps ride PassedOverStamped, not unproven, so
+			// this row carries no unproven diagnostic and still warns. The
+			// end-to-end passed-over case is pinned through UpgradeCheck.
+			name:        "passed-over-only row carries no unproven diagnostic and still warns",
+			results:     removed,
+			helmSourced: true,
+			want:        []string{"synthetic-foreign"},
+		},
+		{
+			name:        "silent when a dual-driver diagnostic explains the row",
+			results:     removed,
+			helmSourced: true,
+			unproven: map[string][]upgrade.ReportUnproven{
+				"synthetic-foreign": {
+					{Source: "helm", Name: "synthetic-foreign", Namespace: "team-ns", Reason: "dual-driver"},
+				},
+			},
+		},
+		{
+			name:        "silent when every removal is stamped",
+			results:     removed[1:],
+			helmSourced: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			announced = nil
+			before := slices.Clone(tt.results)
+			warnUnattributedRemovals(tt.results, stamped, tt.unproven, tt.helmSourced)
+			if !reflect.DeepEqual(tt.results, before) {
+				t.Fatalf("results = %+v, want rows reported unchanged (%+v)", tt.results, before)
+			}
+			if tt.want == nil {
+				if len(announced) != 0 {
+					t.Fatalf("announced = %v, want silent", announced)
+				}
+				return
+			}
+			if len(announced) != 1 || !reflect.DeepEqual(announced[0], tt.want) {
+				t.Fatalf("announced = %v, want %v named once", announced, tt.want)
+			}
+		})
+	}
+}
+
+// TestWarnUnattributedRemovalsEmitsStructuredWarning calls the real
+// warning path with a buffer-backed slog default at LevelWarn and asserts
+// the emitted record itself: exactly one WARN record carrying components,
+// reason, and remedy as structured attributes. The hook-swapping tests
+// above cannot see a regression that drops the level or an attribute.
+// Not parallel: it swaps the process-wide slog default.
+func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	results := []upgrade.ComponentResult{
+		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
+		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
+	}
+	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, true)
+
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		records = append(records, record)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %v, want exactly one WARN record", records)
+	}
+	record := records[0]
+	if record["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", record["level"])
+	}
+	if msg, _ := record["msg"].(string); !strings.Contains(msg, "ownership cannot be established") {
+		t.Errorf("msg = %q, want it to state ownership cannot be established", msg)
+	}
+	components, _ := record["components"].([]any)
+	if len(components) != 1 || components[0] != "synthetic-foreign" {
+		t.Errorf("components = %v, want [synthetic-foreign]", record["components"])
+	}
+	reason, _ := record["reason"].(string)
+	if !strings.Contains(reason, "direct upstream installs are also unstamped") {
+		t.Errorf("reason = %q, want direct-install wording", reason)
+	} else if !strings.Contains(reason, "not verified ownership") {
+		t.Errorf("reason = %q, want not-verified-ownership wording", reason)
+	}
+	if remedy, _ := record["remedy"].(string); !strings.Contains(remedy, "bundle or recipe you deployed") {
+		t.Errorf("remedy = %q, want the deployed bundle or recipe remedy", remedy)
+	}
+}
+
+// TestUpgradeCheckWarnsOnUnattributedRemovals runs the warning through
+// UpgradeCheck itself for every deployer in the table: helm, helmfile,
+// terraform, flux and fleet announce the unattributed component by name,
+// the Argo CD read path (argocd and argocd-helm) stays silent, and a run
+// whose only unattributed-looking row is unproven stays silent because
+// the row already carries its diagnostic. Not parallel: it swaps the
+// package-level warning hook.
+func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
+	var announced [][]string
+	restore := announceUnattributedRemovals
+	announceUnattributedRemovals = func(components []string) {
+		announced = append(announced, components)
+	}
+	t.Cleanup(func() { announceUnattributedRemovals = restore })
+
+	tests := []struct {
+		name     string
+		deployer string
+		result   inventory.Result
+		want     []string
+	}{
+		{
+			name:     "helm names the unattributed component",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "helmfile names the unattributed component",
+			deployer: "helmfile",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "argocd stays silent",
+			deployer: "argocd",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  inventory.SourceInfo{Argo: inventory.ArgoInfo{Read: true, Applications: 3}},
+			},
+		},
+		{
+			name:     "terraform names the unattributed component",
+			deployer: "terraform",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "flux names the unattributed component",
+			deployer: "flux",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "fleet names the unattributed component",
+			deployer: "fleet",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "argocd-helm stays silent",
+			deployer: "argocd-helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+					"synthetic-retired": "1.0.0",
+				},
+				Stamped: map[string]bool{"synthetic-retired": true},
+				Source:  inventory.SourceInfo{Argo: inventory.ArgoInfo{Read: true, Applications: 3}},
+			},
+		},
+		{
+			// The passed-over stamp is a diagnostic on the row, but it does
+			// not settle ownership of the selected unstamped record, so
+			// the component is still named.
+			name:     "passed-over-only row still warns",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-retired": "9.9.9",
+				},
+				PassedOverStamped: map[string][]inventory.Record{
+					"synthetic-retired": {
+						{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+					},
+				},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-retired"},
+		},
+		{
+			name:     "unproven row stays silent",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":   "1.0.0",
+					"synthetic-broken": "",
+				},
+				Unproven: map[string][]inventory.UnprovenRecord{
+					"synthetic-broken": {
+						{Source: "helm", Name: "synthetic-broken", Namespace: "broken-ns", Reason: inventory.UnprovenUnreadable},
+					},
+				},
+				Source: distinctSourceInfo(),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+				"synthetic-beta": "1.0.0",
+			})
+			f := &fakeCluster{result: tt.result}
+			client := f.client(t)
+
+			before := len(announced)
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if tt.want != nil {
+				if len(announced) != before+1 || !reflect.DeepEqual(announced[before], tt.want) {
+					t.Fatalf("announced = %v, want %v for this run", announced[before:], tt.want)
+				}
+			} else if len(announced) != before {
+				t.Fatalf("announced = %v, want silent for this run", announced[before:])
+			}
+			for _, c := range report.Components {
+				if c.Component == "synthetic-foreign" && c.Change != upgrade.ChangeRemoved {
+					t.Errorf("synthetic-foreign change = %s, want removed row reported", c.Change)
+				}
+			}
+		})
+	}
+}
+
+// TestUpgradeCheckArtifactComparisonDoesNotWarn pins that the ownership
+// warning is a cluster-read diagnostic only: an artifact-to-artifact
+// comparison under helm reports its removed row without naming it, because
+// an artifact AICR produced needs no stamp to establish ownership. Not
+// parallel: it swaps the package-level warning hook.
+func TestUpgradeCheckArtifactComparisonDoesNotWarn(t *testing.T) {
+	var announced [][]string
+	restore := announceUnattributedRemovals
+	announceUnattributedRemovals = func(components []string) {
+		announced = append(announced, components)
+	}
+	t.Cleanup(func() { announceUnattributedRemovals = restore })
+
+	dir := t.TempDir()
+	from := clusterRecipe(t, filepath.Join(dir, "from.yaml"), map[string]string{
+		"synthetic-beta":    "1.0.0",
+		"synthetic-oldgate": "0.9.0",
+	})
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: from, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(announced) != 0 {
+		t.Fatalf("announced = %v, want silent for an artifact comparison", announced)
+	}
+	found := false
+	for _, c := range report.Components {
+		if c.Component == "synthetic-oldgate" && c.Change == upgrade.ChangeRemoved {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("rows = %+v, want the artifact removal row for synthetic-oldgate", report.Components)
+	}
+}
+
+// TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent pins the
+// documented limit of the passed-over diagnostic: it rides
+// PassedOverStamped onto a row the comparison emits, so a component already at its
+// target version, which emits no row, shows no passed-over record either.
+// Both guides state the record appears only on an emitted row.
+func TestUpgradeCheckFromClusterPassedOverOnUnchangedComponent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta": "1.0.0",
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-beta": {
+				{Source: "helm", Name: "synthetic-beta", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(report.Components) != 0 {
+		t.Fatalf("rows = %+v, want none: an unchanged component emits no row for the diagnostic to ride", report.Components)
+	}
+}
+
+// TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver pins that
+// passed-over stamps riding their own field never replace diagnostics the
+// read already produced for other components: an unreadable record and a
+// passed-over stamped candidate on different components both survive onto
+// their rows, in their separate fields.
+func TestUpgradeCheckFromClusterKeepsDiagnosticsBesidePassedOver(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	to := clusterRecipe(t, filepath.Join(dir, "to.yaml"), map[string]string{
+		"synthetic-beta": "1.0.0",
+	})
+	f := &fakeCluster{result: inventory.Result{
+		Versions: map[string]string{
+			"synthetic-beta":    "1.0.0",
+			"synthetic-broken":  "",
+			"synthetic-retired": "9.9.9",
+		},
+		Unproven: map[string][]inventory.UnprovenRecord{
+			"synthetic-broken": {
+				{Source: "helm", Name: "synthetic-broken", Namespace: "broken-ns", Reason: inventory.UnprovenUnreadable},
+			},
+		},
+		PassedOverStamped: map[string][]inventory.Record{
+			"synthetic-retired": {
+				{Source: "helm", Name: "synthetic-retired", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			},
+		},
+		Source: distinctSourceInfo(),
+	}}
+	client := f.client(t)
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{
+		From: FromCluster, To: to, Deployer: "helm",
+	})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+
+	rows := map[string]upgrade.ReportComponent{}
+	for _, c := range report.Components {
+		rows[c.Component] = c
+	}
+	broken, ok := rows["synthetic-broken"]
+	if !ok || len(broken.Unproven) != 1 || broken.Unproven[0].Reason != "unreadable" {
+		t.Fatalf("synthetic-broken row = %+v (present %v), want its unreadable diagnostic kept beside the passed-over stamp", broken, ok)
+	}
+	retired, ok := rows["synthetic-retired"]
+	if !ok || len(retired.PassedOverStamped) != 1 || retired.PassedOverStamped[0].Name != "synthetic-retired" || len(retired.Unproven) != 0 {
+		t.Fatalf("synthetic-retired row = %+v (present %v), want its passed-over stamp kept in PassedOverStamped with no unproven records", retired, ok)
 	}
 }
 

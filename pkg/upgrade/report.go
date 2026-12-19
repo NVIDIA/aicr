@@ -52,8 +52,17 @@ type ReportOptions struct {
 	CRDOwners *CRDOwnersReport
 
 	// Unproven names, per component, the cluster records that left it
-	// unversioned. NewReport copies each list onto that component's row.
+	// unversioned. Predecessor records carried onto a replaced row appear
+	// under the arriving component's name. NewReport copies each list onto
+	// that component's row.
 	Unproven map[string][]ReportUnproven
+
+	// PassedOverStamped names, per component, stamped records selection
+	// passed over for an unstamped chosen install. They can appear on a
+	// versioned row: they did not leave the component unversioned, so they
+	// never ride Unproven. Predecessor records carried onto a replaced row
+	// appear under the arriving component's name.
+	PassedOverStamped map[string][]ReportPassedOver
 
 	// ObjectNamesCompared says the object-name axis was assessed, and
 	// ObjectNamesSkipped says why it was not.
@@ -168,10 +177,10 @@ type ReportSourceHelm struct {
 	// --keep-history` left the record behind.
 	Uninstalled int `json:"uninstalled" yaml:"uninstalled"`
 
-	// StampedUnmatched is records carrying an AICR stamp that matched no
+	// StampedUnmatched is records stamped as AICR's that matched no
 	// component. Anything above zero means the release-name mapping is broken
-	// rather than that the cluster is bare: AICR wrote those records and no
-	// longer recognizes them.
+	// rather than that the cluster is bare: a release stamped as AICR's is
+	// one this package no longer recognizes.
 	StampedUnmatched int `json:"stampedUnmatched" yaml:"stampedUnmatched"`
 }
 
@@ -204,7 +213,9 @@ type ReportSourceArgo struct {
 }
 
 // ReportUnproven names one cluster record that placed a component without
-// establishing its version.
+// establishing its version. Records of a superseded predecessor can also
+// appear here on the arriving component's replaced row, carried over from
+// that predecessor.
 type ReportUnproven struct {
 	// Source is "helm" for a Helm release record or "argocd" for an Argo CD
 	// Application.
@@ -222,6 +233,23 @@ type ReportUnproven struct {
 	// Application matched by a prefixed name that deploys into none of the
 	// component's namespaces.
 	Reason string `json:"reason" yaml:"reason"`
+}
+
+// ReportPassedOver names one stamped cluster record selection passed over
+// for an unstamped chosen install. It did not place the component and did
+// not leave it unversioned: the chosen record supplied the version, so
+// these records never appear in ReportComponent.Unproven. Records of a
+// superseded predecessor can appear here on the arriving component's
+// replaced row, carried over from that predecessor.
+type ReportPassedOver struct {
+	// Source is "helm" for a Helm release record. Only a Helm record can
+	// carry a stamp, so no other source appears here.
+	Source string `json:"source" yaml:"source"`
+
+	Name string `json:"name" yaml:"name"`
+
+	// Namespace is where the Helm record is stored.
+	Namespace string `json:"namespace,omitempty" yaml:"namespace,omitempty"`
 }
 
 // ReportComponent is one row.
@@ -248,8 +276,17 @@ type ReportComponent struct {
 	Notes string `json:"notes,omitempty" yaml:"notes,omitempty"`
 
 	// Unproven names the cluster records that left this component
-	// unversioned.
+	// unversioned. On a replaced row, predecessor records that left the
+	// predecessor unversioned appear here, under the arriving component's
+	// name.
 	Unproven []ReportUnproven `json:"unproven,omitempty" yaml:"unproven,omitempty"`
+
+	// PassedOverStamped names stamped records selection passed over for
+	// an unstamped chosen install, which can appear on a versioned row.
+	// They did not leave this component unversioned, so they are not part
+	// of Unproven. Predecessor records carried onto a replaced row appear
+	// here too, under the arriving component's name.
+	PassedOverStamped []ReportPassedOver `json:"passedOverStamped,omitempty" yaml:"passedOverStamped,omitempty"`
 
 	// Reason is the stable code for why Verdict is what it is, and Explanation
 	// the sentence an operator reads. Both are empty exactly when Verdict is.
@@ -401,7 +438,7 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 		rep.CRDOwners = opts.CRDOwners.clone()
 	}
 	for _, r := range results {
-		rep.Components = append(rep.Components, reportComponent(r, opts.Deployer, opts.Unproven[r.Component]))
+		rep.Components = append(rep.Components, reportComponent(r, opts.Deployer, opts.Unproven[r.Component], opts.PassedOverStamped[r.Component]))
 	}
 	rep.Summary.Components = len(rep.Components)
 	for _, c := range rep.Components {
@@ -412,24 +449,25 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 	return rep
 }
 
-func reportComponent(r ComponentResult, deployer string, unproven []ReportUnproven) ReportComponent {
+func reportComponent(r ComponentResult, deployer string, unproven []ReportUnproven, passedOver []ReportPassedOver) ReportComponent {
 	c := ReportComponent{
-		Component:       r.Component,
-		Change:          r.Change,
-		From:            r.From,
-		To:              r.To,
-		IdentityChanges: reportIdentityChanges(r.IdentityChanges),
-		Verdict:         r.Verdict,
-		Jump:            spanPhrase(r.Jump),
-		Covers:          spanPhrase(r.Span),
-		Breaking:        r.Breaking,
-		Downgrade:       r.Downgrade,
-		StoppedAt:       r.StoppedAt,
-		Route:           reportRoute(r.Route),
-		Reason:          r.Reason,
-		Explanation:     r.Explanation,
-		FailsRun:        r.FailsRun(),
-		Unproven:        slices.Clone(unproven),
+		Component:         r.Component,
+		Change:            r.Change,
+		From:              r.From,
+		To:                r.To,
+		IdentityChanges:   reportIdentityChanges(r.IdentityChanges),
+		Verdict:           r.Verdict,
+		Jump:              spanPhrase(r.Jump),
+		Covers:            spanPhrase(r.Span),
+		Breaking:          r.Breaking,
+		Downgrade:         r.Downgrade,
+		StoppedAt:         r.StoppedAt,
+		Route:             reportRoute(r.Route),
+		Reason:            r.Reason,
+		Explanation:       r.Explanation,
+		FailsRun:          r.FailsRun(),
+		Unproven:          slices.Clone(unproven),
+		PassedOverStamped: slices.Clone(passedOver),
 	}
 	if r.Change == ChangeReplaced {
 		c.From = r.ReplacedComponent
@@ -446,6 +484,9 @@ func reportComponent(r ComponentResult, deployer string, unproven []ReportUnprov
 	c.Notes = notesCell(r, c)
 	if len(c.Unproven) > 0 {
 		c.Notes = strings.TrimPrefix(c.Notes+", "+unprovenPhrase(c.Unproven), ", ")
+	}
+	if len(c.PassedOverStamped) > 0 {
+		c.Notes = strings.TrimPrefix(c.Notes+", "+passedOverPhrase(c.PassedOverStamped), ", ")
 	}
 	return c
 }
@@ -471,6 +512,22 @@ func unprovenPhrase(records []ReportUnproven) string {
 		parts[i] = strings.Join(words, " ")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// passedOverPhrase renders a row's passed-over stamped records for its
+// notes cell, in the unproven notes format with the reason
+// stamped-passed-over.
+func passedOverPhrase(records []ReportPassedOver) string {
+	unproven := make([]ReportUnproven, len(records))
+	for i, record := range records {
+		unproven[i] = ReportUnproven{
+			Source:    record.Source,
+			Name:      record.Name,
+			Namespace: record.Namespace,
+			Reason:    "stamped-passed-over",
+		}
+	}
+	return unprovenPhrase(unproven)
 }
 
 // StepsFor returns the steps the transition records for deployer: the group
