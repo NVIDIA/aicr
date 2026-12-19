@@ -2140,7 +2140,7 @@ AICR enforces and surfaces inference-gateway exposure in two places:
 
 ## k8s-aibom Runtime Inventory
 
-AICR qualifies k8s-aibom v1.7.0 as an optional Helm component. It is not in
+AICR qualifies k8s-aibom v1.7.1 as an optional Helm component. It is not in
 the base or a mixin. It ships by default in three stock recipes:
 `h100-gke-cos-inference`, under [ADR-019](https://github.com/NVIDIA/aicr/blob/main/docs/design/019-k8s-aibom-runtime-inventory.md)'s
 stock-adoption amendment, and `h100-gke-cos-inference-dynamo` and
@@ -2249,12 +2249,15 @@ and criteria composition.
 Decline it at generation time with `aicr recipe --runtime-inventory disabled`,
 described below.
 
-The qualified artifacts are source tag `v1.7.0` at commit
-`851958aec849ee46be1dbe95c71e769bc7dce28b`, OCI chart
-`oci://ghcr.io/googlecloudplatform/charts/k8s-aibom:1.7.0` at
-`sha256:f628a3173e9126b0801c76544452fcf3cfd8f84153479d7250d779509862cf9d`,
+The qualified artifacts are source tag `v1.7.1` at commit
+`8fae78817160a6cc2538923d2cb77164e093c533`, OCI chart
+`oci://ghcr.io/googlecloudplatform/charts/k8s-aibom:1.7.1` at
+`sha256:11f1ca3d30546578fc91e2a788733e72e4c523289aa7d0814f314b4ecf6a9987`,
 and the controller image pinned by digest in the component values
-(`sha256:87fa554f15727452be86b00819ddbe61205741a8a658bb52094afb60d5e38995`).
+(`sha256:5abc2136c1084198f2ee16d35c99ac9583e9f6407f81d3ea628c3b5542fc5a57`).
+v1.7.1 is a security rebuild of v1.7.0 (Go 1.26.12, `golang.org/x/net`
+v0.64.0): its chart differs from v1.7.0's only in its version and the image
+digest, so its CRDs, RBAC, values and emitted document are v1.7.0's.
 v1.7.0 changes the AIBOM document: on its next reconcile every document is
 rewritten with its properties renamed into the `k8s-aibom` namespace of the
 CycloneDX property taxonomy (`aibom.workload.kind` becomes
@@ -3368,9 +3371,9 @@ after `lws` because it decides when it starts whether to watch
 `LeaderWorkerSet` objects.
 
 The GKE leaf inherits `k8s-aibom` from `h100-gke-cos-inference` and can
-install it before `lws`. The pinned k8s-aibom v1.7.0 starts watching
-`LeaderWorkerSet` and `NIMService` when their CRDs are installed after it
-starts, without a restart. A cluster moving from `h100-gke-cos-inference`
+install it before `lws`. The pinned k8s-aibom v1.7.1, like v1.7.0, starts
+watching `LeaderWorkerSet` and `NIMService` when their CRDs are installed
+after it starts, without a restart. A cluster moving from `h100-gke-cos-inference`
 to the Run:ai leaf, where `lws` installs after the running controller,
 therefore needs no restart. See the
 [GKE LeaderWorkerSet late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/64bd720cf8be2a935c48ad3ae736ca076b551004/docs/evidence/v1.7.0-gke-late-install-leaderworkerset.md)

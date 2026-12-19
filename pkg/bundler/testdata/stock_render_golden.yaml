@@ -5228,8 +5228,8 @@ h100-gke-cos-inference-dynamo:
   004-k8s-aibom/apply-crds.sh: 29ce48d7c20acf12d54c3913bb93043e981b42034eaf84568da5f5ae2ec38717
   004-k8s-aibom/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-k8s-aibom/install.sh: 09d573525c509c2907abc14a4055578c96435c1a58d0a681237a04ef0e3b2056
-  004-k8s-aibom/upstream.env: 288e83536bbcea6427d8b5e901dc332a70968c2b74aa15033bfb445c78ccf96d
-  004-k8s-aibom/values.yaml: be548cee22178efbfd4d02a0340e2730208d79325c18c016841d2ad0dc3a4c49
+  004-k8s-aibom/upstream.env: eaa3e9410353766fae85c8b9517ff76d2b20dcd910122d0858fafe504c347d42
+  004-k8s-aibom/values.yaml: 1e13cbdb41b0f8f7fbb9f1de2a3cf1567a4b7c29bf36a8bb854e93dcfe471ef2
   005-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   005-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -5312,12 +5312,12 @@ h100-gke-cos-inference-dynamo:
   023-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   023-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   023-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
-  README.md: e0da7e2ad52fd34ac5eaaf8b08ffccac8b2d5c51a35d1424670d70035cbfb8df
-  UPGRADING.md: 6eec0a9c3a73efd2b9d160bbdd18d078c88dff71f36db6ddea770bd78dd1ea15
-  bundle-info.yaml: 35b6c88f8e158ffc762f5f9bd637f0a0261f64055b99e23e9028204fdf150257
-  checksums.txt: 0e39ac527ee9e3648991bfc318ca5115770bd74b153cee36a4b07b0fdb2c81c9
+  README.md: 924f485ce947f8f6facc1100a49f3bc93df5ede9644594a77aeb149ddc88e1f9
+  UPGRADING.md: 44b8aff362561a0649b230d730571aab25e375adcf55d807c8da1d80756416ba
+  bundle-info.yaml: c73dffc09304d340fd5a78526af60a48c732d173c24c8d28dbe2946dd4a3613b
+  checksums.txt: 33b3c44972b931bfd672fc05bdefe502e6fc10b554621677c9885c4b32f52cf8
   deploy.sh: 4ec8fd1eb155418a1fea2d01ef1a96ea224ffaa0fd58aab4690ab1159331274a
-  recipe.yaml: 399f30654ae7ba29f32d52edb5b2166a31673e06b8a78b37fddadfcec1281b08
+  recipe.yaml: 7f72c02bca66beaa3bc9ea6de3d176f7a25c470d2da85f832b64ef7a0d19233d
 h100-gke-cos-inference-dynamo+knative:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -5336,8 +5336,8 @@ h100-gke-cos-inference-dynamo+knative:
   004-k8s-aibom/apply-crds.sh: 29ce48d7c20acf12d54c3913bb93043e981b42034eaf84568da5f5ae2ec38717
   004-k8s-aibom/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-k8s-aibom/install.sh: 09d573525c509c2907abc14a4055578c96435c1a58d0a681237a04ef0e3b2056
-  004-k8s-aibom/upstream.env: 288e83536bbcea6427d8b5e901dc332a70968c2b74aa15033bfb445c78ccf96d
-  004-k8s-aibom/values.yaml: be548cee22178efbfd4d02a0340e2730208d79325c18c016841d2ad0dc3a4c49
+  004-k8s-aibom/upstream.env: eaa3e9410353766fae85c8b9517ff76d2b20dcd910122d0858fafe504c347d42
+  004-k8s-aibom/values.yaml: 1e13cbdb41b0f8f7fbb9f1de2a3cf1567a4b7c29bf36a8bb854e93dcfe471ef2
   005-knative-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-knative-operator/install.sh: 9e5a4924425b157409ef1480d15e2a8d53fb7a457ef767fed2ca6b727f644122
   005-knative-operator/upstream.env: d996ee12087757ee3846fe55255af9094f9d037e2a87ebbf9ae8ae53c94850ba
@@ -5429,14 +5429,14 @@ h100-gke-cos-inference-dynamo+knative:
   025-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   025-prometheus-adapter/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
   025-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
-  README.md: a4fc5bebbe38cf6911a31ba99ab5ee2ef4925a23515847aa3945266a57481375
-  UPGRADING.md: 6eec0a9c3a73efd2b9d160bbdd18d078c88dff71f36db6ddea770bd78dd1ea15
-  bundle-info.yaml: ed0b37d2873311d45ad544e79c79c0b63fb1aafdb1a6e0b2d720e77e8465260d
-  checksums.txt: 8483e0af69b0835850b4b9df4d2e61146086ca88e36a347ebda078b1f3667825
+  README.md: 0ddbe34f889940b2d62ebc0edb9aeed45299c4a0eaeecd7847b5e6d58f0af301
+  UPGRADING.md: 44b8aff362561a0649b230d730571aab25e375adcf55d807c8da1d80756416ba
+  bundle-info.yaml: de7c487aa61109b2ed0eb7c549cdcac4e4f48fa15469f4f6861c08901e180a02
+  checksums.txt: ceb863ad5cc170b02b07607ce12875cdd28bb4a250f6a4688c6a1299918a60c1
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: f096455728cb817325d03c61026b502eb14a4b1b3cb9251ac4429b04b983c95b
-  recipe.yaml: 50ef4c01716dfe2ae7664b06af9eadc3c68f6f298965989285ae61b378743040
+  recipe.yaml: 0af721c2368a316a19bfcde6ac2eb31b847d0be670a441011faa6472ad160cd0
 h100-gke-cos-inference-runai:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -5455,8 +5455,8 @@ h100-gke-cos-inference-runai:
   004-k8s-aibom/apply-crds.sh: 29ce48d7c20acf12d54c3913bb93043e981b42034eaf84568da5f5ae2ec38717
   004-k8s-aibom/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-k8s-aibom/install.sh: 09d573525c509c2907abc14a4055578c96435c1a58d0a681237a04ef0e3b2056
-  004-k8s-aibom/upstream.env: 288e83536bbcea6427d8b5e901dc332a70968c2b74aa15033bfb445c78ccf96d
-  004-k8s-aibom/values.yaml: be548cee22178efbfd4d02a0340e2730208d79325c18c016841d2ad0dc3a4c49
+  004-k8s-aibom/upstream.env: eaa3e9410353766fae85c8b9517ff76d2b20dcd910122d0858fafe504c347d42
+  004-k8s-aibom/values.yaml: 1e13cbdb41b0f8f7fbb9f1de2a3cf1567a4b7c29bf36a8bb854e93dcfe471ef2
   005-knative-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-knative-operator/install.sh: 9e5a4924425b157409ef1480d15e2a8d53fb7a457ef767fed2ca6b727f644122
   005-knative-operator/upstream.env: d996ee12087757ee3846fe55255af9094f9d037e2a87ebbf9ae8ae53c94850ba
@@ -5543,12 +5543,12 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/install.sh: ae940398e95bd7ff34c733dd2c0d83c660a396acb0516ac65c57543ecb15e5a1
   024-runai-cluster/upstream.env: cefc53873a73bc2c6782645d393c283bd0ff5209bb331e9071ad4155839c598e
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
-  README.md: ce0ce1db419825a86129c0154bbfda646f3675d332da10f3ed90c466acf8d246
-  UPGRADING.md: da5912f373e3214d20063c38ca98685ae538dbd1b9ba22898dba3f6838ba87cb
-  bundle-info.yaml: 55b56d54be1582f402317d0ad22e1dccd710f602116bea1ffb3f01ec0c01cdd0
-  checksums.txt: b76b87edf5639ab6c1cdbd9cf75f2b9b1bd31e742ebc83b8fb005a6bfae5f5f9
+  README.md: f77bd5e13f15711e617a706b8c426185c4f43a855be8d3129fbfbed41ae7e222
+  UPGRADING.md: 85646607f1b80bd7390109d0c5b493917722b5406f609e8fe139ba7d86b28647
+  bundle-info.yaml: 8f8f1889a6b96aeb923df375ab69eb24c728849bc03ecb0578af468c99189846
+  checksums.txt: e75d378668bb46af2379af38df6359af3fca10808a2fe0c603b51317259e2f39
   deploy.sh: a69c0fa8e41c29b87bece1ac6a2e6f7143a97e3f99de9152561a37609acafa97
-  recipe.yaml: c084a9ac0069a2464a0ce9c5a4bcdccc07bfa09809c8f8c56b4bd681284794c6
+  recipe.yaml: 23e75c6ff1882705cf1bfacfb796d6721074d734cd0aa36ed3e28fe3cdec226c
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26

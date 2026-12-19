@@ -39,7 +39,7 @@ spec:
     #
     # VERSION-COUPLED BY CONSTRUCTION. Assert content is static YAML; there
     # is no templating, so the expected version below is a literal tied to
-    # the chart version the registry pins for this component (1.7.0, whose
+    # the chart version the registry pins for this component (1.7.1, whose
     # CRDs serve v1alpha1 and v1beta1 with storage on v1beta1). A recipe that
     # overrides `version` on the componentRef to a chart with a different
     # storage version — 1.2.0 and earlier store v1alpha1 — will fail this
