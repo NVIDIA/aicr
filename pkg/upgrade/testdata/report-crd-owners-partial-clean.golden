@@ -1,0 +1,35 @@
+UPGRADE CHECK
+  from      cluster
+  to        ./bundles-v0.18.0
+  deployer  flux
+
+NO COMPONENT CHANGES
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  No crossed transition record names a resource kind, so nothing was examined.
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  Partly checked. The CRDs these releases install from manifest files are not
+  all known, or have no namespace to be compared in, so what follows covers
+  only the others. Resolve each reason and run the check again before you act
+  on it:
+
+    dynamo-platform, dynamo-system/dynamo-system-dynamo-platform-post: release
+    dynamo-platform-post takes values through spec.valuesFrom
+
+  3 CRDs from the target's manifest files compared with the cluster, 1 of them
+  installed there.
+
+  No CRD compared changes hands, but this is not a clean result: a release
+  listed above may install one that does.
+

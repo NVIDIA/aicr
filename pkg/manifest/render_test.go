@@ -63,6 +63,13 @@ func TestRender(t *testing.T) {
 			wantSub: "helm.sh/chart: gpu-operator-pre-0.1.0_09d01b0b4d7d",
 		},
 		{
+			name:    "root values replace the values nested under the component name",
+			content: "{{ .Values.installCRDs }}|{{ .Values.mycomp }}",
+			input: RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"},
+				RootValues: map[string]any{"installCRDs": true}},
+			wantSub: "true|<no value>",
+		},
+		{
 			name:    "toYaml function",
 			content: "config: {{ toYaml .Values.mycomp }}",
 			input:   RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"}},
@@ -410,17 +417,21 @@ func TestRenderOmitEmptyValues(t *testing.T) {
 	tests := []struct {
 		name   string
 		values map[string]any
+		root   map[string]any
 		omit   bool
 		want   string
 	}{
 		{name: "empty values keep the component key", want: "set"},
 		{name: "empty values omitted", omit: true, want: "empty"},
 		{name: "values kept when omitting", values: map[string]any{"on": true}, omit: true, want: "set"},
+		{name: "empty root values replace the values", values: map[string]any{"on": true},
+			root: map[string]any{}, want: "empty"},
+		{name: "root values not omitted", root: map[string]any{"on": true}, omit: true, want: "set"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values,
-				OmitEmptyValues: tt.omit})
+				RootValues: tt.root, OmitEmptyValues: tt.omit})
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}

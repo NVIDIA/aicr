@@ -242,6 +242,7 @@ jobs:
               - 'pkg/k8s/client/*.go'
               - 'pkg/k8s/labels/*.go'
               - 'pkg/k8s/pod/*.go'
+              - 'pkg/manifest/*.go'
               - 'pkg/measurement/*.go'
               - 'pkg/recipe/*.go'
               - 'pkg/recipe/oskind/*.go'

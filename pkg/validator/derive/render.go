@@ -41,7 +41,7 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 		return false, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
-	renderInput := componentRenderInput(ref, values)
+	renderInput := ref.ManifestRenderInput(values)
 	for _, path := range ref.ManifestFiles {
 		if !v1.DeploysObjects(path) {
 			continue

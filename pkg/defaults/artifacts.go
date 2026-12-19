@@ -24,3 +24,9 @@ const (
 	ArtifactCatalogBytes     = 128 << 20
 	ArtifactCatalogFiles     = 20000
 )
+
+// UnversionedChartVersion is the .Chart.Version a component's manifests
+// render with when the component pins no chart version, in the bundles the
+// localformat writer renders (helm, helmfile, terraform, argocd and fleet)
+// and in recipe.ComponentRef.ManifestRenderInput, which predicts them.
+const UnversionedChartVersion = "0.1.0"

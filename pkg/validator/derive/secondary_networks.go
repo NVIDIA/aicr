@@ -398,7 +398,7 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
-	input := componentRenderInput(ref, values)
+	input := ref.ManifestRenderInput(values)
 	if local, err = manifest.Render(content, input); err != nil {
 		return nil, "", nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
@@ -561,7 +561,7 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 				fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 		}
 	}
-	input := componentRenderInput(ref, values)
+	input := ref.ManifestRenderInput(values)
 	input.SprigDefault = true
 	input.ChartName = chartName
 	input.Namespace = deployed.Namespace

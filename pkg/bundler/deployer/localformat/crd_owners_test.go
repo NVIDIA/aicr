@@ -73,13 +73,14 @@ func TestCRDOwnersNameReleasesWriteEmits(t *testing.T) {
 			ref.Namespace = ref.Name
 			result := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}}
 			result.BindDataProvider(providertest.NewMap(files))
-			comps, err := result.ManifestCRDs(context.Background())
+			comps, err := result.ManifestCRDs(context.Background(), nil)
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}
-			owners, ok := inventory.CRDOwners(inventory.DeployerHelm, comps)
-			if !ok {
-				t.Fatal("CRDOwners() reports no Helm release under the helm deployer")
+			owners, unknown, ok := inventory.CRDOwners(inventory.DeployerHelm, comps)
+			if !ok || unknown != nil {
+				t.Fatalf("CRDOwners() = %v unknown, ok %v, want every release read under the helm deployer",
+					unknown, ok)
 			}
 			got := make([]string, 0, len(owners))
 			for _, owner := range owners {

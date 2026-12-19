@@ -1,0 +1,42 @@
+{
+  "from": "cluster",
+  "to": "./bundles-v0.18.0",
+  "deployer": "flux",
+  "objectNamesCompared": false,
+  "components": [],
+  "summary": {
+    "components": 0,
+    "failing": 0
+  },
+  "atRisk": {
+    "scanned": true
+  },
+  "crdOwners": {
+    "checked": false,
+    "reason": "the CRDs some releases install from manifest files are not all known, or have no namespace to be compared in, so the check covers only the others; each such release is listed under unchecked with its reason",
+    "expected": 3,
+    "installed": 1,
+    "findings": [
+      {
+        "name": "gateways.gateway.networking.k8s.io",
+        "component": "gateway-api-crds",
+        "release": "gateway-api-system-gateway-api-crds",
+        "namespace": "gateway-api-system",
+        "liveRelease": "agentgateway-system-agentgateway-crds-post",
+        "liveNamespace": "agentgateway-system"
+      }
+    ],
+    "unchecked": [
+      {
+        "component": "dynamo-platform",
+        "release": "dynamo-system-dynamo-platform-post",
+        "namespace": "dynamo-system",
+        "reason": "release dynamo-platform-post takes values through spec.valuesFrom"
+      },
+      {
+        "component": "loose",
+        "reason": "component loose sets no namespace"
+      }
+    ]
+  }
+}

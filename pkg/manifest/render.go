@@ -45,6 +45,11 @@ type RenderInput struct {
 	ChartVersion string
 	// Values is the component values map, accessible as .Values[ComponentName].
 	Values map[string]any
+	// RootValues, when set, is the whole .Values map in place of
+	// {ComponentName: Values}, for a release whose values are read as Helm
+	// receives them rather than built from the component's. Values and
+	// OmitEmptyValues are then not read.
+	RootValues map[string]any
 	// SprigDefault makes the default function return its fallback for false,
 	// zero, and an empty list or map, as Helm's does. A caller that predicts
 	// what Helm will render sets it; one whose output is the manifest does
@@ -202,9 +207,12 @@ func IsHelmNotes(name string) bool {
 }
 
 func newTemplateData(input RenderInput) templateData {
-	values := map[string]any{input.ComponentName: input.Values}
-	if input.OmitEmptyValues && len(input.Values) == 0 {
-		values = map[string]any{}
+	values := input.RootValues
+	if values == nil {
+		values = map[string]any{input.ComponentName: input.Values}
+		if input.OmitEmptyValues && len(input.Values) == 0 {
+			values = map[string]any{}
+		}
 	}
 	return templateData{
 		Values: values,
