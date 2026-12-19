@@ -52,6 +52,8 @@ func TestCatalogInputVersionsListTheCatalogChecks(t *testing.T) {
 		"nccl-all-reduce-bw-nvls":           2,
 		ExpectedResourcesCheckName:          2,
 		SecondaryNetworkAttachmentCheckName: 3,
+		InferenceGatewayCheckName:           4,
+		InferencePerfCheckName:              4,
 	} {
 		if version, ok := CatalogInputVersion(check); !ok || version != want {
 			t.Errorf("CatalogInputVersion(%q) = %d, %v; want %d, true", check, version, ok, want)

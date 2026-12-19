@@ -133,14 +133,6 @@ runs:
       shell: bash
       run: make license
 
-    # Runs after `make license`, not before: addlicense writes in place, so
-    # this ordering also proves the LICENSE_IGNORES entry for the vendored
-    # vendoring is doing its job. If a header were stamped into those files, their
-    # digests would change and this step would fail.
-    - name: Verify vendored Go proxy action
-      shell: bash
-      run: make check-depproxy-kit
-
     - name: Verify Dynamo runtime image tag matches the operator chart
       shell: bash
       run: make check-dynamo-runtime-image

@@ -1,0 +1,77 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: 'Release Go Environment'
+description: >-
+  Pin Go module resolution for release builds: the public module proxy only, the
+  public checksum database, a read-only go.mod, and the toolchain setup-go
+  installed. Run it right after actions/setup-go, before the first go command.
+
+runs:
+  using: 'composite'
+  steps:
+    # GOPROXY has one entry and no `direct`: every module comes from the public
+    # proxy, which never changes a published version, and a module it cannot
+    # serve fails the build rather than being fetched from its origin
+    # repository. dependency-resolvability.yaml checks each new go.sum entry
+    # against this proxy before merge, so that failure surfaces on the PR.
+    #
+    # The four exemption lists are cleared so no runner-level setting can take a
+    # module off the proxy or out of checksum verification. GOTOOLCHAIN=local
+    # keeps the toolchain from .go-version; Go never downloads another one.
+    # -mod=readonly stops a build from rewriting the go.mod and go.sum it is
+    # verifying against.
+    - name: Configure module resolution
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo "GOPROXY=https://proxy.golang.org"
+          echo "GOSUMDB=sum.golang.org"
+          echo "GONOPROXY="
+          echo "GONOSUMDB="
+          echo "GOPRIVATE="
+          echo "GOINSECURE="
+          echo "GOTOOLCHAIN=local"
+          echo "GOFLAGS=-mod=readonly"
+        } >> "${GITHUB_ENV}"
+
+    # Reads the effective values back through `go env`, which also applies a
+    # `go env -w` file, so a value set anywhere but above fails the job instead
+    # of quietly taking effect.
+    - name: Verify module resolution
+      shell: bash
+      run: |
+        set -euo pipefail
+        failed=0
+        expect() {
+          local key="$1" want="$2" got
+          got="$(go env "${key}")"
+          if [[ "${got}" != "${want}" ]]; then
+            echo "::error::${key} is '${got}', expected '${want}'"
+            failed=1
+          fi
+        }
+        expect GOPROXY https://proxy.golang.org
+        expect GOSUMDB sum.golang.org
+        expect GONOPROXY ""
+        expect GONOSUMDB ""
+        expect GOPRIVATE ""
+        expect GOINSECURE ""
+        expect GOTOOLCHAIN local
+        expect GOFLAGS -mod=readonly
+        if [[ "${failed}" -ne 0 ]]; then
+          exit 1
+        fi
+        echo "OK: modules resolve only through proxy.golang.org and verify against sum.golang.org"

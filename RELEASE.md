@@ -720,7 +720,7 @@ fi
 | Draft identity or asset check fails | Inspect the exact-tag draft; correct the name/tag or remove only verified stale assets, then re-run failed jobs |
 | Need a full rebuild | Re-run all jobs only before public aliases move; this creates a new candidate tag |
 | `make bump-rc` skips an RC number or refuses an existing tag | It counts from the latest tag reachable from `HEAD` in your local clone. A local tag deleted on the remote makes it skip a number: delete it (`git tag -d <tag>`). An RC on the remote you have not fetched makes it pick a taken number and stop: run `git fetch origin --tags` and `git pull origin main`, since a tag on a newer commit is not reachable from an older `HEAD` |
-| A release job fails with `403 Forbidden` while downloading Go modules | Usually a transient Go module proxy error: re-run the failed job (`gh run rerun <run-id> --failed`). If it repeats, check the proxy access |
+| A release job fails while downloading Go modules (`proxy.golang.org` 5xx, `stream error`, or a timeout) | Release builds resolve modules only from the public module proxy, so this is usually a transient proxy error: re-run the failed jobs (`gh run rerun <run-id> --failed`). A `404` or `410` for a module means the proxy cannot serve that version; fix the dependency, since the release has no fallback source |
 
 ## Prerequisites
 

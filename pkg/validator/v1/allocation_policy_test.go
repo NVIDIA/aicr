@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -709,6 +710,94 @@ func TestResolveGPUAllocationPolicyExternalAdvertiser(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("policy = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestToValidationInputWithContextFillsInferenceGateway covers a recipe file
+// written before componentRefs carried inferenceGateway: the validators get
+// the declaration from the registry the recipe was loaded with, and the
+// gateway resolves rather than being skipped.
+func TestToValidationInputWithContextFillsInferenceGateway(t *testing.T) {
+	const registry = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"- name: gw\n  displayName: Gateway\n  inferenceGateway:\n    gatewayClass: registry-class\n" +
+		"  helm:\n    defaultRepository: https://charts.example.com\n    defaultNamespace: gw-system\n"
+	dp := providertest.NewMap(map[string][]byte{"registry.yaml": []byte(registry)})
+	t.Cleanup(func() { recipe.EvictCachedRegistry(dp) })
+	r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "gw", Namespace: "gw-system"}, draDriverRef(true, true), gpuOperatorRef(false),
+	}}
+	r.BindDataProvider(dp)
+
+	got, err := ToValidationInputWithContext(context.Background(), r)
+	if err != nil {
+		t.Fatalf("ToValidationInputWithContext() = %v", err)
+	}
+	profile, found, err := ResolveInferenceGatewayProfile(got.ComponentRefs)
+	if err != nil || !found || profile.GatewayClass != "registry-class" {
+		t.Errorf("ResolveInferenceGatewayProfile() = %+v, %v, %v, want gatewayClass registry-class", profile, found, err)
+	}
+	if r.ComponentRefs[0].InferenceGateway != nil {
+		t.Error("the recipe's own ref was changed")
+	}
+}
+
+// A recipe file whose agentgateway ref renames its Gateway through the
+// deprecated override keeps that Gateway after the registry fill adds the
+// typed declaration: the override applies over the declaration.
+func TestToValidationInputWithContextKeepsTheOverridesGateway(t *testing.T) {
+	r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "agentgateway", Namespace: "gw-system",
+			Overrides: declareInferenceGateway(map[string]any{"gateway": "edge-gateway"})},
+		draDriverRef(true, true), gpuOperatorRef(false),
+	}}
+	in, err := ToValidationInputWithContext(context.Background(), r)
+	if err != nil {
+		t.Fatalf("ToValidationInputWithContext() = %v", err)
+	}
+	if in.ComponentRefs[0].InferenceGateway == nil {
+		t.Fatal("the registry fill added no declaration, so this does not test the override over one")
+	}
+	want := InferenceGatewayProfile{Component: "agentgateway", GatewayClass: "agentgateway",
+		GatewayName: "edge-gateway", Namespace: "gw-system", Probe: GatewayProbeServiceEndpoints}
+	if got, found, err := ResolveInputInferenceGatewayProfile(in); err != nil || !found || got != want {
+		t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v; want %+v", got, found, err, want)
+	}
+}
+
+// An agentgateway ref saved without a namespace resolves to the namespace the
+// default profile names, as it did before the registry declared the gateway,
+// whether or not the registry entry carries a defaultNamespace.
+func TestToValidationInputWithContextKeepsAgentgatewayNamespace(t *testing.T) {
+	const replacement = "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"- name: agentgateway\n  displayName: agentgateway\n  inferenceGateway:\n    gatewayClass: agentgateway\n" +
+		"  helm:\n    defaultRepository: https://charts.example.com\n"
+	tests := []struct {
+		name string
+		dp   recipe.DataProvider
+	}{
+		{"embedded registry", nil},
+		{"replacement entry without defaultNamespace", providertest.NewMap(map[string][]byte{"registry.yaml": []byte(replacement)})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.dp != nil {
+				t.Cleanup(func() { recipe.EvictCachedRegistry(tt.dp) })
+			}
+			r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: "agentgateway"}, draDriverRef(true, true), gpuOperatorRef(false),
+			}}
+			if tt.dp != nil {
+				r.BindDataProvider(tt.dp)
+			}
+			in, err := ToValidationInputWithContext(context.Background(), r)
+			if err != nil {
+				t.Fatalf("ToValidationInputWithContext() = %v", err)
+			}
+			profile, found, err := ResolveInputInferenceGatewayProfile(in)
+			if err != nil || !found || profile.Namespace != "agentgateway-system" {
+				t.Errorf("ResolveInputInferenceGatewayProfile() = %+v, %v, %v, want namespace agentgateway-system", profile, found, err)
 			}
 		})
 	}
