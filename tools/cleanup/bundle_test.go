@@ -263,7 +263,7 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 // deletes CRDs cluster-wide, holds a dual-driver release no bundle release
 // names, without widening ownership past the bundle.
 func TestRunWithBundleHoldsDualDriverRelease(t *testing.T) {
-	const holdSummary = "CRDs and the namespaces of gpu-operator/extras kept, since cleanup cannot tell whether AICR installed those releases"
+	const holdSummary = "CRDs of gpu-operator/extras kept, since cleanup cannot tell whether AICR installed those releases"
 	tests := []struct {
 		name        string
 		errs        map[inventory.Deployer]error
@@ -277,7 +277,7 @@ func TestRunWithBundleHoldsDualDriverRelease(t *testing.T) {
 			wantHeld: []string{"gpu-operator/extras"},
 			wantErr:  []string{holdSummary},
 			wantOutput: []string{
-				`level=WARN msg="keeping namespace that holds helm releases cleanup holds" namespace=gpu-operator releases=[extras]`,
+				`level=INFO msg="keeping namespace that holds helm releases AICR does not own" namespace=gpu-operator releases=[extras]`,
 			},
 		},
 		{

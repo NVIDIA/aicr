@@ -218,6 +218,7 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 	const (
 		because     = " of nodewright/extras kept, since cleanup cannot tell whether AICR installed those releases"
 		keepingNS   = `level=WARN msg="keeping namespace that holds helm releases cleanup holds" namespace=nodewright releases=[extras]`
+		foreignNS   = `level=INFO msg="keeping namespace that holds helm releases AICR does not own" namespace=nodewright releases=[extras]`
 		holdingLine = `msg="holding helm release, which has records under both helm storage drivers and matches no component, ` +
 			`so cleanup cannot tell whether AICR installed it"`
 	)
@@ -226,24 +227,36 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 		opts           options
 		wantErr        string // empty for success
 		wantCRDs       int
+		installedLate  bool // nodewright/extras installed after helm list ran
 		wantNSDeleted  bool // gpu-operator, which holds only an owned release
 		wantOutput     []string
 		wantNoMutation bool
 	}{
 		{
 			name:          "default",
-			wantErr:       "CRDs and the namespaces" + because,
+			wantErr:       "incomplete: CRDs" + because,
 			wantCRDs:      len(clusterCRDs()),
 			wantNSDeleted: true,
-			wantOutput:    []string{holdingLine, keepingNS, `heldReleases=[nodewright/extras]`},
+			wantOutput:    []string{holdingLine, foreignNS, `heldReleases=[nodewright/extras]`},
 		},
 		{
-			name:          "--keep-crds still keeps the namespace",
+			// Only the hold then keeps its namespace.
+			name:          "--keep-crds keeps the namespace of a release installed after helm list",
 			opts:          options{keepCRDs: true},
+			installedLate: true,
 			wantErr:       "incomplete: the namespaces" + because,
 			wantCRDs:      len(clusterCRDs()),
 			wantNSDeleted: true,
 			wantOutput:    []string{keepingNS},
+		},
+		{
+			// helm list returns the held release as one AICR does not own,
+			// whose namespace phase 4 keeps anyway.
+			name:          "--keep-crds with the release in helm list",
+			opts:          options{keepCRDs: true},
+			wantCRDs:      len(clusterCRDs()),
+			wantNSDeleted: true,
+			wantOutput:    []string{foreignNS, `msg="AICR cleanup complete"`},
 		},
 		{
 			name:       "--keep-namespaces",
@@ -264,16 +277,16 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 			opts:     options{dryRun: true},
 			wantCRDs: len(clusterCRDs()),
 			wantOutput: []string{holdingLine,
-				`level=WARN msg="keeping namespace that holds helm releases cleanup holds" dryRun=true namespace=nodewright releases=[extras]`},
+				`level=INFO msg="keeping namespace that holds helm releases AICR does not own" dryRun=true namespace=nodewright releases=[extras]`},
 			wantNoMutation: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(clusterObjects(), clusterCRDs()...)
-			f.helm.releases = []helmRelease{
-				{Name: "gpu-operator", Namespace: "gpu-operator"},
-				{Name: "extras", Namespace: "nodewright"},
+			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+			if !tt.installedLate {
+				f.helm.releases = append(f.helm.releases, helmRelease{Name: "extras", Namespace: "nodewright"})
 			}
 			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
 				inventory.DeployerHelm: {

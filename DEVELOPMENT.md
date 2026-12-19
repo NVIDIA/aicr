@@ -903,9 +903,14 @@ cannot tell whether AICR installed it. Phase 1 skips it as a release AICR
 does not own, and cleanup warns that it holds it. As for a release whose
 uninstall failed, cleanup keeps every CRD and the namespace holding it,
 `aicr-validation` included, and ends incomplete, naming the held releases
-and what the hold kept. The namespace is kept under `--keep-crds` too. With
-both `--keep-crds` and `--keep-namespaces`, the hold keeps nothing the flags
-do not, so it does not end the run incomplete. Only releases in AICR
+and what the hold kept. It ends the run incomplete only for what it kept
+that the run would otherwise remove. Phase 4 keeps a namespace holding a
+release AICR does not own anyway, and `helm list` returns a held release as
+one, unless the release was installed after the list ran. So under
+`--keep-crds` the hold ends the run incomplete only for a held release in
+`aicr-validation`, which phase 2 deletes whatever releases it holds, or one
+installed after the list. With both `--keep-crds` and `--keep-namespaces`, it
+never does. Only releases in AICR
 namespaces, `aicr-validation` included, and outside `--exclude-ns`
 namespaces are held. `--bundle` holds them too, since phase 3 still deletes
 CRDs cluster-wide, and a release the bundle installed is never held.

@@ -1053,10 +1053,6 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 		switch {
 		case c.excludedNS(ns):
 			c.log.Info("skipping excluded namespace", "namespace", ns)
-		// helm list reports a held release as one AICR does not own.
-		case len(heldIn[ns]) > 0:
-			c.heldKeptNamespace = true
-			c.log.Warn("keeping namespace that holds helm releases cleanup holds", "namespace", ns, "releases", heldIn[ns])
 		case len(foreign[ns]) > 0:
 			c.log.Info("keeping namespace that holds helm releases AICR does not own", "namespace", ns, "releases", foreign[ns])
 		case len(failedIn[ns]) > 0:
@@ -1065,6 +1061,12 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 			c.log.Info("keeping namespace that holds helm releases a controller manages", "namespace", ns, "releases", managed[ns])
 		case sharedNamespaces[ns] != "" && !installed[ns]:
 			c.log.Info("keeping shared namespace with no AICR helm release found", "namespace", ns, "reason", sharedNamespaces[ns])
+		// Last, so the hold counts only a namespace nothing else keeps. helm
+		// list returns a held release as one AICR does not own, unless the
+		// release was installed after the list and before the inventory read.
+		case len(heldIn[ns]) > 0:
+			c.heldKeptNamespace = true
+			c.log.Warn("keeping namespace that holds helm releases cleanup holds", "namespace", ns, "releases", heldIn[ns])
 		default:
 			targets = append(targets, ns)
 		}
