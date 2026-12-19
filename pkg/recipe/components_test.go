@@ -758,6 +758,8 @@ func TestComponentRegistry_PathSyntax(t *testing.T) {
 		allPaths = append(allPaths, comp.GetSystemTolerationPaths()...)
 		allPaths = append(allPaths, comp.GetAcceleratedNodeSelectorPaths()...)
 		allPaths = append(allPaths, comp.GetAcceleratedTolerationPaths()...)
+		allPaths = append(allPaths, comp.GetSystemKeyedTolerationPaths()...)
+		allPaths = append(allPaths, comp.GetAcceleratedKeyedTolerationPaths()...)
 		allPaths = append(allPaths, comp.GetNodeCountPaths()...)
 
 		for _, path := range allPaths {
@@ -846,6 +848,68 @@ func TestComponentConfig_NilSafety(t *testing.T) {
 	}
 	if nilComp.GetAcceleratedTolerationPaths() != nil {
 		t.Error("expected nil for nil component")
+	}
+	if nilComp.GetSystemKeyedTolerationPaths() != nil {
+		t.Error("expected nil for nil component")
+	}
+	if nilComp.GetAcceleratedKeyedTolerationPaths() != nil {
+		t.Error("expected nil for nil component")
+	}
+}
+
+// TestLoadComponentRegistry_KeyedTolerationPaths checks that the registry
+// load the bundler uses, not only static validation, rejects a path listed
+// under both tolerationPaths and keyedTolerationPaths.
+func TestLoadComponentRegistry_KeyedTolerationPaths(t *testing.T) {
+	tests := []struct {
+		name       string
+		scheduling string
+		wantErr    bool
+	}{
+		{
+			name:       "keyed only",
+			scheduling: "      accelerated:\n        keyedTolerationPaths: [driver.tolerations]\n",
+		},
+		{
+			name: "same tier",
+			scheduling: "      accelerated:\n        tolerationPaths: [driver.tolerations]\n" +
+				"        keyedTolerationPaths: [driver.tolerations]\n",
+			wantErr: true,
+		},
+		{
+			name: "across tiers",
+			scheduling: "      system:\n        tolerationPaths: [driver.tolerations]\n" +
+				"      accelerated:\n        keyedTolerationPaths: [driver.tolerations]\n",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := "  - name: example\n    displayName: Example\n    nodeScheduling:\n" + tt.scheduling
+			dp := newInMemoryProvider("registry-keyed-"+tt.name, map[string][]byte{
+				"registry.yaml": fmt.Appendf(nil, "apiVersion: %s\nkind: %s\ncomponents:\n%s",
+					ComponentRegistryAPIVersion, ComponentRegistryKind, entry),
+			})
+			t.Cleanup(func() { EvictCachedRegistry(dp) })
+
+			registry, err := GetComponentRegistryFor(dp)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("GetComponentRegistryFor() error = nil, want the overlap rejected")
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				if want := `path "driver.tolerations" is listed under both tolerationPaths and keyedTolerationPaths`; !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to contain %q", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetComponentRegistryFor() error = %v", err)
+			}
+			if got, want := registry.Get("example").GetAcceleratedKeyedTolerationPaths(), []string{"driver.tolerations"}; !slices.Equal(got, want) {
+				t.Errorf("GetAcceleratedKeyedTolerationPaths() = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -1104,6 +1168,76 @@ func TestComponentRegistry_Validate_EdgeCases(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("expected an error containing %q, got: %v", want, errs)
+		}
+	})
+
+	t.Run("a path under both tolerationPaths and keyedTolerationPaths is invalid", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			scheduling NodeSchedulingConfig
+			wantErr    bool
+		}{
+			{
+				name: "same tier",
+				scheduling: NodeSchedulingConfig{Accelerated: SchedulingPaths{
+					TolerationPaths:      []string{"driver.tolerations"},
+					KeyedTolerationPaths: []string{"driver.tolerations"},
+				}},
+				wantErr: true,
+			},
+			{
+				name: "across tiers",
+				scheduling: NodeSchedulingConfig{
+					System:      SchedulingPaths{TolerationPaths: []string{"driver.tolerations"}},
+					Accelerated: SchedulingPaths{KeyedTolerationPaths: []string{"driver.tolerations"}},
+				},
+				wantErr: true,
+			},
+			{
+				name: "keyed under both tiers",
+				scheduling: NodeSchedulingConfig{
+					System:      SchedulingPaths{KeyedTolerationPaths: []string{"driver.tolerations"}},
+					Accelerated: SchedulingPaths{KeyedTolerationPaths: []string{"driver.tolerations"}},
+				},
+			},
+			{
+				name: "keyed under both tiers and plain under one",
+				scheduling: NodeSchedulingConfig{
+					System: SchedulingPaths{
+						TolerationPaths:      []string{"driver.tolerations"},
+						KeyedTolerationPaths: []string{"driver.tolerations"},
+					},
+					Accelerated: SchedulingPaths{KeyedTolerationPaths: []string{"driver.tolerations"}},
+				},
+				wantErr: true,
+			},
+			{
+				name: "different paths",
+				scheduling: NodeSchedulingConfig{Accelerated: SchedulingPaths{
+					TolerationPaths:      []string{"operator.tolerations"},
+					KeyedTolerationPaths: []string{"driver.tolerations"},
+				}},
+			},
+		}
+		const want = `component "comp1": nodeScheduling path "driver.tolerations" is listed under both tolerationPaths and keyedTolerationPaths`
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				registry := &ComponentRegistry{Components: []ComponentConfig{
+					{Name: "comp1", DisplayName: "Comp 1", NodeScheduling: tt.scheduling},
+				}}
+				matches := 0
+				for _, e := range registry.Validate() {
+					if strings.Contains(e.Error(), want) {
+						matches++
+					}
+				}
+				if tt.wantErr && matches != 1 {
+					t.Errorf("got %d errors containing %q, want 1", matches, want)
+				}
+				if !tt.wantErr && matches != 0 {
+					t.Errorf("got %d errors containing %q, want none", matches, want)
+				}
+			})
 		}
 	})
 

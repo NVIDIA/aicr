@@ -4095,6 +4095,222 @@ components:
 	return dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: registryYAML}))
 }
 
+// keyedTolerationFixtureComponent is a synthetic registry component, merged in
+// via a LayeredDataProvider, with a keyed toleration path under each tier.
+const keyedTolerationFixtureComponent = "keyed-toleration-fixture"
+
+func keyedTolerationFixtureProvider(t *testing.T) recipe.DataProvider {
+	t.Helper()
+
+	registryYAML := []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: ` + keyedTolerationFixtureComponent + `
+    displayName: Keyed Toleration Fixture
+    nodeScheduling:
+      system:
+        keyedTolerationPaths:
+          - controller.tolerations
+      accelerated:
+        keyedTolerationPaths:
+          - driver.tolerations
+`)
+	return dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: registryYAML}))
+}
+
+// TestApplyNodeSchedulingOverrides_KeyedTolerationPaths covers
+// keyedTolerationPaths (registry.yaml): the keyed entries of the tier's list
+// are added to the list the values hold at such a path. A keyless
+// tolerate-all, whether the default of an unset flag or an explicit "*", is
+// never added, and a path whose values hold no list is left as it is.
+func TestApplyNodeSchedulingOverrides_KeyedTolerationPaths(t *testing.T) {
+	provider := keyedTolerationFixtureProvider(t)
+
+	all := corev1.Toleration{Operator: corev1.TolerationOpExists}
+	gate := corev1.Toleration{Key: "example.com/gate", Operator: corev1.TolerationOpExists}
+	fleet := corev1.Toleration{Key: "fleet/group", Operator: corev1.TolerationOpEqual, Value: "x", Effect: corev1.TaintEffectNoExecute}
+	dedicated := corev1.Toleration{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "system", Effect: corev1.TaintEffectNoSchedule}
+	gateNoSchedule := corev1.Toleration{Key: "example.com/gate", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}
+	gateNoExecute := corev1.Toleration{Key: "example.com/gate", Operator: corev1.TolerationOpEqual, Value: "on", Effect: corev1.TaintEffectNoExecute}
+	asValue := func(tolerations ...corev1.Toleration) []any {
+		out := make([]any, 0, len(tolerations))
+		for _, tol := range component.TolerationsToPodSpec(tolerations) {
+			out = append(out, tol)
+		}
+		return out
+	}
+	// recipeValues is what a recipe's values file sets at both paths.
+	recipeValues := func() map[string]any {
+		return map[string]any{
+			"controller": map[string]any{"tolerations": asValue(gate)},
+			"driver":     map[string]any{"tolerations": asValue(gate)},
+		}
+	}
+
+	tests := []struct {
+		name        string
+		system      []corev1.Toleration
+		accelerated []corev1.Toleration
+		values      map[string]any
+		policy      schedulingPathPolicy
+		wantSystem  any
+		wantAccel   any
+	}{
+		{
+			name:        "the flags' tolerate-all default is not added",
+			system:      []corev1.Toleration{all},
+			accelerated: []corev1.Toleration{all},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate),
+			wantAccel:   asValue(gate),
+		},
+		{
+			name:        "keyed tolerations are added to the recipe's list",
+			system:      []corev1.Toleration{dedicated},
+			accelerated: []corev1.Toleration{fleet},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate, dedicated),
+			wantAccel:   asValue(gate, fleet),
+		},
+		{
+			name:        "a wildcard beside a keyed toleration is dropped",
+			system:      []corev1.Toleration{all, dedicated},
+			accelerated: []corev1.Toleration{fleet, all},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate, dedicated),
+			wantAccel:   asValue(gate, fleet),
+		},
+		{
+			name:        "one tier does not reach the other's path",
+			accelerated: []corev1.Toleration{fleet},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate),
+			wantAccel:   asValue(gate, fleet),
+		},
+		{
+			name:        "a toleration the recipe already has is not repeated",
+			accelerated: []corev1.Toleration{gate, fleet},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate),
+			wantAccel:   asValue(gate, fleet),
+		},
+		{
+			name:        "a toleration the recipe's Exists entry covers is not added",
+			accelerated: []corev1.Toleration{{Key: "example.com/gate", Operator: corev1.TolerationOpEqual, Value: "on", Effect: corev1.TaintEffectNoSchedule}, fleet},
+			values:      recipeValues(),
+			wantSystem:  asValue(gate),
+			wantAccel:   asValue(gate, fleet),
+		},
+		{
+			name:        "an Exists entry with an effect covers only that effect",
+			accelerated: []corev1.Toleration{gateNoExecute, gateNoSchedule},
+			values:      map[string]any{"driver": map[string]any{"tolerations": asValue(gateNoSchedule)}},
+			wantAccel:   asValue(gateNoSchedule, gateNoExecute),
+		},
+		{
+			name:        "an Equal entry covers the same key and value, for any effect it does not name",
+			accelerated: []corev1.Toleration{gateNoExecute, fleet},
+			values: map[string]any{"driver": map[string]any{"tolerations": []any{
+				map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "on"},
+			}}},
+			wantAccel: append([]any{map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "on"}}, asValue(fleet)...),
+		},
+		{
+			name:        "an entry with no operator is Equal",
+			accelerated: []corev1.Toleration{gateNoExecute},
+			values: map[string]any{"driver": map[string]any{"tolerations": []any{
+				map[string]any{"key": "example.com/gate", "value": "on"},
+			}}},
+			wantAccel: []any{map[string]any{"key": "example.com/gate", "value": "on"}},
+		},
+		{
+			name:        "an Equal entry does not cover another value, another effect, or Exists",
+			accelerated: []corev1.Toleration{gateNoExecute, gateNoSchedule},
+			values: map[string]any{"driver": map[string]any{"tolerations": []any{
+				map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "off"},
+				map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "on", "effect": "NoSchedule"},
+			}}},
+			wantAccel: append([]any{
+				map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "off"},
+				map[string]any{"key": "example.com/gate", "operator": "Equal", "value": "on", "effect": "NoSchedule"},
+			}, asValue(gateNoExecute, gateNoSchedule)...),
+		},
+		{
+			name:        "an Exists entry with tolerationSeconds does not cover a lasting toleration",
+			accelerated: []corev1.Toleration{gateNoExecute},
+			values: map[string]any{"driver": map[string]any{"tolerations": []any{map[string]any{
+				"key": "example.com/gate", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": int64(60),
+			}}}},
+			wantAccel: append([]any{map[string]any{
+				"key": "example.com/gate", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": int64(60),
+			}}, asValue(gateNoExecute)...),
+		},
+		{
+			name:        "an entry that is not a toleration is kept and covers nothing",
+			accelerated: []corev1.Toleration{fleet},
+			values:      map[string]any{"driver": map[string]any{"tolerations": []any{"example.com/gate"}}},
+			wantAccel:   append([]any{"example.com/gate"}, asValue(fleet)...),
+		},
+		{
+			name:        "a path with no list in the values is left unset",
+			system:      []corev1.Toleration{dedicated},
+			accelerated: []corev1.Toleration{fleet},
+			values:      map[string]any{},
+		},
+		{
+			name:        "an empty list in the values is left empty",
+			accelerated: []corev1.Toleration{fleet},
+			values:      map[string]any{"driver": map[string]any{"tolerations": []any{}}},
+			wantAccel:   []any{},
+		},
+		{
+			name:        "a value that is not a list is left alone",
+			accelerated: []corev1.Toleration{fleet},
+			values:      map[string]any{"driver": map[string]any{"tolerations": "none"}},
+			wantAccel:   "none",
+		},
+		{
+			name:        "an opted-out path is left alone",
+			accelerated: []corev1.Toleration{fleet},
+			values:      recipeValues(),
+			policy:      schedulingPathPolicy{optOut: map[string]struct{}{"driver.tolerations": {}}},
+			wantSystem:  asValue(gate),
+			wantAccel:   asValue(gate),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithSystemNodeTolerations(tt.system),
+				config.WithAcceleratedNodeTolerations(tt.accelerated),
+			)))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			b.applyNodeSchedulingOverrides(keyedTolerationFixtureComponent, tt.values, provider, tt.policy)
+
+			for _, check := range []struct {
+				path string
+				want any
+			}{
+				{"controller.tolerations", tt.wantSystem},
+				{"driver.tolerations", tt.wantAccel},
+			} {
+				got, found := valuepath.Get(tt.values, check.path)
+				if check.want == nil {
+					if found {
+						t.Errorf("%s = %v, want it unset", check.path, got)
+					}
+					continue
+				}
+				if !reflect.DeepEqual(got, check.want) {
+					t.Errorf("%s = %v, want %v", check.path, got, check.want)
+				}
+			}
+		})
+	}
+}
+
 // failingRegistryProvider is a recipe.DataProvider whose ReadFile always
 // errors. It exercises the registry load failure path of functions that
 // call recipe.GetComponentRegistryFor, such as validateRequiredNodeSelectors.
