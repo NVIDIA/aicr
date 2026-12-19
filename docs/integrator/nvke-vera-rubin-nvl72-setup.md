@@ -266,8 +266,10 @@ against fake clusters so far, not on this cluster. See
 is owned by the BlueField DPU, so the host can create VFs but cannot
 administer them. With all three omitted the attachment succeeds.
 
-**`NCCL_IB_GID_INDEX` must be set.** The RoCE v2 GID sits at index 1 on these
-ports; NCCL defaults to 0, which holds the v1 GID.
+**On a VF attachment, `NCCL_IB_GID_INDEX` must be set.** The VF's RoCE v2 GID
+sits at index 1; NCCL defaults to 0, which holds the v1 GID. The PF check does
+not use index 1: its precheck pins the lowest IPv4-mapped RoCE v2 GID index
+every rail shares, as described above.
 
 `numVfs` is 1, which is the ConnectX-9 firmware's `sriov_totalvfs` on these
 trays rather than a tuning choice — eight ports give eight VFs, so one worker

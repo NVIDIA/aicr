@@ -31,8 +31,8 @@
 # forcing the built-in transport (none) measured about half the busbw at 16 GiB
 # on these rails.
 #
-# A rank that fails the precheck exits with an AICR_PRECHECK_FAILED line naming
-# the rail, which the validator reports as the failure reason, so the check never
+# A rank that fails the precheck exits with an AICR_PRECHECK_FAILED line stating
+# the cause, which the validator reports as the failure reason, so the check never
 # passes on a pod-network fallback.
 
 apiVersion: trainer.kubeflow.org/v1alpha1

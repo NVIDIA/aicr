@@ -12,12 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Minimal NicClusterPolicy for NVKE Vera Rubin NVL72: nicConfigurationOperator ONLY.
+# NicClusterPolicy for NVKE Vera Rubin NVL72.
 #
-# Its one job is to stand up the nic-configuration-daemon, without which
+# nicConfigurationOperator stands up the nic-configuration-daemon, without which
 # `aicr snapshot --discover-network` returns NOT_FOUND and emits no
-# NetworkTopology. Nothing here claims a fabric topology — wire the rails from
-# a real discovery result, not by copying another platform's.
+# NetworkTopology. nvIpam and secondaryNetwork serve the SR-IOV VF rails that
+# sriov-ib-networks declares, and rdmaSharedDevicePlugin exposes the eight rail
+# PFs as rdma/rdma_shared_rails for the NET check. Nothing here claims a fabric
+# topology — wire the rails from a real discovery result, not by copying another
+# platform's.
 #
 # Deliberately absent:
 #   ofedDriver            NVKE runs the host's inbox mlx5_core. The NVKE setup
