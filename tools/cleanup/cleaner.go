@@ -87,8 +87,9 @@ const (
 )
 
 // Helm stamps every object it installs with the release-name and
-// release-namespace annotations, and leaves one annotated with
-// helmResourcePolicyAnnotation=keep in place on uninstall.
+// release-namespace annotations. helm uninstall deletes only an object whose
+// manifest lacks helmResourcePolicyAnnotation: any value, keep or not, empty
+// included, leaves it in place.
 const (
 	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
@@ -301,16 +302,22 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // warnUninstalledWebhooks warns, before the prompt, about each CRD phase 3
 // keeps whose conversion webhook Service names, in the annotations Helm
 // stamps on it, a release phase 1 uninstalls: the webhook then dies, and
-// namespace deletion is skipped. It records each such Service in
-// c.uninstalledWebhooks, which a dry run, uninstalling nothing, treats as
-// gone. A Service without the annotations, or one helm keeps on uninstall, is
-// left to the live check, since nothing shows that phase 1 removes it. A
-// failure to list the CRDs or read a Service is left to
-// checkConversionWebhooks, which reads them again and reports it.
+// deleting any namespace hangs until its operator is reinstalled, so without
+// --keep-namespaces namespace deletion is skipped. It records each such
+// Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
+// treats as gone. A Service without the release annotations, or with a
+// helmResourcePolicyAnnotation of any value, is left to the live check, since
+// nothing shows that phase 1 removes it. A failure to list the CRDs or read a
+// Service is left to checkConversionWebhooks, which reads them again and
+// reports it.
 func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
 	kept, _ := c.keptCRDs(nil)
-	if c.opts.keepNamespaces || kept == nil {
+	if kept == nil {
 		return
+	}
+	advice := "Cleanup will skip namespace deletion"
+	if c.opts.keepNamespaces {
+		advice = "Reinstall the operator before deleting any namespace"
 	}
 	uninstalled := map[string]bool{}
 	for _, rel := range releases {
@@ -330,14 +337,18 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 		getCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 		svc, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
 		cancel()
-		if err != nil || svc.Annotations[helmResourcePolicyAnnotation] == "keep" {
+		if err != nil {
+			continue
+		}
+		if _, policy := svc.Annotations[helmResourcePolicyAnnotation]; policy {
 			continue
 		}
 		release := svc.Annotations[helmReleaseNamespaceAnnotation] + "/" + svc.Annotations[helmReleaseNameAnnotation]
 		if !uninstalled[release] {
 			continue
 		}
-		c.log.Warn("kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, so namespace deletion will be skipped",
+		c.log.Warn("kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, "+
+			"so once phase 1 runs, deleting any namespace hangs until its operator is reinstalled. "+advice,
 			"name", crd.GetName(), "service", svcNS+"/"+svcName, "release", release)
 		if c.uninstalledWebhooks == nil {
 			c.uninstalledWebhooks = map[string]bool{}

@@ -987,14 +987,19 @@ reinstalled, so namespace deletion is skipped (see
 [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete)). Reinstall the
 operator before deleting namespaces, or run with `--keep-namespaces` as well.
 
-Unless `--keep-namespaces` is set, cleanup also warns before the prompt about
-each kept CRD whose webhook Service carries the `meta.helm.sh/release-name`
-and `meta.helm.sh/release-namespace` annotations of a release phase 1
-uninstalls, since that Service is gone once phase 1 runs. A `--dry-run`, which
-uninstalls nothing, treats that Service as gone too, so it reports the
-skipped namespace deletion the real run will have. A Service without those
-annotations, or one marked `helm.sh/resource-policy: keep`, is checked as it
-is found.
+Cleanup also warns before the prompt about each kept CRD whose webhook
+Service carries the `meta.helm.sh/release-name` and
+`meta.helm.sh/release-namespace` annotations of a release phase 1 uninstalls,
+since that Service is gone once phase 1 runs, and deleting any namespace then
+hangs until its operator is reinstalled. It warns under `--keep-namespaces`
+too, since a namespace deleted after cleanup hangs just the same. A
+`--dry-run`, which uninstalls nothing, treats that Service as gone too, so it
+reports the dead webhook, and without `--keep-namespaces` the skipped
+namespace deletion, that the real run will have. A Service without those
+annotations, or with a `helm.sh/resource-policy` annotation of any value, is
+checked as it is found: `helm uninstall` deletes only an object whose
+manifest has no `helm.sh/resource-policy` annotation, so `keep`, `Keep`,
+`delete` and an empty value all leave it in place.
 
 ### When Cleanup Ends Incomplete
 

@@ -1350,19 +1350,32 @@ func TestRunProtectsNamespacesBehindWebhooksOfKeptCRDs(t *testing.T) {
 
 // Helm stamps the Service of a kept CRD's conversion webhook with the release
 // that installed it. When phase 1 uninstalls that release, cleanup warns
-// before the prompt, and a dry run, which uninstalls nothing, treats the
-// webhook as gone, so it shows the namespace deletion the real run skips. A
-// Service phase 1 cannot be shown to remove is checked live.
+// before the prompt, under --keep-namespaces too, and a dry run, which
+// uninstalls nothing, treats the webhook as gone, so it shows the dead webhook
+// and the namespace deletion the real run skips. A Service phase 1 cannot be
+// shown to remove, such as one with a helm.sh/resource-policy of any value, is
+// checked live.
 func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 	const (
 		predicted = `level=WARN msg="kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, ` +
-			`so namespace deletion will be skipped"`
+			`so once phase 1 runs, deleting any namespace hangs until its operator is reinstalled. `
+		adviceSkip = predicted + `Cleanup will skip namespace deletion"`
+		adviceKeep = predicted + `Reinstall the operator before deleting any namespace"`
+		deadKeep   = `level=WARN msg="kept CRD converts through a webhook whose Service is gone, so deleting any namespace hangs ` +
+			`until its operator is reinstalled. Reinstall the operator before deleting any namespace"`
 		predictedAttrs = `name=dynamographdeployments.nvidia.com service=skyhook/op release=skyhook/nodewright`
 		skipped        = `level=WARN msg="skipping namespace deletion, since a kept CRD converts through a webhook whose Service is gone"`
 		phase4         = `msg="phase 4: deleting AICR component and check namespaces"`
 		excluded       = "dynamographdeployments"
 	)
 	byNodewright := map[string]string{helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook"}
+	// helm uninstall deletes only an object without helm.sh/resource-policy,
+	// whatever its value.
+	withPolicy := func(policy string) map[string]string {
+		return map[string]string{
+			helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook", helmResourcePolicyAnnotation: policy,
+		}
+	}
 	tests := []struct {
 		name        string
 		opts        options
@@ -1384,7 +1397,14 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 			name: "--keep-crds, the uninstall fails and the Service stays", opts: options{keepCRDs: true}, annotations: byNodewright,
 			failUninst: true, wantPredict: true, wantErr: "helm uninstall failed for skyhook/nodewright",
 		},
-		{name: "--keep-crds --keep-namespaces --dry-run", opts: options{keepCRDs: true, keepNamespaces: true, dryRun: true}, annotations: byNodewright},
+		{
+			name: "--keep-crds --keep-namespaces --dry-run", opts: options{keepCRDs: true, keepNamespaces: true, dryRun: true},
+			annotations: byNodewright, wantPredict: true,
+		},
+		{
+			name: "--keep-crds --keep-namespaces, the uninstall removes the Service", opts: options{keepCRDs: true, keepNamespaces: true},
+			annotations: byNodewright, removeSvc: true, wantPredict: true,
+		},
 		{name: "CRD deleted, --dry-run", opts: options{dryRun: true}, annotations: byNodewright},
 		{name: "--exclude-crd of another CRD --dry-run", opts: options{excludeCRD: []string{"clusterpolicies"}, dryRun: true}, annotations: byNodewright},
 		{
@@ -1409,12 +1429,10 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		},
 		{name: "release a controller manages", opts: options{keepCRDs: true, dryRun: true}, annotations: byNodewright, managed: true},
 		{name: "no release annotations", opts: options{keepCRDs: true, dryRun: true}},
-		{
-			name: "helm keeps the Service", opts: options{keepCRDs: true, dryRun: true},
-			annotations: map[string]string{
-				helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook", helmResourcePolicyAnnotation: "keep",
-			},
-		},
+		{name: "resource-policy keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("keep")},
+		{name: "resource-policy Keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("Keep")},
+		{name: "resource-policy delete", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("delete")},
+		{name: "resource-policy empty", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1470,13 +1488,20 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 			if !tt.opts.dryRun {
 				beforePhase1 = atPrompt
 			}
-			if got := strings.Contains(beforePhase1, predicted) && strings.Contains(beforePhase1, predictedAttrs); got != tt.wantPredict {
+			advice := adviceSkip
+			if tt.opts.keepNamespaces {
+				advice = adviceKeep
+			}
+			if got := strings.Contains(beforePhase1, advice) && strings.Contains(beforePhase1, predictedAttrs); got != tt.wantPredict {
 				t.Errorf("warned before the prompt = %v, want %v\noutput:\n%s", got, tt.wantPredict, f.out.String())
 			}
 			if !tt.opts.dryRun {
 				return
 			}
-			if tt.wantPredict {
+			if tt.wantPredict && tt.opts.keepNamespaces {
+				f.wantOutput(t, deadKeep, `msg="AICR cleanup complete" dryRun=true`)
+			}
+			if tt.wantPredict && !tt.opts.keepNamespaces {
 				f.wantOutput(t, skipped, `msg="keeping namespace, since a kept CRD converts through a webhook whose Service is gone, `+
 					`removing its aicr validate objects" dryRun=true namespace=`+defaults.ValidationNamespace,
 					`msg="AICR cleanup complete" dryRun=true`)
