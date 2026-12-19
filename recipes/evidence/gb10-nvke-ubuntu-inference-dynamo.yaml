@@ -1,0 +1,8 @@
+attestations:
+  - attestedAt: 2026-12-19T13:34:44Z
+    bundle:
+      digest: sha256:dc445efd39c3604fef91d301158b7f481146aef56e0486966fb18cfb970af195
+      oci: ghcr.io/xdu31/aicr-evidence:gb10-nvke-ubuntu-inference-dynamo-6d49d2724fe3
+      predicateType: https://aicr.run/recipe-evidence/v4
+recipe: gb10-nvke-ubuntu-inference-dynamo
+schemaVersion: 1.0.0
