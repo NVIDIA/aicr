@@ -1176,7 +1176,7 @@ func TestRunSkipsNamespaceDeletionBehindWebhookInTerminatingNamespace(t *testing
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal,
-		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
 	for _, a := range f.kube.Actions() {
 		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
 			t.Errorf("deleted namespace %q behind a webhook whose Service is going", a.(k8stesting.DeleteAction).GetName())
@@ -1197,7 +1197,7 @@ func TestRunSkipsNamespaceDeletionBehindWebhookInMissingNamespace(t *testing.T) 
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal,
-		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
 	for _, a := range f.kube.Actions() {
 		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
 			t.Errorf("deleted namespace %q behind a webhook whose namespace is gone", a.(k8stesting.DeleteAction).GetName())
@@ -1235,7 +1235,7 @@ func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal,
-		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
 	for _, a := range f.kube.Actions() {
 		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
 			t.Errorf("deleted namespace %q behind a dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
@@ -1243,6 +1243,99 @@ func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
 	}
 	f.wantOutput(t, `level=WARN msg="keeping namespace, since a kept CRD converts through a webhook whose Service is gone, `+
 		`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
+}
+
+// Every CRD phase 3 keeps, whether under --keep-crds or by --exclude-crd,
+// gets the webhook protection a CRD kept for a failed release gets, and a
+// CRD phase 3 deletes gets none.
+func TestRunProtectsNamespacesBehindWebhooksOfKeptCRDs(t *testing.T) {
+	const deadReason = "skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone"
+	tests := []struct {
+		name      string
+		opts      options
+		serviceNS string // empty for a webhook Service that is gone
+		wantErr   string // empty for success
+		wantKept  []string
+		wantGone  []string
+	}{
+		{
+			name:    "--keep-crds, webhook Service gone",
+			opts:    options{keepCRDs: true},
+			wantErr: deadReason,
+		},
+		{
+			name:      "--keep-crds, webhook served from skyhook",
+			opts:      options{keepCRDs: true},
+			serviceNS: "skyhook",
+			wantKept:  []string{"skyhook"},
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator"},
+		},
+		{
+			name:    "--exclude-crd, webhook Service gone",
+			opts:    options{excludeCRD: []string{"dynamographdeployments"}},
+			wantErr: deadReason,
+		},
+		{
+			name:      "--exclude-crd, webhook served from skyhook",
+			opts:      options{excludeCRD: []string{"dynamographdeployments"}},
+			serviceNS: "skyhook",
+			wantKept:  []string{"skyhook"},
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator"},
+		},
+		{
+			name:      "--exclude-crd of another CRD, webhook CRD deleted",
+			opts:      options{excludeCRD: []string{"clusterpolicies"}},
+			serviceNS: "skyhook",
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator", "skyhook"},
+		},
+		{
+			name:     "--exclude-crd of another CRD, dead webhook CRD deleted",
+			opts:     options{excludeCRD: []string{"clusterpolicies"}},
+			wantGone: []string{defaults.ValidationNamespace, "gpu-operator", "skyhook"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			objs := []runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook")}
+			if tt.serviceNS != "" {
+				if err := unstructured.SetNestedField(webhook.Object, tt.serviceNS,
+					"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+					t.Fatal(err)
+				}
+				objs = append(objs, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: tt.serviceNS}})
+			}
+			f := newFixture(objs, webhook, crd("clusterpolicies.nvidia.com", "nvidia.com"))
+			f.helm.releases = clusterReleases()
+			opts := tt.opts
+			opts.assumeYes = true
+
+			err := f.cleaner(opts).run(context.Background(), confirmed)
+
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+				for _, a := range f.kube.Actions() {
+					if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+						t.Errorf("deleted namespace %q behind a kept CRD's dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("run() error = %v, want nil", err)
+			}
+			for _, ns := range tt.wantKept {
+				if !f.namespaceExists(t, ns) {
+					t.Errorf("namespace %s, which serves a kept CRD's conversion webhook, was deleted", ns)
+				}
+			}
+			for _, ns := range tt.wantGone {
+				if f.namespaceExists(t, ns) {
+					t.Errorf("namespace %s was kept", ns)
+				}
+			}
+		})
+	}
 }
 
 // A failed release in defaults.ValidationNamespace, which a --data overlay

@@ -206,7 +206,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		c.log.Info("skipping namespace deletion", "flag", "--keep-namespaces")
 	case webhooks.dead:
 		// Deleting a namespace would hang on the kept CRD's dead webhook.
-		c.skip("namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone", nil)
+		c.skip("namespace deletion: a kept CRD converts through a webhook whose Service is gone", nil)
 	case webhooks.err != nil:
 		c.skip("namespace deletion: could not check the conversion webhooks of kept CRDs", webhooks.err)
 	case c.holdReadFailed:
@@ -253,24 +253,25 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 }
 
 // crdRetention reports whether phase 3 keeps every CRD: under --keep-crds, for
-// a release in remaining or c.held, or after a failed hold read. For CRDs kept
-// for any but --keep-crds it returns what checkConversionWebhooks found, which
-// phases 2 and 4 use to keep namespaces. Under --keep-crds it only warns about
-// a CRD whose webhook Service is gone.
+// a release in remaining or c.held, or after a failed hold read. It returns
+// what checkConversionWebhooks found for the CRDs phase 3 keeps (every AICR
+// CRD in those cases, otherwise the ones --exclude-crd matches), which phases
+// 2 and 4 use to keep namespaces.
 func (c *cleaner) crdRetention(ctx context.Context, remaining []string) (bool, webhookCheck) {
 	switch {
 	case c.opts.keepCRDs:
 		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
-		c.checkConversionWebhooks(ctx)
-		return true, webhookCheck{}
 	case len(remaining) > 0 || len(c.held) > 0 || c.holdReadFailed:
 		if c.holdReadFailed {
 			c.log.Warn("skipping CRD deletion, since a failed helm release read may have hidden a release cleanup must hold")
 			c.skip("CRD deletion: "+holdReadFailedReason, nil)
 		}
-		return true, c.checkConversionWebhooks(ctx)
+	case len(c.opts.excludeCRD) > 0:
+		return false, c.checkConversionWebhooks(ctx, c.excludedCRD)
+	default:
+		return false, webhookCheck{}
 	}
-	return false, webhookCheck{}
+	return true, c.checkConversionWebhooks(ctx, func(string) bool { return true })
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the
@@ -766,10 +767,11 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 	}), nil
 }
 
-// webhookCheck is what checkConversionWebhooks found for the kept CRDs: how
-// many phase 3 would otherwise delete (unknown when listed is false), a
-// conversion webhook whose Service is gone, the namespaces serving a live one
-// with the CRDs each serves, or the error that kept it from checking one.
+// webhookCheck is what checkConversionWebhooks found: how many AICR CRDs
+// --exclude-crd does not match, which phase 3 deletes unless it keeps every
+// CRD (unknown when listed is false), and for the kept CRDs a conversion
+// webhook whose Service is gone, the namespaces serving a live one with the
+// CRDs each serves, or the error that kept it from checking one.
 type webhookCheck struct {
 	listed  bool
 	crds    int
@@ -778,12 +780,13 @@ type webhookCheck struct {
 	err     error
 }
 
-// checkConversionWebhooks checks the conversion webhook Service of each kept
-// AICR CRD. One is gone once phase 1 has uninstalled its operator, and every
-// list of the kind then fails, so deleting any namespace hangs until the
-// operator is reinstalled; it warns about each such CRD. Deleting the
-// namespace serving a live one has the same effect.
-func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
+// checkConversionWebhooks checks the conversion webhook Service of each AICR
+// CRD that kept reports phase 3 keeps. One is gone once phase 1 has
+// uninstalled its operator, and every list of the kind then fails, so
+// deleting any namespace hangs until the operator is reinstalled; it warns
+// about each such CRD. Deleting the namespace serving a live one has the same
+// effect.
+func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name string) bool) webhookCheck {
 	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Warn("could not list CRDs to check the conversion webhooks of kept CRDs", "error", err)
@@ -800,7 +803,7 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
 			return check
 		}
 		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
-		if strategy != "Webhook" {
+		if strategy != "Webhook" || !kept(crd.GetName()) {
 			continue
 		}
 		// Read the fields one by one: the API server defaults the integer port,

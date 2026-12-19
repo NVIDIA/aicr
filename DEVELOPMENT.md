@@ -975,11 +975,15 @@ clears the finalizers of the instances its deletion has already marked, except
 in `--exclude-ns` namespaces. Those objects are already being deleted with the
 CRD.
 
-`--keep-crds` changes neither, since a kept CRD must keep its webhook for the
-reinstalled operator. Instead, cleanup warns about each kept CRD whose webhook
-Service is gone: deleting any namespace hangs until its operator is
-reinstalled. Reinstall the operator before deleting namespaces, or run with
-`--keep-namespaces` as well.
+A CRD that phase 3 keeps changes neither, since it must keep its webhook for
+the reinstalled operator. Phase 3 keeps every AICR CRD under `--keep-crds`,
+for a release that may still be installed, for a held release, or after a
+failed Helm release read; otherwise it keeps the CRDs `--exclude-crd`
+matches. Cleanup checks the webhook of each kept CRD and warns about each
+whose Service is gone: deleting any namespace hangs until its operator is
+reinstalled, so namespace deletion is skipped (see
+[When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete)). Reinstall the
+operator before deleting namespaces, or run with `--keep-namespaces` as well.
 
 ### When Cleanup Ends Incomplete
 
@@ -1016,11 +1020,11 @@ each validator artifact sweep, and listing namespaces to find the per-run
 `gang-scheduling-test-*` namespaces conformance checks leave behind. A
 validator artifact whose delete fails counts the same way. So does a failed
 read of the installed releases under any naming, since a stamped release
-outside the catalog then goes unrecognized. When CRDs are kept for a release
-whose uninstall failed, for a held release, or after a failed Helm release
-read, and one of them converts through a webhook whose Service is gone,
-namespace deletion is skipped too, since it would hang until the operator is
-reinstalled. Phase 2 then keeps `aicr-validation` for the same reason, and
+outside the catalog then goes unrecognized. When a CRD that phase 3 keeps
+converts through a webhook whose Service is gone, namespace deletion is
+skipped too, since it would hang until the operator is reinstalled. That holds
+for every kept CRD, whether `--keep-crds`, `--exclude-crd`, a release whose
+uninstall failed, a held release, or a failed Helm release read kept it. Phase 2 then keeps `aicr-validation` for the same reason, and
 still removes the `aicr validate` objects in it. Phases 2 and 4 also keep a
 namespace serving a kept CRD's live conversion webhook, since deleting it
 leaves the webhook dead. A Service in a namespace already being deleted counts
