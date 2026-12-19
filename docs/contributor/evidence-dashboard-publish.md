@@ -82,9 +82,10 @@ review as a merge to `main`.
 | `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
 | `EVIDENCE_COMMIT_BASE_URL` | `https://github.com/NVIDIA/aicr/commit/` | The renderer appends the commit SHA. Set this separately from the project URL. |
 
-For example, to use `lab-results` with `lab.example.org`, grant
+For example, to use `lab-results` with `lab.example.org`, enable uniform
+bucket-level access on the bucket and grant
 `lab-reader@lab-project.iam.gserviceaccount.com` only
-`roles/storage.objectViewer` on that bucket. Grant a separate writer access
+`roles/storage.objectViewer` on it. Grant a separate writer access
 to sync runs, and make sure no other principal can write the `results/`
 prefix. The generator re-derives each source class from the signer recorded
 at ingest but does not re-verify attestations, so anything written there
@@ -166,10 +167,13 @@ Two jobs, neither holding the other's scope:
   Before authentication, both workflows fail when the reader and writer
   are the same account. After authentication, the build asks GCS whether
   the reader can create, update or delete objects, update or delete the
-  bucket, create or delete managed folders, or change IAM on the bucket,
-  an object or a managed folder, and fails if it can or if GCS rejects the
-  request. GCS answers only for the permissions named, so a
-  permission outside that list is not checked. The check sees bucket-level grants, not
+  bucket, create or delete managed folders, or change IAM on the bucket
+  or a managed folder, and fails if it can. It also fails if GCS rejects
+  the request, and then prints the start of the response. GCS answers
+  only for the permissions named, so a permission outside that list is
+  not checked. Changing object ACLs is not checked: GCS rejects that test
+  for a bucket with uniform bucket-level access, which disables object
+  ACLs, so enable it on the evidence bucket. The check sees bucket-level grants, not
   conditions scoped to an object prefix or IAM policies set on a managed
   folder.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader

@@ -131,18 +131,27 @@ jobs:
           token="$(gcloud auth print-access-token)"
           echo "::add-mask::${token}"
           # testIamPermissions answers only for the permissions named here.
+          # storage.objects.setIamPolicy is not named: GCS rejects the whole
+          # request for a bucket with uniform bucket-level access.
           query='permissions=storage.objects.create&permissions=storage.objects.delete&permissions=storage.objects.update'
-          query+='&permissions=storage.objects.setIamPolicy&permissions=storage.buckets.delete'
+          query+='&permissions=storage.buckets.delete'
           query+='&permissions=storage.buckets.setIamPolicy&permissions=storage.buckets.update'
           query+='&permissions=storage.managedFolders.create&permissions=storage.managedFolders.delete'
           query+='&permissions=storage.managedFolders.setIamPolicy'
           # The header goes through stdin so the token stays out of the process list.
-          if ! granted="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-                curl -fsS --max-time 30 --retry 3 --retry-delay 2 -K - \
-                  "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?${query}")"; then
+          # The body goes to a file: on stdout a retried attempt's body would
+          # stay ahead of the last one.
+          response="$(mktemp)"
+          if ! printf 'header = "Authorization: Bearer %s"\n' "$token" |
+                curl -sS --fail-with-body --max-time 30 --retry 3 --retry-delay 2 -K - -o "$response" \
+                  "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?${query}"; then
+            # The runner reads a workflow command after a line break or from
+            # "##[", so only characters that can form neither are printed.
+            echo "response: $(LC_ALL=C tr -cd 'A-Za-z0-9 .,:_/"{}=-' <"$response" | cut -c1-400)"
             echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT permission check on gs://${BUCKET} failed"
             exit 1
           fi
+          granted="$(<"$response")"
           # A response with no permissions omits the key; anything else fails closed.
           if [[ "$granted" != *'"storage#testIamPermissionsResponse"'* || "$granted" == *'"permissions"'* ]]; then
             echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT can write gs://${BUCKET} or change its IAM; grant it only roles/storage.objectViewer"

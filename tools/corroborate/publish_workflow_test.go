@@ -274,6 +274,18 @@ func (j workflowJob) step(t *testing.T, name string) workflowStep {
 	return workflowStep{}
 }
 
+// GCS rejects a bucket permission test that names an object IAM permission
+// when the bucket has uniform bucket-level access. The curl stand-in below
+// accepts whatever query it is given to match, so it cannot catch that.
+func TestReaderCheckNamesNoObjectIAMPermission(t *testing.T) {
+	run := loadPublishWorkflow(t).job(t, "build").step(t, "Check reader cannot write").Run
+	for _, p := range []string{"storage.objects.getIamPolicy", "storage.objects.setIamPolicy"} {
+		if strings.Contains(run, "permissions="+p) {
+			t.Errorf("%s cannot be tested on a bucket with uniform bucket-level access", p)
+		}
+	}
+}
+
 // Run the actual shell checks and sync commands in isolation. Only the local
 // gcloud stand-in sees the sync arguments; no cloud credentials are available.
 func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
@@ -317,14 +329,16 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 			script := `gcloud() { if [[ "$1" == auth ]]; then echo tok-7f3a9c; else echo "sync: $*"; fi; }
 curl() {
   local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update
-  q+=\&permissions=storage.objects.setIamPolicy\&permissions=storage.buckets.delete
+  q+=\&permissions=storage.buckets.delete
   q+=\&permissions=storage.buckets.setIamPolicy\&permissions=storage.buckets.update
   q+=\&permissions=storage.managedFolders.create\&permissions=storage.managedFolders.delete
   q+=\&permissions=storage.managedFolders.setIamPolicy
   [[ "$*" != *tok-7f3a9c* && " $* " == *" --max-time 30 "* && " $* " == *" --retry 3 "* ]] || return 22
-  [[ " $* " == *" -fsS "* && " $* " == *" -K - "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
-  [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' && "$GRANTED" != fail ]] || return 22
-  printf '%s' "$GRANTED"
+  [[ " $* " == *" -sS "* && " $* " == *" --fail-with-body "* && " $* " == *" -K - "* ]] || return 22
+  [[ " $* " == *" -o ${response} "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
+  [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' ]] || return 22
+  [[ "$GRANTED" != fail ]] || { printf 'rejected\r\n::error::by ##[error]gcs%0500d' 0 >"$response"; return 22; }
+  printf '%s' "$GRANTED" >"$response"
 }
 ` + tt.script
 			granted := cmp.Or(tt.granted, `{"kind": "storage#testIamPermissionsResponse"}`)
@@ -332,7 +346,7 @@ curl() {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", "-c", script)
 			cmd.Dir = t.TempDir()
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + t.TempDir(), "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
 				"GCP_WIF_PROVIDER=" + tt.provider, "GRANTED=" + granted,
 				"GCS_READ_SERVICE_ACCOUNT=" + tt.reader, "EVIDENCE_READER=" + tt.reader,
 				"GCP_WIF_SERVICE_ACCOUNT=" + tt.writer, "EVIDENCE_WRITER=" + tt.writer}
@@ -340,6 +354,11 @@ curl() {
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(string(out), "::error::"+tt.wantError) || strings.Contains(string(out), "sync:") {
 					t.Fatalf("expected rejection before sync, got %v: %s", err, out)
+				}
+				// The stand-in's body carries a line break and both command forms.
+				want := "response: " + ("rejected::error::by errorgcs" + strings.Repeat("0", 500))[:400] + "\n"
+				if tt.granted == "fail" && !strings.Contains(string(out), want) {
+					t.Errorf("a rejected request must print the start of the response on one line: %s", out)
 				}
 				return
 			}
