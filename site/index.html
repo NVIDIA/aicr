@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<!--
+ Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>AI Cluster Runtime</title>
+<meta name="description" content="AI Cluster Runtime (AICR) is an open source project for optimized, validated and reproducible configurations of GPU-accelerated Kubernetes clusters.">
+<link rel="canonical" href="https://www.aicr.run/">
+<link rel="icon" href="images/aicr-logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="./">AICR</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="https://docs.aicr.run">Docs</a></li>
+        <li><a href="validation/">Validation</a></li>
+        <li><a href="https://github.com/NVIDIA/aicr">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <div class="hero">
+    <div>
+      <h1>AI Cluster Runtime</h1>
+      <p class="lead">Optimized, validated and reproducible configurations for GPU-accelerated Kubernetes clusters.</p>
+      <p>AI Cluster Runtime (AICR) is an open source project created by NVIDIA. It records the combinations of drivers, kernels, operators and Kubernetes versions that work as version-locked recipes, then turns them into deployment bundles and checks you run on your own cluster.</p>
+      <div class="actions">
+        <a class="button primary" href="https://docs.aicr.run">Read the docs</a>
+        <a class="button" href="validation/">See validation results</a>
+      </div>
+    </div>
+    <img class="hero-logo" src="images/aicr-logo.svg" alt="" width="375" height="375">
+  </div>
+
+  <dl class="pillars" aria-label="What AICR provides">
+    <div>
+      <dt>Optimized</dt>
+      <dd>Tuned for a specific combination of hardware, cloud, OS and workload intent.</dd>
+    </div>
+    <div>
+      <dt>Validated</dt>
+      <dd>Automated constraint and compatibility checks, and signed evidence for published results.</dd>
+    </div>
+    <div>
+      <dt>Reproducible</dt>
+      <dd>The same inputs produce identical, version-pinned deployments every time.</dd>
+    </div>
+    <div>
+      <dt>Composable</dt>
+      <dd>Recipes share configuration through layered overlays and mixins.</dd>
+    </div>
+    <div>
+      <dt>Secure</dt>
+      <dd>SLSA Build Level 3 provenance, signed SBOMs and signed bundle attestations.</dd>
+    </div>
+    <div>
+      <dt>Standards based</dt>
+      <dd>Bundles for Helm, Argo CD, Flux, Helmfile, Terraform and Rancher Fleet.</dd>
+    </div>
+  </dl>
+
+  <section aria-labelledby="watch">
+    <h2 id="watch">Watch AICR make a full stack</h2>
+    <a class="video" href="https://www.youtube.com/watch?v=SKLpPeZDqmg">
+      <span class="frame"><img src="images/aicr-full-stack.jpg" alt="Play the AICR Full Stack video on YouTube" width="1280" height="720" loading="lazy" decoding="async"></span>
+    </a>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <div class="install">
+      <div>
+        <h3>Homebrew</h3>
+        <pre tabindex="0"><code>brew tap NVIDIA/aicr
+brew install aicr</code></pre>
+      </div>
+      <div>
+        <h3>Install script</h3>
+        <pre tabindex="0"><code>curl -sfL https://get.aicr.run | bash -s --</code></pre>
+      </div>
+    </div>
+    <p>Runs on Linux, macOS or Windows through WSL. The install script checks the download's checksum, and its build provenance when Cosign v3.1.0 or newer is installed. For release binaries, building from source and container images, see the <a href="https://github.com/NVIDIA/aicr/blob/main/docs/user/installation.md">installation guide</a>.</p>
+  </section>
+
+  <section aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <ol class="steps" role="list">
+      <li>
+        <h3>Snapshot</h3>
+        <p>Capture what the cluster has: GPUs, drivers, kernel, OS, operators and Kubernetes version.</p>
+        <pre tabindex="0"><code>aicr snapshot --output snapshot.yaml</code></pre>
+        <p>On AKS, OKE and some GKE setups, the snapshot also needs the node pool or add-on list. See the <a href="https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#aicr-snapshot">CLI reference</a>.</p>
+      </li>
+      <li>
+        <h3>Recipe</h3>
+        <p>Get the version-locked configuration that matches the cluster and the workload, training or inference.</p>
+        <pre tabindex="0"><code>aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml</code></pre>
+      </li>
+      <li>
+        <h3>Bundle</h3>
+        <p>Render the recipe into deployment artifacts, one folder per component.</p>
+        <pre tabindex="0"><code>aicr bundle --recipe recipe.yaml --deployer helm --output ./bundles</code></pre>
+      </li>
+      <li>
+        <h3>Deploy</h3>
+        <p>Apply the bundle with the pipeline you already run. Choose its format with <code>--deployer</code>: Helm, Argo CD, Flux, Helmfile, Terraform or Rancher Fleet.</p>
+      </li>
+      <li>
+        <h3>Validate</h3>
+        <p>Check the running cluster against the recipe you deployed: deployment, performance and conformance.</p>
+        <pre tabindex="0"><code>aicr validate --recipe ./bundles/recipe.yaml</code></pre>
+      </li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="after">
+    <h2 id="after">After the first deployment</h2>
+    <p>The recipe is the declared state of the cluster. These commands answer the questions that come up once it is running.</p>
+    <div class="questions">
+      <div>
+        <h3>What should this cluster run?</h3>
+        <pre tabindex="0"><code>aicr query --recipe recipe.yaml \
+  --selector components.gpu-operator.values.driver.version</code></pre>
+        <p>Read any value from a fully resolved recipe, such as the GPU driver version. No cluster needed.</p>
+      </div>
+      <div>
+        <h3>What changed since the baseline?</h3>
+        <pre tabindex="0"><code>aicr diff --baseline baseline.yaml \
+  --target snapshot.yaml --fail-on-drift</code></pre>
+        <p>Compare two snapshots field by field, and fail a CI job when they drift.</p>
+      </div>
+      <div>
+        <h3>Is this upgrade safe?</h3>
+        <pre tabindex="0"><code>aicr upgrade-check --from ./bundles \
+  --deployer helm</code></pre>
+        <p>Compare the deployed bundle with what your current <code>aicr</code> release generates, and get a verdict for each component that changes: safe, manual, blocked or unknown.</p>
+      </div>
+      <div>
+        <h3>Can you prove it passed?</h3>
+        <pre tabindex="0"><code>aicr validate --recipe ./bundles/recipe.yaml \
+  --emit-attestation ./evidence</code></pre>
+        <p>Package a validation result with the recipe and snapshot it ran against. Add <code>--push</code> to sign and publish it. Anyone can check a signed result with <code>aicr evidence verify</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="scope">
+    <h2 id="scope">What AICR is, and is not</h2>
+    <p>AICR generates the runtime configuration for a GPU-accelerated Kubernetes cluster. You bring the cluster and your deployment tooling. It is not a Kubernetes distribution, a cluster provisioner or a hosted service.</p>
+    <p>Use it from the <code>aicr</code> CLI, the <code>aicrd</code> REST API server or the Go SDK. All three run the same recipe engine.</p>
+    <p>The built-in catalog covers NVIDIA accelerators across several Kubernetes environments. The <a href="https://github.com/NVIDIA/aicr/blob/main/docs/user/recipe-health.md">recipe catalog</a> lists every recipe, and the <a href="validation/">validation dashboard</a> shows signed validation results where they have been published.</p>
+  </section>
+
+  <section aria-labelledby="involved">
+    <h2 id="involved">Get involved</h2>
+    <p>The range of services, accelerators, operating systems and workloads is bigger than any one team can validate.</p>
+    <ul class="involve" role="list">
+      <li>
+        <h3>Validate recipes and publish evidence</h3>
+        <p>Run AICR on your service and accelerator and publish signed results. Once your signer is on the allowlist, each new source adds independent corroboration. See <a href="https://github.com/NVIDIA/aicr/blob/main/docs/contributor/evidence-publishing.md">publishing recipe evidence</a>.</p>
+      </li>
+      <li>
+        <h3>Add recipes and overlays</h3>
+        <p>Bringing up a new service, accelerator, OS or platform? Add an overlay or mixin so others start from a validated baseline. See <a href="https://github.com/NVIDIA/aicr/blob/main/docs/integrator/recipe-development.md">recipe development</a>.</p>
+      </li>
+      <li>
+        <h3>Pick up an issue</h3>
+        <p>Bug fixes, tooling, features and docs. Browse the <a href="https://github.com/NVIDIA/aicr/issues">open issues</a> and read the <a href="https://github.com/NVIDIA/aicr/blob/main/CONTRIBUTING.md">contributing guide</a>.</p>
+      </li>
+    </ul>
+  </section>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/NVIDIA/aicr/blob/main/CONTRIBUTING.md">Contributing</a></li>
+      <li><a href="https://github.com/NVIDIA/aicr/blob/main/SECURITY.md">Security</a></li>
+      <li><a href="https://github.com/NVIDIA/aicr/blob/main/LICENSE">Apache License 2.0</a></li>
+      <li><a href="https://github.com/NVIDIA/aicr">GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

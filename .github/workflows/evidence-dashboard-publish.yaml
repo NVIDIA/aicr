@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# GP5 — Evidence dashboard publish to GitHub Pages (#1405).
+# GP5 — Project site publish to GitHub Pages (#1405, #4574).
 #
 # The repo's FIRST GitHub Pages pipeline. On merge to main (and on demand),
 # it syncs the source-keyed corroboration evidence tree from GCS read-only,
-# runs the GP4 generator (tools/corroborate) to emit the deterministic static
-# site, verifies the build is reproducible, then publishes via the canonical
-# configure-pages -> upload-pages-artifact -> deploy-pages chain.
+# runs the GP4 generator (tools/corroborate) to emit the deterministic
+# validation dashboard under /validation/, verifies the build is
+# reproducible, adds the landing page from site/ at the root, then publishes
+# via the canonical configure-pages -> upload-pages-artifact -> deploy-pages
+# chain. The file name stays: evidence-ingest.yaml dispatches it by name.
 #
 # (Fern publishes the product docs to docs.nvidia.com via publish-fern-docs.yml,
 # a separate surface; this is the only workflow that deploys to GitHub Pages.)
@@ -32,7 +34,7 @@
 #   - The credentialed build job (id-token for GCS WIF) is separate from the
 #     deploy job (pages: write); neither grants the other's scope.
 
-name: "Evidence: Dashboard Publish"
+name: "Site: Publish"
 
 on:
   push:
@@ -70,7 +72,7 @@ jobs:
       GCS_READ_SERVICE_ACCOUNT: ${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}
       EVIDENCE_WRITER: ${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}
       BUCKET: ${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}
-      DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}
+      DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'www.aicr.run' }}
     steps:
       - name: Check evidence destination
         run: |
@@ -200,18 +202,56 @@ jobs:
           fi
           rm -rf _site_check
 
-      # The site root serves the dashboard too, so validation.aicr.run links
-      # keep working until the site moves to www.aicr.run (#4574).
-      - name: Copy dashboard to site root
-        run: cp -R _site/validation/. _site/
-
-      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
-      # settings is authoritative. The file records the intended host.
-      - name: Assert custom domain
-        run: printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
+      # cp follows site/ itself when it is a symlink, which the tree check
+      # before upload cannot see, so site/ is checked here too.
+      - name: Copy landing page to site root
+        run: |
+          set -euo pipefail
+          if [[ -e site/validation ]]; then
+            echo "::error::site/validation would overwrite the dashboard"
+            exit 1
+          fi
+          links="$(find site -type l)"
+          if [[ -n "$links" ]]; then
+            echo "::error::site/ must not contain symlinks"
+            exit 1
+          fi
+          cp -R site/. _site/
 
       - name: Configure Pages
+        id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+
+      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
+      # settings is authoritative, so publishing stops until it is this one.
+      # The file records the intended host.
+      - name: Assert custom domain
+        env:
+          PAGES_HOST: ${{ steps.pages.outputs.host }}
+        run: |
+          set -euo pipefail
+          # tr, not ${var,,}: the contract test runs this step with the local
+          # bash, which is 3.2 on macOS.
+          pages_host="$(printf '%s' "$PAGES_HOST" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+          domain="$(printf '%s' "$DASHBOARD_DOMAIN" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+          if [[ "$pages_host" != "$domain" ]]; then
+            echo "::error::Pages serves ${PAGES_HOST:-no custom domain}, not ${DASHBOARD_DOMAIN}; set the domain in the repository's Pages settings first"
+            exit 1
+          fi
+          printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
+
+      # upload-pages-artifact follows symlinks and hard links when it packs
+      # the site, which could publish a file from the runner, and it drops
+      # dotfiles.
+      - name: Check site tree
+        run: |
+          set -euo pipefail
+          found="$(find _site \( -type l -o -type f -links +1 -o -name '.*' \) -print)"
+          if [[ -n "$found" ]]; then
+            echo "::error::_site must not contain symlinks, hard links or dotfiles"
+            printf '%s\n' "$found" | LC_ALL=C tr -cd 'A-Za-z0-9 ./_\n-'
+            exit 1
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
