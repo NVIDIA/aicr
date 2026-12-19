@@ -145,7 +145,7 @@ get_tool_metadata() {
             echo "aws:::aws --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1:::major_minor"
             ;;
         hauler)
-            echo "hauler:::hauler version 2>&1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+':::major_minor"
+            echo "hauler:::installed_hauler_version:::major_minor"
             ;;
         zarf)
             echo "zarf:::zarf version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+':::major_minor"

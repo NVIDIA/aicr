@@ -190,6 +190,12 @@ installed_flux_version() {
     flux --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
 }
 
+# Print the installed hauler version, which `hauler version` reports with no
+# leading v. Returns non-zero when it cannot be read.
+installed_hauler_version() {
+    hauler version 2>&1 | grep -E '^GitVersion:' | awk '{print $2}'
+}
+
 # Print the SHA-256 of a file as a bare lowercase hex digest.
 # Bridges GNU coreutils (sha256sum) and the BSD/macOS shasum, so callers do
 # not each reimplement the probe.

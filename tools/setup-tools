@@ -1177,7 +1177,7 @@ if [[ "${SKIP_TOOLS}" == "false" ]]; then
 
     # hauler (air-gap image mirroring)
     if command_exists hauler && [[ "${UPGRADE}" != "true" ]]; then
-        log_success "hauler already installed: $(hauler version 2>&1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+')"
+        log_success "hauler already installed: $(installed_hauler_version)"
     else
         log_info "Installing hauler ${HAULER_VERSION} (required for mirror E2E)..."
         if prompt_continue; then
@@ -1537,7 +1537,7 @@ TOOLS=(
     "crane:crane version 2>/dev/null"
     "goreleaser:goreleaser --version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]]*//p'"
     "git-cliff:git-cliff --version 2>/dev/null | awk '{print \$2}'"
-    "hauler:hauler version 2>&1 | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+'"
+    "hauler:installed_hauler_version"
     "zarf:zarf version 2>/dev/null | grep -oE 'v[0-9]+\\.[0-9]+\\.[0-9]+'"
     "golangci-lint:golangci-lint version --short 2>/dev/null"
     "addlicense:echo installed"
