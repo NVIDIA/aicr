@@ -23,7 +23,10 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -221,6 +224,8 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 		foreignNS   = `level=INFO msg="keeping namespace that holds helm releases AICR does not own" namespace=nodewright releases=[extras]`
 		holdingLine = `msg="holding helm release, which has records under both helm storage drivers and matches no component, ` +
 			`so cleanup cannot tell whether AICR installed it"`
+		keepingCRDs = `level=WARN msg="keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; ` +
+			`the run ends incomplete if there is one to keep, and skips namespace deletion if a kept CRD converts through a webhook an uninstalled release served"`
 	)
 	tests := []struct {
 		name           string
@@ -326,6 +331,9 @@ func TestRunHoldsDualDriverRelease(t *testing.T) {
 					t.Errorf("dry run mutated the cluster: %q", got)
 				}
 			}
+			if got := strings.Contains(f.out.String(), keepingCRDs); got != !tt.opts.keepCRDs {
+				t.Errorf("warned that the hold keeps every CRD = %v, want %v\noutput:\n%s", got, !tt.opts.keepCRDs, f.out.String())
+			}
 			f.wantOutput(t, tt.wantOutput...)
 		})
 	}
@@ -399,6 +407,9 @@ func TestRunKeepsCRDsAndNamespacesWhenHoldReadFails(t *testing.T) {
 					t.Errorf("namespace %s exists = %v, want %v", ns, got, tt.wantKept)
 				}
 			}
+			if strings.Contains(f.out.String(), "keeping every AICR CRD, since a held release") {
+				t.Errorf("warned about held releases, with none held\noutput:\n%s", f.out.String())
+			}
 		})
 	}
 }
@@ -437,6 +448,48 @@ func TestRunHoldingDualDriverReleaseWithNoCRDsCompletes(t *testing.T) {
 				t.Errorf("held = %q, want %q", c.held, want)
 			}
 		})
+	}
+}
+
+// A CRD list that fails cannot show the hold kept nothing, so under
+// --keep-namespaces, which skips the namespace step that would record it, the
+// run still ends incomplete.
+func TestRunHoldingDualDriverReleaseWithFailingCRDListEndsIncomplete(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+	})
+	f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+	inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+		inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+	}}
+	c := f.cleaner(options{assumeYes: true, keepNamespaces: true})
+	c.readReleases = inv.read
+
+	err := c.run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "incomplete: CRDs of nodewright/extras kept")
+}
+
+// A webhook Service that cannot be read leaves namespace deletion unchecked,
+// but the CRD list still shows the hold kept no CRD phase 3 would delete.
+func TestRunHoldingDualDriverReleaseWithUnreadableWebhookKeepsNoCRD(t *testing.T) {
+	f := newFixture(clusterObjects(), webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+	})
+	f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+	inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+		inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+	}}
+	c := f.cleaner(options{assumeYes: true, excludeCRD: []string{"dynamographdeployments"}})
+	c.readReleases = inv.read
+
+	err := c.run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs")
+	if strings.Contains(err.Error(), "CRDs of nodewright/extras kept") {
+		t.Errorf("error = %q, want no CRD kept by the hold", err)
 	}
 }
 

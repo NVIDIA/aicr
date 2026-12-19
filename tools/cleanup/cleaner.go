@@ -224,9 +224,9 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 
 	// The hold fails a run only for what it kept that the run would
 	// otherwise remove and, like skip, never fails --dry-run, which changes
-	// nothing.
+	// nothing. A failed CRD list cannot show that the hold kept no CRD.
 	var heldKept []string
-	if len(c.held) > 0 && !c.opts.keepCRDs && webhooks.crds > 0 {
+	if len(c.held) > 0 && !c.opts.keepCRDs && (webhooks.crds > 0 || !webhooks.listed) {
 		heldKept = append(heldKept, "CRDs")
 	}
 	if c.heldKeptNamespace {
@@ -767,10 +767,11 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 }
 
 // webhookCheck is what checkConversionWebhooks found for the kept CRDs: how
-// many phase 3 would otherwise delete, a conversion webhook whose Service is
-// gone, the namespaces serving a live one with the CRDs each serves, or the
-// error that kept it from checking one.
+// many phase 3 would otherwise delete (unknown when listed is false), a
+// conversion webhook whose Service is gone, the namespaces serving a live one
+// with the CRDs each serves, or the error that kept it from checking one.
 type webhookCheck struct {
+	listed  bool
 	crds    int
 	dead    bool
 	serving map[string][]string
@@ -788,13 +789,15 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
 		c.log.Warn("could not list CRDs to check the conversion webhooks of kept CRDs", "error", err)
 		return webhookCheck{err: err}
 	}
-	check := webhookCheck{serving: map[string][]string{}}
+	check := webhookCheck{listed: true, serving: map[string][]string{}}
+	for _, crd := range crds {
+		if !c.excludedCRD(crd.GetName()) {
+			check.crds++
+		}
+	}
 	for _, crd := range crds {
 		if ctx.Err() != nil {
 			return check
-		}
-		if !c.excludedCRD(crd.GetName()) {
-			check.crds++
 		}
 		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
 		if strategy != "Webhook" {

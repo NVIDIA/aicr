@@ -331,7 +331,11 @@ func TestRunWithBundleHoldsDualDriverRelease(t *testing.T) {
 					},
 				},
 				inventory.DeployerFlux: {
-					UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "gpu-operator")},
+					UnmatchedDualDriver: []inventory.UnprovenRecord{
+						dualDriverRecord("extras", "gpu-operator"),
+						// Outside the bundle, but the helm naming attributes it.
+						dualDriverRecord("nodewright", "nodewright"),
+					},
 				},
 			}}
 			c := f.cleaner(options{assumeYes: true})

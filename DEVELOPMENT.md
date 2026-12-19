@@ -913,19 +913,29 @@ installed after the list. With both `--keep-crds` and `--keep-namespaces`, it
 never does. Only releases in AICR
 namespaces, `aicr-validation` included, and outside `--exclude-ns`
 namespaces are held. `--bundle` holds them too, since phase 3 still deletes
-CRDs cluster-wide, and a release the bundle installed is never held. With
-both `--keep-crds` and `--keep-namespaces`, `--bundle` does not read the
-installed releases at all, since a hold could keep nothing the flags do not.
+CRDs cluster-wide. It owns only the bundle's releases, so there a release is
+held unless the bundle installed it or the inventory attributes it to a
+component. An attributed release outside the bundle is then like any other
+component release there: phase 3 deletes its CRDs (see
+[Limiting Cleanup to One Bundle](#limiting-cleanup-to-one-bundle)). With both `--keep-crds` and `--keep-namespaces`, `--bundle` does
+not read the installed releases at all, since a hold could keep nothing the
+flags do not.
 
 Reading the installed Helm releases under the helm or flux naming can fail.
 The read may then have missed a release cleanup must hold, so cleanup keeps
 every CRD, skips namespace deletion, keeps `aicr-validation`, and ends
 incomplete, with or without `--bundle` (which then reads only without both
-keep flags). A failed Argo CD read does not, since
-it reads Applications, not Helm release records. To remove a held release, reconcile its records to one
+keep flags). A failed Argo CD read keeps no CRD or namespace, since it
+reads Applications, not Helm release records, but without `--bundle` it
+still ends the run incomplete.
+
+To remove a held release without `--bundle`, reconcile its records to one
 storage driver and set `HELM_DRIVER` to match it (`secret` or `configmap`),
 then confirm that `--dry-run` selects the release for uninstall before
-running cleanup for real. See
+running cleanup for real. `--bundle` never uninstalls a release outside the
+bundle, so that check cannot pass there. Run it with `--keep-crds` instead,
+adding `--keep-namespaces` for a held release in `aicr-validation`, so the
+run keeps on purpose what the hold would keep. See
 [#4462](https://github.com/NVIDIA/aicr/issues/4462).
 
 ### Limiting Cleanup to One Bundle

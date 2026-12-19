@@ -72,8 +72,9 @@ var inventoryDeployers = []inventory.Deployer{inventory.DeployerHelm, inventory.
 // readInstalled sets c.held and, without --bundle, adds to c.owners every
 // Helm release the inventory attributes to a component under any naming, and
 // every release carrying the AICR stamp. Under --bundle ownership stays the
-// bundle's. Without --bundle, a naming whose read fails falls back to the
-// catalog names.
+// bundle's, and a release the inventory attributes to a component is only
+// exempt from the hold. Without --bundle, a naming whose read fails falls
+// back to the catalog names.
 func (c *cleaner) readInstalled(ctx context.Context) {
 	if c.readReleases == nil {
 		return
@@ -87,6 +88,7 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 	}
 	var stamped []inventory.Record
 	var dualDriver []inventory.UnprovenRecord
+	attributed := map[releaseKey]bool{}
 	var applications []string
 	for _, d := range inventoryDeployers {
 		if ctx.Err() != nil {
@@ -123,6 +125,11 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		}
 		dualDriver = append(dualDriver, got.UnmatchedDualDriver...)
 		if !widen {
+			for _, recs := range got.Components {
+				for _, rec := range recs {
+					attributed[recordKey(rec)] = true
+				}
+			}
 			continue
 		}
 		for _, component := range slices.Sorted(maps.Keys(got.Components)) {
@@ -152,7 +159,7 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		c.log.Info("recognized helm release by its AICR stamp", "release", rec.Name, "namespace", key.namespace)
 		c.owners.set(key, managedBy("", rec))
 	}
-	c.holdDualDriver(dualDriver)
+	c.holdDualDriver(dualDriver, attributed)
 	if len(applications) > 0 {
 		c.log.Warn("Argo CD Applications deploy AICR components and re-sync what cleanup removes, so delete them or their parent Application first",
 			"applications", applications)
@@ -162,15 +169,17 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 // holdDualDriver sets c.held to the releases among records that cleanup must
 // hold. Each naming lists a release it attributes to no component, so a
 // release named for a component is listed by every other naming. Only one
-// that c.owners does not own once every naming is read is held: phase 1
-// uninstalls an owned release or leaves it to the controller that manages
-// it, and a failed uninstall keeps its CRDs and namespace through
-// remainingFailedReleases instead.
-func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord) {
+// that c.owners does not own once every naming is read, and that attributed
+// does not hold, is held: phase 1 uninstalls an owned release or leaves it
+// to the controller that manages it, and a failed uninstall keeps its CRDs
+// and namespace through remainingFailedReleases instead. attributed holds
+// the releases a naming attributes to a component, which --bundle does not
+// own.
+func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord, attributed map[releaseKey]bool) {
 	var held []string
 	for _, rec := range records {
 		owned, _ := c.owners.owns(helmRelease{Name: rec.Name, Namespace: rec.Namespace})
-		if owned || !c.inRecordScope(rec.Namespace) {
+		if owned || attributed[releaseKey{rec.Name, rec.Namespace}] || !c.inRecordScope(rec.Namespace) {
 			continue
 		}
 		held = append(held, rec.Namespace+"/"+rec.Name)
@@ -181,6 +190,12 @@ func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord) {
 		ns, name, _ := strings.Cut(key, "/")
 		c.log.Warn("holding helm release, which has records under both helm storage drivers and matches no component, "+
 			"so cleanup cannot tell whether AICR installed it", "release", name, "namespace", ns)
+	}
+	// Said before the prompt: --dry-run uninstalls nothing, so it finds each
+	// conversion webhook live and cannot show what the kept CRDs cost.
+	if len(c.held) > 0 && !c.opts.keepCRDs {
+		c.log.Warn("keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; " +
+			"the run ends incomplete if there is one to keep, and skips namespace deletion if a kept CRD converts through a webhook an uninstalled release served")
 	}
 }
 
