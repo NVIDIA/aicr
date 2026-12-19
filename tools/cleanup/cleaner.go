@@ -119,12 +119,25 @@ type cleaner struct {
 	namespaces   []string   // sorted
 	owners       ownership
 	readReleases releaseReader // nil skips the inventory read
-	// readRecords and recordNamespaces serve only the check run when helm is
-	// not installed. recordNamespaces is sorted and, under --bundle, also
-	// holds the registry's namespaces, since phase 3 deletes CRDs
-	// cluster-wide.
-	readRecords       releaseReader
-	recordNamespaces  []string
+	// readRecords serves only the check run when helm is not installed.
+	// recordNamespaces are the namespaces whose release records that check
+	// counts and whose dual-driver releases cleanup holds. It is sorted and,
+	// under --bundle, also holds the registry's namespaces, since phase 3
+	// deletes CRDs cluster-wide.
+	readRecords      releaseReader
+	recordNamespaces []string
+	// held is the sorted namespace/name of each release cleanup holds: it has
+	// records under both helm storage drivers and nothing makes it AICR's, so
+	// cleanup cannot tell whether AICR installed it. Its CRDs and namespace
+	// are kept, as for a release whose uninstall failed.
+	held []string
+	// holdReadFailed reports that a read under a naming that reads Helm
+	// storage records failed, so a release cleanup must hold may be unheld.
+	// The run then keeps every CRD and namespace a held release could need.
+	holdReadFailed bool
+	// heldKeptNamespace reports that phase 2 or 4 kept a namespace it would
+	// otherwise delete because it holds a held release.
+	heldKeptNamespace bool
 	components        []inventory.Component
 	bundle            *bundleScope // nil without --bundle
 	namespaceWait     time.Duration
@@ -179,16 +192,12 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	failed := c.uninstallReleases(ctx, releases)
 	// Checked before phase 2, which can delete a namespace holding one.
 	remaining := c.remainingFailedReleases(ctx, failed)
-	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining)
+	// Decided before phase 2 too: deleting aicr-validation hangs on a kept
+	// CRD's dead webhook just as phase 4's namespaces do.
+	keepCRDs, deadWebhook := c.crdRetention(ctx, remaining)
+	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining, deadWebhook)
 	var deletedCRDs []string
-	var deadWebhook bool
-	switch {
-	case c.opts.keepCRDs:
-		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
-		c.warnDeadConversionWebhooks(ctx)
-	case len(remaining) > 0:
-		deadWebhook = c.warnDeadConversionWebhooks(ctx)
-	default:
+	if !keepCRDs {
 		deletedCRDs = c.deleteCRDs(ctx)
 	}
 	switch {
@@ -196,7 +205,10 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		c.log.Info("skipping namespace deletion", "flag", "--keep-namespaces")
 	case deadWebhook:
 		// Deleting a namespace would hang on the kept CRD's dead webhook.
-		c.skip("namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone", nil)
+		c.skip("namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone", nil)
+	case c.holdReadFailed:
+		c.log.Warn("skipping namespace deletion, since a failed helm release read may have hidden a release cleanup must hold in any of them")
+		c.skip("namespace deletion: "+holdReadFailedReason, nil)
 	case !releasesKnown:
 		c.log.Warn("skipping namespace deletion, since deleting a namespace with no helm release list could orphan releases in it")
 	default:
@@ -207,11 +219,21 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "cleanup interrupted")
 	}
 
-	incomplete := len(failed) > 0 || !left.empty() || len(c.skipped) > 0
+	// The hold fails a run only for what it kept that the run would
+	// otherwise remove and, like skip, never fails --dry-run, which changes
+	// nothing.
+	var heldKept []string
+	if len(c.held) > 0 && !c.opts.keepCRDs {
+		heldKept = append(heldKept, "CRDs")
+	}
+	if c.heldKeptNamespace {
+		heldKept = append(heldKept, "the namespaces")
+	}
+	incomplete := len(failed) > 0 || !left.empty() || len(c.skipped) > 0 || (len(heldKept) > 0 && !c.opts.dryRun)
 	if incomplete {
 		c.log.Warn("AICR cleanup incomplete, see the warnings above", "failedUninstalls", failed,
 			"stillTerminating", left.terminating, "notMarkedForDeletion", left.notMarked, "notConfirmedGone", left.unconfirmed,
-			"skipped", c.skipped)
+			"skipped", c.skipped, "heldReleases", c.held)
 	} else {
 		c.log.Info("AICR cleanup complete")
 	}
@@ -222,15 +244,37 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		c.driverGuidance()
 	}
 	if incomplete {
-		return errors.New(errors.ErrCodeInternal, incompleteSummary(failed, left, remaining, c.skipped))
+		return errors.New(errors.ErrCodeInternal, incompleteSummary(failed, left, remaining, c.held, heldKept, c.skipped))
 	}
 	return nil
 }
 
+// crdRetention reports whether phase 3 keeps every CRD: under --keep-crds, for
+// a release in remaining or c.held, or after a failed hold read. deadWebhook
+// reports that a CRD kept for any but --keep-crds converts through a webhook
+// whose Service is gone, so deleting a namespace would hang. Under --keep-crds
+// it only warns about such a CRD.
+func (c *cleaner) crdRetention(ctx context.Context, remaining []string) (keep, deadWebhook bool) {
+	switch {
+	case c.opts.keepCRDs:
+		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
+		c.warnDeadConversionWebhooks(ctx)
+		return true, false
+	case len(remaining) > 0 || len(c.held) > 0 || c.holdReadFailed:
+		if c.holdReadFailed {
+			c.log.Warn("skipping CRD deletion, since a failed helm release read may have hidden a release cleanup must hold")
+			c.skip("CRD deletion: "+holdReadFailedReason, nil)
+		}
+		return true, c.warnDeadConversionWebhooks(ctx)
+	}
+	return false, false
+}
+
 // incompleteSummary names the releases whose helm uninstall failed and the
 // objects not confirmed gone, names the failed releases whose CRDs and
-// namespaces were kept, and the work skipped.
-func incompleteSummary(failed []string, left leftovers, remaining, skipped []string) string {
+// namespaces were kept, the held releases with what the hold kept, heldKept,
+// and the work skipped.
+func incompleteSummary(failed []string, left leftovers, remaining, held, heldKept, skipped []string) string {
 	var parts []string
 	if len(failed) > 0 {
 		parts = append(parts, "helm uninstall failed for "+strings.Join(failed, ", "))
@@ -238,6 +282,11 @@ func incompleteSummary(failed []string, left leftovers, remaining, skipped []str
 	if len(remaining) > 0 {
 		parts = append(parts, "CRDs and the namespaces of "+strings.Join(remaining, ", ")+
 			" kept, since those releases may still be installed")
+	}
+	if len(held) > 0 && len(heldKept) > 0 {
+		parts = append(parts, strings.Join(heldKept, " and ")+" of "+strings.Join(held, ", ")+
+			" kept, since cleanup cannot tell whether AICR installed those releases, "+
+			"which have records under both helm storage drivers")
 	}
 	for _, l := range []struct {
 		label   string
@@ -318,6 +367,10 @@ func (c *cleaner) skip(what string, err error) {
 	c.skipped = append(c.skipped, reason)
 }
 
+// holdReadFailedReason is why a failed read under a naming that reads Helm
+// storage records skips work.
+const holdReadFailedReason = "a failed helm release read may have hidden a release cleanup must hold"
+
 // transientCode returns the code err reports when it is ErrCodeTimeout or
 // ErrCodeUnavailable, so a retryable failure keeps its exit code, and
 // ErrCodeInternal otherwise.
@@ -331,11 +384,11 @@ func transientCode(err error) errors.ErrorCode {
 }
 
 // checkNoReleaseRecords stops cleanup when helm is not installed but the
-// cluster holds release records phase 1 would uninstall, since phase 3 would
-// then delete their CRDs. It also stops when it cannot read the records.
-// Under --dry-run it only warns.
+// cluster holds release records phase 1 would uninstall, or releases cleanup
+// would hold, since phase 3 would then delete their CRDs. It also stops when
+// it cannot read the records. Under --dry-run it only warns.
 func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
-	found, err := c.releaseRecords(ctx)
+	owned, held, err := c.releaseRecords(ctx)
 	switch {
 	case err != nil:
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -348,52 +401,77 @@ func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
 		return errors.Wrap(reportedCode(err),
 			"helm is not installed and the cluster could not be checked for AICR helm releases, "+
 				"so cleanup stopped before changing the cluster. Install helm and retry", err)
-	case len(found) == 0:
+	case len(owned) == 0 && len(held) == 0:
 		return nil
 	case c.opts.dryRun:
-		c.log.Warn("helm is not installed, so these AICR helm releases would stay installed", "releases", found)
+		if len(owned) > 0 {
+			c.log.Warn("helm is not installed, so these AICR helm releases would stay installed", "releases", owned)
+		}
+		if len(held) > 0 {
+			c.log.Warn("helm is not installed, so these helm releases, which AICR may have installed, would stay installed",
+				"releases", held)
+		}
 		return nil
 	}
-	named := found
+	var found []string
+	if len(owned) > 0 {
+		found = append(found, fmt.Sprintf("%d AICR helm releases (%s)", len(owned), someReleases(owned)))
+	}
+	if len(held) > 0 {
+		found = append(found, fmt.Sprintf("%d helm releases with records under both storage drivers, "+
+			"which AICR may have installed (%s)", len(held), someReleases(held)))
+	}
+	return errors.New(errors.ErrCodeUnavailable, "helm is not installed, but the cluster holds "+strings.Join(found, " and ")+
+		", so cleanup stopped before changing the cluster. Install helm and retry")
+}
+
+// someReleases joins releases, naming at most
+// defaults.ClusterCleanupNamedReleasesLimit of them.
+func someReleases(releases []string) string {
+	named := releases
 	if len(named) > defaults.ClusterCleanupNamedReleasesLimit {
 		named = append(slices.Clone(named[:defaults.ClusterCleanupNamedReleasesLimit]),
-			fmt.Sprintf("and %d more", len(found)-defaults.ClusterCleanupNamedReleasesLimit))
+			fmt.Sprintf("and %d more", len(releases)-defaults.ClusterCleanupNamedReleasesLimit))
 	}
-	return errors.New(errors.ErrCodeUnavailable, fmt.Sprintf(
-		"helm is not installed, but the cluster holds %d AICR helm releases (%s), "+
-			"so cleanup stopped before changing the cluster. Install helm and retry",
-		len(found), strings.Join(named, ", ")))
+	return strings.Join(named, ", ")
 }
 
 // releaseRecords reads the cluster's Helm release records, as helm is not
-// installed, and returns the namespace/name of each AICR release that
-// deleting CRDs would strand: a record under the Helm naming, or one carrying
-// the AICR stamp, in one of recordNamespaces, not excluded, not left to Flux,
-// and not left by helm uninstall --keep-history, which holds nothing
-// installed.
-func (c *cleaner) releaseRecords(ctx context.Context) ([]string, error) {
+// installed. owned is the namespace/name of each AICR release that deleting
+// CRDs would strand: a record under the Helm naming, or one carrying the AICR
+// stamp, in one of recordNamespaces, not excluded, not left to Flux, and not
+// left by helm uninstall --keep-history, which holds nothing installed. held
+// is each release cleanup would hold in those namespaces. A held release's
+// status is never read, so a history left by --keep-history cannot be told
+// from a live release, and it is returned.
+func (c *cleaner) releaseRecords(ctx context.Context) (owned, held []string, err error) {
 	if c.readRecords == nil {
-		return nil, errors.New(errors.ErrCodeUnavailable, "no helm release record reader")
+		return nil, nil, errors.New(errors.ErrCodeUnavailable, "no helm release record reader")
 	}
 	got, err := c.readRecords(ctx, inventory.Options{Deployer: inventory.DeployerHelm, Components: c.components})
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "read helm release records")
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "read helm release records")
 	}
 	records := slices.Clone(got.Stamped)
 	for _, component := range slices.Sorted(maps.Keys(got.Components)) {
 		records = append(records, got.Components[component]...)
 	}
-	var found []string
 	for _, rec := range records {
 		ns := rec.InstallNamespace
-		_, inScope := slices.BinarySearch(c.recordNamespaces, ns)
-		if rec.Status == helmStatusUninstalled || managedBy(inventory.DeployerHelm, rec) != "" || c.excludedNS(ns) || !inScope {
+		if rec.Status == helmStatusUninstalled || managedBy(inventory.DeployerHelm, rec) != "" || !c.inRecordScope(ns) {
 			continue
 		}
-		found = append(found, ns+"/"+rec.Name)
+		owned = append(owned, ns+"/"+rec.Name)
 	}
-	slices.Sort(found)
-	return slices.Compact(found), nil
+	for _, rec := range got.UnmatchedDualDriver {
+		if c.inRecordScope(rec.Namespace) {
+			held = append(held, rec.Namespace+"/"+rec.Name)
+		}
+	}
+	slices.Sort(owned)
+	// One naming lists each held release once.
+	slices.Sort(held)
+	return slices.Compact(owned), held, nil
 }
 
 // reportExclusions logs the fences and warns on a half-fenced install.
@@ -414,6 +492,13 @@ func (c *cleaner) reportExclusions() {
 	if crd && !ns {
 		c.log.Warn("--exclude-crd given without --exclude-ns, so the install's releases and namespace are still deleted")
 	}
+}
+
+// inRecordScope reports whether a release record stored in ns can hold
+// cleanup back: ns is one of recordNamespaces and not excluded.
+func (c *cleaner) inRecordScope(ns string) bool {
+	_, found := slices.BinarySearch(c.recordNamespaces, ns)
+	return found && !c.excludedNS(ns)
 }
 
 func (c *cleaner) excludedNS(ns string) bool {
@@ -939,6 +1024,11 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 		ns, name, _ := strings.Cut(key, "/")
 		failedIn[ns] = append(failedIn[ns], name)
 	}
+	heldIn := map[string][]string{}
+	for _, key := range c.held {
+		ns, name, _ := strings.Cut(key, "/")
+		heldIn[ns] = append(heldIn[ns], name)
+	}
 	for _, rel := range releases {
 		owned, managedBy := c.owners.owns(rel)
 		switch {
@@ -963,6 +1053,10 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 		switch {
 		case c.excludedNS(ns):
 			c.log.Info("skipping excluded namespace", "namespace", ns)
+		// helm list reports a held release as one AICR does not own.
+		case len(heldIn[ns]) > 0:
+			c.heldKeptNamespace = true
+			c.log.Warn("keeping namespace that holds helm releases cleanup holds", "namespace", ns, "releases", heldIn[ns])
 		case len(foreign[ns]) > 0:
 			c.log.Info("keeping namespace that holds helm releases AICR does not own", "namespace", ns, "releases", foreign[ns])
 		case len(failedIn[ns]) > 0:

@@ -374,19 +374,30 @@ func TestRunWithoutHelm(t *testing.T) {
 			inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": recs}},
 		}}
 	}
-	many := records()
+	held := func(recs ...inventory.UnprovenRecord) *fakeInventory {
+		return &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {UnmatchedDualDriver: recs},
+		}}
+	}
+	many, manyHeld := records(), held()
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 		rec := helmRecord(name, "gpu-operator")
 		many.results[inventory.DeployerHelm].Components["gpu-operator"] = append(
 			many.results[inventory.DeployerHelm].Components["gpu-operator"], rec)
+		// Prepended, so the reader's order is not the sorted one.
+		manyHeld.results[inventory.DeployerHelm] = inventory.Releases{UnmatchedDualDriver: append(
+			[]inventory.UnprovenRecord{dualDriverRecord(name, "gpu-operator")},
+			manyHeld.results[inventory.DeployerHelm].UnmatchedDualDriver...)}
 	}
+	const dryRunHeld = `msg="helm is not installed, so these helm releases, which AICR may have installed, would stay installed" dryRun=true`
 	tests := []struct {
 		name       string
 		opts       options
-		inv        *fakeInventory // nil leaves the reader unset, as --bundle does
+		inv        *fakeInventory // nil leaves readRecords unset
 		wantCode   errors.ErrorCode
 		wantErr    string
 		wantOutput []string
+		wantAbsent []string
 	}{
 		{
 			name:       "no release records proceeds",
@@ -419,6 +430,54 @@ func TestRunWithoutHelm(t *testing.T) {
 			}},
 			wantCode: errors.ErrCodeUnavailable,
 			wantErr:  "(nodewright/extras)",
+		},
+		{
+			// Its status is never read, so a history helm uninstall
+			// --keep-history left cannot be told from a live release.
+			name: "a held dual-driver release stops cleanup",
+			opts: options{assumeYes: true},
+			inv: &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {
+					Components:          map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", "gpu-operator")}},
+					UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "gpu-operator")},
+				},
+			}},
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr: "holds 1 AICR helm releases (gpu-operator/gpu-operator) and 1 helm releases with records under both " +
+				"storage drivers, which AICR may have installed (gpu-operator/extras), so cleanup stopped",
+		},
+		{
+			name:     "only held dual-driver releases are not called AICR's",
+			opts:     options{assumeYes: true},
+			inv:      held(dualDriverRecord("extras", "gpu-operator")),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "the cluster holds 1 helm releases with records under both storage drivers, which AICR may have installed (gpu-operator/extras)",
+		},
+		{
+			name:     "many held dual-driver releases are summarized",
+			opts:     options{assumeYes: true},
+			inv:      manyHeld,
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr: "the cluster holds 7 helm releases with records under both storage drivers, which AICR may have installed " +
+				"(gpu-operator/a, gpu-operator/b, gpu-operator/c, gpu-operator/d, gpu-operator/e, and 2 more)",
+		},
+		{
+			name:       "dry run reports held dual-driver releases apart",
+			opts:       options{dryRun: true},
+			inv:        held(dualDriverRecord("extras", "gpu-operator")),
+			wantOutput: []string{dryRunHeld + " releases=[gpu-operator/extras]"},
+			wantAbsent: []string{"so these AICR helm releases would stay installed"},
+		},
+		{
+			name: "held dual-driver releases cleanup would skip proceed",
+			opts: options{assumeYes: true, excludeNS: []string{"skyhook"}},
+			inv: &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "skyhook"), // excluded namespace
+					dualDriverRecord("extras", "default"), // namespace AICR does not own
+				}},
+			}},
+			wantOutput: []string{helmMissing, `msg="AICR cleanup complete"`},
 		},
 		{
 			name:     "many release records are summarized",
@@ -459,6 +518,7 @@ func TestRunWithoutHelm(t *testing.T) {
 			opts:       options{dryRun: true},
 			inv:        records(helmRecord("gpu-operator", "gpu-operator")),
 			wantOutput: []string{`msg="helm is not installed, so these AICR helm releases would stay installed" dryRun=true releases=[gpu-operator/gpu-operator]`},
+			wantAbsent: []string{dryRunHeld},
 		},
 		{
 			name:       "dry run reports a failed read",
@@ -497,6 +557,11 @@ func TestRunWithoutHelm(t *testing.T) {
 				}
 			}
 			f.wantOutput(t, tt.wantOutput...)
+			for _, line := range tt.wantAbsent {
+				if strings.Contains(f.out.String(), line) {
+					t.Errorf("output has %q\noutput:\n%s", line, f.out.String())
+				}
+			}
 		})
 	}
 }
@@ -974,21 +1039,25 @@ func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 }
 
 // Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
-// skips namespace deletion, which would otherwise hang Terminating.
+// skips namespace deletion, which would otherwise hang Terminating, in phase
+// 2 as in phase 4.
 func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
-	f := newFixture(nil, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator")},
+		webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	f.helm.releases = clusterReleases()
 	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
 
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal,
-		"skipped: namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone")
+		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
 	for _, a := range f.kube.Actions() {
 		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
 			t.Errorf("deleted namespace %q behind a dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
 		}
 	}
+	f.wantOutput(t, `level=WARN msg="keeping namespace, since a kept CRD converts through a webhook whose Service is gone, `+
+		`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
 }
 
 // A failed release in defaults.ValidationNamespace, which a --data overlay
@@ -1041,6 +1110,8 @@ func TestIncompleteSummary(t *testing.T) {
 		failed    []string
 		left      leftovers
 		remaining []string
+		held      []string
+		heldKept  []string
 		skipped   []string
 		want      string
 	}{
@@ -1050,6 +1121,23 @@ func TestIncompleteSummary(t *testing.T) {
 			remaining: []string{"gpu-operator/gpu-operator"},
 			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
 				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed",
+		},
+		{
+			name:      "held release beside a failed uninstall",
+			failed:    []string{"gpu-operator/gpu-operator"},
+			remaining: []string{"gpu-operator/gpu-operator"},
+			held:      []string{"nodewright/extras", "skyhook/extras"},
+			heldKept:  []string{"CRDs", "the namespaces"},
+			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
+				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed; " +
+				"CRDs and the namespaces of nodewright/extras, skyhook/extras kept, since cleanup cannot tell whether AICR " +
+				"installed those releases, which have records under both helm storage drivers",
+		},
+		{
+			name:    "held release whose hold kept nothing",
+			held:    []string{"nodewright/extras"},
+			skipped: []string{"CRD deletion: listing CRDs failed (timeout)"},
+			want:    "cleanup incomplete: skipped: CRD deletion: listing CRDs failed (timeout)",
 		},
 		{
 			name: "each leftover state has its own label",
@@ -1068,7 +1156,7 @@ func TestIncompleteSummary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.skipped); got != tt.want {
+			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.held, tt.heldKept, tt.skipped); got != tt.want {
 				t.Errorf("incompleteSummary() = %q, want %q", got, tt.want)
 			}
 		})
@@ -1371,7 +1459,7 @@ func TestRemoveValidatorArtifactsRecordsFailedDelete(t *testing.T) {
 			})
 			c := f.cleaner(options{assumeYes: true})
 
-			c.removeValidatorArtifacts(context.Background(), nil)
+			c.removeValidatorArtifacts(context.Background(), nil, false)
 
 			if !slices.Equal(c.skipped, []string{tt.want}) {
 				t.Errorf("skipped = %q, want [%q]", c.skipped, tt.want)
@@ -1415,7 +1503,7 @@ func TestRemoveValidatorArtifacts(t *testing.T) {
 		object(rbac, "RoleBinding", agentNS, "aicr", map[string]string{k8slabels.Component: k8slabels.ValueAgentRBAC}),
 	)
 
-	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background(), nil)
+	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background(), nil, false)
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1475,7 +1563,7 @@ func TestRemoveValidatorArtifactsKeepNamespacesSweepsValidationRuns(t *testing.T
 		object(rbac, "RoleBinding", "team-agent-sa", grantRBAC),
 	)
 
-	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil)
+	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil, false)
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1516,7 +1604,7 @@ func TestRemoveValidatorArtifactsProtectsValidationNamespace(t *testing.T) {
 			f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace)})
 			tt.opts.assumeYes = true
 
-			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background(), nil)
+			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background(), nil, false)
 
 			if !f.namespaceExists(t, defaults.ValidationNamespace) {
 				t.Errorf("namespace %s was deleted", defaults.ValidationNamespace)
