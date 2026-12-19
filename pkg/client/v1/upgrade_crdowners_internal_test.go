@@ -1179,6 +1179,10 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 	t.Parallel()
 
 	fails := []byte("{{ fail \"not configured\" }}\n")
+	// helm-controller fails a field read through a missing key; a render
+	// that dropped the block would read as installing no CRD.
+	missingKey := []byte("{{- if .Values.absent.crds.enabled }}\n" + string(crdManifest("gated.example.io")) +
+		"{{- end }}\n")
 	nameless := []byte("{{- /* rendered */ -}}\napiVersion: apiextensions.k8s.io/v1\n" +
 		"kind: CustomResourceDefinition\nmetadata:\n  labels: {}\n")
 	tests := []struct {
@@ -1202,6 +1206,8 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		{name: "recipe component without a namespace", file: crdManifest("widgets.example.io"),
 			namespace: `""`, wantReason: "bundle's Flux namespace", gaps: 2},
 		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release", gaps: 1},
+		{name: "bundle reading through a missing key", file: missingKey, bundled: true,
+			wantReason: "do not render with release", gaps: 1},
 		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name",
 			gaps: 1},
 		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,

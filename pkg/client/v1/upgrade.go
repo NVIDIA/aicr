@@ -647,12 +647,13 @@ func fluxRenderInput(dir string, release *bundleinfo.Release, component string) 
 			fmt.Sprintf("failed to parse the Chart.yaml of release %s", release.Name), err)
 	}
 	return &manifest.RenderInput{
-		ComponentName: component,
-		Namespace:     release.Namespace,
-		ChartName:     chart.Name,
-		ChartVersion:  chart.Version,
-		RootValues:    values,
-		SprigDefault:  true,
+		ComponentName:  component,
+		Namespace:      release.Namespace,
+		ChartName:      chart.Name,
+		ChartVersion:   chart.Version,
+		RootValues:     values,
+		SprigDefault:   true,
+		HelmMissingKey: true,
 	}, "", nil
 }
 

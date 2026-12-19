@@ -417,17 +417,21 @@ func TestRenderOmitEmptyValues(t *testing.T) {
 	tests := []struct {
 		name   string
 		values map[string]any
+		root   map[string]any
 		omit   bool
 		want   string
 	}{
 		{name: "empty values keep the component key", want: "set"},
 		{name: "empty values omitted", omit: true, want: "empty"},
 		{name: "values kept when omitting", values: map[string]any{"on": true}, omit: true, want: "set"},
+		{name: "empty root values replace the values", values: map[string]any{"on": true},
+			root: map[string]any{}, want: "empty"},
+		{name: "root values not omitted", root: map[string]any{"on": true}, omit: true, want: "set"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values,
-				OmitEmptyValues: tt.omit})
+				RootValues: tt.root, OmitEmptyValues: tt.omit})
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
