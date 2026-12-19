@@ -727,7 +727,7 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			t.Errorf("unknown service should return nil, got ns=%v tols=%v", ns, tols)
 		}
 	})
-	for _, service := range []recipe.CriteriaServiceType{recipe.CriteriaServiceAny, recipe.CriteriaServiceMK8s} {
+	for _, service := range []recipe.CriteriaServiceType{recipe.CriteriaServiceAny, recipe.CriteriaServiceMK8s, recipe.CriteriaServiceNKP} {
 		t.Run(string(service)+" service returns nil", func(t *testing.T) {
 			ns, tols, err := platformWorkerScheduling(service, "", nil)
 			if err != nil {
