@@ -18,6 +18,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
 	"aicr.run/pkg/inventory"
 )
@@ -68,26 +69,67 @@ type releaseReader func(context.Context, inventory.Options) (inventory.Releases,
 // is read before flux, so its match decides a release both namings claim.
 var inventoryDeployers = []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux, inventory.DeployerArgoCD}
 
-// readInstalled adds to c.owners every Helm release the inventory attributes
-// to a component under any naming, and every release carrying the AICR stamp.
-// A naming whose read fails falls back to the catalog names.
+// readInstalled sets c.held and, without --bundle, adds to c.owners every
+// Helm release the inventory attributes to a component under any naming, and
+// every release carrying the AICR stamp. Under --bundle ownership stays the
+// bundle's, and a release the inventory attributes to a component is only
+// exempt from the hold. Without --bundle, a naming whose read fails falls
+// back to the catalog names.
 func (c *cleaner) readInstalled(ctx context.Context) {
 	if c.readReleases == nil {
 		return
 	}
+	widen := c.bundle == nil
+	// Under --bundle the read only finds releases to hold, and with both keep
+	// flags a hold keeps nothing the flags do not, so a read that fails would
+	// leave the run incomplete for nothing.
+	if !widen && c.opts.keepCRDs && c.opts.keepNamespaces {
+		return
+	}
 	var stamped []inventory.Record
+	var dualDriver []inventory.UnprovenRecord
+	attributed := map[releaseKey]bool{}
 	var applications []string
 	for _, d := range inventoryDeployers {
 		if ctx.Err() != nil {
 			return
 		}
+		// Only the helm and flux namings read Helm storage records, where a
+		// dual-driver release lives; argocd reads Applications. So under
+		// --bundle, which reads only to hold such releases, an Argo CD read
+		// is never made: its failure would leave the run incomplete for
+		// nothing.
+		if !widen && d == inventory.DeployerArgoCD {
+			continue
+		}
 		got, err := c.readReleases(ctx, inventory.Options{Deployer: d, Components: c.components})
 		if err != nil {
-			c.log.Warn("could not read installed releases, so only release names from the catalog are recognized",
-				"naming", d, "error", err)
-			// A stamped release outside the catalog then goes unrecognized,
-			// so phase 1 skips it while phase 3 may delete its CRDs.
-			c.skip("ownership read under "+string(d)+" naming", err)
+			// A failed read under a naming that reads Helm storage records may
+			// have hidden a release cleanup must hold, so the run keeps every
+			// CRD and namespace a held release could need. A failed argocd
+			// read cannot hide one. Without --bundle, a stamped release
+			// outside the catalog also goes unrecognized, so phase 1 skips it.
+			if d != inventory.DeployerArgoCD {
+				c.holdReadFailed = true
+			}
+			if widen {
+				c.log.Warn("could not read installed releases, so only release names from the catalog are recognized",
+					"naming", d, "error", err)
+				c.skip("ownership read under "+string(d)+" naming", err)
+			} else {
+				c.log.Warn("could not read installed releases, so a release cleanup must hold may go unheld and lose its CRDs",
+					"naming", d, "error", err)
+				c.skip("dual-driver release read under "+string(d)+" naming", err)
+			}
+			continue
+		}
+		dualDriver = append(dualDriver, got.UnmatchedDualDriver...)
+		if !widen {
+			for _, recs := range got.Components {
+				for _, rec := range recs {
+					attributed[recordKey(rec)] = true
+				}
+			}
 			continue
 		}
 		for _, component := range slices.Sorted(maps.Keys(got.Components)) {
@@ -117,9 +159,44 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		c.log.Info("recognized helm release by its AICR stamp", "release", rec.Name, "namespace", key.namespace)
 		c.owners.set(key, managedBy("", rec))
 	}
+	c.holdDualDriver(dualDriver, attributed)
 	if len(applications) > 0 {
 		c.log.Warn("Argo CD Applications deploy AICR components and re-sync what cleanup removes, so delete them or their parent Application first",
 			"applications", applications)
+	}
+}
+
+// holdDualDriver sets c.held to the releases among records that cleanup must
+// hold. Each naming lists a release it attributes to no component, so a
+// release named for a component is listed by every other naming. Only one
+// that c.owners does not own once every naming is read, and that attributed
+// does not hold, is held: phase 1 uninstalls an owned release or leaves it
+// to the controller that manages it, and a failed uninstall keeps its CRDs
+// and namespace through remainingFailedReleases instead. attributed holds
+// the releases a naming attributes to a component, which --bundle does not
+// own.
+func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord, attributed map[releaseKey]bool) {
+	var held []string
+	for _, rec := range records {
+		owned, _ := c.owners.owns(helmRelease{Name: rec.Name, Namespace: rec.Namespace})
+		if owned || attributed[releaseKey{rec.Name, rec.Namespace}] || !c.inRecordScope(rec.Namespace) {
+			continue
+		}
+		held = append(held, rec.Namespace+"/"+rec.Name)
+	}
+	slices.Sort(held)
+	c.held = slices.Compact(held)
+	for _, key := range c.held {
+		ns, name, _ := strings.Cut(key, "/")
+		c.log.Warn("holding helm release, which has records under both helm storage drivers and matches no component, "+
+			"so cleanup cannot tell whether AICR installed it", "release", name, "namespace", ns)
+	}
+	// Said before the prompt, since --dry-run never ends incomplete.
+	// warnUninstalledWebhooks warns about a kept CRD whose webhook phase 1
+	// removes.
+	if len(c.held) > 0 && !c.opts.keepCRDs {
+		c.log.Warn("keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; " +
+			"the run ends incomplete if there is one to keep")
 	}
 }
 

@@ -65,6 +65,7 @@ type fakeHelm struct {
 	// fails, as helm does when it fails after deleting the record.
 	purgeOnFailure bool
 	uninstalled    []string
+	onUninstall    func(helmRelease) // called on each successful uninstall
 }
 
 func (f *fakeHelm) list(context.Context) ([]helmRelease, error) {
@@ -87,6 +88,9 @@ func (f *fakeHelm) uninstall(_ context.Context, rel helmRelease) error {
 		return err
 	}
 	f.uninstalled = append(f.uninstalled, key)
+	if f.onUninstall != nil {
+		f.onUninstall(rel)
+	}
 	return nil
 }
 
@@ -374,19 +378,30 @@ func TestRunWithoutHelm(t *testing.T) {
 			inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": recs}},
 		}}
 	}
-	many := records()
+	held := func(recs ...inventory.UnprovenRecord) *fakeInventory {
+		return &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {UnmatchedDualDriver: recs},
+		}}
+	}
+	many, manyHeld := records(), held()
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 		rec := helmRecord(name, "gpu-operator")
 		many.results[inventory.DeployerHelm].Components["gpu-operator"] = append(
 			many.results[inventory.DeployerHelm].Components["gpu-operator"], rec)
+		// Prepended, so the reader's order is not the sorted one.
+		manyHeld.results[inventory.DeployerHelm] = inventory.Releases{UnmatchedDualDriver: append(
+			[]inventory.UnprovenRecord{dualDriverRecord(name, "gpu-operator")},
+			manyHeld.results[inventory.DeployerHelm].UnmatchedDualDriver...)}
 	}
+	const dryRunHeld = `msg="helm is not installed, so these helm releases, which AICR may have installed, would stay installed" dryRun=true`
 	tests := []struct {
 		name       string
 		opts       options
-		inv        *fakeInventory // nil leaves the reader unset, as --bundle does
+		inv        *fakeInventory // nil leaves readRecords unset
 		wantCode   errors.ErrorCode
 		wantErr    string
 		wantOutput []string
+		wantAbsent []string
 	}{
 		{
 			name:       "no release records proceeds",
@@ -419,6 +434,54 @@ func TestRunWithoutHelm(t *testing.T) {
 			}},
 			wantCode: errors.ErrCodeUnavailable,
 			wantErr:  "(nodewright/extras)",
+		},
+		{
+			// Its status is never read, so a history helm uninstall
+			// --keep-history left cannot be told from a live release.
+			name: "a held dual-driver release stops cleanup",
+			opts: options{assumeYes: true},
+			inv: &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {
+					Components:          map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", "gpu-operator")}},
+					UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "gpu-operator")},
+				},
+			}},
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr: "holds 1 AICR helm releases (gpu-operator/gpu-operator) and 1 helm releases with records under both " +
+				"storage drivers, which AICR may have installed (gpu-operator/extras), so cleanup stopped",
+		},
+		{
+			name:     "only held dual-driver releases are not called AICR's",
+			opts:     options{assumeYes: true},
+			inv:      held(dualDriverRecord("extras", "gpu-operator")),
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr:  "the cluster holds 1 helm releases with records under both storage drivers, which AICR may have installed (gpu-operator/extras)",
+		},
+		{
+			name:     "many held dual-driver releases are summarized",
+			opts:     options{assumeYes: true},
+			inv:      manyHeld,
+			wantCode: errors.ErrCodeUnavailable,
+			wantErr: "the cluster holds 7 helm releases with records under both storage drivers, which AICR may have installed " +
+				"(gpu-operator/a, gpu-operator/b, gpu-operator/c, gpu-operator/d, gpu-operator/e, and 2 more)",
+		},
+		{
+			name:       "dry run reports held dual-driver releases apart",
+			opts:       options{dryRun: true},
+			inv:        held(dualDriverRecord("extras", "gpu-operator")),
+			wantOutput: []string{dryRunHeld + " releases=[gpu-operator/extras]"},
+			wantAbsent: []string{"so these AICR helm releases would stay installed"},
+		},
+		{
+			name: "held dual-driver releases cleanup would skip proceed",
+			opts: options{assumeYes: true, excludeNS: []string{"skyhook"}},
+			inv: &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "skyhook"), // excluded namespace
+					dualDriverRecord("extras", "default"), // namespace AICR does not own
+				}},
+			}},
+			wantOutput: []string{helmMissing, `msg="AICR cleanup complete"`},
 		},
 		{
 			name:     "many release records are summarized",
@@ -459,6 +522,7 @@ func TestRunWithoutHelm(t *testing.T) {
 			opts:       options{dryRun: true},
 			inv:        records(helmRecord("gpu-operator", "gpu-operator")),
 			wantOutput: []string{`msg="helm is not installed, so these AICR helm releases would stay installed" dryRun=true releases=[gpu-operator/gpu-operator]`},
+			wantAbsent: []string{dryRunHeld},
 		},
 		{
 			name:       "dry run reports a failed read",
@@ -497,6 +561,11 @@ func TestRunWithoutHelm(t *testing.T) {
 				}
 			}
 			f.wantOutput(t, tt.wantOutput...)
+			for _, line := range tt.wantAbsent {
+				if strings.Contains(f.out.String(), line) {
+					t.Errorf("output has %q\noutput:\n%s", line, f.out.String())
+				}
+			}
 		})
 	}
 }
@@ -974,20 +1043,448 @@ func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 }
 
 // Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
-// skips namespace deletion, which would otherwise hang Terminating.
-func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
-	f := newFixture(nil, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+// skips namespace deletion, which would otherwise hang Terminating, in phase
+// 2 as in phase 4.
+// A namespace serving a kept CRD's conversion webhook is kept, by phase 2 or
+// phase 4, since deleting it would leave the CRD's webhook dead and later
+// namespace deletions hanging.
+func TestRunKeepsNamespaceServingKeptCRDWebhook(t *testing.T) {
+	tests := []struct {
+		name      string
+		serviceNS string
+		wantKept  string
+		wantGone  string
+		wantLine  string
+	}{
+		{
+			name:      "aicr-validation, which phase 2 deletes",
+			serviceNS: defaults.ValidationNamespace,
+			wantKept:  defaults.ValidationNamespace,
+			wantGone:  "skyhook",
+			wantLine: `msg="keeping namespace that serves a kept CRD's conversion webhook, removing its aicr validate objects" ` +
+				`namespace=` + defaults.ValidationNamespace + ` crds=[dynamographdeployments.nvidia.com]`,
+		},
+		{
+			name:      "a namespace phase 4 deletes",
+			serviceNS: "skyhook",
+			wantKept:  "skyhook",
+			wantGone:  defaults.ValidationNamespace,
+			wantLine:  `msg="keeping namespace that serves a kept CRD's conversion webhook" namespace=skyhook crds=[dynamographdeployments.nvidia.com]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			if err := unstructured.SetNestedField(webhook.Object, tt.serviceNS,
+				"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixture([]runtime.Object{
+				namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+				&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: tt.serviceNS}},
+			}, webhook)
+			f.helm.releases = clusterReleases()
+			f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+			err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+			errorstest.WantError(t, err, errors.ErrCodeInternal, "helm uninstall failed for gpu-operator/gpu-operator")
+			if strings.Contains(err.Error(), "skipped: namespace deletion") {
+				t.Errorf("run() error = %v, want namespace deletion not skipped", err)
+			}
+			if !f.namespaceExists(t, tt.wantKept) {
+				t.Errorf("namespace %s, which serves the kept CRD's conversion webhook, was deleted", tt.wantKept)
+			}
+			if f.namespaceExists(t, tt.wantGone) {
+				t.Errorf("namespace %s was kept", tt.wantGone)
+			}
+			f.wantOutput(t, tt.wantLine)
+		})
+	}
+}
+
+// A kept CRD's conversion webhook that cleanup cannot check, because the CRDs
+// cannot be listed or its Service cannot be read, may be dead, so no
+// namespace is deleted.
+func TestRunSkipsNamespaceDeletionWhenWebhookCheckFails(t *testing.T) {
+	tests := []struct {
+		name     string
+		react    func(*fixture)
+		wantErr  string
+		wantLine string
+	}{
+		{
+			name: "CRD list fails",
+			react: func(f *fixture) {
+				f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs (",
+			wantLine: `level=WARN msg="keeping namespace, since the conversion webhooks of kept CRDs could not be checked, ` +
+				`removing its aicr validate objects" namespace=` + defaults.ValidationNamespace,
+		},
+		{
+			name: "Service namespace read forbidden",
+			react: func(f *fixture) {
+				svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}}
+				if _, err := f.kube.CoreV1().Services("dynamo-system").Create(context.Background(), svc, metav1.CreateOptions{}); err != nil {
+					t.Fatalf("create service: %v", err)
+				}
+				f.kube.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "dynamo-system", nil)
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs (",
+		},
+		{
+			name: "Service read forbidden",
+			react: func(f *fixture) {
+				f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs (",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook")},
+				webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+			f.helm.releases = clusterReleases()
+			f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+			tt.react(f)
+
+			err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			for _, a := range f.kube.Actions() {
+				if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+					t.Errorf("deleted namespace %q with the kept CRDs' conversion webhooks unchecked", a.(k8stesting.DeleteAction).GetName())
+				}
+			}
+			if tt.wantLine != "" {
+				f.wantOutput(t, tt.wantLine)
+			}
+		})
+	}
+}
+
+// A webhook Service still readable in a namespace being deleted goes once
+// the namespace finishes terminating, so its webhook counts as dead.
+func TestRunSkipsNamespaceDeletionBehindWebhookInTerminatingNamespace(t *testing.T) {
+	deleting := namespace("dynamo-system")
+	now := metav1.Now()
+	deleting.DeletionTimestamp = &now
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"), deleting,
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
+	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	f.helm.releases = clusterReleases()
 	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
 
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal,
-		"skipped: namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone")
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
+	for _, a := range f.kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+			t.Errorf("deleted namespace %q behind a webhook whose Service is going", a.(k8stesting.DeleteAction).GetName())
+		}
+	}
+	f.wantOutput(t, `msg="kept CRD converts through a webhook whose Service is in a namespace being deleted`)
+}
+
+// A conversion Service whose namespace object is gone is going too.
+func TestRunSkipsNamespaceDeletionBehindWebhookInMissingNamespace(t *testing.T) {
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
+	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
+	for _, a := range f.kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+			t.Errorf("deleted namespace %q behind a webhook whose namespace is gone", a.(k8stesting.DeleteAction).GetName())
+		}
+	}
+}
+
+// A kept CRD whose conversion Service is live, outside any namespace phase 2
+// deletes, does not stop phase 4.
+func TestRunDeletesNamespacesBehindLiveWebhook(t *testing.T) {
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"), namespace("dynamo-system"),
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
+	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "helm uninstall failed for gpu-operator/gpu-operator")
+	if strings.Contains(err.Error(), "skipped: namespace deletion") {
+		t.Errorf("run() error = %v, want namespace deletion not skipped", err)
+	}
+	if f.namespaceExists(t, "skyhook") {
+		t.Error("namespace skyhook was kept behind a live conversion webhook")
+	}
+}
+
+func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
+	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator")},
+		webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
 	for _, a := range f.kube.Actions() {
 		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
 			t.Errorf("deleted namespace %q behind a dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
 		}
+	}
+	f.wantOutput(t, `level=WARN msg="keeping namespace, since a kept CRD converts through a webhook whose Service is gone, `+
+		`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
+}
+
+// Every CRD phase 3 keeps, whether under --keep-crds or by --exclude-crd,
+// gets the webhook protection a CRD kept for a failed release gets, and a
+// CRD phase 3 deletes gets none.
+func TestRunProtectsNamespacesBehindWebhooksOfKeptCRDs(t *testing.T) {
+	const deadReason = "skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone"
+	tests := []struct {
+		name      string
+		opts      options
+		serviceNS string // empty for a webhook Service that is gone
+		wantErr   string // empty for success
+		wantKept  []string
+		wantGone  []string
+	}{
+		{
+			name:    "--keep-crds, webhook Service gone",
+			opts:    options{keepCRDs: true},
+			wantErr: deadReason,
+		},
+		{
+			name:      "--keep-crds, webhook served from skyhook",
+			opts:      options{keepCRDs: true},
+			serviceNS: "skyhook",
+			wantKept:  []string{"skyhook"},
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator"},
+		},
+		{
+			name:    "--exclude-crd, webhook Service gone",
+			opts:    options{excludeCRD: []string{"dynamographdeployments"}},
+			wantErr: deadReason,
+		},
+		{
+			name:      "--exclude-crd, webhook served from skyhook",
+			opts:      options{excludeCRD: []string{"dynamographdeployments"}},
+			serviceNS: "skyhook",
+			wantKept:  []string{"skyhook"},
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator"},
+		},
+		{
+			name:      "--exclude-crd of another CRD, webhook CRD deleted",
+			opts:      options{excludeCRD: []string{"clusterpolicies"}},
+			serviceNS: "skyhook",
+			wantGone:  []string{defaults.ValidationNamespace, "gpu-operator", "skyhook"},
+		},
+		{
+			name:     "--exclude-crd of another CRD, dead webhook CRD deleted",
+			opts:     options{excludeCRD: []string{"clusterpolicies"}},
+			wantGone: []string{defaults.ValidationNamespace, "gpu-operator", "skyhook"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			objs := []runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook")}
+			if tt.serviceNS != "" {
+				if err := unstructured.SetNestedField(webhook.Object, tt.serviceNS,
+					"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+					t.Fatal(err)
+				}
+				objs = append(objs, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: tt.serviceNS}})
+			}
+			f := newFixture(objs, webhook, crd("clusterpolicies.nvidia.com", "nvidia.com"))
+			f.helm.releases = clusterReleases()
+			opts := tt.opts
+			opts.assumeYes = true
+
+			err := f.cleaner(opts).run(context.Background(), confirmed)
+
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+				for _, a := range f.kube.Actions() {
+					if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+						t.Errorf("deleted namespace %q behind a kept CRD's dead conversion webhook", a.(k8stesting.DeleteAction).GetName())
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("run() error = %v, want nil", err)
+			}
+			for _, ns := range tt.wantKept {
+				if !f.namespaceExists(t, ns) {
+					t.Errorf("namespace %s, which serves a kept CRD's conversion webhook, was deleted", ns)
+				}
+			}
+			for _, ns := range tt.wantGone {
+				if f.namespaceExists(t, ns) {
+					t.Errorf("namespace %s was kept", ns)
+				}
+			}
+		})
+	}
+}
+
+// Helm stamps the Service of a kept CRD's conversion webhook with the release
+// that installed it. When phase 1 uninstalls that release, cleanup warns
+// before the prompt, and a dry run, which uninstalls nothing, treats the
+// webhook as gone, so it shows the namespace deletion the real run skips. A
+// Service phase 1 cannot be shown to remove is checked live.
+func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
+	const (
+		predicted = `level=WARN msg="kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, ` +
+			`so namespace deletion will be skipped"`
+		predictedAttrs = `name=dynamographdeployments.nvidia.com service=skyhook/op release=skyhook/nodewright`
+		skipped        = `level=WARN msg="skipping namespace deletion, since a kept CRD converts through a webhook whose Service is gone"`
+		phase4         = `msg="phase 4: deleting AICR component and check namespaces"`
+		excluded       = "dynamographdeployments"
+	)
+	byNodewright := map[string]string{helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook"}
+	tests := []struct {
+		name        string
+		opts        options
+		annotations map[string]string
+		managed     bool // a controller manages nodewright
+		failUninst  bool // nodewright's uninstall fails
+		removeSvc   bool // nodewright's uninstall removes the Service
+		wantPredict bool
+		wantErr     string // empty for success
+	}{
+		{name: "--keep-crds --dry-run", opts: options{keepCRDs: true, dryRun: true}, annotations: byNodewright, wantPredict: true},
+		{name: "--exclude-crd --dry-run", opts: options{excludeCRD: []string{excluded}, dryRun: true}, annotations: byNodewright, wantPredict: true},
+		{
+			name: "--keep-crds, the uninstall removes the Service", opts: options{keepCRDs: true}, annotations: byNodewright,
+			removeSvc: true, wantPredict: true,
+			wantErr: "skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone",
+		},
+		{
+			name: "--keep-crds, the uninstall fails and the Service stays", opts: options{keepCRDs: true}, annotations: byNodewright,
+			failUninst: true, wantPredict: true, wantErr: "helm uninstall failed for skyhook/nodewright",
+		},
+		{name: "--keep-crds --keep-namespaces --dry-run", opts: options{keepCRDs: true, keepNamespaces: true, dryRun: true}, annotations: byNodewright},
+		{name: "CRD deleted, --dry-run", opts: options{dryRun: true}, annotations: byNodewright},
+		{name: "--exclude-crd of another CRD --dry-run", opts: options{excludeCRD: []string{"clusterpolicies"}, dryRun: true}, annotations: byNodewright},
+		{
+			name: "release of that name in another namespace", opts: options{keepCRDs: true, dryRun: true},
+			annotations: map[string]string{helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "default"},
+		},
+		{
+			name: "another release in that namespace", opts: options{keepCRDs: true, dryRun: true},
+			annotations: map[string]string{helmReleaseNameAnnotation: "other", helmReleaseNamespaceAnnotation: "skyhook"},
+		},
+		{
+			name: "release in an excluded namespace", opts: options{keepCRDs: true, excludeNS: []string{"skyhook"}, dryRun: true},
+			annotations: byNodewright,
+		},
+		{
+			name: "release in a namespace AICR does not own", opts: options{keepCRDs: true, dryRun: true},
+			annotations: map[string]string{helmReleaseNameAnnotation: "unrelated", helmReleaseNamespaceAnnotation: "default"},
+		},
+		{
+			name: "release AICR does not own", opts: options{keepCRDs: true, dryRun: true},
+			annotations: map[string]string{helmReleaseNameAnnotation: "team-app", helmReleaseNamespaceAnnotation: "nodewright"},
+		},
+		{name: "release a controller manages", opts: options{keepCRDs: true, dryRun: true}, annotations: byNodewright, managed: true},
+		{name: "no release annotations", opts: options{keepCRDs: true, dryRun: true}},
+		{
+			name: "helm keeps the Service", opts: options{keepCRDs: true, dryRun: true},
+			annotations: map[string]string{
+				helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook", helmResourcePolicyAnnotation: "keep",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			if err := unstructured.SetNestedField(webhook.Object, "skyhook",
+				"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixture([]runtime.Object{
+				namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+				&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "skyhook", Annotations: tt.annotations}},
+			}, webhook, crd("clusterpolicies.nvidia.com", "nvidia.com"))
+			f.helm.releases = clusterReleases()
+			if tt.failUninst {
+				f.helm.uninstallErrs = map[string]error{"skyhook/nodewright": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+			}
+			if tt.removeSvc {
+				f.helm.onUninstall = func(rel helmRelease) {
+					if rel.Name == "nodewright" {
+						if err := f.kube.CoreV1().Services("skyhook").Delete(context.Background(), "op", metav1.DeleteOptions{}); err != nil {
+							t.Errorf("delete service: %v", err)
+						}
+					}
+				}
+			}
+			var atPrompt string
+			confirm := func(context.Context, string) bool {
+				atPrompt = f.out.String()
+				return true
+			}
+
+			c := f.cleaner(tt.opts)
+			if tt.managed {
+				c.owners.set(releaseKey{name: "nodewright", namespace: "skyhook"}, fluxManaged)
+			}
+
+			err := c.run(context.Background(), confirm)
+
+			for _, a := range f.kube.Actions() {
+				if a.GetVerb() == "get" && a.GetResource().Resource == "services" && a.(k8stesting.GetAction).GetName() != "op" {
+					t.Errorf("read Service %q, which no kept CRD converts through", a.(k8stesting.GetAction).GetName())
+				}
+			}
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			} else if err != nil {
+				t.Fatalf("run() error = %v, want nil", err)
+			}
+			if tt.failUninst && strings.Contains(err.Error(), "skipped: namespace deletion") {
+				t.Errorf("run() error = %v, want the live Service checked and namespace deletion not skipped", err)
+			}
+			beforePhase1, _, _ := strings.Cut(f.out.String(), "phase 1:")
+			if !tt.opts.dryRun {
+				beforePhase1 = atPrompt
+			}
+			if got := strings.Contains(beforePhase1, predicted) && strings.Contains(beforePhase1, predictedAttrs); got != tt.wantPredict {
+				t.Errorf("warned before the prompt = %v, want %v\noutput:\n%s", got, tt.wantPredict, f.out.String())
+			}
+			if !tt.opts.dryRun {
+				return
+			}
+			if tt.wantPredict {
+				f.wantOutput(t, skipped, `msg="keeping namespace, since a kept CRD converts through a webhook whose Service is gone, `+
+					`removing its aicr validate objects" dryRun=true namespace=`+defaults.ValidationNamespace,
+					`msg="AICR cleanup complete" dryRun=true`)
+			}
+			if ran := strings.Contains(f.out.String(), phase4); ran != (!tt.wantPredict && !tt.opts.keepNamespaces) {
+				t.Errorf("phase 4 ran = %v under %s\noutput:\n%s", ran, tt.name, f.out.String())
+			}
+		})
 	}
 }
 
@@ -1041,6 +1538,8 @@ func TestIncompleteSummary(t *testing.T) {
 		failed    []string
 		left      leftovers
 		remaining []string
+		held      []string
+		heldKept  []string
 		skipped   []string
 		want      string
 	}{
@@ -1050,6 +1549,23 @@ func TestIncompleteSummary(t *testing.T) {
 			remaining: []string{"gpu-operator/gpu-operator"},
 			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
 				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed",
+		},
+		{
+			name:      "held release beside a failed uninstall",
+			failed:    []string{"gpu-operator/gpu-operator"},
+			remaining: []string{"gpu-operator/gpu-operator"},
+			held:      []string{"nodewright/extras", "skyhook/extras"},
+			heldKept:  []string{"CRDs", "the namespaces"},
+			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
+				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed; " +
+				"CRDs and the namespaces of nodewright/extras, skyhook/extras kept, since cleanup cannot tell whether AICR " +
+				"installed those releases, which have records under both helm storage drivers",
+		},
+		{
+			name:    "held release whose hold kept nothing",
+			held:    []string{"nodewright/extras"},
+			skipped: []string{"CRD deletion: listing CRDs failed (timeout)"},
+			want:    "cleanup incomplete: skipped: CRD deletion: listing CRDs failed (timeout)",
 		},
 		{
 			name: "each leftover state has its own label",
@@ -1068,7 +1584,7 @@ func TestIncompleteSummary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.skipped); got != tt.want {
+			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.held, tt.heldKept, tt.skipped); got != tt.want {
 				t.Errorf("incompleteSummary() = %q, want %q", got, tt.want)
 			}
 		})
@@ -1208,7 +1724,7 @@ func TestCheckNamespacesListFailureIsReported(t *testing.T) {
 		return true, nil, apierrors.NewServiceUnavailable("apiserver down")
 	})
 
-	f.cleaner(options{assumeYes: true}).deleteNamespaces(context.Background(), nil, nil)
+	f.cleaner(options{assumeYes: true}).deleteNamespaces(context.Background(), nil, nil, nil)
 
 	f.wantOutput(t, "could not list namespaces, so per-run check namespaces were not swept", "prefix=gang-scheduling-test-")
 	if f.namespaceExists(t, "gpu-operator") {
@@ -1240,7 +1756,7 @@ func TestDeleteNamespacesSharedNamespaces(t *testing.T) {
 			c.namespaces = []string{"gpu-operator", shared}
 			c.owners = ownership{names: map[string]bool{"nfd-ocp-olm": true}}
 
-			c.deleteNamespaces(context.Background(), tt.releases, nil)
+			c.deleteNamespaces(context.Background(), tt.releases, nil, nil)
 
 			if got := f.namespaceExists(t, shared); got != tt.wantKept {
 				t.Errorf("namespace %s kept = %v, want %v", shared, got, tt.wantKept)
@@ -1264,7 +1780,7 @@ func TestFinalizerRescue(t *testing.T) {
 		return true, nil, nil
 	})
 
-	f.cleaner(options{assumeYes: true, excludeNS: []string{"skyhook"}}).deleteNamespaces(context.Background(), nil, nil)
+	f.cleaner(options{assumeYes: true, excludeNS: []string{"skyhook"}}).deleteNamespaces(context.Background(), nil, nil, nil)
 
 	finalizers := func(ns, name string) []string {
 		obj, err := f.dyn.Resource(configMapGVR).Namespace(ns).Get(context.Background(), name, metav1.GetOptions{})
@@ -1371,7 +1887,7 @@ func TestRemoveValidatorArtifactsRecordsFailedDelete(t *testing.T) {
 			})
 			c := f.cleaner(options{assumeYes: true})
 
-			c.removeValidatorArtifacts(context.Background(), nil)
+			c.removeValidatorArtifacts(context.Background(), nil, webhookCheck{})
 
 			if !slices.Equal(c.skipped, []string{tt.want}) {
 				t.Errorf("skipped = %q, want [%q]", c.skipped, tt.want)
@@ -1415,7 +1931,7 @@ func TestRemoveValidatorArtifacts(t *testing.T) {
 		object(rbac, "RoleBinding", agentNS, "aicr", map[string]string{k8slabels.Component: k8slabels.ValueAgentRBAC}),
 	)
 
-	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background(), nil)
+	f.cleaner(options{assumeYes: true}).removeValidatorArtifacts(context.Background(), nil, webhookCheck{})
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1475,7 +1991,7 @@ func TestRemoveValidatorArtifactsKeepNamespacesSweepsValidationRuns(t *testing.T
 		object(rbac, "RoleBinding", "team-agent-sa", grantRBAC),
 	)
 
-	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil)
+	f.cleaner(options{assumeYes: true, keepNamespaces: true}).removeValidatorArtifacts(context.Background(), nil, webhookCheck{})
 
 	var deleted []string
 	for _, a := range slices.Concat(f.dyn.Actions(), f.kube.Actions()) {
@@ -1516,7 +2032,7 @@ func TestRemoveValidatorArtifactsProtectsValidationNamespace(t *testing.T) {
 			f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace)})
 			tt.opts.assumeYes = true
 
-			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background(), nil)
+			f.cleaner(tt.opts).removeValidatorArtifacts(context.Background(), nil, webhookCheck{})
 
 			if !f.namespaceExists(t, defaults.ValidationNamespace) {
 				t.Errorf("namespace %s was deleted", defaults.ValidationNamespace)
