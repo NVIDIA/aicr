@@ -192,17 +192,21 @@ jobs:
             -install-command "$INSTALL_COMMAND"
             -commit-base-url "$COMMIT_BASE_URL"
           )
-          ./bin/corroborate -in evidence -out _site "${options[@]}"
+          ./bin/corroborate -in evidence -out _site/validation "${options[@]}"
           ./bin/corroborate -in evidence -out _site_check "${options[@]}"
-          if ! diff -r _site _site_check; then
+          if ! diff -r _site/validation _site_check; then
             echo "::error::corroborate output is not reproducible (determinism gate failed)"
             exit 1
           fi
           rm -rf _site_check
 
+      # The site root serves the dashboard too, so validation.aicr.run links
+      # keep working until the site moves to www.aicr.run (#4574).
+      - name: Copy dashboard to site root
+        run: cp -R _site/validation/. _site/
+
       # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
-      # settings is authoritative. The file records the intended host. Placed
-      # AFTER the determinism diff so the extra file never trips the gate above.
+      # settings is authoritative. The file records the intended host.
       - name: Assert custom domain
         run: printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
 

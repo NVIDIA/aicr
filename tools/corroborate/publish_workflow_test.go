@@ -38,9 +38,12 @@ var shaPinned = regexp.MustCompile(`@[0-9a-fA-F]{40}$`)
 const workflowPath = "../../.github/workflows/evidence-dashboard-publish.yaml"
 const ingestPath = "../../.github/workflows/evidence-ingest.yaml"
 
-// siteDir is the generator output dir the workflow publishes as the Pages
-// artifact; the build step's -out and upload-pages-artifact path must agree.
-const siteDir = "_site"
+// siteDir is the Pages artifact the workflow uploads. The generator writes the
+// dashboard to dashboardDir inside it, and a later step copies it to the root.
+const (
+	siteDir      = "_site"
+	dashboardDir = siteDir + "/validation"
+)
 
 // publishWorkflow is the subset of the workflow YAML the security-critical
 // invariants are asserted against. The full file is linted for syntax by the
@@ -167,12 +170,13 @@ func TestPublishWorkflowUsesPagesActions(t *testing.T) {
 		t.Error("build job must not declare pages permission (separation of duties)")
 	}
 
-	// The generator must write to exactly the dir upload-pages-artifact
-	// publishes, so the deployed site is the freshly generated one.
+	// The generator must write exactly dashboardDir, inside the dir
+	// upload-pages-artifact publishes, so the deployed site is the freshly
+	// generated one.
 	var genWritesSite bool
 	var artifactPath string
 	for _, step := range build.Steps {
-		if strings.Contains(step.Run, "./bin/corroborate -in") && stepWritesTo(step.Run, siteDir) {
+		if strings.Contains(step.Run, "./bin/corroborate -in") && stepWritesTo(step.Run, dashboardDir) {
 			genWritesSite = true
 		}
 		if strings.HasPrefix(step.Uses, "actions/upload-pages-artifact@") {
@@ -180,10 +184,141 @@ func TestPublishWorkflowUsesPagesActions(t *testing.T) {
 		}
 	}
 	if !genWritesSite {
-		t.Errorf("generator must write to %s", siteDir)
+		t.Errorf("generator must write to %s", dashboardDir)
 	}
 	if artifactPath != siteDir {
-		t.Errorf("upload-pages-artifact path = %q, want generator output %q", artifactPath, siteDir)
+		t.Errorf("upload-pages-artifact path = %q, want %q", artifactPath, siteDir)
+	}
+}
+
+// Run the build's shell steps from generation to upload with a stand-in
+// generator, in workflow order and each in its own shell, as Actions does. The
+// site must serve the same dashboard at its root, where existing links point,
+// and under /validation/.
+func TestPublishWorkflowSiteLayout(t *testing.T) {
+	build := loadPublishWorkflow(t).job(t, "build")
+	var scripts []string
+	var started, copied bool
+	for _, step := range build.Steps {
+		if step.Name == "Generate site (with determinism gate)" {
+			started = true
+		}
+		if strings.HasPrefix(step.Uses, "actions/upload-pages-artifact@") {
+			break
+		}
+		if !started {
+			continue
+		}
+		// A skipped root copy publishes a site with nothing at the root, and a
+		// non-fatal gate publishes a build that is not reproducible.
+		if step.If != "" || step.ContinueOnError != "" {
+			t.Errorf("step %q must always run and fail the job when it fails", step.Name)
+		}
+		if step.Run != "" {
+			copied = copied || step.Name == "Copy dashboard to site root"
+			scripts = append(scripts, step.Run)
+		}
+	}
+	if !copied {
+		t.Fatal("the site root must get a copy of the dashboard after generation and before upload")
+	}
+	// Like the generator, the stand-in replaces its output dir; the content
+	// differs per run when NONDETERMINISTIC is set.
+	const generator = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = -out ]; then out=$2; fi
+  shift
+done
+rm -rf "${out:?}"
+mkdir -p "$out/data/series"
+printf '<html>\n' >"$out/index.html"
+printf '{"run": "%s"}\n' "${NONDETERMINISTIC:+$out}" >"$out/data/index.json"
+printf '{}\n' >"$out/data/series/eks.json"
+`
+	for _, tt := range []struct {
+		name             string
+		nondeterministic bool
+	}{
+		{"reproducible", false},
+		{"not reproducible", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "bin", "corroborate"), []byte(generator), 0o755); err != nil { //nolint:gosec // test stand-in must be executable
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			env := []string{"PATH=/usr/bin:/bin", "DASHBOARD_DOMAIN=lab.example.org", "PROJECT_URL=", "DOCS_URL=",
+				"INSTALL_COMMAND=", "COMMIT_BASE_URL="}
+			if tt.nondeterministic {
+				env = append(env, "NONDETERMINISTIC=1")
+			}
+			var out []byte
+			var err error
+			for _, script := range scripts {
+				// Actions runs a step with bash -eo pipefail. With -u as well, a
+				// variable that only an earlier step set fails here instead of
+				// expanding to nothing.
+				cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script)
+				cmd.Dir = dir
+				cmd.Env = env
+				var stepOut []byte
+				stepOut, err = cmd.CombinedOutput()
+				out = append(out, stepOut...)
+				if err != nil {
+					break
+				}
+			}
+			if tt.nondeterministic {
+				if err == nil || !strings.Contains(string(out), "::error::corroborate output is not reproducible") {
+					t.Fatalf("expected the determinism gate to fail, got %v: %s", err, out)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, siteDir, "index.html")); !os.IsNotExist(statErr) {
+					t.Errorf("a failed gate must stop before the root copy: %v", statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("build steps failed: %v: %s", err, out)
+			}
+			var files []string
+			root := filepath.Join(dir, siteDir)
+			if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				rel, err := filepath.Rel(root, path)
+				files = append(files, filepath.ToSlash(rel))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"CNAME", "data/index.json", "data/series/eks.json", "index.html",
+				"validation/data/index.json", "validation/data/series/eks.json", "validation/index.html"}
+			if !slices.Equal(files, want) {
+				t.Fatalf("site files = %v, want %v", files, want)
+			}
+			for _, f := range []string{"index.html", "data/index.json", "data/series/eks.json"} {
+				rootCopy, err := os.ReadFile(filepath.Join(root, f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dashboard, err := os.ReadFile(filepath.Join(root, "validation", f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(rootCopy) != string(dashboard) {
+					t.Errorf("%s at the root differs from the dashboard", f)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "_site_check")); !os.IsNotExist(err) {
+				t.Errorf("the determinism check output must not remain: %v", err)
+			}
+		})
 	}
 }
 
