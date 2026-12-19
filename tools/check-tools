@@ -19,7 +19,7 @@
 # expected versions of the Go toolchain come from .go-version, and those of
 # apidiff and go-licenses from go.mod.
 # Adding a new tool to .settings.yaml automatically includes it in the check
-# (as long as the tool metadata is defined in TOOL_METADATA below).
+# (as long as the tool metadata is defined in get_tool_metadata below).
 #
 # Usage:
 #   ./tools/check-tools              # Run tool check
