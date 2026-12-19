@@ -82,20 +82,20 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 
 ## Vera Rubin NVL72 Preview coverage
 
-> **`service=rke2` and `service=nvke` with `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [validation.aicr.run](https://validation.aicr.run/) for the four RKE2 coordinates and for the NVKE `training / kubeflow` and `inference / dynamo` coordinates. Freshness against the current recipe is captured in the **Evidence status** note below.
+> **`service=rke2` and `service=nvke` with `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [www.aicr.run/validation](https://www.aicr.run/validation/) for the four RKE2 coordinates and for the NVKE `training / kubeflow` and `inference / dynamo` coordinates. Freshness against the current recipe is captured in the **Evidence status** note below.
 
 Eight coordinates ship — four on RKE2 and four on NVKE:
 
 | Coordinate | Evidence |
 |---|---|
-| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 | `nvke / vera-rubin-nvl72 / ubuntu / training` | no signed recipe evidence; CNCF conformance evidence in [#3621](https://github.com/NVIDIA/aicr/pull/3621) |
-| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://www.aicr.run/validation/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) |
 | `nvke / vera-rubin-nvl72 / ubuntu / inference` | no signed recipe evidence; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695) |
-| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) |
+| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://www.aicr.run/validation/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 
 The platform-neutral `inference` coordinate is the base the Dynamo leaf inherits from; it exists so that resolving `rke2/vera-rubin-nvl72/ubuntu/inference` **without** `--platform` resolves to the Vera Rubin NVL72-safe overlay rather than falling through to the generic `rke2-inference` base. It carries the same Vera Rubin NVL72 hardware overrides as its Dynamo child.
 
@@ -107,13 +107,13 @@ For the definitional Preview-vs-Supported distinction, see [Preview recipes](../
 
 ## k0s Preview coverage
 
-> **`service=k0s` is Preview.** It publishes an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [validation.aicr.run](https://validation.aicr.run/).
+> **`service=k0s` is Preview.** It publishes an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [www.aicr.run/validation](https://www.aicr.run/validation/).
 
 One coordinate ships today:
 
 | Coordinate | Evidence |
 |---|---|
-| `k0s / h200 / ubuntu / training` | [validation.aicr.run/#/k0s/h200-ubuntu/training](https://validation.aicr.run/#/k0s/h200-ubuntu/training) |
+| `k0s / h200 / ubuntu / training` | [www.aicr.run/validation/#/k0s/h200-ubuntu/training](https://www.aicr.run/validation/#/k0s/h200-ubuntu/training) |
 
 > **Node-level prerequisites differ from the Vera Rubin NVL72 coordinates.** This leaf ships no rebooting Skyhook CRs and declares no NCCL performance floor. It does expect the node image to carry the NVIDIA driver: the GPU Operator's driver install is off, and the container toolkit targets k0s's own bundled containerd through its drop-in directory.
 

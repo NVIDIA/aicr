@@ -30,11 +30,14 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// Origin is the AICR evidence dashboard's public origin. It is the single
-// pinned host every consumer builds links against and the link-check bot pins
-// its resolution to; a coordinate path is appended to it, never interpolated
-// from recipe/overlay content, so the target can never be steered off-origin.
-const Origin = "https://validation.aicr.run"
+// Origin is the AICR evidence dashboard's base URL: the pinned host and the
+// path the project site serves the dashboard under. Every consumer builds
+// links against it and the link-check bot pins its resolution to its host; a
+// coordinate path is appended to it, never interpolated from recipe/overlay
+// content, so the target can never be steered off-origin. Append suffixes that
+// start with "/": Origin has no trailing slash, so url.ResolveReference would
+// drop its path.
+const Origin = "https://www.aicr.run/validation"
 
 // DataURL is the published boot payload the dashboard renderer fetches on load
 // (index.json under the site's data/ directory). It is the same-origin data

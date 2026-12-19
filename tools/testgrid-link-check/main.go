@@ -42,6 +42,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
+	"strings"
 	"syscall"
 
 	"aicr.run/pkg/corroborate"
@@ -130,7 +132,7 @@ func readIndexFile(path string) (*corroborate.Index, error) {
 		return nil, errors.Wrap(errors.ErrCodeNotFound, "open index file", err)
 	}
 	defer func() { _ = f.Close() }()
-	return decodeIndex(io.LimitReader(f, defaults.HTTPResponseBodyLimit+1))
+	return decodeIndex(io.LimitReader(f, defaults.DashboardIndexBodyLimit+1))
 }
 
 // fetchIndex fetches and decodes the dashboard index from dataURL using the
@@ -153,7 +155,7 @@ func fetchIndex(ctx context.Context, client *http.Client, dataURL string) (*corr
 		return nil, errors.New(errors.ErrCodeUnavailable,
 			fmt.Sprintf("dashboard index returned HTTP %d", resp.StatusCode))
 	}
-	return decodeIndex(io.LimitReader(resp.Body, defaults.HTTPResponseBodyLimit+1))
+	return decodeIndex(io.LimitReader(resp.Body, defaults.DashboardIndexBodyLimit+1))
 }
 
 // decodeIndex reads a bounded body and decodes it as a dashboard index,
@@ -163,7 +165,7 @@ func decodeIndex(r io.Reader) (*corroborate.Index, error) {
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "read dashboard index", err)
 	}
-	if int64(len(data)) > defaults.HTTPResponseBodyLimit {
+	if int64(len(data)) > defaults.DashboardIndexBodyLimit {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "dashboard index exceeds size limit")
 	}
 	var idx corroborate.Index
@@ -186,23 +188,26 @@ func newPinnedClient() *http.Client {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					"refusing scheme-downgrade redirect to "+req.URL.Scheme)
 			}
-			if req.URL.Host != originHost() {
+			if !withinOrigin(req.URL) {
 				return errors.New(errors.ErrCodeInvalidRequest,
-					"refusing off-origin redirect to "+req.URL.Host)
+					"refusing off-origin redirect to "+req.URL.Redacted())
 			}
 			return nil
 		},
 	}
 }
 
-// originHost is the host component of the pinned dashboard origin. Parsing the
-// shared constant keeps the allowlist in lockstep with the link scheme.
-func originHost() string {
-	u, err := url.Parse(testgrid.Origin)
+// withinOrigin reports whether u is on the pinned dashboard origin: the same
+// host, and a path at or below the origin's path, because that host also
+// serves the project site. Parsing the shared constant keeps the allowlist in
+// lockstep with the link scheme.
+func withinOrigin(u *url.URL) bool {
+	origin, err := url.Parse(testgrid.Origin)
 	if err != nil {
-		return ""
+		return false
 	}
-	return u.Host
+	p := path.Clean(u.Path)
+	return u.Host == origin.Host && (p == origin.Path || strings.HasPrefix(p, origin.Path+"/"))
 }
 
 // writeReport renders the report to reportOut (stdout when empty). The file is
