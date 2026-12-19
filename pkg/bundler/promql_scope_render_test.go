@@ -19,7 +19,9 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,33 +33,26 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// promqlScopeRenderTimeout covers an OCI or repository pull of the chart on a
+// stockStackRenderTimeout covers an OCI or repository pull of the chart on a
 // cold cache, which takes longer than defaults.ComponentRenderTimeout allows.
-const promqlScopeRenderTimeout = 90 * time.Second
+const stockStackRenderTimeout = 90 * time.Second
 
-// TestPromQLScrapeScopeRendersOnChart renders the pinned kube-prometheus-stack
-// chart with a stock Dynamo bundle's values and checks that the Prometheus CR
-// carries the scope the bundler wrote, and that the chart renders nothing but
-// the operator and Prometheus.
-//
-// Pulls the chart over the network, so -short skips it.
-func TestPromQLScrapeScopeRendersOnChart(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping live chart-render integration test in short mode")
-	}
-	helmtest.RequireBinary(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), promqlScopeRenderTimeout)
+// renderStockStackChart builds the recipe for criteria, bundles
+// kube-prometheus-stack and the components the recipe's driver profile locks
+// (a bundle without them fails the profile check), and renders the pinned
+// chart with the values that bundle wrote. It pulls the chart over the
+// network.
+func renderStockStackChart(t *testing.T, criteria *recipe.Criteria) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), stockStackRenderTimeout)
 	defer cancel()
 
-	result, err := recipe.NewBuilder().BuildFromCriteria(ctx, &recipe.Criteria{
-		Service: recipe.CriteriaServiceEKS, Accelerator: recipe.CriteriaAcceleratorH100,
-		Intent: recipe.CriteriaIntentInference, OS: recipe.CriteriaOSUbuntu, Platform: recipe.CriteriaPlatformDynamo,
-	})
+	result, err := recipe.NewBuilder().BuildFromCriteria(ctx, criteria)
 	if err != nil {
 		t.Fatalf("BuildFromCriteria: %v", err)
 	}
-	b, err := New(WithConfig(config.NewConfig(config.WithBundlers([]string{testPromQLServer}))))
+	bundlers := append([]string{testPromQLServer}, slices.Sorted(maps.Keys(result.EffectiveLockSet()))...)
+	b, err := New(WithConfig(config.NewConfig(config.WithBundlers(bundlers))))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -89,6 +84,25 @@ func TestPromQLScrapeScopeRendersOnChart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, rendered)
 	}
+	return rendered
+}
+
+// TestPromQLScrapeScopeRendersOnChart renders the pinned kube-prometheus-stack
+// chart with a stock Dynamo bundle's values and checks that the Prometheus CR
+// carries the scope the bundler wrote, and that the chart renders nothing but
+// the operator and Prometheus.
+//
+// Pulls the chart over the network, so -short skips it.
+func TestPromQLScrapeScopeRendersOnChart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live chart-render integration test in short mode")
+	}
+	helmtest.RequireBinary(t)
+
+	rendered := renderStockStackChart(t, &recipe.Criteria{
+		Service: recipe.CriteriaServiceEKS, Accelerator: recipe.CriteriaAcceleratorH100,
+		Intent: recipe.CriteriaIntentInference, OS: recipe.CriteriaOSUbuntu, Platform: recipe.CriteriaPlatformDynamo,
+	})
 
 	var prometheus map[string]any
 	dec := yaml.NewDecoder(bytes.NewReader(rendered))

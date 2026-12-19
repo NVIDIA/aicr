@@ -245,9 +245,5 @@ the single candidate is already named by `to`. A `withheld[]` row has no `latest
   `dangerouslyDisableSandbox: true`. Try sandboxed first.
 - OCI chart repositories list cosign signature and attestation tags alongside
   real chart tags. Ignore anything that is not a version.
-- `recipes/overlays/aks.yaml` pins `kube-prometheus-stack` to `83.7.0`
-  deliberately (#700, declared in `versionPinExemptions` in
-  `pkg/recipe/version_pin_guard_test.go`). A `kube-prometheus-stack` bump has to
-  reckon with that exemption; do not propose removing it casually.
 - `aws-efa`'s chart is tracked but its device-plugin image is in Renovate's
   `ignoreDeps` and must be coordinated with EKS add-on releases.

@@ -67,7 +67,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | kai-scheduler | helm | kai-scheduler | v0.18.8 | 12 |
 | knative-operator | helm | knative-operator | v1.23.1 | 2 |
 | knative-serving | manifest | — | — | 0 |
-| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 88.6.5 | 4 |
+| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 96.2.1 | 4 |
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
 | kubeflow-training-operator | manifest | — | — | 1 |
 | kueue | helm | kueue | 0.19.14 | 1 |
@@ -92,7 +92,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nvsentinel-mongodb | helm | psmdb-db | 1.24.0 | 5 |
 | prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
 | prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
-| prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 31.0.1 | 0 |
+| prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 33.0.2 | 0 |
 | psmdb-operator | helm | psmdb-operator | 1.24.0 | 1 |
 | rdma-modules | manifest | — | — | 1 |
 | runai-cluster | helm | runai-cluster | 3.0.26 | 46 |
@@ -272,10 +272,10 @@ _No images extracted._
 
 ### kube-prometheus-stack
 
-- `quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1`
-- `quay.io/prometheus-operator/prometheus-operator:v0.93.1`
-- `quay.io/prometheus/prometheus:v3.14.0-distroless`
-- `quay.io/thanos/thanos:v0.42.4`
+- `quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2`
+- `quay.io/prometheus-operator/prometheus-operator:v0.95.2`
+- `quay.io/prometheus/prometheus:v3.17.0-distroless`
+- `quay.io/thanos/thanos:v0.42.5`
 
 ### kubeflow-trainer
 
