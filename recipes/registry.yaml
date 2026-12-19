@@ -979,7 +979,7 @@ components:
       defaultRepository: https://percona.github.io/percona-helm-charts/
       defaultChart: psmdb-operator
       # renovate: datasource=helm depName=psmdb-operator registryUrl=https://percona.github.io/percona-helm-charts/
-      defaultVersion: "1.23.2"
+      defaultVersion: "1.24.0"
       defaultNamespace: nvsentinel
     nodeScheduling:
       system:
@@ -1001,7 +1001,7 @@ components:
       defaultRepository: https://percona.github.io/percona-helm-charts/
       defaultChart: psmdb-db
       # renovate: datasource=helm depName=psmdb-db registryUrl=https://percona.github.io/percona-helm-charts/
-      defaultVersion: "1.23.4"
+      defaultVersion: "1.24.0"
       defaultNamespace: nvsentinel
     manifestFiles:
       - components/nvsentinel-mongodb/manifests/client-certificate.yaml
@@ -1434,6 +1434,8 @@ components:
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
       defaultVersion: "v0.1.0-alpha.17"
       defaultNamespace: dynamo-system
+    manifestFiles:
+      - components/grove/manifests/operator-finalizers-rbac.yaml
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -1608,6 +1610,11 @@ components:
       - agentgateway
     healthCheck:
       assertFile: checks/agentgateway/health-check.yaml
+    # The inference-gateway validators find the recipe's gateway by this
+    # declaration. The Gateway it names (inference-gateway) comes from
+    # components/agentgateway/manifests.
+    inferenceGateway:
+      gatewayClass: agentgateway
     upgrades:
       file: components/agentgateway/upgrades.yaml
     helm:

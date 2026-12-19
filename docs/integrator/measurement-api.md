@@ -133,6 +133,15 @@ All four keys remain in raw snapshots and `--full` evidence, and constraint
 evaluation reads them from the raw snapshot. The default minimal evidence
 policy drops them, because its `K8s.node` allowlist does not include them.
 
+## Talos Node Context
+
+Talos OS and service subtypes derive their readings from the same Kubernetes
+Node. Each subtype's `context` includes `kubernetes-node-name` and includes
+`kubernetes-node-uid` when the API supplies a UID. The values identify the
+Node independently of how the collector connects to the API. Both keys remain
+in raw snapshots and `--full` evidence. The default minimal evidence policy
+drops the Talos subtype context.
+
 ## K8s workload-images shape
 
 `K8s.workload-images` records requested images from regular, init, and
@@ -171,7 +180,8 @@ read. Partial results may also include budget omissions. Node facts are
 optional, and an unscheduled Pod has an empty `context.node`. Each item
 keeps the requested image verbatim. Its `status` is `observed`,
 `status-missing`, `status-ambiguous`, or `image-id-missing`. A parsed digest
-is present only for a recognized runtime ID form.
+is present only for a recognized runtime ID form that holds a sha256 or sha512
+digest.
 
 Recipe constraints can address `K8s.workload-images.coverage` and individual
 items. An item predicate resolves only when it matches exactly one row. For

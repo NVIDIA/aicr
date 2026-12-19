@@ -181,6 +181,7 @@ jobs:
               - 'recipes/components/*/images.yaml'
               - 'tools/bom/**'
               - 'pkg/bom/**'
+              - 'pkg/digestform/**'
             nvcre:
               # The NVCRE wiring guard reads the "Enabling NVCRE" fragment out
               # of the component catalog and resolves it against the real
@@ -232,6 +233,7 @@ jobs:
               - 'pkg/constraints/expr/*.go'
               - 'pkg/defaults/*.go'
               - 'pkg/deprecation/*.go'
+              - 'pkg/digestform/*.go'
               - 'pkg/errors/*.go'
               - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'
@@ -307,11 +309,13 @@ jobs:
               # targets defined there — a new goos/goarch must re-run this check.
               # Makefile is included because the `notices` recipe is the
               # generation contract — a change to it
-              # must not be able to skip its own gate. go.mod and .settings.yaml
+              # must not be able to skip its own gate. go.mod and .go-version
               # are included because the generator's output depends on their
-              # pins: a go-licenses bump can change license classification/URL
-              # derivation, and a languages.go bump changes the `go list std`
-              # ignore set. This is a standalone job — the full `tests` suite
+              # pins: a go-licenses bump can change license
+              # classification/URL derivation, and a .go-version bump changes
+              # the `go list std` ignore set. .settings.yaml is included
+              # because load-versions parses it while supplying this job's
+              # toolchain. This is a standalone job — the full `tests` suite
               # does NOT regenerate the file.
               # The Python half of the notices file covers the aiperf-bench
               # image, whose dependency closure is an installed venv and not
@@ -323,6 +327,7 @@ jobs:
               # attributions.
               - 'Makefile'
               - '.settings.yaml'
+              - '.go-version'
               - '.goreleaser.yaml'
               - 'go.mod'
               - 'go.sum'
@@ -493,11 +498,11 @@ jobs:
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: go
       - run: go build ./...
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
 
   analyze-skip:
     needs: [check-paths]

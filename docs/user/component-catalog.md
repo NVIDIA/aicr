@@ -44,7 +44,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **k8s-ephemeral-storage-metrics** | `ops` | Exports ephemeral storage usage metrics per pod. Useful for monitoring scratch space consumption on GPU nodes. | [k8s-ephemeral-storage-metrics](https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics) |
 | **k8s-aibom** | `ops` | Optional runtime AI workload inventory. Produces namespace-scoped CycloneDX 1.6 ML-BOM resources for explicitly opted-in namespaces. Ships by default in three stock recipes, `h100-gke-cos-inference` and its Dynamo and Run:ai descendants `h100-gke-cos-inference-dynamo` and `h100-gke-cos-inference-runai`; available by opt-in on any other GKE recipe with `aicr recipe --runtime-inventory enabled`, including the `b200`, `gb200`, and `gb300` GKE Dynamo recipes. On the three recipes that ship it by default, decline it with `aicr recipe --runtime-inventory disabled`. CLI aliases: `k8saibom`, `aibom`. See [k8s-aibom Runtime Inventory](#k8s-aibom-runtime-inventory). | [k8s-aibom](https://github.com/GoogleCloudPlatform/k8s-aibom) |
 | **kai-scheduler** | `ops` | Gang scheduler with hierarchical queues and topology-aware placement; works with device-plugin (`nvidia.com/gpu`) and DRA GPU allocation alike. Ensures distributed training jobs land on nodes with optimal interconnect topology. AICR pins `defaultQueue.createDefaultQueue: true`, so the chart creates the `default-parent-queue`/`default-queue` hierarchy on install. The `gang-scheduling` conformance check submits its synthetic test PodGroup to `default-queue` by name, so that queue is a hard dependency of validation, not an optional extra. Note the chart creates the queues only on first install and annotates them `helm.sh/resource-policy: keep` — a `helm upgrade` will not recreate them if they are deleted, so restore them manually (or reinstall the release) if that happens. Workloads are not restricted to this queue: Dynamo submits to its own `dynamo`/`dynamo-default` hierarchy, which its chart creates via post-install and post-upgrade hooks. On the `*-inference-dynamo` leaves, which ship Grove, AICR sets `scheduler.args.default-staleness-grace-period: "-1s"`: Grove's KAI backend owns PodGroup termination timing, so the Dynamo platform chart README requires KAI's own stale-PodGroup eviction off. Every other leaf keeps KAI's default cleanup. | [KAI Scheduler](https://github.com/kai-scheduler/KAI-Scheduler) |
-| **grove** | `ops` | Pod lifecycle management for Dynamo inference platform. Installed as a standalone component. Upgrading from `v0.1.0-alpha.8` (or earlier) requires a CRD migration step: see [Upgrade Notes](#grove-v010-alpha8-or-earlier-to-v010-alpha12) below. Upgrading from `v0.1.0-alpha.12` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha12-to-v010-alpha13) below. Upgrading from `v0.1.0-alpha.13` or `v0.1.0-alpha.14` to `v0.1.0-alpha.17` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha13-or-v010-alpha14-to-v010-alpha17) below. | [Grove](https://github.com/ai-dynamo/grove) |
+| **grove** | `ops` | Pod lifecycle management for Dynamo inference platform. Installed as a standalone component. AICR also installs the `grove-operator-finalizers` ClusterRole, in a `grove-post` release: the chart does not grant `update` on the `finalizers` subresource of Grove's own resources, such as `PodCliqueSet`, so an API server that enables `OwnerReferencesPermissionEnforcement`, as NVKE and OpenShift do, rejects every object Grove creates for them and no pods start. Upgrading from `v0.1.0-alpha.8` (or earlier) requires a CRD migration step: see [Upgrade Notes](#grove-v010-alpha8-or-earlier-to-v010-alpha12) below. Upgrading from `v0.1.0-alpha.12` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha12-to-v010-alpha13) below. Upgrading from `v0.1.0-alpha.13` or `v0.1.0-alpha.14` to `v0.1.0-alpha.17` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha13-or-v010-alpha14-to-v010-alpha17) below. | [Grove](https://github.com/ai-dynamo/grove) |
 | **dynamo-platform** | `ops` | NVIDIA Dynamo inference serving platform with bundled CRDs. Distributed inference with KV-cache-aware routing, Dynamo request-plane traffic, a ZMQ-based KV-cache event plane, and disaggregated prefill/decode. AICR pins the chart's Grove preflight hook image (`dynamo-operator.grovePreflight.image`, `docker.io/library/python:3.12-slim`) by digest, because the chart pulls it from Docker Hub by tag only; on a mirrored registry, point that value at the mirror. | [Dynamo](https://github.com/ai-dynamo/dynamo) |
 | **snapshot** | `ops` | Kubernetes-native GPU checkpoint/restore for fast replica startup: an operator plus a privileged node agent on every GPU node. Pinned to the version `dynamo-platform` declares. **Not installed by default:** no stock recipe selects it; see [Enabling Snapshot with Dynamo](#enabling-snapshot-with-dynamo). Installs into `snapshot`. | [Snapshot](https://github.com/ai-dynamo/snapshot) |
 | **agentgateway-crds** | `ops` | Custom Resource Definitions for agentgateway (Kubernetes Gateway API implementation for AI/ML inference). | [agentgateway](https://github.com/agentgateway/agentgateway) |
@@ -736,7 +736,7 @@ NVSentinel watches GPUs, drivers, NVLink and syslog. It does not watch the rest 
 | OKE | ships `oke-node-problem-detector`, disabled behind the `oci.oraclecloud.com/oke-node-problem-detector-enabled=true` node label | blocked — the label is operator-settable and invisible at bundle time, so a second instance cannot be ruled out |
 | OCP | — | blocked — needs a SecurityContextConstraints binding AICR does not ship |
 | CKS | NPD observed in the reference RTX PRO 6000 cluster; provider-wide ownership is unqualified | blocked — CKS is not on the verified allowlist |
-| LKE, BCM, Metal3, k0s, MK8s, NVKE, Mistral, generic | unverified | blocked until someone confirms they run none |
+| LKE, BCM, Metal3, k0s, MK8s, NVKE, NKP, Mistral, generic | unverified | blocked until someone confirms they run none |
 
 The gate is an allowlist, not a denylist: a platform is permitted only once someone has checked it runs no NPD of its own. To qualify a new one, verify that, then add it to `npdQualifiedServices` in `pkg/bundler/validations/checks.go`.
 
@@ -749,7 +749,7 @@ The gate is an allowlist, not a denylist: a platform is permitted only once some
 | `ocp` | the privileged DaemonSet needs a SecurityContextConstraints binding AICR does not ship — it would bundle cleanly, then fail admission |
 | `os: talos` | `os-talos` relocates privileged components into `privileged-*` namespaces for Pod Security Admission, but not NPD, so it would land in a restricted namespace |
 | `cks` | not allowlisted; the reference RTX PRO 6000 cluster already runs NPD, so a second installation has not been qualified |
-| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
+| `lke`, `bcm`, `metal3`, `k0s`, `mk8s`, `nkp`, `nvke`, `mistral`, `generic` | unverified — nobody has checked whether they run their own |
 | no criteria at all | the platform is unknown, and could be any of the above |
 
 Each rejection names what would resolve it. Disabling the component explicitly (`--set node-problem-detector:enabled=false`) always skips the gate.
@@ -957,8 +957,8 @@ The chart's own default maps `COMPONENT_RESET` to `RebootNode`, which drains and
 
 **Datastore.** The steps leave the chart's embedded `mongodbStore` off. Instead they add two components and point NVSentinel at them as an external MongoDB (`global.datastore.*`) with x509 client authentication, so AICR, not NVSentinel's chart, pins the Percona version and steps its upgrades.
 
-- `psmdb-operator` is the Percona Operator for MongoDB (chart `psmdb-operator` 1.23.2, operator 1.23.1, a patch release above the 1.23.0 that NVSentinel's own embedded copy runs) in the `nvsentinel` namespace. It watches only that namespace, through a Role rather than a ClusterRole, runs with telemetry disabled, and is the sole owner of the four `psmdb.percona.com` CRDs.
-- `nvsentinel-mongodb` (chart `psmdb-db` 1.23.4, MongoDB 8.0.38) is replica set `rs0`: three members, each requesting 1 CPU and 1.5Gi (limits 1.5 CPU and 2Gi) and an 8Gi volume. Hostname anti-affinity is preferred, not required, so members may share a node on a small cluster. TLS is `requireTLS`, and the operator creates NVSentinel's `$external` x509 user with `readWrite` on `HealthEventsDatabase` and the custom role `nvsentinelTTLIndex`, which grants only `collMod` on that database so NVSentinel's setup Job can change an existing TTL index. Sharding, backup, log collection and PMM are off, though their images are still pinned. After the chart it applies NVSentinel's client certificate, `nvsentinel-mongodb-app-client`, issued by the operator-created Issuer `nvsentinel-mongodb-psmdb-issuer`, and `nvsentinel-mongodb-uri`, a Secret whose `MONGODB_URI` carries no credentials.
+- `psmdb-operator` is the Percona Operator for MongoDB (chart `psmdb-operator` 1.24.0, operator 1.24.0, a minor release above the 1.23.0 that NVSentinel's own embedded copy runs) in the `nvsentinel` namespace. It watches only that namespace, through a Role rather than a ClusterRole, runs with telemetry disabled, and is the sole owner of the four `psmdb.percona.com` CRDs.
+- `nvsentinel-mongodb` (chart `psmdb-db` 1.24.0, MongoDB 8.0.38) is replica set `rs0`: three members, each requesting 1 CPU and 1.5Gi (limits 1.5 CPU and 2Gi) and an 8Gi volume. Hostname anti-affinity is preferred, not required, so members may share a node on a small cluster. TLS is `requireTLS`, and the operator creates NVSentinel's `$external` x509 user with `readWrite` on `HealthEventsDatabase` and the custom role `nvsentinelTTLIndex`, which grants only `collMod` on that database so NVSentinel's setup Job can change an existing TTL index. Sharding, backup, log collection and PMM are off, though their images are still pinned. After the chart it applies NVSentinel's client certificate, `nvsentinel-mongodb-app-client`, issued by the operator-created Issuer `nvsentinel-mongodb-psmdb-issuer`, and `nvsentinel-mongodb-uri`, a Secret whose `MONGODB_URI` carries no credentials.
 
 NVSentinel's setup Job, `<release>-external-mongodb-setup-<ttl>-<hash>`, runs the Percona `mongod` image as NVSentinel's x509 user to create the collections, indexes and TTLs; Kubernetes deletes it 24 hours after it finishes. From v1.26.0 it is an ordinary resource of the release rather than a Helm hook, so it starts alongside the pipeline pods, and on first install a pipeline pod may restart once before the Job has created the `HealthEvents` collection. It fails if MongoDB is not ready within 10 minutes (`activeDeadlineSeconds: 600`); from v1.32.0 `global.datastore.setupJob.activeDeadlineSeconds` on the `nvsentinel` component sets that deadline, and `0` removes it. Re-running a Helm-based deploy does not rerun a failed Job, because its spec is unchanged, so delete it first: `kubectl -n nvsentinel delete job -l app.kubernetes.io/component=mongodb-init`. Under Argo CD the Job is a synced resource that NVSentinel marks `Replace=true`, so a sync recreates a failed Job, and once Kubernetes deletes a finished Job, self-heal recreates it and the setup runs again; it is idempotent. Every Percona image is multi-arch, so the datastore runs on arm64 system nodes too.
 
@@ -2188,9 +2188,7 @@ aicr recipe --service gke --accelerator a100 --os cos --intent training \
 The grant adds the same componentRef `h100-gke-cos-inference` declares by
 hand — name, type, and `valuesFile: components/k8s-aibom/values.yaml` — with
 chart, repository, and version filled in from the registry, so a granted
-recipe and a declaring one render the same artifact. When the recipe enables
-`dynamo-platform` or `k8s-nim-operator`, the granted ref also depends on it,
-for the ordering reason below. It is scoped to `gke`
+recipe and a declaring one render the same artifact. The grant is scoped to `gke`
 because that is the footprint qualified for the widened adoption; the same
 flag against a non-GKE recipe that does not already declare the component is
 rejected exactly as it always has been.
@@ -2202,18 +2200,15 @@ inherits it from `h100-gke-cos-inference`, so it ships there by default;
 with `grove` and `dynamo-platform` rests on upstream's v1.6.1 run, with the
 topology caveats noted in the evidence below.
 
-On the GKE Dynamo recipes, by default or by opt-in, k8s-aibom deploys after
-`dynamo-platform`. Before v1.7.0 the controller discovered the workload kinds
-it watches only when it started, so started before the
-`DynamoGraphDeployment` CRDs existed it would not inventory graphs until it
-restarted. v1.7.0 starts watching a kind when its CRD is installed later, so
-the order is no longer needed; it stays until
-[#4083](https://github.com/NVIDIA/aicr/issues/4083) removes it.
+On the GKE Dynamo recipes, k8s-aibom v1.7.0 starts watching Dynamo workloads
+when their CRDs are installed, even if k8s-aibom starts first. This applies
+whether the recipe includes k8s-aibom by default or through the opt-in.
+See the [GKE Dynamo late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-dynamo.md).
 
-On a version before v1.7.0, if k8s-aibom was already running when
-`dynamo-platform` was first installed, for example on a cluster moving from
-`h100-gke-cos-inference` to its Dynamo variant, restart the controller once
-after `dynamo-platform` is ready; Helm does not restart it:
+With k8s-aibom versions before v1.7.0, restart the controller once after
+`dynamo-platform` is ready if k8s-aibom started before the Dynamo CRDs were
+installed. This can happen on a fresh install or when moving from
+`h100-gke-cos-inference` to its Dynamo variant:
 
 ```bash
 kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
@@ -2242,10 +2237,6 @@ spec:
     - name: k8s-aibom
       type: Helm
       valuesFile: components/k8s-aibom/values.yaml
-      # Only when the recipe also carries an operator whose CRDs k8s-aibom
-      # watches; naming a component the recipe lacks fails resolution.
-      dependencyRefs:
-        - dynamo-platform
 ```
 
 A broad criteria overlay affects every matching recipe. In particular,
@@ -3376,15 +3367,20 @@ the operator next rewrites it, without a restart. `k8s-nim-operator` deploys
 after `lws` because it decides when it starts whether to watch
 `LeaderWorkerSet` objects.
 
-On the GKE leaf, `k8s-aibom` deploys after `lws` and `k8s-nim-operator`, the
-same ordering the GKE Dynamo recipes use and for the same reason (see
-[k8s-aibom Runtime Inventory](#k8s-aibom-runtime-inventory)): before v1.7.0
-the controller discovered the workload kinds it watches only when it started.
-At the pinned v1.7.0 it starts watching a kind when its CRD is installed
-later, so a cluster moving from `h100-gke-cos-inference` to this leaf needs no
-restart. If you hold `k8s-aibom` at a version before v1.7.0 on such a cluster,
-restart the controller once after `lws` and `k8s-nim-operator` are ready;
-Helm does not restart it:
+The GKE leaf inherits `k8s-aibom` from `h100-gke-cos-inference` and can
+install it before `lws`. The pinned k8s-aibom v1.7.0 starts watching
+`LeaderWorkerSet` and `NIMService` when their CRDs are installed after it
+starts, without a restart. A cluster moving from `h100-gke-cos-inference`
+to the Run:ai leaf, where `lws` installs after the running controller,
+therefore needs no restart. See the
+[GKE LeaderWorkerSet late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/64bd720cf8be2a935c48ad3ae736ca076b551004/docs/evidence/v1.7.0-gke-late-install-leaderworkerset.md)
+and the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
+The LeaderWorkerSet test used the pinned charts (k8s-aibom 1.7.0 and lws
+0.10.0) on GKE without GPUs. Full Run:ai recipe deployment was outside its scope.
+
+With k8s-aibom versions before v1.7.0, restart the controller once after
+`k8s-nim-operator` and `lws` are ready if either CRD was installed after
+k8s-aibom started. This applies to fresh installs and migrations:
 
 ```bash
 kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
@@ -3864,6 +3860,38 @@ Migration steps when upgrading from a prior AICR-generated bundle to a newer one
 A generated recipe is a point-in-time artifact of the AICR binary that produced it: the embedded registry, overlays, manifest paths, and chart pins are part of that binary's surface. When upgrading AICR, regenerate the recipe from scratch with the new binary (`aicr recipe ...`) before re-bundling. `aicr bundle --recipe <old-file>` against a newer binary may fail if the saved recipe references manifest paths the new release has moved or removed (see [Bundle Generation Fails](cli-reference.md#bundle-generation-fails) for the specific error).
 
 **Regenerating also re-derives each component's namespace.** The namespace comes from the registry in the binary doing the regenerating, so if a component's default namespace moved between two AICR releases, the new recipe names the new one. Helm cannot move a release between namespaces, so the resulting bundle installs a second copy of the component beside the one already running. Pass `aicr recipe --inherit-from <prior recipe or bundle directory> --inherit=namespace` to preserve populated namespaces while using the new release's chart, source, kustomize path, manifest files and pre-manifest files. Omitting `--inherit`, or setting it to `all`, also restores those identity fields from the prior artifact. A component whose deployment type changed always keeps only its namespace. Empty prior fields leave the current registry defaults unchanged. `--inherit-from` does not compare the artifact with the live deployment, so supply the recipe or bundle directory that matches the deployed release. Then run [`aicr upgrade-check`](upgrading.md#when-a-component-moves-namespace) to review the remaining changes before deployment.
+
+### Slinky Slurm on Argo CD
+
+Both Argo CD deployers keep server-side apply (`ServerSideApply=true`) but use
+client-side comparison (`ServerSideDiff=false`) for the `slinky-slurm` child
+Application. Argo CD renders the chart without Helm `lookup`, so it generates
+new Slurm and JWT keys on each render. The Application preserves existing
+immutable Secret data during comparison and sync.
+
+To recover an existing Application stuck in `ComparisonError` on Argo CD 3.6:
+
+1. Regenerate and publish the fixed bundle. Leave the live Slurm and JWT
+   Secrets in place throughout the rollout.
+2. If a parent Argo CD Application manages the bundle, update its source
+   `targetRevision` in the configuration that owns it to the Git ref, chart
+   version, or OCI tag containing the fix. If the root was installed directly
+   with Helm, upgrade that release to the fixed bundle chart.
+3. After reconciliation, verify that the live `slinky-slurm` child Application
+   has `ServerSideDiff=false` in its compare-options annotation,
+   `RespectIgnoreDifferences=true` in its sync options, and no
+   `ComparisonError` condition.
+
+**Sync changes that only remove fields manually.** Client-side comparison applies
+to every resource in the child Application, not just Secrets. On Argo CD 3.6.4,
+it falls back to a two-way diff for objects without a last-applied annotation,
+as is typical with server-side apply. If a bundle only removes a field (for
+example, a `controller.extraConfMap` key), the Application can stay `Synced`
+while the live resource still has the old value. Publish the bundle, update
+any pinned revision to point at it, then run `argocd app sync <app>` using the
+generated child Application name (including any prefix). Check the affected
+fields on the live resources: server-side apply may retain fields owned by
+another field manager.
 
 ### `gpu-operator`: `dcgm-exporter` ConfigMap moved into the main release
 

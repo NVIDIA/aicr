@@ -35,3 +35,85 @@ transitions:
     references:
       - https://github.com/percona/percona-helm-charts/releases/tag/psmdb-db-1.23.4
       - https://github.com/percona/percona-server-mongodb-operator/releases/tag/v1.23.1
+  # The cluster half of psmdb-operator's 1.23 to 1.24 record, which owns the
+  # CRD and operator steps. The loader binds a record to one component, so the
+  # ordering and the restart are restated here. from starts at 1.23.4; 1.23.3
+  # reaches it through the record above. helm template of 1.23.4 and 1.24.0
+  # with AICR's values renders the same PerconaServerMongoDB apart from
+  # crVersion, initImage, the chart labels and YAML quoting.
+  #
+  # verdict is manual and carries no verifiedBy: no UAT lane or KWOK run has
+  # exercised this transition.
+  - from: ">=1.23.4 <1.24.0"
+    to: "1.24.0"
+    verdict: manual
+    summary: >-
+      crVersion and initImage move from 1.23 to 1.24.0, so the operator
+      restarts the three rs0 members one at a time. Only a 1.24 operator
+      reconciles crVersion 1.24.0, so this release moves after psmdb-operator's
+      CRD and operator steps. At crVersion 1.24.0 the operator also gives each
+      member a 24-hour startupProbe (8640 tries 10s apart), so a member that
+      hangs while starting is not restarted for a day.
+    precondition: >-
+      The nvsentinel-mongodb cluster is healthy. Check with `kubectl get
+      perconaservermongodb nvsentinel-mongodb -n nvsentinel`; STATUS must be
+      ready. psmdb-operator's CRD and operator steps are done, or are run
+      first.
+    reversible: false
+    affectedResources:
+      - group: psmdb.percona.com
+        kinds:
+          - PerconaServerMongoDB
+    stepsByDeployer:
+      - deployers: [helm, helmfile]
+        steps:
+          - id: apply
+            description: >-
+              Run install.sh (helm) or helmfile apply (helmfile) from a bundle
+              generated at the new pins, the same apply that moves
+              psmdb-operator.
+            reason: >-
+              The bundle orders psmdb-operator before nvsentinel-mongodb, so
+              the 1.24 operator is running when crVersion moves.
+          - id: verify
+            description: >-
+              kubectl get perconaservermongodb nvsentinel-mongodb -n
+              nvsentinel reports ready.
+            reason: >-
+              The members restart one at a time; ready means all three rejoined
+              on the new init image.
+      - deployers: [terraform]
+        steps:
+          - id: apply
+            description: >-
+              Regenerate the bundle at the new pins and run terraform apply,
+              the same apply that moves psmdb-operator.
+            reason: >-
+              The module graph orders psmdb-operator before nvsentinel-mongodb,
+              so the 1.24 operator is running when crVersion moves.
+          - id: verify
+            description: >-
+              kubectl get perconaservermongodb nvsentinel-mongodb -n
+              nvsentinel reports ready.
+            reason: >-
+              The members restart one at a time; ready means all three rejoined
+              on the new init image.
+      - steps:
+          - id: apply
+            description: >-
+              Sync or reconcile the nvsentinel-mongodb release after the
+              psmdb-operator release reaches 1.24.0.
+            reason: >-
+              An operator below 1.24 does not reconcile crVersion 1.24.0, and
+              the bundle's ordering moves psmdb-operator first.
+          - id: verify
+            description: >-
+              kubectl get perconaservermongodb nvsentinel-mongodb -n
+              nvsentinel reports ready.
+            reason: >-
+              The members restart one at a time; ready means all three rejoined
+              on the new init image.
+    references:
+      - https://github.com/percona/percona-helm-charts/releases/tag/psmdb-db-1.24.0
+      - https://github.com/percona/percona-server-mongodb-operator/releases/tag/v1.24.0
+      - https://github.com/percona/k8spsmdb-docs/blob/main/docs/update.md

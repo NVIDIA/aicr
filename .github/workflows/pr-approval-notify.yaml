@@ -18,9 +18,11 @@
 # organization, so GitHub holds those PRs' `pull_request` workflows, the Merge
 # Gate included, until someone with write access to the repository clicks
 # "Approve and run workflows", and each new push needs another click. Bot PRs
-# (Renovate) can wait the same way and are listed too. Drafts are left out
-# until their authors ask for review. `/ok-to-test` and copy-pr-bot's
-# `/ok to test` leave no pending state to query, so they are not covered.
+# can wait the same way and are listed too, except Renovate's dependency PRs
+# (github-actions[bot] on a renovate/ branch), which the aicr-batching-bot-prs
+# skill lands. Drafts are left out until their authors ask for review.
+# `/ok-to-test` and copy-pr-bot's `/ok to test` leave no pending state to
+# query, so they are not covered.
 #
 # Each PR's line names the waiting commit and carries the verdict of
 # CodeRabbit's `ci-safety` check (.coderabbit/pre-merge-checks/ci-safety.md) on

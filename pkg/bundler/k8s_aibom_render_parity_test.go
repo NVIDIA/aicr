@@ -46,9 +46,9 @@ import (
 // instead of silently diverging from them.
 //
 // They deliberately do not assert the stock-adoption contract — that the target
-// recipe and its Dynamo descendant enable the component, the descendant orders
-// it after dynamo-platform, and the generation-time opt-out works. A synthetic single-component fixture cannot
-// see any of that, so flipping the target ref to `install: false` would leave
+// recipe and its Dynamo descendant enable the component, and the generation-time
+// opt-out works. A synthetic single-component fixture cannot see any of that,
+// so flipping the target ref to `install: false` would leave
 // every assertion here green. That contract is pinned separately by
 // TestK8sAIBOMStockAdoption in pkg/recipe.
 const (

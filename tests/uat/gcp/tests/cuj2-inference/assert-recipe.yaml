@@ -59,6 +59,7 @@ componentRefs: ## alphabetically sorted
 deploymentOrder:
   - agentgateway-crds
   - gcp-driver-installer
+  - k8s-aibom
   - nodewright-operator
   - nodewright-customizations
   - prometheus-operator-crds
@@ -72,7 +73,6 @@ deploymentOrder:
   - dra-node-labeler
   - kai-scheduler
   - dynamo-platform
-  - k8s-aibom
   - nktp
   - nvidia-dra-driver-gpu
   - nvsentinel

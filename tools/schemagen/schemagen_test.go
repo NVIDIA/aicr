@@ -357,3 +357,45 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+// The inference gateway's dataPlane is enumerated in every schema that carries
+// componentRefs, with the values the validators accept.
+func TestSchemasEnumerateInferenceGatewayDataPlane(t *testing.T) {
+	want := []string{"gateway-address", "service-endpoints"}
+	for _, artifact := range Artifacts() {
+		rendered, err := Render(artifact)
+		if err != nil {
+			t.Fatalf("Render(%s): %v", artifact.Kind, err)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(rendered, &document); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		var walk func(any)
+		walk = func(node any) {
+			switch v := node.(type) {
+			case map[string]any:
+				if gateway, ok := v["inferenceGateway"].(map[string]any); ok {
+					found++
+					props, _ := gateway["properties"].(map[string]any)
+					dataPlane, _ := props["dataPlane"].(map[string]any)
+					if got := fmt.Sprint(dataPlane["enum"]); got != fmt.Sprint(want) {
+						t.Errorf("%s inferenceGateway.dataPlane enum = %s, want %v", artifact.Kind, got, want)
+					}
+				}
+				for _, child := range v {
+					walk(child)
+				}
+			case []any:
+				for _, child := range v {
+					walk(child)
+				}
+			}
+		}
+		walk(document)
+		if strings.HasPrefix(artifact.Kind, "Recipe") && artifact.Kind != "RecipeCriteria" && found == 0 {
+			t.Errorf("%s carries no inferenceGateway", artifact.Kind)
+		}
+	}
+}

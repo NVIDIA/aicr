@@ -74,19 +74,35 @@ supply-chain dashboards without conversion.
 ## Limitations
 
 - Charts that fail to render (missing required values, network unreachable)
-  emit a warning property on the component and contribute no rendered images. Use
-  `-strict` to make these fatal. `make bom-docs` always runs strict. Render
-  failures are retried up to three times before they count.
+  emit a warning property on the component and contribute no rendered
+  images. Use `-strict` to make these fatal. `make bom-docs` always runs
+  strict. Render failures are retried up to three times before they count.
 - A component's `images.yaml` adds the `launched` images of its `charts`
   entry for each surveyed chart version, default and variant, with or
-  without `-skip-helm`. A file with no entry for a surveyed version, an
-  invalid file, a file on a component that deploys no Helm chart, or a
-  missing file for a component in `launchingComponents` in
-  `pkg/bom/declared.go` fails the run in every mode. An entry of such a
-  component that lists no `launched` images makes the file invalid. A
-  template that does not resolve to its `image`, or that reads a value from
-  one of the component's manifests, fails the run too, but only without
-  `-skip-helm` and when the chart renders with no warning. See
+  without `-skip-helm`. For a component with no Helm chart or Kustomize
+  source, it adds those of each `manifests` entry whose `operatorImage` is
+  the image of a container the component's embedded manifests run, rendered
+  with its `values.yaml`, and lists those rendered images too. A manifest of
+  such a component with an `images.yaml` that does not render fails too. A file
+  with no entry for a surveyed version, a manifest component whose embedded
+  manifests run no declared operator image as a container or run another tag
+  or digest of one, a manifest of such a component whose template actions
+  call or define a named template (`include`, `template`, `define`,
+  `block`), call `printf` or a method of Helm's `Values` type, read `.Chart`
+  other than `.Chart.Name` or `.Release` other than `.Release.Namespace` and
+  `.Release.Service`, or use a bare `.` or `$` (`.Values` fields and
+  variables stay allowed), manifests of such a component that run no
+  container at all or a container with no image, a rendered manifest of such
+  a component that Kubernetes does not decode, that still holds a template
+  directive, or that mentions `helm.sh/hook`, an
+  invalid file, a
+  template on a `manifests` entry, a file on a Kustomize component, or a
+  missing file for a component in
+  `launchingComponents` in `pkg/bom/declared.go` fails the run in every
+  mode. An entry of such a component that lists no `launched` images makes
+  the file invalid. A template that does not resolve to its `image`, or that
+  reads a value from one of the component's manifests, fails the run too, but
+  only without `-skip-helm` and when the chart renders with no warning. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest
@@ -133,3 +149,7 @@ supply-chain dashboards without conversion.
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they
   appear when the chart's values don't supply a required override.
+- Embedded manifests are scanned unrendered, with each directive replaced by a
+  placeholder. A manifest that does not parse that way, such as one with a
+  directive right after a quoted value, is a warning, which `-strict` fails,
+  even when the manifest renders.

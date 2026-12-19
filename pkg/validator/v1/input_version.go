@@ -34,15 +34,28 @@ import (
 //     component values and manifests.
 //   - 3: CatalogInputs also carries the secondary networks the recipe
 //     ships, for secondary-network-attachment.
-const ValidationInputVersion = 3
+//   - 4: componentRefs carry the registry's inference gateway declaration
+//     (InferenceGatewayInputVersion).
+const ValidationInputVersion = 4
+
+// InferenceGatewayInputVersion is the first ValidationInputVersion whose
+// componentRefs carry recipe.InferenceGatewayConfig. An input from an earlier
+// caller names its gateway only by component, so
+// ResolveInputInferenceGatewayProfile reads agentgateway by name for it.
+const InferenceGatewayInputVersion = 4
 
 // catalogInputVersions maps a check to the first ValidationInputVersion whose
 // input carries everything the check derives from the recipe catalog. A check
-// listed here no longer reads the catalog built into its image. An image that
-// predates that version still does, so with a layered or standalone catalog
-// its verdict describes the wrong files. A result that reports no version may
-// come from such an image, or from logs that could not be read; either way
-// the caller cannot tell which catalog the verdict describes.
+// listed here that reads CatalogInputs no longer reads the catalog built into
+// its image; the inference checks read the componentRefs' declarations and,
+// without one, fall back to agentgateway by name. An image of a check that
+// reads CatalogInputs and predates that version still reads the catalog built
+// into it, so with a layered or standalone catalog its verdict describes the
+// wrong files. An inference image that predates that version can resolve a
+// different gateway under any catalog (OlderImageResolvesAnotherInferenceGateway).
+// A result that reports no version may come from such an image, or from logs
+// that could not be read; either way the caller cannot tell which catalog the
+// verdict describes.
 var catalogInputVersions = map[string]int{
 	// CatalogInputs.KubeflowTrainerVersion, for the Trainer self-install.
 	"nccl-all-reduce-bw":      2,
@@ -53,12 +66,18 @@ var catalogInputVersions = map[string]int{
 	ExpectedResourcesCheckName: 2,
 	// CatalogInputs.SecondaryNetworks.
 	SecondaryNetworkAttachmentCheckName: 3,
+	// The inference gateway declaration on componentRefs, which a --data
+	// registry can give a component the embedded one does not declare;
+	// inference-perf reads it only in gateway-epp routing mode.
+	InferenceGatewayCheckName: InferenceGatewayInputVersion,
+	InferencePerfCheckName:    InferenceGatewayInputVersion,
 }
 
 // CatalogInputs holds what the caller derives from the selected recipe
-// catalog for the checks listed in CatalogInputVersion. A check reads these
-// values and never the catalog built into its image, so a layered or
-// standalone catalog decides what the check expects.
+// catalog for the checks listed in CatalogInputVersion that read it, all but
+// the inference checks. A check reads these values and never the catalog
+// built into its image, so a layered or standalone catalog decides what the
+// check expects.
 type CatalogInputs struct {
 	// KubeflowTrainerVersion is the catalog's kubeflow-trainer chart pin,
 	// the last source for the release the NCCL checks self-install. Empty

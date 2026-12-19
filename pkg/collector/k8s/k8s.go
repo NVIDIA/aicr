@@ -38,6 +38,8 @@ import (
 type Collector struct {
 	ClientSet  kubernetes.Interface
 	RestConfig *rest.Config
+	// KubeconfigPath overrides the kubeconfig when creating clients.
+	KubeconfigPath string
 
 	// DynamicClient may be set by tests to inject a fake. When nil, it is
 	// constructed lazily from RestConfig on first use.
@@ -319,7 +321,7 @@ func (k *Collector) getClient() error {
 		return nil
 	}
 	var err error
-	k.ClientSet, k.RestConfig, err = client.GetKubeClient()
+	k.ClientSet, k.RestConfig, err = client.GetKubeClientWithConfig(k.KubeconfigPath)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to get kubernetes client", err)
 	}

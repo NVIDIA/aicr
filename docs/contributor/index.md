@@ -214,7 +214,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/bundler/deployer` | Output adapters: `helm`, `helmfile`, `argocd`, `argocd-helm`, `flux`, `terraform`, `fleet` |
 | `pkg/bundler/validations` | Bundle-time component validation checks. [validator.md](validator.md#component-validations-bundle-time) |
 | `pkg/component` | Bundler utilities and test helpers |
-| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, chart inspection, BOM extraction |
+| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering and reading, chart inspection, BOM extraction |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |
 | `pkg/oci` | OCI artifact push/pull for evidence and bundles, and image tag to digest lookup |
@@ -233,6 +233,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
 | `pkg/valuepath` | Dependency-free lookup of a value at a dotted path in a Helm values map |
+| `pkg/digestform` | Dependency-free form check of a content digest string, against one table of the digest algorithms AICR accepts |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 

@@ -233,6 +233,24 @@ fall back to anonymous Docker Hub pulls.
     crane_version: 'v0.21.0'
 ```
 
+#### `release-go-env/`
+**Purpose**: Pin Go module resolution for release builds: `GOPROXY` is the
+public module proxy alone (no `direct` fallback), `GOSUMDB` stays on, every
+exemption list (`GONOPROXY`, `GONOSUMDB`, `GOPRIVATE`, `GOINSECURE`) is
+cleared, `GOTOOLCHAIN=local`, and `GOFLAGS=-mod=readonly`
+**When to use**: In every `on-tag.yaml` job that installs Go, as the step right
+after `actions/setup-go` (which runs with `cache: false`)
+**Failure**: Reads the values back through `go env` and fails the job if any
+differs, including one set by a `go env -w` file
+**Example**:
+```yaml
+- uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+  with:
+    go-version: ${{ steps.versions.outputs.go }}
+    cache: false
+- uses: ./.github/actions/release-go-env
+```
+
 #### `go-build-release/`
 **Purpose**: Validate the exact-tag release target, then run the complete build
 and release pipeline (tools + auth + make release)

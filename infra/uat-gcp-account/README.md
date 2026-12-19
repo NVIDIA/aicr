@@ -36,13 +36,13 @@ with `gcp-shared`'s bindings on the same service account.
 additive `google_storage_bucket_iam_member` binding; the bucket itself is
 managed elsewhere and is **not** created or owned here. It is impersonated
 through the existing `github-actions-pool` federation (repository-scoped) and
-is deliberately separate from the shared `github-actions` SA and the GP2
-evidence-publish writer, so a Pages build can only read published evidence.
+is separate from the shared `github-actions` SA that ingest uses by default.
 
-The publish workflow inlines this SA email directly (matching the repo norm for
-`GCP_WIF_SERVICE_ACCOUNT`); the `EVIDENCE_READ_SERVICE_ACCOUNT` output exists so
-the value can be confirmed against what the workflow hardcodes. There is no
-dedicated data bucket or `objectCreator`-only writer: GP3
+The dashboard workflow defaults to this account. To change it, set the
+`EVIDENCE_READ_SERVICE_ACCOUNT` repository variable to the Terraform output
+of the same name. Match `EVIDENCE_BUCKET` to `var.evidence_bucket` in the
+[deployment settings](../../docs/contributor/evidence-dashboard-publish.md#deployment-settings).
+There is no dedicated data bucket or `objectCreator`-only writer. GP3
 ([#1403](https://github.com/NVIDIA/aicr/issues/1403)) was closed as not planned
 in favor of the existing bucket and WIF identities, with the dedicated writer
 deferred as a hardening item.

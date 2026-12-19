@@ -83,6 +83,7 @@ jobs:
               - 'pkg/validator/**'
               - 'pkg/recipe/**'
               - 'pkg/valuepath/**'
+              - 'pkg/digestform/**'
               - 'pkg/cli/**'
               - 'cmd/aicr/**'
               - 'go.mod'

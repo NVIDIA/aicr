@@ -507,11 +507,6 @@ runs:
     # outage therefore failed the qualification gate on every PR (#2667), the
     # same way it failed tests / E2E on the v0.21.1 release (#2664).
     #
-    # Routing through the DGXC Artifactory proxy was the other candidate and is
-    # not usable here: it authenticates via GitHub OIDC, which a fork PR cannot
-    # mint. The gate has to pass from a fork, so the fix has to work without a
-    # credential.
-    #
     # controller-runtime publishes setup-envtest as a bare binary with no
     # checksums.txt, so the digest below is the only integrity check on it --
     # computed from the released asset and reviewed at this SHA. addlicense does

@@ -39,9 +39,10 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
 | `pkg/netutil` | Internal | Networking utilities. |
 | `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
+| `pkg/digestform` | Internal | Form check of a content digest string, against one table of the digest algorithms AICR accepts. |
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
-| `pkg/manifest` | Internal | Helm-compatible manifest rendering. |
+| `pkg/manifest` | Internal | Helm-compatible manifest rendering, and the reader of rendered manifests into objects. |
 | `pkg/evidence` | Internal | Conformance evidence capture. The CNCF requirement status aggregation reaches the facade as the transparent alias `aicr.CNCFRequirementAggregate` (`pkg/evidence/cncf.Aggregate`); use `Client.RenderCNCFEvidenceWithResult`. |
 | `pkg/trust` | Internal | Sigstore / provenance integration. |
 | `pkg/k8s` | Internal | Kubernetes client utilities. |

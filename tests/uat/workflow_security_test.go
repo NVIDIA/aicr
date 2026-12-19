@@ -28,8 +28,9 @@ import (
 	"unicode"
 
 	"github.com/distribution/reference"
-	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/digestform"
 )
 
 const (
@@ -1118,10 +1119,7 @@ func parsePinnedActuatorReference(raw, expectedRepository string) error {
 	if !ok {
 		return fmt.Errorf("reference is tag-only")
 	}
-	d := digested.Digest()
-	if d.Algorithm() != digest.SHA256 || d.Validate() != nil ||
-		len(d.Encoded()) != 64 || d.Encoded() != strings.ToLower(d.Encoded()) {
-
+	if !digestform.IsSHA256(digested.Digest().String()) {
 		return fmt.Errorf("digest must be one lowercase SHA-256")
 	}
 	if named.String() != raw {

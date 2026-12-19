@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,19 +25,22 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
 )
 
 // fakeInventory answers each deployer's read from its own entry, and records
 // the deployers it was asked for.
 type fakeInventory struct {
-	results map[inventory.Deployer]inventory.Releases
-	errs    map[inventory.Deployer]error
-	asked   []inventory.Deployer
+	results    map[inventory.Deployer]inventory.Releases
+	errs       map[inventory.Deployer]error
+	asked      []inventory.Deployer
+	components [][]inventory.Component // per read, in order
 }
 
 func (f *fakeInventory) read(_ context.Context, opts inventory.Options) (inventory.Releases, error) {
 	f.asked = append(f.asked, opts.Deployer)
+	f.components = append(f.components, opts.Components)
 	return f.results[opts.Deployer], f.errs[opts.Deployer]
 }
 
@@ -146,6 +150,11 @@ func TestReadInstalledSurvivesAFailedRead(t *testing.T) {
 	if !slices.Equal(inv.asked, inventoryDeployers) {
 		t.Errorf("read namings %q, want every one despite the failure", inv.asked)
 	}
+	// The failed naming leaves stamped releases unrecognized, so the run must
+	// not end complete.
+	if want := []string{"ownership read under flux naming ([UNAUTHORIZED] cannot list secrets)"}; !slices.Equal(c.skipped, want) {
+		t.Errorf("skipped = %q, want %q", c.skipped, want)
+	}
 	if _, ok := c.owners.releases[releaseKey{"gpu-operator", "gpu-operator"}]; !ok {
 		t.Error("the helm naming's releases were dropped after the flux read failed")
 	}
@@ -228,18 +237,27 @@ func TestRunUninstallsLegacyReleaseBothNamingsClaim(t *testing.T) {
 	}
 }
 
-func TestRunSkipsInventoryWithoutReleaseList(t *testing.T) {
+// Without helm, run reads only the Helm naming's records, to check for
+// releases phase 1 would uninstall, and never builds ownership from them.
+func TestRunWithoutHelmReadsOnlyHelmRecords(t *testing.T) {
 	f := newFixture([]runtime.Object{namespace("gpu-operator")})
 	inv := clusterInventory()
 	c := f.cleaner(options{assumeYes: true})
 	c.helm = nil
 	c.readReleases = inv.read
+	c.readRecords = inv.read
+	c.components = []inventory.Component{{Name: "gpu-operator", Namespace: "gpu-operator"}}
 
-	if err := c.run(context.Background(), nil); err != nil {
-		t.Fatalf("run() error = %v", err)
+	err := c.run(context.Background(), nil)
+
+	// The Flux release is not named.
+	errorstest.WantError(t, err, errors.ErrCodeUnavailable,
+		"(gpu-operator/gpu-operator, gpu-operator/gpu-operator-pre, nodewright/rdma-netns-exclusive)")
+	if want := []inventory.Deployer{inventory.DeployerHelm}; !slices.Equal(inv.asked, want) {
+		t.Errorf("read the inventory under %q, want %q", inv.asked, want)
 	}
-	if len(inv.asked) > 0 {
-		t.Errorf("read the inventory under %q with no release list to apply it to", inv.asked)
+	if len(inv.components) != 1 || !reflect.DeepEqual(inv.components[0], c.components) {
+		t.Errorf("read the inventory for components %v, want %v", inv.components, c.components)
 	}
 }
 

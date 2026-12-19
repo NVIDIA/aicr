@@ -44,9 +44,9 @@ const (
 // ComposeArtifacts activates only for an explicit or external default inventory.
 // Without one, it returns the exact original provider without reading bindings.
 func ComposeArtifacts(ctx context.Context, provider DataProvider, options artifact.Options) (DataProvider, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, defaults.ArtifactCompositionTimeout)
 	defer cancel()
-	active, activeErr := artifactInventoryActive(provider, options)
+	active, activeErr := artifactInventoryActive(ctx, provider, options)
 	if activeErr != nil {
 		return nil, activeErr
 	}
@@ -67,12 +67,12 @@ func ComposeArtifacts(ctx context.Context, provider DataProvider, options artifa
 	return composeCapturedArtifacts(ctx, embedded, external, inventoryBytes, options, artifactInventoryRelativePath(provider, options.Inventory))
 }
 
-func artifactInventoryActive(provider DataProvider, options artifact.Options) (bool, error) {
+func artifactInventoryActive(ctx context.Context, provider DataProvider, options artifact.Options) (bool, error) {
 	active := options.Inventory != ""
 	if p, ok := provider.(*LayeredDataProvider); ok && !active {
-		_, err := os.Lstat(filepath.Join(p.externalDir, artifactInventoryPath))
+		_, err := statExternal(ctx, filepath.Join(p.externalDir, artifactInventoryPath), os.Lstat)
 		if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
-			return false, errors.Wrap(errors.ErrCodeInvalidRequest, "locate artifact inventory", err)
+			return false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "locate artifact inventory")
 		}
 		active = err == nil
 	}
@@ -388,17 +388,29 @@ func (p *ArtifactProvider) applyImageTarget(item artifact.Identity, target artif
 	return nil
 }
 
+// rebindCatalogDefaults rewrites the chart defaults of rebound components in
+// overlay, base and mixin documents: files catalogDocKind classifies as one of
+// those that hold the kind the class requires. It decodes no other file.
 func (p *ArtifactProvider) rebindCatalogDefaults(ctx context.Context, old map[string]HelmConfig, components map[string]*ComponentConfig) error {
+	if len(old) == 0 {
+		return nil
+	}
 	for name, data := range p.files {
 		if err := ctx.Err(); err != nil {
 			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "rebind catalog defaults")
+		}
+		wantKind := RecipeMetadataKind
+		switch catalogDocKind(name) {
+		case "":
+			continue
+		case nodeKindMixin:
+			wantKind = RecipeMixinKind
 		}
 		var document map[string]any
 		if err := yaml.Unmarshal(data, &document); err != nil {
 			continue // The catalog loader reports malformed catalog documents.
 		}
-		kind, _ := document["kind"].(string)
-		if kind != RecipeMetadataKind && kind != RecipeMixinKind {
+		if kind, _ := document["kind"].(string); kind != wantKind {
 			continue
 		}
 		spec, _ := document["spec"].(map[string]any)
@@ -533,7 +545,7 @@ func artifactInventoryRelativePath(provider DataProvider, override string) strin
 }
 
 func validateStaticArtifactInput(ctx context.Context, provider DataProvider, options artifact.Options, kind string, data []byte) error {
-	active, activeErr := artifactInventoryActive(provider, options)
+	active, activeErr := artifactInventoryActive(ctx, provider, options)
 	if activeErr != nil {
 		return activeErr
 	}

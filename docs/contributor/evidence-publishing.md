@@ -417,6 +417,35 @@ of which host ran which leg — but the committed *pointer path* still depends o
 the signer: `<src>` is derived from your signing identity, so a different
 signer lands the pointer under a different `<src>` directory.
 
+## Which digest the staleness gate compares
+
+The gate reads the committed pointers under `recipes/evidence/`. A pointer carries the
+digest of the recipe its signer validated:
+
+- A pointer made with `aicr validate -r recipes/overlays/<slug>.yaml` (the contributor path above) carries the hydrated overlay digest.
+- A pointer records a `profile:` whenever its signed recipe carries `metadata.selectedProfile`: an explicit `--profile` selection, or the declared default of a profiled family (AKS, GKE, OKE and others), whether the signer validated an overlay, a snapshot-hydrated recipe or a bundle's `recipe.yaml`. The gate compares it against the overlay hydrated with that profile.
+- A UAT lane validates the bundle's `recipe.yaml` ([#2848](https://github.com/NVIDIA/aicr/issues/2848)) and signs that digest, but lane evidence is ingested by reference and never reaches this gate, so no committed pointer is known to carry the bundle digest today.
+
+For every pointer the gate computes the hydrated overlay digest with `aicr evidence digest -r <overlay>`.
+For a pointer without a recorded `profile:`, or one whose profile is the overlay's default, it also bundles the
+overlay with `aicr bundle -r <overlay>` and computes the digest of the bundle's `recipe.yaml`. A row is current
+when the signed digest equals either digest.
+
+A change to a component the default bundle deploys changes both digests, so the row reads as stale. The
+bundle's `recipe.yaml` leaves out components the bundle drops, such as a component the recipe disables
+(`enabled: false`) or `dra-node-labeler` without the eviction opt-in, so a change confined to one of them
+changes only the overlay digest and a pointer signed over the bundle still reads as a match. A component the
+selected profile turns off stays in `recipe.yaml`, so a change to it changes both digests. An edit inside a file the recipe
+references changes neither digest: the recipe records `valuesFile` and `manifestFiles` as paths, so the row
+still reads as a match. A match cell names the digest that matched. A stale cell prints
+both digests by name and what was compared.
+
+- `aicr bundle` takes no `--profile` and applies the overlay's default profile, so the bundle digest also serves a pointer whose recorded `profile:` is that default (for example `gpuStack=azure-managed` on the AKS overlays). The gate recognizes the default because the overlay hydrated with it has the same digest as the overlay hydrated with no selection. A pointer with any other profile is compared against the overlay digest only, and no bundle is built or warned about for it. One bundle per overlay serves all of its pointers.
+- The bundle is built with default settings plus `--accelerated-node-toleration nvidia.com/gpu:NoSchedule`, because the AKS overlays fail bundle validation on the wildcard default toleration, and placeholder `--accelerated-node-selector` and `--system-node-selector` values, because the GB300 OKE and Mistral overlays refuse a bundle without an accelerated selector and the Slurm training overlays refuse one without both. The two placeholders give one label key different values, because a Slurm recipe that drains through slinky-drainer refuses selectors that one node can match. None of these flags changes the bundle's `recipe.yaml`. The Run:ai overlays still fail the bundle, because `runai-cluster` requires registration values the gate cannot supply, so their rows compare the overlay digest only and log a warning.
+- If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a warning with the tail of the error output and compares the overlay digest only.
+- If an unprofiled pointer's overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched. A profiled pointer whose overlay digest fails builds no bundle, because its profile cannot be recognized as the default, so its row reads "could not compute current digest".
+- A lane that bundles with settings that change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as stale. A bundle-digest match proves currentness only for the default bundle, and an overlay-digest match says only that the evidence matches the hydrated overlay.
+
 ## See also
 
 - [ADR-007: Verifiable Recipe Test Evidence](https://github.com/NVIDIA/aicr/blob/main/docs/design/007-recipe-evidence.md) — trust model and bundle format.

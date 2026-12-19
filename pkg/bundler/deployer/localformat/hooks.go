@@ -51,13 +51,14 @@ import (
 //
 // The reasoning above is about RECIPE-authored content, whose author cannot
 // know which deployer will consume it. It does not extend to the readiness
-// folder — see normalizeYAMLDocs.
+// folder. See NormalizeYAMLDocs.
 func stripHelmHooks(rendered []byte) ([]byte, error) {
 	return rewriteYAMLDocs(rendered, stripHooksFromDocument)
 }
 
-// normalizeYAMLDocs runs the same YAML round-trip as stripHelmHooks without
-// touching annotations.
+// NormalizeYAMLDocs returns rendered as the local-format deployers write a
+// rendered manifest whose helm.sh/hook annotations they keep. It runs the same
+// YAML round-trip as stripHelmHooks without touching annotations.
 //
 // It exists because the round-trip is not incidental. Two of its effects are
 // load-bearing for every folder, hooks or not: it re-encodes every document
@@ -66,7 +67,7 @@ func stripHelmHooks(rendered []byte) ([]byte, error) {
 // malformed rendered manifest is caught before it reaches a cluster. A caller
 // that wants to keep a folder's annotations must therefore skip the hook
 // FILTER, not the rewrite.
-func normalizeYAMLDocs(rendered []byte) ([]byte, error) {
+func NormalizeYAMLDocs(rendered []byte) ([]byte, error) {
 	return rewriteYAMLDocs(rendered, func(*yaml.Node) {})
 }
 

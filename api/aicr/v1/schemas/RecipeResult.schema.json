@@ -58,6 +58,24 @@
           "healthCheckSkip": {
             "type": "boolean"
           },
+          "inferenceGateway": {
+            "type": "object",
+            "properties": {
+              "dataPlane": {
+                "type": "string",
+                "enum": [
+                  "gateway-address",
+                  "service-endpoints"
+                ]
+              },
+              "gateway": {
+                "type": "string"
+              },
+              "gatewayClass": {
+                "type": "string"
+              }
+            }
+          },
           "manifestFiles": {
             "type": "array",
             "items": {
@@ -206,6 +224,7 @@
           "type": "string",
           "enum": [
             "a100",
+            "a40",
             "any",
             "b200",
             "b300",
@@ -274,6 +293,7 @@
             "metal3",
             "mistral",
             "mk8s",
+            "nkp",
             "nvke",
             "ocp",
             "oke",

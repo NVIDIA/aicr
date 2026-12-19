@@ -89,11 +89,11 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nvidia-dra-driver-gpu | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvsentinel | helm | nvsentinel | v1.36.0 | 7 |
-| nvsentinel-mongodb | helm | psmdb-db | 1.23.4 | 5 |
+| nvsentinel-mongodb | helm | psmdb-db | 1.24.0 | 5 |
 | prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
 | prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
 | prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 33.0.2 | 0 |
-| psmdb-operator | helm | psmdb-operator | 1.23.2 | 1 |
+| psmdb-operator | helm | psmdb-operator | 1.24.0 | 1 |
 | rdma-modules | manifest | — | — | 1 |
 | runai-cluster | helm | runai-cluster | 3.0.26 | 46 |
 | slinky-drainer | manifest | — | — | 1 |
@@ -433,7 +433,7 @@ _No images extracted._
 
 ### psmdb-operator
 
-- `docker.io/percona/percona-server-mongodb-operator:1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a`
+- `docker.io/percona/percona-server-mongodb-operator:1.24.0@sha256:3175d33bdf68922a694947cf200180fe99b329361255a7553c78ede9c9654af3`
 
 ### rdma-modules
 

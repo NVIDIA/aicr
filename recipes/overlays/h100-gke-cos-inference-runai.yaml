@@ -124,19 +124,6 @@ spec:
           namespace: nvidia-nim
           name: k8s-nim-operator
 
-    # Ordering only -- the k8s-aibom ref and its values come from
-    # h100-gke-cos-inference. Deployed after lws and k8s-nim-operator install
-    # the LeaderWorkerSet, DisaggregatedSet and NIMService CRDs. Before v1.7.0
-    # the controller discovered the kinds it watches only when it started, and
-    # started first it would not watch those kinds until a restart. The pinned
-    # v1.7.0 picks up a CRD installed later, so the edge is no longer needed;
-    # it stays until #4083 removes it from this leaf and from the Dynamo leaf.
-    - name: k8s-aibom
-      type: Helm
-      dependencyRefs:
-        - lws
-        - k8s-nim-operator
-
     # Per-cluster inputs: the control plane URL and cluster UID are --set at
     # bundle time; the bootstrap token is declared with --dynamic and written
     # into cluster-values.yaml at install time. See

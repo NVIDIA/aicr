@@ -23,13 +23,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/digestform"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
@@ -38,8 +39,6 @@ import (
 
 //go:embed testdata/embedded-references
 var embeddedReferencesFS embed.FS
-
-var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // hostCaseInsensitiveDirectory is the real filesystem probe. Package tests run
 // with a case-sensitive probe so capture behaves the same on macOS and Linux.
@@ -86,7 +85,7 @@ func mustIdentity(t *testing.T, p catalogIdentifier) *CatalogIdentity {
 	if err != nil {
 		t.Fatalf("CatalogIdentity() error = %v", err)
 	}
-	if identity == nil || !catalogDigestPattern.MatchString(identity.Digest) {
+	if identity == nil || !digestform.IsSHA256(identity.Digest) {
 		t.Fatalf("CatalogIdentity() = %+v, want a sha256 digest", identity)
 	}
 	return identity
@@ -235,8 +234,7 @@ func TestCatalogIdentityValidate(t *testing.T) {
 		{name: "absent", identity: nil},
 		{name: "valid", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest}},
 		{name: "unknown mode", identity: &CatalogIdentity{Mode: "foo", Digest: digest}, wantErr: true},
-		{name: "malformed digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "x"}, wantErr: true},
-		{name: "uppercase digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "sha256:" + strings.Repeat("A", 64)}, wantErr: true},
+		{name: "sha512 digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "sha512:" + strings.Repeat("a", 128)}, wantErr: true},
 		{name: "matches baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},
 			artifacts: &artifact.Provenance{BaseCatalogDigest: digest}},
 		{name: "differs from baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},
@@ -976,6 +974,48 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 			t.Errorf("NewCatalogSnapshot() error = %v, want a capture refusal for an expired budget", err)
 		}
 	})
+}
+
+func TestNewCatalogSnapshotBoundsTheCaseProbe(t *testing.T) {
+	tests := []struct {
+		name         string
+		cancelCaller bool
+		wantCode     aicrerrors.ErrorCode
+		wantRefusal  bool
+	}{
+		{name: "capture budget expires during a stalled probe", wantCode: aicrerrors.ErrCodeInvalidRequest, wantRefusal: true},
+		{name: "caller cancels during a stalled probe", cancelCaller: true, wantCode: aicrerrors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The bubble's clock reaches the capture budget only once the probe
+			// blocks, and the bubble fails the test if NewCatalogSnapshot waits
+			// for the probe.
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool {
+					<-release
+					return false
+				}))
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tt.cancelCaller {
+					time.AfterFunc(time.Second, cancel)
+				}
+				_, err := NewCatalogSnapshot(parent, layered)
+				close(release)
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if got := IsCatalogNotCaptured(err); got != tt.wantRefusal {
+					t.Errorf("IsCatalogNotCaptured(%v) = %v, want %v", err, got, tt.wantRefusal)
+				}
+			})
+		})
+	}
 }
 
 // identifiedProvider is a DataProvider that reports a fixed catalog identity.

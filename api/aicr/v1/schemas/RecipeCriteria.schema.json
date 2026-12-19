@@ -29,6 +29,7 @@
           "type": "string",
           "enum": [
             "a100",
+            "a40",
             "any",
             "b200",
             "b300",
@@ -97,6 +98,7 @@
             "metal3",
             "mistral",
             "mk8s",
+            "nkp",
             "nvke",
             "ocp",
             "oke",

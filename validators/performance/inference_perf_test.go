@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,7 @@ import (
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/internal/allocmode"
+	"aicr.run/validators/internal/dynamoimage"
 	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
 	resourcev1 "k8s.io/api/resource/v1"
@@ -1711,6 +1713,108 @@ func TestResolveRoutingMode(t *testing.T) {
 	}
 }
 
+// TestResolveGPUMemoryUtilization verifies the recipe-only setting: absent or
+// blank keeps vLLM's default, a decimal in (0, 1] is normalized, and anything
+// else fails closed with ErrCodeInvalidRequest.
+func TestResolveGPUMemoryUtilization(t *testing.T) {
+	gmuC := func(v string) recipe.Constraint {
+		// The literal the overlays spell, so renaming the constant fails here.
+		return recipe.Constraint{Name: "inference-gpu-memory-utilization", Value: v}
+	}
+	tests := []struct {
+		name    string
+		ctx     *validators.Context
+		want    string
+		wantErr bool
+	}{
+		{"absent keeps vLLM default", ctxWithPerfConstraints(), "", false},
+		{"blank keeps vLLM default", ctxWithPerfConstraints(gmuC("  ")), "", false},
+		{"half", ctxWithPerfConstraints(gmuC("0.5")), "0.5", false},
+		{"trimmed", ctxWithPerfConstraints(gmuC(" 0.9 ")), "0.9", false},
+		{"one", ctxWithPerfConstraints(gmuC("1")), "1", false},
+		{"one point zero normalized", ctxWithPerfConstraints(gmuC("1.0")), "1", false},
+		{"exponent normalized", ctxWithPerfConstraints(gmuC("5e-1")), "0.5", false},
+		{"hex normalized", ctxWithPerfConstraints(gmuC("0x1p-1")), "0.5", false},
+		{"zero fails closed", ctxWithPerfConstraints(gmuC("0")), "", true},
+		{"negative fails closed", ctxWithPerfConstraints(gmuC("-0.1")), "", true},
+		{"above one fails closed", ctxWithPerfConstraints(gmuC("1.01")), "", true},
+		{"non-numeric fails closed", ctxWithPerfConstraints(gmuC("abc")), "", true},
+		{"percent fails closed", ctxWithPerfConstraints(gmuC("50%")), "", true},
+		{"NaN fails closed", ctxWithPerfConstraints(gmuC("NaN")), "", true},
+		{"Inf fails closed", ctxWithPerfConstraints(gmuC("Inf")), "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveGPUMemoryUtilization(tt.ctx)
+			if tt.wantErr {
+				// The message must name the setting, the bad value and the allowed range.
+				c, _ := findPerformanceConstraint(tt.ctx, perfConstraintGPUMemoryUtilization)
+				raw := strings.TrimSpace(c.Value)
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("%s=%q: must be a decimal in (0, 1]", perfConstraintGPUMemoryUtilization, raw))
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveGPUMemoryUtilization() error = %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("resolveGPUMemoryUtilization() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestBuildInferenceConfig_GPUMemoryUtilization verifies the recipe value
+// reaches the workload config, and that a bad value fails before anything is
+// created in the cluster.
+func TestBuildInferenceConfig_GPUMemoryUtilization(t *testing.T) {
+	for _, tt := range []struct {
+		value, want string
+		wantErr     bool
+	}{
+		{"0.5", "0.5", false},
+		{"", "", false},
+		{"1.5", "", true},
+	} {
+		t.Run("value="+tt.value, func(t *testing.T) {
+			draNode := policyTestNode("dra-node", "")
+			client := fake.NewClientset(&draNode)
+			input := validatorv1.ToValidationInput(&recipe.RecipeResult{
+				ComponentRefs: []recipe.ComponentRef{{Name: dynamoimage.PlatformComponent, Version: testRecipeDynamoVersion}},
+				Validation: &recipe.ValidationConfig{Performance: &recipe.ValidationPhase{Constraints: []recipe.Constraint{
+					{Name: perfConstraintGPUMemoryUtilization, Value: tt.value},
+				}}},
+			})
+			input.GPUAllocationPolicy = validatorv1.GPUAllocationPolicyDRAResourceClaim
+			ctx := &validators.Context{Ctx: context.Background(), Clientset: client, ValidationInput: input}
+			mode := &allocmode.Mode{
+				DRAUsable: true, APIVersion: "v1",
+				DRANodes:                 []string{"dra-node"},
+				DRANodeDevices:           map[string]int{"dra-node": 1},
+				NodeLocalGPUSliceDevices: map[string]int{"dra-node": 1},
+				GPUPoolNodes:             map[string]string{"dra-node": "dra-node"},
+			}
+
+			config, err := buildInferenceConfig(ctx, mode)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, perfConstraintGPUMemoryUtilization)
+				for _, a := range client.Actions() {
+					if a.GetVerb() != "get" && a.GetVerb() != "list" && a.GetVerb() != "watch" {
+						t.Errorf("cluster mutated before the bad value was rejected: %s %s", a.GetVerb(), a.GetResource().Resource)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("buildInferenceConfig() error = %v", err)
+			}
+			if config.gpuMemoryUtilization != tt.want {
+				t.Errorf("gpuMemoryUtilization = %q, want %q", config.gpuMemoryUtilization, tt.want)
+			}
+		})
+	}
+}
+
 func TestDynamoDeploymentTemplate(t *testing.T) {
 	tests := []struct {
 		name string
@@ -2120,6 +2224,107 @@ func TestApplyInferenceWorkerScheduling_NoPullSecrets(t *testing.T) {
 			t.Errorf("%s carries imagePullSecrets with no validator pull secrets", name)
 		}
 	}
+}
+
+// TestApplyInferenceWorkerScheduling_GPUMemoryUtilization verifies, for both
+// templates and both GPU wirings, that only the vLLM worker's main container
+// gets --gpu-memory-utilization, appended last, and that unset adds nothing.
+func TestApplyInferenceWorkerScheduling_GPUMemoryUtilization(t *testing.T) {
+	const flag = "--gpu-memory-utilization"
+	containerArgs := func(t *testing.T, obj *unstructured.Unstructured) map[string][]string {
+		t.Helper()
+		out := map[string][]string{}
+		components, _, err := unstructured.NestedSlice(obj.Object, "spec", "components")
+		if err != nil || len(components) == 0 {
+			t.Fatalf("read spec.components: %v (len %d)", err, len(components))
+		}
+		for _, raw := range components {
+			component, _ := raw.(map[string]any)
+			compName, _ := component[keyName].(string)
+			containers, _, err := unstructured.NestedSlice(componentPodSpec(t, obj, compName), "containers")
+			if err != nil {
+				t.Fatalf("read %s containers: %v", compName, err)
+			}
+			for _, c := range containers {
+				container, _ := c.(map[string]any)
+				args, _, err := unstructured.NestedStringSlice(container, "args")
+				if err != nil {
+					t.Fatalf("read %s/%v args: %v", compName, container[keyName], err)
+				}
+				out[fmt.Sprintf("%s/%v", compName, container[keyName])] = args
+			}
+		}
+		return out
+	}
+	render := func(t *testing.T, tmpl string, cfg *inferenceWorkloadConfig) map[string][]string {
+		t.Helper()
+		obj, err := parseYAMLTemplate(filepath.Join("testdata", "inference", tmpl), inferenceTemplateData(cfg))
+		if err != nil {
+			t.Fatalf("parseYAMLTemplate() error: %v", err)
+		}
+		if err := applyInferenceWorkerScheduling(obj, cfg); err != nil {
+			t.Fatalf("applyInferenceWorkerScheduling() error: %v", err)
+		}
+		return containerArgs(t, obj)
+	}
+	const worker = "VllmDecodeWorker/" + mainContainerName
+
+	for _, tmpl := range []string{"dynamo-deployment.yaml", "dynamo-deployment-gateway-epp.yaml"} {
+		for _, dra := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dra=%t", tmpl, dra), func(t *testing.T) {
+				base := func(gmu string) *inferenceWorkloadConfig {
+					return &inferenceWorkloadConfig{namespace: testWorkloadNamespace, model: "Qwen/Qwen3-8B",
+						routerMode: dynRouterModeDefault, gpuCount: 1, draWorkerWiring: dra, gpuMemoryUtilization: gmu}
+				}
+				unset := render(t, tmpl, base(""))
+				set := render(t, tmpl, base("0.5"))
+
+				for name, args := range unset {
+					if slices.Contains(args, flag) {
+						t.Errorf("unset: %s args = %v, want no %s", name, args, flag)
+					}
+				}
+				for name, args := range set {
+					if name == worker {
+						want := append(slices.Clone(unset[worker]), flag, "0.5")
+						if !reflect.DeepEqual(args, want) {
+							t.Errorf("%s args = %v, want %v", name, args, want)
+						}
+						if len(args) == 0 || args[0] != "--model" {
+							t.Errorf("%s args[0] = %v, want --model", name, args)
+						}
+						continue
+					}
+					if !reflect.DeepEqual(args, unset[name]) {
+						t.Errorf("%s args = %v, want unchanged %v", name, args, unset[name])
+					}
+				}
+				if _, ok := set[worker]; !ok {
+					t.Fatalf("%s not found in %v", worker, set)
+				}
+				if tmpl == "dynamo-deployment-gateway-epp.yaml" {
+					want := []string{"-m", "dynamo.frontend", "--router-mode", "direct"}
+					if got := set["VllmDecodeWorker/sidecar-frontend"]; !reflect.DeepEqual(got, want) {
+						t.Errorf("sidecar-frontend args = %v, want %v", got, want)
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("worker without main container fails closed", func(t *testing.T) {
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"spec": map[string]any{"components": []any{map[string]any{
+				keyName: "VllmDecodeWorker",
+				"type":  "worker",
+				"podTemplate": map[string]any{"spec": map[string]any{
+					"containers": []any{map[string]any{keyName: "sidecar-frontend"}},
+				}},
+			}}},
+		}}
+		err := applyInferenceWorkerScheduling(obj, &inferenceWorkloadConfig{gpuMemoryUtilization: "0.5"})
+		errorstest.WantError(t, err, errors.ErrCodeInternal, flag)
+	})
 }
 
 // TestEnsureNamespace covers namespace adoption: a fresh namespace is

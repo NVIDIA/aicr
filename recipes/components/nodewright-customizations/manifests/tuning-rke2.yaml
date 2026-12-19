@@ -42,6 +42,19 @@
 # aliasing is a bcm-path concern, and the RKE2 reference image provisions its
 # own kernel.
 #
+# On SUSE the step runs only on SLES or openSUSE Leap whose
+# /etc/sysconfig/bootloader sets LOADER_TYPE to grub2 or grub2-efi. It fails
+# on other SUSE variants such as SLE Micro, with no LOADER_TYPE, and on
+# grub2-bls or systemd-boot, which build the kernel command line from boot
+# entries that tuned does not write. Check with
+# `grep LOADER_TYPE /etc/sysconfig/bootloader`. No AICR value reaches the
+# nvidia-tuned env below, and a live CR edit is reverted on the next upgrade
+# or sync. To turn the step off, pass a --data directory holding a same-path
+# copy of this manifest with CONFIGURE_BOOTLOADER=false added to that env to
+# aicr recipe and to every command that reads the recipe it writes; it applies
+# to every node this CR selects.
+# See docs/integrator/components/nodewright.md.
+#
 # Minimal templating - only tolerations/nodeSelectors are dynamic for CLI flag support.
 {{- $cust := index .Values "nodewright-customizations" }}
 {{- /* tuningEnabled (default true) disables node tuning uniformly across the */}}

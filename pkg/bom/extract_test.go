@@ -288,6 +288,17 @@ spec:
 			},
 		},
 		{
+			name: "Skyhook Package with a sha512 containerSHA",
+			in: `spec:
+  packages:
+    nvidia-tuning-gke:
+      image: ghcr.io/nvidia/nodewright-packages/nvidia-tuning-gke
+      version: "0.1.2"
+      containerSHA: sha512:` + strings.Repeat("ab", 64) + `
+`,
+			want: []string{"ghcr.io/nvidia/nodewright-packages/nvidia-tuning-gke:0.1.2@sha512:" + strings.Repeat("ab", 64)},
+		},
+		{
 			// An inline `@digest` in `image` wins over a sibling
 			// `containerSHA`; the extractor must not double-append or
 			// silently overwrite. This protects the case where someone
@@ -468,6 +479,17 @@ spec:
 			want: []string{
 				"docker.io/library/postgres:17.4@sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930ad",
 			},
+		},
+		{
+			name: "operator image mapping with a sha512 digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha512:` + strings.Repeat("ab", 64) + `
+`,
+			want: []string{"docker.io/library/postgres:17.4@sha512:" + strings.Repeat("ab", 64)},
 		},
 		{
 			// Charts that optionally carry a digest pin ship digest: "" or
@@ -1174,29 +1196,18 @@ spec:
 }
 
 // TestExtractImagesFromYAML_InvalidCRDDigest exercises the fail-loud
-// guard for digests held in CRD sibling fields: a `containerSHA`, or a
-// `version` that starts with `sha256:`, that does not match
-// `^sha256:[a-f0-9]{64}$` must surface as an
-// invalidStructuredImageDescriptorError. Mirror discovery, the BOM survey
-// and embedded-YAML scalars fail closed only on that error class; any other
-// error is downgraded to a warning and the manifest's images are dropped.
+// guard for digests held in CRD sibling fields. A `containerSHA`, or a
+// `version` that starts with `sha256:`, that digestform.IsAccepted refuses
+// must surface as an invalidStructuredImageDescriptorError. Mirror discovery,
+// the BOM survey and embedded-YAML scalars fail closed only on that error
+// class. Any other error is downgraded to a warning and the manifest's images
+// are dropped.
 func TestExtractImagesFromYAML_InvalidCRDDigest(t *testing.T) {
 	tests := []struct {
 		name    string
 		in      string
 		wantSub string
 	}{
-		{
-			name: "non-sha256 prefix",
-			in: `spec:
-  packages:
-    pkg:
-      image: ghcr.io/nvidia/nodewright-packages/nvidia-tuned
-      version: "0.3.0"
-      containerSHA: not-a-digest
-`,
-			wantSub: `field "containerSHA" at line 6, column 21 must match sha256:<64 lowercase hex chars>, got "not-a-digest"`,
-		},
 		{
 			name: "sha256 prefix but short hex",
 			in: `spec:
@@ -1206,18 +1217,7 @@ func TestExtractImagesFromYAML_InvalidCRDDigest(t *testing.T) {
       version: "0.3.0"
       containerSHA: sha256:abc123
 `,
-			wantSub: `field "containerSHA" at line 6, column 21 must match sha256:<64 lowercase hex chars>, got "sha256:abc123"`,
-		},
-		{
-			name: "sha256 prefix but uppercase hex (OCI digest is lowercase)",
-			in: `spec:
-  packages:
-    pkg:
-      image: ghcr.io/nvidia/nodewright-packages/nvidia-tuned
-      version: "0.3.0"
-      containerSHA: sha256:CC99C8C0675F3752F5081F0978AE57174368952CA0BB5FCAC07640FE62C156C7
-`,
-			wantSub: `field "containerSHA" at line 6, column 21`,
+			wantSub: `field "containerSHA" at line 6, column 21 must be a digest such as sha256:<64 lowercase hex chars>, got "sha256:abc123"`,
 		},
 		{
 			name: "digest version with short hex",
@@ -1227,17 +1227,7 @@ func TestExtractImagesFromYAML_InvalidCRDDigest(t *testing.T) {
     repository: nvcr.io/nvidia/mellanox
     version: sha256:abc123
 `,
-			wantSub: `field "version" at line 5, column 14 must match sha256:<64 lowercase hex chars>, got "sha256:abc123"`,
-		},
-		{
-			name: "digest version with uppercase hex",
-			in: `spec:
-  rdmaSharedDevicePlugin:
-    image: k8s-rdma-shared-dev-plugin
-    repository: nvcr.io/nvidia/mellanox
-    version: sha256:2D28133FDEE8C263E19B4D0656BF58D30513C9D13E47EF84BD68C5499B3C18CE
-`,
-			wantSub: `field "version" at line 5, column 14`,
+			wantSub: `field "version" at line 5, column 14 must be a digest such as sha256:<64 lowercase hex chars>, got "sha256:abc123"`,
 		},
 		{
 			name: "digest version alongside containerSHA",
@@ -1296,8 +1286,8 @@ data:
 }
 
 // TestExtractImagesFromYAML_InvalidDigestInMapping exercises the fail-loud
-// guard for the structured image descriptor's `digest` field: any value that
-// does not match `^sha256:[a-f0-9]{64}$` must surface as an
+// guard for the structured image descriptor's `digest` field. Any value that
+// digestform.IsAccepted refuses must surface as an
 // invalidStructuredImageDescriptorError so mirror-discovery and BOM-generation
 // callers that gate on IsInvalidStructuredImageDescriptor fail closed rather
 // than warning-and-continuing with the image omitted.
@@ -1308,17 +1298,6 @@ func TestExtractImagesFromYAML_InvalidDigestInMapping(t *testing.T) {
 		wantSub string
 	}{
 		{
-			name: "non-sha256 prefix in digest field",
-			in: `spec:
-  db:
-    image:
-      repository: docker.io/library/postgres
-      tag: "17.4"
-      digest: notasha256
-`,
-			wantSub: `field "digest"`,
-		},
-		{
 			name: "sha256 prefix but truncated hex in digest field",
 			in: `spec:
   db:
@@ -1326,39 +1305,6 @@ func TestExtractImagesFromYAML_InvalidDigestInMapping(t *testing.T) {
       repository: docker.io/library/postgres
       tag: "17.4"
       digest: sha256:abc123
-`,
-			wantSub: `field "digest"`,
-		},
-		{
-			name: "uppercase hex in digest field",
-			in: `spec:
-  db:
-    image:
-      repository: docker.io/library/postgres
-      tag: "17.4"
-      digest: sha256:304AB813518754228F9F792F79D6DA36359B82D8ECF418096C636725F8C930AD
-`,
-			wantSub: `field "digest"`,
-		},
-		{
-			name: "sha512 digest in digest field",
-			in: `spec:
-  db:
-    image:
-      repository: docker.io/library/postgres
-      tag: "17.4"
-      digest: sha512:` + strings.Repeat("ab", 64) + `
-`,
-			wantSub: `field "digest"`,
-		},
-		{
-			name: "sha256 digest with trailing content in digest field",
-			in: `spec:
-  db:
-    image:
-      repository: docker.io/library/postgres
-      tag: "17.4"
-      digest: sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930adx
 `,
 			wantSub: `field "digest"`,
 		},
@@ -1770,5 +1716,216 @@ spec:
 `))
 	if !IsInvalidStructuredImageDescriptor(err) {
 		t.Errorf("ExtractImageSetFromYAML() error = %v, want invalid structured image descriptor", err)
+	}
+}
+
+func TestExtractContainerImagesFromYAML(t *testing.T) {
+	tests := []struct {
+		name     string
+		data     string
+		want     []string
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string           // substring of the error, when set
+	}{
+		{name: "containers and init containers of a workload", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: example.com/op/init:1.0.0}]
+      containers:
+      - {name: op, image: example.com/op/operator:1.0.0}
+      - {name: sidecar, image: example.com/op/operator:1.0.0}
+`, want: []string{"example.com/op/init:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "pod spec nested in a CronJob", data: `kind: CronJob
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers: [{name: job, image: example.com/op/job:1.0.0}]
+`, want: []string{"example.com/op/job:1.0.0"}},
+		{name: "image outside a container", data: `kind: ConfigMap
+data:
+  image: example.com/op/operator:0.9.0
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:1.0.0
+        env: [{name: INIT_IMAGE, value: example.com/op/init:1.0.0}]
+        args: [--helper-image=example.com/op/helper:1.0.0]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "container list in a CRD schema default", data: `kind: CustomResourceDefinition
+spec:
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            default:
+              template:
+                spec:
+                  containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "container list in a custom resource", data: `apiVersion: example.com/v1
+kind: Example
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+---
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/new/operator:2.0.0}]
+`, want: []string{"example.com/new/operator:2.0.0"}},
+		{name: "workloads by API group, and custom resources named like them", data: `apiVersion: v1
+kind: Pod
+spec:
+  containers: [{name: op, image: example.com/op/pod:1.0.0}]
+---
+apiVersion: batch/v1
+kind: Job
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/job:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/custom:1.0.0}]
+---
+apiVersion: example.com/v1
+kind: DeploymentList
+items:
+- spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/custom-item:1.0.0}]
+---
+apiVersion: v1
+kind: List
+items:
+- apiVersion: apps/v1
+  kind: DaemonSet
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/daemon:1.0.0}]
+- apiVersion: apps/v1
+  kind: Job
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/wrong-group:1.0.0}]
+`, want: []string{"example.com/op/daemon:1.0.0", "example.com/op/job:1.0.0", "example.com/op/pod:1.0.0"}},
+		{name: "workload in the items of a custom resource, which Helm creates as its own object", data: `apiVersion: example.com/v1
+kind: Fleet
+items:
+- apiVersion: apps/v1
+  kind: Deployment
+  metadata: {name: op}
+  spec:
+    template:
+      spec:
+        containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, want: []string{"example.com/op/operator:1.0.0"}},
+		{name: "StatefulSet, ReplicaSet and ReplicationController", data: `apiVersion: apps/v1
+kind: StatefulSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/stateful:1.0.0}]
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/replica:1.0.0}]
+---
+apiVersion: v1
+kind: ReplicationController
+spec:
+  template:
+    spec:
+      containers: [{name: op, image: example.com/op/controller:1.0.0}]
+`, want: []string{"example.com/op/controller:1.0.0", "example.com/op/replica:1.0.0", "example.com/op/stateful:1.0.0"}},
+		{name: "container image a number", data: `kind: Pod
+spec:
+  containers: [{name: op, image: 1.5}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Pod"},
+		{name: "pod spec that is not a mapping", data: `kind: Deployment
+spec:
+  template: [a]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "decode the pod spec of a Deployment"},
+		{name: "container name or image null or absent", data: `kind: Pod
+spec:
+  containers:
+  - {name: null, image: example.com/op/unnamed:1.0.0}
+  - {image: example.com/op/nameless:1.0.0}
+  - {name: sidecar, image: example.com/op/sidecar:1.0.0}
+`, want: []string{"example.com/op/sidecar:1.0.0"}},
+		{name: "named container with a null image", data: "kind: Pod\nspec:\n  containers: [{name: op, image: null}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
+		{name: "named container with no image", data: "kind: Pod\nspec:\n  containers: [{name: helper}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container helper has no image"},
+		{name: "init container with an empty image", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      initContainers: [{name: init, image: ""}]
+      containers: [{name: op, image: example.com/op/operator:1.0.0}]
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Deployment container init has no image"},
+		{name: "container whose image is only blanks", data: "kind: Pod\nspec:\n  containers: [{name: op, image: \"  \"}]\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Pod container op has no image"},
+		{name: "document the reader refuses", data: "apiVersion: v1\nspec: {}\n",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "a rendered manifest document names no kind"},
+		{name: "List item whose apiVersion does not parse, an error for a workload only", data: `apiVersion: v1
+kind: List
+items:
+- {apiVersion: a/b/c, kind: ConfigMap, data: {image: example.com/op/ignored:1.0.0}}
+- apiVersion: a/b/c
+  kind: Pod
+  spec: {containers: [{name: op, image: example.com/op/operator:1.0.0}]}
+`, wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse the apiVersion of a Pod"},
+		{name: "image with no tag or registry, and a padded one", data: `kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+      - {name: op, image: docker.io/acme/operator:1.0.0}
+      - {name: shadow, image: acme/operator}
+      - {name: helper, image: " example.com/op/helper:1.0.0 "}
+`, want: []string{"acme/operator", "docker.io/acme/operator:1.0.0", "example.com/op/helper:1.0.0"}},
+		{name: "no workload", data: "kind: ConfigMap\ndata: {a: b}\n"},
+		{name: "workload with no pod spec", data: "kind: Deployment\nmetadata: {name: op}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ExtractContainerImagesFromYAML([]byte(tt.data))
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExtractContainerImagesFromYAML() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ExtractContainerImagesFromYAML() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

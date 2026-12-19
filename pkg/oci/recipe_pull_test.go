@@ -416,6 +416,13 @@ func TestClassifyRecipePullFailureDigestHeaderMismatch(t *testing.T) {
 			code: apperrors.ErrCodeInvalidRequest,
 		},
 		{
+			name: "received value that is not a digest is not reclassified",
+			err: stderrors.New(`HEAD "https://registry.example.test/v2/aicr/manifests/` + requested +
+				`": invalid response; digest mismatch in Docker-Content-Digest: received "" when expecting "` +
+				requested + `"`),
+			code: apperrors.ErrCodeInternal,
+		},
+		{
 			name: "similar arbitrary error is not reclassified",
 			err: stderrors.New(`HEAD "https://registry.example.test/v2/aicr/manifests/` + requested +
 				`": digest mismatch: received "` + received + `" when expecting "` + requested + `"`),
@@ -777,7 +784,7 @@ func TestValidateRecipeDescriptors(t *testing.T) {
 		{"wrong algorithm", func(d *ociv1.Descriptor) {
 			d.Digest = digest.NewDigestFromEncoded(digest.SHA512, strings.Repeat("a", 128))
 		}, "", true},
-		{"invalid digest", func(d *ociv1.Descriptor) { d.Digest = "sha256:short" }, "", true},
+		{"digest with no algorithm", func(d *ociv1.Descriptor) { d.Digest = digest.Digest(strings.Repeat("a", 64)) }, "", true},
 		{"selector mismatch", func(*ociv1.Descriptor) {}, digest.FromString("elsewhere"), true},
 		{"negative size", func(d *ociv1.Descriptor) { d.Size = -1 }, "", true},
 		{"oversized", func(d *ociv1.Descriptor) { d.Size = defaults.MaxOCIRecipeManifestBytes + 1 }, "", true},
@@ -806,10 +813,10 @@ func TestValidateRecipeDescriptors(t *testing.T) {
 	if err := validateRecipeBlobDescriptor(invalidAlgorithm, layer.Size, layer.Size); err == nil {
 		t.Error("non-sha256 blob descriptor was accepted")
 	}
-	invalidDigest := layer
-	invalidDigest.Digest = "sha256:short"
-	if err := validateRecipeBlobDescriptor(invalidDigest, layer.Size, layer.Size); err == nil {
-		t.Error("invalid blob digest was accepted")
+	noDigest := layer
+	noDigest.Digest = ""
+	if err := validateRecipeBlobDescriptor(noDigest, layer.Size, layer.Size); err == nil {
+		t.Error("blob descriptor with no digest was accepted")
 	}
 	oversized := layer
 	oversized.Size++

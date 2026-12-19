@@ -85,8 +85,8 @@ tools-setup: ## Setup development environment (installs all required tools). Use
 	@AUTO_MODE=$(AUTO_MODE) bash tools/setup-tools
 
 .PHONY: tools-update
-tools-update: ## Reinstall/upgrade all tools to versions in .settings.yaml (non-interactive)
-	@echo "Updating tools to .settings.yaml..."
+tools-update: ## Reinstall/upgrade all tools to the pinned versions (non-interactive)
+	@echo "Updating tools to the pinned versions..."
 	@AUTO_MODE=true bash tools/setup-tools --upgrade
 
 .PHONY: generate-validator
@@ -124,12 +124,8 @@ generate: ## Runs go generate for code generation
 	@echo "Code generation completed"
 
 .PHONY: lint
-lint: lint-go lint-yaml license check-agents-sync check-docs-filenames check-docs-mdx check-docs-mdx-parse check-docs-yaml check-docs-shell check-docs-links bom-pinning-check check-depproxy-kit check-runner-labels check-upgrade-records check-dynamo-runtime-image check-module-path ## Lints the entire project (Go, YAML, license headers, docs, chart-version pins, Dynamo runtime image tag, vendored action digests, runner labels, and the pre-rename module path)
+lint: lint-go lint-yaml license check-agents-sync check-docs-filenames check-docs-mdx check-docs-mdx-parse check-docs-yaml check-docs-shell check-docs-links bom-pinning-check check-runner-labels check-upgrade-records check-dynamo-runtime-image check-module-path ## Lints the entire project (Go, YAML, license headers, docs, chart-version pins, Dynamo runtime image tag, runner labels, and the pre-rename module path)
 	@echo "Completed Go and YAML lints and ensured license headers"
-
-.PHONY: check-depproxy-kit
-check-depproxy-kit: ## Verifies the vendored Go proxy action matches upstream digests
-	@./tools/check-depproxy-kit
 
 .PHONY: check-runner-labels
 check-runner-labels: ## Rejects the floating ubuntu-latest runner label under .github/
@@ -254,8 +250,7 @@ LICENSE_IGNORES = \
 	-ignore 'THIRD_PARTY_NOTICES.md' \
 	-ignore 'validators/performance/licenses/**' \
 	-ignore '.licenses-cache/**' \
-	-ignore 'tools/mdx/node_modules/**' \
-	-ignore '.github/actions/setup-dgxc-goproxy/**'
+	-ignore 'tools/mdx/node_modules/**'
 
 # pkg/evidence/cncf/schemas/ holds verbatim copies of the upstream CNCF AI
 # Conformance checklists (cncf/k8s-ai-conformance docs/AIConformance-*.yaml),
@@ -1628,7 +1623,7 @@ help-full: ## Displays commands grouped by category
 	@echo "\033[1m=== Tools ===\033[0m"
 	@echo "  make tools-check    Check tools and compare versions"
 	@echo "  make tools-setup    Install all development tools"
-	@echo "  make tools-update   Upgrade all tools to .settings.yaml"
+	@echo "  make tools-update   Upgrade all tools to the pinned versions"
 	@echo ""
 	@echo "\033[1m=== Utilities ===\033[0m"
 	@echo "  make info           Print project info"

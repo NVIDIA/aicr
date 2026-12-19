@@ -31,6 +31,7 @@ import (
 	"sync"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -75,10 +76,35 @@ func readExternalFile(ctx context.Context, baseDir, relPath string, maxBytes int
 	})
 }
 
-// externalReadResult is the outcome of one bounded external read.
-type externalReadResult struct {
-	data []byte
-	err  error
+// externalResult is the outcome of one bounded call on external data.
+type externalResult[T any] struct {
+	value T
+	err   error
+}
+
+// awaitExternal runs call in its own goroutine and returns its result, or
+// ended(ctx.Err()) once ctx ends, as readExternalFile describes.
+func awaitExternal[T any](ctx context.Context, call func() (T, error), ended func(error) error) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, ended(err)
+	}
+	// Buffered so the worker can deliver its result and exit after the
+	// caller has stopped waiting.
+	results := make(chan externalResult[T], 1)
+	go func() {
+		value, err := call()
+		results <- externalResult[T]{value: value, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return zero, ended(ctx.Err())
+	case res := <-results:
+		if err := ctx.Err(); err != nil {
+			return zero, ended(err)
+		}
+		return res.value, res.err
+	}
 }
 
 // readExternalFileWith is readExternalFile for the file that open opens.
@@ -87,25 +113,28 @@ func readExternalFileWith(ctx context.Context, name string, maxBytes int64, open
 	if maxBytes <= 0 {
 		maxBytes = defaults.MaxExternalDataFileBytes
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, externalReadEnded(err, name)
-	}
-	// Buffered so the worker can deliver its result and exit after the
-	// caller has stopped waiting.
-	results := make(chan externalReadResult, 1)
-	go func() {
-		data, err := readBoundedExternalFile(open, name, maxBytes)
-		results <- externalReadResult{data: data, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, externalReadEnded(ctx.Err(), name)
-	case res := <-results:
-		if err := ctx.Err(); err != nil {
-			return nil, externalReadEnded(err, name)
-		}
-		return res.data, res.err
-	}
+	return awaitExternal(ctx, func() ([]byte, error) {
+		return readBoundedExternalFile(open, name, maxBytes)
+	}, func(err error) error {
+		return externalReadEnded(err, name)
+	})
+}
+
+// statExternal returns stat(name), bounded by ctx as readExternalFile bounds a
+// read. stat is os.Stat or os.Lstat.
+func statExternal(ctx context.Context, name string, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
+	return awaitExternal(ctx, func() (fs.FileInfo, error) {
+		return stat(name)
+	}, func(err error) error {
+		return externalCheckEnded(err, name)
+	})
+}
+
+// externalCheckEnded returns the error for a check of the external path name
+// whose context ended with err.
+func externalCheckEnded(err error, name string) error {
+	return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout,
+		fmt.Sprintf("context ended before external path %q was checked", name))
 }
 
 // readBoundedExternalFile reads at most maxBytes of the file that open
@@ -1037,12 +1066,45 @@ func mergeRegistries(embedded, external *ComponentRegistry) *ComponentRegistry {
 		}
 	}
 
-	return &ComponentRegistry{
+	merged := &ComponentRegistry{
 		APIVersion: embedded.APIVersion,
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Components: mergeByName(embedded.Components, external.Components,
 			func(c ComponentConfig) string { return c.Name }),
+	}
+	keepReplacedGatewayDeclarations(embedded, merged)
+	return merged
+}
+
+// keepReplacedGatewayDeclarations gives an external entry that replaces an
+// embedded inference gateway, and declares none itself, the embedded
+// declaration. Such an entry was written before registry entries carried
+// one, when agentgateway was recognized by its name; without the declaration
+// the inference-gateway check would skip a gateway the recipe ships. Through
+// v1.x it is kept and warns; v2.0.0 reads the entry as it is written.
+func keepReplacedGatewayDeclarations(embedded, merged *ComponentRegistry) {
+	declared := make(map[string]*InferenceGatewayConfig)
+	for i := range embedded.Components {
+		if embedded.Components[i].InferenceGateway != nil {
+			declared[embedded.Components[i].Name] = embedded.Components[i].InferenceGateway
+		}
+	}
+	for i := range merged.Components {
+		c := &merged.Components[i]
+		embeddedDeclaration, found := declared[c.Name]
+		if !found || c.InferenceGateway != nil {
+			continue
+		}
+		c.InferenceGateway = embeddedDeclaration.clone()
+		slog.Warn("external registry entry replaces an embedded inference gateway without declaring inferenceGateway; "+
+			"the embedded declaration is kept", "component", c.Name)
+		warnDeprecated(deprecation.Notice{
+			Subject:     "a --data registry entry that replaces an inference gateway without declaring inferenceGateway",
+			Replacement: "an inferenceGateway block on the entry",
+			RemovedIn:   inferenceGatewayOverrideRemovedIn,
+			Anchor:      inferenceGatewayOverrideAnchor,
+		})
 	}
 }
 

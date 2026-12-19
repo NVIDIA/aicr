@@ -32,6 +32,9 @@
 //   - ExtractImageSetFromYAML does the same but keeps operator-built driver
 //     descriptors apart, and DriverImage.Qualify completes their tag with the
 //     node OS (and architecture) the operator appends.
+//   - ExtractContainerImagesFromYAML returns only the images of the
+//     containers and init containers of core workload objects, such as a
+//     Deployment or a Job.
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
@@ -42,6 +45,8 @@
 //     pinning it. A launched image may record its pin the same way, except
 //     on a manifests entry, which takes no pins. An image of a chart version
 //     may name the chart value that turns on what deploys it.
+//     GateOn reports whether that value is on, and GateValues gives the
+//     values that turn it on.
 //     DeclaredImage.PinValues and RenderedImage.PinValues give the values
 //     that pin an image to a digest.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
