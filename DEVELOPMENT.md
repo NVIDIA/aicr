@@ -913,12 +913,15 @@ installed after the list. With both `--keep-crds` and `--keep-namespaces`, it
 never does. Only releases in AICR
 namespaces, `aicr-validation` included, and outside `--exclude-ns`
 namespaces are held. `--bundle` holds them too, since phase 3 still deletes
-CRDs cluster-wide, and a release the bundle installed is never held.
+CRDs cluster-wide, and a release the bundle installed is never held. With
+both `--keep-crds` and `--keep-namespaces`, `--bundle` does not read the
+installed releases at all, since a hold could keep nothing the flags do not.
 
 Reading the installed Helm releases under the helm or flux naming can fail.
 The read may then have missed a release cleanup must hold, so cleanup keeps
 every CRD, skips namespace deletion, keeps `aicr-validation`, and ends
-incomplete, with or without `--bundle`. A failed Argo CD read does not, since
+incomplete, with or without `--bundle` (which then reads only without both
+keep flags). A failed Argo CD read does not, since
 it reads Applications, not Helm release records. To remove a held release, reconcile its records to one
 storage driver and set `HELM_DRIVER` to match it (`secret` or `configmap`),
 then confirm that `--dry-run` selects the release for uninstall before
@@ -1008,7 +1011,9 @@ whose uninstall failed, for a held release, or after a failed Helm release
 read, and one of them converts through a webhook whose Service is gone,
 namespace deletion is skipped too, since it would hang until the operator is
 reinstalled. Phase 2 then keeps `aicr-validation` for the same reason, and
-still removes the `aicr validate` objects in it. Each skipped step is
+still removes the `aicr validate` objects in it. When phase 2 deletes
+`aicr-validation` instead, the check runs again before phase 4 and counts a
+Service in it as gone, since it goes once the namespace finishes terminating. Each skipped step is
 named with the namespace it ran in, when it has one, and the error that
 caused it.
 

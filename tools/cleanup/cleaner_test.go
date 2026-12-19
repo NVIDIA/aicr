@@ -1041,6 +1041,40 @@ func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 // Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
 // skips namespace deletion, which would otherwise hang Terminating, in phase
 // 2 as in phase 4.
+// A kept CRD whose conversion Service lives in defaults.ValidationNamespace
+// passes the check made before phase 2, which then deletes that namespace and
+// so the Service, so phase 4 must not delete namespaces after it.
+func TestRunSkipsNamespaceDeletionBehindWebhookPhase2Deletes(t *testing.T) {
+	webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+	if err := unstructured.SetNestedField(webhook.Object, defaults.ValidationNamespace,
+		"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+		// The fake clientset keeps a deleted namespace's objects, as the API
+		// server does until the namespace finishes terminating.
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: defaults.ValidationNamespace}},
+	}, webhook)
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
+	f.wantOutput(t, `msg="kept CRD converts through a webhook whose Service went with a namespace cleanup deleted`)
+	var deleted []string
+	for _, a := range f.kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+			deleted = append(deleted, a.(k8stesting.DeleteAction).GetName())
+		}
+	}
+	if !slices.Equal(deleted, []string{defaults.ValidationNamespace}) {
+		t.Errorf("deleted namespaces %v, want only %s, which phase 2 deletes", deleted, defaults.ValidationNamespace)
+	}
+}
+
 func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
 	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator")},
 		webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))

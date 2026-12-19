@@ -79,6 +79,12 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		return
 	}
 	widen := c.bundle == nil
+	// Under --bundle the read only finds releases to hold, and with both keep
+	// flags a hold keeps nothing the flags do not, so a read that fails would
+	// leave the run incomplete for nothing.
+	if !widen && c.opts.keepCRDs && c.opts.keepNamespaces {
+		return
+	}
 	var stamped []inventory.Record
 	var dualDriver []inventory.UnprovenRecord
 	var applications []string

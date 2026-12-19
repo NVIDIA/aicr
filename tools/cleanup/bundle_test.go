@@ -372,6 +372,66 @@ func TestRunWithBundleHoldsDualDriverRelease(t *testing.T) {
 	}
 }
 
+// With both keep flags, --bundle reads nothing to hold: phase 1 uninstalls
+// only the bundle's releases, and the flags keep everything a hold would, so
+// a read the identity is denied must not leave the run incomplete. With one
+// flag the hold can still keep something, so the read is made.
+func TestRunWithBundleReadsToHoldOnlyWhenTheHoldCanKeepSomething(t *testing.T) {
+	denied := errors.New(errors.ErrCodeUnauthorized, "cannot list secrets")
+	tests := []struct {
+		name      string
+		opts      options
+		wantReads []inventory.Deployer
+		wantErr   string // empty for success
+	}{
+		{name: "both keep flags", opts: options{keepCRDs: true, keepNamespaces: true}},
+		{
+			name:      "--keep-crds",
+			opts:      options{keepCRDs: true},
+			wantReads: []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux},
+			wantErr:   "skipped: dual-driver release read under helm naming",
+		},
+		{
+			name:      "--keep-namespaces",
+			opts:      options{keepNamespaces: true},
+			wantReads: []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux},
+			wantErr:   "skipped: dual-driver release read under helm naming",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+			b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleReleases()...))
+			if err != nil {
+				t.Fatalf("loadBundle() error = %v", err)
+			}
+			inv := &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: denied, inventory.DeployerFlux: denied}}
+			opts := tt.opts
+			opts.assumeYes = true
+			c := f.cleaner(opts)
+			c.setScope(testNamespaces, &b)
+			c.readReleases = inv.read
+
+			err = c.run(context.Background(), confirmed)
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v, want nil", err)
+				}
+			} else {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			}
+			if !slices.Equal(inv.asked, tt.wantReads) {
+				t.Errorf("read namings %q, want %q", inv.asked, tt.wantReads)
+			}
+			if want := []string{"gpu-operator/gpu-operator"}; !slices.Equal(f.helm.uninstalled, want) {
+				t.Errorf("uninstalled = %q, want %q", f.helm.uninstalled, want)
+			}
+		})
+	}
+}
+
 // bundleOnlyReleases adds a release in a namespace the registry fixture does
 // not own.
 func bundleOnlyReleases() []bundleinfo.Release {

@@ -196,6 +196,11 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	// CRD's dead webhook just as phase 4's namespaces do.
 	keepCRDs, deadWebhook := c.crdRetention(ctx, remaining)
 	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining, deadWebhook)
+	// Checked again for phase 4: phase 2 may have deleted the namespace of a
+	// Service the check above found.
+	if keepCRDs && !c.opts.keepCRDs && !c.opts.keepNamespaces && !deadWebhook && len(deletedNamespaces) > 0 {
+		deadWebhook = c.warnDeadConversionWebhooks(ctx, deletedNamespaces)
+	}
 	var deletedCRDs []string
 	if !keepCRDs {
 		deletedCRDs = c.deleteCRDs(ctx)
@@ -258,14 +263,14 @@ func (c *cleaner) crdRetention(ctx context.Context, remaining []string) (keep, d
 	switch {
 	case c.opts.keepCRDs:
 		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
-		c.warnDeadConversionWebhooks(ctx)
+		c.warnDeadConversionWebhooks(ctx, nil)
 		return true, false
 	case len(remaining) > 0 || len(c.held) > 0 || c.holdReadFailed:
 		if c.holdReadFailed {
 			c.log.Warn("skipping CRD deletion, since a failed helm release read may have hidden a release cleanup must hold")
 			c.skip("CRD deletion: "+holdReadFailedReason, nil)
 		}
-		return true, c.warnDeadConversionWebhooks(ctx)
+		return true, c.warnDeadConversionWebhooks(ctx, nil)
 	}
 	return false, false
 }
@@ -765,9 +770,10 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 
 // warnDeadConversionWebhooks warns, for each kept AICR CRD, when its
 // conversion webhook Service is gone, as it is once phase 1 has uninstalled
-// the operator. Every list of the kind then fails, so deleting any namespace
-// hangs until the operator is reinstalled. It reports whether it found one.
-func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) bool {
+// the operator, or when it is in one of deleted, namespaces cleanup deleted.
+// Every list of the kind then fails, so deleting any namespace hangs until the
+// operator is reinstalled. It reports whether it found one.
+func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context, deleted []string) bool {
 	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
 		c.log.Debug("could not list CRDs to check conversion webhooks", "error", err)
@@ -789,15 +795,23 @@ func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) bool {
 		if svcName == "" || svcNS == "" {
 			continue
 		}
+		advice := "Reinstall the operator before deleting namespaces, or keep them with --keep-namespaces"
+		if c.opts.keepNamespaces {
+			advice = "Reinstall the operator before deleting any namespace"
+		}
+		// A deleted namespace's Service stays readable until the namespace
+		// finishes terminating.
+		if slices.Contains(deleted, svcNS) {
+			c.log.Warn("kept CRD converts through a webhook whose Service went with a namespace cleanup deleted, so deleting any namespace hangs until its operator is reinstalled. "+advice,
+				"name", crd.GetName(), "service", svcNS+"/"+svcName)
+			dead = true
+			continue
+		}
 		getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 		_, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
 		getCancel()
 		if !apierrors.IsNotFound(err) {
 			continue
-		}
-		advice := "Reinstall the operator before deleting namespaces, or keep them with --keep-namespaces"
-		if c.opts.keepNamespaces {
-			advice = "Reinstall the operator before deleting any namespace"
 		}
 		c.log.Warn("kept CRD converts through a webhook whose Service is gone, so deleting any namespace hangs until its operator is reinstalled. "+advice,
 			"name", crd.GetName(), "service", svcNS+"/"+svcName)
