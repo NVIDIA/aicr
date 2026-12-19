@@ -28,10 +28,13 @@ GCS source-keyed tree (read-only)
   rsync  gs://<bucket>/results → evidence/results
         │
         ▼
-  generate  corroborate -in evidence -out _site   (×2, byte-identical)
+  generate  corroborate -in evidence -out _site/validation   (×2, byte-identical)
         │
         ▼
-  determinism gate  diff -r _site _site_check  (fails closed)
+  determinism gate  diff -r _site/validation _site_check  (fails closed)
+        │
+        ▼
+  copy  _site/validation → _site   (dashboard at the root too)
         │
         ▼
   upload-pages-artifact (_site)
@@ -45,6 +48,14 @@ The byte-deterministic generator (no clock, no random — see
 straight deploy: there is no drift-PR for the site. The in-job determinism
 gate runs the generator twice and diffs the output, so a non-reproducible
 build fails loudly instead of shipping.
+
+The site serves the same dashboard at its root and under `/validation/`. The
+root is where every existing `validation.aicr.run` link points. `/validation/`
+is the dashboard's path once the site moves to `www.aicr.run`
+([#4574](https://github.com/NVIDIA/aicr/issues/4574)). Do not link to
+`validation.aicr.run/validation/`: after the move, `validation.aicr.run`
+redirects to `www.aicr.run/validation/`, so that link would lead to
+`/validation/validation/`, which does not exist.
 
 **Service display names:** `pkg/recipe.CriteriaServiceType.DisplayName` is the
 canonical source beside the service ID constants. The generator adds
@@ -194,7 +205,11 @@ actionlint cannot express: the deploy job declares `pages: write` +
 `id-token: write` and targets the `github-pages` environment; the canonical
 publish chain (`configure-pages` → `upload-pages-artifact` → `deploy-pages`)
 is present; the build job checks its identity is not the writer or the
-shared account and cannot write the bucket before it syncs; the determinism gate is wired; and every job carries the
+shared account and cannot write the bucket before it syncs; the determinism gate is wired; the
+build steps, run each in its own shell with a stand-in generator, leave the
+same dashboard at the site root and under `/validation/`, none of them can be
+skipped or allowed to fail, and a failed determinism gate stops before the root
+copy; and every job carries the
 canonical-repo guard. Workflow syntax is covered by the repo actionlint gate
 in `merge-gate.yaml`.
 
