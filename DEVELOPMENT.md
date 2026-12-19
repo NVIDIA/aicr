@@ -1012,8 +1012,9 @@ read, and one of them converts through a webhook whose Service is gone,
 namespace deletion is skipped too, since it would hang until the operator is
 reinstalled. Phase 2 then keeps `aicr-validation` for the same reason, and
 still removes the `aicr validate` objects in it. When phase 2 deletes
-`aicr-validation` instead, the check runs again before phase 4 and counts a
-Service in it as gone, since it goes once the namespace finishes terminating. Each skipped step is
+`aicr-validation` instead, phase 4 counts a webhook Service the check found
+there as gone, since it goes once the namespace finishes terminating, without
+reading the cluster again. Each skipped step is
 named with the namespace it ran in, when it has one, and the error that
 caused it.
 

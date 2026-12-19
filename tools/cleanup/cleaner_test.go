@@ -1058,6 +1058,16 @@ func TestRunSkipsNamespaceDeletionBehindWebhookPhase2Deletes(t *testing.T) {
 	}, webhook)
 	f.helm.releases = clusterReleases()
 	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+	// Only the check before phase 2 can list the CRDs, so phase 4 must not
+	// depend on listing them again.
+	crdLists := 0
+	f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		crdLists++
+		if crdLists > 1 {
+			return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+		}
+		return false, nil, nil
+	})
 
 	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
 
@@ -1072,6 +1082,27 @@ func TestRunSkipsNamespaceDeletionBehindWebhookPhase2Deletes(t *testing.T) {
 	}
 	if !slices.Equal(deleted, []string{defaults.ValidationNamespace}) {
 		t.Errorf("deleted namespaces %v, want only %s, which phase 2 deletes", deleted, defaults.ValidationNamespace)
+	}
+}
+
+// A kept CRD whose conversion Service is live, outside any namespace phase 2
+// deletes, does not stop phase 4.
+func TestRunDeletesNamespacesBehindLiveWebhook(t *testing.T) {
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
+	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "helm uninstall failed for gpu-operator/gpu-operator")
+	if strings.Contains(err.Error(), "skipped: namespace deletion") {
+		t.Errorf("run() error = %v, want namespace deletion not skipped", err)
+	}
+	if f.namespaceExists(t, "skyhook") {
+		t.Error("namespace skyhook was kept behind a live conversion webhook")
 	}
 }
 
