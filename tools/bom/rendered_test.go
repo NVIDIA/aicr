@@ -563,13 +563,11 @@ func TestVerifyRenderedPins(t *testing.T) {
 				`which no pin writes, renders "example.com/op/app:1.0.0" after writing the probe digests`},
 		},
 		{
-			name:       "two pinned images in Deployments that share an identity",
+			name:       "two pinned images at different paths in Deployments that share an identity",
 			file:       renderedFixture(appItem, sidecarItem),
 			images:     []string{"app", "sidecar"},
 			split:      true,
 			wantRender: 1,
-			wantMsgs: []string{`pinned images "example.com/op/app:1.0.0" and "example.com/op/sidecar:1.0.0" are placed by ` +
-				`position in documents "apps/v1 Deployment", so the probe cannot tell`},
 		},
 		{
 			name:       "two pinned images in containers that share a name",
@@ -578,7 +576,7 @@ func TestVerifyRenderedPins(t *testing.T) {
 			sameName:   true,
 			wantRender: 1,
 			wantMsgs: []string{`pinned images "example.com/op/app:1.0.0" and "example.com/op/sidecar:1.0.0" are placed by ` +
-				`position in apps/v1 Deployment:spec.template.spec.containers[same], so the probe cannot tell`},
+				`position in apps/v1 Deployment:spec.template.spec.containers[same].image, so the probe cannot tell`},
 		},
 		{
 			name: "two pinned images that share a site",
@@ -588,6 +586,15 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantRender: 1,
 			wantMsgs: []string{`pinned images "example.com/op/mapped:1.0.0" and "example.com/op/scalar:1.0.0" are placed by ` +
 				`position in apps/v1 Deployment:spec.template.spec.containers[doubled].image, so the probe cannot tell`},
+		},
+		{
+			name:       "default render with a YAML alias",
+			file:       renderedFixture(appItem),
+			images:     []string{"app"},
+			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			wantRender: 0,
+			wantMsgs: []string{"read images of the default render",
+				"image sites are not read from YAML with an alias or a merge key"},
 		},
 		{
 			name:       "more lists with pinned images found by index than the cap",
@@ -916,7 +923,7 @@ func TestVerifyRenderedPinsReadsSitesOnlyForPins(t *testing.T) {
 	orig := extractSites
 	t.Cleanup(func() { extractSites = orig })
 	extractSites = func([]byte) (map[string]string, map[string][]string, error) {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "image sites exceed the budget")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "image sites are not read from YAML with an alias or a merge key")
 	}
 	tests := []struct {
 		name    string
@@ -938,7 +945,7 @@ func TestVerifyRenderedPinsReadsSitesOnlyForPins(t *testing.T) {
 				}
 				return
 			}
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "image sites exceed the budget")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "image sites are not read from YAML with an alias or a merge key")
 		})
 	}
 }

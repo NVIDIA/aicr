@@ -862,19 +862,19 @@ charts:
   pin is written. Two or more pinned images found by position in one list
   fail the check, whatever their repositories, since it cannot tell their
   pins apart if the chart reorders the list. Position covers an element
-  found by its index, and anything told apart only by the order it appears
-  in. That covers documents with one apiVersion, kind, namespace and name,
-  list elements with one name, images found at one site, and images passed
+  found by its index, and images found at one site, which only their order
+  tells apart, such as images in list elements with one name or passed
   under one repeated flag or env name. Pin one, and give the others a
   `blockedBy` URL for the upstream issue asking the chart to name those
-  entries. The `reference` form and the `digest` form with `clearTag` give
+  entries. A render with a YAML alias or merge key fails the check, since
+  it can place one value at more than one site. The `reference` form and the `digest` form with `clearTag` give
   no tag, the `tag` form keeps the image's tag, and the `digest` form alone
   may do either. A `blockedBy` item is not probed, so a list of only
   `blockedBy` items makes no probe render. The failure names the
   component and chart version, then lists one problem per line. A problem
   is an image the list names that the chart does not render or the
   reverse, a rendered reference that does not parse, a probe render that
-  fails or warns, a probe render whose image sites cannot be read, a value
+  fails or warns, a render whose image sites cannot be read, a value
   the probe render gets wrong, a pin whose digest lands on no value, or a
   group of pinned images placed by position. A problem one
   pin causes names that pin's image and path. When a value changes that no

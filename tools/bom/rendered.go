@@ -50,7 +50,8 @@ import (
 // are written together, as a bundle would write them, so the check shows what
 // writing every pin does to each value, not what one pin does without the
 // others, such as set a value another image reads only when its own pin is
-// absent.
+// absent. A chart whose render has a YAML alias or merge key fails, since its
+// sites cannot be read.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
 // no registry host, such as busybox, is not in the BOM, so a list cannot name
@@ -84,7 +85,7 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 		path.Base(c.effectiveChart()), c.Helm.DefaultVersion)
 
 	// A list with no pins makes no probe render, so it needs only the image
-	// set, which has no site budget.
+	// set, which reads a render whose sites cannot be read.
 	var defaultSites map[string]string
 	var defaultLists map[string][]string
 	var images []string
