@@ -288,7 +288,14 @@ full embedded entry and change that one field, or the other coordinates
 (repository, chart, scheduling paths) are silently dropped. If the entry sets
 `helm.defaultDigest`, update or remove it with the version: the digest names
 one chart archive, so a stale one fails every `--vendor-charts` bundle of
-that component. To keep `--vendor-charts` verifying a version you choose,
+that component. Copy the entry's `inferenceGateway` block too, when it has one
+(agentgateway's does). Through v1.x a copy that leaves it out keeps the embedded
+declaration and warns, and in a standalone (`--external-only`) catalog, which
+has no embedded entry to keep, agentgateway is still recognized by name when no
+enabled component carries an `inferenceGateway` field. From v2.0.0 the component is no longer the
+recipe's inference gateway
+([deprecation entry](../user/deprecations.md#overridesinferencegateway-on-a-componentref)).
+To keep `--vendor-charts` verifying a version you choose,
 override the registry entry with its digest rather than pinning the version
 in an overlay: an overlay or mixin that pins another chart source, name or
 version leaves that component unchecked, and overlays cannot carry a digest
@@ -513,33 +520,55 @@ with only pre-manifests is rejected as having no deployable primary.
 
 The `inference-gateway` conformance check and the performance validator's
 `gateway-epp` routing mode validate whichever component the recipe declares
-as its inference gateway. `agentgateway` is the
-built-in default and needs no declaration. Any other Gateway API implementation
-declares itself on its `componentRef` through the reserved
-`overrides.inferenceGateway` key:
+as its inference gateway. A Gateway API implementation declares itself in its
+registry entry, beside `healthCheck`. The embedded registry declares
+`agentgateway`:
 
 ```yaml
-componentRefs:
+components:
   - name: my-gateway
-    type: Helm
-    source: oci://charts.example.com
-    overrides:
-      inferenceGateway:
-        gatewayClass: my-gateway-class   # required: the GatewayClass that programs the Gateway
-        gateway: inference-gateway       # optional: the Gateway object's name (default shown)
-        dataPlane: service-endpoints     # optional: service-endpoints (default) | gateway-address
+    displayName: My Gateway
+    class: ops
+    helm:
+      defaultRepository: oci://charts.example.com
+      defaultChart: my-gateway
+      defaultVersion: v1.0.0
+    inferenceGateway:
+      gatewayClass: my-gateway-class   # required: the GatewayClass that programs the Gateway
+      gateway: inference-gateway       # optional: the Gateway object's name (default shown)
+      dataPlane: service-endpoints     # optional: service-endpoints (default) | gateway-address
 ```
 
-The Gateway's namespace is the component's resolved namespace (its
-`componentRef.namespace`, else the registry `defaultNamespace`; a Kustomize
-component has no registry default and must set `namespace` on its ref). The key
-is merged into the component's values like any other override, so a chart with
-a strict values schema should carry the declaration on a manifest-only
-companion ref (where the Gateway object usually lives) rather than on the
-chart's ref. agentgateway is the exception: it is recognized by its component
-name, so a companion ref carrying a declaration beside it counts as a second
-gateway and fails the check. Re-pointing agentgateway at another Gateway name
-or data plane goes on its own chart ref.
+Recipe resolution copies the declaration onto the component's `componentRef`.
+An overlay can set `inferenceGateway` on the ref, with the same fields, for
+example to point agentgateway at another Gateway name or data plane; each field
+the ref leaves out comes from the registry entry, so `gateway: edge-gateway`
+alone keeps agentgateway's `gatewayClass`. That works only where the overlay
+chain itself declares the component. Most inference recipes take agentgateway
+from the `platform-inference` mixin, and once an overlay names the component,
+resolution refuses the mixin's ref to it, as the `agentgateway-crds` paragraph
+below also notes. For such a recipe, change the declaration in a `--data`
+copy of the component's full registry entry instead (see
+[`registry.yaml` is required](#registryyaml-is-required)). The declaration is not a chart value, so a
+chart with a strict values schema can carry it. The Gateway's namespace is the
+component's resolved namespace (its `componentRef.namespace`, else the registry
+`defaultNamespace`; a Kustomize component has no registry default and must set
+`namespace` on its ref).
+
+A recipe file resolved before componentRefs carried this field has no
+declaration on its refs. `aicr validate` completes the refs from the registry
+it loads (the embedded one merged with any `--data` directory, or an
+`--external-only` catalog alone), as resolution does: a declaration takes the
+fields it leaves empty from the registry entry. When no enabled ref carries a
+declaration, each enabled component takes its entry's whole declaration. The
+namespace is not filled: resolution already wrote the registry default onto
+a Helm ref.
+
+Through v1.x the validators also read the earlier form, a reserved
+`overrides.inferenceGateway` key with the same fields, whose fields apply over
+the declaration. It warns, it is merged into the chart's values like any other
+override, and it is removed in v2.0.0
+([deprecation entry](../user/deprecations.md#overridesinferencegateway-on-a-componentref)).
 
 `dataPlane` names how the validators confirm the data plane is serving.
 `service-endpoints` is for a controller that provisions the proxy Service in
@@ -618,8 +647,8 @@ replace the mixin instead. A file at `mixins/platform-inference.yaml` in the
 [Precedence rules](#precedence-rules)), so the replacement declares
 `gateway-api-crds` and the other gateway, and no overlay has to name a
 component the mixin carries. The gateway also needs its own entry in the
-directory's `registry.yaml`, and the `inferenceGateway` declaration described
-above, since the replacement removes the one agentgateway carried:
+directory's `registry.yaml`, carrying the `inferenceGateway` declaration
+described above:
 
 ```yaml
 kind: RecipeMixin
@@ -636,9 +665,6 @@ spec:
 
     - name: example-gateway
       type: Helm
-      overrides:
-        inferenceGateway:
-          gatewayClass: example-gateway-class
       dependencyRefs:
         - gateway-api-crds
         - cert-manager

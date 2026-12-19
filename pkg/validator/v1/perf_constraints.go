@@ -16,6 +16,7 @@ package v1
 
 import (
 	"fmt"
+	"strings"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
@@ -68,6 +69,30 @@ const (
 	// injects scheduling into / reads launcher logs from.
 	BenchmarkRuntimeNodeJob = "node"
 )
+
+// The inference-perf routing mode, read by the performance validator and, for
+// InferencePerfReadsInferenceGateway, by the orchestrator. An absent or empty
+// InferenceRoutingModeConstraint selects InferenceRoutingModeDynamoRouter.
+const (
+	InferenceRoutingModeConstraint   = "inference-routing-mode"
+	InferenceRoutingModeDynamoRouter = "dynamo-router"
+	InferenceRoutingModeGatewayEPP   = "gateway-epp"
+)
+
+// InferencePerfReadsInferenceGateway reports whether inference-perf, run on
+// in, benchmarks through the inference gateway: only in gateway-epp mode. The
+// dynamo-router path reads no gateway declaration, and every image rejects a
+// mode it does not recognize alike. Nil-safe.
+func InferencePerfReadsInferenceGateway(in *ValidationInput) bool {
+	if in == nil || in.Config.Performance == nil {
+		return false
+	}
+	c, ok := FindConstraint(in.Config.Performance.Constraints, InferenceRoutingModeConstraint)
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(c.Value) == InferenceRoutingModeGatewayEPP
+}
 
 // FindConstraint returns the first constraint with the given name.
 func FindConstraint(cs []recipe.Constraint, name string) (recipe.Constraint, bool) {

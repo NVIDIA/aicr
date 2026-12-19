@@ -152,6 +152,9 @@ type ComponentConfig struct {
 	// HealthCheck defines custom health check configuration for this component.
 	HealthCheck HealthCheckConfig `yaml:"healthCheck,omitempty"`
 
+	// InferenceGateway declares this component as an inference gateway.
+	InferenceGateway *InferenceGatewayConfig `yaml:"inferenceGateway,omitempty"`
+
 	// Upgrades references this component's transition records (ADR-021).
 	Upgrades UpgradesConfig `yaml:"upgrades,omitempty"`
 
