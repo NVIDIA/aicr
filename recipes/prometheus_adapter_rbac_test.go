@@ -17,6 +17,7 @@ package recipes
 import (
 	"io/fs"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -104,14 +105,25 @@ func checkPrometheusAdapterRBACNames(t *testing.T, rulesPath string, rules []pro
 	}
 }
 
-// TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount renders
-// prometheus-adapter-ocp's ClusterRoleBinding with the component's values as
-// Helm renders it and checks that its subject is the ServiceAccount the chart
-// creates. The values must name that ServiceAccount: the chart otherwise
-// derives it from the release name, which differs between deployers, and
-// Thanos Querier rejects the adapter when the binding names any other.
-func TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount(t *testing.T) {
-	t.Parallel()
+// prometheusAdapterOCPBinding is the part of prometheus-adapter-ocp's
+// rendered ClusterRoleBinding the tests below read.
+type prometheusAdapterOCPBinding struct {
+	Kind     string `yaml:"kind"`
+	Metadata struct {
+		Annotations map[string]string `yaml:"annotations"`
+	} `yaml:"metadata"`
+	Subjects []struct {
+		Kind      string `yaml:"kind"`
+		Name      string `yaml:"name"`
+		Namespace string `yaml:"namespace"`
+	} `yaml:"subjects"`
+}
+
+// renderPrometheusAdapterOCPBinding renders prometheus-adapter-ocp's
+// ClusterRoleBinding with the component's values as Helm renders it, and
+// returns it with the ServiceAccount name the values set.
+func renderPrometheusAdapterOCPBinding(t *testing.T) (prometheusAdapterOCPBinding, string) {
+	t.Helper()
 
 	const component = "prometheus-adapter-ocp"
 	data, err := fs.ReadFile(FS, "components/"+component+"/values.yaml")
@@ -127,9 +139,6 @@ func TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount(t *testing
 		t.Fatal("values set serviceAccount.create: false; the binding's subject would not exist")
 	}
 	name, _ := serviceAccount["name"].(string)
-	if name == "" {
-		t.Error("values do not set serviceAccount.name")
-	}
 
 	content, err := fs.ReadFile(FS, "components/"+component+"/manifests/rbac.yaml")
 	if err != nil {
@@ -147,22 +156,51 @@ func TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount(t *testing
 	if err != nil {
 		t.Fatalf("render rbac.yaml as Helm renders it: %v", err)
 	}
-	var binding struct {
-		Kind     string `yaml:"kind"`
-		Subjects []struct {
-			Kind      string `yaml:"kind"`
-			Name      string `yaml:"name"`
-			Namespace string `yaml:"namespace"`
-		} `yaml:"subjects"`
-	}
+	var binding prometheusAdapterOCPBinding
 	if unmarshalErr := yaml.Unmarshal(rendered, &binding); unmarshalErr != nil {
 		t.Fatalf("decode rendered rbac.yaml: %v", unmarshalErr)
 	}
-	if binding.Kind != "ClusterRoleBinding" || len(binding.Subjects) != 1 {
-		t.Fatalf("rendered %s with %d subjects, want one ClusterRoleBinding subject", binding.Kind, len(binding.Subjects))
+	if binding.Kind != "ClusterRoleBinding" {
+		t.Fatalf("rendered %s, want ClusterRoleBinding", binding.Kind)
+	}
+	return binding, name
+}
+
+// TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount checks
+// that prometheus-adapter-ocp's ClusterRoleBinding names the ServiceAccount
+// the chart creates. The values must name that ServiceAccount: the chart
+// otherwise derives it from the release name, which differs between
+// deployers, and Thanos Querier rejects the adapter when the binding names
+// any other.
+func TestPrometheusAdapterOCPMonitoringViewBindsAdapterServiceAccount(t *testing.T) {
+	t.Parallel()
+
+	binding, name := renderPrometheusAdapterOCPBinding(t)
+	if name == "" {
+		t.Error("values do not set serviceAccount.name")
+	}
+	if len(binding.Subjects) != 1 {
+		t.Fatalf("rendered %d subjects, want one", len(binding.Subjects))
 	}
 	subject := binding.Subjects[0]
 	if subject.Kind != "ServiceAccount" || subject.Name != name || subject.Namespace != "monitoring" {
 		t.Errorf("subject = %+v, want ServiceAccount monitoring/%s", subject, name)
+	}
+}
+
+// TestPrometheusAdapterOCPMonitoringViewIsReleaseMember checks that
+// prometheus-adapter-ocp's ClusterRoleBinding is not a Helm hook. Helm does
+// not record a hook's object in the release, so uninstalling the release
+// would leave the binding granting the adapter's ServiceAccount read access
+// to OpenShift monitoring. The flux deployer copies recipe manifests into
+// its charts with their annotations, so a hook here survives to the cluster.
+func TestPrometheusAdapterOCPMonitoringViewIsReleaseMember(t *testing.T) {
+	t.Parallel()
+
+	binding, _ := renderPrometheusAdapterOCPBinding(t)
+	for key := range binding.Metadata.Annotations {
+		if strings.HasPrefix(key, "helm.sh/hook") {
+			t.Errorf("binding carries %s; a hook's object is not removed when the release is uninstalled", key)
+		}
 	}
 }
