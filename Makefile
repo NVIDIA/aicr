@@ -124,12 +124,8 @@ generate: ## Runs go generate for code generation
 	@echo "Code generation completed"
 
 .PHONY: lint
-lint: lint-go lint-yaml license check-agents-sync check-docs-filenames check-docs-mdx check-docs-mdx-parse check-docs-yaml check-docs-shell check-docs-links bom-pinning-check check-depproxy-kit check-runner-labels check-upgrade-records check-dynamo-runtime-image check-module-path ## Lints the entire project (Go, YAML, license headers, docs, chart-version pins, Dynamo runtime image tag, vendored action digests, runner labels, and the pre-rename module path)
+lint: lint-go lint-yaml license check-agents-sync check-docs-filenames check-docs-mdx check-docs-mdx-parse check-docs-yaml check-docs-shell check-docs-links bom-pinning-check check-runner-labels check-upgrade-records check-dynamo-runtime-image check-module-path ## Lints the entire project (Go, YAML, license headers, docs, chart-version pins, Dynamo runtime image tag, runner labels, and the pre-rename module path)
 	@echo "Completed Go and YAML lints and ensured license headers"
-
-.PHONY: check-depproxy-kit
-check-depproxy-kit: ## Verifies the vendored Go proxy action matches upstream digests
-	@./tools/check-depproxy-kit
 
 .PHONY: check-runner-labels
 check-runner-labels: ## Rejects the floating ubuntu-latest runner label under .github/
@@ -254,8 +250,7 @@ LICENSE_IGNORES = \
 	-ignore 'THIRD_PARTY_NOTICES.md' \
 	-ignore 'validators/performance/licenses/**' \
 	-ignore '.licenses-cache/**' \
-	-ignore 'tools/mdx/node_modules/**' \
-	-ignore '.github/actions/setup-dgxc-goproxy/**'
+	-ignore 'tools/mdx/node_modules/**'
 
 # pkg/evidence/cncf/schemas/ holds verbatim copies of the upstream CNCF AI
 # Conformance checklists (cncf/k8s-ai-conformance docs/AIConformance-*.yaml),

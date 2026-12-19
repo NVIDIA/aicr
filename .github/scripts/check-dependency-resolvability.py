@@ -15,9 +15,9 @@
 """Assert that module versions newly added to go.sum resolve publicly.
 
 Companion to .github/workflows/dependency-resolvability.yaml, which explains why
-this exists and what it deliberately does not prove. In short: Dependabot and
-fork PRs cannot mint the OIDC credential the DGXC proxy needs, so the pre-merge
-check available to them has to be unauthenticated. Both endpoints used here are.
+this exists. In short: release builds resolve modules only from the public proxy,
+so a module version it cannot serve should fail the PR that adds it, not the
+release. Both endpoints used here are unauthenticated.
 
 Usage:  check-dependency-resolvability.py <base-sha>
 """
@@ -218,9 +218,8 @@ def main() -> int:
 
     if failed:
         print(f"\n::error::{len(failed)} newly added module version(s) do not "
-              f"resolve publicly. A dependency that cannot be fetched from the "
-              f"public proxy cannot be mirrored by dgxc-go-virtual either, so "
-              f"this would break the release build after merge.")
+              f"resolve publicly. Release builds fetch modules only from the "
+              f"public proxy, so this would break the release build after merge.")
         return 1
 
     print(f"\nOK: all {len(pending)} added module version(s) resolve publicly "

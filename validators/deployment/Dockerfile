@@ -22,9 +22,9 @@
 
 FROM nvcr.io/nvidia/distroless/static:v4.1.3@sha256:e6eb65cecc405fabfdfd69f95d4e090baa696c97ab3759151f4160c97aa8ecb7
 
-# Go dependencies are resolved before the image build. BuildKit cannot receive
-# the authenticated release proxy credential without exposing it in build
-# metadata, so this stage only packages the binary for its target platform.
+# The binary is built on the runner before the image build (in a release, under
+# .github/actions/release-go-env like every other release binary), so this
+# stage only packages it for its target platform.
 ARG TARGETARCH
 COPY dist/validator/${TARGETARCH}/deployment /deployment
 COPY validators/deployment/testdata /app/testdata
