@@ -5452,24 +5452,24 @@ h100-gke-cos-inference-runai:
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
   003-gcp-driver-installer/values.yaml: 150cc4deb0578f1fffcab7d25454b3932ad38cc261f32d2a83e7c2e4fcb8eac8
-  004-knative-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  004-knative-operator/install.sh: 9e5a4924425b157409ef1480d15e2a8d53fb7a457ef767fed2ca6b727f644122
-  004-knative-operator/upstream.env: d996ee12087757ee3846fe55255af9094f9d037e2a87ebbf9ae8ae53c94850ba
-  004-knative-operator/values.yaml: 4b1fce5aae096bdd26ac9de4b48d47c41c98893e0859deb0760a07b983da3091
-  005-knative-serving/Chart.yaml: 164f8c69cf25d53b2c5320a3ab2c73294d9627eadebccb6d1aa66b439f663019
-  005-knative-serving/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  005-knative-serving/install.sh: 7a3aea75aefe19291fafd888c25d1e95c70c81ce708e0de6c212024901957d9b
-  005-knative-serving/templates/knative-serving.yaml: 17d2540332e225eebb7055bcf8f9a87cd7df8b6d1d1c44306e786529fa00aa2b
-  005-knative-serving/values.yaml: a24c2e1b93a4f4833680a7c466ca39c94409359d47227010971c14440e0d4ac1
-  006-lws/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  006-lws/install.sh: cd5289ab75246e8cb42a45b45f0b5fb0b384dc95d936c6974928aeabf8539690
-  006-lws/upstream.env: a6493f4dc8f02da76c60ba89142126dd58577daf7c66f9ddb5839d60876b3a75
-  006-lws/values.yaml: f64dc68ff097744b450ba3fdf91cd01a28c9278618d3ed672b02ffccce3c43ef
-  007-k8s-aibom/apply-crds.sh: 29ce48d7c20acf12d54c3913bb93043e981b42034eaf84568da5f5ae2ec38717
-  007-k8s-aibom/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  007-k8s-aibom/install.sh: 09d573525c509c2907abc14a4055578c96435c1a58d0a681237a04ef0e3b2056
-  007-k8s-aibom/upstream.env: 288e83536bbcea6427d8b5e901dc332a70968c2b74aa15033bfb445c78ccf96d
-  007-k8s-aibom/values.yaml: be548cee22178efbfd4d02a0340e2730208d79325c18c016841d2ad0dc3a4c49
+  004-k8s-aibom/apply-crds.sh: 29ce48d7c20acf12d54c3913bb93043e981b42034eaf84568da5f5ae2ec38717
+  004-k8s-aibom/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  004-k8s-aibom/install.sh: 09d573525c509c2907abc14a4055578c96435c1a58d0a681237a04ef0e3b2056
+  004-k8s-aibom/upstream.env: 288e83536bbcea6427d8b5e901dc332a70968c2b74aa15033bfb445c78ccf96d
+  004-k8s-aibom/values.yaml: be548cee22178efbfd4d02a0340e2730208d79325c18c016841d2ad0dc3a4c49
+  005-knative-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  005-knative-operator/install.sh: 9e5a4924425b157409ef1480d15e2a8d53fb7a457ef767fed2ca6b727f644122
+  005-knative-operator/upstream.env: d996ee12087757ee3846fe55255af9094f9d037e2a87ebbf9ae8ae53c94850ba
+  005-knative-operator/values.yaml: 4b1fce5aae096bdd26ac9de4b48d47c41c98893e0859deb0760a07b983da3091
+  006-knative-serving/Chart.yaml: 164f8c69cf25d53b2c5320a3ab2c73294d9627eadebccb6d1aa66b439f663019
+  006-knative-serving/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  006-knative-serving/install.sh: 7a3aea75aefe19291fafd888c25d1e95c70c81ce708e0de6c212024901957d9b
+  006-knative-serving/templates/knative-serving.yaml: 17d2540332e225eebb7055bcf8f9a87cd7df8b6d1d1c44306e786529fa00aa2b
+  006-knative-serving/values.yaml: a24c2e1b93a4f4833680a7c466ca39c94409359d47227010971c14440e0d4ac1
+  007-lws/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  007-lws/install.sh: cd5289ab75246e8cb42a45b45f0b5fb0b384dc95d936c6974928aeabf8539690
+  007-lws/upstream.env: a6493f4dc8f02da76c60ba89142126dd58577daf7c66f9ddb5839d60876b3a75
+  007-lws/values.yaml: f64dc68ff097744b450ba3fdf91cd01a28c9278618d3ed672b02ffccce3c43ef
   008-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   008-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -5543,12 +5543,12 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/install.sh: ae940398e95bd7ff34c733dd2c0d83c660a396acb0516ac65c57543ecb15e5a1
   024-runai-cluster/upstream.env: cefc53873a73bc2c6782645d393c283bd0ff5209bb331e9071ad4155839c598e
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
-  README.md: 35e4164e87c082ec70a3cd4849cfa50a82cc593e5646f360dd2579560bf43a2d
+  README.md: 9f3406d6cd3f656f1b4017bb0c793b517f0661148c69292d28c1d7d8105512cd
   UPGRADING.md: c76eda32afe501bd2477190c12ad9e8a6c062f64bca13118f3dc513d430d2440
-  bundle-info.yaml: 5c1b1cf204c3b72c6c38ab2ba156fe978d03b1e471a9b79e4d9af6263636919a
-  checksums.txt: 5a21177473094904584e5188be7a8b61d6ea7c104ce95adf95b4efe450020fcf
-  deploy.sh: 1ea0d0e1f7cad8e816f4e3d2fb9c98d34740b3c66fb3d59a5d3fb56bc3751c43
-  recipe.yaml: 055f3eba8701936a831266a6087c169fdb78d8b483d3af99f8f93dd58f5b1a32
+  bundle-info.yaml: 99820a37ebd44b6baaf37bcaabf879506d0643886ef854a5d305fe408a6bb8d9
+  checksums.txt: d70aee390f5a99e410bb9eff75e0d9de7aa63fc4faa799e56f941094520cadbb
+  deploy.sh: a69c0fa8e41c29b87bece1ac6a2e6f7143a97e3f99de9152561a37609acafa97
+  recipe.yaml: 71f95973190ca185a2c9857e1b4e85f4d23725c47de2512323d2c739363975ed
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
