@@ -333,5 +333,5 @@ check_tool docker any
 
 echo ""
 echo "Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing"
-echo "        <os>-binary = built for another OS. Reinstall with 'make tools-setup'."
+echo "        <os>-binary = built for another OS. Reinstall with 'make tools-update'."
 exit "${CHECK_FAILED}"

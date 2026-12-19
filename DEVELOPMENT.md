@@ -275,7 +275,7 @@ ko                   <pinned>        <installed>     ✓
 (The go row's expected version comes from `.go-version`, the apidiff and go-licenses rows' from `go.mod`, and every other row's from `.settings.yaml`.)
 
 Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing
-        <os>-binary = built for another OS. Reinstall with 'make tools-setup'.
+        <os>-binary = built for another OS. Reinstall with 'make tools-update'.
 ```
 
 ### Version Management
