@@ -187,7 +187,7 @@ func TestEvidenceCell(t *testing.T) {
 			name:     "present renders deep-link",
 			crit:     present,
 			presence: presence,
-			want:     "[eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow)",
+			want:     "[eks/h100-ubuntu/training-kubeflow](https://www.aicr.run/validation/#/eks/h100-ubuntu/training-kubeflow)",
 		},
 		{"absent coordinate is pending", absentTab, presence, evidencePending},
 		{"unmappable criteria is pending", noCoord, presence, evidencePending},
@@ -242,7 +242,7 @@ func TestRenderMatrixLinksPresentCoordinate(t *testing.T) {
 		t.Fatalf("renderMatrix() error = %v", err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "[eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow)") {
+	if !strings.Contains(out, "[eks/h100-ubuntu/training-kubeflow](https://www.aicr.run/validation/#/eks/h100-ubuntu/training-kubeflow)") {
 		t.Errorf("present recipe missing deep-link:\n%s", out)
 	}
 	if !strings.Contains(out, "| h100-any | — | h100 | — | — | — | pass | — | pending | — |") {
@@ -321,7 +321,7 @@ func TestRenderMatrixSignerClass(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"| [eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow) | community |",
+		"| [eks/h100-ubuntu/training-kubeflow](https://www.aicr.run/validation/#/eks/h100-ubuntu/training-kubeflow) | community |",
 		"| h100-any | — | h100 | — | — | — | pass | — | pending | partner |",
 	} {
 		if !strings.Contains(out, want) {
@@ -670,7 +670,7 @@ func repoRoot(t *testing.T) string {
 // exists to hold (#2564): every coordinate in the committed presence manifest
 // must appear in the generated matrix, so its Evidence deep-link is always
 // rendered. Without the predicate a coordinate silently loses its row — and its
-// only live validation.aicr.run link — the moment a platform sibling is added
+// only live dashboard link — the moment a platform sibling is added
 // beneath its overlay.
 //
 // It drives run() rather than re-supplying the predicate itself, so it fails
@@ -702,7 +702,7 @@ func TestEveryPublishedCoordinateHasARow(t *testing.T) {
 		cell := "[" + path + "](" + testgrid.Origin + "/#/" + path + ")"
 		if !strings.Contains(string(rendered), cell) {
 			t.Errorf("published coordinate %q has no Evidence deep-link in the generated matrix; "+
-				"its validation.aicr.run link would be dropped", path)
+				"its dashboard link would be dropped", path)
 		}
 	}
 }

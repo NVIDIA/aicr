@@ -20,7 +20,7 @@ metadata:
 spec:
   # PREVIEW: publishes an early-adopter Vera Rubin NVL72 recipe path
   # without the full production support and lifecycle qualification
-  # required for Supported status. See validation.aicr.run for published
+  # required for Supported status. See www.aicr.run/validation for published
   # evidence for this Preview coordinate — the recipe has since changed
   # (aicr evidence digest reports a mismatch against the linked pointer's
   # predicate.recipe.digest), so treat that evidence as historical

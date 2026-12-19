@@ -20,7 +20,7 @@ name: UAT - Kind
 # per-reservation lease) and rides the same nightly batch and version matrix.
 # It drives the SAME phase-by-phase runner (tests/uat/kind/run, a sibling of
 # tests/uat/aws/run sharing tests/uat/lib/collect-debug.sh) and emits the same
-# Sigstore-signed ADR-007 evidence bundle, ingested onto validation.aicr.run.
+# Sigstore-signed ADR-007 evidence bundle, ingested onto the evidence dashboard.
 #
 # The only differences from the cloud lanes are provisioning and teardown: the
 # cluster is a single-node, single-GPU nvkind cluster stood up on a self-hosted
