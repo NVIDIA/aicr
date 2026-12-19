@@ -270,13 +270,14 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	}
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
+	var predecessorUnproven map[string][]upgrade.ReportUnproven
 	if fromCluster {
 		// Name the removals whose ownership this read cannot establish;
 		// see warnUnattributedRemovals and inventory.Result.Stamped.
 		// Nothing is suppressed.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
 		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
-		carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
+		predecessorUnproven = carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -296,6 +297,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		Deployer:            deployer,
 		Source:              cluster.source,
 		Unproven:            cluster.unproven,
+		PredecessorUnproven: predecessorUnproven,
 		PassedOverStamped:   cluster.passedOverStamped,
 		AtRisk:              atRisk,
 		CRDOwners:           crdOwners,
@@ -460,24 +462,29 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 }
 
 // carryReplacementDiagnostics moves diagnostics keyed by a departing
-// component onto its arriving component's replaced row, each map onto its
-// own field. Matching consumes the departing component, and the report
-// looks diagnostics up by the arriving row's name only, so without the
-// move a predecessor's unproven or passed-over stamped records would
-// vanish exactly when a declared replacement joins it. Verdict and steps
-// are the declaration's and are not touched.
+// component onto its arriving component's replaced row. Matching consumes
+// the departing component, and the report looks diagnostics up by the
+// arriving row's name only, so without the move a predecessor's unproven or
+// passed-over stamped records would vanish when a declared replacement
+// joins it. Predecessor unproven records move into their own returned map
+// so ReportComponent.Unproven keeps its component-only contract; verdict
+// and steps are the declaration's and are not touched.
 func carryReplacementDiagnostics(
 	results []upgrade.ComponentResult,
 	unproven map[string][]upgrade.ReportUnproven,
 	passedOver map[string][]upgrade.ReportPassedOver,
-) {
+) map[string][]upgrade.ReportUnproven {
 
+	var predecessorUnproven map[string][]upgrade.ReportUnproven
 	for _, r := range results {
 		if r.Change != upgrade.ChangeReplaced || r.ReplacedComponent == "" {
 			continue
 		}
 		if records, ok := unproven[r.ReplacedComponent]; ok {
-			unproven[r.Component] = append(unproven[r.Component], records...)
+			if predecessorUnproven == nil {
+				predecessorUnproven = make(map[string][]upgrade.ReportUnproven)
+			}
+			predecessorUnproven[r.Component] = append(predecessorUnproven[r.Component], records...)
 			delete(unproven, r.ReplacedComponent)
 		}
 		if records, ok := passedOver[r.ReplacedComponent]; ok {
@@ -485,6 +492,7 @@ func carryReplacementDiagnostics(
 			delete(passedOver, r.ReplacedComponent)
 		}
 	}
+	return predecessorUnproven
 }
 
 // announceUnattributedRemovals is the warning hook for removed rows whose

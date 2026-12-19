@@ -528,6 +528,7 @@ func TestReportSourceSerializationTags(t *testing.T) {
 		{"argo remote", reflect.TypeOf(ReportSourceArgo{}), "Remote", "remote", "remote"},
 		{"argo unplaced", reflect.TypeOf(ReportSourceArgo{}), "Unplaced", "unplaced", "unplaced"},
 		{"row unproven", reflect.TypeOf(ReportComponent{}), "Unproven", "unproven,omitempty", "unproven,omitempty"},
+		{"row predecessor unproven", reflect.TypeOf(ReportComponent{}), "PredecessorUnproven", "predecessorUnproven,omitempty", "predecessorUnproven,omitempty"},
 		{"unproven source", reflect.TypeOf(ReportUnproven{}), "Source", "source", "source"},
 		{"unproven name", reflect.TypeOf(ReportUnproven{}), "Name", "name", "name"},
 		{"unproven namespace", reflect.TypeOf(ReportUnproven{}), "Namespace", "namespace,omitempty", "namespace,omitempty"},
@@ -623,6 +624,40 @@ func TestNewReportAttachesUnproven(t *testing.T) {
 	unproven["alpha-operator"][0].Name = "mutated"
 	if got := rows["alpha-operator"].Unproven[0].Name; got != "teamfoo-alpha-operator" {
 		t.Errorf("the row's unproven record changed with the caller's: %q", got)
+	}
+}
+
+// TestNewReportAttachesPredecessorUnproven pins that predecessor unproven
+// records ride their own field on replaced rows, as a copy, and render in
+// the notes cell without entering Unproven.
+func TestNewReportAttachesPredecessorUnproven(t *testing.T) {
+	results := []ComponentResult{{
+		Component:         "beta-operator",
+		Change:            ChangeReplaced,
+		ReplacedComponent: "alpha-operator",
+		To:                "2.0.0",
+		Verdict:           VerdictManual,
+	}}
+	pred := map[string][]ReportUnproven{"beta-operator": {
+		{Source: "helm", Name: "alpha-operator", Namespace: "alpha-ns", Reason: "unreadable"},
+	}}
+
+	rep := NewReport(results, ReportOptions{From: "cluster", PredecessorUnproven: pred})
+	row := rep.Components[0]
+	if !reflect.DeepEqual(row.PredecessorUnproven, pred["beta-operator"]) {
+		t.Errorf("PredecessorUnproven = %+v, want %+v", row.PredecessorUnproven, pred["beta-operator"])
+	}
+	if row.Unproven != nil {
+		t.Errorf("Unproven = %+v, want nil: predecessor records must not widen Unproven", row.Unproven)
+	}
+	wantNotes := "replaces alpha-operator, unreadable release alpha-operator in alpha-ns"
+	if row.Notes != wantNotes {
+		t.Errorf("Notes = %q, want %q", row.Notes, wantNotes)
+	}
+
+	pred["beta-operator"][0].Name = "mutated"
+	if got := row.PredecessorUnproven[0].Name; got != "alpha-operator" {
+		t.Errorf("the row's predecessor unproven record changed with the caller's: %q", got)
 	}
 }
 

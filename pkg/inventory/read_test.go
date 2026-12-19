@@ -546,9 +546,8 @@ func TestInstalledVersions(t *testing.T) {
 		},
 		{
 			// A stamped injected folder in the component's namespace records
-			// that AICR installed the component there, so it counts as
-			// provenance for the unstamped chosen install beside it. It
-			// still never supplies the version.
+			// provenance for the unstamped chosen install beside it
+			// (recorded, unverified). It still never supplies the version.
 			name: "a stamped injected folder in the namespace stamps an unstamped chosen install", deployer: DeployerHelm, comps: comps,
 			records: []installedRelease{
 				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),

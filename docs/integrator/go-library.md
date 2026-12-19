@@ -1186,8 +1186,8 @@ if report.FailsRun() {
   is left out of the warning, and nothing logs when no other unstamped
   removal remains. Absence of a warning does not establish that AICR
   installed the release. There is no report field for that set, so a
-  caller whose default handler
-  drops WARN records loses it; treat log output as cluster metadata.
+  caller whose default handler drops WARN records loses it; treat log
+  output as cluster metadata.
 
 `aicr.FromCluster`, `ScanAtRisk`, and `ObjectNamesCompared`/`ObjectNamesSkipped`
 are not in v0.22.0 or earlier; pin a later release to use them.

@@ -342,7 +342,8 @@ func TestUpgradeCheckFromClusterStillReportsUnstampedRemovals(t *testing.T) {
 					// same-named install under helm, an ordinary Argo CD
 					// Application under argocd.
 					"synthetic-foreign": "2.0.0",
-					// Absent from the target and stamped: genuinely removed.
+					// Absent from the target and stamped: attributed removal with
+					// recorded stamp provenance.
 					"synthetic-retired": "1.0.0",
 				},
 				Stamped: map[string]bool{"synthetic-retired": true},
@@ -429,9 +430,10 @@ func replacementSource(t *testing.T) RecipeSourceOption {
 // foreign version (the mixed-tenant case, where inventory selection picked
 // an unstamped record over a stamped one elsewhere) still joins, while no
 // declaration at all leaves the ordinary foreign removal reporting as
-// before. Diagnostics keyed by the departing
-// component, passed-over stamped or unproven, are carried onto the
-// replaced row rather than orphaned under a name no row carries.
+// before. Diagnostics keyed by the departing component are carried onto
+// the replaced row in their own additive fields (PredecessorUnproven and
+// PassedOverStamped) rather than orphaned under a name no row carries or
+// widening Unproven beyond its component-only contract.
 func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 	t.Parallel()
 
@@ -543,25 +545,33 @@ func TestUpgradeCheckFromClusterPreservesDeclaredReplacement(t *testing.T) {
 						tt.wantTicker, row.Notes, row.Explanation)
 				}
 				// Diagnostics keyed by the departing component ride onto
-				// the replaced row in their own fields: matching consumed
-				// that component, and the report looks diagnostics up by
-				// the arriving name.
-				if tt.wantReason == "" && !tt.wantPassedOver && (len(row.Unproven) != 0 || len(row.PassedOverStamped) != 0) {
-					t.Errorf("%s row carries unproven %+v and passed-over %+v, want no diagnostics",
-						tt.wantTicker, row.Unproven, row.PassedOverStamped)
+				// the replaced row in their own additive fields: matching
+				// consumed that component, and the report looks diagnostics
+				// up by the arriving name without widening Unproven.
+				if tt.wantReason == "" && !tt.wantPassedOver &&
+					(len(row.Unproven) != 0 || len(row.PredecessorUnproven) != 0 || len(row.PassedOverStamped) != 0) {
+
+					t.Errorf("%s row carries unproven %+v, predecessor %+v, and passed-over %+v; want no diagnostics",
+						tt.wantTicker, row.Unproven, row.PredecessorUnproven, row.PassedOverStamped)
 				}
 				if tt.wantReason != "" {
-					carried := len(row.Unproven) == 1 && row.Unproven[0].Reason == tt.wantReason && row.Unproven[0].Name == "synthetic-oldgate"
+					carried := len(row.PredecessorUnproven) == 1 &&
+						row.PredecessorUnproven[0].Reason == tt.wantReason &&
+						row.PredecessorUnproven[0].Name == "synthetic-oldgate" &&
+						len(row.Unproven) == 0
 					if !carried {
-						t.Errorf("%s Unproven = %+v, want one %q diagnostic naming synthetic-oldgate",
-							tt.wantTicker, row.Unproven, tt.wantReason)
+						t.Errorf("%s PredecessorUnproven = %+v with Unproven %+v, want one %q diagnostic naming synthetic-oldgate and no Unproven records",
+							tt.wantTicker, row.PredecessorUnproven, row.Unproven, tt.wantReason)
 					}
 				}
 				if tt.wantPassedOver {
-					carried := len(row.PassedOverStamped) == 1 && row.PassedOverStamped[0].Name == "synthetic-oldgate" && len(row.Unproven) == 0
+					carried := len(row.PassedOverStamped) == 1 &&
+						row.PassedOverStamped[0].Name == "synthetic-oldgate" &&
+						len(row.Unproven) == 0 &&
+						len(row.PredecessorUnproven) == 0
 					if !carried {
-						t.Errorf("%s PassedOverStamped = %+v with Unproven %+v, want one passed-over stamp naming synthetic-oldgate and no unproven records",
-							tt.wantTicker, row.PassedOverStamped, row.Unproven)
+						t.Errorf("%s PassedOverStamped = %+v with Unproven %+v and PredecessorUnproven %+v, want one passed-over stamp naming synthetic-oldgate and no unproven records",
+							tt.wantTicker, row.PassedOverStamped, row.Unproven, row.PredecessorUnproven)
 					}
 				}
 			}
@@ -746,10 +756,10 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 // TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
 // unstamped ordinary removals are named once per run, rows themselves are
 // untouched, and the silent cases are a stamped-only run, an Argo CD read
-// (helmSourced false), and a row carrying an unproven diagnostic.
-// Not parallel: it swaps the package-level warning
-// hook, which parallel tests would race, so subtests stay sequential and
-// each resets the captured announcements.
+// (helmSourced false), and a row carrying an unproven diagnostic. Not
+// parallel: it swaps the package-level warning hook, which parallel tests
+// would race, so subtests stay sequential and each resets the captured
+// announcements.
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
