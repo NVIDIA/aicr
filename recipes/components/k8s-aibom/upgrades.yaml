@@ -383,8 +383,11 @@ transitions:
       - https://github.com/GoogleCloudPlatform/k8s-aibom/releases/tag/v1.6.2
       - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.6.2/CHANGELOG.md
   - from: ">=1.6.1 <1.7.0"
-    to: "=1.7.0"
+    to: ">=1.7.0 <=1.7.1"
     # 1.6.1 ships 1.6.2's CRDs and RBAC, so these steps hold from it too.
+    # 1.7.1 is a safe rebuild of 1.7.0 on the same CRDs and RBAC, so they
+    # also hold for a move straight to it.
+    skips: ["1.7.1"]
     verdict: manual
     verifiedBy: >-
       CRD schema diff (helm show crds
@@ -410,7 +413,9 @@ transitions:
       1.7.0 CRDs applied first, the upgrade took 24s, Ready and not Degraded,
       with the field filled in and the health check passing. In both runs the
       fixture AIBOM was rewritten once, in the 1.7.0 document shape and with a
-      new inputHash.
+      new inputHash. The ceiling reaches 1.7.1 because its CRDs are
+      byte-identical to 1.7.0's and its chart differs only in version labels
+      and the image digest (diff -r of the pulled 1.7.0 and 1.7.1 charts).
     summary: >-
       The 1.7.0 controller rewrites every AIBOM document with its properties
       renamed into the k8s-aibom: namespace (aibom.workload.kind becomes
@@ -524,3 +529,24 @@ transitions:
       - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.7.0/CHANGELOG.md
       - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.7.0/docs/cyclonedx-property-taxonomy.md
       - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/13d7f759821ab818f4d347f6abb621a8ee646e81/docs/evidence/v1.7.0-rc1-gke-interop-shape.md
+  - from: ">=1.7.0 <1.7.1"
+    to: "=1.7.1"
+    verdict: safe
+    verifiedBy: >-
+      helm pull oci://ghcr.io/googlecloudplatform/charts/k8s-aibom --version
+      1.7.0 and --version 1.7.1, diffed: only Chart.yaml version and
+      appVersion and the values.yaml image digest differ; the crds/, the
+      ClusterRole and every other template and value are identical. Upstream
+      v1.7.1 CHANGELOG: a rebuild of 1.7.0 with Go 1.26.12 and
+      golang.org/x/net v0.64.0, with no change to the CRDs, chart values,
+      ClusterRole or emitted document. gh attestation verify of the image
+      digest against --owner GoogleCloudPlatform passes.
+    summary: >-
+      Security rebuild of 1.7.0; the CRDs, RBAC and values do not change.
+    reversible: true
+    reversibleNotes: >-
+      The CRDs and RBAC do not change, so a rollback to 1.7.0 restores only
+      the previous image and there is nothing else to restore.
+    references:
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/releases/tag/v1.7.1
+      - https://github.com/GoogleCloudPlatform/k8s-aibom/blob/v1.7.1/CHANGELOG.md
