@@ -1222,6 +1222,11 @@ const (
 	InferenceProbeBodyLimit = 8 * 1024 // 8 KiB
 )
 
+// DashboardIndexBodyLimit caps the evidence dashboard's data/index.json as
+// read by the weekly link check. The live index was 2.9 MB in December 2026
+// and grows with each recipe and evidence source.
+const DashboardIndexBodyLimit int64 = 16 << 20 // 16 MiB
+
 // Job configuration constants.
 const (
 	// JobTTLAfterFinished is the time-to-live for completed Jobs.

@@ -12,7 +12,7 @@ You may obtain a copy of the License at
 
 The AICR TestGrid is the planned **live validation-posture** board: it will show the actual pass/fail of AICR recipes from real validation runs against real clusters, organized so you can navigate straight from a Kubernetes service or platform down to a single check. It will answer *"is this recipe passing right now, against which Kubernetes version, and who signed the result?"*
 
-The board has not shipped yet, and there is no public TestGrid URL. Until it ships, the [interim evidence dashboard](#interim-evidence-dashboard) at [`https://validation.aicr.run`](https://validation.aicr.run) publishes the same evidence and already addresses recipes with the coordinate scheme described below.
+The board has not shipped yet, and there is no public TestGrid URL. Until it ships, the [interim evidence dashboard](#interim-evidence-dashboard) at [`https://www.aicr.run/validation/`](https://www.aicr.run/validation/) publishes the same evidence and already addresses recipes with the coordinate scheme described below.
 
 It is the live complement to two **offline, structural** surfaces:
 
@@ -84,7 +84,7 @@ The [Evidence Corroboration Dashboard](./evidence-dashboard.md) is the
 same verified, source-keyed evidence tree (in the same layout) and
 derives recipe coordinates using the same shared mapping function
 (`pkg/recipe.CoordinateFor`, [ADR-012](https://github.com/NVIDIA/aicr/blob/main/docs/design/012-recipe-coordinate-mapping.md)).
-It is published at [`https://validation.aicr.run`](https://validation.aicr.run)
+It is published at [`https://www.aicr.run/validation/`](https://www.aicr.run/validation/)
 and rebuilt on every merge to `main` by a deterministic Go generator —
 no live workers, no GKE cluster.
 
@@ -119,7 +119,7 @@ because TG work is deferred; the two surfaces are being built in parallel
 (see above). The Recipe Health generator (`tools/health/markdown.go`)
 deep-links the Evidence column to the dashboard's coordinate URL today,
 gated on a committed dashboard presence —
-`https://validation.aicr.run/#/<group>/<dashboard>/<tab>` — built offline
+`https://www.aicr.run/validation/#/<group>/<dashboard>/<tab>` — built offline
 from resolved criteria via `pkg/recipe.CoordinateFor`. Recipes without a
 committed presence stay `pending`, and profiled families' presence entries
 are deliberately withheld until profile-aware links land (the lowercase

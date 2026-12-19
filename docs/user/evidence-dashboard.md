@@ -10,8 +10,8 @@ You may obtain a copy of the License at
 
 # Evidence Corroboration Dashboard
 
-The **evidence corroboration dashboard** is a static, public site published to
-[`https://validation.aicr.run`](https://validation.aicr.run). It visualizes
+The **evidence corroboration dashboard** is a static, public page published at
+[`https://www.aicr.run/validation/`](https://www.aicr.run/validation/). It visualizes
 corroboration across heterogeneous, cryptographically signed sources for each
 AICR recipe and answers: *"how many independent parties have run this recipe
 and do their results agree?"*
@@ -99,8 +99,10 @@ derived by `pkg/recipe.CoordinateFor` from the recipe's resolved criteria
 (see [ADR-012](https://github.com/NVIDIA/aicr/blob/main/docs/design/012-recipe-coordinate-mapping.md)). Kubernetes
 version is deliberately **not** part of the coordinate — it is a per-build
 column facet — so a link such as
-`https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow` remains
-valid across Kubernetes upgrades and is safe to bookmark or link.
+`https://www.aicr.run/validation/#/eks/h100-ubuntu/training-kubeflow` remains
+valid across Kubernetes upgrades and is safe to bookmark or link. Links to the
+old address, `https://validation.aicr.run/#/<path>`, redirect to the same
+view.
 
 The `#/` is a **client-side hash route**, not a server path: the dashboard is
 a single static `index.html` with no server-side routing, so navigation state
@@ -343,8 +345,9 @@ shipped yet — not because TG work is deferred; the two surfaces are being
 built in parallel (see above). The health generator
 (`tools/health/markdown.go`) emits presence-gated links today: a recipe
 with a committed dashboard presence gets a deep-link —
-`https://validation.aicr.run/#/<group>/<dashboard>/<tab>`, i.e. this site's
-origin plus `/#/` plus the recipe's `Coordinate.Path()` — built
+`https://www.aicr.run/validation/#/<group>/<dashboard>/<tab>`, i.e. the dashboard's
+base URL (`pkg/testgrid.Origin`, `https://www.aicr.run/validation`) plus
+`/#/` plus the recipe's `Coordinate.Path()` — built
 offline from resolved criteria via `pkg/recipe.CoordinateFor`, with no network
 call from the generator, and the committed `recipe-health.md` carries those
 live links for unprofiled recipes with a committed presence. A recipe
