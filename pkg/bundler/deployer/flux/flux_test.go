@@ -3735,6 +3735,14 @@ metadata:
 metadata:
   name: {{ (index .Values "network-operator").missing.field }}
 `
+		// missingThenFail reaches its fail only without Helm's missingkey=zero,
+		// which stops at the read first. The bundle was refused before that
+		// rule was applied here, and still is.
+		missingThenFail = `{{- if not (index .Values "network-operator").missing.field }}
+{{- fail "missing.field is required" }}
+{{- end }}
+kind: ConfigMap
+`
 	)
 	chartRef := recipe.ComponentRef{
 		Name:      comp,
@@ -3797,6 +3805,10 @@ metadata:
 		{name: "refusal beside a partial", ref: chartRef, values: complete,
 			main:     map[string]string{"_helpers.tpl": refuses, "_dir/under_score.yaml": refuses},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest _dir/under_score.yaml for network-operator"},
+		{name: "fail reached through a missing key", ref: chartRef, main: one(missingThenFail), values: complete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "missing.field is required"},
+		{name: "fail reached through a missing key, no values", ref: manifestOnlyRef, main: one(missingThenFail),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "missing.field is required"},
 		{name: "fail Helm reaches because default replaces false", ref: chartRef, main: one(guardOn),
 			values:   map[string]any{"guard": false},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "guard is on"},

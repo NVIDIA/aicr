@@ -255,7 +255,9 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // The render uses Sprig's default and Helm's missingkey=zero, and the values
 // the release's spec.values sets under the component key, so that neither
 // steers the check away from what Helm does: a field read through a missing
-// key is logged as Helm would fail it, not rendered as "<no value>".
+// key is logged as Helm would fail it, not rendered as "<no value>". A
+// template that stops at such a key is rendered again under the default
+// rule, and a fail it reaches there still refuses the bundle.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
 	for _, ref := range refs {
 		if dynamicPaths := g.DynamicValues[ref.Name]; len(dynamicPaths) > 0 {
@@ -305,6 +307,15 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 					return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
 				}
 				_, err := manifest.Render(chart.manifests[name], input)
+				if err != nil && !manifest.IsFail(err) {
+					// Helm's rule stops at a missing key that the default
+					// rule reads past; a fail beyond it still refuses.
+					lenient := input
+					lenient.HelmMissingKey = false
+					if _, lenientErr := manifest.Render(chart.manifests[name], lenient); manifest.IsFail(lenientErr) {
+						err = lenientErr
+					}
+				}
 				if manifest.IsFail(err) {
 					return errors.Wrap(errors.ErrCodeInvalidRequest,
 						fmt.Sprintf("render manifest %s for %s", name, ref.Name), err)
