@@ -84,8 +84,9 @@ type CRDOwnersReport struct {
 	// is CRDOwnersPartial or CRDOwnersConflicting.
 	Findings []CRDOwnerFinding `json:"findings,omitempty" yaml:"findings,omitempty"`
 
-	// Unchecked is the releases whose CRDs could not all be known. Any of
-	// them may install a CRD a finding or a conflict names.
+	// Unchecked is the releases whose CRDs could not all be known, or have no
+	// namespace to be compared in. Any of them may install a CRD a finding or
+	// a conflict names.
 	Unchecked []CRDOwnersGap `json:"unchecked,omitempty" yaml:"unchecked,omitempty"`
 
 	// Conflicts is the CRDs the target installs from more than one release.
@@ -105,9 +106,10 @@ type CRDOwnerRelease struct {
 	Namespace string `json:"namespace" yaml:"namespace"`
 }
 
-// CRDOwnersGap is a release whose CRDs could not all be known. Namespace is
-// empty for a component with no namespace, and Release too under flux, where
-// helm-controller names the release from the bundle's Flux namespace.
+// CRDOwnersGap is a release whose CRDs could not all be known, or have no
+// namespace to be compared in. Namespace is empty for a component with no
+// namespace, and Release too under flux, where helm-controller names the
+// release from the bundle's Flux namespace.
 type CRDOwnersGap struct {
 	Component string `json:"component" yaml:"component"`
 	Release   string `json:"release,omitempty" yaml:"release,omitempty"`

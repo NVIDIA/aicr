@@ -412,6 +412,32 @@ func TestRenderFail(t *testing.T) {
 	}
 }
 
+func TestRenderRootValues(t *testing.T) {
+	const tmpl = `{{ if .Values }}set{{ else }}empty{{ end }}`
+	tests := []struct {
+		name   string
+		values map[string]any
+		root   map[string]any
+		want   string
+	}{
+		{name: "empty values keep the component key", want: "set"},
+		{name: "empty root values replace the values", values: map[string]any{"on": true},
+			root: map[string]any{}, want: "empty"},
+		{name: "root values used as .Values", root: map[string]any{"on": true}, want: "set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values, RootValues: tt.root})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("Render() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderHelmMissingKey(t *testing.T) {
 	const tmpl = `{{ default "fallback" .Values.c.missing.image }}`
 	tests := []struct {
