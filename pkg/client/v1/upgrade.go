@@ -271,9 +271,9 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
 	if fromCluster {
-		// Name the removals whose ownership this read cannot establish.
-		// Nothing is suppressed: an absent stamp is not proof of a foreign
-		// install, because AICR's own direct upstream installs carry none.
+		// Name the removals whose ownership this read cannot establish;
+		// see warnUnattributedRemovals and inventory.Result.Stamped.
+		// Nothing is suppressed.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
 		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
 		carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
@@ -497,36 +497,26 @@ var announceUnattributedRemovals = func(components []string) {
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
 }
 
-// warnUnattributedRemovals warns about ordinary removed rows whose
-// ownership a Helm-sourced cluster read cannot establish. It changes no
-// row: attribution is by release name (namespace-composed under flux;
-// namespace only a tiebreak among same-named installs under helm,
-// helmfile, terraform, and fleet), and an absent stamp proves nothing
-// either way, because AICR's default bundles install upstream charts
-// directly with no wrapper stamp (as do pre-stamp installs), so the
-// warned set mixes genuine AICR installs with possibly foreign ones and
-// no available signal separates them. The warning names the affected
-// components once per run so no row is read as proof of ownership in
-// either direction; the bundle or recipe actually deployed is the proof.
+// warnUnattributedRemovals logs once, naming the ordinary removed rows
+// whose ownership this read cannot establish. It changes no row, and
+// nothing is suppressed.
 //
-// The warned set is defined against matched results, never the from
-// table: a declared replacement has already joined its predecessor during
-// matching (the join checks presence only, and the verdict and steps come
-// from the declaration), so no removed row exists for a joined
-// predecessor. Provenance follows the selected record for the stamp
-// question: a stamped install in another namespace does not authenticate
-// a selected unstamped record merely for sharing a component name. A
-// passed-over candidate riding the row in PassedOverStamped does not
-// settle ownership either, so a row whose only diagnostic is a
-// passed-over stamp is still warned about by name. Rows carrying
-// unproven records are not warned about again, since that diagnostic
-// already explains the row.
+// The named set is the decision this function owns: rows from a
+// Helm-sourced read (helmSourced) whose component is absent from
+// stamped, where stamped is inventory.Result.Stamped. Rows carrying
+// unproven records are left out, since that diagnostic already explains
+// the row; a passed-over stamp in PassedOverStamped does not settle
+// ownership, so a row whose only diagnostic is a passed-over stamp is
+// still named. Stamped rows are not named, and silence on them is not
+// verified ownership: see inventory.Result.Stamped for what a stamp
+// does and does not establish. An Argo CD read passes helmSourced
+// false and never warns.
 //
-// A stamped row drawing no warning is not verified ownership either:
-// annotations are chart metadata anyone publishing or installing the
-// chart can set, so silence must not be read as proof AICR installed
-// it. An Argo CD read passes helmSourced false and never warns, since
-// an Application carries no stamp to check.
+// The set is defined against matched results, never the from table: a
+// declared replacement has already joined its predecessor during
+// matching, so no removed row exists for a joined predecessor. Version
+// and replaced rows are never named, and artifact comparisons never
+// reach this function.
 func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
 	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
