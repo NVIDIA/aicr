@@ -307,11 +307,12 @@ var supportedNCCLCombinations = map[ncclVariant]map[recipe.CriteriaServiceType][
 		recipe.CriteriaServiceOKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300},
 		// NVKE carries both NVL72 generations with different link layers:
 		// GB200 is IB east-west over per-rail SR-IOV VFs attached through
-		// SriovIBNetworks, Vera Rubin NVL72 is RoCE v2 over the same SR-IOV shape with
-		// SriovNetworks, since every mlx5 port on a VR tray reports
-		// link_layer Ethernet. GB10 (DGX Spark) is RoCE v2 over the inbox
-		// mlx5 through the RDMA shared device plugin, with no SR-IOV — see
-		// testdata/{gb200,vera-rubin-nvl72,gb10}/nvke/runtime-net.yaml.
+		// SriovIBNetworks; Vera Rubin NVL72 is RoCE v2 over its eight rail PFs
+		// through the RDMA shared device plugin (rdma/rdma_shared_rails), since
+		// every mlx5 port on a VR tray reports link_layer Ethernet and the
+		// fabric routes only each PF's own address. GB10 (DGX Spark) is RoCE v2
+		// over the inbox mlx5 through the RDMA shared device plugin, with no
+		// SR-IOV — see testdata/{gb200,vera-rubin-nvl72,gb10}/nvke/runtime-net.yaml.
 		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaAcceleratorGB10},
 	},
 	variantNVLS: {
