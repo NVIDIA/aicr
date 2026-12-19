@@ -1013,9 +1013,11 @@ namespace deletion is skipped too, since it would hang until the operator is
 reinstalled. Phase 2 then keeps `aicr-validation` for the same reason, and
 still removes the `aicr validate` objects in it. Phases 2 and 4 also keep a
 namespace serving a kept CRD's live conversion webhook, since deleting it
-leaves the webhook dead. When cleanup cannot check the webhooks, because the
-CRDs cannot be listed or a webhook Service cannot be read, phase 2 keeps
-`aicr-validation` and namespace deletion is skipped. Each skipped step is
+leaves the webhook dead. A Service in a namespace already being deleted counts
+as gone, since it goes with the namespace. When cleanup cannot check the
+webhooks, because the CRDs cannot be listed or a webhook Service or its
+namespace cannot be read, phase 2 keeps `aicr-validation` and namespace
+deletion is skipped. Each skipped step is
 named with the namespace it ran in, when it has one, and the error that
 caused it.
 

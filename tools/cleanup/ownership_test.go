@@ -403,6 +403,43 @@ func TestRunKeepsCRDsAndNamespacesWhenHoldReadFails(t *testing.T) {
 	}
 }
 
+// With no AICR CRD phase 3 would delete, the hold keeps no CRD, so the run
+// completes.
+func TestRunHoldingDualDriverReleaseWithNoCRDsCompletes(t *testing.T) {
+	tests := []struct {
+		name string
+		crds []runtime.Object
+		opts options
+	}{
+		{name: "no AICR CRD"},
+		{
+			name: "only an excluded AICR CRD",
+			crds: []runtime.Object{crd("clusterpolicies.nvidia.com", "nvidia.com")},
+			opts: options{excludeCRD: []string{"clusterpolicies"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), tt.crds...)
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+			}}
+			opts := tt.opts
+			opts.assumeYes = true
+			c := f.cleaner(opts)
+			c.readReleases = inv.read
+
+			if err := c.run(context.Background(), confirmed); err != nil {
+				t.Fatalf("run() error = %v, want nil", err)
+			}
+			if want := []string{"nodewright/extras"}; !slices.Equal(c.held, want) {
+				t.Errorf("held = %q, want %q", c.held, want)
+			}
+		})
+	}
+}
+
 // A held release in defaults.ValidationNamespace, which a --data overlay can
 // place there, keeps phase 2 from deleting the namespace and its records.
 func TestRunKeepsValidationNamespaceHoldingDualDriverRelease(t *testing.T) {

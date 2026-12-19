@@ -226,7 +226,7 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	// otherwise remove and, like skip, never fails --dry-run, which changes
 	// nothing.
 	var heldKept []string
-	if len(c.held) > 0 && !c.opts.keepCRDs {
+	if len(c.held) > 0 && !c.opts.keepCRDs && webhooks.crds > 0 {
 		heldKept = append(heldKept, "CRDs")
 	}
 	if c.heldKeptNamespace {
@@ -766,10 +766,12 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 	}), nil
 }
 
-// webhookCheck is what checkConversionWebhooks found for the kept CRDs: a
-// conversion webhook whose Service is gone, the namespaces serving a live one
-// with the CRDs each serves, or the error that kept it from checking one.
+// webhookCheck is what checkConversionWebhooks found for the kept CRDs: how
+// many phase 3 would otherwise delete, a conversion webhook whose Service is
+// gone, the namespaces serving a live one with the CRDs each serves, or the
+// error that kept it from checking one.
 type webhookCheck struct {
+	crds    int
 	dead    bool
 	serving map[string][]string
 	err     error
@@ -791,6 +793,9 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
 		if ctx.Err() != nil {
 			return check
 		}
+		if !c.excludedCRD(crd.GetName()) {
+			check.crds++
+		}
 		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
 		if strategy != "Webhook" {
 			continue
@@ -806,7 +811,7 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
 		_, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
 		getCancel()
 		if err == nil {
-			check.serving[svcNS] = append(check.serving[svcNS], crd.GetName())
+			c.checkServingNamespace(ctx, &check, crd.GetName(), svcNS, svcName)
 			continue
 		}
 		// The Service may be gone, so the webhook may be dead.
@@ -826,6 +831,28 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context) webhookCheck {
 		check.dead = true
 	}
 	return check
+}
+
+// checkServingNamespace records svcNS as serving crd's live webhook Service,
+// unless svcNS is being deleted: the Service goes with it, so the webhook
+// counts as dead.
+func (c *cleaner) checkServingNamespace(ctx context.Context, check *webhookCheck, crd, svcNS, svcName string) {
+	getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+	ns, err := c.kube.CoreV1().Namespaces().Get(getCtx, svcNS, metav1.GetOptions{})
+	getCancel()
+	switch {
+	case err == nil && ns.DeletionTimestamp == nil:
+		check.serving[svcNS] = append(check.serving[svcNS], crd)
+	case err == nil || apierrors.IsNotFound(err):
+		c.log.Warn("kept CRD converts through a webhook whose Service is in a namespace being deleted, so deleting any namespace hangs once it goes",
+			"name", crd, "service", svcNS+"/"+svcName)
+		check.dead = true
+	default:
+		c.log.Warn("could not read the namespace of a kept CRD's conversion webhook Service", "name", crd, "namespace", svcNS, "error", err)
+		if check.err == nil {
+			check.err = errors.Wrap(errors.ErrCodeInternal, "read namespace "+svcNS+" of conversion webhook Service "+svcName, err)
+		}
+	}
 }
 
 // reportStillTerminating waits once more, then warns about each CRD and

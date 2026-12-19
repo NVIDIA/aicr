@@ -1118,6 +1118,19 @@ func TestRunSkipsNamespaceDeletionWhenWebhookCheckFails(t *testing.T) {
 			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs (",
 		},
 		{
+			name: "Service namespace read forbidden",
+			react: func(f *fixture) {
+				svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}}
+				if _, err := f.kube.CoreV1().Services("dynamo-system").Create(context.Background(), svc, metav1.CreateOptions{}); err != nil {
+					t.Fatalf("create service: %v", err)
+				}
+				f.kube.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "dynamo-system", nil)
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs (",
+		},
+		{
 			name: "Service read forbidden",
 			react: func(f *fixture) {
 				f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -1147,11 +1160,36 @@ func TestRunSkipsNamespaceDeletionWhenWebhookCheckFails(t *testing.T) {
 	}
 }
 
+// A webhook Service still readable in a namespace being deleted goes once
+// the namespace finishes terminating, so its webhook counts as dead.
+func TestRunSkipsNamespaceDeletionBehindWebhookInTerminatingNamespace(t *testing.T) {
+	deleting := namespace("dynamo-system")
+	now := metav1.Now()
+	deleting.DeletionTimestamp = &now
+	f := newFixture([]runtime.Object{
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"), deleting,
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
+	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.helm.releases = clusterReleases()
+	f.helm.uninstallErrs = map[string]error{"gpu-operator/gpu-operator": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
+
+	err := f.cleaner(options{assumeYes: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a CRD kept for a release that may still be installed converts through a webhook whose Service is gone")
+	for _, a := range f.kube.Actions() {
+		if a.GetVerb() == "delete" && a.GetResource().Resource == "namespaces" {
+			t.Errorf("deleted namespace %q behind a webhook whose Service is going", a.(k8stesting.DeleteAction).GetName())
+		}
+	}
+	f.wantOutput(t, `msg="kept CRD converts through a webhook whose Service is in a namespace being deleted`)
+}
+
 // A kept CRD whose conversion Service is live, outside any namespace phase 2
 // deletes, does not stop phase 4.
 func TestRunDeletesNamespacesBehindLiveWebhook(t *testing.T) {
 	f := newFixture([]runtime.Object{
-		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
+		namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"), namespace("dynamo-system"),
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}},
 	}, webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
 	f.helm.releases = clusterReleases()
