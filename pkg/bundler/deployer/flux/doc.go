@@ -52,7 +52,10 @@ discards the output, so that values a template refuses with fail refuse the
 bundle. It leaves out a partial, a file named with a leading underscore,
 which Helm does not render on its own. No other render error does, and a component with dynamic paths is not
 rendered; both are logged. That render uses Sprig's default, as Helm does,
-which returns its fallback for false, zero, and an empty list or map.
+which returns its fallback for false, zero, and an empty list or map, and
+reads a missing key as Helm does, so a field read through one fails the
+render and the manifest is logged as not checked; a fail reached past such a
+read still refuses the bundle.
 
 # Source Deduplication
 

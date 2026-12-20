@@ -450,8 +450,8 @@ func manifestContainerImages(repoRoot string, c component, files map[string][]by
 //
 // primary and pre, when non-empty, name the manifests and pre-manifests of one
 // deployment, which are also rendered as Flux renders them, each set as one
-// chart, <name> and <name>-pre, in the deployment's namespace, with no
-// component key under .Values when input has no values.
+// chart, <name> and <name>-pre, in the deployment's namespace, with the
+// component key under .Values set to an empty map when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
 //   - a file uses what templateRead looks for, which Flux can render
