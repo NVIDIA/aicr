@@ -999,7 +999,10 @@ namespace deletion, that the real run will have. A Service without those
 annotations, or with a `helm.sh/resource-policy` annotation of any value, is
 checked as it is found: `helm uninstall` deletes only an object whose
 manifest has no `helm.sh/resource-policy` annotation, so `keep`, `Keep`,
-`delete` and an empty value all leave it in place.
+`delete` and an empty value all leave it in place. No warning is given for a
+kept CRD that carries the annotations of a release phase 1 uninstalls and no
+`helm.sh/resource-policy` annotation, since `helm uninstall` deletes that CRD
+with its release and leaves no webhook to die.
 
 ### When Cleanup Ends Incomplete
 

@@ -305,11 +305,10 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // deleting any namespace hangs until its operator is reinstalled, so without
 // --keep-namespaces namespace deletion is skipped. It records each such
 // Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
-// treats as gone. A Service without the release annotations, or with a
-// helmResourcePolicyAnnotation of any value, is left to the live check, since
-// nothing shows that phase 1 removes it. A failure to list the CRDs or read a
-// Service is left to checkConversionWebhooks, which reads them again and
-// reports it.
+// treats as gone. A Service phase 1 does not delete, by deletedBy, is left to
+// the live check, and so is a CRD phase 1 deletes, since no webhook is then
+// left to die. A failure to list the CRDs or read a Service is left to
+// checkConversionWebhooks, which reads them again and reports it.
 func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
 	kept, _ := c.keptCRDs(nil)
 	if kept == nil {
@@ -334,17 +333,17 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 		if !ok || !kept(crd.GetName()) {
 			continue
 		}
+		if _, deleted := deletedBy(crd.GetAnnotations(), uninstalled); deleted {
+			continue
+		}
 		getCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 		svc, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
 		cancel()
 		if err != nil {
 			continue
 		}
-		if _, policy := svc.Annotations[helmResourcePolicyAnnotation]; policy {
-			continue
-		}
-		release := svc.Annotations[helmReleaseNamespaceAnnotation] + "/" + svc.Annotations[helmReleaseNameAnnotation]
-		if !uninstalled[release] {
+		release, deleted := deletedBy(svc.Annotations, uninstalled)
+		if !deleted {
 			continue
 		}
 		c.log.Warn("kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, "+
@@ -355,6 +354,18 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 		}
 		c.uninstalledWebhooks[svcNS+"/"+svcName] = true
 	}
+}
+
+// deletedBy returns the release, namespace/name, that the release annotations
+// Helm stamps name, and whether that release is in uninstalled and helm
+// uninstall deletes the object: it does only when the object has no
+// helmResourcePolicyAnnotation.
+func deletedBy(annotations map[string]string, uninstalled map[string]bool) (string, bool) {
+	release := annotations[helmReleaseNamespaceAnnotation] + "/" + annotations[helmReleaseNameAnnotation]
+	if _, policy := annotations[helmResourcePolicyAnnotation]; policy {
+		return release, false
+	}
+	return release, uninstalled[release]
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the

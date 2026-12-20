@@ -1380,9 +1380,10 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		name        string
 		opts        options
 		annotations map[string]string
-		managed     bool // a controller manages nodewright
-		failUninst  bool // nodewright's uninstall fails
-		removeSvc   bool // nodewright's uninstall removes the Service
+		crdAnnots   map[string]string // annotations on the kept CRD
+		managed     bool              // a controller manages nodewright
+		failUninst  bool              // nodewright's uninstall fails
+		removeSvc   bool              // nodewright's uninstall removes the Service
 		wantPredict bool
 		wantErr     string // empty for success
 	}{
@@ -1433,6 +1434,25 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		{name: "resource-policy Keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("Keep")},
 		{name: "resource-policy delete", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("delete")},
 		{name: "resource-policy empty", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("")},
+		// The uninstall deletes a CRD the release templates without
+		// helm.sh/resource-policy, so no webhook is left to die.
+		{
+			name: "CRD the uninstalled release templates", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: byNodewright,
+		},
+		{
+			name: "CRD the uninstalled release templates, --keep-namespaces", opts: options{keepCRDs: true, keepNamespaces: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: byNodewright,
+		},
+		{
+			name: "CRD the uninstalled release templates with resource-policy keep", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: withPolicy("keep"), wantPredict: true,
+		},
+		{
+			name: "CRD another release templates", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: map[string]string{helmReleaseNameAnnotation: "other", helmReleaseNamespaceAnnotation: "skyhook"},
+			wantPredict: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1441,6 +1461,7 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 				"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
 				t.Fatal(err)
 			}
+			webhook.SetAnnotations(tt.crdAnnots)
 			f := newFixture([]runtime.Object{
 				namespace(defaults.ValidationNamespace), namespace("gpu-operator"), namespace("skyhook"),
 				&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "skyhook", Annotations: tt.annotations}},
