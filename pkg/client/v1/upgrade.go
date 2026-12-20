@@ -881,9 +881,9 @@ func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.R
 // fluxManifestRender renders a recipe's manifest files as a Flux bundle built
 // by AICR version would have helm-controller render them: each release's
 // files as one chart, named as the bundler names it and versioned with the
-// AICR build, with Helm's default. A component with no namespace is refused:
-// helm-controller renders it in the bundle's Flux namespace, which a recipe
-// does not record.
+// AICR build, with Helm's default and missing-key rule. A component with no
+// namespace is refused: helm-controller renders it in the bundle's Flux
+// namespace, which a recipe does not record.
 func fluxManifestRender(version string) recipe.ManifestRender {
 	return func(ref *recipe.ComponentRef, pre bool, values map[string]any,
 		files map[string][]byte) (map[string][]byte, error) {
@@ -899,6 +899,7 @@ func fluxManifestRender(version string) recipe.ManifestRender {
 		input.ChartName = chartName
 		input.ChartVersion = deployer.NormalizeChartVersion(version)
 		input.SprigDefault = true
+		input.HelmMissingKey = true
 		chart := make(map[string][]byte, len(files))
 		for file, data := range files {
 			chart[fluxTemplateName(chartName, file)] = data

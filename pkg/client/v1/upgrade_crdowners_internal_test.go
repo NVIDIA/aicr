@@ -1325,6 +1325,41 @@ func TestEveryLeafManifestCRDsRenderUnderFlux(t *testing.T) {
 	}
 }
 
+// A recipe's manifest files render as helm-controller renders them, with
+// Helm's missing-key rule: a field read through a key the values do not set
+// fails the render, as it fails the release, instead of dropping the block it
+// guards.
+func TestFluxManifestRenderReadsMissingKeyAsHelm(t *testing.T) {
+	t.Parallel()
+
+	ref := &recipe.ComponentRef{Name: "example", Namespace: "example-system"}
+	files := map[string][]byte{
+		"crds.yaml": []byte("{{ if .Values.example.crds.enabled }}kind: CustomResourceDefinition{{ end }}\n"),
+	}
+	tests := []struct {
+		name    string
+		values  map[string]any
+		wantErr bool
+	}{
+		{name: "key set", values: map[string]any{"crds": map[string]any{"enabled": true}}},
+		{name: "parent key unset", values: map[string]any{}, wantErr: true},
+		{name: "no values", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := fluxManifestRender("v1.0.0")(ref, false, tt.values, files)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "do not render as Flux renders release")
+				return
+			}
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+		})
+	}
+}
+
 // writeRecipe writes a recipe with componentRefs, as YAML list entries.
 func writeRecipe(t *testing.T, componentRefs string) string {
 	t.Helper()
