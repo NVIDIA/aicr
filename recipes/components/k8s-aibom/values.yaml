@@ -20,9 +20,12 @@
 # can also receive these values via `aicr recipe --runtime-inventory enabled`
 # (#2962), so a change here is not scoped to those three recipes.
 #
-# The digest and defaults below were qualified as one coherent v1.7.0 artifact
-# set under ADR-019, re-pinned from v1.6.2 (and from v1.6.1, v1.5.1 and v1.3.0
-# before that). v1.7.0 adds optional fields to the AIBOMControllerConfig CRD:
+# The digest and defaults below were qualified as one coherent v1.7.1 artifact
+# set under ADR-019, re-pinned from v1.7.0 (and from v1.6.2, v1.6.1, v1.5.1 and
+# v1.3.0 before that). v1.7.1 rebuilds v1.7.0 with Go 1.26.12 and
+# golang.org/x/net v0.64.0; the chart differs from v1.7.0 only in its version
+# and this image digest, so the CRDs, RBAC and defaults below are unchanged.
+# v1.7.0 adds optional fields to the AIBOMControllerConfig CRD:
 # spec.discovery.workloadKinds in v1alpha1 (already in v1beta1), a webhook
 # sink caSecretRef, and status.effectiveInferenceRuntimeImagePatterns. Both
 # v1alpha1 and v1beta1 remain served, storage unchanged on v1beta1; the chart
@@ -48,7 +51,7 @@
 image:
   repository: ghcr.io/googlecloudplatform/k8s-aibom
   tag: ""
-  digest: sha256:87fa554f15727452be86b00819ddbe61205741a8a658bb52094afb60d5e38995
+  digest: sha256:5abc2136c1084198f2ee16d35c99ac9583e9f6407f81d3ea628c3b5542fc5a57
 
 # Make pod readiness reflect the current AIBOMControllerConfig status rather
 # than process liveness alone. Invalid current configuration must fail closed.

@@ -60,7 +60,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | gpu-operator-ocp | manifest | — | — | 0 |
 | gpu-operator-ocp-olm | manifest | — | — | 0 |
 | grove | helm | grove-charts | v0.1.0-alpha.17 | 2 |
-| k8s-aibom | helm | k8s-aibom | 1.7.0 | 1 |
+| k8s-aibom | helm | k8s-aibom | 1.7.1 | 1 |
 | k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.21.3 | 1 |
 | k8s-nim-operator | helm | k8s-nim-operator | 3.1.4 | 1 |
 | k8s-nim-operator-ocp | helm | k8s-nim-operator | 3.1.4 | 1 |
@@ -232,7 +232,7 @@ _No images extracted._
 
 ### k8s-aibom
 
-- `ghcr.io/googlecloudplatform/k8s-aibom@sha256:87fa554f15727452be86b00819ddbe61205741a8a658bb52094afb60d5e38995`
+- `ghcr.io/googlecloudplatform/k8s-aibom@sha256:5abc2136c1084198f2ee16d35c99ac9583e9f6407f81d3ea628c3b5542fc5a57`
 
 ### k8s-ephemeral-storage-metrics
 
