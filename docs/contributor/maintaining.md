@@ -518,11 +518,20 @@ open, non-draft PRs whose latest commit is waiting for that approval, oldest
 wait first. Bot PRs are listed too, except Renovate's dependency PRs (opened by
 `github-actions[bot]` from a `renovate/` branch), which maintainers land with
 the [`aicr-batching-bot-prs`](https://github.com/NVIDIA/aicr/blob/main/.agents/skills/aicr-batching-bot-prs/SKILL.md)
-skill. When nothing is waiting, it posts nothing. If the lookup of waiting PRs
-fails or hangs, it posts a link to the run instead. A
+skill. The message's first line carries any alert and the waiting PR numbers;
+the line for each PR sits below it in an attachment that Slack folds behind
+**Show more**.
+
+A run posts only when something is new since the last delivered reminder: a
+waiting PR or commit it did not list, or a listed commit that has since failed
+`ci-safety`. A PR leaving the list is not news. An Actions cache entry records
+what the last post listed. When GitHub evicts that entry, the next run posts
+again. When nothing is waiting, it posts nothing. If the lookup of waiting PRs
+fails or hangs, it posts a link to the run instead, every time. A
 Slack delivery failure or a scheduled run that GitHub drops still leaves the
 channel quiet, so check the workflow's run history if reminders stop. A manual
-`workflow_dispatch` run only logs the message unless `notify_slack` is set. The
+`workflow_dispatch` run only logs the message unless `notify_slack` is set, and
+then it posts even when nothing is new. The
 reminder does not cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which
 leave no pending state to query.
 

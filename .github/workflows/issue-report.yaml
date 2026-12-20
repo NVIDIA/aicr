@@ -98,41 +98,42 @@ jobs:
 
             // ---- Build Slack message (mrkdwn) ----
             const dateStr = new Date().toLocaleDateString('en-US', {
-              weekday: 'short', month: 'short', day: 'numeric',
+              month: 'short', day: 'numeric',
               timeZone: 'America/Los_Angeles',
             });
 
-            const lines = [`*AICR Issues* — ${dateStr}`, ''];
-
-            // Summary row
+            // One line, so a daily digest costs the channel one line.
             const openUrl = issueFilter('is:issue is:open');
             const newUrl = issueFilter(`is:issue is:open created:>=${sinceDate}`);
             const closedUrl = issueFilter(`is:issue is:closed closed:>=${sinceDate}`);
-            lines.push(
-              `${link(openUrl, `*${total}*`)} open, ${link(newUrl, `+${newToday}`)} new, ${link(closedUrl, closedToday)} closed (24h)`,
-            );
+            const parts = [
+              `${link(openUrl, `*${total}*`)} open`,
+              `${link(newUrl, `+${newToday}`)} new`,
+              `${link(closedUrl, closedToday)} closed (24h)`,
+            ];
 
             // Type breakdown
             if (types.length > 0) {
-              const typeParts = types.map(([l, c]) => {
+              parts.push(types.map(([l, c]) => {
                 const url = issueFilter(`is:issue is:open label:${l}`);
                 return `${l}: ${link(url, c)}`;
-              });
-              lines.push(`_By type:_ ${typeParts.join(', ')}`);
+              }).join(', '));
             }
 
             // Triage flag (only when non-zero)
             if (needsTriage > 0) {
               const triageUrl = issueFilter('is:issue is:open label:needs-triage');
-              lines.push(`Triage: ${link(triageUrl, `*${needsTriage}*`)}`);
+              parts.push(`${link(triageUrl, `*${needsTriage}*`)} to triage`);
             }
 
-            const message = lines.join('\n');
+            const message = `AICR issues ${dateStr}: ${parts.join(' · ')}`;
             core.info('--- Slack message preview ---');
             core.info(message);
 
             // Write payload file for the Slack step
-            fs.writeFileSync('slack-payload.json', JSON.stringify({ text: message }));
+            fs.writeFileSync('slack-payload.json', JSON.stringify({
+              text: message, unfurl_links: false, unfurl_media: false,
+            }));
 
             // ---- GitHub Step Summary (markdown mirror) ----
             const md = [];
