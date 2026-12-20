@@ -221,7 +221,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/mirror` | Air-gap mirror for charts and images |
 | `pkg/trust` | Sigstore trust root management |
 | `pkg/corroborate` | Recipe corroboration consensus over distinct verified signers; emits the interim evidence dashboard |
-| `pkg/testgrid` | Maps a recipe's canonical coordinate to the evidence dashboard (`validation.aicr.run`) |
+| `pkg/testgrid` | Maps a recipe's canonical coordinate to the evidence dashboard (`www.aicr.run/validation`) |
 | **Cross-cutting** | |
 | `pkg/k8s/client` | Singleton Kubernetes clientset (in-cluster + kubeconfig) |
 | `pkg/k8s/pod` | Shared K8s Job/Pod helpers (wait, logs, ConfigMap URI parsing) |

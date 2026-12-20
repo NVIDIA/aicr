@@ -39,8 +39,26 @@ const slackLaneCap = 24
 // at roughly 24 x (2 x 48) characters.
 const maxCellRunes = 48
 
+// slackHeadlineLaneCap bounds how many lanes the headline names. The table
+// carries every lane; the headline only says where to look first.
+const slackHeadlineLaneCap = 5
+
+type slackAttachment struct {
+	Color    string   `json:"color,omitempty"`
+	Text     string   `json:"text"`
+	MrkdwnIn []string `json:"mrkdwn_in"`
+}
+
+type slackMessage struct {
+	Text        string            `json:"text"`
+	Attachments []slackAttachment `json:"attachments,omitempty"`
+	UnfurlLinks bool              `json:"unfurl_links"`
+	UnfurlMedia bool              `json:"unfurl_media"`
+}
+
 // SlackPayload renders the daily digest as a ready-to-POST incoming-webhook
-// body.
+// body: a one-line headline, and on a day with a lane needing attention, the
+// lane table in an attachment, whose text Slack folds behind "Show more".
 //
 // The JSON is encoded here rather than interpolated in the workflow's shell so
 // a lane identifier containing a quote cannot produce a malformed request — or
@@ -73,35 +91,74 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		if r.Summary.InProgress > 0 {
 			fmt.Fprintf(&b, ", %d still running", r.Summary.InProgress)
 		}
+		if named := attentionLanes(r.Lanes); named != "" {
+			fmt.Fprintf(&b, " · %s", named)
+		}
 	}
 
-	// Lane order is the page's own, not a digest-specific ranking: the two
-	// surfaces are read side by side, and a reader who finds a lane in one
-	// expects the same position in the other.
-	rows, elided := capRows(r.Lanes, slackLaneCap)
+	// In the headline, not after the table: Slack renders no link syntax
+	// inside a code block, and the folded table would hide a link below it.
+	if pageURL != "" {
+		fmt.Fprintf(&b, " · <%s|full dashboard>", pageURL)
+	}
+
+	msg := slackMessage{Text: b.String()}
+	if attention > 0 {
+		if table := foldedTable(r.Lanes); table != "" {
+			color := "warning"
+			if r.Summary.Fail > 0 {
+				color = "danger"
+			}
+			msg.Attachments = []slackAttachment{{Color: color, Text: table, MrkdwnIn: []string{"text"}}}
+		}
+	}
+
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "encode Slack payload", err)
+	}
+	return payload, nil
+}
+
+// attentionLanes names the lanes someone has to act on, in page order, with
+// their status, up to slackHeadlineLaneCap of them.
+func attentionLanes(lanes []Lane) string {
+	var named []string
+	more := 0
+	for _, l := range lanes {
+		if !needsAttention(l.Status) {
+			continue
+		}
+		if len(named) == slackHeadlineLaneCap {
+			more++
+			continue
+		}
+		named = append(named, cellText(truncate(l.ID, maxCellRunes))+" "+statusLabel(l.Status))
+	}
+	if more > 0 {
+		named = append(named, fmt.Sprintf("+%d more", more))
+	}
+	return strings.Join(named, ", ")
+}
+
+// foldedTable is the attachment text: the fenced lane table, then what the
+// row cap elided.
+//
+// Lane order is the page's own, not a digest-specific ranking: the two
+// surfaces are read side by side, and a reader who finds a lane in one
+// expects the same position in the other.
+func foldedTable(lanes []Lane) string {
+	var b strings.Builder
+	rows, elided := capRows(lanes, slackLaneCap)
 	if len(rows) > 0 {
-		b.WriteString("\n```\n")
+		b.WriteString("```\n")
 		b.WriteString(laneTable(rows))
 		b.WriteString("```")
 	}
 	if len(elided) > 0 {
 		fmt.Fprintf(&b, "\n…and %d more (%s)", len(elided), elidedSummary(elided))
 	}
-
-	// The link sits outside the fence on purpose: Slack renders no link
-	// syntax inside a code block, so a dashboard link placed there would
-	// reach the channel as literal angle-bracket text.
-	if pageURL != "" {
-		fmt.Fprintf(&b, "\n<%s|full dashboard>", pageURL)
-	}
-
-	payload, err := json.Marshal(struct {
-		Text string `json:"text"`
-	}{Text: b.String()})
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "encode Slack payload", err)
-	}
-	return payload, nil
+	return strings.TrimPrefix(b.String(), "\n")
 }
 
 // laneTable renders the page's first three columns — lane, service / GPU,

@@ -490,6 +490,8 @@ func TestInstalledVersions(t *testing.T) {
 		comps        []Component
 		records      []installedRelease
 		want         map[string]string
+		wantStamped  map[string]bool
+		wantPassed   map[string][]Record
 		wantUnproven map[string][]UnprovenRecord
 		counts       mappingCounts
 		wantErr      bool
@@ -532,7 +534,8 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("gpu-operator-post", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v0.23.0")),
 				helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
 			},
-			want: map[string]string{"gpu-operator": "v25.3.3"},
+			want:        map[string]string{"gpu-operator": "v25.3.3"},
+			wantStamped: map[string]bool{"gpu-operator": true},
 		},
 		{
 			name: "an injected folder alone leaves the component unanswered", deployer: DeployerHelm, comps: comps,
@@ -540,6 +543,84 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("gpu-operator-readiness", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v0.23.0")),
 			},
 			want: map[string]string{},
+		},
+		{
+			// A stamped injected folder in the component's namespace records
+			// provenance for the unstamped chosen install beside it
+			// (recorded, unverified). It still never supplies the version.
+			name: "a stamped injected folder in the namespace stamps an unstamped chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// An unstamped folder records no provenance at all: only a
+			// stamped folder beside the chosen install counts.
+			name: "an unstamped injected folder does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", nil),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The same injected stamp in another namespace records nothing
+			// about the chosen install in the component's namespace.
+			name: "a stamped injected folder elsewhere does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "tenant-a", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The mirror case: the stamp sits in the component's namespace,
+			// but the chosen install is a lone one elsewhere, so the folder
+			// records nothing about the record that supplied the version.
+			name: "a stamped injected folder in the component namespace does not stamp an install chosen elsewhere", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "team-x", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// An uninstalled folder left its record behind like any other
+			// uninstalled release, so its stamp records no install beside
+			// the chosen one in the same namespace.
+			name: "an uninstalled stamped injected folder does not stamp the chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager-post", "cert-manager-system", "uninstalled", "0.1.0", stamp("v0.23.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// Flux stores its records in its own namespace and names the
+			// target in the payload, so folder provenance keys on the
+			// namespace the workload runs in, not the storage namespace
+			// the record sits in.
+			name: "a stamped flux injected folder stamps beside the chosen install in its target namespace", deployer: DeployerFlux, comps: comps,
+			records: []installedRelease{
+				fluxRec("cert-manager-system-cert-manager-post", "cert-manager-system", stamp("v0.23.0")),
+				fluxRec("cert-manager-system-cert-manager", "cert-manager-system", nil),
+			},
+			want:        map[string]string{"cert-manager": "v25.3.3"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// The same stamped folder targeting another namespace records
+			// nothing about this install, even though both records sit in
+			// the same flux storage namespace.
+			name: "a stamped flux injected folder targeting another namespace does not stamp the chosen install", deployer: DeployerFlux, comps: comps,
+			records: []installedRelease{
+				fluxRec("tenant-a-cert-manager-post", "tenant-a", stamp("v0.23.0")),
+				fluxRec("cert-manager-system-cert-manager", "cert-manager-system", nil),
+			},
+			want: map[string]string{"cert-manager": "v25.3.3"},
 		},
 		{
 			name: "two tenants resolve against the component namespace", deployer: DeployerHelm, comps: comps,
@@ -597,7 +678,8 @@ func TestInstalledVersions(t *testing.T) {
 			records: []installedRelease{
 				helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
 			},
-			want: map[string]string{"gpu-operator": "v25.3.3"},
+			want:        map[string]string{"gpu-operator": "v25.3.3"},
+			wantStamped: map[string]bool{"gpu-operator": true},
 		},
 		{
 			name: "a stamped injected folder is matched, not counted", deployer: DeployerHelm, comps: comps,
@@ -605,6 +687,168 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("gpu-operator-pre", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v0.23.0")),
 			},
 			want: map[string]string{},
+		},
+		{
+			// The stamp is recorded provenance, not proof AICR wrote the
+			// record. An unstamped record still answers the version
+			// here, because a cluster installed before stamping shipped,
+			// or one a bundle installed directly from an upstream chart,
+			// has no other evidence; deciding what that provenance means
+			// for a removed row is the comparison's job, not this mapping's.
+			name: "a stamped primary record marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			name: "a generated-by stamp alone marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2",
+					map[string]string{header.AnnotationGeneratedBy: "v0.23.0"}),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			name: "an unstamped same-named record answers but is not stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// Two tenants' installs: the stamped one in the component's
+			// namespace wins the version, and it is the chosen record, so
+			// its stamp is the component's provenance.
+			name: "a stamped tenant install marks the component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "1.19.0", nil),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// The same pair in the other record order: selection is by
+			// namespace, not by arrival order, so the stamped record in
+			// the component's namespace is still the chosen install.
+			name: "a stamped tenant install listed first still marks the component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "0.1.0", stamp("1.20.2")),
+				helmRec("cert-manager", "tenant-a", "deployed", "1.19.0", nil),
+			},
+			want:        map[string]string{"cert-manager": "1.20.2"},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// The mirror case: the unstamped record in the component's
+			// namespace wins the version, so the stamped record in
+			// another tenant's namespace must not stamp the component.
+			// Sharing a component name across namespaces does not transfer
+			// provenance to a foreign chosen install.
+			name: "a stamped tenant install does not stamp a foreign chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			}},
+		},
+		{
+			// The same pair in the other record order: the foreign record
+			// in the component's namespace still wins selection, and the
+			// stamped record listed after it still does not stamp it.
+			name: "a stamped tenant install listed last does not stamp a foreign chosen install", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+			}},
+		},
+		{
+			// Two stamped candidates passed over for the same unstamped
+			// chosen install are both kept, in record order.
+			name: "two stamped tenant installs passed over are both named", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+				helmRec("cert-manager", "tenant-b", "deployed", "0.1.0", stamp("1.18.0")),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+			wantPassed: map[string][]Record{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-b", InstallNamespace: "tenant-b", Status: "deployed"},
+			}},
+		},
+		{
+			// Reader-built unproven records carry no annotations, so no
+			// stamp provenance exists to name: with no chosen install the
+			// component is unversioned and unstamped.
+			name: "an all-unproven component is not stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
+			},
+			want: map[string]string{"cert-manager": ""},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+			}},
+		},
+		{
+			// No install could be chosen here, and an injected folder never
+			// supplies one, so its stamp has no chosen install to count
+			// beside.
+			name: "a stamped injected folder does not stamp an all-unproven component", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
+				helmRec("cert-manager-post", "cert-manager-system", "deployed", "0.1.0", stamp("v0.23.0")),
+			},
+			want: map[string]string{"cert-manager": ""},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+			}},
+		},
+		{
+			// A stamped record whose newest revision never deployed still
+			// records provenance, so the component remains marked
+			// stamped, at no version. A stamp is recorded provenance,
+			// not proof AICR installed it.
+			name: "a stamped failed release marks its component stamped", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				helmRec("cert-manager", "cert-manager-system", "failed", "0.1.0", stamp("1.20.2")),
+			},
+			want:        map[string]string{"cert-manager": ""},
+			wantStamped: map[string]bool{"cert-manager": true},
+		},
+		{
+			// Two reader-built unproven records and no chosen install, in
+			// either order: none carries a stamp, so the component stays
+			// unstamped.
+			name: "all-unproven records in any order do not stamp the component", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				unprovenRelease(releaseID{namespace: "cert-manager-system", name: "cert-manager"}, UnprovenDualDriver),
+				unprovenRelease(releaseID{namespace: "tenant-a", name: "cert-manager"}, UnprovenUnreadable),
+			},
+			want: map[string]string{"cert-manager": ""},
+			wantUnproven: map[string][]UnprovenRecord{"cert-manager": {
+				{Source: "helm", Name: "cert-manager", Namespace: "cert-manager-system", Reason: UnprovenDualDriver},
+				{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", Reason: UnprovenUnreadable},
+			}},
+		},
+		{
+			// An Application carries no chart annotations, so annotations on
+			// one are not AICR's stamp even when a fixture sets them.
+			name: "an argo application is never stamped", deployer: DeployerArgoCD, comps: comps,
+			records: []installedRelease{
+				argoRec("cert-manager", "cert-manager-system", "1.20.2", stamp("1.20.2")),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
 		},
 		{
 			// An Application carries no chart annotations, so annotations on
@@ -756,6 +1000,12 @@ func TestInstalledVersions(t *testing.T) {
 			if !reflect.DeepEqual(got.versions, tt.want) {
 				t.Errorf("installedVersions() = %v, want %v", got.versions, tt.want)
 			}
+			if !reflect.DeepEqual(got.stamped, tt.wantStamped) {
+				t.Errorf("installedVersions() stamped = %v, want %v", got.stamped, tt.wantStamped)
+			}
+			if !reflect.DeepEqual(got.passedOverStamped, tt.wantPassed) {
+				t.Errorf("installedVersions() passedOverStamped = %v, want %v", got.passedOverStamped, tt.wantPassed)
+			}
 			if !reflect.DeepEqual(got.unproven, tt.wantUnproven) {
 				t.Errorf("installedVersions() unproven = %+v, want %+v", got.unproven, tt.wantUnproven)
 			}
@@ -805,6 +1055,43 @@ func TestCombineMergesHelmFirst(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("combine() = %+v, want %+v", got, want)
+	}
+}
+
+// TestCombineCarriesStampProvenance pins that combine surfaces both halves
+// of the provenance split: the component whose chosen install is stamped
+// is stamped, and the component whose chosen install is unstamped instead
+// names the stamped candidate selection passed over, with the selected
+// (unstamped) record's version in the table.
+func TestCombineCarriesStampProvenance(t *testing.T) {
+	comps := []Component{fixtureGPUOperator, fixtureCertManager}
+
+	helmRead := inventoryRead{
+		Records: 3,
+		Releases: []installedRelease{
+			helmRec("gpu-operator", "nvidia-gpu-operator", "deployed", "0.1.0", stamp("v25.3.3")),
+			helmRec("cert-manager", "tenant-a", "deployed", "0.1.0", stamp("1.19.0")),
+			helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+		},
+	}
+
+	got, err := combine(DeployerHelm, comps, helmRead, inventoryRead{})
+	if err != nil {
+		t.Fatalf("combine() error = %v", err)
+	}
+	wantVersions := map[string]string{"gpu-operator": "v25.3.3", "cert-manager": "1.20.2"}
+	if !reflect.DeepEqual(got.Versions, wantVersions) {
+		t.Errorf("Versions = %v, want %v", got.Versions, wantVersions)
+	}
+	wantStamped := map[string]bool{"gpu-operator": true}
+	if !reflect.DeepEqual(got.Stamped, wantStamped) {
+		t.Errorf("Stamped = %v, want %v", got.Stamped, wantStamped)
+	}
+	wantPassed := map[string][]Record{"cert-manager": {
+		{Source: "helm", Name: "cert-manager", Namespace: "tenant-a", InstallNamespace: "tenant-a", Status: "deployed"},
+	}}
+	if !reflect.DeepEqual(got.PassedOverStamped, wantPassed) {
+		t.Errorf("PassedOverStamped = %+v, want %+v", got.PassedOverStamped, wantPassed)
 	}
 }
 

@@ -14,8 +14,8 @@
 
 # Dashboard presence manifest (RQ1 / #1283).
 #
-# The committed set of TestGrid/validation.aicr.run coordinate paths that
-# currently carry at least one real presence on the evidence dashboard. The
+# The committed set of TestGrid coordinate paths that currently carry at
+# least one real presence on the evidence dashboard. The
 # recipe-health generator (tools/health) reads this list to decide which
 # Evidence cells become a deterministic deep-link into the dashboard and which
 # stay an honest `pending` — it stays hermetic (no network) because presence is
@@ -31,7 +31,7 @@
 # bot (RQ2 / #1284) fetches the live dashboard data and warns when an entry
 # here no longer resolves, keeping the manifest honest without blocking merges.
 #
-# To add a coordinate: confirm https://validation.aicr.run/#/<path> shows real
+# To add a coordinate: confirm https://www.aicr.run/validation/#/<path> shows real
 # data, then add the path below (keep the list sorted), then run
 # `make recipe-health-docs` and commit the regenerated
 # docs/user/recipe-health.md in the same PR — the Evidence link only lands once

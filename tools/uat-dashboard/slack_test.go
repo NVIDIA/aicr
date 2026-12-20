@@ -21,15 +21,39 @@ import (
 	"testing"
 )
 
-func decodeSlack(t *testing.T, payload []byte) string {
+type decodedAttachment struct {
+	Color    string   `json:"color"`
+	Text     string   `json:"text"`
+	MrkdwnIn []string `json:"mrkdwn_in"`
+}
+
+type decodedMessage struct {
+	Text        string              `json:"text"`
+	Attachments []decodedAttachment `json:"attachments"`
+	UnfurlLinks *bool               `json:"unfurl_links"`
+	UnfurlMedia *bool               `json:"unfurl_media"`
+}
+
+func decodeMessage(t *testing.T, payload []byte) decodedMessage {
 	t.Helper()
-	var msg struct {
-		Text string `json:"text"`
-	}
+	var msg decodedMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
 		t.Fatalf("payload is not valid JSON: %v (%s)", err, payload)
 	}
-	return msg.Text
+	return msg
+}
+
+// decodeSlack returns everything a reader can see: the headline, then each
+// attachment's text, which is where a folded lane table lives.
+func decodeSlack(t *testing.T, payload []byte) string {
+	t.Helper()
+	msg := decodeMessage(t, payload)
+	parts := make([]string, 0, 1+len(msg.Attachments))
+	parts = append(parts, msg.Text)
+	for _, a := range msg.Attachments {
+		parts = append(parts, a.Text)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // tableRows returns the fenced lane rows, which is where every per-lane
@@ -108,9 +132,10 @@ func TestSlackPayloadCarriesOnlyTheFirstThreeColumns(t *testing.T) {
 	}
 }
 
-// Slack renders no link syntax inside a code block, so a dashboard link
-// placed in the fence would reach the channel as literal angle brackets.
-func TestSlackPayloadKeepsTheDashboardLinkOutsideTheFence(t *testing.T) {
+// The dashboard link belongs to the headline: Slack renders no link syntax
+// inside a code block, and the table is folded, so a link after it would be
+// hidden behind "Show more".
+func TestSlackPayloadPutsTheDashboardLinkInTheHeadline(t *testing.T) {
 	payload, err := SlackPayload(sampleReport(), "https://example.invalid/page")
 	if err != nil {
 		t.Fatalf("SlackPayload: %v", err)
@@ -118,14 +143,97 @@ func TestSlackPayloadKeepsTheDashboardLinkOutsideTheFence(t *testing.T) {
 	// Decoded, not raw: Go's JSON encoder writes < and > as \u003c / \u003e,
 	// which Slack unescapes on receipt. The assertion belongs on the text
 	// Slack will actually render.
-	text := decodeSlack(t, payload)
-	fenceClose := strings.LastIndex(text, "```")
-	link := strings.Index(text, "<https://example.invalid/page|full dashboard>")
-	if link < 0 {
-		t.Fatalf("digest is missing the dashboard link\ngot: %s", text)
+	msg := decodeMessage(t, payload)
+	link := "<https://example.invalid/page|full dashboard>"
+	if !strings.Contains(msg.Text, link) {
+		t.Errorf("headline is missing the dashboard link\ngot: %s", msg.Text)
 	}
-	if link < fenceClose {
-		t.Errorf("dashboard link sits inside the code fence, where Slack will not render it\ngot: %s", text)
+	for _, a := range msg.Attachments {
+		if strings.Contains(a.Text, link) {
+			t.Errorf("the folded attachment repeats the dashboard link\ngot: %s", a.Text)
+		}
+	}
+}
+
+// The table goes in an attachment, whose text Slack folds behind "Show more",
+// so a bad night costs the channel one headline line plus the fold.
+func TestSlackPayloadFoldsTheLaneTableIntoAnAttachment(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    string
+		summary   Summary
+		wantColor string
+	}{
+		{"a failing lane", StatusFail, Summary{Total: 1, Fail: 1}, "danger"},
+		{"a silent lane", StatusNoRun, Summary{Total: 1, NoRun: 1}, "warning"},
+		{"a running lane", StatusInProgress, Summary{Total: 1, InProgress: 1}, "warning"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := decodeMessage(t, mustPayload(t, Report{
+				GeneratedAt: "2026-12-02T10:00:00Z",
+				Summary:     tt.summary,
+				Lanes: []Lane{{
+					ID: "aws-h100/training", Status: tt.status,
+					Service: "EKS", Accelerator: "h100",
+				}},
+			}))
+			if strings.Contains(msg.Text, "```") {
+				t.Errorf("headline carries the table\ngot: %s", msg.Text)
+			}
+			if len(msg.Attachments) != 1 {
+				t.Fatalf("got %d attachments, want 1", len(msg.Attachments))
+			}
+			a := msg.Attachments[0]
+			if rows := tableRows(t, a.Text); len(rows) != 1 {
+				t.Errorf("attachment carries %d rows, want 1\ngot: %s", len(rows), a.Text)
+			}
+			if a.Color != tt.wantColor {
+				t.Errorf("attachment color = %q, want %q", a.Color, tt.wantColor)
+			}
+			if len(a.MrkdwnIn) != 1 || a.MrkdwnIn[0] != "text" {
+				t.Errorf("mrkdwn_in = %v, want [text], or Slack shows the fence as literal backticks", a.MrkdwnIn)
+			}
+			if msg.UnfurlLinks == nil || *msg.UnfurlLinks || msg.UnfurlMedia == nil || *msg.UnfurlMedia {
+				t.Errorf("link previews are not turned off: unfurl_links=%v unfurl_media=%v", msg.UnfurlLinks, msg.UnfurlMedia)
+			}
+		})
+	}
+}
+
+// The fold hides the table, so the headline has to say which lanes need a
+// look. Page order puts healthy lanes first, so the first rows a folded
+// table shows are the ones that need nothing.
+func TestSlackPayloadNamesTheLanesNeedingAttentionInTheHeadline(t *testing.T) {
+	msg := decodeMessage(t, mustPayload(t, sampleReport()))
+	for _, want := range []string{"azure-h100/inference ❌ fail", "gcp-h100/training ⚠️ no-run"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("headline does not name %q\ngot: %s", want, msg.Text)
+		}
+	}
+	if strings.Contains(msg.Text, "aws-h100/training") {
+		t.Errorf("headline names a passing lane\ngot: %s", msg.Text)
+	}
+	if strings.Contains(msg.Text, "\n") {
+		t.Errorf("headline spans more than one line\ngot: %s", msg.Text)
+	}
+}
+
+func TestSlackPayloadCapsTheLanesNamedInTheHeadline(t *testing.T) {
+	r := Report{GeneratedAt: "2026-12-02T10:00:00Z"}
+	for i := range slackHeadlineLaneCap + 2 {
+		r.Lanes = append(r.Lanes, Lane{
+			ID: fmt.Sprintf("broken-%02d/training", i), Status: StatusFail,
+			Service: "EKS", Accelerator: "h100",
+		})
+	}
+	r.Summary = Summary{Total: len(r.Lanes), Fail: len(r.Lanes)}
+	msg := decodeMessage(t, mustPayload(t, r))
+	if got := strings.Count(msg.Text, "❌ fail"); got != slackHeadlineLaneCap {
+		t.Errorf("headline names %d lanes, want the %d cap\ngot: %s", got, slackHeadlineLaneCap, msg.Text)
+	}
+	if !strings.Contains(msg.Text, "+2 more") {
+		t.Errorf("headline does not count the lanes it left out\ngot: %s", msg.Text)
 	}
 }
 
@@ -162,17 +270,23 @@ func TestSlackPayloadFollowsPageOrder(t *testing.T) {
 
 // A green day still posts. A digest that appears only on failure trains the
 // channel to read silence as "all clear", which is indistinguishable from the
-// dashboard itself having broken — the exact blindness this replaces.
-func TestSlackPayloadPostsOnAGreenDay(t *testing.T) {
+// dashboard itself having broken — the exact blindness this replaces. It
+// posts one line: the count already says every lane reported and passed.
+func TestSlackPayloadPostsOneLineOnAGreenDay(t *testing.T) {
 	r := sampleReport()
 	r.Lanes = r.Lanes[:1]
 	r.Summary = Summary{Total: 1, Pass: 1}
-	text := decodeSlack(t, mustPayload(t, r))
-	if !strings.Contains(text, "all 1 lanes green") {
-		t.Errorf("green digest = %q, want an explicit all-clear", text)
+	payload, err := SlackPayload(r, "https://example.invalid/page")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
 	}
-	if rows := tableRows(t, text); len(rows) != 1 {
-		t.Errorf("green digest carries %d rows, want the lane table\ngot: %s", len(rows), text)
+	msg := decodeMessage(t, payload)
+	want := "Nightly UAT — 2026-12-02: all 1 lanes green · <https://example.invalid/page|full dashboard>"
+	if msg.Text != want {
+		t.Errorf("green digest = %q, want %q", msg.Text, want)
+	}
+	if len(msg.Attachments) != 0 {
+		t.Errorf("green digest carries %d attachments, want none", len(msg.Attachments))
 	}
 }
 

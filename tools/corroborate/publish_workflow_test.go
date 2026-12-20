@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"os"
@@ -38,9 +39,14 @@ var shaPinned = regexp.MustCompile(`@[0-9a-fA-F]{40}$`)
 const workflowPath = "../../.github/workflows/evidence-dashboard-publish.yaml"
 const ingestPath = "../../.github/workflows/evidence-ingest.yaml"
 
-// siteDir is the generator output dir the workflow publishes as the Pages
-// artifact; the build step's -out and upload-pages-artifact path must agree.
-const siteDir = "_site"
+// siteDir is the Pages artifact the workflow uploads. The generator writes the
+// dashboard to dashboardDir inside it, and a later step copies the landing
+// page from landingDir, the repo's site/, to its root.
+const (
+	siteDir      = "_site"
+	dashboardDir = siteDir + "/validation"
+	landingDir   = "../../site"
+)
 
 // publishWorkflow is the subset of the workflow YAML the security-critical
 // invariants are asserted against. The full file is linted for syntax by the
@@ -66,6 +72,7 @@ type workflowJob struct {
 
 type workflowStep struct {
 	Name            string            `yaml:"name"`
+	ID              string            `yaml:"id"`
 	If              string            `yaml:"if"`
 	ContinueOnError string            `yaml:"continue-on-error"`
 	Env             map[string]string `yaml:"env"`
@@ -167,12 +174,13 @@ func TestPublishWorkflowUsesPagesActions(t *testing.T) {
 		t.Error("build job must not declare pages permission (separation of duties)")
 	}
 
-	// The generator must write to exactly the dir upload-pages-artifact
-	// publishes, so the deployed site is the freshly generated one.
+	// The generator must write exactly dashboardDir, inside the dir
+	// upload-pages-artifact publishes, so the deployed site is the freshly
+	// generated one.
 	var genWritesSite bool
 	var artifactPath string
 	for _, step := range build.Steps {
-		if strings.Contains(step.Run, "./bin/corroborate -in") && stepWritesTo(step.Run, siteDir) {
+		if strings.Contains(step.Run, "./bin/corroborate -in") && stepWritesTo(step.Run, dashboardDir) {
 			genWritesSite = true
 		}
 		if strings.HasPrefix(step.Uses, "actions/upload-pages-artifact@") {
@@ -180,11 +188,338 @@ func TestPublishWorkflowUsesPagesActions(t *testing.T) {
 		}
 	}
 	if !genWritesSite {
-		t.Errorf("generator must write to %s", siteDir)
+		t.Errorf("generator must write to %s", dashboardDir)
 	}
 	if artifactPath != siteDir {
-		t.Errorf("upload-pages-artifact path = %q, want generator output %q", artifactPath, siteDir)
+		t.Errorf("upload-pages-artifact path = %q, want %q", artifactPath, siteDir)
 	}
+}
+
+// Run the build's shell steps from generation to upload with a stand-in
+// generator and the repo's site/, in workflow order and each in its own shell,
+// as Actions does. The landing page must be the site root and the dashboard
+// must stay under /validation/.
+func TestPublishWorkflowSiteLayout(t *testing.T) {
+	build := loadPublishWorkflow(t).job(t, "build")
+	var scripts []string
+	var started, copied, configured, hostChecked bool
+	for _, step := range build.Steps {
+		if step.Name == "Generate site (with determinism gate)" {
+			started = true
+		}
+		if strings.HasPrefix(step.Uses, "actions/upload-pages-artifact@") {
+			break
+		}
+		if !started {
+			continue
+		}
+		// A skipped root copy publishes a site with nothing at the root, and a
+		// non-fatal gate publishes a build that is not reproducible.
+		if step.If != "" || step.ContinueOnError != "" {
+			t.Errorf("step %q must always run and fail the job when it fails", step.Name)
+		}
+		if step.Uses != "" && !strings.HasPrefix(step.Uses, "actions/configure-pages@") {
+			t.Errorf("step %q runs an action between generation and upload, which this test cannot run", step.Name)
+		}
+		configured = configured || (strings.HasPrefix(step.Uses, "actions/configure-pages@") && step.ID == "pages")
+		// The test supplies PAGES_HOST itself, so the workflow must take it
+		// from the domain Pages actually serves.
+		if strings.Contains(step.Run, "PAGES_HOST") {
+			hostChecked = configured && step.Env["PAGES_HOST"] == "${{ steps.pages.outputs.host }}"
+		}
+		if step.Run != "" {
+			copied = copied || step.Name == "Copy landing page to site root"
+			scripts = append(scripts, step.Run)
+		}
+	}
+	if !copied {
+		t.Fatal("the site root must get the landing page after generation and before upload")
+	}
+	if !hostChecked {
+		t.Fatal("before upload, a step must compare PAGES_HOST, set from the configure-pages step with id pages, to the domain")
+	}
+	landing := listFiles(t, landingDir)
+	if !slices.Contains(landing, "index.html") || !slices.Contains(landing, "404.html") {
+		t.Fatalf("%s must hold index.html and 404.html, has %v", landingDir, landing)
+	}
+	// Like the generator, the stand-in replaces its output dir; the content
+	// differs per run when NONDETERMINISTIC is set.
+	const generator = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = -out ]; then out=$2; fi
+  shift
+done
+rm -rf "${out:?}"
+mkdir -p "$out/data/series"
+printf '<html>\n' >"$out/index.html"
+printf '{"run": "%s"}\n' "${NONDETERMINISTIC:+$out}" >"$out/data/index.json"
+printf '{}\n' >"$out/data/series/eks.json"
+if [ -n "${GENERATOR_LINK:-}" ]; then ln -s index.html "$out/leak.html"; fi
+if [ -n "${GENERATOR_HARDLINK:-}" ]; then ln "$out/index.html" "$out/copy.html"; fi
+`
+	symlinkErr := "::error::site/ must not contain symlinks"
+	treeErr := "::error::_site must not contain symlinks, hard links or dotfiles"
+	for _, tt := range []struct {
+		name    string
+		env     []string
+		setup   func(t *testing.T, site string)
+		wantErr string
+		// absent is a file under _site the failing step must stop before.
+		absent string
+	}{
+		{name: "publishes"},
+		{name: "not reproducible", env: []string{"NONDETERMINISTIC=1"}, wantErr: "::error::corroborate output is not reproducible",
+			absent: "index.html"},
+		{
+			name: "site/validation would replace the dashboard",
+			setup: func(t *testing.T, site string) {
+				if err := os.Mkdir(filepath.Join(site, "validation"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(site, "validation", "index.html"), []byte("landing\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: "::error::site/validation would overwrite the dashboard",
+			absent:  "index.html",
+		},
+		{
+			// Packing the artifact follows symlinks, so this would publish the target.
+			name: "symlink in site",
+			setup: func(t *testing.T, site string) {
+				if err := os.Symlink(filepath.Join("..", "bin", "corroborate"), filepath.Join(site, "leak")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: symlinkErr,
+			absent:  "index.html",
+		},
+		{
+			name: "directory symlink below site",
+			setup: func(t *testing.T, site string) {
+				if err := os.Symlink(filepath.Join("..", ".."), filepath.Join(site, "images", "ws")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: symlinkErr,
+			absent:  "index.html",
+		},
+		{
+			// cp copies what site/ points to, as regular files.
+			name: "site is a symlink",
+			setup: func(t *testing.T, site string) {
+				if err := os.Rename(site, site+"-real"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("site-real", site); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: symlinkErr,
+			absent:  "index.html",
+		},
+		{
+			name:    "Pages serves another domain",
+			env:     []string{"PAGES_HOST=Validation.Example.org"},
+			wantErr: "::error::Pages serves Validation.Example.org, not lab.example.org",
+			absent:  "CNAME",
+		},
+		{
+			name:    "Pages has no custom domain",
+			env:     []string{"PAGES_HOST="},
+			wantErr: "::error::Pages serves no custom domain, not lab.example.org",
+			absent:  "CNAME",
+		},
+		{name: "symlink in generated output", env: []string{"GENERATOR_LINK=1"}, wantErr: treeErr},
+		{name: "hard link in generated output", env: []string{"GENERATOR_HARDLINK=1"}, wantErr: treeErr},
+		{
+			// upload-pages-artifact drops dotfiles, so this would never deploy.
+			name: "dotfile in site",
+			setup: func(t *testing.T, site string) {
+				if err := os.Mkdir(filepath.Join(site, ".well-known"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(site, ".well-known", "security.txt"), []byte("x\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: treeErr,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "bin", "corroborate"), []byte(generator), 0o755); err != nil { //nolint:gosec // test stand-in must be executable
+				t.Fatal(err)
+			}
+			site := filepath.Join(dir, "site")
+			if err := os.CopyFS(site, os.DirFS(landingDir)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.setup != nil {
+				tt.setup(t, site)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			// Pages matches the domain in a different case: hostnames are
+			// case-insensitive. A later entry wins, so tt.env overrides.
+			env := append([]string{"PATH=/usr/bin:/bin", "DASHBOARD_DOMAIN=lab.example.org", "PAGES_HOST=Lab.Example.org",
+				"PROJECT_URL=", "DOCS_URL=", "INSTALL_COMMAND=", "COMMIT_BASE_URL="}, tt.env...)
+			var out []byte
+			var err error
+			for _, script := range scripts {
+				// Actions runs a step with bash -eo pipefail. With -u as well, a
+				// variable that only an earlier step set fails here instead of
+				// expanding to nothing.
+				cmd := exec.CommandContext(ctx, "bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script)
+				cmd.Dir = dir
+				cmd.Env = env
+				var stepOut []byte
+				stepOut, err = cmd.CombinedOutput()
+				out = append(out, stepOut...)
+				if err != nil {
+					break
+				}
+			}
+			root := filepath.Join(dir, siteDir)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(string(out), tt.wantErr) {
+					t.Fatalf("expected %q, got %v: %s", tt.wantErr, err, out)
+				}
+				if tt.absent != "" {
+					if _, statErr := os.Lstat(filepath.Join(root, tt.absent)); !os.IsNotExist(statErr) {
+						t.Errorf("the failed check must stop before %s is written: %v", tt.absent, statErr)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("build steps failed: %v: %s", err, out)
+			}
+			want := append([]string{"CNAME", "validation/data/index.json", "validation/data/series/eks.json",
+				"validation/index.html"}, landing...)
+			slices.Sort(want)
+			if files := listFiles(t, root); !slices.Equal(files, want) {
+				t.Fatalf("site files = %v, want %v", files, want)
+			}
+			for f, content := range map[string]string{
+				"CNAME":                           "lab.example.org\n",
+				"validation/index.html":           "<html>\n",
+				"validation/data/index.json":      "{\"run\": \"\"}\n",
+				"validation/data/series/eks.json": "{}\n",
+			} {
+				if got, readErr := os.ReadFile(filepath.Join(root, f)); readErr != nil || string(got) != content {
+					t.Errorf("published %s = %q, %v; want %q", f, got, readErr, content)
+				}
+			}
+			for _, f := range landing {
+				published, readErr := os.ReadFile(filepath.Join(root, f))
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				source, readErr := os.ReadFile(filepath.Join(landingDir, f))
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if !bytes.Equal(published, source) {
+					t.Errorf("published %s differs from %s/%s", f, landingDir, f)
+				}
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "_site_check")); !os.IsNotExist(statErr) {
+				t.Errorf("the determinism check output must not remain: %v", statErr)
+			}
+		})
+	}
+}
+
+// The landing page loads nothing from another host and runs no script, which
+// each page's Content Security Policy enforces in the browser. A browser
+// applies the policy only from a meta tag in <head>, and only to what loads
+// after it. GitHub serves 404.html at any depth, so it refers to the site's
+// files from the root. An SVG opened on its own is not covered by any page's
+// policy, so it holds no script and refers only to itself.
+func TestLandingPage(t *testing.T) {
+	const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">`
+	comment := regexp.MustCompile(`(?s)<!--.*?-->`)
+	ref := regexp.MustCompile(`(?i)\s(?:href|src|srcset|poster|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=` + "`" + `]+))`)
+	refs := func(page string) []string {
+		var targets []string
+		for _, m := range ref.FindAllStringSubmatch(page, -1) {
+			for _, candidate := range strings.Split(m[1]+m[2]+m[3], ",") {
+				if fields := strings.Fields(candidate); len(fields) > 0 {
+					targets = append(targets, fields[0])
+				}
+			}
+		}
+		return targets
+	}
+	active := regexp.MustCompile(`(?i)<script|<foreignobject|\son[a-z]+\s*=|javascript:`)
+	for _, f := range listFiles(t, landingDir) {
+		data, err := os.ReadFile(filepath.Join(landingDir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := comment.ReplaceAllString(string(data), "")
+		switch filepath.Ext(f) {
+		case ".svg":
+			if active.MatchString(page) {
+				t.Errorf("%s must hold no script or event handler", f)
+			}
+			for _, target := range refs(page) {
+				if !strings.HasPrefix(target, "#") {
+					t.Errorf("%s refers to %q outside itself", f, target)
+				}
+			}
+			continue
+		case ".html":
+		case ".css", ".jpg":
+			continue
+		default:
+			t.Errorf("%s: add checks for %s files to this test before publishing one", f, filepath.Ext(f))
+			continue
+		}
+		head, _, found := strings.Cut(page, "</head>")
+		_, head, inHead := strings.Cut(head, "<head>")
+		at := strings.Index(head, policy)
+		if !found || !inHead || at < 0 || strings.Count(page, policy) != 1 {
+			t.Errorf("%s must carry the policy %s once, in <head>", f, policy)
+			continue
+		}
+		for _, tag := range []string{"<base", "<link", "<script", "<style", "<img", "<iframe", "<object", "<embed"} {
+			if i := strings.Index(head, tag); i >= 0 && i < at {
+				t.Errorf("%s loads %s before the policy", f, tag)
+			}
+		}
+		if f != "404.html" {
+			continue
+		}
+		for _, target := range refs(page) {
+			fromRoot := strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//")
+			if !fromRoot && !strings.HasPrefix(target, "https://") && !strings.HasPrefix(target, "#") {
+				t.Errorf("404.html refers to %q, which breaks below the root; use a path from /", target)
+			}
+		}
+	}
+}
+
+// listFiles returns the regular files under root as sorted slash paths.
+func listFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		files = append(files, filepath.ToSlash(rel))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(files)
+	return files
 }
 
 // stepWritesTo reports whether a run script passes `-out <dir>` as an exact
@@ -202,7 +537,7 @@ func stepWritesTo(run, dir string) bool {
 func TestEvidenceWorkflowDestinations(t *testing.T) {
 	build := loadPublishWorkflow(t).job(t, "build")
 	publish := loadWorkflow(t, ingestPath).job(t, "publish")
-	if build.Env["DASHBOARD_DOMAIN"] != "${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}" {
+	if build.Env["DASHBOARD_DOMAIN"] != "${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'www.aicr.run' }}" {
 		t.Error("unexpected Pages domain setting")
 	}
 	const (
@@ -274,6 +609,18 @@ func (j workflowJob) step(t *testing.T, name string) workflowStep {
 	return workflowStep{}
 }
 
+// GCS rejects a bucket permission test that names an object IAM permission
+// when the bucket has uniform bucket-level access. The curl stand-in below
+// accepts whatever query it is given to match, so it cannot catch that.
+func TestReaderCheckNamesNoObjectIAMPermission(t *testing.T) {
+	run := loadPublishWorkflow(t).job(t, "build").step(t, "Check reader cannot write").Run
+	for _, p := range []string{"storage.objects.getIamPolicy", "storage.objects.setIamPolicy"} {
+		if strings.Contains(run, "permissions="+p) {
+			t.Errorf("%s cannot be tested on a bucket with uniform bucket-level access", p)
+		}
+	}
+}
+
 // Run the actual shell checks and sync commands in isolation. Only the local
 // gcloud stand-in sees the sync arguments; no cloud credentials are available.
 func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
@@ -317,14 +664,16 @@ func TestEvidenceWorkflowAlternateDeployment(t *testing.T) {
 			script := `gcloud() { if [[ "$1" == auth ]]; then echo tok-7f3a9c; else echo "sync: $*"; fi; }
 curl() {
   local q=permissions=storage.objects.create\&permissions=storage.objects.delete\&permissions=storage.objects.update
-  q+=\&permissions=storage.objects.setIamPolicy\&permissions=storage.buckets.delete
+  q+=\&permissions=storage.buckets.delete
   q+=\&permissions=storage.buckets.setIamPolicy\&permissions=storage.buckets.update
   q+=\&permissions=storage.managedFolders.create\&permissions=storage.managedFolders.delete
   q+=\&permissions=storage.managedFolders.setIamPolicy
   [[ "$*" != *tok-7f3a9c* && " $* " == *" --max-time 30 "* && " $* " == *" --retry 3 "* ]] || return 22
-  [[ " $* " == *" -fsS "* && " $* " == *" -K - "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
-  [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' && "$GRANTED" != fail ]] || return 22
-  printf '%s' "$GRANTED"
+  [[ " $* " == *" -sS "* && " $* " == *" --fail-with-body "* && " $* " == *" -K - "* ]] || return 22
+  [[ " $* " == *" -o ${response} "* && "$*" == *"/b/${BUCKET}/iam/testPermissions?${q}" ]] || return 22
+  [[ "$(cat)" == 'header = "Authorization: Bearer tok-7f3a9c"' ]] || return 22
+  [[ "$GRANTED" != fail ]] || { printf 'rejected\r\n::error::by ##[error]gcs%0500d' 0 >"$response"; return 22; }
+  printf '%s' "$GRANTED" >"$response"
 }
 ` + tt.script
 			granted := cmp.Or(tt.granted, `{"kind": "storage#testIamPermissionsResponse"}`)
@@ -332,14 +681,19 @@ curl() {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", "-c", script)
 			cmd.Dir = t.TempDir()
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
-				"GCP_WIF_PROVIDER=" + tt.provider, "GRANTED=" + granted,
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + t.TempDir(), "BUCKET=" + tt.bucket, "DASHBOARD_DOMAIN=" + tt.domain,
+				"PAGES_HOST=" + tt.domain, "GCP_WIF_PROVIDER=" + tt.provider, "GRANTED=" + granted,
 				"GCS_READ_SERVICE_ACCOUNT=" + tt.reader, "EVIDENCE_READER=" + tt.reader,
 				"GCP_WIF_SERVICE_ACCOUNT=" + tt.writer, "EVIDENCE_WRITER=" + tt.writer}
 			out, err := cmd.CombinedOutput()
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(string(out), "::error::"+tt.wantError) || strings.Contains(string(out), "sync:") {
 					t.Fatalf("expected rejection before sync, got %v: %s", err, out)
+				}
+				// The stand-in's body carries a line break and both command forms.
+				want := "response: " + ("rejected::error::by errorgcs" + strings.Repeat("0", 500))[:400] + "\n"
+				if tt.granted == "fail" && !strings.Contains(string(out), want) {
+					t.Errorf("a rejected request must print the start of the response on one line: %s", out)
 				}
 				return
 			}

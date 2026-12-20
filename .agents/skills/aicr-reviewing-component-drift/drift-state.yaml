@@ -133,18 +133,21 @@ reviews:
       a report offers v0.18.9, or someone evaluates the 0.19 cordoned-node
       change on its own merits
   - component: kube-prometheus-stack
-    from: 84.5.0
-    to: 93.4.1
+    from: 88.6.5
+    to: 96.2.1
     candidates:
-      - major 93.4.1
-    verdict: hold
-    reviewed: 2026-11-23
+      - major 96.2.1
+    verdict: take
+    reviewed: 2026-12-16
     reason: >-
-      In flight in #3730 (to 88.6.5, with prometheus-operator-crds). 88.x is
-      frozen; 88.6.5 pairs with prometheus-operator-crds 31.0.1 and 93.4.1
-      with 33.0.2. From 90.x AICR's values make the chart create a
-      non-expiring service-account token Secret.
-    revisit_when: "#3730 merges"
+      Report run 49234720745 (2026-12-14). Taken in #4290 with
+      prometheus-operator-crds 33.0.2, both on prometheus-operator v0.95.2.
+      91.x drops the operator ClusterRole's wildcard verbs (CIS 5.1.3). From
+      90.x the chart creates a non-expiring service-account token Secret
+      unless prometheus.serviceAccount.createTokenSecret is false, which
+      AICR's values now set. 95.x and 96.x change only Grafana and
+      Alertmanager, which AICR disables. Safe record.
+    revisit_when: "the PR for #4290 lands"
   - component: kubeflow-trainer
     from: 2.2.1
     to: 2.4.0
@@ -240,17 +243,20 @@ reviews:
     reason: Lockstep with prometheus-adapter; same chart and row.
     revisit_when: "the minor-tier PR tracked in #4009 lands"
   - component: prometheus-operator-crds
-    from: 28.0.1
+    from: 31.0.1
     to: 33.0.2
     candidates:
       - major 33.0.2
-    verdict: hold
-    reviewed: 2026-11-23
+    verdict: take
+    reviewed: 2026-12-16
     reason: >-
-      Moves with kube-prometheus-stack in #3730 (appVersion lockstep).
-      Stricter validation in the newer CRDs can reject updates to existing
-      objects.
-    revisit_when: "#3730 merges"
+      Report run 49234720745 (2026-12-14). Moves with kube-prometheus-stack
+      in #4290 (appVersion lockstep). The stricter validation is on
+      ScrapeConfig, AlertmanagerConfig and Alertmanager fields and on web TLS
+      clientAuthType, none of which AICR sets. 34.0.0 is prometheus-operator
+      v0.96.0 and waits for a stack release on the same version. Safe
+      record.
+    revisit_when: "the PR for #4290 lands"
   - component: slinky-slurm-operator-crds
     from: 1.2.4
     to: 1.3.0
