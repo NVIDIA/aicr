@@ -1008,7 +1008,8 @@ and returns its fallback for `false`, `0` and an empty list or map, so that
 deployers keep such a value when they render. The check also reads a
 missing key as Helm does, so a field read through one, such as
 `.Values.op.image` with no `op` key, fails to render; the check logs that
-manifest as not checked and leaves it for Flux, which fails the release. The
+manifest as not checked and leaves it for Flux, which fails the release,
+unless a `fail` lies past that read, which still refuses the bundle. The
 other deployers render that field as `<no value>`. A manifest that the
 renderer cannot evaluate, such as one in an external `--data` directory that
 uses `.Release.Name`, `include` or `required`, is logged as not checked and
