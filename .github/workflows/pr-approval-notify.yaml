@@ -46,11 +46,11 @@
 # limited to letters, digits and ._/@+- : titles, branch names, logins and
 # check output are contributor-controlled.
 #
-# The post's text carries the alerts and the PR numbers; the per-PR lines sit
-# in an attachment, which Slack folds behind "Show more". A run posts only when
-# a waiting PR, its waiting commit, or a failed verdict on it was not in the
-# last delivered post, which an Actions cache entry records; a manual run with
-# notify_slack posts regardless.
+# The post carries the alerts, the PR numbers and a link to the run, whose job
+# summary holds the per-PR lines. A run posts only when a waiting PR, its
+# waiting commit, or a failed verdict on it was not in the last delivered
+# post, which an Actions cache entry records; a manual run with notify_slack
+# posts regardless.
 #
 # Nothing is posted when no PR is waiting. A failed verdict or changed-file
 # lookup marks only that PR's line and adds a warning that links the run. A failed or
@@ -128,6 +128,7 @@ jobs:
           FIND_OUTCOME: ${{ steps.find.outcome }}
           MESSAGE: ${{ steps.find.outputs.message }}
           PAYLOAD: ${{ steps.find.outputs.payload }}
+          SUMMARY: ${{ steps.find.outputs.summary }}
           FRESH: ${{ steps.find.outputs.fresh }}
           KEYS: ${{ steps.find.outputs.keys }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -140,6 +141,7 @@ jobs:
           if [[ "${FIND_OUTCOME}" != "success" ]]; then
             MESSAGE="The PR approval check failed, so PRs may be waiting unlisted: <${RUN_URL}|run log>"
             PAYLOAD="$(jq -n --arg text "${MESSAGE}" '{text: $text}')"
+            SUMMARY=""
             FRESH=true
             record=false
           fi
@@ -148,6 +150,11 @@ jobs:
             exit 0
           fi
           printf '%s\n' "${MESSAGE}"
+          # The post links the run for these lines, so they are written
+          # before it goes out.
+          if [[ -n "${SUMMARY:-}" ]]; then
+            printf '%s\n' "${SUMMARY}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
           if [[ "${POST_SLACK}" != "true" ]]; then
             echo "Slack posting is off for this run (POST_SLACK=${POST_SLACK})"
