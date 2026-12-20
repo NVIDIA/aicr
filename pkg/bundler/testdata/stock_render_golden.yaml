@@ -5314,10 +5314,10 @@ h100-gke-cos-inference-dynamo:
   023-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 924f485ce947f8f6facc1100a49f3bc93df5ede9644594a77aeb149ddc88e1f9
   UPGRADING.md: 44b8aff362561a0649b230d730571aab25e375adcf55d807c8da1d80756416ba
-  bundle-info.yaml: c73dffc09304d340fd5a78526af60a48c732d173c24c8d28dbe2946dd4a3613b
-  checksums.txt: 33b3c44972b931bfd672fc05bdefe502e6fc10b554621677c9885c4b32f52cf8
+  bundle-info.yaml: 13e70f976e50a0fc1c5c46cbe2318a2ca8ce85f3e897d647e90122df123f91e6
+  checksums.txt: fd6e5700aa0b0d2c962c4e096a17e430ab5ec64801c5eec9913a2cbd8985a644
   deploy.sh: 4ec8fd1eb155418a1fea2d01ef1a96ea224ffaa0fd58aab4690ab1159331274a
-  recipe.yaml: 7f72c02bca66beaa3bc9ea6de3d176f7a25c470d2da85f832b64ef7a0d19233d
+  recipe.yaml: b551e5c8b72c3c89369aa132d0b5ef25e9f48e81e7eafbc9f19cc59457ca7704
 h100-gke-cos-inference-dynamo+knative:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -5431,12 +5431,12 @@ h100-gke-cos-inference-dynamo+knative:
   025-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 0ddbe34f889940b2d62ebc0edb9aeed45299c4a0eaeecd7847b5e6d58f0af301
   UPGRADING.md: 44b8aff362561a0649b230d730571aab25e375adcf55d807c8da1d80756416ba
-  bundle-info.yaml: de7c487aa61109b2ed0eb7c549cdcac4e4f48fa15469f4f6861c08901e180a02
-  checksums.txt: ceb863ad5cc170b02b07607ce12875cdd28bb4a250f6a4688c6a1299918a60c1
+  bundle-info.yaml: 7f6f6a0062fa7e141fb3a77cce52ead18d97ca645177144144e0257e4c2f2800
+  checksums.txt: 0eb11a9fee52b13a0981998b53fcaef6e62ffbcea858da1ad3f8545a2de448a4
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: f096455728cb817325d03c61026b502eb14a4b1b3cb9251ac4429b04b983c95b
-  recipe.yaml: 0af721c2368a316a19bfcde6ac2eb31b847d0be670a441011faa6472ad160cd0
+  recipe.yaml: 6e22f94954a7ac7e180d86b2accc177f082e798af52edb861767b7ce01818a6e
 h100-gke-cos-inference-runai:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -5545,10 +5545,10 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
   README.md: f77bd5e13f15711e617a706b8c426185c4f43a855be8d3129fbfbed41ae7e222
   UPGRADING.md: 85646607f1b80bd7390109d0c5b493917722b5406f609e8fe139ba7d86b28647
-  bundle-info.yaml: 8f8f1889a6b96aeb923df375ab69eb24c728849bc03ecb0578af468c99189846
-  checksums.txt: e75d378668bb46af2379af38df6359af3fca10808a2fe0c603b51317259e2f39
+  bundle-info.yaml: 2dfcc34055775d84d62e85b59098703c3185ae7762350e20e2b51935f674351f
+  checksums.txt: cc81623501bc3015ed510db870d889eca6a8cf5da53b29412f41a3ced084787c
   deploy.sh: a69c0fa8e41c29b87bece1ac6a2e6f7143a97e3f99de9152561a37609acafa97
-  recipe.yaml: 23e75c6ff1882705cf1bfacfb796d6721074d734cd0aa36ed3e28fe3cdec226c
+  recipe.yaml: dc2b863964e50bb4f69fbffaf94adbab23144296a882fdf7e53b8e1b086c1ae5
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26

@@ -14,7 +14,7 @@
 
 # k8s-aibom entered the registry pinned at v1.3.0 (see "k8s-aibom Runtime
 # Inventory" in docs/user/component-catalog.md), then moved to v1.5.1, v1.6.1,
-# v1.6.2 and v1.7.0. The lowest from starts at v1.3.0 rather than reaching for a wider
+# v1.6.2, v1.7.0 and v1.7.1. The lowest from starts at v1.3.0 rather than reaching for a wider
 # floor: charts v1.0.0 through v1.2.0 all declared v1alpha1 as the storage
 # version, so a jump from one of them crosses the v1alpha1-to-v1beta1 storage
 # boundary the v1.2.0-to-v1.3.0 move already made, a different mechanism this
@@ -443,11 +443,12 @@ transitions:
         steps:
           - id: apply-new-crds
             description: >-
-              Before upgrading the release, apply the 1.7.0 CRDs directly
-              using the CRD-apply command under "Upgrading components that
-              own CRDs" in docs/user/component-catalog.md, with
-              CHART=oci://ghcr.io/googlecloudplatform/charts/k8s-aibom,
-              VERSION=1.7.0, and MANAGER=helm under helmfile,
+              Before upgrading the release, apply the target version's CRDs
+              directly using the CRD-apply command under "Upgrading components
+              that own CRDs" in docs/user/component-catalog.md, with
+              CHART=oci://ghcr.io/googlecloudplatform/charts/k8s-aibom, VERSION
+              set to the version you are upgrading to (1.7.0 and 1.7.1 ship
+              identical CRDs), and MANAGER=helm under helmfile,
               MANAGER=terraform-provider-helm under terraform, and under fleet
               the manager that section's managed-fields check reports for the
               installed CRDs.
@@ -539,8 +540,20 @@ transitions:
       ClusterRole and every other template and value are identical. Upstream
       v1.7.1 CHANGELOG: a rebuild of 1.7.0 with Go 1.26.12 and
       golang.org/x/net v0.64.0, with no change to the CRDs, chart values,
-      ClusterRole or emitted document. gh attestation verify of the image
-      digest against --owner GoogleCloudPlatform passes.
+      ClusterRole or emitted document. Provenance and SBOM were verified with
+      gh attestation verify bound to --repo GoogleCloudPlatform/k8s-aibom,
+      --signer-workflow
+      GoogleCloudPlatform/k8s-aibom/.github/workflows/release.yaml and
+      --source-ref refs/tags/v1.7.1: SLSA v1 provenance for the image and for
+      the chart, and the release's CycloneDX image SBOM attestation, whose
+      subject is the pinned image digest; all from source commit 8fae788. AICR
+      ran it on Kind (Kubernetes v1.37.0, Helm 4.3.3) on 2026-12-19 with AICR's
+      values: make k8s-aibom-test passed on a fresh 1.7.1 install (health
+      check, scheduling injection, inputHash stable on a cosmetic change and
+      moved on a digest change, AIBOM garbage-collected); helm upgrade from
+      1.7.0 took 18s and the controller came back Ready and not Degraded with
+      no restarts; helm rollback to 1.7.0 took 18s with the same result. The
+      CRDs stayed at generation 1 throughout.
     summary: >-
       Security rebuild of 1.7.0; the CRDs, RBAC and values do not change.
     reversible: true

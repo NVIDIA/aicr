@@ -2280,7 +2280,7 @@ error. The companion `k8s-aibom-crds` chart that releases from v1.6 also
 publish is not used: AICR keeps the main chart's `crds/`
 directory and its own CRD handling. v1.3.0 remains the
 API-graduation release: both `v1alpha1` and `v1beta1` are served and CRD
-storage is on `v1beta1`, a configuration unchanged through v1.7.0. What did
+storage is on `v1beta1`, a configuration unchanged through v1.7.1. What did
 change: the chart's own rendered `AIBOMControllerConfig` resource moved from
 `v1alpha1` (v1.3.0) to `v1beta1` (v1.5.1 onward); both versions stay served
 throughout, so this is a template change, not an API break — see
@@ -2430,12 +2430,12 @@ run a new controller against the previous schema while the older version stays
 served and the controller keeps working.
 
 **That assertion only catches a missed CRD step when the transition actually
-moves the storage version.** v1.3.0 through v1.7.0 all store `v1beta1`, so
+moves the storage version.** v1.3.0 through v1.7.1 all store `v1beta1`, so
 a cluster stranded on older CRDs after a bump passes the check while missing
 the new schema — measured on GKE after a v1.5.1 bump, such a cluster reports
 the release deployed, the controller `1/1` Ready on the new image, and
 `storedVersions` `v1beta1` on both CRDs. To confirm the CRDs of the pinned
-v1.7.0 specifically, look for a field they add rather than the storage version:
+v1.7.1 specifically, look for a field they add rather than the storage version:
 
 ```bash
 kubectl get crd aibomcontrollerconfigs.aibom.k8saibom.dev \
@@ -2476,7 +2476,7 @@ setting `config.verification` aborts the release with
 already advanced. The v1.5.1 to v1.6.x bump needs the step unconditionally. On
 CRDs still from v1.3.0 the new controller reports `Degraded` (on v1.6.2, also
 on CRDs from v1.5.1), and setting `config.discovery.workloadKinds` needs the
-v1.6 schema. v1.6.1 to v1.6.2 changes no CRD. The v1.6.x to v1.7.0 bump needs
+v1.6 schema. v1.6.1 to v1.6.2 changes no CRD. The v1.6.x to v1.7.x bump needs
 the step too: on the v1.6 CRDs the API server drops the fields v1.7.0 adds
 while the controller reports nothing. When in doubt, apply the CRDs first. It
 is never harmful.
@@ -2517,7 +2517,7 @@ pin later made, which stayed on the `v1beta1` side of that boundary.
 **The `AIBOMControllerConfig` assertion is deliberately asymmetric with the
 CRD one above.** The controller-configuration check asserts
 `apiVersion: aibom.k8saibom.dev/v1alpha1` on `AIBOMControllerConfig/default`,
-even though the pinned v1.7.0 chart itself renders that object at `v1beta1`
+even though the pinned v1.7.1 chart itself renders that object at `v1beta1`
 (v1.3.0 rendered it at `v1alpha1`; see [qualified artifacts](#k8s-aibom-runtime-inventory)
 above). That is not stale: `v1alpha1` remains served, so the assertion still
 resolves — but now through the API server's conversion path rather than by
@@ -2578,7 +2578,7 @@ The same selection is available in an `AICRConfig` document as
 
 Assert content is static YAML with no templating, so the expected storage version is
 a literal tied to the registry's pinned chart, currently `v1beta1` for chart
-1.7.0. Charts 1.2.0 and earlier declare only `v1alpha1`. A recipe that sets
+1.7.1. Charts 1.2.0 and earlier declare only `v1alpha1`. A recipe that sets
 `version` on the `k8s-aibom` componentRef to a chart with a different storage
 version will therefore fail this step even though the cluster is correct. Such
 a recipe must supply matching inline `healthCheckAsserts` on the componentRef,
@@ -2850,7 +2850,7 @@ upgrading to. The values shown are k8s-aibom's.
 set -euo pipefail
 
 CHART="oci://ghcr.io/googlecloudplatform/charts/k8s-aibom"
-VERSION="1.7.0"   # replace with the version you are upgrading to
+VERSION="1.7.1"   # replace with the version you are upgrading to
 # The classic Helm repository the chart is served from. Leave it empty for an
 # oci:// CHART. For psmdb-operator:
 # REPO="https://percona.github.io/percona-helm-charts/"
@@ -3378,7 +3378,7 @@ to the Run:ai leaf, where `lws` installs after the running controller,
 therefore needs no restart. See the
 [GKE LeaderWorkerSet late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/64bd720cf8be2a935c48ad3ae736ca076b551004/docs/evidence/v1.7.0-gke-late-install-leaderworkerset.md)
 and the [GKE NIMService late-install test](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/cdf9b8bf8ca7daf1994e022cda27e35547086cc0/docs/evidence/v1.7.0-gke-late-install-nimservice.md).
-The LeaderWorkerSet test used the pinned charts (k8s-aibom 1.7.0 and lws
+The LeaderWorkerSet test used the then-pinned charts (k8s-aibom 1.7.0 and lws
 0.10.0) on GKE without GPUs. Full Run:ai recipe deployment was outside its scope.
 
 With k8s-aibom versions before v1.7.0, restart the controller once after
