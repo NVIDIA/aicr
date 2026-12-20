@@ -26,13 +26,19 @@ import (
 
 func TestLinkFor(t *testing.T) {
 	co := recipe.Coordinate{Group: "eks", Dashboard: "h100-ubuntu", Tab: "training-kubeflow"}
-	want := "https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow"
+	want := "https://www.aicr.run/validation/#/eks/h100-ubuntu/training-kubeflow"
 	if got := LinkFor(co); got != want {
 		t.Errorf("LinkFor() = %q, want %q", got, want)
 	}
 	// Construction is pure — no map/clock/registry — so identical input yields
 	// identical output by the compiler's guarantees; the golden assertion above
 	// is the determinism check.
+}
+
+func TestDataURL(t *testing.T) {
+	if want := "https://www.aicr.run/validation/data/index.json"; DataURL != want {
+		t.Errorf("DataURL = %q, want %q", DataURL, want)
+	}
 }
 
 func TestLoadPresence(t *testing.T) {

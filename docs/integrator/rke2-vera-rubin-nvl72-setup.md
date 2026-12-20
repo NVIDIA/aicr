@@ -3,13 +3,13 @@
 Bare-metal setup guide for the four Preview coordinates AICR publishes on
 Vera Rubin NVL72 hardware running RKE2:
 
-- [`rke2/vera-rubin-nvl72-ubuntu/training`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training)
-- [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
+- [`rke2/vera-rubin-nvl72-ubuntu/training`](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training)
+- [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
   the training leaf
-- [`rke2/vera-rubin-nvl72-ubuntu/inference`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
-- [`rke2/vera-rubin-nvl72-ubuntu/inference-dynamo`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference`](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference-dynamo`](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo)
 
-> **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [validation.aicr.run](https://validation.aicr.run/); freshness against the current recipe is captured in the **Evidence status** note below.
+> **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [www.aicr.run/validation](https://www.aicr.run/validation/); freshness against the current recipe is captured in the **Evidence status** note below.
 
 **Evidence status.** The recipes for all four coordinates have changed since
 evidence publication (`aicr evidence digest` reports a mismatch against each

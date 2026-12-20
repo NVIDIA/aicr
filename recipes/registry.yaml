@@ -1145,7 +1145,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-operator-crds
       # renovate: datasource=helm depName=prometheus-operator-crds registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 31.0.1
+      defaultVersion: 33.0.2
       defaultNamespace: monitoring
 
   - name: kube-prometheus-stack
@@ -1167,7 +1167,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/kube-prometheus-stack
       # renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 88.6.5
+      defaultVersion: 96.2.1
       defaultNamespace: monitoring
     # Prometheus stores to an emptyDir, so there are no storageClassPaths.
     nodeScheduling:

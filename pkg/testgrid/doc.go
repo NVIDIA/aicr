@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Package testgrid maps a recipe's canonical coordinate to the AICR evidence
-// dashboard (validation.aicr.run) and answers "does this coordinate have a
+// dashboard (www.aicr.run/validation) and answers "does this coordinate have a
 // dashboard presence?" — the two facts RQ1 (#1283) and RQ2 (#1284) share.
 //
 // It is deliberately thin and owns no mapping of its own: the recipe →
@@ -22,7 +22,7 @@
 // lowercase "-<name>-<value>" segment to the tab (LivePaths reports the
 // suffixed form; the criteria-only Health link generator therefore keeps
 // profiled families' cells pending until profile-aware links land) —
-// consumed by GP4/GP5/TG2/RQ1). testgrid only adds the dashboard host, the
+// consumed by GP4/GP5/TG2/RQ1). testgrid only adds the dashboard base URL, the
 // hash-routed deep-link scheme built around Coordinate.Path, and the committed
 // presence manifest.
 //

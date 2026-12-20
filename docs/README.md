@@ -10,7 +10,7 @@ Kubernetes environments. Platform teams and community contributors can
 bring their own catalogs, add validation checks, and publish signed
 results from the environments they know. See the
 [recipe catalog](user/recipe-health.md) and
-[validation dashboard](https://validation.aicr.run/) for coverage and
+[validation dashboard](https://www.aicr.run/validation/) for coverage and
 evidence for specific configurations.
 
 Given a description of your environment — cloud, accelerator, OS,

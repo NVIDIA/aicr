@@ -95,7 +95,7 @@ func run(ctx context.Context, outDir, summaryOut, aicrVersion string, determinis
 	//
 	// RetainNonLeaf keeps a coordinate that carries published evidence in the
 	// matrix even after a platform sibling turns its overlay into a non-leaf.
-	// Without it the row — and with it the only live validation.aicr.run link
+	// Without it the row — and with it the only live dashboard link
 	// for that coordinate — would silently disappear (NVIDIA/aicr#2564).
 	report, err := health.Compute(ctx, health.Options{
 		Version:       aicrVersion,

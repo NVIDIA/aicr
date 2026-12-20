@@ -1,0 +1,455 @@
+/**
+ * Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --surface: #f6f8fa;
+  --border: #d0d7de;
+  --text: #1f2328;
+  --muted: #59636e;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --measure: 38rem;
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1117;
+    --surface: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #9198a1;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+pre {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.wrap {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+.skip {
+  position: absolute;
+  top: -4rem;
+  left: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--text);
+  color: var(--page);
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+/* Header and footer */
+
+header.site {
+  border-bottom: 1px solid var(--border);
+}
+
+header.site .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.5rem;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+header.site ul,
+footer.site ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+header.site nav a,
+footer.site a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+header.site nav a:hover,
+footer.site a:hover {
+  color: var(--text);
+  text-decoration-line: underline;
+}
+
+footer.site {
+  border-top: 1px solid var(--border);
+  padding: 2rem 0 3rem;
+  font-size: 0.9375rem;
+}
+
+/* Hero */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3rem;
+  padding: 4.5rem 0 3rem;
+}
+
+.hero h1,
+.notfound h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2.5rem, 6vw, 4rem);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  max-width: 34rem;
+  margin: 0 0 1.5rem;
+  font-size: clamp(1.25rem, 2.4vw, 1.5rem);
+  line-height: 1.4;
+}
+
+.hero p:not(.lead) {
+  max-width: var(--measure);
+  color: var(--muted);
+}
+
+.hero-logo {
+  width: 17rem;
+  height: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 2rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.7rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.button.primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--page);
+}
+
+.button:hover {
+  text-decoration-line: underline;
+}
+
+/* What AICR provides: a set, not a sequence */
+
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1.75rem 2.5rem;
+  margin: 0;
+  padding: 0 0 3.5rem;
+}
+
+.pillars > div {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.pillars dt {
+  margin-bottom: 0.35rem;
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.pillars dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Video: a local poster that links out, so the page loads nothing from YouTube */
+
+.video {
+  display: block;
+  max-width: 52rem;
+  text-decoration: none;
+}
+
+.video .frame {
+  position: relative;
+  display: block;
+}
+
+.video img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.video .frame::before,
+.video .frame::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  content: "";
+}
+
+.video .frame::before {
+  width: 4.5rem;
+  height: 4.5rem;
+  background: rgb(0 0 0 / 0.65);
+  border-radius: 50%;
+}
+
+.video .frame::after {
+  width: 1.5rem;
+  height: 1.75rem;
+  background: #ffffff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transform: translateX(0.2rem);
+}
+
+.video:hover .frame::before {
+  background: rgb(0 0 0 / 0.85);
+}
+
+
+/* Sections */
+
+main section {
+  padding: 3.5rem 0;
+  border-top: 1px solid var(--border);
+}
+
+main section h2 {
+  margin: 0 0 1.25rem;
+  font-size: 1.625rem;
+  letter-spacing: -0.015em;
+}
+
+main section > p {
+  max-width: var(--measure);
+}
+
+.install {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.install h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* Workflow: an ordered sequence, so the numbers carry meaning */
+
+.steps {
+  display: grid;
+  gap: 2.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps > li {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  column-gap: 1rem;
+  counter-increment: step;
+}
+
+.steps > li::before {
+  grid-row: 1 / span 3;
+  color: var(--muted);
+  content: counter(step);
+  font-size: 2.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.steps > li > * {
+  grid-column: 2;
+}
+
+.steps h3 {
+  margin: 0.2rem 0 0.35rem;
+  font-size: 1.25rem;
+}
+
+.steps p {
+  max-width: var(--measure);
+  margin: 0 0 0.75rem;
+}
+
+.steps pre {
+  max-width: 48rem;
+}
+
+.steps p:last-child {
+  margin-bottom: 0;
+}
+
+/* Day-two questions and ways to contribute: sets, not sequences */
+
+.questions,
+.involve {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 2rem 2.5rem;
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.questions > div,
+.involve > li {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.questions h3,
+.involve h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+}
+
+.questions pre {
+  margin-bottom: 0.75rem;
+}
+
+.questions p,
+.involve p {
+  margin: 0;
+}
+
+p code {
+  padding: 0.1em 0.35em;
+  background: var(--surface);
+  border-radius: 4px;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+/* Not-found page */
+
+.notfound {
+  padding-top: 4.5rem;
+  padding-bottom: 6rem;
+}
+
+@media (max-width: 48rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+    padding: 2.5rem 0 3rem;
+  }
+
+  .hero-logo {
+    order: -1;
+    width: 7rem;
+  }
+
+  main section {
+    padding: 2.75rem 0;
+  }
+
+  .steps > li {
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+  }
+
+  .steps > li::before {
+    font-size: 1.75rem;
+  }
+}

@@ -82,20 +82,20 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 
 ## Vera Rubin NVL72 Preview coverage
 
-> **`service=rke2` and `service=nvke` with `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [validation.aicr.run](https://validation.aicr.run/) for the four RKE2 coordinates and for the NVKE `training / kubeflow` and `inference / dynamo` coordinates. Freshness against the current recipe is captured in the **Evidence status** note below.
+> **`service=rke2` and `service=nvke` with `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [www.aicr.run/validation](https://www.aicr.run/validation/) for the four RKE2 coordinates and for the NVKE `training / kubeflow` and `inference / dynamo` coordinates. Freshness against the current recipe is captured in the **Evidence status** note below.
 
 Eight coordinates ship — four on RKE2 and four on NVKE:
 
 | Coordinate | Evidence |
 |---|---|
-| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://www.aicr.run/validation/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 | `nvke / vera-rubin-nvl72 / ubuntu / training` | no signed recipe evidence; CNCF conformance evidence in [#3621](https://github.com/NVIDIA/aicr/pull/3621) |
-| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://www.aicr.run/validation/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) |
 | `nvke / vera-rubin-nvl72 / ubuntu / inference` | no signed recipe evidence; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695) |
-| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) |
+| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://www.aicr.run/validation/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 
 The platform-neutral `inference` coordinate is the base the Dynamo leaf inherits from; it exists so that resolving `rke2/vera-rubin-nvl72/ubuntu/inference` **without** `--platform` resolves to the Vera Rubin NVL72-safe overlay rather than falling through to the generic `rke2-inference` base. It carries the same Vera Rubin NVL72 hardware overrides as its Dynamo child.
 
@@ -107,13 +107,13 @@ For the definitional Preview-vs-Supported distinction, see [Preview recipes](../
 
 ## k0s Preview coverage
 
-> **`service=k0s` is Preview.** It publishes an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [validation.aicr.run](https://validation.aicr.run/).
+> **`service=k0s` is Preview.** It publishes an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists at [www.aicr.run/validation](https://www.aicr.run/validation/).
 
 One coordinate ships today:
 
 | Coordinate | Evidence |
 |---|---|
-| `k0s / h200 / ubuntu / training` | [validation.aicr.run/#/k0s/h200-ubuntu/training](https://validation.aicr.run/#/k0s/h200-ubuntu/training) |
+| `k0s / h200 / ubuntu / training` | [www.aicr.run/validation/#/k0s/h200-ubuntu/training](https://www.aicr.run/validation/#/k0s/h200-ubuntu/training) |
 
 > **Node-level prerequisites differ from the Vera Rubin NVL72 coordinates.** This leaf ships no rebooting Skyhook CRs and declares no NCCL performance floor. It does expect the node image to carry the NVIDIA driver: the GPU Operator's driver install is off, and the container toolkit targets k0s's own bundled containerd through its drop-in directory.
 
@@ -5186,3 +5186,47 @@ with no steps: the operator replaces the Prometheus pod once, and its
   works.
 
 A cluster below `84.5.0` also follows the steps in the section above.
+
+### `kube-prometheus-stack`: `96.2.1` drops the operator's wildcard RBAC
+
+From `96.2.1`, the stack runs prometheus-operator `v0.95.2` and Prometheus
+`v3.17.0`, still distroless, with `prometheus-operator-crds` `33.0.2`. A
+cluster on `88.6.5` upgrades in place with no steps, `prometheus-operator-crds`
+first, as the bundle's dependency order already does. What changes:
+
+- The `kube-prometheus-operator` ClusterRole names its verbs for each resource
+  instead of granting `*` (upstream `91.0.0`), which clears its CIS Kubernetes
+  Benchmark 5.1.3 finding. It no longer grants `delete` on pods (upstream
+  `93.0.0`). It still reads and writes ConfigMaps and Secrets in every
+  namespace, with named verbs.
+- The operator and Prometheus carry a `kubernetes.io/os: linux` nodeSelector
+  (upstream `92.0.0`), so each restarts once and Prometheus's `emptyDir`
+  history starts again. A nodeSelector you set keeps its keys and gains this
+  one.
+- From upstream `90.0.0` the chart creates a non-expiring service account
+  token Secret by default, for its control-plane ServiceMonitors to
+  authenticate with. AICR turns those ServiceMonitors off, and its values set
+  `prometheus.serviceAccount.createTokenSecret: false`, so no token Secret is
+  created. An overlay that turns `kubernetesServiceMonitors` back on should
+  also set `prometheus.controlPlaneScrapeClass.enabled: true`. That scrape
+  class authenticates them with the Prometheus pod's rotated projected token,
+  so no Secret is needed. They use it in place of any default scrape class
+  the bundle writes, so the PromQL scrape scope's keep list no longer filters
+  them and Prometheus stores every apiserver, kubelet, cAdvisor, etcd and
+  other control-plane series they expose. Its resources (1Gi memory) and
+  `emptyDir` (2Gi) are sized for the declared series, so on a large cluster
+  it can be OOMKilled or evicted, which breaks the metrics prometheus-adapter
+  serves to the HPA. The overlay must also give
+  `prometheus.controlPlaneScrapeClass` `metricRelabelings` that keep only the
+  series it needs, or raise `prometheus.prometheusSpec.resources` and
+  `storageSpec`. Without the scrape class, the chart fails to render until
+  the overlay sets `createTokenSecret: true` or gives each control-plane
+  ServiceMonitor an `authorization` of its own, as the chart's
+  [UPGRADE.md](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md#from-89x-to-90x)
+  describes. An overlay that uses the token Secret should also drop the
+  operator's `88.x` `secretFieldSelector` that AICR's values keep, which
+  leaves token Secrets out of its watch, so that a change to the token
+  triggers a reconcile.
+- A private registry that mirrors the stack's images needs the new tags before
+  the upgrade. [`aicr mirror list`](air-gap-mirror.md) run against the new
+  recipe includes them.

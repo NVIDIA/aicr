@@ -552,7 +552,7 @@ node shape the resolved recipe targets. See
 
 > **Service / Accelerator / OS / Intent / Platform value listings above are the OSS-embedded set.** When `--data` registers additional values (e.g., undisclosed providers, proprietary platforms), the CLI admits them at runtime through the criteria registry — see [Data Extension](../integrator/data-extension.md). `--criteria-strict` restores the OSS-only set regardless of what `--data` contributes.
 
-> **`--service rke2` and `--accelerator vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [validation.aicr.run](https://validation.aicr.run/) for current coverage.
+> **`--service rke2` and `--accelerator vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [www.aicr.run/validation](https://www.aicr.run/validation/) for current coverage.
 
 > **`--service k0s` is Preview**, covering the single `k0s / h200 / ubuntu / training` coordinate. See [k0s H200 Setup](../integrator/k0s-h200-setup.md) for its prerequisites and known gaps.
 
@@ -1172,10 +1172,10 @@ NAME                           TYPE  VERSION  NAMESPACE               DEPENDS ON
 aws-efa                        Helm  v0.5.29  kube-system             -
 nodewright-operator            Helm  v0.20.0  nodewright              -
 nodewright-customizations      Helm  -        nodewright              nodewright-operator
-prometheus-operator-crds       Helm  31.0.1   monitoring              -
+prometheus-operator-crds       Helm  33.0.2   monitoring              -
 aws-ebs-csi-driver             Helm  2.59.0   kube-system             prometheus-operator-crds
 cert-manager                   Helm  v1.20.2  cert-manager            prometheus-operator-crds
-kube-prometheus-stack          Helm  88.6.5   monitoring              prometheus-operator-crds
+kube-prometheus-stack          Helm  96.2.1   monitoring              prometheus-operator-crds
 k8s-ephemeral-storage-metrics  Helm  1.19.2   monitoring              kube-prometheus-stack,prometheus-operator-crds
 nfd                            Helm  0.20.1   node-feature-discovery  prometheus-operator-crds
 gpu-operator                   Helm  v26.7.3  gpu-operator            nfd,cert-manager,prometheus-operator-crds,nodewright-customizations
