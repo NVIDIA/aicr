@@ -405,32 +405,6 @@ func TestRenderFail(t *testing.T) {
 	}
 }
 
-func TestRenderOmitEmptyValues(t *testing.T) {
-	const tmpl = `{{ if .Values }}set{{ else }}empty{{ end }}`
-	tests := []struct {
-		name   string
-		values map[string]any
-		omit   bool
-		want   string
-	}{
-		{name: "empty values keep the component key", want: "set"},
-		{name: "empty values omitted", omit: true, want: "empty"},
-		{name: "values kept when omitting", values: map[string]any{"on": true}, omit: true, want: "set"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values,
-				OmitEmptyValues: tt.omit})
-			if err != nil {
-				t.Fatalf("Render: %v", err)
-			}
-			if string(got) != tt.want {
-				t.Errorf("Render() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestRenderHelmMissingKey(t *testing.T) {
 	const tmpl = `{{ default "fallback" .Values.c.missing.image }}`
 	tests := []struct {

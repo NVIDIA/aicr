@@ -7154,20 +7154,20 @@ ocp-inference-nim:
   013-prometheus-adapter-ocp-pre/install.sh: c60ca285984ddd9c7eb0a15af2679207efe611be7232abb5aa37435ffd6920c9
   013-prometheus-adapter-ocp-pre/templates/auth-config-configmap.yaml: 66ff9a2c742f3ac1e0afbe766d783e093e69b0cb452e4b7be68dd47004f21553
   013-prometheus-adapter-ocp-pre/templates/ca-bundle-configmap.yaml: e2f2e04d848f5e8636ef265046f3c68efd6618d7de4b765cd975fe1df736d826
-  013-prometheus-adapter-ocp-pre/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  013-prometheus-adapter-ocp-pre/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   014-prometheus-adapter-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-prometheus-adapter-ocp/install.sh: c2f72480ad92dbfb262c27932261d79aa9e789be5481eff9388421919b135c34
   014-prometheus-adapter-ocp/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
-  014-prometheus-adapter-ocp/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  014-prometheus-adapter-ocp/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   015-prometheus-adapter-ocp-post/Chart.yaml: b7ba1cbb321505129d9a961e9fada5cbf66426d2fa2a650444d98c13194f33ac
   015-prometheus-adapter-ocp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-prometheus-adapter-ocp-post/install.sh: 4112eee892445058fbd44e1c83eb1fe11a04571acb6b4fd6ba943f6ed69cc5cf
-  015-prometheus-adapter-ocp-post/templates/rbac.yaml: 92814ddf5e61c955d4552123c5f2985f788e223875ca04ee441547d8a53216ed
-  015-prometheus-adapter-ocp-post/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  015-prometheus-adapter-ocp-post/templates/rbac.yaml: 567580818c4f38b273cdbc9f4d1dc045453cec41c6311c76d089f4f159623f60
+  015-prometheus-adapter-ocp-post/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   README.md: fab619362b5185637ad0819f7269029b9cd946fe4d8a46bfca1112c1f864e765
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: a58d6695a97bac54ef4987045258b9648245522e9fcfbeade86ad1f5f62c35a8
-  checksums.txt: 08e034d78ac9ab6bcae5ee8ae83100512c5dfa109f4cf193c56d8527ae79811a
+  checksums.txt: b31743db512289e302cddc118e872958002f59b430f64ab7cf54a85d1bb7ce42
   deploy.sh: f3b36b6651e7aac7ae7ff7a24cd0a550bc55cb704f4dba6d7175b820d6a920f9
   recipe.yaml: 56cde516d8faea5d858118b7071c7fc6323561590c3c48dcfdd1ef5becf2f73b
 ocp-training:
@@ -7230,19 +7230,19 @@ ocp-training:
   011-prometheus-adapter-ocp-pre/install.sh: c60ca285984ddd9c7eb0a15af2679207efe611be7232abb5aa37435ffd6920c9
   011-prometheus-adapter-ocp-pre/templates/auth-config-configmap.yaml: 66ff9a2c742f3ac1e0afbe766d783e093e69b0cb452e4b7be68dd47004f21553
   011-prometheus-adapter-ocp-pre/templates/ca-bundle-configmap.yaml: e2f2e04d848f5e8636ef265046f3c68efd6618d7de4b765cd975fe1df736d826
-  011-prometheus-adapter-ocp-pre/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  011-prometheus-adapter-ocp-pre/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   012-prometheus-adapter-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-prometheus-adapter-ocp/install.sh: c2f72480ad92dbfb262c27932261d79aa9e789be5481eff9388421919b135c34
   012-prometheus-adapter-ocp/upstream.env: c50a1e16d219d3ac2203ca573bb851cebde44ffbbae66f5ef8d4bfcf741360af
-  012-prometheus-adapter-ocp/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  012-prometheus-adapter-ocp/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   013-prometheus-adapter-ocp-post/Chart.yaml: b7ba1cbb321505129d9a961e9fada5cbf66426d2fa2a650444d98c13194f33ac
   013-prometheus-adapter-ocp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-prometheus-adapter-ocp-post/install.sh: 4112eee892445058fbd44e1c83eb1fe11a04571acb6b4fd6ba943f6ed69cc5cf
-  013-prometheus-adapter-ocp-post/templates/rbac.yaml: 92814ddf5e61c955d4552123c5f2985f788e223875ca04ee441547d8a53216ed
-  013-prometheus-adapter-ocp-post/values.yaml: 24c0599e6379214fcc8ddce91be068a4c7be72b19ee6f06afe16b50971fa8be0
+  013-prometheus-adapter-ocp-post/templates/rbac.yaml: 567580818c4f38b273cdbc9f4d1dc045453cec41c6311c76d089f4f159623f60
+  013-prometheus-adapter-ocp-post/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   README.md: 5b45bae0a3a900b1d01d228b7c9cc2ea2a77a5d98b12a7f789ad75ed1f9f1711
   bundle-info.yaml: 217e8b1d3ec4dd1acef9fc39ffaf1ef2fb59c4027f044b028b2c5193a40a44be
-  checksums.txt: 2da6104e59388ea0eeabe899a2108d07c29f16cddfca84372383c71e6593d02c
+  checksums.txt: bbc70c8de164f16118472d7e4cddb40ced35b4e6d7ffbc13cd8750ed2ea509fd
   deploy.sh: 67d0f79a101446d2d7cee417332f7505b089eb7ba3c99a3fd3ea9259d572c859
   recipe.yaml: 44399aeb6539834ad1d83a3d02bc238e11665cf26c698ad1a50fba1384e79585
 rke2-sles:

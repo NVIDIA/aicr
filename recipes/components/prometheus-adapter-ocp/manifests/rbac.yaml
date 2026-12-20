@@ -15,16 +15,13 @@
 # Grants the adapter's own ServiceAccount permission to read the
 # openshift-monitoring Thanos Querier API. Required — Thanos Querier
 # rejects any request from an identity without this binding regardless
-# of network reachability or TLS validity.
+# of network reachability or TLS validity. Not a Helm hook: uninstall
+# leaves a hook's object behind, and with it this grant.
 {{- $v := index .Values "prometheus-adapter-ocp" }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: prometheus-adapter-ocp-monitoring-view
-  annotations:
-    helm.sh/hook: pre-install,pre-upgrade
-    helm.sh/hook-weight: "5"
-    helm.sh/hook-delete-policy: before-hook-creation
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 roleRef:
