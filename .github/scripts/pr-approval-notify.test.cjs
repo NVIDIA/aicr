@@ -433,38 +433,66 @@ async function payloadFor(f) {
   return JSON.parse(f.outputs.payload);
 }
 
-test('posts a one-line headline and folds the PR lines into an attachment', async () => {
+const details = '<https://github.com/NVIDIA/aicr/actions/runs/4242|details>';
+
+test('posts the PR numbers and a link to the run, and nothing else', async () => {
   const payload = await payloadFor(fixture(twoWaiting));
 
-  assert.equal(payload.text, `2 PRs waiting for CI approval: ${link(3488)} ${link(3713)}`);
-  assert.deepEqual(payload.attachments, [{
-    text: [`${entry(3488)} ${PASS}`, `${entry(3713)} ${PASS}`, reminder].join('\n'),
-    mrkdwn_in: ['text'],
-  }]);
-  assert.equal(payload.unfurl_links, false);
-  assert.equal(payload.unfurl_media, false);
+  assert.deepEqual(payload, {
+    text: `2 PRs waiting for CI approval: ${link(3488)} ${link(3713)} · ${details}`,
+    unfurl_links: false,
+    unfurl_media: false,
+  });
 });
 
-test('keeps a failed check\'s alert in the headline and marks the attachment red', async () => {
-  const payload = await payloadFor(fixture({ ...oneWaiting, checks: { [sha(3713)]: [failed()] } }));
+test('names the PRs that failed the check in the post', async () => {
+  const payload = await payloadFor(fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] } }));
 
   assert.equal(payload.text, [
-    ':rotating_light: *1 PR FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.*',
-    `1 PR waiting for CI approval: ${link(3713)}`,
+    `:rotating_light: *${link(3713)} FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.*`,
+    `2 PRs waiting for CI approval: ${link(3488)} ${link(3713)} · ${details}`,
   ].join('\n'));
-  assert.equal(payload.attachments[0].color, 'danger');
-  assert.ok(payload.attachments[0].text.startsWith(`${entry(3713)} ${FAILED}`));
 });
 
-test('keeps the failed-lookup warning in the headline', async () => {
+test('names the PRs whose lookups failed in the post', async () => {
   const payload = await payloadFor(fixture({
     ...oneWaiting,
     checksResponse: () => { throw new Error('HTTP 502'); },
   }));
 
-  assert.equal(payload.text.split('\n')[0],
-    `:warning: *Lookups failed for 1 PR, marked below. See the ${runLog}.*`);
-  assert.equal(payload.attachments[0].color, undefined);
+  assert.equal(payload.text.split('\n')[0], `:warning: *Lookups failed for ${link(3713)}. See the ${runLog}.*`);
+});
+
+const mdLink = number => `[#${number}](https://github.com/NVIDIA/aicr/pull/${number})`;
+const mdEntry = (number, head = sha(number)) =>
+  `${mdLink(number)} [${head.slice(0, 7)}](https://github.com/NVIDIA/aicr/pull/${number}/commits/${head})`;
+
+test('writes the per-PR lines to the job summary as GitHub markdown', async () => {
+  const f = fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] } });
+
+  await invoke(f);
+
+  assert.equal(f.outputs.summary, [
+    '## PRs waiting for CI approval',
+    '',
+    ':rotating_light: **1 PR FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.**',
+    '',
+    `- ${mdEntry(3488)} ${PASS}`,
+    `- ${mdEntry(3713)} :rotating_light: **ci-safety: FAILED**`,
+    '',
+    reminder,
+  ].join('\n'));
+});
+
+test('marks a failed lookup in the job summary', async () => {
+  const f = fixture({ ...oneWaiting, checksResponse: () => { throw new Error('HTTP 502'); } });
+
+  await invoke(f);
+
+  const lines = f.outputs.summary.split('\n');
+  assert.equal(lines[2], ':warning: **Lookups failed for 1 PR, marked below. ' +
+    'See the [run log](https://github.com/NVIDIA/aicr/actions/runs/4242).**');
+  assert.ok(lines[4].startsWith(`- ${mdEntry(3713)} :warning: **ci-safety: lookup failed**`), lines[4]);
 });
 
 test('posts nothing when no PR is waiting', async () => {
@@ -473,6 +501,7 @@ test('posts nothing when no PR is waiting', async () => {
   await invoke(f);
 
   assert.equal(f.outputs.payload, '');
+  assert.equal(f.outputs.summary, '');
   assert.equal(f.outputs.fresh, 'false');
   assert.equal(f.outputs.keys, '');
 });

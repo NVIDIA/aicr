@@ -518,9 +518,11 @@ open, non-draft PRs whose latest commit is waiting for that approval, oldest
 wait first. Bot PRs are listed too, except Renovate's dependency PRs (opened by
 `github-actions[bot]` from a `renovate/` branch), which maintainers land with
 the [`aicr-batching-bot-prs`](https://github.com/NVIDIA/aicr/blob/main/.agents/skills/aicr-batching-bot-prs/SKILL.md)
-skill. The message's first line carries any alert and the waiting PR numbers;
-the line for each PR sits below it in an attachment that Slack folds behind
-**Show more**.
+skill. The message carries any alert, naming the PRs it is about, and one
+line of waiting PR numbers with a **details** link to the run. The line for
+each PR is in that run's job summary. Slack folds attachment text only past
+700 characters or 5 line breaks, and a folded attachment still shows its first
+lines, so the per-PR lines stay out of the post.
 
 A run posts only when something is new since the last delivered reminder: a
 waiting PR or commit it did not list, or a listed commit that has since failed
