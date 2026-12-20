@@ -39,6 +39,13 @@
 # 5.4.2), and helm template with these values puts the
 # --prometheus-auth-config flag and both mounts on the adapter Deployment.
 
+# manifests/rbac.yaml binds this ServiceAccount to cluster-monitoring-view.
+# Named here because the chart otherwise derives it from the release name,
+# which is not the same under every deployer (Flux prefixes the target
+# namespace).
+serviceAccount:
+  name: prometheus-adapter-ocp
+
 prometheus:
   url: https://thanos-querier.openshift-monitoring.svc.cluster.local
   port: 9091

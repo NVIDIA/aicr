@@ -50,9 +50,6 @@ type RenderInput struct {
 	// what Helm will render sets it; one whose output is the manifest does
 	// not, so that an explicit false or zero is kept.
 	SprigDefault bool
-	// OmitEmptyValues makes .Values empty, with no ComponentName key, when
-	// Values is empty, as for a Flux HelmRelease that sets no values.
-	OmitEmptyValues bool
 	// HelmMissingKey reads a missing map key as Helm's engine does, with
 	// missingkey=zero, so a field read through a missing key fails the render
 	// as it fails Helm's.
@@ -202,12 +199,8 @@ func IsHelmNotes(name string) bool {
 }
 
 func newTemplateData(input RenderInput) templateData {
-	values := map[string]any{input.ComponentName: input.Values}
-	if input.OmitEmptyValues && len(input.Values) == 0 {
-		values = map[string]any{}
-	}
 	return templateData{
-		Values: values,
+		Values: map[string]any{input.ComponentName: input.Values},
 		Release: releaseData{
 			Namespace: input.Namespace,
 			Service:   "Helm",

@@ -1107,8 +1107,8 @@ render through it, and a hook kustomize does not read fails the check though
 Flux would install it. That inlines the items of an object
 whose kind ends in `List`, at any depth, and rejects an object that names no
 kind or no `metadata.name`. A deployment with no values gets a
-`HelmRelease` that sets none, so `.Values` there has no key for the
-component, as the check renders it. helm-controller reads the values as
+`HelmRelease` that sets the component key to an empty map, as the check
+renders it. helm-controller reads the values as
 JSON, so the check renders with each number as a float64, which prints a
 large whole number in exponent form and does not equal an int in `eq`. The
 check also reads a missing key as
