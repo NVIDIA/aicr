@@ -544,9 +544,14 @@ transitions:
       gh attestation verify bound to --repo GoogleCloudPlatform/k8s-aibom,
       --signer-workflow
       GoogleCloudPlatform/k8s-aibom/.github/workflows/release.yaml and
-      --source-ref refs/tags/v1.7.1: SLSA v1 provenance for the image and for
-      the chart, and the release's CycloneDX image SBOM attestation, whose
-      subject is the pinned image digest; all from source commit 8fae788. AICR
+      --source-ref refs/tags/v1.7.1, with --deny-self-hosted-runners: SLSA v1
+      provenance for the image and for the chart, and the release's CycloneDX
+      image SBOM attestation, whose subject is the pinned image digest; all
+      from source commit 8fae788, signed through the GitHub Actions OIDC issuer
+      on a GitHub-hosted runner and logged in Rekor. This meets SLSA v1 Build
+      L2 (hosted build platform, signed provenance); it does not claim L3,
+      because the signer is the release workflow itself rather than an
+      isolated reusable builder workflow. AICR
       ran it on Kind (Kubernetes v1.37.0, Helm 4.3.3) on 2026-12-19 with AICR's
       values: make k8s-aibom-test passed on a fresh 1.7.1 install (health
       check, scheduling injection, inputHash stable on a cosmetic change and
