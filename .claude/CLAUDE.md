@@ -324,7 +324,7 @@ spec:
     platform: kubeflow
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32.4"
+      value: ">= 1.33"
 ```
 
 Mixins carry only `constraints`, `componentRefs` and `requiredComponents` (components the recipe must already include) — no `criteria`, `base`, `mixins`, or `validation`. They live in `recipes/mixins/` with `kind: RecipeMixin`.

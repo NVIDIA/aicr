@@ -1208,7 +1208,7 @@ Constraints validate deployment requirements against cluster snapshots:
 ```yaml
 constraints:
   - name: K8s.server.version
-    value: ">= 1.32.4"
+    value: ">= 1.33"
   - name: OS.release.ID
     value: ubuntu
   - name: OS.release.VERSION_ID
