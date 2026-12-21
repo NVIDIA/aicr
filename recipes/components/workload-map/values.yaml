@@ -66,6 +66,8 @@ exporter:
         resources: [configurations, revisions, services]
       - apiGroups: [serving.kserve.io]
         resources: [inferenceservices, llminferenceservices]
+      - apiGroups: [slinky.slurm.net]
+        resources: [accountings, controllers, loginsets, nodesets, restapis]
       - apiGroups: [trainer.kubeflow.org]
         resources: [trainjobs]
   serviceMonitor:

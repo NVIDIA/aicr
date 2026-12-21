@@ -2185,11 +2185,12 @@ func TestMakeKartaOwnership(t *testing.T) {
 	runai.ApplyRegistryDefaults(registry.Get(runai.Name))
 
 	tests := []struct {
-		name              string
-		bundlers          []string
-		customWorkloadMap *recipe.ComponentRef
-		inventoryBinding  string
-		wantSuccess       bool
+		name             string
+		bundlers         []string
+		customComponent  *recipe.ComponentRef
+		inventoryBinding string
+		inventoryChart   string
+		wantSuccess      bool
 	}{
 		{name: "both owners"},
 		{name: "workload-map subset", bundlers: []string{"workload-map"}},
@@ -2197,7 +2198,7 @@ func TestMakeKartaOwnership(t *testing.T) {
 		{
 			name:     "runai-cluster subset with mirrored Karta chart",
 			bundlers: []string{"runai-cluster"},
-			customWorkloadMap: &recipe.ComponentRef{
+			customComponent: &recipe.ComponentRef{
 				Name: "workload-map", Type: recipe.ComponentTypeHelm,
 				Source: "https://charts.example.com", Chart: "karta", Version: workloadMap.Version,
 			},
@@ -2205,7 +2206,7 @@ func TestMakeKartaOwnership(t *testing.T) {
 		{
 			name:     "runai-cluster subset with trailing slash in Karta repository",
 			bundlers: []string{"runai-cluster"},
-			customWorkloadMap: &recipe.ComponentRef{
+			customComponent: &recipe.ComponentRef{
 				Name: "workload-map", Type: recipe.ComponentTypeHelm,
 				Source: workloadMap.Source + "/", Chart: workloadMap.Chart, Version: workloadMap.Version,
 			},
@@ -2213,27 +2214,43 @@ func TestMakeKartaOwnership(t *testing.T) {
 		{
 			name:     "runai-cluster subset with Karta under a mirrored OCI path",
 			bundlers: []string{"runai-cluster"},
-			customWorkloadMap: &recipe.ComponentRef{
+			customComponent: &recipe.ComponentRef{
 				Name: "workload-map", Type: recipe.ComponentTypeHelm,
 				Source: "oci://charts.example.com", Chart: "mirror/karta", Version: workloadMap.Version,
 			},
 		},
 		{name: "inventory-bound Workload Map", inventoryBinding: "workload-map"},
 		{name: "inventory-bound Run:ai", inventoryBinding: "runai-cluster"},
+		{name: "inventory-bound Workload Map with renamed chart", inventoryBinding: "workload-map", inventoryChart: "workload-map"},
+		{
+			name:             "Workload Map subset with renamed inventory-bound Run:ai chart",
+			bundlers:         []string{"workload-map"},
+			inventoryBinding: "runai-cluster",
+			inventoryChart:   "runai-mirror",
+		},
 		{
 			name:        "runai-cluster subset with different chart under workload-map",
 			bundlers:    []string{"runai-cluster"},
 			wantSuccess: true,
-			customWorkloadMap: &recipe.ComponentRef{
+			customComponent: &recipe.ComponentRef{
 				Name: "workload-map", Type: recipe.ComponentTypeHelm,
 				Source: workloadMap.Source, Chart: "unrelated-chart", Version: workloadMap.Version,
+			},
+		},
+		{
+			name:        "Workload Map subset with different chart under runai-cluster",
+			bundlers:    []string{"workload-map"},
+			wantSuccess: true,
+			customComponent: &recipe.ComponentRef{
+				Name: "runai-cluster", Type: recipe.ComponentTypeHelm,
+				Source: runai.Source, Chart: "unrelated-chart", Version: runai.Version,
 			},
 		},
 		{
 			name:        "runai-cluster subset with local manifest named workload-map",
 			bundlers:    []string{"runai-cluster"},
 			wantSuccess: true,
-			customWorkloadMap: &recipe.ComponentRef{
+			customComponent: &recipe.ComponentRef{
 				Name: "workload-map", Type: recipe.ComponentTypeHelm,
 				ManifestFiles: []string{"components/gpu-operator/manifests/talos-namespace.yaml"},
 			},
@@ -2258,16 +2275,16 @@ func TestMakeKartaOwnership(t *testing.T) {
 				ComponentRefs:   []recipe.ComponentRef{workloadMap, runai},
 				DeploymentOrder: []string{"workload-map", "runai-cluster"},
 			}
-			if tt.customWorkloadMap != nil {
-				result.ComponentRefs[0] = *tt.customWorkloadMap
+			if tt.customComponent != nil {
+				*result.GetComponentRef(tt.customComponent.Name) = *tt.customComponent
 			}
 			if tt.inventoryBinding != "" {
-				bindKartaChartInventory(t, result, tt.inventoryBinding)
+				bindKartaChartInventory(t, result, tt.inventoryBinding, tt.inventoryChart)
 			}
 			_, err = b.Make(t.Context(), result, t.TempDir())
 			if tt.wantSuccess {
 				if err != nil {
-					t.Errorf("Make() rejected the Run:ai subset: %v", err)
+					t.Errorf("Make() rejected the subset: %v", err)
 				}
 				return
 			}
@@ -2280,7 +2297,7 @@ func TestMakeKartaOwnership(t *testing.T) {
 	}
 }
 
-func bindKartaChartInventory(t *testing.T, result *recipe.RecipeResult, component string) {
+func bindKartaChartInventory(t *testing.T, result *recipe.RecipeResult, component, chart string) {
 	t.Helper()
 
 	ref := result.GetComponentRef(component)
@@ -2301,7 +2318,7 @@ artifacts:
   version: %s
   manifestDigest: sha256:%s
   archiveDigest: sha256:%s
-`, ref.EffectiveChart(), ref.Version, strings.Repeat("a", 64), strings.Repeat("b", 64)),
+`, cmp.Or(chart, ref.EffectiveChart()), ref.Version, strings.Repeat("a", 64), strings.Repeat("b", 64)),
 	})
 	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {

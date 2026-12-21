@@ -31,8 +31,8 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.
 		return nil, nil
 	}
 	declared := declaredUnionView(result)
-	// Match the embedded catalog's chart names across mirrors and inventory
-	// bindings, which can relocate the same chart to a different repository.
+	// Match the embedded catalog's chart names across mirrors. Inventory
+	// bindings can also change the chart name while keeping the same archive.
 	registry, err := recipe.GetComponentRegistry()
 	if err != nil {
 		return nil, []error{aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load catalog chart identities for Karta ownership")}
@@ -44,7 +44,7 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.
 		}
 		known := recipe.ComponentRef{Name: name}
 		known.ApplyRegistryDefaults(registry.Get(name))
-		if path.Base(ref.EffectiveChart()) != known.EffectiveChart() {
+		if path.Base(ref.EffectiveChart()) != known.EffectiveChart() && !hasAppliedKartaChartBinding(declared, name) {
 			return nil, nil
 		}
 		if componentDisabled(ref, cfg, componentOverrideKeys(name, declared.DataProvider())) {
@@ -53,4 +53,17 @@ func CheckWorkloadMapKartaOwnership(_ context.Context, _ string, result *recipe.
 	}
 	return nil, []error{aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 		"workload-map and runai-cluster both install kartas.run.ai; omit workload-map when Run:ai already provides Karta until shared CRD ownership is supported")}
+}
+
+func hasAppliedKartaChartBinding(result *recipe.RecipeResult, component string) bool {
+	provenance := result.Metadata.Artifacts
+	if provenance == nil {
+		return false
+	}
+	for _, applied := range provenance.Applied {
+		if applied.Chart != nil && applied.Chart.Component == component {
+			return true
+		}
+	}
+	return false
 }
