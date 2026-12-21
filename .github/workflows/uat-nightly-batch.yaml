@@ -496,12 +496,64 @@ jobs:
           # A failed `main` cell is retried once (#4552), so one transient
           # failure (a registry blip, a validator timeout) does not turn the
           # night red on a single sample. Only main: release cells are the
-          # previous-version baseline and keep single-shot behavior. Retries
-          # queue here and run after every other cell of the leg, so a retry
-          # can never push a release cell out of the dispatch window.
+          # previous-version baseline and keep single-shot behavior.
+          #
+          # The retries run right after main's last intent, before any release
+          # cell. A leg's dispatch window is about 190 minutes, and the H100
+          # cloud legs keep dispatching release cells until it closes (their
+          # last cells ended 07:22-07:34Z on 2026-12-21, past a ~07:13Z cutoff),
+          # so a retry queued behind the release cells would always find the
+          # window closed. Running it first keeps the existing rule that main is
+          # never shed for a release: under time pressure the oldest release
+          # cells drop instead, as they always have.
           retry_intents=()
           retry_cells=()
           retry_first_runs=()
+
+          # run_retries: run the queued retries and empty the queue. Each retry
+          # gets the same dispatch cutoff as any cell, so it always has a full
+          # cell budget before the drive job's timeout; with no room left, the
+          # first failure stands. The retry key ends in the original cell index,
+          # so the dashboard still reads the retry as this lane's nightly cell;
+          # the `retry-` segment is what tells it, and the report skill, that it
+          # is a retry.
+          run_retries() {
+            local i intent first_url retry_url
+            for i in "${!retry_intents[@]}"; do
+              intent="${retry_intents[$i]}"
+              first_url="$(run_url "${retry_first_runs[$i]}")"
+              if (( $(date +%s) >= deadline )); then
+                echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and the dispatch window has no room left to retry it."
+                leg_failed=1
+                continue
+              fi
+              run_cell "" "$intent" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RESERVATION}-retry-${retry_cells[$i]}"
+              retry_url="$(run_url "$CELL_RUN_ID")"
+              case "$CELL_OUTCOME" in
+                success)
+                  # Green, but never a clean pass: name the first failure so a
+                  # recurring flake stays visible.
+                  echo "::warning title=UAT passed on retry::UAT ${RESERVATION} ${intent} @ main passed on retry (${retry_url}); the first run failed (${first_url})."
+                  {
+                    echo "### UAT passed on retry"
+                    echo
+                    echo "${RESERVATION} ${intent} @ main: first run [${retry_first_runs[$i]}](${first_url}) failed, retry [${CELL_RUN_ID}](${retry_url}) passed."
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+                superseded)
+                  echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and its retry was superseded while pending (${retry_url})."
+                  leg_failed=1
+                  ;;
+                *)
+                  echo "::error::UAT ${RESERVATION} ${intent} @ main failed twice: first run ${first_url}, retry ${retry_url} (conclusion '${CELL_OUTCOME#failed:}')."
+                  leg_failed=1
+                  ;;
+              esac
+            done
+            retry_intents=()
+            retry_cells=()
+            retry_first_runs=()
+          }
 
           # Version outer-loop, intent inner-loop: `main` runs every intent
           # before any release cell, so a time-box drop always sheds the OLDEST
@@ -546,8 +598,8 @@ jobs:
                   ;;
                 failed:*)
                   if [[ -z "$ver" ]]; then
-                    # Not yet a leg failure: the retry below decides.
-                    echo "::warning::${CELL_TITLE} [intent=${intent}] finished with conclusion '${CELL_OUTCOME#failed:}'; retrying once after the remaining cells."
+                    # Not yet a leg failure: run_retries decides.
+                    echo "::warning::${CELL_TITLE} [intent=${intent}] finished with conclusion '${CELL_OUTCOME#failed:}'; retrying once after main's other intents."
                     retry_intents+=("$intent")
                     retry_cells+=("$cell")
                     retry_first_runs+=("$CELL_RUN_ID")
@@ -560,44 +612,15 @@ jobs:
                   ;;
               esac
             done
+            # Main comes first in the schedule, so this runs before any release cell.
+            if [[ -z "$ver" ]]; then
+              run_retries
+            fi
           done
 
-          # The retry key ends in the original cell index, so the dashboard
-          # still reads the retry as this lane's nightly cell; the `retry-`
-          # segment is what tells it, and the report skill, that it is a retry.
-          # It gets the same dispatch cutoff as any cell, so it always has a
-          # full cell budget before the drive job's timeout.
-          for i in "${!retry_intents[@]}"; do
-            intent="${retry_intents[$i]}"
-            first_url="$(run_url "${retry_first_runs[$i]}")"
-            if (( $(date +%s) >= deadline )); then
-              echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and the dispatch window has no room left to retry it."
-              leg_failed=1
-              continue
-            fi
-            run_cell "" "$intent" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RESERVATION}-retry-${retry_cells[$i]}"
-            retry_url="$(run_url "$CELL_RUN_ID")"
-            case "$CELL_OUTCOME" in
-              success)
-                # Green, but never a clean pass: name the first failure so a
-                # recurring flake stays visible.
-                echo "::warning title=UAT passed on retry::UAT ${RESERVATION} ${intent} @ main passed on retry (${retry_url}); the first run failed (${first_url})."
-                {
-                  echo "### UAT passed on retry"
-                  echo
-                  echo "${RESERVATION} ${intent} @ main: first run [${retry_first_runs[$i]}](${first_url}) failed, retry [${CELL_RUN_ID}](${retry_url}) passed."
-                } >> "$GITHUB_STEP_SUMMARY"
-                ;;
-              superseded)
-                echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and its retry was superseded while pending (${retry_url})."
-                leg_failed=1
-                ;;
-              *)
-                echo "::error::UAT ${RESERVATION} ${intent} @ main failed twice: first run ${first_url}, retry ${retry_url} (conclusion '${CELL_OUTCOME#failed:}')."
-                leg_failed=1
-                ;;
-            esac
-          done
+          # A cutoff reached while main was still running skips the call after
+          # main's intents above, so report any retry still queued.
+          run_retries
 
           # Rejected/inconclusive compat floors were NOT honored (their cells
           # ran above); fail the leg now that every cell has had its turn.

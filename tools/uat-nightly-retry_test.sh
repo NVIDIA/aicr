@@ -27,7 +27,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="${REPO_ROOT}/.github/workflows/uat-nightly-batch.yaml"
 STEP="Run version-matrix cells (sequential, time-boxed)"
 
-STUB_DIR="$(mktemp -d)"
+STUB_DIR="$(mktemp -d)" || { echo "FAIL: mktemp -d failed"; exit 1; }
 trap 'rm -rf "${STUB_DIR}"' EXIT
 BIN="${STUB_DIR}/bin"
 WORK="${STUB_DIR}/work"
@@ -121,7 +121,8 @@ exec /bin/date "\$@"
 STUB
 chmod +x "${BIN}"/*
 
-# One main cell and one release cell, training only.
+# One main cell and one release cell, training only; and main alone with both intents.
+SCHEDULE_MAIN_TWO='{"aws-h100":[{"aicr_version":"","intents":["training","inference"]}]}'
 SCHEDULE_TWO='{"aws-h100":[{"aicr_version":"","intents":["training"]},{"aicr_version":"v1.5.0","intents":["training"]}]}'
 
 FAILED=0
@@ -135,7 +136,7 @@ check() { # check <label> <expected> <actual>
 }
 
 # drive <outcomes> [date-seq]: run the drive script for aws-h100 with
-# SCHEDULE_TWO. A batch start of 0 and the default 5h time-box put the
+# SCHEDULE (default SCHEDULE_TWO). A batch start of 0 and the default 5h time-box put the
 # deadline at 18000, so the default date sequence leaves room for everything.
 # Reports through RC, KEYS (dispatched keys, comma-joined in order), OUT and
 # SUMMARY.
@@ -144,7 +145,7 @@ drive() {
     (
         cd "${WORK}" || exit 9
         PATH="${BIN}:${PATH}"
-        export OUTCOMES="$1" DATE_SEQ="${2:-0}" SCHEDULE="${SCHEDULE_TWO}"
+        export OUTCOMES="$1" DATE_SEQ="${2:-0}" SCHEDULE="${SCHEDULE:-${SCHEDULE_TWO}}"
         export GH_TOKEN=dummy REPO=NVIDIA/aicr REF=main RESERVATION=aws-h100
         export PREVIOUS_N=1 DEADLINE_OFFSET_HOURS=5 MAX_CELL_MINUTES=150 DRIVE_JOB_TIMEOUT_MINUTES=350
         export BATCH_START=0 COMPAT_FILE=tests/uat/compat.yaml IGNORE_FLOOR_LINES="" COMPAT_REJECTIONS_FILE=""
@@ -156,6 +157,20 @@ drive() {
 }
 nonzero() { [ "$1" -ne 0 ] && echo nonzero || echo zero; }
 
+echo "title format:"
+# The gh stub resolves runs by the title the controller builds. Render
+# uat-run.yaml's own run-name for a nightly helmfile dispatch, so a change on
+# either side fails here rather than only in a real nightly.
+RUN_NAME="$(yq -r '."run-name"' "${REPO_ROOT}/.github/workflows/uat-run.yaml")"
+RUN_NAME="${RUN_NAME//"\${{ inputs.reservation }}"/aws-h100}"
+RUN_NAME="${RUN_NAME//"\${{ inputs.intent }}"/training}"
+RUN_NAME="${RUN_NAME//"\${{ inputs.deployer != 'helmfile' && format(' [{0}]', inputs.deployer) || '' }}"/}"
+RUN_NAME="${RUN_NAME//"\${{ inputs.aicr_version || 'main' }}"/main}"
+RUN_NAME="${RUN_NAME//"\${{ inputs.dispatch_key != '' && format(' #{0}', inputs.dispatch_key) || '' }}"/ #900-1-aws-h100-retry-1}"
+drive "900-1-aws-h100-1=failure"
+check "retry title equals uat-run.yaml's run-name" "${RUN_NAME}" \
+    "$(grep '^900-1-aws-h100-retry-1|' "${DISPATCHED}" | cut -d'|' -f2)"
+
 echo "clean night:"
 drive ""
 check "all pass: leg passes"         "0" "${RC}"
@@ -164,19 +179,19 @@ check "all pass: no retry"           "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS
 echo "main fails once:"
 drive "900-1-aws-h100-1=failure"
 check "retry passes: leg passes"     "0" "${RC}"
-check "retry runs after the release cell, keyed to the main cell" \
-    "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+check "retry runs before the release cell, keyed to the main cell" \
+    "900-1-aws-h100-1,900-1-aws-h100-retry-1,900-1-aws-h100-2" "${KEYS}"
 check "retry passes: ::warning:: names both runs" "1" \
-    "$(grep -c '^::warning title=UAT passed on retry::UAT aws-h100 training @ main passed on retry (https://github.com/NVIDIA/aicr/actions/runs/1003); the first run failed (https://github.com/NVIDIA/aicr/actions/runs/1001)\.$' "${OUT}")"
+    "$(grep -c '^::warning title=UAT passed on retry::UAT aws-h100 training @ main passed on retry (https://github.com/NVIDIA/aicr/actions/runs/1002); the first run failed (https://github.com/NVIDIA/aicr/actions/runs/1001)\.$' "${OUT}")"
 check "retry passes: step summary says so" "1" "$(grep -c '^### UAT passed on retry$' "${SUMMARY}")"
 check "retry passes: no ::error::"   "0" "$(grep -c '^::error::' "${OUT}")"
 
 echo "main fails twice:"
 drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=timed_out"
 check "fails twice: leg fails"       "nonzero" "$(nonzero "${RC}")"
-check "fails twice: exactly one retry" "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+check "fails twice: exactly one retry" "900-1-aws-h100-1,900-1-aws-h100-retry-1,900-1-aws-h100-2" "${KEYS}"
 check "fails twice: ::error:: links both runs" "1" \
-    "$(grep -c '^::error::UAT aws-h100 training @ main failed twice: first run https://github.com/NVIDIA/aicr/actions/runs/1001, retry https://github.com/NVIDIA/aicr/actions/runs/1003 (conclusion .timed_out.)\.$' "${OUT}")"
+    "$(grep -c '^::error::UAT aws-h100 training @ main failed twice: first run https://github.com/NVIDIA/aicr/actions/runs/1001, retry https://github.com/NVIDIA/aicr/actions/runs/1002 (conclusion .timed_out.)\.$' "${OUT}")"
 check "fails twice: no passed-on-retry summary" "0" "$(grep -c 'passed on retry' "${SUMMARY}")"
 
 echo "retry superseded:"
@@ -185,12 +200,26 @@ check "retry superseded: leg fails"  "nonzero" "$(nonzero "${RC}")"
 check "retry superseded: ::error:: says so" "1" "$(grep -c '^::error::.*its retry was superseded while pending' "${OUT}")"
 
 echo "no room left:"
-# DRIVE_START, main cell, release cell, then the retry check lands past 18000.
-drive "900-1-aws-h100-1=failure" "0 0 0 20000"
+# DRIVE_START, main cell, then the retry check lands past 18000; the release
+# cell after it is dropped by the same cutoff.
+drive "900-1-aws-h100-1=failure" "0 0 20000"
 check "no room: leg fails"           "nonzero" "$(nonzero "${RC}")"
-check "no room: no retry dispatched" "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+check "no room: no retry dispatched" "900-1-aws-h100-1" "${KEYS}"
 check "no room: ::error:: links the failed run" "1" \
     "$(grep -c '^::error::UAT aws-h100 training @ main failed (https://github.com/NVIDIA/aicr/actions/runs/1001) and the dispatch window has no room left to retry it\.$' "${OUT}")"
+
+echo "cutoff reached during main:"
+# Main training fails, then the cutoff lands before main inference: the cell
+# loop stops early, and the queued retry must still be reported, not dropped.
+SCHEDULE="${SCHEDULE_MAIN_TWO}" drive "900-1-aws-h100-1=failure" "0 0 20000"
+check "cutoff during main: leg fails"           "nonzero" "$(nonzero "${RC}")"
+check "cutoff during main: nothing more dispatched" "900-1-aws-h100-1" "${KEYS}"
+check "cutoff during main: ::error:: reports the unretried failure" "1" \
+    "$(grep -c '^::error::UAT aws-h100 training @ main failed (https://github.com/NVIDIA/aicr/actions/runs/1001) and the dispatch window has no room left to retry it\.$' "${OUT}")"
+echo "two main intents:"
+SCHEDULE="${SCHEDULE_MAIN_TWO}" drive "900-1-aws-h100-1=failure"
+check "retry waits for main's other intent" "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+check "retry passes: leg passes"     "0" "${RC}"
 
 echo "guards (single-shot as before):"
 drive "900-1-aws-h100-2=failure"
@@ -204,7 +233,7 @@ check "main superseded: no retry"     "900-1-aws-h100-1,900-1-aws-h100-2" "${KEY
 check "main superseded: warning as before" "1" "$(grep -c '^::warning::.*was superseded while pending' "${OUT}")"
 drive "900-1-aws-h100-1=cancelled:3"
 check "main cancelled with jobs: retried like a failure" \
-    "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+    "900-1-aws-h100-1,900-1-aws-h100-retry-1,900-1-aws-h100-2" "${KEYS}"
 
 if [[ "${FAILED}" -eq 0 ]]; then
     echo "PASS: uat-nightly-batch retry"
