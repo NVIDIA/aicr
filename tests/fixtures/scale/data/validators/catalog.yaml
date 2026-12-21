@@ -76,8 +76,8 @@ scale:
     disruptiveActions:
       - operation: restart
         target: component:gpu-operator/Deployment/scale-fixture-target
-    # 90s, not the 30s a KWOK rollout usually needs: the floor condition
-    # below only holds if the replacements became ready inside this window,
+    # 90s, not the 30s a KWOK rollout usually needs: readySeconds below is
+    # written only when a pod this run watched went from not-Ready to Ready,
     # so a window sized to the typical case turns a slow runner into a
     # failed scale claim. Still well inside the entry's own 5m timeout.
     observationWindow: 90s
@@ -87,11 +87,14 @@ scale:
         componentRef: gpu-operator
         podSelector:
           app: scale-fixture-target
-      # The same pods, read as transitions rather than as bad events. It is
-      # here because a ceiling alone cannot prove the observation happened:
-      # every podLifecycle field is a counter of something going wrong, so a
-      # selector matching NOTHING reports zero of each with complete: true
-      # and satisfies any ceiling. This one is zero in exactly that case.
+      # The same pods, read as readiness rather than as bad events. It is
+      # here because a ceiling alone cannot prove the rollout did anything:
+      # every podLifecycle field counts something going wrong, and a
+      # workload that was never touched reports zero of each and satisfies
+      # any ceiling. (A selector matching nothing is already caught
+      # elsewhere: podObserver.reading returns an INCOMPLETE reading with no
+      # fields when it saw no pod, and conditions.go fails every condition
+      # on an incomplete reading.)
       - name: target-ready
         kind: readyTransition
         componentRef: gpu-operator
@@ -99,23 +102,41 @@ scale:
           app: scale-fixture-target
     passConditions:
       # A rollout restart REPLACES pods; it does not restart containers in
-      # place, so the assertion about the replacements is a ceiling: it fails
-      # if they crash-looped.
+      # place, so this ceiling cannot be exceeded by the fixture's own
+      # workload. Its job is to force the podLifecycle reading to be
+      # complete, which fails the scenario when that observation lost watch
+      # history or matched nothing.
       - observation: target-pods
         field: restarts
         value: "<= 5"
-      # The floor that makes the ceiling mean something: pods really became
-      # ready during the window, so the scenario disrupted a workload that
-      # was there rather than resolving to an empty set.
+      # The floor that makes the ceiling mean something: a pod went from
+      # not-Ready to Ready while this run watched, so the rollout really
+      # brought replacements up.
+      #
+      # readySeconds, not transitions: transitions counts a change of the
+      # Ready condition in EITHER direction (observe.go recordReady
+      # increments before the !ready return), so an old replica flipping to
+      # NotReady as the rollout deletes it would satisfy a floor on it with
+      # no replacement ever coming up. readySeconds is written only on the
+      # false-to-true edge, and is absent otherwise -- which conditions.go
+      # reports as unmet. A pod already Ready when the observer seeded it
+      # cannot set it either.
       - observation: target-ready
-        field: transitions
-        value: ">= 1"
+        field: readySeconds
+        value: ">= 0"
 
   # The scenario the conflicting-selector case runs. It declares no disruptive
   # action and no observation, so the only thing under test is that a runner
   # which never schedules is reported as never-started rather than as a
   # cluster verdict. Its timeout is short because the whole case is spent
   # waiting for a Job that will stay Pending.
+  #
+  # Deliberately unrunnable, and only usable for that case: with no
+  # passConditions the catalog and the preflight both accept it, but the
+  # runner refuses it on arrival ("the scenario declares no pass condition,
+  # so nothing it could observe would make it pass"). Pointing a schedulable
+  # runner at this entry gets an invalid-input failure, not a never-started
+  # one. Give it an observation and a condition before reusing it.
   - name: fixture-scale-probe
     description: A load-only scale scenario with no disruptive action.
     timeout: 2m

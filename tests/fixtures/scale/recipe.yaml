@@ -35,6 +35,9 @@ componentRefs:
     type: Helm
     chart: nvidia/gpu-operator
     source: https://helm.ngc.nvidia.com/nvidia
+    # Nothing on the validate path reads this pin -- the lane never renders
+    # the chart -- and nothing updates it either: Renovate does not see this
+    # file. Treat it as a placeholder, not as the registry's pin.
     version: v25.10.1
 deploymentOrder:
   - gpu-operator
