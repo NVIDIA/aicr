@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Masterminds/semver/v3"
 )
 
 // publishedSlack is how much earlier than the pinned version a candidate must
@@ -51,12 +53,13 @@ type screening struct {
 // is older than the pin, as when the pin is itself a recent patch on an older
 // line -- which is why withheld versions stay in the report for a reviewer.
 //
-// Each update type is walked highest version first: predating versions are
-// withheld until the first that is not, which is that type's offer, and every
-// version below it is dropped unexamined. With separateMultipleMajor and
-// separateMultipleMinor Renovate offers one candidate per release line, so this
-// is what turns a frozen top line back into the maintained one beneath it while
-// keeping the one-per-type shape the report has always had.
+// Each release line is walked highest version first: predating versions are
+// withheld until the first that is not, which is that line's offer, and every
+// version below it in the line is dropped unexamined. With
+// separateMultipleMajor and separateMultipleMinor Renovate offers one
+// candidate per release line, and every line is offered on its own terms: the
+// near minor is often the step to take, as when an upgrade may not skip a
+// minor (#4598).
 //
 // A version without a publish date cannot be shown to predate anything, so it
 // is offered, as it was before this screen existed, and named in undated.
@@ -64,11 +67,12 @@ func screen(l Lookup) screening {
 	s := screening{currentUndated: l.CurrentPublished.IsZero()}
 	cutoff := l.CurrentPublished.Add(-publishedSlack)
 
-	byType := map[string][]Candidate{}
+	byLine := map[string][]Candidate{}
 	for _, c := range l.Candidates {
-		byType[c.UpdateType] = append(byType[c.UpdateType], c)
+		key := releaseLine(c)
+		byLine[key] = append(byLine[key], c)
 	}
-	for _, cands := range byType {
+	for _, cands := range byLine {
 		sort.Slice(cands, func(i, j int) bool { return versionLess(cands[j].Version, cands[i].Version) })
 		for _, c := range cands {
 			dated := !s.currentUndated && !c.Published.IsZero()
@@ -88,6 +92,20 @@ func screen(l Lookup) screening {
 	sort.Slice(s.predating, func(i, j int) bool { return candidateLess(s.predating[i], s.predating[j]) })
 	sort.Slice(s.undated, func(i, j int) bool { return versionLess(s.undated[i], s.undated[j]) })
 	return s
+}
+
+// releaseLine names the line Renovate splits a candidate into: its major for a
+// major update, its major and minor otherwise. A version that is not SemVer has
+// no line to read, so its update type stands in for one.
+func releaseLine(c Candidate) string {
+	v, err := semver.NewVersion(c.Version)
+	switch {
+	case err != nil:
+		return c.UpdateType
+	case c.UpdateType == "major":
+		return fmt.Sprintf("major %d", v.Major())
+	}
+	return fmt.Sprintf("%s %d.%d", c.UpdateType, v.Major(), v.Minor())
 }
 
 // unscreened says why some offered version was not checked against the pin,

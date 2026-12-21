@@ -186,9 +186,42 @@ func TestSummaryMarkdownOmitsEmptySections(t *testing.T) {
 	if !strings.Contains(md, reviewCall) {
 		t.Errorf("an unresolved-only report needs the call to action:\n%s", md)
 	}
-	for _, unwanted := range []string{"### Behind", "### Withheld"} {
+	for _, unwanted := range []string{"### Behind", "### Withheld", "### Newer prerelease lines"} {
 		if strings.Contains(md, unwanted) {
 			t.Errorf("summary carries empty section %q:\n%s", unwanted, md)
 		}
+	}
+}
+
+// A newer prerelease line is shown, with the call to review it, even in a week
+// with nothing behind: Renovate never raises it and the digest does not count it.
+func TestSummaryMarkdownPrerelease(t *testing.T) {
+	prerelease := []PrereleaseRow{
+		{Components: []string{"grove"}, Chart: "grove-charts", Current: "v0.1.0-alpha.17", Lines: []string{"v0.2.2-beta1"}},
+		{Components: []string{"example"}, Chart: "example", Current: "v1.0.0-rc.1", Problem: "tag lookup failed: a|b"},
+	}
+	wants := []string{
+		"### Newer prerelease lines (2)",
+		"| grove-charts | grove | v0.1.0-alpha.17 | v0.2.2-beta1 |",
+		`| example | example | v1.0.0-rc.1 | not checked: tag lookup failed: a\|b |`,
+	}
+	clean := Report{SchemaVersion: schemaVersion, GeneratedAt: "2026-12-28T07:00:09Z", Summary: Summary{Tracked: 34},
+		Prerelease: prerelease}
+	drift := driftReport()
+	drift.Prerelease = prerelease
+	for name, r := range map[string]Report{"clean week": clean, "drift week": drift} {
+		md := SummaryMarkdown(r)
+		for _, want := range wants {
+			if !strings.Contains(md, want) {
+				t.Errorf("%s: summary missing %q:\n%s", name, want, md)
+			}
+		}
+	}
+	if !strings.Contains(SummaryMarkdown(clean), reviewCall) {
+		t.Error("a prerelease line alone must still call for a review")
+	}
+	if got, want := payloadText(t, clean), payloadText(t, Report{SchemaVersion: schemaVersion,
+		GeneratedAt: "2026-12-28T07:00:09Z", Summary: Summary{Tracked: 34}}); got != want {
+		t.Errorf("Slack text changed by a prerelease line:\n got %q\nwant %q", got, want)
 	}
 }

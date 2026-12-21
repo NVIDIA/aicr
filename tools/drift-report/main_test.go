@@ -70,7 +70,7 @@ func TestRunCreatesOutputDirectories(t *testing.T) {
 	summaryOut := filepath.Join(dir, "nested3", "drift-summary.md")
 
 	reg := &fakeRegistry{}
-	if err := run(testRepoRoot(t), reportPath, out, slackOut, summaryOut, Meta{}, reg.published); err != nil {
+	if err := run(testRepoRoot(t), reportPath, out, slackOut, summaryOut, Meta{}, reg.published, (&fakeTags{}).list); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 

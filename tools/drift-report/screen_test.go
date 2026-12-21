@@ -61,8 +61,48 @@ func TestScreen(t *testing.T) {
 					{Version: "v0.20.1", UpdateType: "minor", Published: mustTime(t, "2025-11-30T13:27:49Z")},
 				},
 			},
-			wantOffered:   []string{"patch v0.16.11", "minor v0.18.5"},
+			wantOffered:   []string{"patch v0.16.11", "minor v0.17.2", "minor v0.18.5"},
 			wantPredating: []string{"minor v0.20.1"},
+		},
+		{
+			// The 2026-12-21 run (#4598) offered only v1.22.0. v1.21.4 was the
+			// step to take: upstream supports one minor at a time.
+			name: "cert-manager: the near minor line is offered beside the far one",
+			lookup: Lookup{
+				Current: "v1.20.5", CurrentPublished: mustTime(t, "2026-10-28T10:36:44.952Z"),
+				Candidates: []Candidate{
+					{Version: "v1.21.4", UpdateType: "minor", Published: mustTime(t, "2026-12-17T15:36:21.124Z")},
+					{Version: "v1.22.0", UpdateType: "minor", Published: mustTime(t, "2026-12-17T17:03:36.685Z")},
+				},
+			},
+			wantOffered: []string{"minor v1.21.4", "minor v1.22.0"},
+		},
+		{
+			// The same run dropped 0.20.11, the line between the unmaintained
+			// 0.19 and the 0.21 that removes the v1beta1 API.
+			name: "kueue: patch and both minor lines are offered",
+			lookup: Lookup{
+				Current: "0.19.14", CurrentPublished: mustTime(t, "2026-11-19T11:18:46Z"),
+				Candidates: []Candidate{
+					{Version: "0.19.16", UpdateType: "patch", Published: mustTime(t, "2026-11-30T11:26:11Z")},
+					{Version: "0.20.11", UpdateType: "minor", Published: mustTime(t, "2026-12-17T11:29:57Z")},
+					{Version: "0.21.2", UpdateType: "minor", Published: mustTime(t, "2026-12-17T11:18:40Z")},
+				},
+			},
+			wantOffered: []string{"patch 0.19.16", "minor 0.20.11", "minor 0.21.2"},
+		},
+		{
+			// The 1.8.0 chart refuses an upgrade that skips a minor, so the
+			// dropped 1.7.1 was the only possible step.
+			name: "dynamo-platform: the only installable step is offered",
+			lookup: Lookup{
+				Current: "1.6.2", CurrentPublished: mustTime(t, "2026-11-05T19:47:22.351Z"),
+				Candidates: []Candidate{
+					{Version: "1.7.1", UpdateType: "minor", Published: mustTime(t, "2026-12-03T22:40:26.593Z")},
+					{Version: "1.8.0", UpdateType: "minor", Published: mustTime(t, "2026-12-18T06:25:15.032Z")},
+				},
+			},
+			wantOffered: []string{"minor 1.7.1", "minor 1.8.0"},
 		},
 		{
 			name: "agentgateway: kgateway-lineage major withheld, minor offered",
@@ -100,7 +140,7 @@ func TestScreen(t *testing.T) {
 			wantOffered: []string{"patch v0.5.34"},
 		},
 		{
-			name: "one line per type: only the highest acceptable version is offered",
+			name: "every release line is offered, smallest step first",
 			lookup: Lookup{
 				Current: "26.6.0", CurrentPublished: mustTime(t, "2026-06-06T10:14:56Z"),
 				Candidates: []Candidate{
@@ -109,12 +149,23 @@ func TestScreen(t *testing.T) {
 					{Version: "26.8.0", UpdateType: "minor", Published: mustTime(t, "2026-08-10T00:00:00Z")},
 				},
 			},
-			wantOffered: []string{"minor 26.10.1"},
+			wantOffered: []string{"minor 26.7.1", "minor 26.8.0", "minor 26.10.1"},
 		},
 		{
-			// A predating line below the offer would never have been shown, so
-			// listing it as withheld would only add noise.
-			name: "predating version below the offer is dropped, not withheld",
+			name: "major lines are separate release lines",
+			lookup: Lookup{
+				Current: "v1.4.0", CurrentPublished: mustTime(t, "2026-08-01T00:00:00Z"),
+				Candidates: []Candidate{
+					{Version: "v3.0.2", UpdateType: "major", Published: mustTime(t, "2026-10-01T00:00:00Z")},
+					{Version: "v2.5.0", UpdateType: "major", Published: mustTime(t, "2026-09-01T00:00:00Z")},
+				},
+			},
+			wantOffered: []string{"major v2.5.0", "major v3.0.2"},
+		},
+		{
+			// A lower line is offered now, so one that predates the pin is
+			// withheld on its own terms rather than hidden behind the higher offer.
+			name: "predating lower line is withheld beside the offered higher line",
 			lookup: Lookup{
 				Current: "v1.0.0", CurrentPublished: mustTime(t, "2026-08-01T00:00:00Z"),
 				Candidates: []Candidate{
@@ -122,7 +173,36 @@ func TestScreen(t *testing.T) {
 					{Version: "v1.2.0", UpdateType: "minor", Published: mustTime(t, "2026-09-01T00:00:00Z")},
 				},
 			},
-			wantOffered: []string{"minor v1.2.0"},
+			wantOffered:   []string{"minor v1.2.0"},
+			wantPredating: []string{"minor v1.1.0"},
+		},
+		{
+			// Renovate offers one version per line, but the walk must not offer
+			// two versions of one line if it ever sends more.
+			name: "within one line, the newest acceptable version is offered and older ones dropped",
+			lookup: Lookup{
+				Current: "v1.0.0", CurrentPublished: mustTime(t, "2026-08-01T00:00:00Z"),
+				Candidates: []Candidate{
+					{Version: "v1.2.3", UpdateType: "minor", Published: mustTime(t, "2025-01-01T00:00:00Z")},
+					{Version: "v1.2.1", UpdateType: "minor", Published: mustTime(t, "2026-09-01T00:00:00Z")},
+					{Version: "v1.2.0", UpdateType: "minor", Published: mustTime(t, "2026-08-15T00:00:00Z")},
+				},
+			},
+			wantOffered:   []string{"minor v1.2.1"},
+			wantPredating: []string{"minor v1.2.3"},
+		},
+		{
+			// Without SemVer there is no release line to read, so the update type
+			// is the line, as it was before lines were split.
+			name: "unparseable versions fall back to one line per update type",
+			lookup: Lookup{
+				Current: "release-a", CurrentPublished: mustTime(t, "2026-08-01T00:00:00Z"),
+				Candidates: []Candidate{
+					{Version: "release-b", UpdateType: "minor", Published: mustTime(t, "2026-09-01T00:00:00Z")},
+					{Version: "release-c", UpdateType: "minor", Published: mustTime(t, "2026-10-01T00:00:00Z")},
+				},
+			},
+			wantOffered: []string{"minor release-c"},
 		},
 		{
 			name: "undated current: nothing can be withheld, the check is reported as not run",
