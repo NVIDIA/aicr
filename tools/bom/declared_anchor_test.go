@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/componentfiles"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/fileformat"
@@ -375,7 +376,7 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 // of cfg, its registry entry, when non-nil, and that of each leaf recipe that
 // enables it, each with no Helm chart or Kustomize source and at least one
 // manifestFiles or preManifestFiles entry, keyed by the container images its
-// manifests run as renderManifestImages renders them, with the deployment's
+// manifests run as componentfiles.ContainerImages renders them, with the deployment's
 // own namespace and Flux check. The registry's deployment renders with the
 // component's values.yaml under repoRoot, as make bom-docs does, and a leaf's
 // with the values the bundler resolves for it, so none when it names no
@@ -388,7 +389,7 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 //     the files make bom-docs surveys;
 //   - a manifest cannot be read;
 //   - a leaf's values cannot be resolved;
-//   - renderManifestImages fails, as for a deployment that names no namespace.
+//   - componentfiles.ContainerImages fails, as for a deployment that names no namespace.
 func manifestPins(
 	ctx context.Context,
 	dp recipe.DataProvider,
@@ -450,7 +451,7 @@ func manifestPins(
 		if ref.Namespace != "" {
 			input.Namespace = ref.Namespace
 		}
-		images, err := renderManifestImages(name, input, contents, primary, pre)
+		images, err := componentfiles.ContainerImages(name, input, contents, primary, pre)
 		if err != nil {
 			return err
 		}
@@ -930,41 +931,17 @@ func TestManifestPins(t *testing.T) {
 		"components/op/manifests/helper.yaml":   deployment("example.com/op/helper:v1"),
 		"components/op/manifests/next.yaml":     deployment("example.com/op/operator:v2"),
 		"components/op/manifests/crd.yaml":      []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
-		"components/op/manifests/bad.yaml":      []byte("image: [unclosed\n"),
 		"components/op/manifests/chart-checked.yaml": append([]byte("{{ if ne .Chart.Name \"op\" }}{{ fail \"wrong chart\" }}{{ end }}\n"),
 			deployment("example.com/op/operator:v1")...),
 		"components/op/manifests/chart-named.yaml": deployment("example.com/op/{{ .Chart.Name }}:v1"),
-		"components/op/manifests/_workload.yaml":   deployment("example.com/op/operator:v1"),
-		"components/op/manifests/defined.yaml": append([]byte("{{- define \"op.image\" }}example.com/op/operator:v1{{ end }}\n"),
-			deployment("{{ template \"op.image\" }}")...),
 		"components/op/manifests/namespaced.yaml":  deployment("example.com/{{ .Release.Namespace }}/operator:v1"),
 		"components/op/values.yaml":                []byte("image: example.com/new/operator:v2\n"),
-		"components/op/values-off.yaml":            []byte("useNew: false\n"),
-		"components/op/manifests/unset-image.yaml": deployment("'{{ if false }}example.com/op/operator:v1{{ end }}'"),
-		"components/op/manifests/escaped.yaml":     deployment(`"\u007b\u007b .Values.op.image }}"`),
-		"components/op/manifests/pre-fails.yaml": []byte("{{ if ne .Chart.Name \"op\" }}{{ fail \"wrong chart\" }}{{ end }}\n" +
-			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n"),
-		"components/op/manifests/pre-invalid.yaml": []byte("{{ if ne .Chart.Name \"op\" }}a: [b{{ end }}\n"),
-		"components/op/manifests/pre-unset.yaml":   deployment("'{{ if eq .Chart.Name \"op\" }}example.com/op/operator:v1{{ end }}'"),
-		"components/op/manifests/pre-unnamed.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n" +
-			"{{- if eq .Chart.Name \"op\" }}\n  name: c\n{{- else }}\n  labels: {a: b}\n{{- end }}\n"),
-		"components/op/manifests/pre-hook.yaml": []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: j\n" +
-			"{{- if ne .Chart.Name \"op\" }}\n  annotations: {helm.sh/hook: post-instlal}\n{{- end }}\n" +
-			"spec:\n  template:\n    spec:\n      containers: [{name: c, image: example.com/op/operator:v1}]\n"),
 		"components/op/manifests/values-set.yaml": deployment("'{{ if .Values }}example.com/op/operator:v1" +
 			"{{ else }}example.com/op/other:v1{{ end }}'"),
-		"components/op/manifests/defaulted.yaml": deployment("'{{ if (default true .Values.op.useNew) }}" +
-			"example.com/op/new:v1{{ else }}example.com/op/operator:v1{{ end }}'"),
-		"components/op/manifests/missing-key.yaml": deployment("'{{ if .Values.op.legacy }}example.com/op/operator:v1" +
-			"{{ else }}example.com/op/operator:v1{{ end }}'"),
-		"components/op/manifests/missing-field.yaml": deployment("'{{ if .Values.op.legacy.on }}example.com/op/operator:v1" +
-			"{{ else }}example.com/op/operator:v1{{ end }}'"),
 		"components/op/manifests/templated.yaml": []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n" +
 			"    spec:\n      containers:\n{{- if .Values.op.legacy }}\n      - name: c\n" +
 			"        image: example.com/op/operator:v1\n{{- else }}\n      - name: c\n" +
 			"        image: {{ .Values.op.image }}\n{{- end }}\n"),
-		"components/op/manifests/moved.yaml": append(deployment("example.com/new/operator:v2"),
-			"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\ndata:\n  image: example.com/op/operator:v1\n"...),
 	})
 	root := writeRecipeTree(t, map[string]string{"components/op/values.yaml": "image: example.com/new/operator:v2\n"})
 	cfg := &recipe.ComponentConfig{Name: "op", Helm: recipe.HelmConfig{DefaultNamespace: "op-system"},
@@ -1020,42 +997,12 @@ func TestManifestPins(t *testing.T) {
 		{name: "manifest that is not a YAML file", leaves: []recipe.ResolvedLeaf{
 			leaf("j", manifestRef([]string{"components/op/manifests/operator.json"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "container-less pre-manifest that fails in the chart Flux packages", leaves: []recipe.ResolvedLeaf{
-			leaf("pf", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-fails.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "container-less pre-manifest that renders invalid YAML in the chart Flux packages",
-			leaves: []recipe.ResolvedLeaf{leaf("pi", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-invalid.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "pre-manifest whose image renders empty only in the chart Flux packages",
-			leaves: []recipe.ResolvedLeaf{leaf("pu", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-unset.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "extract container images from components/op/manifests/pre-unset.yaml"},
-		{name: "pre-manifest that names no object only in the chart Flux packages",
-			leaves: []recipe.ResolvedLeaf{leaf("pn", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-unnamed.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  "components/op/manifests/pre-unnamed.yaml does not read as Flux's post-renderer reads it"},
-		{name: "pre-manifest that carries a hook annotation only in the chart Flux packages",
-			leaves: []recipe.ResolvedLeaf{leaf("ph", manifestRef([]string{"components/op/manifests/operator.yaml"},
-				[]string{"components/op/manifests/pre-hook.yaml"}, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "leaf whose valuesFile is missing", leaves: []recipe.ResolvedLeaf{
 			leaf("mv", valuesRef("components/op/values-missing.yaml", "components/op/manifests/operator.yaml"))},
 			wantCode: errors.ErrCodeInternal},
-		{name: "escaped directive the local-format deployers write out as one", leaves: []recipe.ResolvedLeaf{
-			leaf("e", manifestRef([]string{"components/op/manifests/escaped.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "manifest path that leaves the manifests directory", leaves: []recipe.ResolvedLeaf{
 			leaf("m", manifestRef([]string{"components/op/manifests/../../shared/operator.yaml"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "workload in a file Flux treats as a Helm partial", leaves: []recipe.ResolvedLeaf{
-			leaf("u", manifestRef([]string{"components/op/manifests/_workload.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "manifest that defines a named template", leaves: []recipe.ResolvedLeaf{
-			leaf("d", manifestRef([]string{"components/op/manifests/defined.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "defined.yaml uses define in a template action"},
 		{name: "primary manifest that checks its chart name", leaves: []recipe.ResolvedLeaf{
 			leaf("c", manifestRef([]string{"components/op/manifests/chart-checked.yaml"}, nil, nil))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe c"}}},
@@ -1073,12 +1020,6 @@ func TestManifestPins(t *testing.T) {
 		{name: "leaf that names no valuesFile renders with no values", leaves: []recipe.ResolvedLeaf{
 			leaf("n", manifestRef([]string{"components/op/manifests/operator.yaml"}, nil, nil))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe n"}}},
-		{name: "values key a leaf with no values lacks, which Flux sets to an empty map",
-			leaves: []recipe.ResolvedLeaf{leaf("n", manifestRef([]string{"components/op/manifests/missing-key.yaml"}, nil, nil))},
-			want:   map[string][]string{"example.com/op/operator:v1": {"leaf recipe n"}}},
-		{name: "field of a values key a leaf with no values lacks, which Helm fails to render under Flux",
-			leaves:   []recipe.ResolvedLeaf{leaf("n", manifestRef([]string{"components/op/manifests/missing-field.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render the manifests of component op as Flux renders them"},
 		{name: "image chosen by whether .Values is set, which it is under Flux for a leaf with no values",
 			leaves: []recipe.ResolvedLeaf{leaf("v", manifestRef([]string{"components/op/manifests/values-set.yaml"}, nil, nil))},
 			want:   map[string][]string{"example.com/op/operator:v1": {"leaf recipe v"}}},
@@ -1086,18 +1027,12 @@ func TestManifestPins(t *testing.T) {
 			leaves: []recipe.ResolvedLeaf{leaf("w", valuesRef("components/op/values.yaml",
 				"components/op/manifests/values-set.yaml"))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe w"}}},
-		{name: "operator image chosen by an explicit false that Helm's default replaces", leaves: []recipe.ResolvedLeaf{
-			leaf("f", valuesRef("components/op/values-off.yaml", "components/op/manifests/defaulted.yaml"))},
-			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "deployment that names no namespace, whose image could depend on the one Flux picks",
 			leaves:   []recipe.ResolvedLeaf{leaf("s", noNamespace("components/op/manifests/operator.yaml"))},
 			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "uncleaned manifest path", leaves: []recipe.ResolvedLeaf{
 			leaf("u", manifestRef([]string{"./components/op/manifests/operator.yaml"}, nil, nil))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe u"}}},
-		{name: "image outside a container is not part of a deployment", leaves: []recipe.ResolvedLeaf{
-			leaf("m", manifestRef([]string{"components/op/manifests/moved.yaml"}, nil, nil))},
-			want: map[string][]string{"example.com/new/operator:v2": {"leaf recipe m"}}},
 		{name: "Helm registry entry is not a manifest deployment",
 			cfg:  &recipe.ComponentConfig{Name: "op", Helm: recipe.HelmConfig{DefaultRepository: "https://charts.example.com"}},
 			want: map[string][]string{}},
@@ -1107,18 +1042,12 @@ func TestManifestPins(t *testing.T) {
 		{name: "leaf ref whose manifests run no container is not a deployment", leaves: []recipe.ResolvedLeaf{
 			leaf("cm", manifestRef([]string{"components/op/manifests/crd.yaml"}, nil, nil))},
 			want: map[string][]string{}},
-		{name: "leaf ref whose operator image renders empty", leaves: []recipe.ResolvedLeaf{
-			leaf("ui", manifestRef([]string{"components/op/manifests/unset-image.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "the Deployment container c has no image"},
 		{name: "leaf ref with no manifests is not a deployment", leaves: []recipe.ResolvedLeaf{
 			leaf("empty", manifestRef(nil, nil, nil))},
 			want: map[string][]string{}},
 		{name: "missing manifest", leaves: []recipe.ResolvedLeaf{
 			leaf("m", manifestRef([]string{"components/op/manifests/missing.yaml"}, nil, nil))},
 			wantCode: errors.ErrCodeNotFound},
-		{name: "manifest that does not parse", leaves: []recipe.ResolvedLeaf{
-			leaf("m", manifestRef([]string{"components/op/manifests/bad.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
