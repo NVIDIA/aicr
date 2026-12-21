@@ -373,6 +373,7 @@ func TestScaleResultBoundConstants(t *testing.T) {
 		{"ScaleMaxResultEntries", ScaleMaxResultEntries},
 		{"ScaleMaxResidueEntries", ScaleMaxResidueEntries},
 		{"ScaleMaxResultFieldBytes", ScaleMaxResultFieldBytes},
+		{"ScaleMaxReplacementPodUIDs", ScaleMaxReplacementPodUIDs},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -380,6 +381,13 @@ func TestScaleResultBoundConstants(t *testing.T) {
 				t.Errorf("%s (%d) must be positive", tt.name, tt.value)
 			}
 		})
+	}
+	// The replacement UIDs are a sample of one action's pods, taken
+	// alongside a count that already says how many there were, so they are
+	// never the larger cap.
+	if ScaleMaxReplacementPodUIDs > ScaleMaxResidueEntries {
+		t.Errorf("ScaleMaxReplacementPodUIDs (%d) must not exceed ScaleMaxResidueEntries (%d)",
+			ScaleMaxReplacementPodUIDs, ScaleMaxResidueEntries)
 	}
 	// Residue is a diagnostic sample taken alongside a cleanup state that
 	// already reports that residue remains, so it is never the larger cap.

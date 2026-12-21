@@ -749,6 +749,15 @@ func TestSanitizeScaleReplacementReconcilesTheCountWithItsSample(t *testing.T) {
 			in:        &ctrf.ScaleReplacement{Count: 0, Complete: true},
 			wantCount: 0,
 		},
+		{
+			// The raise reads the sample as a set of pods. A pod that pads
+			// it with one UID repeated would otherwise have the
+			// orchestrator assert, in signed evidence, four replacements
+			// nobody observed.
+			name:      "a sample padded with repeats raises the count by one pod, not by four",
+			in:        &ctrf.ScaleReplacement{Count: 0, PodUIDs: []string{"a", "a", "a", "a"}},
+			wantCount: 1, wantUIDs: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

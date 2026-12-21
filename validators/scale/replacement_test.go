@@ -15,15 +15,20 @@
 package main
 
 import (
+	"context"
 	goruntime "runtime"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -164,6 +169,7 @@ func TestReplacementObserverLosingContinuity(t *testing.T) {
 func TestIssueActionsObservesTheReplacement(t *testing.T) {
 	c, target := newReplacementTarget(t, map[string]string{"app": "controller"},
 		runningPod("existing", map[string]string{"app": "controller"}))
+	watched := recordWatchSelectors(t, c)
 
 	issued := issueActions(c, []v1.ResolvedScaleTarget{target})
 	// Created after the action, matching the target's selector: this is the
@@ -194,6 +200,13 @@ func TestIssueActionsObservesTheReplacement(t *testing.T) {
 	if !got.Complete {
 		t.Errorf("complete = false (%q), want true", got.Detail)
 	}
+	// The fake apiserver delivers every pod in the namespace whatever the
+	// watch asked for, so the count above would be the same on an empty
+	// selector -- the one thing workloadPodSelector exists to refuse. Only
+	// the request itself says which pods this observation is of.
+	if sel := watched(); len(sel) != 1 || sel[0] != "app=controller" {
+		t.Errorf("watch selectors = %q, want one watch on the workload's own selector", sel)
+	}
 }
 
 // An action nobody could watch gets no replacement record, whether or not
@@ -214,10 +227,11 @@ func TestIssueActionsRecordsNoReplacementWithoutAWatch(t *testing.T) {
 	}{
 		{
 			// The target's pods are watchable, so the observer is started
-			// before the patch — and must be thrown away when the patch is
-			// refused, because nothing it goes on to see belongs to an
-			// action that never happened.
-			name:     "the patch failed",
+			// before the patch — and must be thrown away when the apiserver
+			// refuses it, because nothing it goes on to see belongs to an
+			// action that never happened. Only a refusal says that; see
+			// TestIssueActionsKeepsTheObserverWhenThePatchMayHaveLanded.
+			name:     "the apiserver refused the patch",
 			selector: map[string]string{"app": "controller"},
 			refs:     []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}},
 			prepare:  refuseThePatch,
@@ -247,7 +261,6 @@ func TestIssueActionsRecordsNoReplacementWithoutAWatch(t *testing.T) {
 				tt.prepare(t, c)
 			}
 
-			before := goruntime.NumGoroutine()
 			issued := issueActions(c, []v1.ResolvedScaleTarget{target})
 			records := issued.finish()
 
@@ -268,7 +281,7 @@ func TestIssueActionsRecordsNoReplacementWithoutAWatch(t *testing.T) {
 			if len(issued.watchers) != 0 {
 				t.Errorf("watchers = %d, want none left running", len(issued.watchers))
 			}
-			assertNoLingeringGoroutines(t, before)
+			assertNoLingeringWatchConsumers(t)
 		})
 	}
 }
@@ -367,6 +380,70 @@ func orphanPod(name string, labels map[string]string) *corev1.Pod {
 		Namespace: "gpu-operator", Name: name, UID: types.UID(name), Labels: labels}}
 }
 
+// A patch that fails without an answer from the apiserver may have been
+// applied. Dropping its observer would leave the record saying the run
+// touched nothing, at the one moment the observation is the only thing that
+// could say otherwise.
+func TestIssueActionsKeepsTheObserverWhenThePatchMayHaveLanded(t *testing.T) {
+	c, target := newReplacementTargetWithRefs(t, map[string]string{"app": "controller"},
+		[]recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}})
+	timeOutThePatch(t, c)
+
+	issued := issueActions(c, []v1.ResolvedScaleTarget{target})
+	if len(issued.watchers) != 1 {
+		t.Fatalf("watchers = %d, want the observer kept", len(issued.watchers))
+	}
+	records := issued.finish()
+
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1", len(records))
+	}
+	if records[0].IssuedAt != "" {
+		t.Errorf("IssuedAt = %q, want empty: the patch was never confirmed", records[0].IssuedAt)
+	}
+	r := records[0].Replacement
+	if r == nil {
+		t.Fatal("Replacement = nil: an action that may have disrupted the cluster must keep its observation")
+	}
+	if r.Complete {
+		t.Error("Complete = true: the run cannot claim a complete observation of a patch it never saw answered")
+	}
+	if r.Detail == "" {
+		t.Error("Detail is empty: the record has to say why the observation is incomplete")
+	}
+}
+
+// recordWatchSelectors captures the label selector of every pod watch the
+// run opens, and returns a reader for them.
+//
+// The fake clientset's tracker keys its watches on resource and namespace
+// and never evaluates ListOptions.LabelSelector, so a test that only checks
+// which pods arrive cannot tell a correct selector from an empty one. This
+// reads what was asked for rather than what came back.
+func recordWatchSelectors(t *testing.T, c *validators.Context) func() []string {
+	t.Helper()
+	fake, ok := c.Clientset.(*k8sfake.Clientset)
+	if !ok {
+		t.Fatalf("clientset is %T, want the fake", c.Clientset)
+	}
+	var mu sync.Mutex
+	var seen []string
+	fake.PrependWatchReactor("pods", func(a k8stesting.Action) (bool, watch.Interface, error) {
+		if w, isWatch := a.(k8stesting.WatchActionImpl); isWatch {
+			mu.Lock()
+			seen = append(seen, w.WatchRestrictions.Labels.String())
+			mu.Unlock()
+		}
+		// Not handled here: the tracker still serves the watch.
+		return false, nil, nil
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+}
+
 // refuseThePatch makes the fake cluster reject the restart patch, so the
 // action is attempted and fails after its observer has already started.
 func refuseThePatch(t *testing.T, c *validators.Context) {
@@ -377,7 +454,27 @@ func refuseThePatch(t *testing.T, c *validators.Context) {
 	}
 	fake.PrependReactor("patch", "deployments",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New(errors.ErrCodeInternal, "the apiserver refused the patch")
+			// A real APIStatus, not a bare structured error: the runner
+			// keeps the observer unless the apiserver is the one that said
+			// no, and only a status carries that.
+			return true, nil, apierrors.NewForbidden(
+				schema.GroupResource{Group: "apps", Resource: "deployments"}, "controller",
+				errors.New(errors.ErrCodeUnauthorized, "no"))
+		})
+}
+
+// timeOutThePatch makes the patch fail the way a deadline or a dropped
+// connection does: no answer from the apiserver, so the change may have
+// landed anyway.
+func timeOutThePatch(t *testing.T, c *validators.Context) {
+	t.Helper()
+	fake, ok := c.Clientset.(*k8sfake.Clientset)
+	if !ok {
+		t.Fatalf("clientset is %T, want the fake", c.Clientset)
+	}
+	fake.PrependReactor("patch", "deployments",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, context.DeadlineExceeded
 		})
 }
 
@@ -569,20 +666,30 @@ func TestIssuedActionsAbandonKeepsTheRecordItCouldNotFinish(t *testing.T) {
 	}
 }
 
-// assertNoLingeringGoroutines fails when the goroutine count has not
-// returned to before, allowing time for a stopped watch's consumer to
-// finish. A watch whose observer was dropped without being stopped shows up
-// here and nowhere else.
-func assertNoLingeringGoroutines(t *testing.T, before int) {
+// assertNoLingeringWatchConsumers fails while any watch consumer is still
+// running, allowing time for a stopped one to finish. A watch whose observer
+// was dropped without being stopped shows up here and nowhere else.
+//
+// It reads the stacks rather than runtime.NumGoroutine(). A count compared
+// against a snapshot is wrong in both directions: an unrelated goroutine
+// exiting during the poll brings the total under the snapshot and reports
+// success over a live leak, and an unrelated one starting fails a test for
+// something it did not do. Naming the function is what makes the assertion
+// about this package. The tests in this file are sequential, so a consumer
+// in the stacks is one of theirs.
+func assertNoLingeringWatchConsumers(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	buf := make([]byte, 1<<20)
 	for {
-		now := goruntime.NumGoroutine()
-		if now <= before {
+		stacks := string(buf[:goruntime.Stack(buf, true)])
+		running := strings.Count(stacks, "scale.consumePodWatch(")
+		if running == 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("goroutines = %d, want no more than the %d before the actions were issued", now, before)
+			t.Errorf("%d watch consumer(s) still running, want none: a dropped observer "+
+				"holds its watch and its goroutine for the life of the pod", running)
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

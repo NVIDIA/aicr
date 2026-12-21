@@ -103,7 +103,9 @@ therefore not the time anything spent ready, and `readySeconds >= 30` asserts
 that the workload took at least thirty seconds to come up, not that it stayed
 up for thirty. Before any Ready transition the two diverge: `unreadySeconds`
 is the elapsed run so far, and `readySeconds` is absent, which no condition
-satisfies. Prefer `transitions` where what you mean is that readiness was
+satisfies. An observation that matched no pod at all reports neither, nor
+any other field: a complete reading of zero is what a cluster that held
+looks like, and a selector that matched nothing must not say that. Prefer `transitions` where what you mean is that readiness was
 observed at all.
 
 ### Runners
@@ -155,8 +157,9 @@ the observers would otherwise report a complete observation of a period that
 ended before the effect arrived.
 
 The window is also what the action's own record is measured over. Each entry
-in the result's `actions` carries the operation, the resolved target and the
-instant the patch was accepted, and then a `replacement` saying what the run
+in the result's `actions` carries the operation, the resolved target and,
+when the apiserver accepted the patch, the instant it did, and then a
+`replacement` saying what the run
 observed of the pods that workload replaced: a count, a bounded sample of
 their UIDs, when the first appeared, whether the watch kept continuity, and a
 `detail` explaining an incomplete observation.

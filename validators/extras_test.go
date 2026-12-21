@@ -318,7 +318,7 @@ func TestEmitScaleResultShedsUIDsRatherThanLoseTheRecord(t *testing.T) {
 			t.Fatalf("Actions[%d].Replacement = nil: shedding the sample must not erase the observation", i)
 		}
 		if len(a.Replacement.PodUIDs) != 0 {
-			t.Errorf("Actions[%d].PodUIDs = %d, want none shed", i, len(a.Replacement.PodUIDs))
+			t.Errorf("Actions[%d].PodUIDs = %d, want all of them shed", i, len(a.Replacement.PodUIDs))
 		}
 		if a.Replacement.Count != defaults.ScaleMaxReplacementPodUIDs {
 			t.Errorf("Actions[%d].Count = %d, want %d: the count is the quantity and survives",

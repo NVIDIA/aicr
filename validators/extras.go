@@ -92,8 +92,8 @@ func setScaleNonce(nonce string) { scaleNonce = nonce }
 //
 // A line the orchestrator judges oversized is dropped whole, taking the
 // window, the observed load, every condition result and the cleanup state
-// with it -- and the exit code, not the record, is the verdict, so the run
-// would report a pass with no evidence behind it. Only the replacement pod
+// with it -- and a scenario that reports no record has its pass withheld,
+// so the run fails over a line it could have sent. Only the replacement pod
 // UIDs are shed to avoid that: of everything the record carries they alone
 // are a sample rather than a quantity, since the replacement count says how
 // many pods rolled and the UIDs only make that count checkable against the

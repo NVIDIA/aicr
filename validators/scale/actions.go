@@ -16,10 +16,13 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -120,9 +123,15 @@ func (a *issuedActions) finish() []ctrf.ScaleActionResult {
 // An action that fails to issue is recorded without an issue time and logged.
 // The run continues, because the remaining actions and the observations are
 // still what the scenario asked for, and a half-performed disruption that is
-// reported as such is more useful than one that aborts the measurement. Such
-// an action gets no replacement record: nothing was disrupted, so there is
-// nothing to have observed.
+// reported as such is more useful than one that aborts the measurement.
+//
+// Whether such an action keeps its replacement observer turns on whether the
+// apiserver rejected the patch. A rejected one disrupted nothing, so anything
+// the observer went on to see would belong to something else. Every other
+// failure -- a deadline, a dropped connection, a 5xx -- leaves this process
+// unable to say whether the patch landed, and there the observation is the
+// only thing that can: it is kept, and marked incomplete so the record says
+// the patch may have been applied.
 //
 // The caller must call finish() on the result once the observation window has
 // closed, which is what fills in each action's observed replacement.
@@ -164,11 +173,21 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) *issu
 		if err != nil {
 			slog.Error("failed to issue a disruptive action",
 				"operation", target.Operation, "target", record.Target, "error", err)
-			if watcher != nil {
+			switch {
+			case watcher == nil:
+			case patchWasRejected(err):
 				// Nothing was disrupted, so nothing the observer goes on to
 				// see belongs to this action.
 				watcher.stop()
 				watcher = nil
+			default:
+				// The patch may already have been applied: a deadline or a
+				// dropped connection says only that this process never read
+				// the answer. Dropping the observer here is the one moment
+				// it would have been decisive, and the record would then
+				// read as a cluster this run did not touch.
+				watcher.obs.markIncomplete(
+					"the restart patch failed without the apiserver rejecting it, so it may have been applied")
 			}
 		} else {
 			record.IssuedAt = issuedAt.UTC().Format(time.RFC3339)
@@ -180,6 +199,33 @@ func issueActions(c *validators.Context, targets []v1.ResolvedScaleTarget) *issu
 		out.records = append(out.records, record)
 	}
 	return out
+}
+
+// patchWasRejected reports whether err proves the patch never took effect.
+//
+// An allowlist, not a denylist: only an answer from the apiserver refusing
+// the request, or a refusal this runner made before sending one, says the
+// workload was not disrupted. Everything else -- a deadline, a reset
+// connection, a 5xx, an error shape added to client-go later -- means this
+// process did not read the answer, which is not the same as there being
+// none. Guessing wrong in that direction discards the observation of a
+// disruption the run really caused, in signed evidence.
+//
+// A 408 is excluded for the same reason: the apiserver timed the request
+// out, not the change.
+func patchWasRejected(err error) bool {
+	if stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) {
+		// This runner refused the operation or the kind, so nothing was
+		// ever sent.
+		return true
+	}
+	var status apierrors.APIStatus
+	if !stderrors.As(err, &status) {
+		return false
+	}
+	code := int(status.Status().Code)
+	return code >= http.StatusBadRequest && code < http.StatusInternalServerError &&
+		code != http.StatusRequestTimeout
 }
 
 // declaredNamespaces returns the namespaces of the recipe's enabled

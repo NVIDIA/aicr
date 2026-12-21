@@ -1359,13 +1359,20 @@ and the execution state are the orchestrator's.
 
 Issuing is not disrupting — a restart patch is accepted long before any pod
 rolls — so read the two separately. An action with no `replacement` at all
-was never watched: it failed to issue, or its target's pods could not be told
-apart from the namespace's. That is not the same as a `replacement` whose
+was never watched: the apiserver refused the patch, it refused to list the
+target's pods, or those pods could not be told apart from the namespace's. A
+patch that failed with no answer at all keeps its observation, marked
+incomplete, because the restart may have been applied regardless. That is not the same as a `replacement` whose
 `count` is `0`, which is an observation that the workload replaced nothing.
 A `complete: false` record lost watch history or had its window cut short, so
 a `0` in it proves nothing. Even a complete `count` is bounded by the
 scenario's observation window: a controller still rolling when the window
 closes is reported at the number seen by then.
+
+`podUIDs` is a sample and may be absent entirely. A record too large for the
+runner's single output line drops every sample to fit, so an absent
+`podUIDs` beside a non-zero `count` is a sample that was shed, not pods that
+were never observed.
 
 A scenario whose prerequisites were not met reports `skipped`, not `failed`:
 the claim was never evaluated, and a cluster that cannot run it has not

@@ -169,12 +169,25 @@ func sanitizeScaleReplacement(r *ctrf.ScaleReplacement) (clamped, droppedUIDs in
 	if r == nil {
 		return 0, 0
 	}
-	uids := r.PodUIDs
-	if over := len(uids) - defaults.ScaleMaxReplacementPodUIDs; over > 0 {
-		uids, droppedUIDs = uids[:defaults.ScaleMaxReplacementPodUIDs], over
+	// Bounded, then deduplicated, then capped, in that order. A UID names
+	// one pod, so a repeat is not a second replacement; and bounding first
+	// catches two long strings that differ only past the field cap, which
+	// would otherwise survive as distinct. Deduplicating before the cap
+	// keeps the sample as wide as it can be, and before the count below it
+	// stops a pod from inflating Count by repeating itself.
+	uids := make([]string, 0, len(r.PodUIDs))
+	seen := make(map[string]bool, len(r.PodUIDs))
+	for _, uid := range r.PodUIDs {
+		uid = boundScaleField(uid)
+		if seen[uid] {
+			droppedUIDs++
+			continue
+		}
+		seen[uid] = true
+		uids = append(uids, uid)
 	}
-	for i := range uids {
-		uids[i] = boundScaleField(uids[i])
+	if over := len(uids) - defaults.ScaleMaxReplacementPodUIDs; over > 0 {
+		uids, droppedUIDs = uids[:defaults.ScaleMaxReplacementPodUIDs], droppedUIDs+over
 	}
 	count := r.Count
 	switch {
@@ -190,6 +203,10 @@ func sanitizeScaleReplacement(r *ctrf.ScaleReplacement) (clamped, droppedUIDs in
 		// half an operator can check against the cluster: a record claiming
 		// nothing rolled while naming the pods that did is the one shape a
 		// reader cannot resolve for themselves.
+		//
+		// Safe only because uids holds distinct pods by here. Raising the
+		// count to the length of a list a pod could pad with repeats would
+		// have the orchestrator assert a replacement nobody observed.
 		count = len(uids)
 	}
 	// Rebuilt from the permitted fields rather than bounded where it lies,
