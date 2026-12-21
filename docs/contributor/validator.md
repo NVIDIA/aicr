@@ -839,7 +839,7 @@ Six sentinels exist today, with deliberately different lifecycles:
 | `##AICR-PROVENANCE##` + one space | `validators.EmitRuntimeProvenance` | `parseSentinels` (same pass) | one JSON object, decoded into `TestResult.RuntimeProvenance` (template digests and key paths) | **no**, stripped as transport | **yes**, bounded by `redact.boundRuntimeProvenance` (see [NCCL benchmark runtime provenance](#nccl-benchmark-runtime-provenance)) |
 | `##AICR-IMAGE##` + one space | `validators.EmitImage` | `parseSentinels` (same pass) | one `ctrf.PodImage` (image, digest and platform), appended to `TestResult.Images` | **no**, stripped as transport | **yes**, unaliased, up to `defaults.ValidatorMaxImageRecords` valid records |
 | `##AICR-PLATFORM##` + one space | `validators.Run`, `aiperf_entrypoint.py` | `parseSentinels` (same pass), `ctrf.ReportedPlatform` | one JSON string, the image's `os/arch`, set on that image's record | **no**, stripped as transport | **yes**, in that record |
-| `##AICR-SCALE##` + one space | `validators.EmitScaleResult` | `parseSentinels` → `parseScaleSentinel` (`pkg/validator/job/scale_result.go`) | the Job's result nonce, one space, then one JSON `ctrf.ScaleResult`, set on `TestResult.Scale` | **no**, stripped as transport | **no** — `redact` drops the whole record (PolicyVersion `v16`) |
+| `##AICR-SCALE##` + one space | `validators.EmitScaleResult` | `parseSentinels` → `parseScaleSentinel` (`pkg/validator/job/scale_result.go`) | the Job's result nonce, one space, then one JSON `ctrf.ScaleResult`, set on `TestResult.Scale` | **no**, stripped as transport | **no** — `redact` drops the whole record (PolicyVersion `v18`) |
 
 The orchestrator lists the validator container's own image first in
 `TestResult.Images`. Its digest comes from the container status `imageID` when
@@ -913,7 +913,7 @@ replacement, and `ScaleMaxResultFieldBytes` (512) per string, with every rune
 a terminal would act on replaced. `cleanup` is read as a closed set, and a
 value outside it reads as `unreadable`. The record does not survive minimal
 redaction at all: `redact` sets `TestResult.Scale` to nil, which is what
-`PolicyVersion` `v16` records — no minimal-evidence policy decides yet what of
+`PolicyVersion` `v18` records — no minimal-evidence policy decides yet what of
 a pod's account of a disruptive run may be published, and nothing reaches that
 path today because `Emit` still rejects the phase.
 
@@ -1708,16 +1708,15 @@ creates load outside the Job. `Validator.reclaimScaleLoad` runs from the
 `afterTermination` hook of the shared per-entry Job loop. That hook is gated
 on cleanup being enabled and the context still being live, so on an interrupt
 it does not run at all: the `onInterrupt` hook performs the same reclaim
-instead when cleanup is enabled, inside a **detached cleanup budget** of its
-own — the Job deletion
-shares that budget on the path that is cut short before the wait, and has
-already run under the capture budget on the path that is cut short after it.
+instead when cleanup is enabled. The reclaim takes a **fresh detached
+budget** of its own rather than the one the hook was handed, because the wait
+for the runner to leave its termination grace may consume that budget
+entirely, and a reclaim given a dead context deletes nothing — the one
+outcome an interrupted destructive run must not have.
 An interrupted destructive run still owes the operator a reading of what it
-left. The reading is recorded on the scenario's `scale.cleanup` as one of
-`clean`, `residue`, `pending` or `unreadable`, with a bounded `residue` list,
-and it never changes the scenario's verdict — what a run left behind is a fact
-about the cluster, not a judgement on the claim. A read that failed is
-`unreadable`, never `clean`. Scenarios after the interrupt are reported as not
+left. The reading is recorded on the scenario's
+`scale.cleanup`, in the states listed earlier on this page, with a bounded
+`residue` list. A read that failed is `unreadable`, never `clean`. Scenarios after the interrupt are reported as not
 run, and the partial report is persisted on its own context so it survives the
 cancellation. The check inside the pod deletes its own load too, bounded by
 `defaults.ScaleInPodCleanupTimeout` within the termination grace, but the
@@ -1939,11 +1938,16 @@ reconstructs from the run ID and the check hash those labels carry
 labels onto a name of another shape, or kept the name while dropping a label,
 is kept. The pod guard cannot stand in for the settle observation here,
 because a scale load namespace may legitimately hold no pods at all, so it is
-also guarded the way a run-scoped object is: kept, like every accepted check
-namespace, while a validator Job carrying its run ID exists — and, alone
-among namespaces, held through the settle observation below.
-Below `defaults.ValidationSweepMinAge` the pod guard does apply to it like any
-other candidate, so a namespace whose generated load is still running is kept.
+also guarded the way a run-scoped object is: kept, alone among namespaces,
+while a validator Job carrying its run ID exists — and held through the
+settle observation below. Every other check namespace keeps the
+age-and-pods guard alone; the deployment probe stamps a run ID on its
+namespace too, and a finished Job still inside its TTL would otherwise pin
+the residue the sweep exists to reclaim.
+With `--older-than` below `defaults.ValidationSweepMinAge` the pod guard
+applies to it like any other candidate, so a namespace whose load is live
+pods is kept. That load may be generated API objects the guard cannot see,
+which is why the settle observation, not the pod guard, is what protects it.
 
 The floor bounds a
 test namespace's life, not a whole `aicr validate` — the CLI uncaps the

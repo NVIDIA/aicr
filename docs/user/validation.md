@@ -1350,7 +1350,7 @@ results, the disruptive actions it issued and the cleanup state.
 one-time nonce, which only the container could read; `never-started` when an
 uninterrupted observation of the Job's pods saw none of them reach a running
 state, with the pending reason (an unschedulable selector, say) in the
-termination message; and `unknown` otherwise. The asymmetry is deliberate:
+termination message when the observer recorded one; and `unknown` otherwise. The asymmetry is deliberate:
 `never-started` says a thing did not happen, so it is claimed only from an
 observation that could not have missed it, and a broken observation always
 reads `unknown` rather than `never-started`.
@@ -1363,9 +1363,11 @@ finishes it, and `aicr sweep` reports such a namespace as terminating rather
 than acting on it — and `unreadable` when the run could not establish what
 remained, because the list, a delete or the wait failed, or the cleanup budget
 ran out first, and equally whenever no inventory was taken at all, as under
-`--no-cleanup`. The `residue` list beside the state names what remained in any
-state but `clean`, deletions still in flight included. Not knowing is never
-reported as nothing. The cleanup state never changes a
+`--no-cleanup`. In the `residue` and `pending` states the `residue` list
+beside the state names what remained, deletions still in flight included. An
+`unreadable` record may carry no list at all, even where an inventory was
+begun: that is the state saying nothing could be established, never that
+nothing remains. Not knowing is never reported as nothing. The cleanup state never changes a
 verdict: what a run left behind is a fact about the cluster, not a judgement
 on the claim.
 

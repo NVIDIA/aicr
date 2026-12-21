@@ -130,11 +130,9 @@ func ScaleJobNameProblem(check string) string {
 //     (https://github.com/NVIDIA/aicr/issues/3253), and AICR_SNAPSHOT_PATH is
 //     set to the empty string, which validators.LoadContext reads as the
 //     declared no-snapshot mode rather than as a missing file.
-//   - No AICR_NODE_SELECTOR or AICR_TOLERATIONS. A scale run rejects the
-//     validator node selector outright; tolerations it cannot reject, because
-//     Validator.New defaults them to tolerate-all and a non-empty value
-//     therefore does not say the caller set one, so they are dropped here.
-//     Neither must reach the generated load.
+//   - No AICR_NODE_SELECTOR or AICR_TOLERATIONS: neither may reach the
+//     generated load. Which of them an orchestrator rejects, rather than
+//     drops, is that orchestrator's own rule, not this plan's.
 //   - opts.RunnerNodeSelector becomes a REQUIRED node affinity on the runner
 //     pod, replacing the prefer-CPU default. It is a placement constraint on
 //     the orchestrator pod alone.

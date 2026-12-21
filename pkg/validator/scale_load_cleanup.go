@@ -125,10 +125,9 @@ func (v *Validator) reclaimScaleLoad(
 // A read that failed is unreadable rather than clean: not knowing is the one
 // thing a cleanup state must never report as nothing. Namespaces still
 // terminating are pending, because their deletion was accepted and the
-// control plane will finish it; `aicr sweep` reports such a namespace as
-// terminating rather than acting on it. A labeled namespace whose name this run does not
-// derive is residue: the run did not delete it and will not, so it is left
-// for a person to look at.
+// control plane will finish it. A labeled namespace whose name this run does
+// not derive is residue: the run did not delete it and will not, so it is
+// left for a person to look at.
 func scaleCleanupState(res runNamespaceCleanup, err error) (string, []string) {
 	switch {
 	case err != nil:
