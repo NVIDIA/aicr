@@ -475,9 +475,11 @@ checks. This workflow force-re-enables that depType under
 `RENOVATE_DRY_RUN=full`, so Renovate can report drift without ever pushing a
 branch or opening a PR.
 
-Each run posts a digest to Slack and the job summary, and uploads a
-`drift-report` artifact (`drift-report.json` plus the raw Renovate report)
-retained for 90 days — long enough to review weeks after the Monday post. A
+Each run posts a one-line digest to Slack, counts only, with a `details` link
+to the run. The run's job summary carries the same headline, the call to review
+and a table each of the charts behind, withheld and unresolved. The run also
+uploads a `drift-report` artifact (`drift-report.json` plus the raw Renovate
+report) retained for 90 days — long enough to review weeks after the Monday post. A
 manual `workflow_dispatch` run has Slack posting off by default so it can be
 validated silently, and a same-repo PR touching the drift surface also runs
 the report against its own branch, always without posting.
@@ -617,14 +619,15 @@ including fixtures. The reminder never approves anything itself.
 the `SLACK_SERVICE` webhook when a scheduled run on `main` of a watched
 workflow fails. Most scheduled workflows report their result as their last
 step, so a run that fails earlier, times out or never starts would otherwise
-post nothing, and a failed week would look like a quiet one. The message names
-the workflow, gives the run's conclusion and links the run. A run that would
-post still posts when a lookup it needs fails. If the decide step fails or
-times out, the message says the notifier could not tell why the run ended. It
-posts through the same webhook as the workflows it watches, so it cannot
-report a webhook that Slack rejects. A watched run that fails for that reason,
-such as the UAT Status Dashboard's 11:00 UTC run, and the notifier's message
-about it both fail, and the failure shows only as failed runs in Actions.
+post nothing, and a failed week would look like a quiet one. The message is one
+line that names the workflow, gives the run's conclusion unless it is a plain
+`failure`, and links the run. A run that would post still posts when a lookup
+it needs fails. If the decide step fails or times out, the message says the
+notifier could not tell why the run ended. It posts through the same webhook as
+the workflows it watches, so it cannot report a webhook that Slack rejects. A
+watched run that fails for that reason, such as the UAT Status Dashboard's
+11:00 UTC run, and the notifier's message about it both fail, and the failure
+shows only as failed runs in Actions.
 
 It posts on `failure`, `timed_out` and `startup_failure`. GitHub concludes a
 run whose job exceeded its `timeout-minutes` as `cancelled`, so for a
@@ -695,17 +698,20 @@ the receipt is found, so a change since the runs were listed posts. A previous
 run that timed out, or that a dispatched run replaced, posted whatever the run
 before it was, so that run is not read. If a lookup of why the previous run was
 cancelled fails, or the notifier runs cannot be listed, the next failure posts.
-A message ends with "If the next scheduled run also fails by the end of
-2026-06-30 (UTC), this message may stand for it, and it may not post. This
-message stands for no later run if this run is re-run first or the notifier
-cannot confirm it." only when the next failure would stay quiet once the
-notifier confirms this message. It says "may" because the next run reads this
-one only once it completed and while it was created less than two days earlier,
-which a long or overlapping run may miss. A re-run or a missing receipt keeps
+The notifier run's job summary repeats the posted message. It adds "If the next
+scheduled run also fails by the end of 2026-06-30 (UTC), this message may stand
+for it, and it may not post. This message stands for no later run if this run
+is re-run first or the notifier cannot confirm it." only when the next failure
+would stay quiet once the notifier confirms this message. It says "may" because
+the next run reads this one only once it completed and while it was created
+less than two days earlier, which a long or overlapping run may miss. A re-run or a missing receipt keeps
 this message from standing for the next run, which may still stay quiet by
 another rule, such as a plain failure of Rekor Monitor. The date is the UTC date
 this run completed, which the rule compares, not the date the message arrives.
-Without that line, the next failure the same day may post again.
+Without that line, the next failure the same day may post again. The line stays
+out of Slack, so the channel does not say when a later failure may stay quiet.
+Such a failure shows in Actions as a notifier run whose `Held by an earlier
+message` step ran.
 
 When you add or rename a scheduled workflow,
 `TestScheduledRunNotifyCoversEveryScheduledWorkflow` in `tests/releasepolicy`

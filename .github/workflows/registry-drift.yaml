@@ -18,7 +18,8 @@
 # the custom manager in .github/renovate.json5 but disabled there, so the weekday
 # PR run never touches them. This job re-enables exactly that depType under
 # RENOVATE_DRY_RUN=full — Renovate cannot push a branch at all — and turns the
-# resulting report into a Slack digest plus a machine-readable artifact for the
+# resulting report into a one-line Slack digest linking this run, a job summary
+# with the per-chart tables, and a machine-readable artifact for the
 # aicr-reviewing-component-drift skill.
 #
 # Why no PRs: an AICR component bump can rename a values path that
@@ -244,9 +245,13 @@ jobs:
             -renovate-report /tmp/drift-report-raw.json \
             -out drift-report.json \
             -slack-out slack-payload.json \
+            -summary-out drift-summary.md \
             -run-url "${SERVER}/${REPO}/actions/runs/${RUN_ID}" \
             -commit "${SHA}" \
             -generated-at "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          # The Slack line links this run, so its summary carries the
+          # per-chart tables and the call to action.
+          cat drift-summary.md >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload the report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -271,14 +276,7 @@ jobs:
           POST_SLACK: ${{ github.event_name == 'schedule' || inputs.post_slack }}
         run: |
           set -euo pipefail
-          MESSAGE=$(python3 -c 'import json,sys; print(json.load(open("slack-payload.json"))["text"])')
-          echo "${MESSAGE}"
-          {
-            echo '## Registry chart drift'
-            echo '```'
-            echo "${MESSAGE}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import json,sys; print(json.load(open("slack-payload.json"))["text"])'
 
           if [[ "${POST_SLACK}" != "true" ]]; then
             echo "Slack post disabled for this run (POST_SLACK=${POST_SLACK}); skipping"

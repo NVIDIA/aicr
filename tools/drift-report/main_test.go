@@ -16,8 +16,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,9 +52,10 @@ const runFixtureReport = `{
   }
 }`
 
-// TestRunCreatesOutputDirectories confirms the write path creates -out and
-// -slack-out's parent directories on demand. The Makefile target's own
-// defaults (dist/drift-report.json, dist/slack-payload.json) point at a
+// TestRunCreatesOutputDirectories confirms the write path creates the parent
+// directories of -out, -slack-out and -summary-out on demand. The Makefile
+// target's own defaults (dist/drift-report.json, dist/slack-payload.json,
+// dist/drift-summary.md) point at a
 // gitignored directory absent from a clean checkout, so run must not assume
 // the parent exists.
 func TestRunCreatesOutputDirectories(t *testing.T) {
@@ -64,9 +67,10 @@ func TestRunCreatesOutputDirectories(t *testing.T) {
 
 	out := filepath.Join(dir, "nested", "drift-report.json")
 	slackOut := filepath.Join(dir, "nested2", "slack-payload.json")
+	summaryOut := filepath.Join(dir, "nested3", "drift-summary.md")
 
 	reg := &fakeRegistry{}
-	if err := run(testRepoRoot(t), reportPath, out, slackOut, Meta{}, reg.published); err != nil {
+	if err := run(testRepoRoot(t), reportPath, out, slackOut, summaryOut, Meta{}, reg.published); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 
@@ -112,5 +116,13 @@ func TestRunCreatesOutputDirectories(t *testing.T) {
 	}
 	if payload.Text == "" {
 		t.Error("-slack-out text is empty")
+	}
+
+	summary, err := os.ReadFile(summaryOut) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatalf("read -summary-out: %v", err)
+	}
+	if !strings.Contains(string(summary), fmt.Sprintf("### Unresolved (%d)", wantUnresolved)) {
+		t.Errorf("-summary-out lacks the unresolved table:\n%s", summary)
 	}
 }

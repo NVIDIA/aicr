@@ -15,6 +15,7 @@
 package releasepolicy
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -1747,12 +1748,15 @@ func TestScheduledRunNotifyDecision(t *testing.T) {
 
 // TestScheduledRunNotifyPayload runs the post step against a fake curl. The
 // payload is built with jq and escapes Slack markup, so a workflow name or
-// detail carrying JSON or Slack syntax still produces one plain message.
+// detail carrying JSON or Slack syntax still produces one plain message. The
+// message is one line linking the failed run, and the note goes to the job
+// summary.
 func TestScheduledRunNotifyPayload(t *testing.T) {
 	t.Parallel()
 	step := notifyStep(t, "Post to Slack")
 	script := stringValue(t, step, "run")
 	const runURL = "https://github.com/NVIDIA/aicr/actions/runs/1"
+	const link = " · <" + runURL + "|run>"
 	note := quietNote("2026-06-30")
 	tests := []struct {
 		name       string
@@ -1762,36 +1766,37 @@ func TestScheduledRunNotifyPayload(t *testing.T) {
 		detail     string
 		note       string
 		want       string
+		// wantNote is the note the job summary carries, empty for none.
+		wantNote string
 	}{
 		{name: "failure", workflow: "BOM Refresh", conclusion: "failure", decided: "success",
-			want: "Scheduled run of BOM Refresh failed (failure)\n" + runURL},
+			want: "Scheduled run of BOM Refresh failed" + link},
 		{name: "with note", workflow: "BOM Refresh", conclusion: "failure", decided: "success", note: note,
-			want: "Scheduled run of BOM Refresh failed (failure)\n" + runURL + "\n" + note},
+			want: "Scheduled run of BOM Refresh failed" + link, wantNote: note},
 		{name: "startup failure", workflow: "Rekor Monitor", conclusion: "startup_failure", decided: "success",
-			want: "Scheduled run of Rekor Monitor failed (startup_failure)\n" + runURL},
+			want: "Scheduled run of Rekor Monitor failed (startup_failure)" + link},
 		{name: "timed out", workflow: "BOM Refresh", conclusion: "timed_out", decided: "success",
-			want: "Scheduled run of BOM Refresh failed (timed_out)\n" + runURL},
+			want: "Scheduled run of BOM Refresh failed (timed_out)" + link},
 		{name: "timeout", workflow: "GPU Smoke Test (nvkind + L40G)", conclusion: "cancelled", decided: "success",
 			detail: "a job exceeded its timeout", note: note,
-			want: "Scheduled run of GPU Smoke Test (nvkind + L40G) failed (cancelled, a job exceeded its timeout)\n" +
-				runURL + "\n" + note},
+			want:     "Scheduled run of GPU Smoke Test (nvkind + L40G) failed (cancelled, a job exceeded its timeout)" + link,
+			wantNote: note},
 		{name: "unreadable reason", workflow: "BOM Refresh", conclusion: "cancelled", decided: "success",
 			detail: "the reason for the cancel could not be read",
-			want:   "Scheduled run of BOM Refresh failed (cancelled, the reason for the cancel could not be read)\n" + runURL},
+			want:   "Scheduled run of BOM Refresh failed (cancelled, the reason for the cancel could not be read)" + link},
 		{name: "decide step failed", workflow: "BOM Refresh", conclusion: "cancelled", decided: "failure", note: note,
-			want: "Scheduled run of BOM Refresh failed (cancelled, the notifier could not tell why the run ended)\n" + runURL},
+			want: "Scheduled run of BOM Refresh failed (cancelled, the notifier could not tell why the run ended)" + link},
 		{name: "decide step failed on a failure", workflow: "BOM Refresh", conclusion: "failure", decided: "failure",
-			want: "Scheduled run of BOM Refresh failed (failure, the notifier could not tell why the run ended)\n" + runURL},
+			want: "Scheduled run of BOM Refresh failed (the notifier could not tell why the run ended)" + link},
 		{name: "slack markup in detail", workflow: "BOM Refresh", conclusion: "cancelled", decided: "success",
 			detail: "<!channel> R&D <https://example.com|job>",
-			want: "Scheduled run of BOM Refresh failed (cancelled, &lt;!channel&gt; R&amp;D &lt;https://example.com|job&gt;)\n" +
-				runURL},
+			want:   "Scheduled run of BOM Refresh failed (cancelled, &lt;!channel&gt; R&amp;D &lt;https://example.com|job&gt;)" + link},
 		{name: "quotes", workflow: `Bob's "nightly" scan`, conclusion: "failure", decided: "success",
-			want: `Scheduled run of Bob's "nightly" scan failed (failure)` + "\n" + runURL},
+			want: `Scheduled run of Bob's "nightly" scan failed` + link},
 		{name: "newline and braces", workflow: "Scan\n{\"text\": \"forged\"}", conclusion: "failure", decided: "success",
-			want: "Scheduled run of Scan\n{\"text\": \"forged\"} failed (failure)\n" + runURL},
+			want: "Scheduled run of Scan\n{\"text\": \"forged\"} failed" + link},
 		{name: "slack markup", workflow: "<!channel> R&D <https://example.com|scan>", conclusion: "failure", decided: "success",
-			want: "Scheduled run of &lt;!channel&gt; R&amp;D &lt;https://example.com|scan&gt; failed (failure)\n" + runURL},
+			want: "Scheduled run of &lt;!channel&gt; R&amp;D &lt;https://example.com|scan&gt; failed" + link},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1800,9 +1805,10 @@ func TestScheduledRunNotifyPayload(t *testing.T) {
 			posted := filepath.Join(dir, "posted")
 			lastArg := filepath.Join(dir, "last-arg")
 			headers := filepath.Join(dir, "headers")
+			summary := filepath.Join(dir, "summary")
 			_, log, err := runStep(t, script, dir, "PATH="+fakeBin(t, "curl", fakeSlackCurl),
 				"POSTED="+posted, "HEADERS="+headers, "LAST_ARG="+lastArg, "SLACK_SERVICE=T000/B000/XXXX",
-				"SLACK_STATUS=200", "SLACK_BODY=ok", "SLACK_EXIT=0",
+				"SLACK_STATUS=200", "SLACK_BODY=ok", "SLACK_EXIT=0", "GITHUB_STEP_SUMMARY="+summary,
 				"WORKFLOW="+tt.workflow, "CONCLUSION="+tt.conclusion, "RUN_URL="+runURL,
 				"DECIDED="+tt.decided, "DETAIL="+tt.detail, "NOTE="+tt.note)
 			if err != nil {
@@ -1821,27 +1827,47 @@ func TestScheduledRunNotifyPayload(t *testing.T) {
 			if !sentJSON {
 				t.Errorf("sent headers %q, want Content-Type: application/json", sent)
 			}
-			var payload map[string]string
-			data := readFileAt(t, posted)
-			if err := json.Unmarshal(data, &payload); err != nil {
-				t.Fatalf("posted invalid JSON %q: %v", data, err)
+			var payload struct {
+				Text        string `json:"text"`
+				UnfurlLinks *bool  `json:"unfurl_links"`
+				UnfurlMedia *bool  `json:"unfurl_media"`
 			}
-			if len(payload) != 1 || payload["text"] != tt.want {
-				t.Errorf("posted %q, want only text %q", data, tt.want)
+			data := readFileAt(t, posted)
+			decoder := json.NewDecoder(bytes.NewReader(data))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&payload); err != nil {
+				t.Fatalf("posted %q, want only text, unfurl_links and unfurl_media: %v", data, err)
+			}
+			if payload.Text != tt.want {
+				t.Errorf("posted text %q, want %q", payload.Text, tt.want)
+			}
+			if payload.UnfurlLinks == nil || *payload.UnfurlLinks || payload.UnfurlMedia == nil || *payload.UnfurlMedia {
+				t.Errorf("posted %q, want link previews off", data)
+			}
+			wantSummary := "## Posted to Slack\n\n~~~\n" + tt.want + "\n~~~\n"
+			if tt.wantNote != "" {
+				wantSummary += "\n" + tt.wantNote + "\n"
+			}
+			if got := string(readFileAt(t, summary)); got != wantSummary {
+				t.Errorf("job summary = %q, want %q", got, wantSummary)
 			}
 		})
 	}
 
 	dir := t.TempDir()
 	lastArg := filepath.Join(dir, "last-arg")
+	summary := filepath.Join(dir, "summary")
 	_, log, err := runStep(t, script, dir, "PATH="+fakeBin(t, "curl", fakeSlackCurl),
-		"POSTED="+filepath.Join(dir, "posted"), "LAST_ARG="+lastArg, "SLACK_SERVICE=",
+		"POSTED="+filepath.Join(dir, "posted"), "LAST_ARG="+lastArg, "SLACK_SERVICE=", "GITHUB_STEP_SUMMARY="+summary,
 		"WORKFLOW=BOM Refresh", "CONCLUSION=failure", "RUN_URL="+runURL, "DECIDED=success", "DETAIL=", "NOTE=")
 	if err == nil {
 		t.Errorf("the post step must fail when SLACK_SERVICE is empty\n%s", log)
 	}
 	if _, statErr := os.Stat(lastArg); statErr == nil {
 		t.Errorf("called curl with an empty SLACK_SERVICE, want no call\n%s", log)
+	}
+	if _, statErr := os.Stat(summary); statErr == nil {
+		t.Errorf("wrote a job summary for a message that was not posted\n%s", log)
 	}
 }
 
@@ -1914,10 +1940,15 @@ func TestScheduledRunNotifySlackAcceptance(t *testing.T) {
 				"POSTED="+filepath.Join(dir, "posted"), "HEADERS="+filepath.Join(dir, "headers"),
 				"LAST_ARG="+filepath.Join(dir, "last-arg"), "SLACK_SERVICE=T000/B000/XXXX",
 				"SLACK_STATUS="+tt.status, "SLACK_BODY="+tt.body, "SLACK_EXIT="+cmp.Or(tt.exit, "0"),
+				"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "summary"),
 				"WORKFLOW=BOM Refresh", "CONCLUSION=failure", "RUN_URL=https://github.com/NVIDIA/aicr/actions/runs/1",
 				"DECIDED=success", "DETAIL=", "NOTE=")
 			if (err != nil) != tt.wantErr {
 				t.Errorf("post step error = %v, wantErr %v\n%s", err, tt.wantErr, log)
+			}
+			// A summary claims the message was posted.
+			if _, statErr := os.Stat(filepath.Join(dir, "summary")); (statErr == nil) == tt.wantErr {
+				t.Errorf("job summary written = %v, want %v\n%s", statErr == nil, !tt.wantErr, log)
 			}
 		})
 	}
