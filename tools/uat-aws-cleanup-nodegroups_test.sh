@@ -156,11 +156,19 @@ check "still present at the deadline: ::warning:: names it" "1" \
     "$(grep -c '^::warning::nodegroups: aicr-uat-7-system on aicr-uat-7 still present' "${OUT}")"
 # Only ResourceNotFoundException means deleted: a throttled describe must not
 # end the wait with a false "deleted".
-LIST_STUB="ok:aicr-uat-7-system" DESCRIBE_LIVE=throttled TIMEOUT=0 run_helper aicr-uat-7
+LIST_STUB="ok:aicr-uat-7-system" DESCRIBE_LIVE=throttled TIMEOUT=1 run_helper aicr-uat-7
+check "describe throttled: the describe ran" "nonzero" "$( [ "$(calls describe-nodegroup)" -gt 0 ] && echo nonzero || echo zero)"
 check "describe throttled: exits 0"            "0" "${RC}"
 check "describe throttled: not reported deleted" "0" "$(grep -c 'deleted' "${OUT}")"
 check "describe throttled: ::warning:: names it as still present" "1" \
     "$(grep -c '^::warning::nodegroups: aicr-uat-7-system on aicr-uat-7 still present' "${OUT}")"
+
+# The deadline is checked before every call: once it has passed, no further
+# describe starts, however many groups are still pending.
+LIST_STUB="ok:aicr-uat-7-system aicr-uat-7-gpu-worker" DESCRIBE_LIVE=forever TIMEOUT=0 run_helper aicr-uat-7
+check "past the deadline: no describe starts"  "0" "$(calls describe-nodegroup)"
+check "past the deadline: both still reported" "1" \
+    "$(grep -c '^::warning::nodegroups: aicr-uat-7-system aicr-uat-7-gpu-worker on aicr-uat-7 still present' "${OUT}")"
 
 if [[ "${FAILED}" -eq 0 ]]; then
     echo "PASS: uat-aws-cleanup-nodegroups"

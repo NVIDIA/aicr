@@ -60,8 +60,8 @@ NODEGROUP_POLL_INTERVAL="${NODEGROUP_POLL_INTERVAL:-20}"
 # Per-call bounds. The deadline is checked between calls, so a slow request can
 # still hold the wait past it. These cap each attempt at 10s to connect and 30s
 # to read, down from the CLI's 60s defaults. The CLI makes up to 3 attempts per
-# call, so one call can still overrun by about 2 minutes. This is best-effort
-# cleanup, so that residual overrun is accepted.
+# call, so the call in flight at the deadline can still overrun it by about 2
+# minutes. This is best-effort cleanup, so that residual overrun is accepted.
 AWS_CALL_OPTS=(--cli-connect-timeout 10 --cli-read-timeout 30)
 
 echo "nodegroups: listing node groups still attached to ${CLUSTER}"
@@ -92,6 +92,13 @@ deadline=$(( SECONDS + NODEGROUP_DELETE_TIMEOUT ))
 while (( ${#pending[@]} > 0 )); do
   still=()
   for ng in "${pending[@]}"; do
+    # Checked before every call, not once per pass, so once the deadline has
+    # passed no further request starts; the overrun is at most the one call
+    # already in flight.
+    if (( SECONDS >= deadline )); then
+      still+=("${ng}")
+      continue
+    fi
     # Gone only on ResourceNotFoundException. Any other failure (throttling,
     # expired credentials) proves nothing, so keep waiting on that group.
     if ! err="$(aws eks describe-nodegroup --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
