@@ -483,8 +483,11 @@ jobs:
             njobs=$(gh api "repos/${REPO}/actions/runs/${CELL_RUN_ID}/jobs" --jq '.total_count' 2>/dev/null || echo "")
             CELL_HEAD_SHA=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json headSha --jq '.headSha' 2>/dev/null || echo "")
             # CELL_CONFIRMED_FAILURE is set only when the API proved the run
-            # failed. An unreadable conclusion or job count proves nothing: the
-            # run may have passed or been superseded, so it is never retried.
+            # failed. failure, timed_out and startup_failure prove it on their
+            # own; the job count matters only for cancelled, where zero jobs
+            # means the lease superseded the run before it started. An
+            # unreadable conclusion, or a cancelled run with an unreadable job
+            # count, proves nothing, so it is never retried.
             CELL_CONFIRMED_FAILURE=""
             if [[ "$conclusion" == "cancelled" && "$njobs" == "0" ]]; then
               # Benign: the single-slot reservation lease dropped a pending run.

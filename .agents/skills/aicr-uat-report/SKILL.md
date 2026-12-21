@@ -127,7 +127,9 @@ annotation failed to post, or the run predates it), read the names from the
 last failed-validator block in `readiness-gate.log`.
 
 A retry that went green the same night (same combo, later timestamp,
-success) downgrades the earlier failure to a flake. The nightly batch retries
+success) on the same commit downgrades the earlier failure to a flake. Runs
+build the moving `main` branch, so compare `headSha` first: a green rerun on a
+newer commit may have passed on a fix. The nightly batch retries
 a failed `main` cell once by itself; that run's dispatch key ends in
 `-retry-<cell>`. The script counts a pass on it in the `Passed on retry`
 column and lists it under "Passed on retry", never as a clean pass. It calls
