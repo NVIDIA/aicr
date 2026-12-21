@@ -4005,6 +4005,102 @@ aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
 
 ---
 
+### aicr assess
+
+> **Preview.** The command and the `ImageAssessment` document it writes may change.
+
+Assess the container images a resolved recipe deploys against scan results you
+supply. `aicr assess` runs no scanner: scan each image with your own tool,
+vulnerability database and registry credentials, then pass the results with
+`--scan-results`. The report lists, for each image:
+
+- the components that deploy it and how: a chart or manifest document (its
+  kind, name and Helm hook, such as a `pre-delete` Job), an image an operator
+  launches at run time (declared in `images.yaml`), or a driver an operator
+  builds on each node
+- the platforms the recipe's nodes need
+- its digest and where the digest came from: the reference, a registry lookup,
+  or a scan result
+- the platforms the digest publishes
+- the scan results matched to it, with their findings
+
+Images are discovered as [`aicr mirror list`](#aicr-mirror-list) discovers
+them.
+
+**Required platforms.** A component the registry places only on accelerated
+nodes needs the accelerator's architecture (Grace-based accelerators are
+`arm64`, the rest `amd64`). One placed only on system nodes needs
+`linux/amd64`, and one with both placements, neither, or no registry entry
+needs both. An accelerator that names no architecture, such as `any`, leaves
+the component incomplete until `--image-platform` sets the platforms.
+`--image-platform` replaces the derived set for every component.
+
+**Digests.** A reference that carries a digest keeps it. Unless `--offline`,
+the image's registry is asked for the digest the tag points at, and for the
+platforms that digest publishes, with the credentials your Docker or Podman
+configuration holds. For a multi-platform image the digest is the image
+index's. A lookup that fails is recorded on its image and does not stop the
+run.
+
+**Scan results.** Each file is one Grype JSON result (`grype <image> -o json`)
+for one image platform. `--scan-results` takes files and directories; a
+directory's `*.json` files are read in name order, without descending. A file
+is refused when it exceeds 128 MiB, does not decode, scans anything but a
+container image, or names no image digest. A scan matches every recipe image
+whose index or platform manifest digest it records. A scan that matches none
+of them is matched to an image without a digest whose reference it was given,
+and the image takes the digest the scan records (`digestSource: scan`, as the
+registry served it when scanned). Matches the scanner suppressed stay in the
+report with their reasons. Results from two scanners for one image stay
+separate.
+
+**Exit codes.** The report is written in full first. The command then exits
+`6` when coverage is incomplete, and the error names what is missing:
+
+- an image without a digest
+- an image missing a required platform, or whose platforms were not checked
+- a component whose images could not all be discovered, such as a chart that
+  failed to render
+- with `--scan-results`, a required image platform that no scan covers
+
+A scan that matches no recipe image is listed under `unmatchedScans` and does
+not change the exit code.
+
+**Synopsis:**
+```text
+aicr assess --recipe <recipe> [flags]
+```
+
+**Flags:**
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--recipe` | `-r` | string | | Path/URI to a previously generated recipe. Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (`cm://namespace/name`). Required. |
+| `--scan-results` | | string[] | | Grype JSON scan result file, or a directory of them. Repeatable. |
+| `--image-platform` | | string[] | | Platform every image must publish, such as `linux/arm64`, replacing the platforms derived from the recipe. Repeatable, or comma-separated. |
+| `--offline` | | bool | false | Make no registry request. Digests come only from image references and scan results, and no platform is checked. |
+| `--data` | | string | | External data directory to overlay on embedded data (see [External Data](#external-data-directory)). |
+| `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
+| `--with` | | string[] | | Compose catalogs by graph union (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
+| `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON) |
+| `--kubeconfig` | `-k` | string | ~/.kube/config | Path to kubeconfig file (overrides `KUBECONFIG`), used to read a `cm://` recipe |
+| `--format` | `-t` | string | `yaml` | Output format: `yaml`, `json` |
+| `--output` | `-o` | string | stdout | Output file path |
+
+**Examples:**
+```shell
+# List the images a recipe deploys and what a scan must cover
+aicr assess --recipe recipe.yaml
+
+# Scan an image for one platform, then match the results to the recipe
+grype docker.io/alpine/kubectl:1.36.2 --platform linux/arm64 -o json > scans/kubectl-arm64.json
+aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output assessment.json
+
+# Assess without registry access
+aicr assess --recipe recipe.yaml --offline --scan-results scans/
+```
+
+---
+
 ### aicr verify
 
 Verify the complete closed-world inventory and attestation chain of a bundle.
