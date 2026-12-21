@@ -53,7 +53,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **k8s-nim-operator** | `ops` | NVIDIA NIM Operator for managing NIM (NVIDIA Inference Microservices) deployments on Kubernetes. AICR installs the operator only — it creates no `NIMService` and no credentials; see [NIM workload credentials](#nim-workload-credentials). | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
 | **knative-operator** | `ops` | Knative Operator. Installs nothing user-facing by itself: it reconciles the `KnativeServing` resource that `knative-serving` ships. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Operator](https://github.com/knative/operator) |
 | **knative-serving** | `ops` | Knative Serving with the Kourier ingress and the HPA autoscaler: request-driven HTTP model serving with scale to zero, which Run:ai's standard inference runs on. A single `KnativeServing` resource that `knative-operator` turns into the Serving Deployments, so it depends on that component. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. Cluster-local URLs only. Installs into `knative-serving`. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Serving](https://github.com/knative/serving) |
-| **kueue** | `ops` | Kubernetes-native job queuing system. Manages quotas and admits jobs for batch and AI workloads. Ships default quota CRs (ResourceFlavor `default-flavor`, ClusterQueue `cluster-queue`, LocalQueue `default` in the `default` namespace) so admission works out of the box — tune the ClusterQueue's nominal quotas to cluster capacity to enact real limits. Managed frameworks are pinned to batch/job, JobSet, and TrainJob. Upgrade note: the quota CRs are helm post-install/post-upgrade hooks with a delete-and-recreate policy — quiesce queues before upgrading the bundle (Kueue's resource-in-use finalizer on an active ClusterQueue/ResourceFlavor blocks the delete and can wedge the upgrade), and re-apply tuned quotas afterwards since upgrades reset them to the shipped defaults. Uninstalling leaves the hook-created CRs behind; delete them manually when removing Kueue. Overlays that override the component's `manifestFiles` (replacing the default quota CRs) must also override its health check — the shipped check asserts the default CR names above. The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-kueue`, `h100-eks-ubuntu-training-kueue`) do exactly that to enable topology-aware scheduling; see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). Upgrading from a 0.18.x bundle needs two checks first: see [Upgrade Notes](#kueue-018x-to-019x) below. | [Kueue](https://github.com/kubernetes-sigs/kueue) |
+| **kueue** | `ops` | Kubernetes-native job queuing system. Manages quotas and admits jobs for batch and AI workloads. Ships default quota CRs (ResourceFlavor `default-flavor`, ClusterQueue `cluster-queue`, LocalQueue `default` in the `default` namespace) so admission works out of the box — tune the ClusterQueue's nominal quotas to cluster capacity to enact real limits. Managed frameworks are pinned to batch/job, JobSet, and TrainJob. Upgrade note: the quota CRs are helm post-install/post-upgrade hooks with a delete-and-recreate policy — quiesce queues before upgrading the bundle (Kueue's resource-in-use finalizer on an active ClusterQueue/ResourceFlavor blocks the delete and can wedge the upgrade), and re-apply tuned quotas afterwards since upgrades reset them to the shipped defaults. Uninstalling leaves the hook-created CRs behind; delete them manually when removing Kueue. Overlays that override the component's `manifestFiles` (replacing the default quota CRs) must also override its health check — the shipped check asserts the default CR names above. The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-kueue`, `h100-eks-ubuntu-training-kueue`) do exactly that to enable topology-aware scheduling; see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). Upgrading from a 0.18.x bundle needs two checks first: see [Upgrade Notes](#kueue-018x-to-019x) below. Upgrading from a 0.19.x bundle: see [Upgrade Notes](#kueue-019x-to-020x) below. | [Kueue](https://github.com/kubernetes-sigs/kueue) |
 | **kubeflow-trainer** | `ops` | Kubeflow Trainer v2 for distributed training jobs (PyTorch, etc.). Manages multi-node training job lifecycle with JobSet integration. | [Kubeflow Trainer](https://github.com/kubeflow/trainer) |
 | **kubeflow-training-operator** | `ops` | Kubeflow Training Operator v1 (`kubeflow.org/v1` PyTorchJob, TFJob, XGBoostJob, PaddleJob and JAXJob), the API Run:ai 3.0 submits distributed training through. MPIJob v1 is left out: Run:ai runs MPI through [MPI Operator v2](https://docs.nvidia.com/run-ai/self-hosted/documentation/installation-and-configuration/install/manual-helm/prerequisites-and-features), which the same leaves install as `mpi-operator`. Not Kubeflow Trainer v2 (`kubeflow-trainer`): different CRD group, and no recipe installs both. Upstream ships v1 only as Kustomize, so the v1.9.4 manifests are vendored, installing into the `kubeflow` namespace as Deployment `training-operator`, the names the Run:ai operator looks up. Added by the `--platform runai` training leaves; see [Run:ai cluster](#runai-cluster). CLI aliases: `kubeflowtrainingoperator`, `trainingoperator`. | [Kubeflow Training Operator](https://github.com/kubeflow/training-operator/tree/v1.9.4) |
 | **lws** | `ops` | LeaderWorkerSet: runs a leader pod and its workers as one replicated unit, the workload API for multi-node inference serving. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling LWS](#enabling-lws). Must stay in `lws-system`, which the `LeaderWorkerSet` CRD's conversion webhook, Run:ai and the health check all expect. CLI alias: `leaderworkerset`. | [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) |
@@ -3794,7 +3794,7 @@ New components are added declaratively in `recipes/registry.yaml` — no Go code
 
 ## Topology-aware scheduling with Kueue and Topograph
 
-Kueue topology-aware scheduling (TAS) is on by default in the shipped Kueue (0.19.14) but only reads node labels; it does not create them. The `platform=kueue` leaves install [Topograph](https://github.com/dsx-ai-factory/topograph) with the `k8s` engine to write the labels, and wire Kueue's `Topology` and `ResourceFlavor` to them. Recipes without `--platform kueue` are unchanged. `platform` takes a single value, so these leaves cannot be combined with `--platform kubeflow`: there is no recipe that installs Kubeflow Trainer together with Kueue TAS. Kueue itself can queue `TrainJob`s (Trainer v2.0.0 or later, `trainer.kubeflow.org/trainjob` is already enabled in the shipped Kueue config), but topology-aware placement of `TrainJob`s is not covered by Kueue's TrainJob documentation and has not been verified here.
+Kueue topology-aware scheduling (TAS) is on by default in the shipped Kueue (0.20.11) but only reads node labels; it does not create them. The `platform=kueue` leaves install [Topograph](https://github.com/dsx-ai-factory/topograph) with the `k8s` engine to write the labels, and wire Kueue's `Topology` and `ResourceFlavor` to them. Recipes without `--platform kueue` are unchanged. `platform` takes a single value, so these leaves cannot be combined with `--platform kubeflow`: there is no recipe that installs Kubeflow Trainer together with Kueue TAS. Kueue itself can queue `TrainJob`s (Trainer v2.3 or later, `trainer.kubeflow.org/trainjob` is already enabled in the shipped Kueue config), but topology-aware placement of `TrainJob`s is not covered by Kueue's TrainJob documentation and has not been verified here.
 
 | Leaf | Provider | Topology levels (widest first) |
 |------|----------|--------------------------------|
@@ -4989,7 +4989,7 @@ default since 0.15, fails on its own with `cannot use a TAS profile with TAS
 disabled`. The manager reached `1/1 Running` only with all nine set false
 together.
 
-From 0.19.6 (AICR pins 0.19.14) there is a tenth: `TASPartialSlices` is new in 0.19.6,
+From 0.19.6 there is a tenth: `TASPartialSlices` is new in 0.19.6,
 defaults on, and requires TAS, so at 0.19.6 the nine above still fail with
 `TASPartialSlices requires TopologyAwareScheduling to be enabled`. Checked
 against 0.19.6 by running kueue's own feature-gate validation:
@@ -4998,8 +4998,9 @@ above fail with that one, and all ten set false together pass. Releases before
 0.19.6 do not know the gate and reject it with
 `unrecognized feature gate: TASPartialSlices`, so set the tenth in the same
 change that moves kueue to 0.19.6, not ahead of it. `TASGroupedPodSetSlicing`
-also requires TAS from 0.19.6 but defaults off, so it matters only if you turned
-it on. AICR sets no feature gates for kueue, so a default install is
+also requires TAS from 0.19.6 but defaults off in 0.19, so there it matters only
+if you turned it on. 0.20 turns it on with two more; see
+[0.19.x to 0.20.x](#kueue-019x-to-020x). AICR sets no feature gates for kueue, so a default install is
 unaffected and stays unaffected. This reaches only a cluster that disabled TAS
 through an override on the `kueue` component, in either
 `controllerManager.featureGates` or a `featureGates:` block inside
@@ -5029,6 +5030,82 @@ the path is resolved inside the controller's own filesystem.
 `MultiKueueKubeConfigPathValidation` is alpha and off by default in 0.19 and
 upstream expects to turn it on later, so prefer `locationType: Secret` or
 `ClusterProfile` rather than taking that dependency.
+
+### `kueue`: 0.19.x to 0.20.x
+
+Coming from AICR's previous pin of 0.19.14, the only `.0` notes to read are
+0.20.0's. AICR pins 0.20.11 rather than an earlier 0.20 patch: 0.20.0 through
+0.20.5 left kube-apiserver unable to initialize its watch cache for five Kueue
+CRDs, because the controller stopped serving the conversion webhook those CRDs
+still name. 0.21 is not taken yet; it removes `v1beta1` from the CRDs entirely.
+
+A default install needs nothing. AICR's own Kueue objects are `v1beta2`, Kueue
+first installed by AICR has only ever stored `v1beta2`, and AICR sets no
+feature gates. The rest applies if you author Kueue objects or clients
+yourself, or set feature gates through an override on the `kueue` component.
+
+**`kueue.x-k8s.io/v1beta1` is no longer served.** The CRDs still list it with
+`served: false`, so a manifest, script or client that reads or writes it gets
+not found. Move them to `v1beta2` first. Then check what the CRDs have stored:
+
+```bash
+kubectl get crd -o custom-columns=NAME:.metadata.name,STORED:.status.storedVersions \
+  | grep kueue.x-k8s.io
+```
+
+If any row lists `v1beta1`, some objects may still be stored in it. Run
+upstream's
+[`migrate-to-v1beta2.sh`](https://github.com/kubernetes-sigs/kueue/blob/v0.20.11/hack/migrate-to-v1beta2.sh)
+while 0.19.x is still running, so it can list them through `v1beta1`. It
+rewrites each object so it is stored as `v1beta2`.
+
+**Feature gate overrides can stop the controller from starting.** 0.20 removes
+eight gates and refuses to start on a gate it does not know:
+`HierarchicalCohorts`, `MultiKueueAllowInsecureKubeconfigs`,
+`MultiKueueRedoAdmissionOnEvictionInWorker`,
+`MultiKueueWaitForWorkloadAdmitted`, `ObjectRetentionPolicies`,
+`PropagateBatchJobLabelsToWorkload`, `SchedulerTimestampPreemptionBuffer` and
+`SkipFinalizersForPodsSuspendedByParent`. Remove any your override names.
+
+0.20 also checks every gate dependency at startup and turns on more gates that
+depend on others. If your override turns off a gate in the first column, set
+every gate beside it to `false` in the same list:
+
+| Gate turned off | Also set to `false` |
+|---|---|
+| `TopologyAwareScheduling` | `TASHandleOverlappingFlavors`, `TASFailedNodeReplacement`, `TASFailedNodeReplacementFailFast`, `TASReplaceNodeOnPodTermination`, `TASReplaceNodeOnNodeTaints`, `TASMultiLayerTopology`, `TASRecomputeAssignmentWithinSchedulingCycle`, `TASProfileMixed`, `TASPartialSlices`, `TASGroupedPodSetSlicing`, `TASLeaderPodSetFeasibility`, `TASNodeFeasibilityForAllLevels` |
+| `AdmissionFairSharing` | `AdmissionFairSharingAnchorAtQuotaReservation` |
+| `MultiKueue` | `MultiKueueReuseClientConnectionConfigForWorkers` |
+| `FlavorFungibility` | `FlavorFungibilityPreserveScanProgress` |
+| `SchedulingEquivalenceHashing` | `SchedulingEquivalenceHashingIgnorePodSetName` |
+
+Checked by running Kueue's own feature-gate validation at 0.19.14 and 0.20.11:
+the last four gates pass when turned off alone at 0.19.14 and fail at 0.20.11.
+`TASNodeFeasibilityForAllLevels` and
+`AdmissionFairSharingAnchorAtQuotaReservation` are new in 0.20 and 0.19.14
+rejects them as unrecognized, so make these changes in the same change that
+moves Kueue to 0.20.11, not ahead of it.
+
+**Defaults that change behavior.** A workload that names no priority class now
+gets the WorkloadPriorityClass named `default`, if you created one; AICR ships
+none. An unadmitted Workload's `QuotaReserved` condition carries a finer
+reason, such as `WaitingForQuota`, so alerts that match on the reason need a
+look. A Topology whose lowest level is not `kubernetes.io/hostname` now checks
+fit per node, so a workload that fits a domain's total but no single node is no
+longer admitted; AICR's Topologies end at the hostname. Log keys and verbosity
+levels changed across 0.20.x, which log-based alerts may depend on.
+
+**TrainJob needs Trainer v2.3 or later.** Upstream states that Trainer v2.2 and
+v2.3 are not API compatible, and 0.20 supports v2.3. No AICR recipe installs
+Kueue beside an older Trainer: the `platform=kueue` leaves include no Trainer,
+and `gb300-eks-ubuntu-training-kubeflow`, which holds Trainer `2.2.1`, includes
+no Kueue. If you combined them yourself, move Trainer to v2.3 or later as part
+of this upgrade; see [`kubeflow-trainer`: 2.2.x to 2.4.0](#kubeflow-trainer-22x-to-240).
+
+If you re-enabled `ray.io/rayservice` through an override, read the 0.20.0
+release notes: a Kueue-managed RayService that uses zero-downtime upgrades now
+needs the `ElasticJobsViaWorkloadSlices` gate and the `kueue.x-k8s.io/elastic-job`
+annotation.
 
 ### `kubeflow-trainer`: `2.2.x` to `2.4.0`
 

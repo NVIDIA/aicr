@@ -375,3 +375,242 @@ transitions:
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/CHANGELOG/CHANGELOG-0.19.md
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/pkg/controller/core/workloadpriorityclass_controller.go
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/cmd/kueue/main.go
+  # from starts at 0.19.14, AICR's previous pin. It also admits 0.19.15,
+  # 0.19.16 and 0.20.0 through 0.20.10, which no AICR release shipped; on a
+  # 0.20.x release the v1beta1 and feature-gate steps were already due when
+  # the cluster crossed 0.20.0, so they find nothing to change there.
+  #
+  # verdict is manual even though a default install needs nothing: AICR's
+  # objects are v1beta2, kueue first installed by AICR stores v1beta2, and
+  # AICR sets no feature gates, but a v1beta1 client or a feature-gate
+  # override breaks. The gate lists were checked by running kueue's own
+  # feature-gate validation at 0.19.14 and 0.20.11. No UAT lane or KWOK run
+  # has exercised this transition, so there is no verifiedBy.
+  - from: ">=0.19.14 <0.20.11"
+    to: "0.20.11"
+    verdict: manual
+    summary: >-
+      0.20 stops serving kueue.x-k8s.io/v1beta1, so a manifest or API client
+      still using it gets not found after the upgrade. 0.20 also removes
+      eight feature gates and turns on more gates that depend on others, and
+      it refuses to start on an unknown gate or on a gate that is on while
+      one it depends on is off. So an override that names a removed gate, or
+      turns off TopologyAwareScheduling, AdmissionFairSharing, MultiKueue,
+      FlavorFungibility or SchedulingEquivalenceHashing without the gates
+      that now depend on it, makes the controller crash-loop.
+    precondition: >-
+      Know whether anything you run still reads or writes
+      kueue.x-k8s.io/v1beta1. Know whether your kueue override sets feature
+      gates; check both places it can:
+      `kubectl get deploy kueue-controller-manager -n kueue-system -o jsonpath='{.spec.template.spec.containers[?(@.name=="manager")].args}'`
+      for --feature-gates, and
+      `kubectl get configmap kueue-manager-config -n kueue-system -o jsonpath='{.data.controller_manager_config\.yaml}'`
+      for a featureGates block. If neither sets gates, the
+      remove-retired-gates and disable-dependent-gates steps do not apply.
+      These need no step but change behavior: a WorkloadPriorityClass named
+      default, if you created one, is now given to workloads that name no
+      priority class; an unadmitted Workload's QuotaReserved condition
+      carries a finer reason, such as WaitingForQuota; a Topology whose
+      lowest level is not kubernetes.io/hostname now checks fit per node,
+      so a workload that fits a domain but no single node is no longer
+      admitted (AICR's Topologies end at the hostname); and log keys and
+      verbosity levels changed across 0.20.x, which log-based alerts may
+      match on. If you keep Workload priorities set directly with
+      WorkloadPriorityClassWatchesWorkloads off, this upgrade's controller
+      restart puts them back to the class value, as at 0.19.14; record and
+      restore them as the 0.19.14 record's record-direct-priorities and
+      reapply-direct-priorities steps describe. If your override re-enables
+      ray.io/rayservice, read the 0.20.0 RayService note first.
+    stepsByDeployer:
+      - deployers: [helm, helmfile, terraform]
+        steps:
+          - id: move-to-v1beta2
+            description: >-
+              Move every manifest, script and API client that reads or
+              writes kueue.x-k8s.io/v1beta1 to v1beta2, before applying.
+            reason: >-
+              The 0.20 CRDs keep v1beta1 listed but no longer serve it, so a
+              v1beta1 request returns not found once they are applied.
+          - id: migrate-storage
+            description: >-
+              Only if
+              `kubectl get crd -o custom-columns=NAME:.metadata.name,STORED:.status.storedVersions | grep kueue.x-k8s.io`
+              shows v1beta1 for any CRD: run upstream's
+              hack/migrate-to-v1beta2.sh from the v0.20.11 tag before
+              applying. On a 0.20.x release, which no longer serves v1beta1,
+              add --kubectl-get-api-version=v1beta2.
+            reason: >-
+              storedVersions keeps every version kueue objects were ever
+              stored in, so v1beta1 there means some may still be stored in
+              v1beta1. Upstream asks for them to be rewritten in v1beta2
+              before 0.20, and 0.21 removes v1beta1 from the CRDs. Kueue
+              first installed by AICR shows only v1beta2.
+          - id: remove-retired-gates
+            description: >-
+              Only if the override names HierarchicalCohorts,
+              MultiKueueAllowInsecureKubeconfigs,
+              MultiKueueRedoAdmissionOnEvictionInWorker,
+              MultiKueueWaitForWorkloadAdmitted, ObjectRetentionPolicies,
+              PropagateBatchJobLabelsToWorkload,
+              SchedulerTimestampPreemptionBuffer or
+              SkipFinalizersForPodsSuspendedByParent, in
+              controllerManager.featureGates or the featureGates block of
+              managerConfig.controllerManagerConfigYaml: remove it, and
+              regenerate the 0.20.11 bundle with that override.
+            reason: >-
+              0.20 no longer knows these gates and refuses to start on an
+              unrecognized gate name.
+          - id: disable-dependent-gates
+            description: >-
+              Only if the override turns off one of the gates below: in the
+              same list, also set false every gate that depends on it, and
+              regenerate the 0.20.11 bundle with that override.
+              TopologyAwareScheduling=false needs all twelve of
+              TASHandleOverlappingFlavors, TASFailedNodeReplacement,
+              TASFailedNodeReplacementFailFast,
+              TASReplaceNodeOnPodTermination, TASReplaceNodeOnNodeTaints,
+              TASMultiLayerTopology,
+              TASRecomputeAssignmentWithinSchedulingCycle, TASProfileMixed,
+              TASPartialSlices, TASGroupedPodSetSlicing,
+              TASLeaderPodSetFeasibility and TASNodeFeasibilityForAllLevels
+              set false. AdmissionFairSharing=false needs
+              AdmissionFairSharingAnchorAtQuotaReservation=false.
+              MultiKueue=false needs
+              MultiKueueReuseClientConnectionConfigForWorkers=false.
+              FlavorFungibility=false needs
+              FlavorFungibilityPreserveScanProgress=false.
+              SchedulingEquivalenceHashing=false needs
+              SchedulingEquivalenceHashingIgnorePodSetName=false.
+            reason: >-
+              Each of those dependents is on by default at 0.20, and kueue
+              refuses to start when a gate that is on depends on one that is
+              off. TASNodeFeasibilityForAllLevels and
+              AdmissionFairSharingAnchorAtQuotaReservation are new in 0.20;
+              a bundle before 0.20 rejects them as unrecognized feature
+              gates.
+          - id: upgrade-trainer
+            description: >-
+              Only if a Kubeflow Trainer older than v2.3 runs in the
+              cluster: upgrade it to v2.3 or later as part of this upgrade,
+              following AICR's kubeflow-trainer upgrade note.
+            reason: >-
+              kueue 0.20 manages TrainJobs through the Trainer v2.3 API,
+              which upstream states is not compatible with v2.2. No AICR
+              recipe installs kueue beside a Trainer older than v2.3.
+          - id: apply
+            description: >-
+              Re-run install.sh (helm), helmfile apply (helmfile), or
+              terraform apply on the regenerated bundle (terraform).
+            reason: >-
+              Moves kueue and its CRDs to 0.20.11.
+          - id: verify-queues
+            description: >-
+              Check that every ClusterQueue reports Active:
+              `kubectl get clusterqueues -o custom-columns=NAME:.metadata.name,ACTIVE:.status.conditions[?(@.type=="Active")].status`.
+              Where you can read kube-apiserver logs, check they show no
+              repeated watch cache errors for kueue.x-k8s.io resources.
+            reason: >-
+              Controller readiness does not show that the CRDs' conversion
+              path works: 0.20.0 through 0.20.5 left kube-apiserver unable
+              to initialize its watch cache for five kueue CRDs. A
+              ClusterQueue that is not Active admits nothing.
+      - steps:
+          - id: move-to-v1beta2
+            description: >-
+              Move every manifest, script and API client that reads or
+              writes kueue.x-k8s.io/v1beta1 to v1beta2, before the kueue
+              release moves to 0.20.11.
+            reason: >-
+              The 0.20 CRDs keep v1beta1 listed but no longer serve it, so a
+              v1beta1 request returns not found once they are applied.
+          - id: migrate-storage
+            description: >-
+              Only if
+              `kubectl get crd -o custom-columns=NAME:.metadata.name,STORED:.status.storedVersions | grep kueue.x-k8s.io`
+              shows v1beta1 for any CRD: run upstream's
+              hack/migrate-to-v1beta2.sh from the v0.20.11 tag before the
+              kueue release moves to 0.20.11. On a 0.20.x release, which no
+              longer serves v1beta1, add --kubectl-get-api-version=v1beta2.
+            reason: >-
+              storedVersions keeps every version kueue objects were ever
+              stored in, so v1beta1 there means some may still be stored in
+              v1beta1. Upstream asks for them to be rewritten in v1beta2
+              before 0.20, and 0.21 removes v1beta1 from the CRDs. Kueue
+              first installed by AICR shows only v1beta2.
+          - id: remove-retired-gates
+            description: >-
+              Only if the override names HierarchicalCohorts,
+              MultiKueueAllowInsecureKubeconfigs,
+              MultiKueueRedoAdmissionOnEvictionInWorker,
+              MultiKueueWaitForWorkloadAdmitted, ObjectRetentionPolicies,
+              PropagateBatchJobLabelsToWorkload,
+              SchedulerTimestampPreemptionBuffer or
+              SkipFinalizersForPodsSuspendedByParent, in
+              controllerManager.featureGates or the featureGates block of
+              managerConfig.controllerManagerConfigYaml: remove it, in the
+              same commit that moves the kueue release to 0.20.11.
+            reason: >-
+              0.20 no longer knows these gates and refuses to start on an
+              unrecognized gate name.
+          - id: disable-dependent-gates
+            description: >-
+              Only if the override turns off one of the gates below: in the
+              same list, also set false every gate that depends on it, in the
+              same commit that moves the kueue release to 0.20.11.
+              TopologyAwareScheduling=false needs all twelve of
+              TASHandleOverlappingFlavors, TASFailedNodeReplacement,
+              TASFailedNodeReplacementFailFast,
+              TASReplaceNodeOnPodTermination, TASReplaceNodeOnNodeTaints,
+              TASMultiLayerTopology,
+              TASRecomputeAssignmentWithinSchedulingCycle, TASProfileMixed,
+              TASPartialSlices, TASGroupedPodSetSlicing,
+              TASLeaderPodSetFeasibility and TASNodeFeasibilityForAllLevels
+              set false. AdmissionFairSharing=false needs
+              AdmissionFairSharingAnchorAtQuotaReservation=false.
+              MultiKueue=false needs
+              MultiKueueReuseClientConnectionConfigForWorkers=false.
+              FlavorFungibility=false needs
+              FlavorFungibilityPreserveScanProgress=false.
+              SchedulingEquivalenceHashing=false needs
+              SchedulingEquivalenceHashingIgnorePodSetName=false.
+            reason: >-
+              Each of those dependents is on by default at 0.20, and kueue
+              refuses to start when a gate that is on depends on one that is
+              off. TASNodeFeasibilityForAllLevels and
+              AdmissionFairSharingAnchorAtQuotaReservation are new in 0.20;
+              committed ahead of the bump, a 0.19.x controller rejects them
+              as unrecognized feature gates.
+          - id: upgrade-trainer
+            description: >-
+              Only if a Kubeflow Trainer older than v2.3 runs in the
+              cluster: upgrade it to v2.3 or later as part of this upgrade,
+              following AICR's kubeflow-trainer upgrade note.
+            reason: >-
+              kueue 0.20 manages TrainJobs through the Trainer v2.3 API,
+              which upstream states is not compatible with v2.2. No AICR
+              recipe installs kueue beside a Trainer older than v2.3.
+          - id: apply
+            description: >-
+              Sync or reconcile the kueue release.
+            reason: >-
+              Moves kueue and its CRDs to 0.20.11.
+          - id: verify-queues
+            description: >-
+              Check that every ClusterQueue reports Active:
+              `kubectl get clusterqueues -o custom-columns=NAME:.metadata.name,ACTIVE:.status.conditions[?(@.type=="Active")].status`.
+              Where you can read kube-apiserver logs, check they show no
+              repeated watch cache errors for kueue.x-k8s.io resources.
+            reason: >-
+              Controller readiness does not show that the CRDs' conversion
+              path works: 0.20.0 through 0.20.5 left kube-apiserver unable
+              to initialize its watch cache for five kueue CRDs. A
+              ClusterQueue that is not Active admits nothing.
+    references:
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#kueue-019x-to-020x
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#kubeflow-trainer-22x-to-240
+      - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.20.0
+      - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.20.6
+      - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.20.11
+      - https://github.com/kubernetes-sigs/kueue/blob/v0.20.11/CHANGELOG/CHANGELOG-0.20.md
+      - https://github.com/kubernetes-sigs/kueue/blob/v0.20.11/hack/migrate-to-v1beta2.sh
+      - https://github.com/kubernetes-sigs/kueue/blob/v0.20.11/pkg/features/kube_features.go
