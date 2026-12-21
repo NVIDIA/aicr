@@ -1255,6 +1255,28 @@ func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
 		`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
 }
 
+// A kept CRD whose deletion stalled behind its dead webhook is not recovered
+// by reinstalling its operator, so the warning names what does recover it.
+func TestRunAdvisesFinishingStalledDeletionOfKeptCRD(t *testing.T) {
+	stalled := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+	now := metav1.Now()
+	stalled.SetDeletionTimestamp(&now)
+	stalled.SetFinalizers([]string{"customresourcecleanup.apiextensions.k8s.io"})
+	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace)}, stalled)
+
+	err := f.cleaner(options{assumeYes: true, keepCRDs: true}).run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
+	f.wantOutput(t, `level=WARN msg="kept CRD is terminating and converts through a webhook whose Service is gone, `+
+		`so deleting any namespace hangs until the CRD is gone. Reinstalling its operator does not recover it. `+
+		`Remove the finalizers of its instances, or re-run cleanup without what keeps it" `+
+		`name=dynamographdeployments.nvidia.com service=dynamo-system/op`)
+	if strings.Contains(f.out.String(), "Reinstall the operator") {
+		t.Errorf("advised reinstalling the operator of a terminating CRD:\n%s", f.out.String())
+	}
+}
+
 // Every CRD phase 3 keeps, whether under --keep-crds or by --exclude-crd,
 // gets the webhook protection a CRD kept for a failed release gets, and a
 // CRD phase 3 deletes gets none.
@@ -1434,8 +1456,8 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		{name: "resource-policy Keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("Keep")},
 		{name: "resource-policy delete", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("delete")},
 		{name: "resource-policy empty", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("")},
-		// The uninstall deletes a CRD the release templates without
-		// helm.sh/resource-policy, so no webhook is left to die.
+		// A CRD the release templates without helm.sh/resource-policy
+		// normally goes with the release, so it is left to the live check.
 		{
 			name: "CRD the uninstalled release templates", opts: options{keepCRDs: true, dryRun: true},
 			annotations: byNodewright, crdAnnots: byNodewright,

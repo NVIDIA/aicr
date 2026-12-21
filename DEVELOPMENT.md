@@ -1004,22 +1004,29 @@ kept CRD that carries the annotations of a release phase 1 uninstalls and no
 `helm.sh/resource-policy` annotation, since such a CRD normally goes with its
 release. Its deletion can stall, though: the same uninstall deletes the
 operator and the Service, and the CRD stays `Terminating` while an instance
-keeps that operator's finalizer. That stalled deletion is caught only after
-phase 1, by the real run's check, which lists the `Terminating` CRD with its
-dead webhook and skips namespace deletion; neither the warning before the
-prompt nor a `--dry-run` reports it. Reinstalling the operator does not
-recover it, since the install fails on the `Terminating` CRD. Re-run cleanup
-instead, once nothing keeps that CRD: its release is gone, so phase 3 now
-treats it as any CRD it deletes, setting its conversion strategy to `None` and
-clearing the finalizers of its marked instances outside `--exclude-ns`
-namespaces. An instance in an `--exclude-ns` namespace still holds the CRD:
-re-run without excluding that namespace, or remove that instance's finalizers
-yourself once nothing depends on them. Phase 3 clears finalizers once, 10
-seconds after its delete, and only of instances the API server has marked by
-then. The API server marks them only once it can list them, which for a CRD
-with several versions takes the conversion strategy phase 3 has just set, so
-the marking can come later. If the CRD is still `Terminating` after the
-re-run, re-run cleanup again.
+keeps that operator's finalizer. Phase 1 then reports `helm uninstall failed`
+for that release: `helm uninstall --wait` waits for the CRD to be gone and
+gives up after 2 minutes, though Helm still purges the release record. The
+check after phase 1 lists the `Terminating` CRD with its dead webhook, says
+reinstalling the operator does not recover it, and skips namespace deletion.
+Neither the warning before the prompt nor a `--dry-run` reports any of this.
+A reinstall leaves the CRD `Terminating`: an install that waits fails, and one
+that does not loses the CRD again once its instances are gone. To finish the
+deletion, remove the finalizers of that CRD's instances yourself, once nothing
+depends on them, which touches nothing else. Or re-run cleanup without what
+kept the CRD: phase 3 then sets its conversion strategy to `None` and clears
+the finalizers of its marked instances outside `--exclude-ns` namespaces. That
+run also removes what the dropped flag protected. Without `--keep-crds`, phase
+3 deletes every CRD in AICR's groups cluster-wide, with all their instances.
+Without an `--exclude-crd` pattern, it deletes every CRD the pattern matched.
+Without an `--exclude-ns` namespace, phases 1 and 4 uninstall AICR's releases
+there and delete that namespace; an instance in a namespace still excluded keeps
+holding the CRD. Phase 3 clears finalizers once, 10 seconds after its delete,
+and only of instances the API server has marked by then. The API server marks
+them only once it can list them, which takes the conversion strategy phase 3
+has just set when instances are stored at a version other than the storage
+version, so the marking can come later. If the CRD is still `Terminating`
+after the re-run, re-run cleanup again.
 
 ### When Cleanup Ends Incomplete
 

@@ -308,8 +308,10 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // treats as gone. A Service phase 1 does not delete, by deletedBy, is left to
 // the live check, and so is a CRD phase 1 deletes, since such a CRD normally
 // goes with its release. Its deletion can stall while an instance keeps the
-// finalizer of the operator phase 1 removed; only the check after phase 1
-// catches that, and neither this warning nor a dry run reports it. A failure
+// finalizer of the operator phase 1 removed. Phase 1 then reports that
+// release's uninstall as failed, since helm uninstall --wait waits for the
+// CRD to be gone, and the check after phase 1 reports the stalled CRD; neither
+// this warning nor a dry run reports it. A failure
 // to list the CRDs or read a Service is left to checkConversionWebhooks, which
 // reads them again and reports it.
 func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
@@ -931,13 +933,23 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name st
 			}
 			continue
 		}
+		check.dead = true
+		// A terminating CRD stays terminating when its operator is
+		// reinstalled: an install that waits fails, and one that does not
+		// loses the CRD once its instances are gone.
+		if crd.GetDeletionTimestamp() != nil {
+			c.log.Warn("kept CRD is terminating and converts through a webhook whose Service is gone, so deleting any namespace "+
+				"hangs until the CRD is gone. Reinstalling its operator does not recover it. "+
+				"Remove the finalizers of its instances, or re-run cleanup without what keeps it",
+				"name", crd.GetName(), "service", svcNS+"/"+svcName)
+			continue
+		}
 		advice := "Reinstall the operator before deleting namespaces, or keep them with --keep-namespaces"
 		if c.opts.keepNamespaces {
 			advice = "Reinstall the operator before deleting any namespace"
 		}
 		c.log.Warn("kept CRD converts through a webhook whose Service is gone, so deleting any namespace hangs until its operator is reinstalled. "+advice,
 			"name", crd.GetName(), "service", svcNS+"/"+svcName)
-		check.dead = true
 	}
 	return check
 }
