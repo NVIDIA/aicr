@@ -83,6 +83,12 @@ func TestNewerPrereleaseLines(t *testing.T) {
 			want:    []string{"v0.3.0-beta1"},
 		},
 		{
+			// Helm pushes a chart version's + as _, since a tag cannot carry +.
+			name: "build metadata is decoded from the tag", current: "v1.0.0-rc.1",
+			tags: []string{"v1.1.0-rc.1_build.2", "v1.2.0-rc.1"},
+			want: []string{"v1.1.0-rc.1+build.2", "v1.2.0-rc.1"},
+		},
+		{
 			name: "no tags", current: "v0.1.0-alpha.17",
 		},
 	}
@@ -135,6 +141,25 @@ func TestFillPrereleaseLines(t *testing.T) {
 	}
 	if want := []string{groveDep, unreachable}; !reflect.DeepEqual(sortedCopy(reg.asked), want) {
 		t.Errorf("asked = %v, want %v: only docker deps pinned to a prerelease are listed", reg.asked, want)
+	}
+}
+
+// A version the screen withholds is not an offer, so it must not hide a newer
+// prerelease line beneath it.
+func TestFillPrereleaseLinesIgnoresWithheldCandidates(t *testing.T) {
+	reg := &fakeTags{tags: map[string][]string{groveDep: groveTags}}
+	lookups := map[string]Lookup{groveDep: {
+		DepName: groveDep, Datasource: "docker", Current: "v0.1.0-alpha.17",
+		CurrentPublished: mustTime(t, "2026-11-01T00:00:00Z"),
+		Candidates: []Candidate{
+			{Version: "v1.0.0", UpdateType: "major", Published: mustTime(t, "2025-01-01T00:00:00Z")},
+		},
+	}}
+
+	FillPrereleaseLines(context.Background(), lookups, reg.list)
+
+	if got := lookups[groveDep].PrereleaseLines; !reflect.DeepEqual(got, []string{"v0.2.2-beta1"}) {
+		t.Errorf("lines = %v, want [v0.2.2-beta1]: the withheld v1.0.0 is no offer", got)
 	}
 }
 

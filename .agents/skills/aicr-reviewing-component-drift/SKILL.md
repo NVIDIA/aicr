@@ -40,7 +40,11 @@ Update it in Step 5.
 
 **Reuse a verdict only after comparing the whole candidate set** — `current`,
 `latest`, every entry in `alternatives[]` and `predating[]`, and the chart's
-`lines` in `prerelease[]` — against what the entry records. A chart in `withheld[]` has no `latest`; its set is
+`lines` in `prerelease[]` — against what the entry records. A `prerelease[]`
+entry with a `problem`, or an artifact from before the array existed, has no
+`lines` to compare: keep the recorded prerelease lines, and say in the review
+that the prerelease check did not run, rather than reading their absence as a
+change. A chart in `withheld[]` has no `latest`; its set is
 `current` plus `predating[]`.
 A verdict keyed on the version pair alone goes stale silently, because a new
 candidate can appear while `current` and `latest` both stay put: `kai-scheduler`
@@ -135,8 +139,10 @@ maintains its line (`gh release list`, the release being marked Latest, no
 retraction), and say in the verdict that you did.
 
 **Read `prerelease[]`.** Renovate does not move a pin on a prerelease to
-another line's prerelease, so the tool lists each such chart's newer prerelease
-lines itself: `lines` holds the newest version of each, lowest first. `grove`
+another line's prerelease, so for an OCI chart (`oci://`) pinned to one the
+tool lists the repository's tags itself: `lines` holds the newest version of
+each newer prerelease line, lowest first. A Helm chart pinned to a prerelease
+is not checked, so its absence from `prerelease[]` says nothing. `grove`
 was reported current at `v0.1.0-alpha.17` while `v0.2.0-beta1` through
 `v0.2.2-beta1` existed, and `dynamo-platform` 1.7.x needs one of them (#4598).
 The entry is information: the pin also stays in `current[]` or `drift[]` where
@@ -253,9 +259,11 @@ week's run confirm a verdict that never considered it. Record a `predating[]`
 entry with a `predating` prefix (`predating major v2.2.1`) so a withheld version
 is never read back as one that was offered, and a `prerelease[]` line with a
 `prerelease` prefix (`prerelease v0.2.2-beta1`). `recommends` is only meaningful
-when the row had alternatives or predating versions; omit it otherwise, since
-the single candidate is already named by `to`. A `withheld[]` row has no `latest`, so omit `to` and set
-`recommends` to the predating version the verdict names, if any.
+when the row had alternatives, predating versions or prerelease lines; omit it
+otherwise, since the single candidate is already named by `to`. A `withheld[]` row has no `latest`, so omit `to` and set
+`recommends` to the predating version the verdict names, if any. A verdict on a
+prerelease line always sets `recommends` to that exact version, and omits `to`
+when Renovate reported the pin current.
 
 ## Gotchas
 

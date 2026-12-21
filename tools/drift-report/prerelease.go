@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -56,9 +57,10 @@ func isPrerelease(version string) bool {
 
 // newerPrereleaseLines returns the newest prerelease tag of each major.minor
 // line whose version core is above current's and which is newer than every
-// version Renovate offered, lowest line first. Tags that are not SemVer, such
-// as signatures and moving tags, are skipped, and stable versions are left to
-// Renovate.
+// offered version, lowest line first. Tags that are not SemVer, such as
+// signatures and moving tags, are skipped, and stable versions are left to
+// Renovate. A tag is read as the chart version Helm pushed it from, which
+// spells build metadata's + as _.
 //
 // Comparing cores keeps prereleases of the pinned version out. SemVer ranks
 // grove's v0.1.0-alpha.10-rc1, an rc of alpha.10, above v0.1.0-alpha.17,
@@ -77,19 +79,20 @@ func newerPrereleaseLines(current string, tags []string, offered []Candidate) []
 
 	newest := map[string]string{}
 	for _, tag := range tags {
-		v, terr := semver.NewVersion(tag)
+		version := strings.ReplaceAll(tag, "_", "+")
+		v, terr := semver.NewVersion(version)
 		if terr != nil || v.Prerelease() == "" || !versionCore(v).GreaterThan(pinnedCore) || !v.GreaterThan(floor) {
 			continue
 		}
 		line := fmt.Sprintf("%d.%d", v.Major(), v.Minor())
-		if prev, seen := newest[line]; !seen || versionLess(prev, tag) {
-			newest[line] = tag
+		if prev, seen := newest[line]; !seen || versionLess(prev, version) {
+			newest[line] = version
 		}
 	}
 
 	out := make([]string, 0, len(newest))
-	for _, tag := range newest {
-		out = append(out, tag)
+	for _, version := range newest {
+		out = append(out, version)
 	}
 	sort.Slice(out, func(i, j int) bool { return versionLess(out[i], out[j]) })
 	return out
@@ -104,7 +107,9 @@ func versionCore(v *semver.Version) *semver.Version {
 // not move a prerelease pin to another line's prerelease: the 2026-12-21 run
 // reported grove current at v0.1.0-alpha.17 while v0.2.0-beta1 through
 // v0.2.2-beta1 existed (#4598). Only docker deps are listed, since reading a
-// Helm repository's index is a separate client.
+// Helm repository's index is a separate client. Run it after FillPublished:
+// the floor is what screen offers, so a version it withholds, such as a
+// retracted line above the pin, cannot hide a newer prerelease line.
 //
 // A failed lookup, or one the budget leaves unrun, sets PrereleaseProblem so
 // the pin reads as unchecked rather than as having nothing newer. Like
@@ -132,7 +137,7 @@ func FillPrereleaseLines(ctx context.Context, lookups map[string]Lookup, list ta
 			lookups[dep] = l
 			continue
 		}
-		if lines := newerPrereleaseLines(l.Current, tags, l.Candidates); len(lines) > 0 {
+		if lines := newerPrereleaseLines(l.Current, tags, screen(l).offered); len(lines) > 0 {
 			l.PrereleaseLines = lines
 			lookups[dep] = l
 		}
