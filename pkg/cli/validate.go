@@ -288,11 +288,12 @@ func scalePreflight(
 		// disruptive-action block twice.
 		return nil
 	}
-	// The preflight is told which run it is checking: it warns that a live
-	// run executes nothing, which is true only on this path.
+	// The scenarios are judged but not announced. Announcing belongs to a run
+	// that proceeds to act on them; this one is refused outright below, and
+	// printing the namespaces and workloads it resolved would describe writes
+	// that cannot happen.
 	if err := client.PreflightScale(ctx, rec,
 		aicr.WithValidationPhases(aicr.PhaseScale),
-		aicr.WithValidationNoCluster(false),
 		aicr.WithValidationCommit(commit)); err != nil {
 		return err
 	}

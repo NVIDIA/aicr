@@ -381,6 +381,16 @@ func scalePrerequisiteProblems(entry v1.ScaleEntry, refs map[string]recipe.Compo
 			// unmet reports the scenario skipped with the reason, not failed
 			// (ADR-033 Q4): the claim was never evaluated, and a cluster that
 			// does not serve the group has not disproved it.
+		default:
+			// ScaleEntry.Validate rejects a kind outside the set before a
+			// scenario reaches here, so this is unreachable today. It is an
+			// arm rather than an omission because the protection is in
+			// another package: a kind added there and forgotten here would
+			// otherwise be resolved as if it had no offline requirement,
+			// which is the fail-open direction.
+			problems = append(problems, fmt.Sprintf(
+				"scale check %q declares prerequisite kind %q, which this build's preflight does not resolve",
+				entry.Name, p.Kind))
 		}
 	}
 	return problems

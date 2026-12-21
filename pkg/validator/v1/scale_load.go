@@ -118,7 +118,12 @@ func IsScaleLoadNamespaceForCheckHash(name, runID, checkHash string) bool {
 //
 // token is the run's labels.GPUTestRun value, the same random token every
 // per-run test namespace carries, which is what makes a scale load namespace
-// visible to the sweeper's server-side selector in the first place.
+// visible to the sweeper's server-side selector in the first place. It must be
+// 32 lowercase hex characters: the sweeper matches that shape before it will
+// accept a namespace as its own, so a producer that stamps anything else
+// creates a namespace the sweeper leaks rather than reclaims. The constructor
+// cannot reject one, having no error to return, which is why the requirement
+// is stated here rather than enforced.
 func ScaleLoadNamespaceLabels(runID, token, check string) map[string]string {
 	return map[string]string{
 		labels.Name:       labels.ValueAICR,
