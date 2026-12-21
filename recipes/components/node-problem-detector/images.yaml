@@ -18,7 +18,7 @@ component: node-problem-detector
 charts:
   - repository: oci://ghcr.io/deliveryhero/helm-charts
     chart: node-problem-detector
-    sourceVersion: 2.4.2
+    sourceVersion: 2.4.3
     rendered:
       - image: registry.k8s.io/node-problem-detector/node-problem-detector:v1.35.1
         pins:

@@ -396,7 +396,7 @@ components:
       defaultRepository: oci://ghcr.io/deliveryhero/helm-charts
       defaultChart: node-problem-detector
       # renovate: datasource=docker depName=ghcr.io/deliveryhero/helm-charts/node-problem-detector
-      defaultVersion: "2.4.2"
+      defaultVersion: "2.4.3"
       defaultNamespace: node-problem-detector
     # No nodeScheduling block on purpose. The only toleration path this chart
     # exposes is `tolerations`, which components/node-problem-detector/
