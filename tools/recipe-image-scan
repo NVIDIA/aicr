@@ -35,8 +35,9 @@
 # select copies the results of a recipe's own manifests, so its report does not
 # list every other recipe's scans as unmatched.
 #
-# summary prints a Markdown table of the reports' coverage and unsuppressed
-# finding counts, then the failed scans.
+# summary prints a Markdown table of the reports' coverage and their
+# unsuppressed Critical and High finding counts, then the failed scans. Lower
+# severities are left out of the table as noise; the reports keep them.
 set -euo pipefail
 
 die() {
@@ -110,15 +111,15 @@ select_recipe() {
 summary() {
     local reports_dir=$1
     shift
-    echo "| Recipe | Images | Digests | Unresolved | Missing platforms | Unscanned platforms | Scans | Critical | High | Medium |"
-    echo "|---|---|---|---|---|---|---|---|---|---|"
+    echo "| Recipe | Images | Digests | Unresolved | Missing platforms | Unscanned platforms | Scans | Critical | High |"
+    echo "|---|---|---|---|---|---|---|---|---|"
     local f
     for f in "${reports_dir}"/*.json; do
         [[ -e "${f}" ]] || continue
         jq -r --arg recipe "$(basename "${f}" .json)" '
             [.images[]?.scans[]?.counts // {}] as $counts
             | def total($s): [$counts[][$s] // 0] | add // 0;
-            "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(total("Critical")) | \(total("High")) | \(total("Medium")) |"' "${f}"
+            "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(total("Critical")) | \(total("High")) |"' "${f}"
     done
     local failures
     failures=$(cat "$@" 2>/dev/null || true)

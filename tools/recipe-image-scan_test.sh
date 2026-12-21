@@ -129,7 +129,8 @@ cat >"${WORK_DIR}/reports/recipe-a.json" <<'EOF'
  "images": [{"scans": [{"counts": {"Critical": 1, "High": 2}}, {"counts": {"High": 1, "Medium": 4}}]}, {}]}
 EOF
 summary="$(bash "${TOOL}" summary "${WORK_DIR}/reports" "${WORK_DIR}/scans-0/failures.txt" "${WORK_DIR}/scans-1/failures.txt")"
-grep -qF '| recipe-a | 4 | 3 | 1 | 0 | 1 | 2 | 1 | 3 | 4 |' <<<"${summary}" || fail "summary-row: ${summary}"
+grep -qF '| recipe-a | 4 | 3 | 1 | 0 | 1 | 2 | 1 | 3 |' <<<"${summary}" || fail "summary-row: ${summary}"
+grep -q 'Medium' <<<"${summary}" && fail "summary-counts-high-and-above-only: ${summary}"
 grep -q 'docker.io/alpine/kubectl' <<<"${summary}" || fail "summary-lists-failed-scans"
 
 if [[ "${fails}" -gt 0 ]]; then

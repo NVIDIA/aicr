@@ -23,7 +23,7 @@
 #    job per image would pass the 256-job limit; a failed scan is recorded and
 #    the image platform counts as unscanned.
 # 3. assess: run `aicr assess --scan-results` per recipe and summarize coverage
-#    and finding counts.
+#    and Critical and High finding counts.
 #
 # Manual dispatch only, with no Slack and no VEX output, until the pilot's
 # numbers (manifests, run time, registry traffic, finding volume) set the
@@ -185,7 +185,7 @@ jobs:
             echo "## Recipe image scan (pilot)"
             echo
             echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find recipes -name "*.yaml" | wc -l) recipes."
-            echo "Finding counts are unsuppressed, summed over the matched scans."
+            echo "Finding counts are unsuppressed Critical and High findings, summed over the matched scans."
             echo
             mapfile -t failures < <(find shards -name failures.txt)
             bash tools/recipe-image-scan summary reports "${failures[@]}"
