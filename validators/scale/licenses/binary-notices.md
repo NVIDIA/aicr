@@ -22,7 +22,12 @@ repository ships as LICENSE.
 
 * License: Apache-2.0
 * Source: <https://github.com/kube-burner/kube-burner>
-* Redistributed in: `ghcr.io/nvidia/aicr-validators/scale` at `/usr/local/bin/kube-burner`
+* Redistributed in: `ghcr.io/nvidia/aicr-validators/scale` at `/usr/local/bin/kube-burner`,
+  with this file at `/licenses/kube-burner-NOTICES.md`
+* NOTICE file: none. Apache-2.0 section 4(d) applies only where the Work
+  includes one, and kube-burner's repository root carries no NOTICE at the
+  pinned tag. Re-check this when the pin moves; an upstream that adds one
+  owes its attribution a `#### NOTICE` block here.
 
 #### LICENSE
 

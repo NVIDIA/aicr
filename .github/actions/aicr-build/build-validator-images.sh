@@ -24,7 +24,7 @@ if [[ -n "${VALIDATOR_PHASES}" ]]; then
   PHASES="${VALIDATOR_PHASES}"
 else
   # Default: build all phases (backwards compatible).
-  PHASES="deployment,performance,conformance"
+  PHASES="deployment,performance,conformance,scale"
 fi
 
 : "${KIND_CLUSTER_NAME:?KIND_CLUSTER_NAME must be set}"
@@ -37,7 +37,8 @@ for phase in ${PHASES//,/ }; do
   # The requirement is the Dockerfile's, not every phase's: a build whose
   # Dockerfile copies testdata fails late and obscurely without it, while a
   # phase that ships none (scale) has nothing to miss.
-  if grep -q "COPY validators/${phase}/testdata" "validators/${phase}/Dockerfile" \
+  if [[ -f "validators/${phase}/Dockerfile" ]] &&
+    grep -q "COPY validators/${phase}/testdata" "validators/${phase}/Dockerfile" \
     && [[ ! -d "validators/${phase}/testdata" ]]; then
     echo "::error::validators/${phase}/Dockerfile copies validators/${phase}/testdata, which is missing"
     exit 1

@@ -181,6 +181,38 @@ func issuedAny(actions []ctrf.ScaleActionResult) bool {
 	return false
 }
 
+// unissuedActionsError reports the declared disruptive actions that never
+// reached the cluster.
+//
+// issueActions records every target, issued or not, and logs a refusal or an
+// apiserver error without stopping the run. That leaves the conditions to be
+// evaluated over a cluster this run disrupted less than the scenario
+// declared, or — when every action was refused, which one missing RBAC rule
+// or one renamed workload is enough to cause — not at all. An undisrupted
+// cluster reports no restarts and no OOM kills, so the usual conditions are
+// all met and the scenario passes for a disruption that never happened.
+//
+// This is the issue-time half of what targetsMatchActions covers at
+// definition time, and it fails the same way: closed.
+//
+// Errors:
+//   - ErrCodeInternal when a declared action carries no issue time.
+func unissuedActionsError(actions []ctrf.ScaleActionResult) error {
+	unissued := make([]string, 0, len(actions))
+	for _, a := range actions {
+		if a.IssuedAt == "" {
+			unissued = append(unissued, a.Operation+" "+a.Target)
+		}
+	}
+	if len(unissued) == 0 {
+		return nil
+	}
+	return errors.New(errors.ErrCodeInternal,
+		fmt.Sprintf("%d of %d disruptive actions were never issued (%s), so the conditions would cover a "+
+			"cluster this run disrupted less than the scenario declared",
+			len(unissued), len(actions), strings.Join(unissued, ", ")))
+}
+
 // runKubeBurner runs one scale scenario with the kube-burner load generator.
 //
 // It emits the scenario's ctrf.ScaleResult on every path that reaches a
@@ -330,7 +362,7 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 	defer r.cleanup()
 
 	started := time.Now().UTC()
-	var windowErr error
+	var actionErr, windowErr error
 	loadErr := r.applyLoad(plan)
 	if loadErr != nil && !r.owns {
 		// The load namespace was refused, so there is nothing of this run's
@@ -345,6 +377,7 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 		// measurement of a failed load is void either way, so restarting
 		// real workloads for it would be disruption bought for nothing.
 		r.result.Actions = issueActions(r.ctx, r.def.Targets)
+		actionErr = unissuedActionsError(r.result.Actions)
 		windowErr = r.observeAfterActions()
 	}
 	r.sampleLoad(started)
@@ -354,6 +387,12 @@ func (r *scaleRun) execute() (*ctrf.ScaleResult, error) {
 	r.result.Conditions = evaluateConditions(r.def.Entry.PassConditions, observers.readings())
 	if loadErr != nil {
 		return r.result, loadErr
+	}
+	// Ordered ahead of the window for the same reason the window is ordered
+	// ahead of the conditions: an action that never went in is why there was
+	// nothing to watch for.
+	if actionErr != nil {
+		return r.result, actionErr
 	}
 	// Ordered ahead of the conditions because a cut-short window is why the
 	// conditions read the way they do: reporting them as the reason would

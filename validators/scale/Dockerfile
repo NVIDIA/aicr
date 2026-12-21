@@ -28,6 +28,13 @@ COPY dist/validator/${TARGETARCH}/scale /scale
 # execs.
 COPY dist/validator/${TARGETARCH}/kube-burner /usr/local/bin/kube-burner
 
+# Apache-2.0 section 4(a) asks whoever distributes the Work to give its
+# recipients a copy of the License. This image redistributes a standalone
+# third-party executable, and it travels on its own: someone who pulls it has
+# not necessarily taken the release whose THIRD_PARTY_NOTICES.md carries the
+# same text.
+COPY validators/scale/licenses/binary-notices.md /licenses/kube-burner-NOTICES.md
+
 WORKDIR /app
 # nvs (UID 1000) is the sole nonroot user in the NVIDIA distroless static base.
 USER nvs

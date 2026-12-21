@@ -75,14 +75,23 @@ chmod +x "${tmp}/fetch/kube-burner"
 tar -czf "${tmp}/kube-burner.tar.gz" -C "${tmp}/fetch" kube-burner
 served_sha="$(sha256sum "${tmp}/kube-burner.tar.gz" | cut -d' ' -f1)"
 
+# The stub records the URL it was handed as well as serving the tarball. The
+# asset name is spelled out in two places — here and in
+# tools/update-kube-burner-checksums, which greps the upstream checksums file
+# for it — and upstream has changed its goreleaser template's casing before.
+# A rename or a casing drift 404s at release time, which is the one moment
+# there is no way back.
 cat > "${tmp}/bin/curl" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 out=""
+url=""
 while [[ \$# -gt 0 ]]; do
   if [[ "\$1" == --output ]]; then out="\$2"; shift; fi
+  if [[ "\$1" == https://* ]]; then url="\$1"; fi
   shift
 done
+echo "\${url}" >> "${tmp}/urls"
 cp "${tmp}/kube-burner.tar.gz" "\${out}"
 EOF
 chmod +x "${tmp}/bin/curl"
@@ -138,3 +147,35 @@ for caller in \
 done
 
 echo "validator binary build tests passed"
+
+# The URL the stub recorded, per architecture. amd64 maps to the x86_64 asset
+# upstream publishes; nothing else asserts that mapping.
+write_settings "${served_sha}"
+want_amd64="https://github.com/kube-burner/kube-burner/releases/download/v9.9.9/kube-burner-V9.9.9-linux-x86_64.tar.gz"
+want_arm64="https://github.com/kube-burner/kube-burner/releases/download/v9.9.9/kube-burner-V9.9.9-linux-arm64.tar.gz"
+rm -f "${tmp}/urls"
+VALIDATOR_TEST_CALLS="${tmp}/calls-url" \
+PATH="${tmp}/bin:${PATH}" \
+SETTINGS_FILE="${tmp}/settings.yaml" \
+VALIDATOR_PHASES="scale" \
+VALIDATOR_ARCHES="amd64 arm64" \
+  ./tools/build-validator-binaries >/dev/null
+for want in "${want_amd64}" "${want_arm64}"; do
+  if ! grep -Fqx "${want}" "${tmp}/urls"; then
+    echo "build-validator-binaries did not fetch ${want}; it fetched:" >&2
+    cat "${tmp}/urls" >&2
+    exit 1
+  fi
+done
+
+# Apache-2.0 section 4(a): the image redistributes the binary, so it must
+# carry the License text too. The release asset does not travel with a pull.
+grep -Fq 'COPY validators/scale/licenses/binary-notices.md' validators/scale/Dockerfile
+if grep -Fq 'validators/scale/licenses/binary-notices.md' .dockerignore; then
+  grep -Fq '!validators/scale/licenses/binary-notices.md' .dockerignore
+else
+  echo ".dockerignore drops the attribution the scale image copies in" >&2
+  exit 1
+fi
+
+echo "kube-burner asset URL and attribution tests passed"

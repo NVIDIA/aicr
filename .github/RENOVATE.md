@@ -30,7 +30,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `.settings.yaml` `build_tools.kube_burner` and its two `kube_burner_sha256_linux_*` digests | `.settings.yaml` customManager (`github-releases`); `tools/update-kube-burner-checksums` refreshes the digests as a `postUpgradeTasks` command. The attribution fragment under `validators/scale/licenses/` is NOT refreshed — see limitations |
 | `tools/mdx/package.json` | `npm` (non-major bumps share the `mdx-tools` group) |
 | `recipes/registry.yaml` (35 chart pins) | custom regex manager (`# renovate:` annotations) — **report-only**, see [Registry drift report](#registry-drift-report) |
-| `.settings.yaml` (39 tool entries) | custom regex manager (`# renovate:` annotations) |
+| `.settings.yaml` tool pins | custom regex manager (`# renovate:` annotations) |
 | `.settings.yaml` `nvkind` SHA | dedicated git-refs digest customManager (`# renovate-digest:`) |
 | `.settings.yaml` `chainsaw_checksums` | `postUpgradeTasks` → `tools/update-chainsaw-checksums` |
 | `.settings.yaml` `helmfile_checksums` | `postUpgradeTasks` → `tools/update-helmfile-checksums` |

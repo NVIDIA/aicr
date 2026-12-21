@@ -348,6 +348,10 @@ func TestCleanStopKeepsTheObservationComplete(t *testing.T) {
 	const runs = 200
 	for i := range runs {
 		o := &podObserver{pods: map[string]*podState{}, complete: true, counters: map[string]float64{}}
+		// A healthy run has seen its pods by the time it is stopped. An
+		// observer that saw none reports an incomplete reading whatever the
+		// stop did, which is a different verdict than the one under test.
+		o.record(watch.Added, loadPod("ns", "pod-a", "node-a"))
 		w := watch.NewFake()
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
