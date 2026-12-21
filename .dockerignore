@@ -7,6 +7,9 @@ kwok
 tests
 tools
 *.md
+# Apache-2.0 attribution for the third-party binary the scale image ships,
+# which that image copies in. Excluded by *.md above.
+!validators/scale/licenses/binary-notices.md
 !go.mod
 !go.sum
 LICENSE

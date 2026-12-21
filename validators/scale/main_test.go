@@ -422,3 +422,42 @@ func TestTargetsMatchActions(t *testing.T) {
 		})
 	}
 }
+
+// TestUnissuedActionsFailTheRun is the issue-time half of what
+// TestTargetsMatchActions covers at definition time. issueActions records a
+// refused or failed action and lets the run continue, so without this the
+// conditions would be evaluated over a cluster that was disrupted less than
+// the scenario declared — and an undisrupted cluster reports no restarts and
+// no OOM kills, which is what a passing scenario looks like.
+func TestUnissuedActionsFailTheRun(t *testing.T) {
+	issued := ctrf.ScaleActionResult{
+		Operation: "restart",
+		Target:    "ns/Deployment/alpha",
+		IssuedAt:  "2026-12-21T00:00:00Z",
+	}
+	refused := ctrf.ScaleActionResult{Operation: "restart", Target: "ns/Deployment/beta"}
+
+	for _, tt := range []struct {
+		name    string
+		actions []ctrf.ScaleActionResult
+		wantErr string
+	}{
+		{"no action declared", nil, ""},
+		{"every action issued", []ctrf.ScaleActionResult{issued, issued}, ""},
+		{"one of two refused", []ctrf.ScaleActionResult{issued, refused},
+			"1 of 2 disruptive actions were never issued (restart ns/Deployment/beta)"},
+		{"every action refused", []ctrf.ScaleActionResult{refused, refused},
+			"2 of 2 disruptive actions were never issued"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := unissuedActionsError(tt.actions)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unissuedActionsError() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+		})
+	}
+}

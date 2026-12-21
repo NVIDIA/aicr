@@ -15,6 +15,8 @@
 package main
 
 import (
+	"time"
+
 	"strings"
 	"testing"
 
@@ -160,7 +162,12 @@ func TestEveryCatalogConditionFieldIsReported(t *testing.T) {
 	// An observer that saw a Ready transition reports every field; one that
 	// saw none omits readySeconds on purpose, because missing data is not
 	// zero and a condition reading it must stay unmet.
-	observed := &podObserver{counters: map[string]float64{"readySeconds": 3}, readySeen: true}
+	observed := &podObserver{
+		counters:  map[string]float64{"readySeconds": 3},
+		readySeen: true,
+		complete:  true,
+		firstPod:  time.Now(),
+	}
 	podFields := observed.reading().fields
 	runnerFields := map[string]float64{"value": 0}
 

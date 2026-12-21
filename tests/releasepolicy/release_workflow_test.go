@@ -251,7 +251,7 @@ func TestReleaseChecksResolvedDigestsOnBothPlatforms(t *testing.T) {
 	images := sliceValue(t, matrix, "image")
 	platforms := sliceValue(t, matrix, "platform")
 	if len(images) != len(releaseImages) || len(platforms) != 2 {
-		t.Fatalf("check matrix is %dx%d, want 7x2", len(images), len(platforms))
+		t.Fatalf("check matrix is %dx%d, want %dx2", len(images), len(platforms), len(releaseImages))
 	}
 	gotImages := make(map[string]string, len(images))
 	for _, raw := range images {

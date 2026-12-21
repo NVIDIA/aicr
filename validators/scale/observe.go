@@ -437,6 +437,17 @@ func (o *podObserver) recordReady(state *podState, pod *corev1.Pod) {
 func (o *podObserver) reading() reading {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.complete && o.firstPod.IsZero() {
+		// Nothing was ever watched, so every counter below would report a
+		// zero it never observed, and a complete reading of zero restarts
+		// is what a cluster that held looks like. A selector that matches
+		// nothing — a typo, or a label the component renamed — must not be
+		// the same answer as a disruption the component absorbed.
+		//
+		// An observer already marked incomplete keeps its own reason, which
+		// is the more specific one: a lost watch says why it saw nothing.
+		return reading{detail: "the observation saw no pod matching its selector"}
+	}
 	fieldsOut := map[string]float64{
 		"restarts":  o.counters["restarts"],
 		"oomKills":  o.counters["oomKills"],
