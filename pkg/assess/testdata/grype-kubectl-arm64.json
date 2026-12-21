@@ -1,0 +1,177 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2026-111497",
+        "dataSource": "https://security.alpinelinux.org/vuln/CVE-2026-111497",
+        "namespace": "alpine:distro:alpine:3.24",
+        "severity": "Critical",
+        "fix": {
+          "versions": [
+            "1.2.1-r0"
+          ],
+          "state": "fixed"
+        }
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2026-111497",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-111497",
+          "namespace": "nvd:cpe",
+          "severity": "Critical"
+        }
+      ],
+      "matchDetails": [],
+      "artifact": {
+        "id": "d14087b572066c96",
+        "name": "brotli-libs",
+        "version": "1.2.0-r1",
+        "type": "apk",
+        "locations": [
+          {
+            "path": "/lib/apk/db/installed"
+          }
+        ],
+        "purl": "pkg:apk/alpine/brotli-libs@1.2.0-r1?arch=aarch64&distro=alpine-3.24.1&upstream=brotli"
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "GO-2026-4918",
+        "dataSource": "https://go.dev/cl/761581",
+        "namespace": "govulndb:language:go",
+        "severity": "High",
+        "fix": {
+          "versions": [
+            "0.53.0"
+          ],
+          "state": "fixed"
+        }
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2026-33814",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-33814",
+          "namespace": "nvd:cpe",
+          "severity": "High"
+        }
+      ],
+      "matchDetails": [],
+      "artifact": {
+        "id": "8dccdbf886832b06",
+        "name": "golang.org/x/net",
+        "version": "v0.49.0",
+        "type": "go-module",
+        "locations": [
+          {
+            "path": "/usr/local/bin/kubectl"
+          }
+        ],
+        "purl": "pkg:golang/golang.org/x/net@v0.49.0"
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2026-84782",
+        "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-84782",
+        "namespace": "nvd:cpe",
+        "severity": "High",
+        "fix": {
+          "versions": [],
+          "state": "unknown"
+        }
+      },
+      "relatedVulnerabilities": [],
+      "matchDetails": [],
+      "artifact": {
+        "id": "1ba9220293be8132",
+        "name": "libcrypto3",
+        "version": "3.5.7-r0",
+        "type": "apk",
+        "locations": [
+          {
+            "path": "/lib/apk/db/installed"
+          }
+        ],
+        "purl": "pkg:apk/alpine/libcrypto3@3.5.7-r0?arch=aarch64&distro=alpine-3.24.1&upstream=openssl"
+      }
+    }
+  ],
+  "ignoredMatches": [
+    {
+      "vulnerability": {
+        "id": "GO-2026-5026",
+        "dataSource": "https://go.dev/cl/767220",
+        "namespace": "govulndb:language:go",
+        "severity": "High",
+        "fix": {
+          "versions": [
+            "0.57.0"
+          ],
+          "state": "fixed"
+        }
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2026-39821",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-39821",
+          "namespace": "nvd:cpe",
+          "severity": "High"
+        }
+      ],
+      "matchDetails": [],
+      "artifact": {
+        "id": "8dccdbf886832b06",
+        "name": "golang.org/x/net",
+        "version": "v0.49.0",
+        "type": "go-module",
+        "locations": [
+          {
+            "path": "/usr/local/bin/kubectl"
+          }
+        ],
+        "purl": "pkg:golang/golang.org/x/net@v0.49.0"
+      },
+      "appliedIgnoreRules": [
+        {
+          "vulnerability": "GO-2026-5026",
+          "reason": "kubectl runs only in delete and upgrade hooks",
+          "namespace": "",
+          "vex-status": "not_affected",
+          "vex-justification": "vulnerable_code_not_in_execute_path"
+        }
+      ]
+    }
+  ],
+  "source": {
+    "type": "image",
+    "target": {
+      "userInput": "docker.io/alpine/kubectl:1.36.2",
+      "imageID": "sha256:b46bb8f5a9e214bb05554d087bb7dd63802ba1e80cc73a22714ef1a3b58ad45c",
+      "manifestDigest": "sha256:381b818fd722e5cf85157c8b52178e591ff6569e113a711a446634b5439379b3",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "tags": [],
+      "repoDigests": [
+        "index.docker.io/alpine/kubectl@sha256:9b053116c5c9b746e466230ea3b8bd381757064ee483e236dbadcf7f798f73cf"
+      ],
+      "architecture": "arm64",
+      "os": "linux"
+    }
+  },
+  "distro": {
+    "name": "alpine",
+    "version": "3.24.1",
+    "idLike": []
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.122.1",
+    "db": {
+      "status": {
+        "schemaVersion": "v6.1.11",
+        "built": "2026-12-21T06:26:26Z"
+      }
+    },
+    "timestamp": "2026-12-21T20:14:25.627214681Z"
+  }
+}

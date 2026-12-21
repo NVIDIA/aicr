@@ -269,8 +269,10 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 							fmt.Sprintf("image extraction failed: %v", extractErr))
 					} else {
 						allImages = append(allImages, set.Images...)
-						allImages = append(allImages,
-							qualifyDrivers(set.Drivers, driverTarget, driverNotes, compRef.Name, &ci)...)
+						ci.addUses(SourceChart, set.Images, set.Usage)
+						drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compRef.Name, &ci)
+						ci.addUses(SourceDriver, drivers, nil)
+						allImages = append(allImages, drivers...)
 					}
 				}
 			}
@@ -307,6 +309,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 			if declaredErr != nil {
 				return declaredErr
 			}
+			ci.addUses(SourceDeclared, declared, nil)
 			allImages = append(allImages, declared...)
 
 			slices.Sort(allImages)
@@ -422,7 +425,10 @@ func extractManifestImages(
 		return acc, nil
 	}
 	acc = append(acc, set.Images...)
-	return append(acc, qualifyDrivers(set.Drivers, driverTarget, driverNotes, compName, ci)...), nil
+	ci.addUses(SourceManifest, set.Images, set.Usage)
+	drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compName, ci)
+	ci.addUses(SourceDriver, drivers, nil)
+	return append(acc, drivers...), nil
 }
 
 // buildOverrideLookup converts a slice of ComponentPath overrides into

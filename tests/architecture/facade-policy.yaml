@@ -23,6 +23,18 @@ infrastructure:
   pkg/logging: "slog logger construction and configuration (level, format, color); carries no business logic."
   pkg/serializer: "Output marshaling (YAML/JSON/table), deterministic encoding, and output-destination plumbing including ConfigMap writing; makes no recipe/bundle/validation decisions."
 constrained:
+  pkg/assess:
+    reason: >-
+      pkg/client/v1.ImageAssessment is a transparent alias of assess.Assessment
+      (type ImageAssessment = assess.Assessment), so calling Coverage.Complete()
+      on the value Assess returned is calling the facade's own declared return
+      type, not reaching around it -- the same pattern as pkg/upgrade below.
+      aicr assess needs it because its exit code and the SDK must not disagree
+      about when an assessment is incomplete; re-deriving that rule in pkg/cli
+      is the divergence Complete exists to prevent.
+    permanent: true
+    symbols:
+      Coverage.Complete: behavioral
   pkg/bundler:
     reason: >-
       HTTP wire-format helpers for the REST /v1/bundle endpoint: decoding the

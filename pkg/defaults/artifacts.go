@@ -24,3 +24,10 @@ const (
 	ArtifactCatalogBytes     = 128 << 20
 	ArtifactCatalogFiles     = 20000
 )
+
+// Image assessment input bounds: the size of one scanner result and the
+// number of results one assessment reads.
+const (
+	ScanResultBytes = 128 << 20
+	ScanResultFiles = 10000
+)
