@@ -16,6 +16,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -602,6 +603,56 @@ func TestResolveScaleRunOptions(t *testing.T) {
 					t.Errorf("runnerNodeSelector = %v, want %v", got.runnerNodeSelector, tt.wantSelector)
 				}
 			})
+		})
+	}
+}
+
+// TestConfirmDisruptiveScaleRun pins the gate in front of the one validate
+// invocation that restarts workloads it did not create. The CI rows matter
+// as much as the prompt: a confirmation that blocks an unattended lane would
+// be removed again, and removing it later is breaking.
+func TestConfirmDisruptiveScaleRun(t *testing.T) {
+	// A non-terminal *os.File is the non-interactive case; a strings.Reader
+	// is treated as a terminal, which is how the prompt is reachable here.
+	piped, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = piped.Close() })
+
+	tests := []struct {
+		name      string
+		assumeYes bool
+		in        io.Reader
+		wantErr   bool
+		wantOut   string
+	}{
+		{"--yes proceeds", true, strings.NewReader(""), false, "Proceeding without confirmation"},
+		{"a pipe proceeds", false, piped, false, "Non-interactive stdin detected"},
+		{"y proceeds", false, strings.NewReader("y\n"), false, "Proceed with the disruptive scale run?"},
+		{"yes proceeds", false, strings.NewReader("YES\n"), false, ""},
+		{"n declines", false, strings.NewReader("n\n"), true, ""},
+		{"empty declines", false, strings.NewReader("\n"), true, ""},
+		{"anything else declines", false, strings.NewReader("maybe\n"), true, ""},
+		{"closed stdin declines", false, strings.NewReader(""), true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			err := confirmDisruptiveScaleRun(tt.assumeYes, tt.in, &out)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeCanceled, "declined at the confirmation prompt")
+			} else if err != nil {
+				t.Fatalf("confirmDisruptiveScaleRun() = %v, want nil", err)
+			}
+			// Said on every path, declined included: it is the only place
+			// the operator is told what a live run does to the cluster.
+			if !strings.Contains(out.String(), "restarts the workloads its scenarios name") {
+				t.Errorf("output = %q, want it to say the run restarts workloads", out.String())
+			}
+			if tt.wantOut != "" && !strings.Contains(out.String(), tt.wantOut) {
+				t.Errorf("output = %q, want it to contain %q", out.String(), tt.wantOut)
+			}
 		})
 	}
 }
