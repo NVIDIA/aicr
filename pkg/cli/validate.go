@@ -15,8 +15,11 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	stderrors "errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -114,10 +117,10 @@ func parseValidateAgentConfig(
 		cleanup:            !shared.noCleanup,
 		debug:              cmd.Bool("debug"),
 		requireGPU:         boolFlagOrConfig(cmd, "require-gpu", opts.RequireGPU),
-		aksGPUPoolsPath:    cmd.String("aks-gpu-pools"),
-		gkeGPUPoolsPath:    cmd.String("gke-gpu-pools"),
+		aksGPUPoolsPath:    cmd.String(flagAKSGPUPools),
+		gkeGPUPoolsPath:    cmd.String(flagGKEGPUPools),
 		runID:              runID,
-		okeAddonsPath:      cmd.String("oke-addons"),
+		okeAddonsPath:      cmd.String(flagOKEAddons),
 	}
 }
 
@@ -271,10 +274,11 @@ func resolveValidateShared(
 // --no-cluster is left to the run itself, which resolves the same contract and
 // reports the selected scenarios as skipped. Any other selection is left alone.
 //
-// What it prints is the only gate a live run gets: the resolved disruptive
-// actions, with a warning that the run executes them. There is no interactive
-// confirmation and no --allow-disruptive, because a prompt breaks every CI
-// lane that would run this.
+// A resolved contract is then put to the operator, because this is the one
+// validate invocation that writes to workloads it did not create. The
+// confirmation follows confirmKeylessSigningDisclosure exactly: --yes and a
+// non-TTY stdin both proceed, so no CI lane is wedged waiting on input that
+// will not arrive, and only a human at a terminal is asked.
 func scalePreflight(
 	ctx context.Context,
 	client *aicr.Client,
@@ -282,6 +286,9 @@ func scalePreflight(
 	phases []validator.Phase,
 	noCluster bool,
 	scale scaleRunOptions,
+	assumeYes bool,
+	in io.Reader,
+	out io.Writer,
 ) error {
 
 	if !isScaleOnly(phases) {
@@ -301,11 +308,64 @@ func scalePreflight(
 	// the run reaches a cluster rather than after. It therefore has to see
 	// the same environment and runner placement the run will use, or it
 	// would reject every live run for the value it was not shown.
-	return client.PreflightScale(ctx, rec,
+	if err := client.PreflightScale(ctx, rec,
 		append(scale.options(),
 			aicr.WithValidationPhases(aicr.PhaseScale),
 			aicr.WithValidationNoCluster(false),
-			aicr.WithValidationCommit(commit))...)
+			aicr.WithValidationCommit(commit))...); err != nil {
+		return err
+	}
+	return confirmDisruptiveScaleRun(assumeYes, in, out)
+}
+
+// confirmDisruptiveScaleRun asks before a live scale run restarts workloads
+// the run did not create. It lives in the CLI layer so the validator stays
+// non-interactive, as confirmKeylessSigningDisclosure does for signing.
+//
+//   - assumeYes (--yes / AICR_ASSUME_YES): prints a notice and proceeds.
+//   - non-TTY stdin (CI, pipes): proceeds without blocking.
+//   - TTY stdin: pauses for an explicit y/N, defaulting to no.
+//
+// It names what a live run does rather than listing the actions, which the
+// run prints for itself once it starts. A --no-cluster run resolves the same
+// contract and prints the same per-scenario block without touching anything,
+// so the rehearsal that answers "what exactly will this restart" is one flag
+// away, and the prompt says so.
+func confirmDisruptiveScaleRun(assumeYes bool, in io.Reader, out io.Writer) error {
+	fmt.Fprintln(out, "\nThe scale phase is disruptive. It deploys validator Jobs under a ServiceAccount bound\n"+
+		"to cluster-admin, applies generated load, and restarts the workloads its scenarios name --\n"+
+		"including workloads this run did not create. Rehearse with --no-cluster to see exactly which.")
+
+	if assumeYes {
+		fmt.Fprintln(out, "Proceeding without confirmation (--yes / AICR_ASSUME_YES set).")
+		return nil
+	}
+	if !isInteractiveStream(in) {
+		fmt.Fprintln(out, "Non-interactive stdin detected; proceeding.")
+		return nil
+	}
+
+	fmt.Fprint(out, "\nProceed with the disruptive scale run? [y/N]: ")
+	scanner := bufio.NewScanner(in)
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to read the scale run confirmation", err)
+		}
+		return errScaleRunDeclined()
+	}
+	switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
+	case "y", answerYes:
+		return nil
+	default:
+		return errScaleRunDeclined()
+	}
+}
+
+// errScaleRunDeclined reports an operator cancellation at the scale prompt.
+func errScaleRunDeclined() error {
+	return errors.New(errors.ErrCodeCanceled,
+		"the disruptive scale run was declined at the confirmation prompt; nothing was created or restarted "+
+			"(re-run with --yes / AICR_ASSUME_YES to skip this prompt, or with --no-cluster to rehearse)")
 }
 
 // scaleRunOptions is the scale phase's own resolved input: the cluster the run
@@ -699,6 +759,18 @@ const flagBundle = "bundle"
 const (
 	flagEnvironment             = "environment"
 	flagScaleRunnerNodeSelector = "scale-runner-node-selector"
+)
+
+// The provider projections a live capture folds into the snapshot. Named
+// because three commands and the ignored-projection notices all spell them.
+// answerYes is the affirmative at a confirmation prompt. It is the same
+// text as flagAssumeYes and a different thing: one is a flag name.
+const answerYes = "yes"
+
+const (
+	flagAKSGPUPools = "aks-gpu-pools"
+	flagOKEAddons   = "oke-addons"
+	flagGKEGPUPools = "gke-gpu-pools"
 )
 
 // validationConfig holds all parameters for a validation run.
@@ -1389,19 +1461,19 @@ func validateCmdFlags() []cli.Flag {
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "oke-addons",
+			Name:     flagOKEAddons,
 			Usage:    "Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump on the local filesystem. When validate captures a live snapshot, the NvidiaGpuPlugin add-on's control-plane state is projected into the K8s oke-addons subtype so profile constraints recorded in OKE recipes can evaluate. The NvidiaNetworkOperator add-on is projected the same way into K8s.oke-addons.nvidia-network-operator, which OKE recipes that deploy network-operator require to be absent. The --all flag on the oci command is required. Without it, removed and non-ACTIVE add-ons are omitted from the dump and would read as absent instead of failing closed. Capturing with --page is not supported. A dump with opc-next-page set is rejected, but a final page alone looks like a complete list. Ignored when --snapshot supplies a pre-captured snapshot.",
 			Sources:  cli.EnvVars("AICR_OKE_ADDONS_PATH"),
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "aks-gpu-pools",
+			Name:     flagAKSGPUPools,
 			Usage:    "Path to an `az aks nodepool list -o json` dump on the local filesystem. When validate captures a live snapshot, the GPU pools' gpuProfile.driver values are projected into the K8s aks-gpu-pools subtype (ADR-015 DD3) so profile constraints recorded in AKS recipes can evaluate. Ignored when --snapshot supplies a pre-captured snapshot.",
 			Sources:  cli.EnvVars("AICR_AKS_GPU_POOLS_PATH"),
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "gke-gpu-pools",
+			Name:     flagGKEGPUPools,
 			Usage:    "Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump on the local filesystem. When validate captures a live snapshot, each GPU pool's gpuDriverInstallationConfig.gpuDriverVersion is projected into the K8s gke-gpu-pools subtype so profile constraints recorded in GKE recipes can evaluate. Ignored when --snapshot supplies a pre-captured snapshot.",
 			Sources:  cli.EnvVars("AICR_GKE_GPU_POOLS_PATH"),
 			Category: catAgentDeployment,
@@ -1543,10 +1615,30 @@ func validateEvidenceFlags() []cli.Flag {
 
 // warnIgnoredProjections notes each provider projection flag a pre-captured
 // --snapshot makes inert.
-func warnIgnoredProjections(cmd *cli.Command, snapshotFilePath string) {
+func warnIgnoredProjections(cmd *cli.Command, snapshotFilePath string, phases []validator.Phase) {
+	if isScaleOnly(phases) {
+		// A scale run captures nothing, so there is no snapshot for a
+		// projection to land in and snapshotFilePath is beside the point:
+		// the warnings below key on one and would say nothing at all.
+		warnIgnoredScaleProjections(cmd)
+		return
+	}
 	warnIgnoredAKSGPUPools(cmd, snapshotFilePath)
 	warnIgnoredOKEAddons(cmd, snapshotFilePath)
 	warnIgnoredGKEGPUPools(cmd, snapshotFilePath)
+}
+
+// warnIgnoredScaleProjections notes each provider projection a scale-only run
+// was given and will not use. The scale phase deploys no capture agent, so
+// the flag reaches nothing; it is warned about rather than rejected for the
+// reason acquireValidationSnapshot gives for --snapshot, which these accompany.
+func warnIgnoredScaleProjections(cmd *cli.Command) {
+	for _, flagName := range []string{flagAKSGPUPools, flagOKEAddons, flagGKEGPUPools} {
+		if cmd.String(flagName) != "" {
+			slog.Warn("--"+flagName+" does not apply to --phase scale, which captures no snapshot; it is ignored",
+				"flag", flagName)
+		}
+	}
 }
 
 // warnIgnoredAKSGPUPools notes that the pool projection only applies to live
@@ -1556,19 +1648,19 @@ func warnIgnoredProjections(cmd *cli.Command, snapshotFilePath string) {
 // AICR_AKS_GPU_POOLS_PATH job-wide whose snapshots WERE captured with the
 // reading), log at debug — it is not an explicit per-invocation request.
 func warnIgnoredAKSGPUPools(cmd *cli.Command, snapshotFilePath string) {
-	warnIgnoredProjection(cmd, snapshotFilePath, "aks-gpu-pools", "AICR_AKS_GPU_POOLS_PATH")
+	warnIgnoredProjection(cmd, snapshotFilePath, flagAKSGPUPools, "AICR_AKS_GPU_POOLS_PATH")
 }
 
 // warnIgnoredOKEAddons is the OKE analog of warnIgnoredAKSGPUPools.
 func warnIgnoredOKEAddons(cmd *cli.Command, snapshotFilePath string) {
-	warnIgnoredProjection(cmd, snapshotFilePath, "oke-addons", "AICR_OKE_ADDONS_PATH")
+	warnIgnoredProjection(cmd, snapshotFilePath, flagOKEAddons, "AICR_OKE_ADDONS_PATH")
 }
 
 // warnIgnoredGKEGPUPools warns when a --gke-gpu-pools flag or
 // AICR_GKE_GPU_POOLS_PATH env var is ignored because the snapshot being
 // validated was already captured without the projection.
 func warnIgnoredGKEGPUPools(cmd *cli.Command, snapshotFilePath string) {
-	warnIgnoredProjection(cmd, snapshotFilePath, "gke-gpu-pools", "AICR_GKE_GPU_POOLS_PATH")
+	warnIgnoredProjection(cmd, snapshotFilePath, flagGKEGPUPools, "AICR_GKE_GPU_POOLS_PATH")
 }
 
 func warnIgnoredProjection(cmd *cli.Command, snapshotFilePath, flagName, envVar string) {
@@ -1653,7 +1745,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 `,
 		Flags: validateCmdFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", flagEnvironment, "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
+			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", flagEnvironment, "evidence-dir", "emit-attestation", "bom", flagAKSGPUPools, flagOKEAddons, flagGKEGPUPools, flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
 				return err
 			}
 
@@ -1705,7 +1797,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			recipeFilePath := stringFlagOrConfig(cmd, "recipe", input.RecipePath)
 
 			snapshotFilePath := stringFlagOrConfig(cmd, "snapshot", input.SnapshotPath)
-			warnIgnoredProjections(cmd, snapshotFilePath)
+			warnIgnoredProjections(cmd, snapshotFilePath, phases)
 			kubeconfig := cmd.String("kubeconfig")
 
 			if recipeFilePath == "" {
@@ -1759,7 +1851,8 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
-			if err = scalePreflight(ctx, client, rec, phases, noCluster, scale); err != nil {
+			if err = scalePreflight(ctx, client, rec, phases, noCluster, scale,
+				cmd.Bool(flagAssumeYes), os.Stdin, os.Stderr); err != nil {
 				return err
 			}
 
@@ -1901,12 +1994,17 @@ type snapshotSources struct {
 // ADR-033 scale scenarios are snapshot-free (capture at scale is blocked on
 // issue #3253), so a scale-only run neither requires --snapshot nor deploys the
 // agent that would otherwise stand in for it, live or with --no-cluster. A
-// snapshot given anyway is warned about rather than rejected, because
-// spec.validate.input.snapshot in a shared --config names a path for the other
-// phases and must not make a scale run unlaunchable; the recipe is the only
-// input the contract is resolved against either way. Whether a snapshot named
-// on the command line specifically should instead be rejected, as --bundle and
-// --node-selector are, is left to the PR that settles scale's flag surface.
+// A snapshot given anyway is warned about rather than rejected, wherever it
+// came from. The repo rule is that an explicit flag a run cannot honor is an
+// error, and --bundle, --node-selector and --toleration are rejected on that
+// rule — but a snapshot is not an instruction to the run, it is an input the
+// scale phase has no use for, and spec.validate.input.snapshot in a shared
+// --config names a path for the other phases. Rejecting the flag and
+// tolerating the config key would make the two spellings of one value behave
+// differently; rejecting both would make a shared config unlaunchable for
+// scale. TestValidateScaleIgnoresASnapshotItCannotRead pins this, and
+// docs/user/cli-reference.md states it. The recipe is the only input the
+// contract is resolved against either way.
 //
 // For every other selection --no-cluster means "do not touch the cluster", and
 // the agent-deploy branch contradicts that (it creates a Job and captures from
@@ -1920,7 +2018,7 @@ func acquireValidationSnapshot(
 
 	if isScaleOnly(in.phases) {
 		if in.path != "" {
-			slog.Warn("the scale phase reads no snapshot; --snapshot is ignored", "uri", in.path)
+			slog.Warn("the scale phase reads no snapshot; the snapshot is ignored", "uri", in.path)
 		}
 		return nil, nil //nolint:nilnil // nil snapshot is the result: the phase reads none.
 	}

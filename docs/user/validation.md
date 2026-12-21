@@ -1289,9 +1289,19 @@ aicr validate --recipe recipe.yaml --phase scale \
   --data ./my-data
 ```
 
+At an interactive terminal the run says what it is about to do and waits for a
+`y`. The confirmation is skipped — with the same notice printed — when `--yes`
+or `AICR_ASSUME_YES` is set, and when stdin is not a terminal, so no CI lane
+blocks on input that will not arrive. Declining exits with `CANCELED` before
+anything is created or restarted. To see exactly which workloads a scenario
+names, rehearse it first: `--no-cluster` resolves the same contract and prints
+the same per-scenario block without touching the cluster.
+
 There is no `--snapshot`. Scale scenarios are snapshot-free, so the phase reads
 none and the run deploys no snapshot-capture agent — with or without
-`--no-cluster`. A `--snapshot` passed anyway is ignored, with a warning.
+`--no-cluster`. A `--snapshot` passed anyway is ignored, with a warning, as are
+the provider projection flags (`--aks-gpu-pools`, `--oke-addons`,
+`--gke-gpu-pools`), which only feed a capture this phase does not perform.
 
 `--environment` records the cluster the run measured, verbatim after trimming,
 as the report's `testEnvironment`. A live run is rejected without it: a scale

@@ -3149,10 +3149,11 @@ func (c *Client) ValidateState(
 // for ValidateState.
 //
 // Errors:
-//   - ErrCodeInvalidRequest when the Client or recipe is nil, when recipe
-//     lacks internal state, when the Client has been Closed, when
-//     WithValidationPhases names anything other than PhaseScale alone, or when
-//     the scale contract or the recorded environment is not acceptable.
+//   - ErrCodeInvalidRequest when the Client, ctx or recipe is nil, when
+//     recipe lacks internal state or came from another Client, when the
+//     Client has been Closed, when WithValidationPhases names anything other
+//     than PhaseScale alone, or when the scale contract or the recorded
+//     environment is not acceptable.
 //   - All validator errors propagate unwrapped, with the partial result
 //     alongside them: ErrCodeCanceled for an operator abort, ErrCodeTimeout
 //     for a deadline, ErrCodeInternal for an infrastructure failure. Callers
