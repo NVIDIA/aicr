@@ -19,7 +19,7 @@ OCP recipes constrain `K8s.server.version` to `>= 1.33`, the catalog-wide floor,
 | 4.16 - 4.19 | 1.29 - 1.32 | No |
 | 4.20+ | 1.33+ | Yes |
 
-**OCP recipes require OpenShift 4.20 or later.** Earlier versions fail recipe constraint validation before `helm install` is attempted. See [issue #1818](https://github.com/NVIDIA/aicr/issues/1818).
+**OCP recipes require OpenShift 4.20 or later.** On an earlier release, `aicr validate` fails the recipe's Kubernetes constraint before any validation phase runs. `aicr bundle` does not check it, so in the workflow below, which generates the recipe from criteria, nothing stops `helm install` on an earlier release: check the cluster version before you deploy. See [issue #1818](https://github.com/NVIDIA/aicr/issues/1818).
 
 ### Why Helm?
 
