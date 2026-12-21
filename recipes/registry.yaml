@@ -1345,7 +1345,7 @@ components:
       defaultRepository: https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
       defaultChart: k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics
       # renovate: datasource=helm depName=k8s-ephemeral-storage-metrics registryUrl=https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
-      defaultVersion: "1.21.3"
+      defaultVersion: "1.22.1"
       defaultNamespace: monitoring
     nodeScheduling:
       system:
