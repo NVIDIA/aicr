@@ -276,6 +276,7 @@ ko                   <pinned>        <installed>     ✓
 
 Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing
         <os>-binary = built for another OS. Reinstall with 'make tools-update'.
+        If it remains, an earlier copy on PATH still runs. Remove that copy.
 ```
 
 ### Version Management

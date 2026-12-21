@@ -334,4 +334,5 @@ check_tool docker any
 echo ""
 echo "Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing"
 echo "        <os>-binary = built for another OS. Reinstall with 'make tools-update'."
+echo "        If it remains, an earlier copy on PATH still runs. Remove that copy."
 exit "${CHECK_FAILED}"
