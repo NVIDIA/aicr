@@ -2275,10 +2275,20 @@ func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
 	copied := testNamespaceObj("team-scale-lab", hexToken32a, old)
 	copied.Labels = scaleLoadLabels()
 
-	report, _ := planWith(t, testOptions(), []runtime.Object{owned, unlabeled, copied})
+	// The owned namespace with exactly one label perturbed. The two decoys
+	// above differ from it in several ways at once, so dropping any single
+	// conjunct from acceptScaleLoadNamespace would still reject them and this
+	// test would still pass. This one fails the predicate by one label and
+	// nothing else, which is what makes the planner's answer evidence.
+	nearMiss := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 1), hexToken32a, old)
+	nearMiss.Labels = scaleLoadLabels()
+	nearMiss.Labels[labels.Component] = labels.ValueNCCLPerf
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{owned, unlabeled, copied, nearMiss})
 	wantStatus(t, report, kindNamespace, owned.Name, StatusWouldDelete, "")
 	wantStatus(t, report, kindNamespace, unlabeled.Name, StatusSkipped, reasonForeignNamespace)
 	wantStatus(t, report, kindNamespace, copied.Name, StatusSkipped, reasonForeignNamespace)
+	wantStatus(t, report, kindNamespace, nearMiss.Name, StatusSkipped, reasonForeignNamespace)
 }
 
 // TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted scopes the Job guard
