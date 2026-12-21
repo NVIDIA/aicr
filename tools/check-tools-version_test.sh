@@ -250,6 +250,7 @@ STUB
 # under a banner.
 cat >"${STUB_DIR}/hauler" <<'STUB'
 #!/usr/bin/env bash
+[[ "${1:-}" == "version" ]] || exit 2
 version="${HAULER_PINNED_VERSION#v}"
 if [[ "${TOOL_TARGET:-}" == "hauler" ]]; then
     case "${TOOL_MODE:-correct}" in
@@ -269,6 +270,7 @@ STUB
 
 cat >"${STUB_DIR}/flux" <<'STUB'
 #!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] || exit 2
 printf 'flux version %s\n' "${FLUX_VERSION}"
 STUB
 
