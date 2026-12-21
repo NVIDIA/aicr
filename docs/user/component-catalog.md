@@ -3051,9 +3051,12 @@ Every stock recipe installs it except `ocp` and
 - On Kind, each central collector runs one replica.
 - On RKE2 and CKS, its `node-exporter` listens on port 9110, since some RKE2
   hosts and CoreWeave's own exporter use 9100.
-- On Talos, the `os-talos` mixin installs it in a privileged namespace. On any
-  other cluster that enforces Pod Security, label the `nktp` namespace
-  `privileged` for the node collector.
+- Before each install and upgrade, a chart hook Job labels its namespace
+  `pod-security.kubernetes.io/enforce=privileged`, which the node collector
+  needs. If the namespace already enforces another level, the Job fails and
+  blocks the install or upgrade, so first change the platform policy that sets
+  that label. On Talos, the `os-talos` mixin installs it in `privileged-nktp`,
+  which already carries the label.
 
 Its bundled backend, `otel-lgtm`, is for evaluation only: one pod with every
 signal on `emptyDir`, anonymous Grafana Admin, and no alerting. NKTP collects
@@ -3101,11 +3104,13 @@ and grant access only in the required namespaces.
 | `nktp-daemonset-targetallocator`, `nktp-large-target-metrics-targetallocator` | Cluster | Read Pods, Services, Endpoints, EndpointSlices, Namespaces, Nodes, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, to find scrape targets. |
 | `nktp-nodeless-metrics-targetallocator` | Cluster | Reads the same resources as the node and large-target allocators, plus Ingresses. |
 | `nktp-watchdog-targetallocator` | `nktp` | Reads Pods, Services, and EndpointSlices. |
-| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. |
+| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. Reads Pods, to add pod metadata to telemetry. |
 | `nktp-large-target-metrics-collector`, `nktp-watchdog-collector` | Cluster | Read the `/metrics` endpoint. |
 | `nktp-cluster-events-collector` | Cluster | Reads Events. Updates its Lease in `nktp`. |
 | `nktp-ksm-*` (seven) | Cluster | List and watch what kube-state-metrics reports on: workloads, Pods, Services, EndpointSlices, Ingresses, NetworkPolicies, ConfigMaps, volumes, StorageClasses, Nodes, Namespaces, quotas, Leases, CertificateSigningRequests, and webhook and admission policy configurations. |
 | `nktp-metrics-server`, where enabled | Cluster | Reads kubelet metrics, Pods, Nodes, Namespaces, and ConfigMaps. Delegates authentication and authorization checks to the API server. |
+| `nktp-dependency-inventory`, while `otel-lgtm` is enabled | Cluster | Lists Deployments, DaemonSets, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, and reads seven named monitoring and OpenTelemetry CRDs and the `v1beta1.metrics.k8s.io` APIService, for the bundled backend's dependency dashboard. |
+| `nktp-ns-labels-<hash>` | The `nktp` Namespace | Reads and labels the release namespace before each install and upgrade. A ClusterRole grants this, since Namespaces are cluster-scoped. |
 | `delete-resources-sa` | `nktp` | Deletes NKTP's OpenTelemetry resources during uninstall. |
 | `nktp-cert-cleanup` | `nktp` | Checks Certificates after uninstall. Can read and delete named certificate Secrets, including `nktp-internal-ca`. |
 
@@ -3124,7 +3129,7 @@ it from each node after the collector stops if you are retiring NKTP.
 
 Uninstall keeps the CRDs. The pre-delete Job deletes collectors and the
 post-delete Job removes certificate Secrets. Neither Job tolerates taints.
-For NKTP 0.4.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
+For NKTP 0.4.0 and 0.5.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
 use Bash and `yq` v4 to save the release's collector names and the Secret
 names from its `nktp-cert-cleanup` Role. The Secret list includes `nktp-internal-ca`,
 the client and server TLS Secrets, and the allocator and operator certificates.
@@ -3166,6 +3171,19 @@ Other deployers remove `nktp` through their own resource. Follow step 2 of the
 Bundle, and HelmOp name, and `nktp` in place of the `k8s-aibom-system`
 namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
 `k8s-aibom`, and NKTP keeps its CRDs on uninstall.
+
+Uninstall also leaves the namespace with its `pod-security.kubernetes.io/enforce`
+label, and, from NKTP 0.5.0, the namespace-labeling hook's ServiceAccount,
+ClusterRole, and ClusterRoleBinding, which Helm keeps between runs. When
+retiring NKTP, delete them after uninstall:
+
+```shell
+NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
+SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,app.kubernetes.io/instance=nktp,nktp.nvidia.io/release-namespace=${NAMESPACE}"
+
+kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
+kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
+```
 
 ## Autoscaling on a workload metric
 
@@ -5169,9 +5187,11 @@ Secret names before uninstalling without hooks.
 
 Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
 `os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
-the namespace, the `opentelemetry.io` CRDs and the `/var/lib/nktp/log-checkpoints`
+the namespace, the `opentelemetry.io` CRDs, the namespace-labeling hook's
+ServiceAccount and RBAC from NKTP 0.5.0, and the `/var/lib/nktp/log-checkpoints`
 directory on each node. When retiring NKTP, remove that directory from each
-node after its collector stops.
+node after its collector stops, and the hook's resources as
+[NKTP Telemetry Pipeline](#nktp-telemetry-pipeline) describes.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
 
