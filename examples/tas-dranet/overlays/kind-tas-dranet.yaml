@@ -21,7 +21,7 @@ spec:
   # EXTERNAL, LOCAL-TESTING leaf (--data). Runs Topograph's `test` provider on
   # the upstream TAS-lab Kind cluster so the fabric labels and the PodGroup
   # topology constraint can be exercised with no hardware or credentials. The
-  # model tas-lab-multitier.yaml is in the Topograph 1.2.0 source tree and
+  # model tas-lab-multitier.yaml is in the Topograph 1.3.0 source tree and
   # the published image serves it; it names the
   # nodes tas-lab-worker .. tas-lab-worker4 (Kind cluster "tas-lab", 4
   # workers): four leaves (tier-0) under two spines (tier-1), and three NVLink

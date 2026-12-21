@@ -28,188 +28,335 @@
 #     revisit_when: an upgrade record exists for v1.20 -> v1.23
 
 reviews:
-  # Report run 45129434286 (2026-11-23) reviewed against main 81480ae97;
-  # tracked in #4009.
+  # Report run 50749077943 (2026-12-21) reviewed against main b9fcbf514
+  # (recipes/ identical to report commit 295eeedff). The report offers only
+  # the highest version per update type, so three recommendations below name
+  # a version it never listed (cert-manager v1.21.4, kueue 0.20.11,
+  # dynamo-platform 1.7.1); `candidates` stays verbatim from the report and
+  # `recommends` carries the unlisted version. The screen that drops them is
+  # #4598.
   - component: agentgateway
-    from: v1.5.0
-    to: v1.7.0
+    from: v1.7.0
+    to: v1.8.1
     candidates:
-      - minor v1.7.0
+      - minor v1.8.1
     verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      v1.6.0 and v1.7.0 are genuine agentgateway releases (the OCI source
-      annotation points at agentgateway/agentgateway; no v2.x tags remain).
-      Values paths and the 4 CRDs' served versions are unchanged, but the
-      release changes behavior: Messages requests convert via Responses,
-      provider base URLs without a path mean `/`, guards scan tool output by
-      default, dynamic backends cannot reach loopback, and CRD defaults are
-      no longer stored. Needs a manual record.
-    revisit_when: "the v1.7.0 PR tracked in #4009 lands"
+      Fixes five GHSAs (cmpv-28qp-fqjm, 8qfj-9cv9-8898, gghm-86rw-mm23,
+      jpww-24cc-55hq, 865q-jmwq-g7g3). Skip v1.8.0: its CRD chart overflows
+      the Helm release Secret under Flux's post-renderer (#4617). All 7
+      AICR paths present; render changes only the tag, the removed
+      AGW_ENABLE_AGENTGATEWAY_MODELS env, and scrapeNativeHistograms. Behavior
+      changes (Bedrock native endpoints, jwt.email user, passthrough, retry
+      buffering, label cap) need a manual record with conditional steps.
+    revisit_when: "the #4596 PR lands"
   - component: agentgateway-crds
-    from: v1.5.0
-    to: v1.7.0
+    from: v1.7.0
+    to: v1.8.1
     candidates:
-      - minor v1.7.0
+      - minor v1.8.1
     verdict: take
-    reviewed: 2026-11-23
-    reason: Lockstep with agentgateway; same 4 CRDs and served versions.
-    revisit_when: "the v1.7.0 PR tracked in #4009 lands"
-  - component: aws-ebs-csi-driver
-    from: 2.68.0
-    to: 2.68.1
-    candidates:
-      - patch 2.68.1
-    verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      CVE image rebuilds and a Windows-only template fix; with AICR's values
-      the render differs only in image tags and labels. Safe record.
-    revisit_when: "the patch-tier PR tracked in #4009 lands"
+      Lockstep with agentgateway. Same 4 CRDs, v1alpha1 only; additive
+      fields plus one tightening (AgentgatewayModel modelRef.name now
+      required non-empty). Manual record.
+    revisit_when: "the #4596 PR lands"
+  - component: aws-ebs-csi-driver
+    from: 2.68.1
+    to: 2.70.0
+    candidates:
+      - minor 2.70.0
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      All 29 AICR paths present. 2.70.0 removes node.probeDirVolume and gates
+      volumeModificationFeature behind acknowledgeDeprecation; AICR sets
+      neither and both fail at render. Sidecars drop ALL capabilities
+      (#3130). Manual record with conditional steps; 2.69.1 is a clean safe
+      fallback. Wants one EKS UAT lane before merge.
+    revisit_when: "the #4596 PR lands"
   - component: aws-efa
     from: v0.5.29
-    to: v0.5.35
+    to: v0.5.36
     candidates:
-      - patch v0.5.35
+      - patch v0.5.36
     verdict: defer
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      AICR pins the device-plugin image to the pinned chart's appVersion
-      (v0.5.20); v0.5.35 defaults to v0.5.22-eksbuild.9. The image is in
-      Renovate ignoreDeps and must match an EKS add-on release, which is
-      unconfirmed, and the plugin publishes no release notes.
-    revisit_when: an EKS add-on release carrying v0.5.22-eksbuild.9 is confirmed
+      Templates byte-identical v0.5.29 -> v0.5.36; AICR pins the image
+      (v0.5.20), so a chart-only bump changes no pod. The real move is the
+      image to v0.5.23-eksbuild.4, which has no release notes. The old
+      "EKS add-on release" condition cannot be met: AWS ships this plugin
+      only through eks-charts. v0.5.20 likely lacks the #1386 CVE rebuilds.
+      affinity.nodeAffinity in AICR values has no consumer (pre-existing).
+    revisit_when: >-
+      one EKS UAT lane passes deploy and NCCL with chart v0.5.36, image
+      v0.5.23-eksbuild.4 and AICR's dropped-capabilities securityContext
   - component: cert-manager
     from: v1.20.5
+    to: v1.22.0
     candidates:
-      - predating minor v1.21.3
+      - minor v1.22.0
+    recommends: "v1.21.4" # not offered by the report (same update type as v1.22.0)
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      1.20 reached end of life with 1.22.0 (2026-12-17); no v1.20.6 exists.
+      v1.21.4 carries the go-jose, x/net and x/crypto fixes the November
+      hold waited for. 24 AICR paths present; the metrics port rename and
+      tokenrequest RBAC removal do not touch AICR. Manual record, one minor
+      at a time per upstream. v1.22.0 deferred: 4 days old, stricter webhook
+      validation, supports K8s 1.34+ while base allows 1.33.
+    revisit_when: >-
+      v1.22.0: AICR is on 1.21.x, a 1.22.x patch has shipped, and the base
+      K8s floor is >= 1.34 (#4604 raised it to 1.33; forced at 1.21 end of
+      life, about Apr 2027)
+  - component: dynamo-platform
+    from: 1.6.2
+    to: 1.8.0
+    candidates:
+      - minor 1.8.0
+    recommends: "1.7.1" # not offered by the report (same update type as 1.8.0)
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      1.7.0 added an upgrade-path preflight that rejects skipped minors, so
+      1.6 -> 1.8 is refused. 1.7.x's grove-preflight (pre-install and
+      pre-upgrade) requires grove >= v0.2.0-beta1, so 1.7.1 lands only with
+      a grove v0.2.x bump (storage migration). Dynamo CRDs keep v1beta1
+      storage; +3 CRDs. New python:3.12-slim hook image must be digest-pinned
+      at dynamo-operator.upgradePreflight.job.image. Manual record,
+      stepLimit minor. 1.8.0 also needs kai v0.19.1 (on hold) and 1.8.1 is
+      being cut. Pre-existing: registry nodeSelectorPath
+      dynamo-operator.controllerManager.nodeSelector has no consumer (the
+      operator template exposes only affinity), at 1.6.2 through 1.8.0;
+      tracked in #3882.
+    revisit_when: >-
+      1.8.x: an AICR release has shipped 1.7.x, 1.8.1 is published, and the
+      kai-scheduler 0.19 hold is lifted
+  - component: snapshot
+    from: 0.2.0
+    to: 0.3.2
+    candidates:
+      - minor 0.3.2
     verdict: hold
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      Withheld by the report. Both lines are supported and v1.21.3 is marked
-      Latest, but it predates the pin and lags it on the go-jose and x/net
-      CVE fixes. 1.21 also raises the minimum Kubernetes to 1.33, renames the
-      metrics port to http-metrics and removes the tokenrequest RBAC.
-    revisit_when: v1.21.4 ships with those fixes
+      dynamo-platform 1.7.0, 1.7.1 and 1.8.0 all declare snapshot 0.2.0;
+      0.3.2 matches no Dynamo chart and the registry records that 1.6.2's
+      restore breaks on 0.3.0. 0.2.1-0.2.3 GitHub releases fix
+      GO-2026-6859/6974 but no chart or image tags were published.
+    revisit_when: >-
+      a dynamo-platform chart declares snapshot 0.3.x, or upstream publishes
+      a 0.2.x chart carrying the Go fixes
+  - component: gatekeeper
+    from: 3.23.1
+    to: 3.24.0
+    candidates:
+      - minor 3.24.0
+    verdict: defer
+    reviewed: 2026-12-21
+    reason: >-
+      No stock recipe includes it, no security fix, 3.23 still supported, no
+      3.23.x newer than 3.23.1. 3.24.0 moves Connection CRD storage to
+      v1beta1 (not reversible), adds audittriggers CRD, and the webhook now
+      intercepts serviceaccounts/token and CSR approval. All 10 AICR paths
+      present. Would need a manual, non-reversible record and an ownsCRDs
+      re-audit.
+    revisit_when: 3.24.1 ships, 3.25.0 ships, or an advisory affects 3.23
   - component: grove
-    from: v0.1.0-alpha.14
-    to: v0.1.0-alpha.17
-    candidates:
-      - patch v0.1.0-alpha.17
-    verdict: take
-    reviewed: 2026-11-23
+    from: v0.1.0-alpha.17
+    verdict: hold
+    reviewed: 2026-12-21
     reason: >-
-      Same 6 v1alpha1 CRDs, only an additive status field; every grove
-      overlay already requires Kubernetes 1.34, the new documented minimum.
-      alpha.17 is the last alpha: v0.2.0-beta1 moves storage to
-      grove.io/v1beta1, so the next hop is a migration.
-    revisit_when: "the minor-tier PR tracked in #4009 lands"
+      Not in the drift report: Renovate does not cross from the 0.1.0-alpha
+      prerelease line to 0.2.0-beta, so the report shows grove as current
+      while v0.2.0-beta1, v0.2.1-beta1 and v0.2.2-beta1 exist. v0.2.x moves
+      storage of 5 grove.io CRDs to v1beta1 and adds a podcliquesets
+      conversion webhook; CRDs must be upgraded first with
+      crdInstaller.upgradeCRDs true. AICR's 3 paths render at v0.2.0-beta1
+      and v0.2.1-beta1. Avoid v0.2.2-beta1 (pulls KAI v0.19.1).
+    revisit_when: >-
+      the dynamo-platform 1.7.1 PR; take v0.2.0-beta1 or v0.2.1-beta1 with it
+      under a manual record
   - component: k8s-ephemeral-storage-metrics
-    from: 1.19.2
-    to: 1.21.3
+    from: 1.21.3
+    to: 1.22.1
     candidates:
-      - minor 1.21.3
+      - minor 1.22.1
+      - patch 1.21.5
+    recommends: "1.22.1"
     verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      gc_* values removed (AICR sets none), readiness probe moves to /health,
-      new rootfs and logs metrics on by default, series evicted after two
-      missed scrapes. No values path AICR sets is lost.
-    revisit_when: "the minor-tier PR tracked in #4009 lands"
+      Render changes only tag and labels. 1.21.4's limit-percentage fix
+      (about 2.3% lower, can exceed 100) is in 1.21.5 too, so the smaller
+      step avoids nothing. Logs become JSON only. 13 of 14 paths present;
+      prometheus.release has no consumer in either version (pre-existing).
+      Safe record with the metric shift in the summary.
+    revisit_when: "the #4596 PR lands"
   - component: kai-scheduler
     from: v0.18.8
-    to: 0.19.0
+    to: 0.19.3
     candidates:
-      - minor 0.19.0
+      - minor 0.19.3
+      - patch 0.18.11
       - predating minor v0.20.1
-    verdict: hold
-    reviewed: 2026-11-23
-    reason: >-
-      0.19.0 is genuine (same digest as v0.19.0), but pods tolerating
-      unschedulable can now land on cordoned nodes and the eviction metrics
-      were replaced. 0.18.x is maintained: v0.18.9 shipped 2026-11-23, inside
-      the cooldown. v0.20.1 stays retracted.
-    revisit_when: >-
-      a report offers v0.18.9, or someone evaluates the 0.19 cordoned-node
-      change on its own merits
-  - component: kube-prometheus-stack
-    from: 88.6.5
-    to: 96.2.1
-    candidates:
-      - major 96.2.1
+    recommends: "v0.18.11"
     verdict: take
-    reviewed: 2026-12-16
+    reviewed: 2026-12-21
     reason: >-
-      Report run 49234720745 (2026-12-14). Taken in #4290 with
-      prometheus-operator-crds 33.0.2, both on prometheus-operator v0.95.2.
-      91.x drops the operator ClusterRole's wildcard verbs (CIS 5.1.3). From
-      90.x the chart creates a non-expiring service-account token Secret
-      unless prometheus.serviceAccount.createTokenSecret is false, which
-      AICR's values now set. 95.x and 96.x change only Grafana and
-      Alertmanager, which AICR disables. Safe record.
-    revisit_when: "the PR for #4290 lands"
+      v0.18 is upstream's LTS line (to Sep 2027); 0.18.9-0.18.11 are fixes,
+      values byte-identical, one relaxed Topology CEL rule. Bare and v tags
+      share digests. Safe record. 0.19.x held: Standard release, and its
+      cordon change lets pods with a blanket toleration (AICR's gang
+      validator default, gang_scheduling_check.go:1679) land on nodes
+      nvsentinel quarantines by cordoning. v0.20.1 still has no GitHub
+      release (retracted).
+    revisit_when: >-
+      0.19+: v0.20 LTS ships; take it with a manual record and exclude
+      node.kubernetes.io/unschedulable from the gang validator's default
+      toleration
+  - component: knative-operator
+    from: v1.23.1
+    to: v1.24.2
+    candidates:
+      - minor v1.24.2
+      - patch v1.23.2
+    recommends: "v1.24.3" # not yet released
+    verdict: defer
+    reviewed: 2026-12-21
+    reason: >-
+      v1.24.2 bundles Serving 1.24.0 only; release-1.24 already holds
+      Serving 1.24.2 and Kourier 1.24.2 (#2400, merged 12-20). v1.23.2
+      leaves Serving at 1.23.0. Either is the first pin move and needs a
+      new upgrades.yaml. Serving 1.24 needs K8s >= 1.35; the Run:ai overlays
+      already require it, the component-catalog opt-in example (>= 1.34.0)
+      does not. Both AICR paths present.
+    revisit_when: operator v1.24.3 is released, or Operator 1.25.0 ships
+  - component: kube-prometheus-stack
+    from: 96.2.1
+    to: 96.9.1
+    candidates:
+      - minor 96.9.1
+      - patch 96.2.2
+    recommends: "96.9.1"
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      96.8.0+ is on prometheus-operator v0.96.0 (verified), matching crds
+      34.0.0. 96.2.2 renders byte-identical to 96.2.1. All 38 AICR paths
+      present; render changes only the operator image and reloader arg.
+      Safe record; widen the <84.5.0 manual record with skips as #4491 did.
+      96.9.1 clears Renovate's cooldown 2026-12-22 ~12:36 PST. Watch
+      upstream #9117 (StatefulSet deleted on 422 from an admission policy).
+    revisit_when: "the #4596 PR lands"
+  - component: prometheus-operator-crds
+    from: 33.0.2
+    to: 34.0.0
+    candidates:
+      - major 34.0.0
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      Moves with kube-prometheus-stack 96.9.1 on v0.96.0. Same 10 CRDs and
+      versions; additive fields, stricter remoteWrite.queueConfig checks
+      (AICR sets none). ServiceMonitor, PodMonitor, PrometheusRule, Probe
+      and ScrapeConfig schemas identical, so nvsentinel and
+      ephemeral-storage-metrics are unaffected. Safe record; update
+      auditedAppVersions.
+    revisit_when: "the #4596 PR lands"
   - component: kubeflow-trainer
     from: 2.2.1
     to: 2.4.0
     candidates:
       - minor 2.4.0
-    verdict: hold
-    reviewed: 2026-11-23
-    reason: "In flight in #3959; kueue 0.20 waits on it."
-    revisit_when: "#3959 merges"
-  - component: kueue
-    from: 0.19.13
-    to: 0.20.7
-    candidates:
-      - minor 0.20.7
-      - patch 0.19.14
-    recommends: "0.19.14"
     verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
+    reason: "Taken in #3959; 2.4.0 is current in the 2026-12-21 report."
+    revisit_when: the next report row for it
+  - component: kueue
+    from: 0.19.14
+    to: 0.21.2
+    candidates:
+      - minor 0.21.2
+      - patch 0.19.16
+    recommends: "0.20.11" # not offered by the report (same update type as 0.21.2)
+    verdict: take
+    reviewed: 2026-12-21
     reason: >-
-      0.20 stops serving v1beta1 and its TrainJob integration needs Kubeflow
-      Trainer 2.3 or later; AICR enables trainer.kubeflow.org/trainjob with
-      trainer 2.2.1. 0.19.14 is fixes, but turns on the
-      WorkloadPriorityClassWatchesWorkloads gate by default, so its record is
-      manual.
+      0.19 left maintenance when 0.21.0 shipped (0.19.16 was its last
+      patch). 0.20.x is maintained, keeps v1beta1 listed unserved, and the
+      Trainer >= 2.3 blocker is gone (trainer 2.4.0). AICR uses only v1beta2
+      and storage has been v1beta2 since 0.17.0. Land on >= 0.20.6
+      (watch-cache fix). Manual record: storedVersions check, removed-gate
+      overrides. 0.21.2 deferred: removes v1beta1 from the CRDs, recommends
+      K8s 1.35.
     revisit_when: >-
-      #3959 merges; then 0.20.x with a manual record for the v1beta1
-      migration
+      0.21.x: kueue 0.22 ships, or the kueue leaves' K8s floor reaches 1.35
+  - component: lws
+    from: 0.10.0
+    to: v1.1.0
+    candidates:
+      - major v1.1.0
+      - minor v0.11.1
+    verdict: hold
+    reviewed: 2026-12-21
+    reason: >-
+      Run:ai v3.0's support matrix lists LWS 0.7.0-0.10.0, and the only stock
+      consumers are the two Run:ai inference leaves. 0.11 is frozen (no
+      commits since 10-01). 1.1.0 adds a cluster-wide deny-by-default
+      ValidatingAdmissionPolicy. All 3 AICR paths present in every
+      candidate; LWS API stays v1.
+    revisit_when: >-
+      runai-cluster moves to a release whose matrix passes LWS 0.10.0; then
+      go straight to the latest 1.x with a manual first record
   - component: network-operator
     from: 26.7.1
-    to: 26.10.0
+    to: 26.10.1
     candidates:
-      - minor 26.10.0
-    verdict: defer
-    reviewed: 2026-11-23
-    reason: >-
-      No values path lost and the 9 CRDs keep their served versions, but
-      26.10.1-rc.1 is already out and NVIDIA's docs report a GB200 (NVLink 5)
-      issue where GPU driver pods block DOCA-OFED driver updates; the GitHub
-      release body does not mention it, so it is unconfirmed.
-    revisit_when: 26.10.1 is released, with the GB200 note checked
-  - component: nktp
-    from: 0.2.0
-    to: 0.3.0
-    candidates:
-      - minor 0.3.0
-    verdict: defer
-    reviewed: 2026-11-23
-    reason: >-
-      Upstream (dsx-ai-factory/nvke-telemetry-pipeline) requires applying the
-      OTel CRDs before helm upgrade, and every node now needs a writable
-      hostPath at /var/lib/nktp/log-checkpoints (on by default). A manual
-      record with steps for all five deployers.
-    revisit_when: the nktp owner confirms the CRD ordering and hostPath for NVKE
-  - component: node-problem-detector
-    from: 2.4.1
-    to: 2.4.2
-    candidates:
-      - patch 2.4.2
+      - minor 26.10.1
     verdict: take
-    reviewed: 2026-11-23
-    reason: Optional probe values, empty by default. Safe record.
-    revisit_when: "the patch-tier PR tracked in #4009 lands"
+    reviewed: 2026-12-21
+    reason: >-
+      Via #4358. No values path lost, same 20 CRDs, NVLink 5 DOCA-OFED known
+      issue handled by keeping gb300-generic at 26.7.1. #4358 is
+      CONFLICTING (101 behind), misses the rdmaSharedDevicePlugin tag #4518
+      added to the Vera Rubin NicClusterPolicy at v26.10.0, and has open
+      review items (CHANGES_REQUESTED 12-14, CodeRabbit upgrades.yaml:508).
+    revisit_when: "#4358 is rebased and merged"
+  - component: nktp
+    from: 0.4.0
+    to: 0.5.0
+    candidates:
+      - minor 0.5.0
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      All 68 values paths and 40 nodeScheduling paths present; CRDs,
+      hostPaths and DaemonSets unchanged. The namespace-labeling pre-install
+      hook is now mandatory (labels the namespace enforce=privileged without
+      --overwrite; a different existing value fails the install), and
+      node-collector receivers and exporters moved behind blueprints. New
+      dependency-inventory Deployment and kubectl:v1.35.12 image. Manual
+      record.
+    revisit_when: >-
+      the #4596 PR's KWOK Argo CD and Flux cells confirm the namespace exists
+      before the pre-install hook
+  - component: node-problem-detector
+    from: 2.4.2
+    to: 2.4.3
+    candidates:
+      - patch 2.4.3
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      Adds shareProcessNamespace (false by default); image unchanged; all 4
+      paths present and the image.digest pin path still consumed. Safe
+      record; images.yaml sourceVersion bump.
+    revisit_when: "the #4596 PR lands"
   - component: nvsentinel-mongodb
     from: 1.23.3
     to: 1.23.4
@@ -223,79 +370,125 @@ reviews:
       Safe record.
     revisit_when: "the patch-tier PR tracked in #4009 lands"
   - component: prometheus-adapter
-    from: 5.3.0
-    to: 5.4.2
+    from: 5.4.3
+    to: 5.5.0
     candidates:
-      - minor 5.4.2
+      - minor 5.5.0
+      - patch 5.4.4
+    recommends: "5.5.0"
     verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      appVersion stays v0.12.0; the PDB template now renders minAvailable 0,
-      and AICR sets no PDB. One report row covers prometheus-adapter-ocp too.
-    revisit_when: "the minor-tier PR tracked in #4009 lands"
+      appVersion stays v0.12.0. 5.4.4 fixes service.annotations indentation
+      and 5.5.0 adds opt-in cert-manager keys; AICR uses neither. All 12
+      paths present. Same cost either way, so 5.5.0. Safe record. One row
+      with prometheus-adapter-ocp.
+    revisit_when: "the #4596 PR lands"
   - component: prometheus-adapter-ocp
-    from: 5.3.0
-    to: 5.4.2
+    from: 5.4.3
+    to: 5.5.0
     candidates:
-      - minor 5.4.2
+      - minor 5.5.0
+      - patch 5.4.4
+    recommends: "5.5.0"
     verdict: take
-    reviewed: 2026-11-23
-    reason: Lockstep with prometheus-adapter; same chart and row.
-    revisit_when: "the minor-tier PR tracked in #4009 lands"
-  - component: prometheus-operator-crds
-    from: 31.0.1
-    to: 33.0.2
+    reviewed: 2026-12-21
+    reason: Lockstep with prometheus-adapter; all 18 OCP paths present.
+    revisit_when: "the #4596 PR lands"
+  - component: runai-cluster
+    from: 3.0.26
+    to: 3.0.30
     candidates:
-      - major 33.0.2
-    verdict: take
-    reviewed: 2026-12-16
+      - patch 3.0.30
+    recommends: "3.0.32" # published 2026-12-20, inside the cooldown
+    verdict: defer
+    reviewed: 2026-12-21
     reason: >-
-      Report run 49234720745 (2026-12-14). Moves with kube-prometheus-stack
-      in #4290 (appVersion lockstep). The stricter validation is on
-      ScrapeConfig, AlertmanagerConfig and Alertmanager fields and on web TLS
-      clientAuthType, none of which AICR sets. 34.0.0 is prometheus-operator
-      v0.96.0 and waits for a stack release on the same version. Safe
-      record.
-    revisit_when: "the PR for #4290 lands"
+      3.0.30 is clean (CVE and fix patch; CRDs the chart installs unchanged;
+      all 37 changed tags verified). But every runai bump costs operators a
+      control-plane upgrade and a new bootstrap token, and 3.0.32 already
+      exists (changes the kai.scheduler topologies CRD, KRM v0.18.11), so
+      one token cycle beats two. Take 3.0.30 only if a release is cut first.
+    revisit_when: the next report offers 3.0.32
   - component: slinky-slurm-operator-crds
-    from: 1.2.4
-    to: 1.3.0
+    from: 1.2.5
+    to: 1.3.1
     candidates:
-      - minor 1.3.0
-      - patch 1.2.5
-    recommends: "1.2.5"
+      - minor 1.3.1
+      - patch 1.2.6
+    recommends: "1.2.6"
     verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      1.3.0 moves the top-level sssd.conf that AICR's slurm values set into
-      the LoginSet config, removes taintKubeNodes, enforces HTTPS for
-      --metrics-secure, and its support matrix starts at Kubernetes 1.35.
-      1.2.5 is fixes; the family takes it together.
-    revisit_when: AICR's sssd config is ported to the LoginSet shape
+      1.2.6 CRDs are byte-identical to 1.2.5; Go CVE fixes. Corrects the
+      November entry: 1.3.1 does NOT remove sssd.conf (deprecated, still
+      rendered by templates/cluster/sssd-conf-secret.yaml); taintKubeNodes
+      and --metrics-secure are moot for AICR; the K8s 1.35 matrix floor
+      covers 1.2.x too. 1.3.1 is held for size (483 commits) and drain
+      monitor re-verification, not a broken path. Safe record.
+    revisit_when: >-
+      1.3.x: its own PR with a slurm UAT lane and drain-monitor
+      re-verification against the 1.3 slurmcontrol changes
   - component: slinky-slurm-operator
-    from: 1.2.4
-    to: 1.3.0
+    from: 1.2.5
+    to: 1.3.1
     candidates:
-      - minor 1.3.0
-      - patch 1.2.5
-    recommends: "1.2.5"
+      - minor 1.3.1
+      - patch 1.2.6
+    recommends: "1.2.6"
     verdict: take
-    reviewed: 2026-11-23
-    reason: Lockstep with slinky-slurm-operator-crds.
-    revisit_when: AICR's sssd config is ported to the LoginSet shape
-  - component: slinky-slurm
-    from: 1.2.4
-    to: 1.3.0
-    candidates:
-      - minor 1.3.0
-      - patch 1.2.5
-    recommends: "1.2.5"
-    verdict: take
-    reviewed: 2026-11-23
+    reviewed: 2026-12-21
     reason: >-
-      Lockstep with slinky-slurm-operator-crds. 1.3.0 removes the sssd.conf
-      values path AICR sets.
-    revisit_when: AICR's sssd config is ported to the LoginSet shape
+      Lockstep with slinky-slurm-operator-crds. preStop now marks the node
+      DOWN without draining and keeps an existing reason; component-catalog
+      lines 826 and 891 describe the old behavior. Safe record (judgment
+      call, maintainer chose safe 2026-12-21); set
+      slurmDrainMonitorSelectorVerifiedAt to 1.2.6.
+    revisit_when: >-
+      1.3.x: its own PR with a slurm UAT lane and drain-monitor
+      re-verification
+  - component: slinky-slurm
+    from: 1.2.5
+    to: 1.3.1
+    candidates:
+      - minor 1.3.1
+      - patch 1.2.6
+    recommends: "1.2.6"
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      Lockstep. 1.2.6 fixes the vendor patch that collapsed NodeSet
+      volumeMounts sharing a name: with vendor.nvidia.dcgm.enabled (AICR's
+      documented opt-in), 1.2.5 duplicates the enroot environ.d mount and
+      drops enroot.conf, so worker pods are rejected. All 65 AICR paths
+      present. Manual record (chart label rolls every slurm pod).
+    revisit_when: >-
+      1.3.x: its own PR with a slurm UAT lane; optionally move sssd.conf and
+      extraSshdConfig to volume mounts first
+  - component: topograph
+    from: 1.2.0
+    to: 1.3.0
+    candidates:
+      - minor 1.3.0
+    verdict: take
+    reviewed: 2026-12-21
+    reason: >-
+      All 23 values paths and 7 nodeScheduling paths present. Provider and
+      engine config moved to the API server with strict decoding (AICR uses
+      only known keys); image base Alpine -> Ubuntu 24.04; new
+      nodenictopologies CRD installed on fresh installs only, used only by
+      an off-by-default addon. Does not assume slinky 1.3. Safe record, but
+      only with a uat-kind-sim run in verifiedBy.
+    revisit_when: "a uat-kind-sim dispatch on the #4596 branch passes on 1.3.0"
+  - component: slinky-topograph
+    from: 1.2.0
+    to: 1.3.0
+    candidates:
+      - minor 1.3.0
+    verdict: take
+    reviewed: 2026-12-21
+    reason: Same chart and row as topograph; moves with it.
+    revisit_when: "a uat-kind-sim dispatch on the #4596 branch passes on 1.3.0"
   - component: nvsentinel
     from: v1.20.0
     to: v1.25.0

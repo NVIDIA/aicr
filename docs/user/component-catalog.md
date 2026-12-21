@@ -53,7 +53,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **k8s-nim-operator** | `ops` | NVIDIA NIM Operator for managing NIM (NVIDIA Inference Microservices) deployments on Kubernetes. AICR installs the operator only — it creates no `NIMService` and no credentials; see [NIM workload credentials](#nim-workload-credentials). | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
 | **knative-operator** | `ops` | Knative Operator. Installs nothing user-facing by itself: it reconciles the `KnativeServing` resource that `knative-serving` ships. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Operator](https://github.com/knative/operator) |
 | **knative-serving** | `ops` | Knative Serving with the Kourier ingress and the HPA autoscaler: request-driven HTTP model serving with scale to zero, which Run:ai's standard inference runs on. A single `KnativeServing` resource that `knative-operator` turns into the Serving Deployments, so it depends on that component. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. Cluster-local URLs only. Installs into `knative-serving`. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Serving](https://github.com/knative/serving) |
-| **kueue** | `ops` | Kubernetes-native job queuing system. Manages quotas and admits jobs for batch and AI workloads. Ships default quota CRs (ResourceFlavor `default-flavor`, ClusterQueue `cluster-queue`, LocalQueue `default` in the `default` namespace) so admission works out of the box — tune the ClusterQueue's nominal quotas to cluster capacity to enact real limits. Managed frameworks are pinned to batch/job, JobSet, and TrainJob. Upgrade note: the quota CRs are helm post-install/post-upgrade hooks with a delete-and-recreate policy — quiesce queues before upgrading the bundle (Kueue's resource-in-use finalizer on an active ClusterQueue/ResourceFlavor blocks the delete and can wedge the upgrade), and re-apply tuned quotas afterwards since upgrades reset them to the shipped defaults. Uninstalling leaves the hook-created CRs behind; delete them manually when removing Kueue. Overlays that override the component's `manifestFiles` (replacing the default quota CRs) must also override its health check — the shipped check asserts the default CR names above. The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-kueue`, `h100-eks-ubuntu-training-kueue`) do exactly that to enable topology-aware scheduling; see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). Upgrading from a 0.18.x bundle needs two checks first: see [Upgrade Notes](#kueue-018x-to-019x) below. | [Kueue](https://github.com/kubernetes-sigs/kueue) |
+| **kueue** | `ops` | Kubernetes-native job queuing system. Manages quotas and admits jobs for batch and AI workloads. Ships default quota CRs (ResourceFlavor `default-flavor`, ClusterQueue `cluster-queue`, LocalQueue `default` in the `default` namespace) so admission works out of the box — tune the ClusterQueue's nominal quotas to cluster capacity to enact real limits. Managed frameworks are pinned to batch/job, JobSet, and TrainJob. Upgrade note: the quota CRs are helm post-install/post-upgrade hooks with a delete-and-recreate policy — quiesce queues before upgrading the bundle (Kueue's resource-in-use finalizer on an active ClusterQueue/ResourceFlavor blocks the delete and can wedge the upgrade), and re-apply tuned quotas afterwards since upgrades reset them to the shipped defaults. Uninstalling leaves the hook-created CRs behind; delete them manually when removing Kueue. Overlays that override the component's `manifestFiles` (replacing the default quota CRs) must also override its health check — the shipped check asserts the default CR names above. The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-kueue`, `h100-eks-ubuntu-training-kueue`) do exactly that to enable topology-aware scheduling; see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). Upgrading from a 0.18.x bundle needs two checks first: see [Upgrade Notes](#kueue-018x-to-019x) below. Upgrading from a 0.19.x bundle: see [Upgrade Notes](#kueue-019x-to-020x) below. | [Kueue](https://github.com/kubernetes-sigs/kueue) |
 | **kubeflow-trainer** | `ops` | Kubeflow Trainer v2 for distributed training jobs (PyTorch, etc.). Manages multi-node training job lifecycle with JobSet integration. | [Kubeflow Trainer](https://github.com/kubeflow/trainer) |
 | **kubeflow-training-operator** | `ops` | Kubeflow Training Operator v1 (`kubeflow.org/v1` PyTorchJob, TFJob, XGBoostJob, PaddleJob and JAXJob), the API Run:ai 3.0 submits distributed training through. MPIJob v1 is left out: Run:ai runs MPI through [MPI Operator v2](https://docs.nvidia.com/run-ai/self-hosted/documentation/installation-and-configuration/install/manual-helm/prerequisites-and-features), which the same leaves install as `mpi-operator`. Not Kubeflow Trainer v2 (`kubeflow-trainer`): different CRD group, and no recipe installs both. Upstream ships v1 only as Kustomize, so the v1.9.4 manifests are vendored, installing into the `kubeflow` namespace as Deployment `training-operator`, the names the Run:ai operator looks up. Added by the `--platform runai` training leaves; see [Run:ai cluster](#runai-cluster). CLI aliases: `kubeflowtrainingoperator`, `trainingoperator`. | [Kubeflow Training Operator](https://github.com/kubeflow/training-operator/tree/v1.9.4) |
 | **lws** | `ops` | LeaderWorkerSet: runs a leader pod and its workers as one replicated unit, the workload API for multi-node inference serving. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling LWS](#enabling-lws). Must stay in `lws-system`, which the `LeaderWorkerSet` CRD's conversion webhook, Run:ai and the health check all expect. CLI alias: `leaderworkerset`. | [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) |
@@ -823,7 +823,7 @@ When a Slurm health check drains a node, that fact stays inside Slurm: Kubernete
 
 **It requires `slinky-slurm`.** The monitor watches worker pods in the namespace `slinky-slurm` deploys to (`slurm`), and only `slinky-slurm` creates them. `CheckNVSentinelSlurmDrainMonitorRequiresSlinky` blocks the bundle when the mixin is used on a recipe without `slinky-slurm`, with it disabled, or with the two namespaces out of step, because each of those deploys a monitor that runs and never sees a pod.
 
-**What it reads.** Worker pods are selected with `app.kubernetes.io/name=slurmd,app.kubernetes.io/component=worker`, the labels the Slinky slurm-operator's NodeSet controller sets. Those labels, the condition name, and the `.Message` field were verified against the slurm-operator v1.2.5 source this repo pins (unchanged since v1.2.2). From v1.2.4 the operator's default `preStop` also drains a terminating worker with reason `slurm-operator: Pod is terminating`, which the `slurm-operator:` rule below ignores; `TestSlurmDrainMonitorSelectorPinnedToVerifiedSlinkyVersion` fails when `slinky-slurm-operator` is bumped, so the next version is re-checked rather than assumed. A reason that carries several causes (`a; b`) is split on `; `, and each part is matched on its own.
+**What it reads.** Worker pods are selected with `app.kubernetes.io/name=slurmd,app.kubernetes.io/component=worker`, the labels the Slinky slurm-operator's NodeSet controller sets. Those labels, the condition name, and the `.Message` field were verified against the slurm-operator v1.2.6 source this repo pins (unchanged since v1.2.2). At v1.2.4 and v1.2.5 the operator's default `preStop` also drained a terminating worker with reason `slurm-operator: Pod is terminating`, which the `slurm-operator:` rule below ignores; from v1.2.6 it only marks the node DOWN, so a terminating worker is no longer drained. `TestSlurmDrainMonitorSelectorPinnedToVerifiedSlinkyVersion` fails when `slinky-slurm-operator` is bumped, so the next version is re-checked rather than assumed. A reason that carries several causes (`a; b`) is split on `; `, and each part is matched on its own.
 
 | Drain reason | Result |
 |---|---|
@@ -888,7 +888,7 @@ aicr bundle -r recipe.yaml -o ./bundles \
   --set-json 'slinkyslurm:loginsets.slinky.podSpec.nodeSelector={"nodeGroup":"system"}'
 ```
 
-**Returning the node to Slurm.** Deleting slurmd makes Slinky's operator mark the Slurm node DOWN, `Reason=slurm-operator: Pod is terminating`, and the NodeSet recreates slurmd on the node. AICR leaves Slurm's `ReturnToService` at its default, `0`, so the node stays DOWN after it is repaired and uncordoned. Return it with `scontrol update NodeName=<slurm-node> State=RESUME` from the controller pod.
+**Returning the node to Slurm.** Deleting slurmd runs the Slinky operator's default `preStop`, which marks the Slurm node DOWN and keeps the drain reason it already carries, the `slurm-operator: [T] [NVSentinel] ...` reason above, and the NodeSet recreates slurmd on the node. AICR leaves Slurm's `ReturnToService` at its default, `0`, so the node stays DOWN after it is repaired and uncordoned. Return it with `scontrol update NodeName=<slurm-node> State=RESUME` from the controller pod.
 
 **No time limit.** Neither the plugin nor `node-drainer` enforces one. NVSentinel v1.32.0 removed `customDrain.timeout`, which `node-drainer` never used, so the mixin no longer sets it and a value left in an older bundle is ignored. A job that never ends holds its node in `draining`. End the job, or run `kubectl uncordon` to cancel the workflow as for any quarantined node.
 
@@ -2129,7 +2129,7 @@ On a cluster that provisions no LoadBalancer (a bare-metal NVKE or RKE2 tenant w
 aicr bundle -r recipe.yaml --set agentgateway:serviceType=ClusterIP
 ```
 
-Accepted values are `LoadBalancer`, `ClusterIP` and `NodePort` (case-sensitive); anything else fails bundle generation. The knob avoids a Service that sits at `EXTERNAL-IP <pending>` forever and a LoadBalancer-only field the cluster cannot honor. It is not needed for the deployment health check, which asserts the recipe's Gateway is `Accepted` and `Programmed` ([#3714](https://github.com/NVIDIA/aicr/issues/3714)): on agentgateway v1.7.0 `Programmed` does not wait for an address, so the check passes either way. With `ClusterIP` or `NodePort` the bundler skips the private-by-default source ranges and the rendered Service carries no `loadBalancerSourceRanges`, because Kubernetes accepts that field only on a LoadBalancer Service; `allowedSourceRanges` passed explicitly is reported as not applying. With `ClusterIP` the gateway is reachable only from inside the cluster. With `NodePort` it is reachable by every client that can reach a node's NodePort, and that is the plaintext, unauthenticated Gateway once a route exists, so restrict access with an upstream firewall or a CNI network policy. In both cases the conformance check records "No LoadBalancer Service" rather than a source-range finding. Leave `serviceType` unset everywhere a load balancer exists.
+Accepted values are `LoadBalancer`, `ClusterIP` and `NodePort` (case-sensitive); anything else fails bundle generation. The knob avoids a Service that sits at `EXTERNAL-IP <pending>` forever and a LoadBalancer-only field the cluster cannot honor. It is not needed for the deployment health check, which asserts the recipe's Gateway is `Accepted` and `Programmed` ([#3714](https://github.com/NVIDIA/aicr/issues/3714)): on agentgateway v1.8.1 `Programmed` does not wait for an address, so the check passes either way. With `ClusterIP` or `NodePort` the bundler skips the private-by-default source ranges and the rendered Service carries no `loadBalancerSourceRanges`, because Kubernetes accepts that field only on a LoadBalancer Service; `allowedSourceRanges` passed explicitly is reported as not applying. With `ClusterIP` the gateway is reachable only from inside the cluster. With `NodePort` it is reachable by every client that can reach a node's NodePort, and that is the plaintext, unauthenticated Gateway once a route exists, so restrict access with an upstream firewall or a CNI network policy. In both cases the conformance check records "No LoadBalancer Service" rather than a source-range finding. Leave `serviceType` unset everywhere a load balancer exists.
 
 ### Exposure guardrails
 
@@ -3051,9 +3051,14 @@ Every stock recipe installs it except `ocp` and
 - On Kind, each central collector runs one replica.
 - On RKE2 and CKS, its `node-exporter` listens on port 9110, since some RKE2
   hosts and CoreWeave's own exporter use 9100.
-- On Talos, the `os-talos` mixin installs it in a privileged namespace. On any
-  other cluster that enforces Pod Security, label the `nktp` namespace
-  `privileged` for the node collector.
+- Before each install and upgrade, a chart hook Job labels its namespace
+  `pod-security.kubernetes.io/enforce=privileged`, which the node collector
+  needs. It does not overwrite: if the namespace already has another
+  `enforce` label, the Job fails and blocks the install or upgrade, so first
+  change the platform policy that sets that label. If the namespace has no
+  `enforce` label, the Job adds one, which overrides a cluster-wide Pod
+  Security default for that namespace. On Talos, the `os-talos` mixin
+  installs it in `privileged-nktp`, which already carries the label.
 
 Its bundled backend, `otel-lgtm`, is for evaluation only: one pod with every
 signal on `emptyDir`, anonymous Grafana Admin, and no alerting. NKTP collects
@@ -3101,11 +3106,13 @@ and grant access only in the required namespaces.
 | `nktp-daemonset-targetallocator`, `nktp-large-target-metrics-targetallocator` | Cluster | Read Pods, Services, Endpoints, EndpointSlices, Namespaces, Nodes, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, to find scrape targets. |
 | `nktp-nodeless-metrics-targetallocator` | Cluster | Reads the same resources as the node and large-target allocators, plus Ingresses. |
 | `nktp-watchdog-targetallocator` | `nktp` | Reads Pods, Services, and EndpointSlices. |
-| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. |
+| `nktp-daemonset-collector` | Cluster | Reads kubelet metrics (`nodes/metrics`) and the `/metrics` endpoint. Reads Pods, to add pod metadata to telemetry. |
 | `nktp-large-target-metrics-collector`, `nktp-watchdog-collector` | Cluster | Read the `/metrics` endpoint. |
 | `nktp-cluster-events-collector` | Cluster | Reads Events. Updates its Lease in `nktp`. |
 | `nktp-ksm-*` (seven) | Cluster | List and watch what kube-state-metrics reports on: workloads, Pods, Services, EndpointSlices, Ingresses, NetworkPolicies, ConfigMaps, volumes, StorageClasses, Nodes, Namespaces, quotas, Leases, CertificateSigningRequests, and webhook and admission policy configurations. |
 | `nktp-metrics-server`, where enabled | Cluster | Reads kubelet metrics, Pods, Nodes, Namespaces, and ConfigMaps. Delegates authentication and authorization checks to the API server. |
+| `nktp-dependency-inventory`, while `otel-lgtm` is enabled | Cluster | Lists Deployments, DaemonSets, ServiceMonitors, PodMonitors, Probes, and ScrapeConfigs, and reads seven named monitoring and OpenTelemetry CRDs and the `v1beta1.metrics.k8s.io` APIService, for the bundled backend's dependency dashboard. |
+| `nktp-ns-labels-<hash>` | The `nktp` Namespace | Reads and labels the release namespace before each install and upgrade. A ClusterRole grants this, since Namespaces are cluster-scoped. |
 | `delete-resources-sa` | `nktp` | Deletes NKTP's OpenTelemetry resources during uninstall. |
 | `nktp-cert-cleanup` | `nktp` | Checks Certificates after uninstall. Can read and delete named certificate Secrets, including `nktp-internal-ca`. |
 
@@ -3124,7 +3131,7 @@ it from each node after the collector stops if you are retiring NKTP.
 
 Uninstall keeps the CRDs. The pre-delete Job deletes collectors and the
 post-delete Job removes certificate Secrets. Neither Job tolerates taints.
-For NKTP 0.4.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
+For NKTP 0.4.0 and 0.5.0 `helm` and `helmfile` bundles where the Jobs cannot schedule,
 use Bash and `yq` v4 to save the release's collector names and the Secret
 names from its `nktp-cert-cleanup` Role. The Secret list includes `nktp-internal-ca`,
 the client and server TLS Secrets, and the allocator and operator certificates.
@@ -3166,6 +3173,20 @@ Other deployers remove `nktp` through their own resource. Follow step 2 of the
 Bundle, and HelmOp name, and `nktp` in place of the `k8s-aibom-system`
 namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
 `k8s-aibom`, and NKTP keeps its CRDs on uninstall.
+
+Uninstall also leaves the namespace with its `pod-security.kubernetes.io/enforce`
+label, and, from NKTP 0.5.0, the namespace-labeling hook's ServiceAccount,
+ClusterRole, and ClusterRoleBinding, which Helm keeps between runs. When
+retiring NKTP, delete them after uninstall:
+
+```shell
+NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
+# No release-name term: Flux names the release nktp-nktp, the other deployers nktp.
+SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-namespace=${NAMESPACE}"
+
+kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
+kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
+```
 
 ## Autoscaling on a workload metric
 
@@ -3776,7 +3797,7 @@ New components are added declaratively in `recipes/registry.yaml` — no Go code
 
 ## Topology-aware scheduling with Kueue and Topograph
 
-Kueue topology-aware scheduling (TAS) is on by default in the shipped Kueue (0.19.14) but only reads node labels; it does not create them. The `platform=kueue` leaves install [Topograph](https://github.com/dsx-ai-factory/topograph) with the `k8s` engine to write the labels, and wire Kueue's `Topology` and `ResourceFlavor` to them. Recipes without `--platform kueue` are unchanged. `platform` takes a single value, so these leaves cannot be combined with `--platform kubeflow`: there is no recipe that installs Kubeflow Trainer together with Kueue TAS. Kueue itself can queue `TrainJob`s (Trainer v2.0.0 or later, `trainer.kubeflow.org/trainjob` is already enabled in the shipped Kueue config), but topology-aware placement of `TrainJob`s is not covered by Kueue's TrainJob documentation and has not been verified here.
+Kueue topology-aware scheduling (TAS) is on by default in the shipped Kueue (0.20.11) but only reads node labels; it does not create them. The `platform=kueue` leaves install [Topograph](https://github.com/dsx-ai-factory/topograph) with the `k8s` engine to write the labels, and wire Kueue's `Topology` and `ResourceFlavor` to them. Recipes without `--platform kueue` are unchanged. `platform` takes a single value, so these leaves cannot be combined with `--platform kubeflow`: there is no recipe that installs Kubeflow Trainer together with Kueue TAS. Kueue itself can queue `TrainJob`s (Trainer v2.3 or later, `trainer.kubeflow.org/trainjob` is already enabled in the shipped Kueue config), but topology-aware placement of `TrainJob`s is not covered by Kueue's TrainJob documentation and has not been verified here.
 
 | Leaf | Provider | Topology levels (widest first) |
 |------|----------|--------------------------------|
@@ -3854,7 +3875,7 @@ The annotation value must be one of the leaf's `Topology` levels: use `accelerat
 | `vera-rubin-nvl72-rke2-ubuntu-training-tas-dranet` | `tas-dranet` | `dra` (reads `nvidia.com/gpu.clique`) | Real hardware; DRANET comes from the Vera Rubin RKE2 base leaf. The `dra` provider yields the NVLink domain label from `nvidia.com/gpu.clique` (set by GPU Feature Discovery on MNNVL nodes), not fabric tiers; check the label before relying on it (`kubectl get nodes -L nvidia.com/gpu.clique,accelerator.topograph.run/domain`). |
 | `kind-tas-dranet` | `tas-dranet-sim` | `test` (built-in `tas-lab-multitier.yaml` model) | Local test on a `tas-lab` Kind cluster (four workers; NVLink domains `nvl-a` on workers 1-2, `nvl-b` on worker 3, `nvl-c` on worker 4). DRANET is replaced by one fake `dra.net` ResourceSlice per worker with two devices each, so only `nvl-a` can hold the demo gang. It proves scheduling and the topology constraint, not NIC injection. |
 
-Both overlays require Kubernetes `>= 1.37.0`. The `PodGroup` topology constraint is alpha (KEP-5732) and needs the `GenericWorkload` and `TopologyAwareWorkloadScheduling` feature gates and `scheduling.k8s.io/v1beta1`; the recipe does not verify the gates. The recipe has not been validated on hardware. Credentials for cloud or NetQ providers come from a Secret or workload identity, never the repository. For InfiniBand on Kubernetes, `infiniband-k8s` needs no credentials but needs a privileged node-data-broker and makes the chart grant the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create` (a compromised Topograph pod could exec into any pod); with `accelerator.source: nvidia-smi` the chart also grants it to the node-data-broker's ServiceAccount on every accelerated node. `infiniband-bm` is not an option for this leaf: it needs SSH keys with passwordless sudo on every node plus `pdsh`, which the stock image lacks. Topograph 1.2.0 has no UFM provider. See the [README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) for commands.
+Both overlays require Kubernetes `>= 1.37.0`. The `PodGroup` topology constraint is alpha (KEP-5732) and needs the `GenericWorkload` and `TopologyAwareWorkloadScheduling` feature gates and `scheduling.k8s.io/v1beta1`; the recipe does not verify the gates. The recipe has not been validated on hardware. Credentials for cloud or NetQ providers come from a Secret or workload identity, never the repository. For InfiniBand on Kubernetes, `infiniband-k8s` needs no credentials but needs a privileged node-data-broker and makes the chart grant the Topograph API server's ServiceAccount cluster-wide `pods/exec` `create` (a compromised Topograph pod could exec into any pod); with `accelerator.source: nvidia-smi` the chart also grants it to the node-data-broker's ServiceAccount on every accelerated node. `infiniband-bm` is not an option for this leaf: it needs SSH keys with passwordless sudo on every node plus `pdsh`, which the stock image lacks. Topograph 1.3.0 has no UFM provider. See the [README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) for commands.
 
 ## Upgrade Notes
 
@@ -4816,7 +4837,7 @@ worth doing, but it is not the control that keeps it away from your Secrets.
 The consequence for you is that **only Gateways in the listed namespaces are
 provisioned**. A Gateway elsewhere is accepted by the API server but never gets
 an address — the controller cannot create its Deployment or Service there. The
-Gateway reports it: v1.7.0 sets `Programmed=False` with reason
+Gateway reports it: v1.8.1 sets `Programmed=False` with reason
 `DeploymentFailed` when those writes are denied, so
 `kubectl get gateway <name> -n <ns> -o yaml` shows the cause in `status.conditions`,
 with matching `forbidden` errors in the controller log. This is
@@ -4937,9 +4958,9 @@ directly or installed by another tool and never passed through that
 normalization.
 
 No output means nothing to do. Rename any hit to a qualified name such as
-`example.com/pods`. A rename also means updating the matching ClusterQueue
-`nominalQuota` entries in the same change, because the quota is keyed on the
-name you just changed.
+`example.com/pods`. In the same change, move the ClusterQueue
+`coveredResources` and `nominalQuota` meant for the transformed resource to the
+new name. A `pods` quota that limits pod count stays as it is.
 
 **Workloads you author yourself are validated more strictly from 0.19.1.**
 Topology-aware scheduling is on by default (`TopologyAwareScheduling` since
@@ -4971,7 +4992,7 @@ default since 0.15, fails on its own with `cannot use a TAS profile with TAS
 disabled`. The manager reached `1/1 Running` only with all nine set false
 together.
 
-From 0.19.6 (AICR pins 0.19.14) there is a tenth: `TASPartialSlices` is new in 0.19.6,
+From 0.19.6 there is a tenth: `TASPartialSlices` is new in 0.19.6,
 defaults on, and requires TAS, so at 0.19.6 the nine above still fail with
 `TASPartialSlices requires TopologyAwareScheduling to be enabled`. Checked
 against 0.19.6 by running kueue's own feature-gate validation:
@@ -4980,8 +5001,9 @@ above fail with that one, and all ten set false together pass. Releases before
 0.19.6 do not know the gate and reject it with
 `unrecognized feature gate: TASPartialSlices`, so set the tenth in the same
 change that moves kueue to 0.19.6, not ahead of it. `TASGroupedPodSetSlicing`
-also requires TAS from 0.19.6 but defaults off, so it matters only if you turned
-it on. AICR sets no feature gates for kueue, so a default install is
+also requires TAS from 0.19.6 but defaults off in 0.19, so there it matters only
+if you turned it on. 0.20 turns it on with two more; see
+[0.19.x to 0.20.x](#kueue-019x-to-020x). AICR sets no feature gates for kueue, so a default install is
 unaffected and stays unaffected. This reaches only a cluster that disabled TAS
 through an override on the `kueue` component, in either
 `controllerManager.featureGates` or a `featureGates:` block inside
@@ -5011,6 +5033,91 @@ the path is resolved inside the controller's own filesystem.
 `MultiKueueKubeConfigPathValidation` is alpha and off by default in 0.19 and
 upstream expects to turn it on later, so prefer `locationType: Secret` or
 `ClusterProfile` rather than taking that dependency.
+
+### `kueue`: 0.19.x to 0.20.x
+
+Coming from AICR's previous pin of 0.19.14, the only `.0` notes to read are
+0.20.0's. AICR pins 0.20.11 rather than an earlier 0.20 patch: 0.20.0 through
+0.20.5 left kube-apiserver unable to initialize its watch cache for five Kueue
+CRDs, because the controller stopped serving the conversion webhook those CRDs
+still name. 0.21 is not taken yet; it removes `v1beta1` from the CRDs entirely.
+
+A default install needs nothing. AICR's own Kueue objects are `v1beta2`, Kueue
+first installed by AICR has only ever stored `v1beta2`, and AICR sets no
+feature gates. The rest applies if you author Kueue objects or clients
+yourself, or set feature gates or resource mappings through an override on the
+`kueue` component.
+
+**`kueue.x-k8s.io/v1beta1` is no longer served.** The CRDs still list it with
+`served: false`, so a manifest, script or client that reads or writes it gets
+not found. Move them to `v1beta2` first. Then check what the CRDs have stored:
+
+```bash
+kubectl get crd -o custom-columns=NAME:.metadata.name,STORED:.status.storedVersions \
+  | grep kueue.x-k8s.io
+```
+
+If any row lists `v1beta1`, some objects may still be stored in it. Run
+upstream's
+[`migrate-to-v1beta2.sh`](https://github.com/kubernetes-sigs/kueue/blob/v0.20.11/hack/migrate-to-v1beta2.sh)
+while 0.19.x is still running, so it can list them through `v1beta1`. It
+rewrites each object so it is stored as `v1beta2`.
+
+**Feature gate overrides can stop the controller from starting.** 0.20 removes
+eight gates and refuses to start on a gate it does not know:
+`HierarchicalCohorts`, `MultiKueueAllowInsecureKubeconfigs`,
+`MultiKueueRedoAdmissionOnEvictionInWorker`,
+`MultiKueueWaitForWorkloadAdmitted`, `ObjectRetentionPolicies`,
+`PropagateBatchJobLabelsToWorkload`, `SchedulerTimestampPreemptionBuffer` and
+`SkipFinalizersForPodsSuspendedByParent`. Remove any your override names.
+
+0.20 also checks every gate dependency at startup and turns on more gates that
+depend on others. If your override turns off a gate in the first column, set
+every gate beside it to `false` in the same list:
+
+| Gate turned off | Also set to `false` |
+|---|---|
+| `TopologyAwareScheduling` | `TASHandleOverlappingFlavors`, `TASFailedNodeReplacement`, `TASFailedNodeReplacementFailFast`, `TASReplaceNodeOnPodTermination`, `TASReplaceNodeOnNodeTaints`, `TASMultiLayerTopology`, `TASRecomputeAssignmentWithinSchedulingCycle`, `TASProfileMixed`, `TASPartialSlices`, `TASGroupedPodSetSlicing`, `TASLeaderPodSetFeasibility`, `TASNodeFeasibilityForAllLevels` |
+| `AdmissionFairSharing` | `AdmissionFairSharingAnchorAtQuotaReservation` |
+| `MultiKueue` | `MultiKueueReuseClientConnectionConfigForWorkers` |
+| `FlavorFungibility` | `FlavorFungibilityPreserveScanProgress` |
+| `SchedulingEquivalenceHashing` | `SchedulingEquivalenceHashingIgnorePodSetName` |
+
+Checked by running Kueue's own feature-gate validation at 0.19.14 and 0.20.11:
+the last four gates pass when turned off alone at 0.19.14 and fail at 0.20.11.
+`TASNodeFeasibilityForAllLevels` and
+`AdmissionFairSharingAnchorAtQuotaReservation` are new in 0.20 and 0.19.14
+rejects them as unrecognized, so make these changes in the same change that
+moves Kueue to 0.20.11, not ahead of it.
+
+**A resource named `pods` now stops the controller.** 0.20 turns the
+`ReservedResourceNameValidation` gate on by default, so a `pods` entry in
+`resources.transformations` or `resources.deviceClassMappings`, which 0.19
+accepted with the gate off, stops the controller from starting. Find and rename
+it, and move the ClusterQueue quota meant for it to the new name, as
+[0.18.x to 0.19.x](#kueue-018x-to-019x) describes. A `pods` quota that limits
+pod count stays as it is.
+
+**Defaults that change behavior.** A workload that names no priority class now
+gets the WorkloadPriorityClass named `default`, if you created one; AICR ships
+none. An unadmitted Workload's `QuotaReserved` condition carries a finer
+reason, such as `WaitingForQuota`, so alerts that match on the reason need a
+look. A Topology whose lowest level is not `kubernetes.io/hostname` now checks
+fit per node, so a workload that fits a domain's total but no single node is no
+longer admitted; AICR's Topologies end at the hostname. Log keys and verbosity
+levels changed across 0.20.x, which log-based alerts may depend on.
+
+**TrainJob needs Trainer v2.3 or later.** Upstream states that Trainer v2.2 and
+v2.3 are not API compatible, and 0.20 supports v2.3. No AICR recipe installs
+Kueue beside an older Trainer: the `platform=kueue` leaves include no Trainer,
+and `gb300-eks-ubuntu-training-kubeflow`, which holds Trainer `2.2.1`, includes
+no Kueue. If you combined them yourself, move Trainer to v2.3 or later as part
+of this upgrade; see [`kubeflow-trainer`: 2.2.x to 2.4.0](#kubeflow-trainer-22x-to-240).
+
+If you re-enabled `ray.io/rayservice` through an override, read the 0.20.0
+release notes: a Kueue-managed RayService that uses zero-downtime upgrades now
+needs the `ElasticJobsViaWorkloadSlices` gate and the `kueue.x-k8s.io/elastic-job`
+annotation.
 
 ### `kubeflow-trainer`: `2.2.x` to `2.4.0`
 
@@ -5169,9 +5276,11 @@ Secret names before uninstalling without hooks.
 
 Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
 `os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
-the namespace, the `opentelemetry.io` CRDs and the `/var/lib/nktp/log-checkpoints`
+the namespace, the `opentelemetry.io` CRDs, the namespace-labeling hook's
+ServiceAccount and RBAC from NKTP 0.5.0, and the `/var/lib/nktp/log-checkpoints`
 directory on each node. When retiring NKTP, remove that directory from each
-node after its collector stops.
+node after its collector stops, and the hook's resources as
+[NKTP Telemetry Pipeline](#nktp-telemetry-pipeline) describes.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
 
