@@ -1172,10 +1172,10 @@ NAME                           TYPE  VERSION  NAMESPACE               DEPENDS ON
 aws-efa                        Helm  v0.5.29  kube-system             -
 nodewright-operator            Helm  v0.20.0  nodewright              -
 nodewright-customizations      Helm  -        nodewright              nodewright-operator
-prometheus-operator-crds       Helm  33.0.2   monitoring              -
+prometheus-operator-crds       Helm  34.0.0   monitoring              -
 aws-ebs-csi-driver             Helm  2.59.0   kube-system             prometheus-operator-crds
 cert-manager                   Helm  v1.20.2  cert-manager            prometheus-operator-crds
-kube-prometheus-stack          Helm  96.2.1   monitoring              prometheus-operator-crds
+kube-prometheus-stack          Helm  96.9.1   monitoring              prometheus-operator-crds
 k8s-ephemeral-storage-metrics  Helm  1.19.2   monitoring              kube-prometheus-stack,prometheus-operator-crds
 nfd                            Helm  0.20.1   node-feature-discovery  prometheus-operator-crds
 gpu-operator                   Helm  v26.7.3  gpu-operator            nfd,cert-manager,prometheus-operator-crds,nodewright-customizations

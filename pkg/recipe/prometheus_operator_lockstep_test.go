@@ -33,10 +33,10 @@ func TestPrometheusOperatorAppVersionLockstep(t *testing.T) {
 	// Chart.yaml appVersion for every chart pin used by a built-in recipe.
 	auditedAppVersions := map[string]map[string]string{
 		stackComponent: {
-			"96.2.1": "v0.95.2",
+			"96.9.1": "v0.96.0",
 		},
 		crdsComponent: {
-			"33.0.2": "v0.95.2",
+			"34.0.0": "v0.96.0",
 		},
 	}
 

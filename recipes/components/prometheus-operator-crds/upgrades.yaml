@@ -74,3 +74,26 @@ transitions:
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.0
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.1
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.2
+  - from: ">=33.0.2 <34.0.0"
+    to: "=34.0.0"
+    verdict: safe
+    verifiedBy: >-
+      A diff of the 33.0.2 and 34.0.0 charts: the same ten CRDs under
+      monitoring.coreos.com, the same served and storage versions, and no
+      field removed. Fields are added (Alertmanager autoGomemlimit and web
+      corsOrigin, AlertmanagerConfig Slack postUpdatesToThread, Rocket.Chat
+      messageText and SNS sigv4 serviceName, remote-write mode, googleIAM,
+      queueConfig shardByLabels and sigv4 serviceName, Prometheus
+      ruleConfigMapsMinimumCount), and validation tightens only on
+      remote-write queueConfig, which now rejects negative values and
+      minShards above maxShards, as the prometheus-operator v0.96.0 release
+      notes say. No AICR component sets remoteWrite. The ServiceMonitor,
+      PodMonitor, PrometheusRule, Probe and ScrapeConfig schemas are
+      unchanged.
+    summary: >-
+      CRD schema update for prometheus-operator v0.96.0, applied in place by
+      the release upgrade. Upgrade this release before kube-prometheus-stack,
+      as the bundle's dependency order already does.
+    references:
+      - https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus-operator-crds
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.96.0
