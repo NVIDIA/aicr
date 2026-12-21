@@ -279,6 +279,14 @@ func TestPreflightScale(t *testing.T) {
 		{"envelope reaches the operation budget", scaleRecipeInput("over-65m55s"), nil, "strictly below the operation budget"},
 		{"timeout that overflows the envelope sum", scaleRecipeInput("overflow-2562047h40m"), nil, "strictly below the operation budget"},
 		{"skip list", scaleRecipeInput("ok"), []Option{WithSkipChecks("ok")}, "skipChecks is not supported"},
+		// Scenarios run one after another and each measures a cluster the
+		// others are not acting on. Without cleanup between them, every
+		// scenario after the first is measured through the load of those
+		// before it and reports an ordinary verdict for it.
+		{"two scenarios without cleanup", scaleRecipeInput("ok", "restarts-alpha"),
+			[]Option{WithCleanup(false)}, "measured on a cluster still holding the load"},
+		{"one scenario without cleanup", scaleRecipeInput("ok"), []Option{WithCleanup(false)}, ""},
+		{"two scenarios with cleanup", scaleRecipeInput("ok", "restarts-alpha"), nil, ""},
 		{"runner this build does not ship", scaleRecipeInput("unknown-runner"), nil,
 			`no runner for type "locust" in this build`},
 		{"snapshot prerequisite", scaleRecipeInput("needs-snapshot"), nil, "issues/3253"},

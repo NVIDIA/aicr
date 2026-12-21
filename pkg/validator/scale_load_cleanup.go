@@ -36,6 +36,14 @@ import (
 // component and the check's own hash. The hash is in the selector so one
 // scenario's cleanup cannot reach another's load, which matters because
 // scenarios of one run share a run ID and run one after another.
+//
+// It selects four of the six labels ScaleLoadNamespaceLabels stamps. The
+// per-run token is not one of them: the orchestrator does not hold it at
+// reclaim time, which is why `aicr sweep`, which reads it from the
+// namespace, can require it and this cannot. Nothing here rests on the
+// selector alone — every candidate must also match the name the run
+// derives, and carry the check hash in both its label and that name — so
+// the narrower predicate costs the selector nothing it was relied on for.
 func scaleLoadSelector(runID, check string) string {
 	return fmt.Sprintf("%s=%s,%s=%s,%s=%s,%s=%s",
 		labels.RunID, runID,

@@ -232,6 +232,22 @@ func (v *Validator) resolveScaleScenarios(
 		}
 		byHash[hash] = s.entry.Name
 	}
+	// Scenarios run one at a time because each measures a cluster the others
+	// are not acting on. Cleanup between them is what makes the sequence
+	// serial: without it, scenario two applies its load and issues its
+	// disruptions against a cluster still carrying scenario one's load and
+	// whatever its disruption left half-restarted, and reports the result as
+	// an ordinary verdict. A scale claim measured through another scenario's
+	// load is not the claim it says it is, so the selection is refused
+	// rather than reported with a caveat. One scenario has nothing to
+	// contaminate it, so --no-cleanup still serves the run an operator
+	// disables cleanup to inspect.
+	if !v.Cleanup && !v.NoCluster && len(scenarios) > 1 {
+		problems = append(problems, fmt.Sprintf(
+			"%d scale scenarios were selected with cleanup disabled; each one after the first would be "+
+				"measured on a cluster still holding the load of those before it, so select one or leave "+
+				"cleanup enabled", len(scenarios)))
+	}
 	// Measured on what will actually be written, not on the definitions
 	// alone: they travel nested inside the validation input, each under a
 	// name and a digest, beside everything else the input carries. Summing
@@ -245,14 +261,14 @@ func (v *Validator) resolveScaleScenarios(
 	if written != nil {
 		written.InputVersion = v1.ValidationInputVersion
 	}
-	if written, marshalErr := yaml.Marshal(written); marshalErr != nil {
+	if raw, marshalErr := yaml.Marshal(written); marshalErr != nil {
 		problems = append(problems, "selected scale scenarios could not be serialized: "+marshalErr.Error())
-	} else if len(written) > defaults.ConfigMapMaxBytes {
+	} else if len(raw) > defaults.ConfigMapMaxBytes {
 		problems = append(problems, fmt.Sprintf(
 			"the validation input carrying the selected scale scenarios is %d bytes (the scenarios themselves %d), "+
 				"above the %d-byte ConfigMap limit a run transports them in; select fewer scenarios or shrink "+
 				"their load, runner config or referenced runner config",
-			len(written), total, defaults.ConfigMapMaxBytes))
+			len(raw), total, defaults.ConfigMapMaxBytes))
 	}
 
 	if len(problems) > 0 {

@@ -16,6 +16,7 @@ package validator
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -132,7 +133,7 @@ func (v *Validator) runScalePhase(
 				deployed = true
 				emitted := result.Scale != nil
 				stampScaleResult(result, s, deployer.ExecutionState(waitErr))
-				requireScaleRecord(result, emitted)
+				requireScaleRecord(result, emitted, len(s.entry.PassConditions))
 			},
 			// Unlike a performance check, which cleans up after itself and is
 			// swept only when abandoned, a scale scenario's load outlives its
@@ -168,7 +169,14 @@ func (v *Validator) runScalePhase(
 					// reading; when it cannot be confirmed, the state says
 					// so rather than claiming nothing was left.
 					gone := awaitRunnerGone(cleanupCtx, deployer, s.entry.Name)
-					v.reclaimScaleLoad(cleanupCtx, clientset, builder, s.entry.Name)
+					// A budget of its own, because the wait above took one:
+					// it may run for the runner's whole termination grace,
+					// which outlasts cleanupCtx, and a reclaim handed a dead
+					// context deletes nothing. That is the one outcome an
+					// interrupted destructive run must not have.
+					reclaimCtx, cancelReclaim := detachedCleanupContext(ctx)
+					v.reclaimScaleLoad(reclaimCtx, clientset, builder, s.entry.Name)
+					cancelReclaim()
 					if !gone {
 						// The deletion still ran: leaving the load behind
 						// would be the worse failure. What cannot stand is
@@ -246,10 +254,13 @@ func (v *Validator) runScalePhase(
 	}
 
 	report := builder.Build()
-	v.writeCTRFReport(ctx, clientset, PhaseScale, report)
+	// Checked before the write, not after: cancelPhase writes the report
+	// again under a budget of its own, so writing here first would warn
+	// about a failure that is about to be handled.
 	if ctx.Err() != nil {
 		return v.cancelPhase(ctx, clientset, builder, PhaseScale, nil, start)
 	}
+	v.writeCTRFReport(ctx, clientset, PhaseScale, report)
 	status := scalePhaseStatus(report)
 	duration := time.Since(start)
 	slog.Info("phase completed",
@@ -329,12 +340,15 @@ func (v *Validator) abandonScalePhase(
 // left behind is worse than a reading that admits what it does not know —
 // and reports an unreadable state when this returns false.
 //
-// The wait takes a budget of its own rather than the caller's. A detached
+// The wait takes a budget of its own rather than the caller's: a detached
 // cleanup budget is K8sCleanupTimeout, and the runner is entitled to
-// ValidatorTerminationGracePeriod, which is longer: waiting inside the
-// caller's budget would consume all of it and leave the reclaim that
-// follows a dead context, deleting nothing. parent is read for its values
-// only, so an already-canceled one still gets its full wait.
+// ValidatorTerminationGracePeriod, which is longer. parent is read for its
+// values only, so an already-canceled one still gets its full wait.
+//
+// Detaching does not give the caller its own budget back. This waits in wall
+// time, and a caller on a K8sCleanupTimeout budget has none of it left
+// afterwards, so a caller that goes on to touch the cluster must take a
+// fresh budget rather than reuse the one it passed in.
 func awaitRunnerGone(parent context.Context, deployer *job.Deployer, name string) bool {
 	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(parent),
 		defaults.ValidatorTerminationGracePeriod+defaults.ValidatorTerminationWaitMargin)
@@ -448,13 +462,28 @@ func stampScaleResult(result *ctrf.ValidatorResult, s scaleScenario, execution s
 //
 // A verdict that already failed is left alone: it has its own reason, and
 // the missing record is a symptom of it.
-func requireScaleRecord(result *ctrf.ValidatorResult, emitted bool) {
-	if emitted || !result.FromContainer || result.CTRFStatus() != ctrf.StatusPassed {
+func requireScaleRecord(result *ctrf.ValidatorResult, emitted bool, declaredConditions int) {
+	if !result.FromContainer || result.CTRFStatus() != ctrf.StatusPassed {
 		return
 	}
-	result.ExitCode = -1
-	result.TerminationMsg = "the scenario's runner exited passing but emitted no scale record, so there is nothing " +
-		"to say which window, load, disruption or condition its verdict was reached over; the passed verdict is withheld"
+	switch {
+	case !emitted:
+		result.ExitCode = -1
+		result.TerminationMsg = "the scenario's runner exited passing but emitted no scale record, so there is " +
+			"nothing to say which window, load, disruption or condition its verdict was reached over; " +
+			"the passed verdict is withheld"
+	case len(result.Scale.Conditions) != declaredConditions:
+		// A record that exists is not yet a record that says anything. The
+		// runner reports one result per declared condition, so any other
+		// count is a record that did not evaluate the claim it is offered
+		// as evidence for — and an empty one, which a well-formed sentinel
+		// carrying {} produces, would otherwise be credited in full.
+		result.ExitCode = -1
+		result.TerminationMsg = fmt.Sprintf(
+			"the scenario's runner exited passing but reported %d of the %d conditions its scenario declares, "+
+				"so its record does not cover the claim; the passed verdict is withheld",
+			len(result.Scale.Conditions), declaredConditions)
+	}
 }
 
 // stampScaleRecord writes those four fields onto a record that exists.
