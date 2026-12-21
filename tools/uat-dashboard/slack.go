@@ -122,8 +122,8 @@ func laneTable(lanes []Lane) string {
 	laneWidth, targetWidth := 0, 0
 	for _, l := range lanes {
 		r := row{
-			lane:   truncate(l.ID, maxCellRunes),
-			target: truncate(target(l), maxCellRunes),
+			lane:   truncate(cellRunes(l.ID), maxCellRunes),
+			target: truncate(cellRunes(target(l)), maxCellRunes),
 			status: statusLabel(l.Status),
 		}
 		laneWidth = max(laneWidth, utf8.RuneCountInString(r.lane))
@@ -131,9 +131,10 @@ func laneTable(lanes []Lane) string {
 		rows = append(rows, r)
 	}
 
-	// Measured unescaped, escaped on the way out. Slack decodes the entities
-	// before display, so a column padded to the width of `&amp;` would render
-	// four positions short of every other row.
+	// Cleaned before measuring, escaped on the way out. Slack decodes the
+	// entities before display, so a column padded to the width of `&amp;`
+	// would render four positions short of every other row; and a format
+	// character counted here but dropped later would leave its row one short.
 	//
 	// Both cells are data from the reservation registry, bounded above by
 	// maxCellRunes, and a code fence is not a sanitizer. The lane identifier is constrained by the registry's
@@ -143,8 +144,8 @@ func laneTable(lanes []Lane) string {
 	var b strings.Builder
 	for _, r := range rows {
 		fmt.Fprintf(&b, "%s  %s  %s\n",
-			cellText(pad(r.lane, laneWidth)),
-			cellText(pad(r.target, targetWidth)),
+			escapeMrkdwn(pad(r.lane, laneWidth)),
+			escapeMrkdwn(pad(r.target, targetWidth)),
 			r.status)
 	}
 	return b.String()
@@ -209,12 +210,12 @@ func needsAttention(status string) bool {
 	return status == StatusFail || status == StatusNoRun || status == StatusInProgress
 }
 
-// cellText prepares one table cell for the wire: control characters and
-// backticks out, mrkdwn control syntax escaped. A newline in a cell would
-// forge a row boundary and a backtick run would close the fence, neither of
-// which escapeMrkdwn addresses.
-func cellText(s string) string {
-	s = strings.Map(func(r rune) rune {
+// cellRunes cleans one table cell's runes before it is measured: control
+// characters and backticks out. A newline in a cell would forge a row boundary
+// and a backtick run would close the fence, neither of which escapeMrkdwn
+// addresses. Escaping happens after padding, in laneTable.
+func cellRunes(s string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '`':
 			return '\''
@@ -232,7 +233,6 @@ func cellText(s string) string {
 			return r
 		}
 	}, s)
-	return escapeMrkdwn(s)
 }
 
 // target is the page's "Service / GPU" cell. A lane carries both or neither,

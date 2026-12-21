@@ -476,6 +476,25 @@ func TestSlackPayloadEncodesTheTableAsOneJSONString(t *testing.T) {
 	}
 }
 
+// A format character is dropped from the cell, so it must not count toward the
+// column width either: counted and then dropped, it leaves its row one short.
+func TestSlackPayloadAlignsColumnsAroundAFormatCharacter(t *testing.T) {
+	r := sampleReport()
+	// aws-h100/training and gcp-h100/training are the same length, and their
+	// targets differ only by the zero-width space.
+	r.Lanes[0].Accelerator = "h100\u200b"
+	rows := tableRows(t, decodeSlack(t, mustPayload(t, r)))
+	want := statusColumn(t, rows[0])
+	for _, line := range rows[1:] {
+		if got := statusColumn(t, line); got != want {
+			t.Errorf("status column at rune %d, want %d (rows are not aligned)\ngot: %q", got, want, line)
+		}
+	}
+	if strings.ContainsRune(strings.Join(rows, ""), '\u200b') {
+		t.Errorf("zero-width space reached the table: %q", rows)
+	}
+}
+
 // Link previews stay off, as they are for the other bot posts: the digest
 // carries the dashboard link, and Slack unfurls a link unless told not to.
 func TestSlackPayloadTurnsOffLinkPreviews(t *testing.T) {
