@@ -42,6 +42,12 @@ const maxCellRunes = 48
 // SlackPayload renders the daily digest as a ready-to-POST incoming-webhook
 // body.
 //
+// An all-green night is one headline line with the dashboard link: nothing
+// needs reading, and a multi-line post every quiet night (weekends, holidays)
+// is noise. A night with any lane failing, not reporting, or still running
+// adds the per-lane table, because that is the night someone acts on, and a
+// one-line count names too little to act on.
+//
 // The JSON is encoded here rather than interpolated in the workflow's shell so
 // a lane identifier containing a quote cannot produce a malformed request — or
 // forge message structure.
@@ -66,13 +72,16 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		if r.Summary.OptedOut > 0 {
 			fmt.Fprintf(&b, " (%d opted out)", r.Summary.OptedOut)
 		}
-	} else {
-		fmt.Fprintf(&b, "Nightly UAT — %s: %d/%d lanes passing, %d failing, %d not reporting",
-			date, r.Summary.Pass, r.Summary.Total-r.Summary.OptedOut,
-			r.Summary.Fail, r.Summary.NoRun)
-		if r.Summary.InProgress > 0 {
-			fmt.Fprintf(&b, ", %d still running", r.Summary.InProgress)
+		if pageURL != "" {
+			fmt.Fprintf(&b, " · <%s|full dashboard>", pageURL)
 		}
+		return slackPayload(b.String())
+	}
+	fmt.Fprintf(&b, "Nightly UAT — %s: %d/%d lanes passing, %d failing, %d not reporting",
+		date, r.Summary.Pass, r.Summary.Total-r.Summary.OptedOut,
+		r.Summary.Fail, r.Summary.NoRun)
+	if r.Summary.InProgress > 0 {
+		fmt.Fprintf(&b, ", %d still running", r.Summary.InProgress)
 	}
 
 	// Lane order is the page's own, not a digest-specific ranking: the two
@@ -95,13 +104,18 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		fmt.Fprintf(&b, "\n<%s|full dashboard>", pageURL)
 	}
 
-	// Link previews stay off: every digest carries a dashboard link, and an
-	// unfurled preview would bury the table under a card.
+	return slackPayload(b.String())
+}
+
+// slackPayload encodes the message text as an incoming-webhook body. Link
+// previews stay off: every digest carries a dashboard link, and an unfurled
+// preview would bury the post under a card.
+func slackPayload(text string) ([]byte, error) {
 	payload, err := json.Marshal(struct {
 		Text        string `json:"text"`
 		UnfurlLinks bool   `json:"unfurl_links"`
 		UnfurlMedia bool   `json:"unfurl_media"`
-	}{Text: b.String()})
+	}{Text: text})
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "encode Slack payload", err)
 	}

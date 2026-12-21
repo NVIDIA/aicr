@@ -164,16 +164,45 @@ func TestSlackPayloadFollowsPageOrder(t *testing.T) {
 // A green day still posts. A digest that appears only on failure trains the
 // channel to read silence as "all clear", which is indistinguishable from the
 // dashboard itself having broken — the exact blindness this replaces.
+// A green night still posts, so the channel can tell a quiet night from a
+// broken digest, but as one line: no table, which would only stack up as noise
+// over weekends and holidays.
 func TestSlackPayloadPostsOnAGreenDay(t *testing.T) {
 	r := sampleReport()
 	r.Lanes = r.Lanes[:1]
-	r.Summary = Summary{Total: 1, Pass: 1}
-	text := decodeSlack(t, mustPayload(t, r))
-	if !strings.Contains(text, "all 1 lanes green") {
-		t.Errorf("green digest = %q, want an explicit all-clear", text)
+	r.Summary = Summary{Total: 2, Pass: 1, OptedOut: 1}
+	payload, err := SlackPayload(r, "https://example.invalid/uat-status.md")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
 	}
-	if rows := tableRows(t, text); len(rows) != 1 {
-		t.Errorf("green digest carries %d rows, want the lane table\ngot: %s", len(rows), text)
+	text := decodeSlack(t, payload)
+	want := "Nightly UAT — 2026-12-02: all 1 lanes green (1 opted out) · <https://example.invalid/uat-status.md|full dashboard>"
+	if text != want {
+		t.Errorf("green digest = %q\nwant %q", text, want)
+	}
+}
+
+// Any lane needing attention brings the table back: that night is the one
+// someone acts on. A lane still running counts, since it is not green yet.
+func TestSlackPayloadCarriesTheTableWhenALaneNeedsAttention(t *testing.T) {
+	for _, status := range []string{StatusFail, StatusNoRun, StatusInProgress} {
+		t.Run(status, func(t *testing.T) {
+			r := sampleReport()
+			r.Lanes = r.Lanes[:1]
+			r.Lanes[0].Status = status
+			r.Summary = Summary{Total: 1}
+			switch status {
+			case StatusFail:
+				r.Summary.Fail = 1
+			case StatusNoRun:
+				r.Summary.NoRun = 1
+			case StatusInProgress:
+				r.Summary.InProgress = 1
+			}
+			if rows := tableRows(t, decodeSlack(t, mustPayload(t, r))); len(rows) != 1 {
+				t.Errorf("digest carries %d rows, want the lane table", len(rows))
+			}
+		})
 	}
 }
 
