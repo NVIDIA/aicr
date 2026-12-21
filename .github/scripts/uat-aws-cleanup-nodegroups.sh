@@ -86,11 +86,14 @@ deadline=$(( SECONDS + NODEGROUP_DELETE_TIMEOUT ))
 while (( ${#pending[@]} > 0 )); do
   still=()
   for ng in "${pending[@]}"; do
-    # describe-nodegroup fails with ResourceNotFoundException once it is gone.
-    if aws eks describe-nodegroup --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
-        --nodegroup-name "${ng}" >/dev/null 2>&1; then
-      still+=("${ng}")
+    # Gone only on ResourceNotFoundException. Any other failure (throttling,
+    # expired credentials) proves nothing, so keep waiting on that group.
+    if ! err="$(aws eks describe-nodegroup --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
+        --nodegroup-name "${ng}" 2>&1 >/dev/null)" &&
+       [[ "${err}" == *ResourceNotFoundException* ]]; then
+      continue
     fi
+    still+=("${ng}")
   done
   # The ${a[@]+...} form keeps an empty array legal under set -u on bash < 4.4.
   pending=(${still[@]+"${still[@]}"})

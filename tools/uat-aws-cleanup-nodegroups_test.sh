@@ -36,7 +36,8 @@ OUT="${STUB_DIR}/out"
 #   DELETE_RC      exit code of delete-nodegroup (default 0)
 #   DESCRIBE_LIVE  calls of describe-nodegroup that report the group present
 #                  before it reports it gone, per node group (default 1);
-#                  "forever" keeps every group present
+#                  "forever" keeps every group present; "throttled" fails
+#                  every call with a non-NotFound error
 cat >"${STUB_DIR}/aws" <<STUB
 #!/usr/bin/env bash
 echo "aws \$*" >>"${TRACE}"
@@ -57,6 +58,9 @@ case "\${op}" in
     delete-nodegroup)
         exit "\${DELETE_RC:-0}" ;;
     describe-nodegroup)
+        if [ "\${DESCRIBE_LIVE:-1}" = throttled ]; then
+            echo "An error occurred (ThrottlingException): Rate exceeded" >&2; exit 254
+        fi
         [ "\${DESCRIBE_LIVE:-1}" = forever ] && exit 0
         n="\$(grep -c "describe-nodegroup .*--nodegroup-name \${ng}\\\$" "${TRACE}")"
         [ "\${n}" -le "\${DESCRIBE_LIVE:-1}" ] && exit 0
@@ -132,6 +136,13 @@ check "delete refused: still waits on the group" "2" "$(calls describe-nodegroup
 LIST_STUB="ok:aicr-uat-7-system" DESCRIBE_LIVE=forever TIMEOUT=0 run_helper aicr-uat-7
 check "still present at the deadline: exits 0" "0" "${RC}"
 check "still present at the deadline: ::warning:: names it" "1" \
+    "$(grep -c '^::warning::nodegroups: aicr-uat-7-system on aicr-uat-7 still present' "${OUT}")"
+# Only ResourceNotFoundException means deleted: a throttled describe must not
+# end the wait with a false "deleted".
+LIST_STUB="ok:aicr-uat-7-system" DESCRIBE_LIVE=throttled TIMEOUT=0 run_helper aicr-uat-7
+check "describe throttled: exits 0"            "0" "${RC}"
+check "describe throttled: not reported deleted" "0" "$(grep -c 'deleted' "${OUT}")"
+check "describe throttled: ::warning:: names it as still present" "1" \
     "$(grep -c '^::warning::nodegroups: aicr-uat-7-system on aicr-uat-7 still present' "${OUT}")"
 
 if [[ "${FAILED}" -eq 0 ]]; then
