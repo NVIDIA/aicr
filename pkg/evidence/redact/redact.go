@@ -41,7 +41,8 @@
 //     to defaults.ValidatorMaxImageRecords valid records, unaliased. The
 //     environment's catalog identity is kept only as a catalog mode and a
 //     sha256 digest, and its artifact inventory and bindings digests only
-//     beside a kept catalog identity and as sha256 digests.
+//     beside a kept catalog identity and as sha256 digests. The per-test
+//     scale record is omitted whole.
 //
 // Both functions are pure and never alter their inputs.
 package redact
@@ -762,11 +763,12 @@ func redactHeader(h header.Header) header.Header {
 	return out
 }
 
-// CTRF returns a redacted deep copy of in with per-test Stdout and Message
-// omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
-// Images bounded by boundImages and the environment's catalog identity and
-// artifact inventory and bindings digests bounded by boundEnvironment, plus the sorted list of applied rule
-// identifiers. It never mutates in. Returns (nil, nil) when in is nil.
+// CTRF returns a redacted deep copy of in with per-test Stdout, Message and
+// Scale omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
+// Images bounded by boundImages, and the environment's catalog identity and
+// artifact inventory and bindings digests bounded by boundEnvironment, plus
+// the sorted list of applied rule identifiers. It never mutates in. Returns
+// (nil, nil) when in is nil.
 func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	if in == nil {
 		return nil, nil

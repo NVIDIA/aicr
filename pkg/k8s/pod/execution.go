@@ -115,6 +115,19 @@ func (o *JobExecutionObserver) snapshot() JobExecution {
 	}
 }
 
+// warn logs a non-context failure of the observation loop. Only the first
+// failure of a streak warns; repeats are logged at debug, because an
+// apiserver outage lasting the wait would otherwise produce one record per
+// backoff interval for as long as the check runs. JobPodObserver.warn holds
+// the same line for the same reason.
+func (o *JobExecutionObserver) warn(ctx context.Context, msg, namespace, jobName string, failures int, err error) {
+	level := slog.LevelWarn
+	if failures > 0 {
+		level = slog.LevelDebug
+	}
+	slog.Log(ctx, level, msg, "namespace", namespace, "job", jobName, "error", err)
+}
+
 func (o *JobExecutionObserver) run(ctx, parent context.Context, client kubernetes.Interface, namespace, jobName, containerName string) {
 	// A parent that died under the observation truncates it, and a truncated
 	// observation cannot license a negative verdict: the window it covers is
@@ -143,8 +156,8 @@ func (o *JobExecutionObserver) run(ctx, parent context.Context, client kubernete
 			// missed, because nothing was being watched for any more. Every
 			// other failure is a gap, the deferred break above included.
 			if ctx.Err() == nil {
-				slog.Warn("failed to list the Job's pods, breaking the execution observation",
-					"namespace", namespace, "job", jobName, "error", err)
+				o.warn(ctx, "failed to list the Job's pods, breaking the execution observation",
+					namespace, jobName, failures, err)
 				o.breakContinuity()
 			}
 			o.backoff(ctx, failures)
@@ -162,8 +175,8 @@ func (o *JobExecutionObserver) run(ctx, parent context.Context, client kubernete
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				slog.Warn("failed to watch the Job's pods, breaking the execution observation",
-					"namespace", namespace, "job", jobName, "error", err)
+				o.warn(ctx, "failed to watch the Job's pods, breaking the execution observation",
+					namespace, jobName, failures, err)
 				o.breakContinuity()
 			}
 			o.backoff(ctx, failures)

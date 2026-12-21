@@ -1188,9 +1188,13 @@ func TestCTRFOmitsScaleRecord(t *testing.T) {
 }
 
 // TestPolicyVersionTracksTheRuleSet pins that the signed policy version and
-// the signed rule list move together. The applied-rule list is signed into
+// the CTRF rule list move together. The applied-rule list is signed into
 // the predicate, so a scrub added or removed without a version bump leaves
 // verifiers unable to tell which rules produced a bundle.
+//
+// Only the CTRF list is pinned here. snapshotAppliedRules and
+// textAppliedRules are signed too and are not, so a snapshot or text rule
+// added without a bump passes this test.
 //
 // The pinned pair below must be updated deliberately, in the same change as
 // the rule and the PolicyVersion doc's version history. That is the point:

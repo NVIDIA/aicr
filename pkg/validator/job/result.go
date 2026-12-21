@@ -608,10 +608,12 @@ func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
 			parsed, nonce, ok := parseScaleSentinel(payload, scaleDropped == 0)
 			switch {
 			case ok && wantNonce != "" && nonce == wantNonce:
-				// Sanitized only here, for the one record the Job credits:
-				// what it clamps it reports, and a pod must not be able to
-				// choose how many of those lines the operator reads.
-				s.scale, s.scaleNonce = sanitizeScaleResult(parsed), nonce
+				// Credited here, sanitized after the loop. The pod knows its
+				// own nonce, so it chooses how many lines reach this arm;
+				// sanitizing each one would put the clamp's warnings through
+				// the operator's log once per line, which is the volume the
+				// drop path below is careful not to allow.
+				s.scale, s.scaleNonce = parsed, nonce
 			case ok:
 				if scaleDropped == 0 {
 					slog.Warn("ignoring scale record without the Job's result nonce")
@@ -626,6 +628,12 @@ func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
 	}
 	if scaleDropped > 1 {
 		slog.Warn("dropped further uncreditable scale sentinels", "total", scaleDropped)
+	}
+	// Sanitized once, over the last line the Job credited: what the clamp
+	// drops it reports, and it reports it for one record however many the
+	// pod printed.
+	if s.scale != nil {
+		s.scale = sanitizeScaleResult(s.scale)
 	}
 	s.platform = platforms.Platform()
 	if s.schema != "" {

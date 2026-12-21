@@ -198,14 +198,16 @@ type ScaleActionResult struct {
 //
 // Ownership is the load-bearing distinction. DefinitionDigest, Runner,
 // InterpretationVersion and Execution are ORCHESTRATOR-OWNED: the parser
-// strips them from any pod-supplied record and the orchestrator sets them. A
+// strips them from any pod-supplied record, and the orchestrator sets them
+// where it runs the scenario, which is not this package. A
 // pod that could stamp its own digest or declare its own execution state
 // could vouch for a run that never happened, which is exactly what the
 // execution classification exists to establish independently. Every other
 // field is the pod's own observation, bounded on parse.
 type ScaleResult struct {
 	// DefinitionDigest binds the result to the scenario definition the
-	// orchestrator resolved, lowercase hex sha256. Orchestrator-owned.
+	// orchestrator resolved, "sha256:<lowercase hex>" as
+	// v1.ScaleDefinitionDigest returns it. Orchestrator-owned.
 	DefinitionDigest string `json:"definitionDigest,omitempty"`
 
 	// Runner identifies the pinned load generator. Orchestrator-owned.

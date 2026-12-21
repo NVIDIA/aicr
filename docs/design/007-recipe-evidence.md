@@ -735,7 +735,7 @@ The minimal policy (`policy: minimal`, `version: v1`) applies two transforms:
 - **CTRF — log omission.** Per-test `stdout` and `message` are removed; the
   pass/fail signal (name, status, duration, suite, summary counts) is kept.
   The per-test `scale` record is removed with them (`ctrf.tests.omit:scale`,
-  from `v16`): it is a pod's own account of a disruptive run, naming
+  from `v18`): it is a pod's own account of a disruptive run, naming
   namespaces and workloads, and no minimal-evidence policy decides yet what
   of it may be published.
 
