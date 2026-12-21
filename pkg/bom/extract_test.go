@@ -1046,7 +1046,8 @@ func TestContainerValueImagesScansEachMappingOnce(t *testing.T) {
 	}
 	n := doc.Content[0]
 	x := &extraction{containers: map[*yaml.Node]*containerFields{}, scanned: map[*yaml.Node]bool{}}
-	if got, want := containerValueImages(n, x), []string{"quay.io/team/worker:v1"}; !reflect.DeepEqual(got, want) {
+	want := []passedImage{{image: "quay.io/team/worker:v1", leaf: "args[--worker-image]", field: "args"}}
+	if got := containerValueImages(n, x); !reflect.DeepEqual(got, want) {
 		t.Fatalf("first containerValueImages() = %v, want %v", got, want)
 	}
 	if got := containerValueImages(n, x); got != nil {
@@ -1925,6 +1926,241 @@ spec:
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("ExtractContainerImagesFromYAML() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExtractImageSitesWithListsFromYAML(t *testing.T) {
+	const doc = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ns
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: init
+          image: example.com/init:1
+      containers:
+        - name: app
+          image: example.com/app:1
+          args: ["--image=example.com/flag:1", "example.com/pos:1", "--verbose"]
+          env:
+            - name: HELPER
+              value: example.com/helper:1
+            - name: CAPTURE
+              value: $(HELPER)
+            - name: HELPER
+              value: example.com/helper:2
+            - value: example.com/nameless:1
+        - image: example.com/noname:1
+---
+kind: Custom
+metadata:
+  name: c
+spec:
+  image:
+    repository: example.com/struct
+    tag: "2"
+  groups:
+    - containers:
+        - image: example.com/nested:1
+---
+kind: NicClusterPolicy
+metadata:
+  name: nic
+spec:
+  rdmaSharedDevicePlugin:
+    image: k8s-rdma-shared-dev-plugin
+    repository: ghcr.io/mellanox
+    version: v1.5.1
+---
+kind: ConfigMap
+metadata:
+  name: cm
+data:
+  values.yaml: |
+    image: example.com/embedded:3
+    other: x
+---
+kind: Job
+metadata:
+  name: j
+spec:
+  template:
+    spec:
+      containers:
+        - name: c
+          image: example.com/job:1
+---
+kind: Job
+metadata:
+  name: j
+spec:
+  template:
+    spec:
+      containers:
+        - name: c
+          image: example.com/job:2
+---
+image: example.com/bare-doc:1
+---
+kind: ClusterPolicy
+metadata:
+  name: cp
+spec:
+  driver:
+    repository: nvcr.io/nvidia
+    image: driver
+    version: "580.65.06"
+`
+	const web = "apps/v1 Deployment ns/web:spec.template.spec."
+	const job = "Job j:spec.template.spec.containers[c].image"
+	wantSites := map[string]string{
+		web + "initContainers[init].image":                       "example.com/init:1",
+		web + "containers[app].image":                            "example.com/app:1",
+		web + "containers[app].args[--image]":                    "example.com/flag:1",
+		web + "containers[app].args[1]":                          "example.com/pos:1",
+		web + "containers[app].env[HELPER]":                      "example.com/helper:1",
+		web + "containers[app].env[HELPER]#2":                    "example.com/helper:2",
+		web + "containers[app].env[3]":                           "example.com/nameless:1",
+		web + "containers[1].image":                              "example.com/noname:1",
+		"Custom c:spec.image":                                    "example.com/struct:2",
+		"Custom c:spec.groups[0].containers[0].image":            "example.com/nested:1",
+		"NicClusterPolicy nic:spec.rdmaSharedDevicePlugin.image": "ghcr.io/mellanox/k8s-rdma-shared-dev-plugin:v1.5.1",
+		"ConfigMap cm:data.values.yaml|document:image":           "example.com/embedded:3",
+		job:              "example.com/job:1",
+		job + "#2":       "example.com/job:2",
+		"document:image": "example.com/bare-doc:1",
+	}
+	wantLists := map[string][]string{
+		web + "containers[app].args[1]":               {web + "containers[app].args"},
+		web + "containers[app].env[HELPER]":           {web + "containers[app].env[HELPER]"},
+		web + "containers[app].env[HELPER]#2":         {web + "containers[app].env[HELPER]"},
+		web + "containers[app].env[3]":                {web + "containers[app].env"},
+		web + "containers[1].image":                   {web + "containers"},
+		"Custom c:spec.groups[0].containers[0].image": {"Custom c:spec.groups", "Custom c:spec.groups[0].containers"},
+		job:        {job},
+		job + "#2": {job},
+	}
+	sites, lists, err := ExtractImageSitesWithListsFromYAML([]byte(doc))
+	if err != nil {
+		t.Fatalf("ExtractImageSitesWithListsFromYAML() error = %v", err)
+	}
+	if !reflect.DeepEqual(sites, wantSites) {
+		t.Errorf("sites = %v, want %v", sites, wantSites)
+	}
+	if !reflect.DeepEqual(lists, wantLists) {
+		t.Errorf("lists = %v, want %v", lists, wantLists)
+	}
+	onlySites, err := ExtractImageSitesFromYAML([]byte(doc))
+	if err != nil || !reflect.DeepEqual(onlySites, wantSites) {
+		t.Errorf("ExtractImageSitesFromYAML() = %v, %v, want %v", onlySites, err, wantSites)
+	}
+
+	set, err := ExtractImageSetFromYAML([]byte(doc))
+	if err != nil {
+		t.Fatalf("ExtractImageSetFromYAML() error = %v", err)
+	}
+	images := make([]string, 0, len(sites))
+	for _, img := range sites {
+		images = append(images, img)
+	}
+	if images = slices.Compact(slices.Sorted(slices.Values(images))); !slices.Equal(images, set.Images) {
+		t.Errorf("site images = %v, want the set's images %v", images, set.Images)
+	}
+}
+
+func TestExtractImageSitesFromYAML_EmbeddedUnderAnIndex(t *testing.T) {
+	const doc = `kind: Custom
+metadata:
+  name: c
+spec:
+  files:
+    - |
+      spec:
+        containers:
+          - image: example.com/a:1
+`
+	const site = "Custom c:spec.files[0]|document:spec.containers[0].image"
+	sites, lists, err := ExtractImageSitesWithListsFromYAML([]byte(doc))
+	if err != nil {
+		t.Fatalf("ExtractImageSitesWithListsFromYAML() error = %v", err)
+	}
+	if want := map[string]string{site: "example.com/a:1"}; !reflect.DeepEqual(sites, want) {
+		t.Errorf("sites = %v, want %v", sites, want)
+	}
+	want := map[string][]string{site: {"Custom c:spec.files", "Custom c:spec.files[0]|document:spec.containers"}}
+	if !reflect.DeepEqual(lists, want) {
+		t.Errorf("lists = %v, want %v", lists, want)
+	}
+}
+
+func TestExtractImageSitesFromYAML_SameTemplateSameSites(t *testing.T) {
+	render := func(appImage string) []byte {
+		return []byte(`kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: ` + appImage + `
+        - name: side
+          image: example.com/side:1
+`)
+	}
+	before, err := ExtractImageSitesFromYAML(render("example.com/app:1"))
+	if err != nil {
+		t.Fatalf("ExtractImageSitesFromYAML() error = %v", err)
+	}
+	after, err := ExtractImageSitesFromYAML(render("example.com/app@sha256:" + strings.Repeat("a", 64)))
+	if err != nil {
+		t.Fatalf("ExtractImageSitesFromYAML() error = %v", err)
+	}
+	keys := func(m map[string]string) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if !slices.Equal(keys(before), keys(after)) {
+		t.Errorf("sites = %v and %v, want the same sites", before, after)
+	}
+}
+
+// TestExtractImageSitesFromYAML_SharedNodes checks that YAML placing one node
+// at several sites is refused, while the image set still reads it.
+func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
+	tests := []struct {
+		name    string
+		doc     string
+		wantErr bool
+	}{
+		{"alias value", "base: &b {image: example.com/a:1}\nother: *b\n", true},
+		{"alias key", "x: &k image\n*k : example.com/a:1\n", true},
+		{"merge key of an alias", "base: &b {image: example.com/a:1}\nc:\n  <<: *b\n", true},
+		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", true},
+		{"alias in embedded YAML with an image", "data:\n  v: |\n    a: &b {image: example.com/a:1}\n    c: *b\n", true},
+		{"alias in embedded YAML without an image", "image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n", false},
+		{"anchor without an alias", "c: &b {image: example.com/a:1}\n", false},
+		{"quoted merge key", "c:\n  \"<<\": {image: example.com/a:1}\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ExtractImageSitesFromYAML([]byte(tt.doc))
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "an alias or a merge key")
+			} else if err != nil {
+				t.Errorf("ExtractImageSitesFromYAML() error = %v", err)
+			}
+			if _, err := ExtractImageSetFromYAML([]byte(tt.doc)); err != nil {
+				t.Errorf("ExtractImageSetFromYAML() error = %v", err)
 			}
 		})
 	}

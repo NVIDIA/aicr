@@ -806,10 +806,13 @@ charts:
   item has exactly one of a non-empty `pins` and `blockedBy`. One item
   covers one image, and its `pins` list every values path that renders
   that image. `blockedBy` is the https URL of the upstream issue, for an
-  image no chart value can pin. Each pin names one value that pins the
-  image, as a dot-separated path of map keys into the chart's values, in
-  exactly one form. A path cannot index a list or escape a dot, so
-  `workers[0].image` and `a\.b` are rejected:
+  image no chart value can pin. It also covers an image whose pin the
+  check below cannot verify because the chart places it by position, and
+  its URL is then the upstream issue asking the chart to name those
+  entries. Each pin names one value that pins the image, as a
+  dot-separated path of map keys into the chart's values, in exactly one
+  form. A path cannot index a list or escape a dot, so `workers[0].image`
+  and `a\.b` are rejected. The example below shows each form.
 
   ```yaml
   rendered:
@@ -840,22 +843,44 @@ charts:
   by tag that the list does not name, or the list names an image the chart
   does not render. It then renders the chart once more, with each pin's own
   probe digest, derived from its image and its place in `pins`, written to
-  its paths in its form. It fails unless each pin's image renders at that
-  digest with the tag its form gives and no other repository takes the
-  digest, each pinned image no longer renders by tag, and every image no
-  pin writes renders as before. A `reference` pin writes its own
-  repository, and within one repository a `tag` pin or a `digest` pin with
-  `clearTag` also decides which image renders, so that render cannot tell
-  swapped paths from correct ones. When it passes and two or more items
-  have a `reference` pin or share a repository with another item, the
-  chart is rendered once more for each of those items, writing only that
-  item's pins, and every other image must render as before. The
-  `reference` form and the `digest` form with `clearTag` give no tag, the
-  `tag` form keeps the image's tag, and the `digest` form alone may do
-  either. A `blockedBy` item is not probed, so a list of only `blockedBy`
-  items makes no probe render, and the renders of one item are skipped
-  when the first probe render reports a problem. The failure names the
-  component, chart version and image, and the path of a pin that fails.
+  its paths in its form, and compares the two renders value by value. Each
+  value that carries a probe digest must have held that pin's image in the
+  first render and show it with the tag the pin's form gives, each value
+  that held a pinned image must carry the digest of one of that image's
+  pins, and every other value must render the same image, in any spelling.
+  So a path that sets an image value of another image fails, even when that
+  image still renders elsewhere. The pins are written together, as a bundle
+  would write them, so the check shows what writing every pin does to each
+  value, not what one pin does without the others, such as set a value
+  another image reads only when its own pin is absent. The check needs
+  every part of a site to stay the same when a pin is written. That covers
+  each object's apiVersion, kind, namespace and name, each list element's
+  name, each env or flag name, and each map key on the path. A chart that
+  derives any of them from the image reference fails it. An image a
+  container passes as `--flag=image` or `-flag=image` in `args` or
+  `command` is found by its flag. One passed there any other way, such as after a separate `--flag`
+  element, is found by its position, so it must keep its position when a
+  pin is written. Two or more pinned images found by position in one list
+  fail the check, whatever their repositories, since it cannot tell their
+  pins apart if the chart reorders the list. Position covers an element
+  found by its index, and images found at one site, which only their order
+  tells apart, such as images in list elements with one name or passed
+  under one repeated flag or env name. Pin one, and give the others a
+  `blockedBy` URL for the upstream issue asking the chart to name those
+  entries. A render with a YAML alias or merge key fails the check, since
+  it can place one value at more than one site. The `reference` form and the `digest` form with `clearTag` give
+  no tag, the `tag` form keeps the image's tag, and the `digest` form alone
+  may do either. A `blockedBy` item is not probed, so a list of only
+  `blockedBy` items makes no probe render. The failure names the
+  component and chart version, then lists one problem per line. A problem
+  is an image the list names that the chart does not render or the
+  reverse, a rendered reference that does not parse, a probe render that
+  fails or warns, a render whose image sites cannot be read, a value
+  the probe render gets wrong, a pin whose digest lands on no value, or a
+  group of pinned images placed by position. A problem one
+  pin causes names that pin's image and path. When a value changes that no
+  single pin explains, one line at the end names every pin written. The
+  probe lists its first 20 problems and counts the rest.
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
@@ -864,15 +889,10 @@ charts:
   listed but not rendered. Nor does the check cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
-  name it.
-
-  The check compares the images each render shows, not the value each one
-  comes from. A pin whose path also sets a workload of another image
-  therefore passes whenever the probe render still shows what that image's
-  checks expect. That happens when the image still renders by tag in
-  another workload, or when its own pins pin its other workloads.
-  Confirming that no pin path sets a workload of another image is still
-  done by hand.
+  name it. The check compares image values only, so it does not compare the
+  env, flag and `imageTag` values a `launched` template reads, which
+  `make bom-docs` resolves only against the default render. A pin that
+  changes one of them is not caught.
 
   Nothing writes these pins yet. Pinning chart-default images when a
   bundle is built follows in
@@ -1139,11 +1159,15 @@ from another repository fails only when no other entry matches, or, once no
 deployment runs the old operator, through the old operator's stale entry,
 whose message asks for the replacement's entry first. The test checks only
 that the entry exists and parses, not that what it lists matches.
-`make bom-docs` checks which images a `rendered` list names and that each
-rendered pin pins its own image, for each version it surveys. Re-reading the
-images the operator launches and the values paths their `pins` name, and
-confirming that no pin path also sets a workload of another image, are still
-done by hand. The entry for the old pin or image goes in the same change
+`make bom-docs` checks which images a `rendered` list names and, for each
+image value it extracts from the render, that writing every rendered pin
+together sets that value only to its own image's digest, for each version
+it surveys. It does not check a `launched` item's `pins`, and it does not
+compare driver descriptors, or the env, flag and `imageTag` values a
+`launched` template reads, which it resolves only against the default
+render. So re-reading the images the operator launches and the values paths
+their `pins` name, and checking that no pin changes a driver descriptor or a
+value a `launched` template reads, is a manual check. The entry for the old pin or image goes in the same change
 once nothing deploys it. The test reads the recipes and the registry only.
 In CI it runs in the `Race + coverage` job of the merge gate's `tests` job,
 which runs for every change outside `docs/`, Markdown and `LICENSE`, so a

@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/distribution/reference"
@@ -67,6 +68,11 @@ const (
 	keyUsePrecompiled    = "usePrecompiled"
 	keyForcePrecompiled  = "forcePrecompiled"
 	keyEnabled           = "enabled"
+
+	// Container fields whose values pass images to the process.
+	keyArgs    = "args"
+	keyCommand = "command"
+	keyEnv     = "env"
 )
 
 var helmTemplateRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
@@ -300,17 +306,7 @@ type ImageSet struct {
 // driver pod, so a ClusterPolicy with spec.driver.enabled=false marks them
 // Disabled.
 func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
-	data = stripHelmTemplates(data)
-	x := &extraction{
-		seen:       map[string]struct{}{},
-		containers: map[*yaml.Node]*containerFields{},
-		scanned:    map[*yaml.Node]bool{},
-	}
-	err := EachYAMLDocument(data, func(node *yaml.Node) error {
-		x.kind = documentKind(node)
-		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
-		return walkForImages(node, "", x)
-	})
+	x, err := walkYAML(data, false)
 	if err != nil {
 		return ImageSet{}, err
 	}
@@ -321,6 +317,103 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	sort.Strings(set.Images)
 	slices.SortStableFunc(set.Drivers, func(a, b DriverImage) int { return strings.Compare(a.Ref, b.Ref) })
 	return set, nil
+}
+
+// ExtractImageSitesFromYAML returns the images ExtractImageSetFromYAML lists
+// apart from driver descriptors, keyed by the site each is found at, so two
+// renders of one chart can be compared value by value. A site is the object's
+// apiVersion, kind, namespace and name, or "document" when it has none, then
+// ":" and the path of keys to the value. A list element is named by its name
+// field, or by its index when it has none. An image a container passes to its
+// process is named by its flag, as args[--flag], by its env name, as
+// env[NAME], or by its index in args or command. YAML embedded in a scalar is
+// named by the scalar's site, "|", and its own site. Images found at one site
+// get a count from the second, such as #2, in the order they appear.
+//
+// Each node must sit at one site, so it returns an ErrCodeInvalidRequest
+// error for YAML with an alias or a merge key, which place one node at
+// several. It also returns the errors ExtractImageSetFromYAML returns.
+func ExtractImageSitesFromYAML(data []byte) (map[string]string, error) {
+	sites, _, err := ExtractImageSitesWithListsFromYAML(data)
+	return sites, err
+}
+
+// ExtractImageSitesWithListsFromYAML returns what ExtractImageSitesFromYAML
+// returns, and for each site placed by position, the lists that place it,
+// outermost first. A list element named by its index, or an args or command
+// element without a flag, is placed by position in its list. Images found at
+// one site are placed by position in that site, since only their order tells
+// them apart.
+func ExtractImageSitesWithListsFromYAML(data []byte) (map[string]string, map[string][]string, error) {
+	x, err := walkYAML(data, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	sites, lists := map[string]string{}, map[string][]string{}
+	count, seen := map[string]int{}, map[string]int{}
+	for _, f := range x.found {
+		count[f.site]++
+	}
+	for _, f := range x.found {
+		key, placed := f.site, f.lists
+		if count[f.site] > 1 {
+			// Every site ends in an image key or "]", so no count takes the
+			// site of another image.
+			seen[f.site]++
+			if seen[f.site] > 1 {
+				key += "#" + strconv.Itoa(seen[f.site])
+			}
+			placed = append(slices.Clip(placed), f.site)
+		}
+		sites[key] = f.image
+		if len(placed) > 0 {
+			lists[key] = placed
+		}
+	}
+	return sites, lists, nil
+}
+
+// walkYAML walks each document of data, keeping the site of each image when
+// withSites is set.
+func walkYAML(data []byte, withSites bool) (*extraction, error) {
+	x := &extraction{
+		seen:       map[string]struct{}{},
+		containers: map[*yaml.Node]*containerFields{},
+		scanned:    map[*yaml.Node]bool{},
+		withSites:  withSites,
+	}
+	err := EachYAMLDocument(stripHelmTemplates(data), func(node *yaml.Node) error {
+		x.kind = documentKind(node)
+		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
+		if withSites {
+			x.path = []pathSegment{{key: objectIdentity(node)}}
+		}
+		return walkForImages(node, "", x)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// objectIdentity returns the apiVersion, kind, and namespace/name of a
+// document's root object, each that it sets, or "document" when it sets none.
+func objectIdentity(doc *yaml.Node) string {
+	var root *yaml.Node
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		root = doc.Content[0]
+	}
+	metadata := mappingValue(root, "metadata")
+	name := mappingScalar(metadata, "name")
+	if namespace := mappingScalar(metadata, "namespace"); namespace != "" {
+		name = namespace + "/" + name
+	}
+	fields := slices.DeleteFunc([]string{mappingScalar(root, "apiVersion"), mappingScalar(root, "kind"), name},
+		func(s string) bool { return s == "" })
+	if len(fields) == 0 {
+		return "document"
+	}
+	return strings.Join(fields, " ")
 }
 
 // EachYAMLDocument calls fn with each YAML document in data. It returns fn's
@@ -347,6 +440,8 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // spec.driver.enabled=false. containers caches containerFieldsOf for every
 // mapping resolved so far, and scanned holds the mappings containerValueImages
 // has already read, since the walk reaches a mapping again through each alias.
+// When withSites is set, path holds the document's identity and the keys from
+// it to the node being walked, and found holds each image with its site.
 type extraction struct {
 	seen       map[string]struct{}
 	drivers    []DriverImage
@@ -354,12 +449,98 @@ type extraction struct {
 	driverOff  bool
 	containers map[*yaml.Node]*containerFields
 	scanned    map[*yaml.Node]bool
+	withSites  bool
+	path       []pathSegment
+	found      []siteImage
+}
+
+// pathSegment is one key of the path of the node being walked. index reports
+// that it names a list element by its index.
+type pathSegment struct {
+	key   string
+	index bool
+}
+
+// siteImage is an image found at site, and the lists that place it by
+// position, outermost first.
+type siteImage struct {
+	site, image string
+	lists       []string
 }
 
 func (x *extraction) addDriver(d DriverImage) {
 	if !slices.Contains(x.drivers, d) {
 		x.drivers = append(x.drivers, d)
 	}
+}
+
+// add records img, found at leaf below the node being walked. A positional
+// leaf is placed by position in the list named by the site of field.
+func (x *extraction) add(img, leaf, field string, positional bool) {
+	x.seen[img] = struct{}{}
+	if !x.withSites {
+		return
+	}
+	lists := x.indexLists()
+	if positional {
+		lists = append(lists, x.site(field))
+	}
+	x.found = append(x.found, siteImage{site: x.site(leaf), image: img, lists: lists})
+}
+
+// site returns the site of leaf below the node being walked, or of that node
+// when leaf is empty. A list element joins the path without a dot.
+func (x *extraction) site(leaf string) string {
+	return siteOf(x.path, leaf)
+}
+
+// siteOf returns the site of leaf below path.
+func siteOf(path []pathSegment, leaf string) string {
+	var b strings.Builder
+	b.WriteString(path[0].key)
+	b.WriteString(":")
+	join := func(key string, first bool) {
+		if !first && !strings.HasPrefix(key, "[") {
+			b.WriteString(".")
+		}
+		b.WriteString(key)
+	}
+	for i, p := range path[1:] {
+		join(p.key, i == 0)
+	}
+	if leaf != "" {
+		join(leaf, len(path) == 1)
+	}
+	return b.String()
+}
+
+// indexLists returns the site of each list on the path of the node being
+// walked that names its element by index, outermost first.
+func (x *extraction) indexLists() []string {
+	var lists []string
+	for i, p := range x.path {
+		if p.index {
+			lists = append(lists, siteOf(x.path[:i], ""))
+		}
+	}
+	return lists
+}
+
+// push adds key to the path of the node being walked when sites are kept, and
+// returns the function that removes it.
+func (x *extraction) push(key string, index bool) func() {
+	if !x.withSites {
+		return func() {}
+	}
+	x.path = append(x.path, pathSegment{key: key, index: index})
+	return func() { x.path = x.path[:len(x.path)-1] }
+}
+
+// refuseShared returns the error for node n, which places one node at several
+// sites.
+func refuseShared(n *yaml.Node) error {
+	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("line %d: image sites are not read from YAML with "+
+		"an alias or a merge key, since it places one value at more than one site", n.Line))
 }
 
 // documentKind returns the `kind` scalar of a document's root mapping, or "".
@@ -457,12 +638,17 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			imgScalar, repoScalar, verScalar, shaScalar string
 			verNode, shaNode                            *yaml.Node
 			imgMappings                                 []*yaml.Node
+			imgMappingKeys                              []string
 		)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
+			if x.withSites && (k.Kind == yaml.AliasNode || k.ShortTag() == yamlMergeTag) {
+				return refuseShared(k)
+			}
 			target := dealias(v)
 			if isStructuredImageKey(k.Value) && target.Kind == yaml.MappingNode {
 				imgMappings = append(imgMappings, target)
+				imgMappingKeys = append(imgMappingKeys, k.Value)
 				continue
 			}
 			if target.Kind != yaml.ScalarNode {
@@ -479,13 +665,13 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				shaScalar, shaNode = strings.TrimSpace(target.Value), target
 			}
 		}
-		for _, imgMapping := range imgMappings {
+		for i, imgMapping := range imgMappings {
 			mapped, err := imageReferenceFromMapping(imgMapping)
 			if err != nil {
 				return err
 			}
 			if isLikelyImage(mapped) {
-				x.seen[mapped] = struct{}{}
+				x.add(mapped, imgMappingKeys[i], "", false)
 			}
 		}
 		if imgScalar != "" {
@@ -508,28 +694,37 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
-					x.seen[withDigest] = struct{}{}
+					x.add(withDigest, imageKey, "", false)
 				}
 			}
 		}
-		for _, img := range containerValueImages(n, x) {
-			x.seen[img] = struct{}{}
+		for _, p := range containerValueImages(n, x) {
+			x.add(p.image, p.leaf, p.field, p.positional)
 		}
 
 		// Second pass: recurse into every value to catch image references
 		// nested deeper in the document.
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			if err := walkForImages(n.Content[i+1], n.Content[i].Value, x); err != nil {
+			key := n.Content[i].Value
+			pop := x.push(key, false)
+			err := walkForImages(n.Content[i+1], key, x)
+			pop()
+			if err != nil {
 				return err
 			}
 		}
-	case yaml.SequenceNode, yaml.DocumentNode:
+	case yaml.SequenceNode:
+		return walkSequence(n, parentKey, x)
+	case yaml.DocumentNode:
 		for _, c := range n.Content {
 			if err := walkForImages(c, parentKey, x); err != nil {
 				return err
 			}
 		}
 	case yaml.AliasNode:
+		if x.withSites {
+			return refuseShared(n)
+		}
 		// Follow the anchor target so an `image:` value reached via *alias
 		// is still surveyed. Rare in K8s manifests but cheap to handle.
 		return walkForImages(n.Alias, parentKey, x)
@@ -539,11 +734,31 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 	return nil
 }
 
+// walkSequence walks each element of list n, naming it in the path by its
+// name field, or by its index when it has none.
+func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
+	for i, c := range n.Content {
+		name := ""
+		if x.withSites && c.Kind == yaml.MappingNode {
+			name = mappingScalar(c, "name")
+		}
+		pop := x.push(elementKey(name, i), name == "")
+		err := walkForImages(c, parentKey, x)
+		pop()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // walkEmbeddedYAMLScalar recurses into n if its value is itself a
 // serialized YAML document, merging any images and drivers found into x. It
 // returns nil, not an error, when n's value isn't valid YAML (a script, a
 // certificate). An invalid image descriptor inside a real embedded document
-// still returns an error. The embedded document is walked with its own kind.
+// still returns an error, as does, when x keeps sites, an embedded document
+// whose sites cannot be read. The embedded document is walked with its own
+// kind.
 func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	if !strings.Contains(n.Value, "\n") {
 		return nil
@@ -560,6 +775,21 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	}
 	for _, d := range set.Drivers {
 		x.addDriver(d)
+	}
+	if !x.withSites || len(set.Images) == 0 {
+		return nil
+	}
+	inner, err := walkYAML([]byte(n.Value), true)
+	if err != nil {
+		return err
+	}
+	prefix, outer := x.site("")+"|", x.indexLists()
+	for _, f := range inner.found {
+		lists := slices.Clone(outer)
+		for _, l := range f.lists {
+			lists = append(lists, prefix+l)
+		}
+		x.found = append(x.found, siteImage{site: prefix + f.site, image: f.image, lists: lists})
 	}
 	return nil
 }
@@ -879,13 +1109,21 @@ func hasRegistryFirstSegment(v string) bool {
 	return isRegistryHost(first)
 }
 
-// containerValueImages returns the image references that mapping n passes
-// to its process as an args or command element, the part after the first "="
-// in such an element that starts with "-", or an env entry's value, when n
-// also has an image scalar, set directly or through a YAML merge key. Each
-// value must pass isPassedImage. It returns nil for a mapping x has already
-// scanned.
-func containerValueImages(n *yaml.Node, x *extraction) []string {
+// passedImage is an image a container passes to its process, with its site
+// leaf below the container, such as args[--image] or env[HELPER], and the
+// field it is in. positional reports an args or command element named by its
+// index.
+type passedImage struct {
+	image, leaf, field string
+	positional         bool
+}
+
+// containerValueImages returns the images that mapping n passes to its
+// process as an args or command element, the part after the first "=" in such
+// an element that starts with "-", or an env entry's value, when n also has an
+// image scalar, set directly or through a YAML merge key. Each value must pass
+// isPassedImage. It returns nil for a mapping x has already scanned.
+func containerValueImages(n *yaml.Node, x *extraction) []passedImage {
 	if x.scanned[n] {
 		return nil
 	}
@@ -900,38 +1138,57 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 	if f.image.Decode(&image) != nil || image == "" {
 		return nil
 	}
-	var args, command []string
-	var env []envEntry
-	for _, d := range []struct {
+	var out []passedImage
+	for _, field := range []struct {
+		name string
 		node *yaml.Node
-		out  any
-	}{{f.args, &args}, {f.command, &command}, {f.env, &env}} {
-		if d.node != nil {
-			// A type error, such as a non-scalar args element, leaves out
-			// holding every element that did decode.
-			_ = d.node.Decode(d.out)
+	}{{keyArgs, f.args}, {keyCommand, f.command}} {
+		if field.node == nil || dealias(field.node).Kind != yaml.SequenceNode {
+			continue
 		}
-	}
-	var out []string
-	for _, v := range slices.Concat(args, command) {
-		if strings.HasPrefix(v, "-") {
-			// A bare flag is skipped. The element after it is checked on its own.
-			_, flagValue, ok := strings.Cut(v, "=")
-			if !ok {
+		for i, c := range dealias(field.node).Content {
+			// An element that does not decode as a string, such as a mapping,
+			// is skipped, and the elements after it keep their own indexes.
+			var v string
+			if c.Decode(&v) != nil {
 				continue
 			}
-			v = flagValue
+			leaf, positional := field.name+elementKey("", i), true
+			if strings.HasPrefix(v, "-") {
+				// A bare flag is skipped. The element after it is checked on its own.
+				flag, flagValue, ok := strings.Cut(v, "=")
+				if !ok {
+					continue
+				}
+				v, leaf, positional = flagValue, field.name+"["+flag+"]", false
+			}
+			if isPassedImage(v) {
+				out = append(out, passedImage{image: v, leaf: leaf, field: field.name, positional: positional})
+			}
 		}
-		if isPassedImage(v) {
-			out = append(out, v)
-		}
+	}
+	var env []envEntry
+	if f.env != nil {
+		// A type error, such as a non-mapping env element, leaves env holding
+		// every entry that did decode.
+		_ = f.env.Decode(&env)
 	}
 	for i, e := range env {
 		if isPassedImage(e.Value) && !envShadowed(env, i) {
-			out = append(out, e.Value)
+			out = append(out, passedImage{image: e.Value, leaf: keyEnv + elementKey(e.Name, i), field: keyEnv,
+				positional: e.Name == ""})
 		}
 	}
 	return out
+}
+
+// elementKey returns the path key of a list element named name at index i,
+// [name], or [i] when name is empty.
+func elementKey(name string, i int) string {
+	if name == "" {
+		return "[" + strconv.Itoa(i) + "]"
+	}
+	return "[" + name + "]"
 }
 
 // envEntry is the part of a container env entry containerValueImages reads.
@@ -1005,11 +1262,11 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 		switch k.Value {
 		case imageKey:
 			f.image = v
-		case "args":
+		case keyArgs:
 			f.args = v
-		case "command":
+		case keyCommand:
 			f.command = v
-		case "env":
+		case keyEnv:
 			f.env = v
 		}
 	}
