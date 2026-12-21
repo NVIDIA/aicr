@@ -757,10 +757,10 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 // Flux bundle's release in: the values its HelmRelease states, as the whole
 // of .Values (the release's chart carries no values.yaml), the name and
 // version of the chart the bundle wrote for it, and Helm's default and
-// missing-key rule. reason is set, with no input, for a release whose HelmRelease also takes values
-// through valuesFrom: helm-controller reads them from a ConfigMap or Secret
-// only when it reconciles the release, and the bundler does not render such a
-// release ahead of helm-controller either.
+// missing-key rule. reason is set, with no input, for a release whose
+// HelmRelease also takes values through valuesFrom: helm-controller reads them
+// from a ConfigMap or Secret only when it reconciles the release, and the
+// bundler does not render such a release ahead of helm-controller either.
 func fluxRenderInput(dir string, release *bundleinfo.Release, component string) (
 	input *manifest.RenderInput, reason string, err error) {
 
