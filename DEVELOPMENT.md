@@ -1007,7 +1007,19 @@ operator and the Service, and the CRD stays `Terminating` while an instance
 keeps that operator's finalizer. That stalled deletion is caught only after
 phase 1, by the real run's check, which lists the `Terminating` CRD with its
 dead webhook and skips namespace deletion; neither the warning before the
-prompt nor a `--dry-run` reports it.
+prompt nor a `--dry-run` reports it. Reinstalling the operator does not
+recover it, since the install fails on the `Terminating` CRD. Re-run cleanup
+instead, once nothing keeps that CRD: its release is gone, so phase 3 now
+treats it as any CRD it deletes, setting its conversion strategy to `None` and
+clearing the finalizers of its marked instances outside `--exclude-ns`
+namespaces. An instance in an `--exclude-ns` namespace still holds the CRD:
+re-run without excluding that namespace, or remove that instance's finalizers
+yourself once nothing depends on them. Phase 3 clears finalizers once, 10
+seconds after its delete, and only of instances the API server has marked by
+then. The API server marks them only once it can list them, which for a CRD
+with several versions takes the conversion strategy phase 3 has just set, so
+the marking can come later. If the CRD is still `Terminating` after the
+re-run, re-run cleanup again.
 
 ### When Cleanup Ends Incomplete
 
