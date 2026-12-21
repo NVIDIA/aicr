@@ -367,7 +367,7 @@ components:
       defaultRepository: https://charts.jetstack.io
       defaultChart: jetstack/cert-manager
       # renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
-      defaultVersion: v1.20.5
+      defaultVersion: v1.21.4
       defaultNamespace: cert-manager
     nodeScheduling:
       system:
