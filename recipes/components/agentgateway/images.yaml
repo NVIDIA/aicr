@@ -19,17 +19,17 @@ component: agentgateway
 charts:
   - repository: oci://cr.agentgateway.dev/charts
     chart: agentgateway
-    sourceVersion: v1.7.0
+    sourceVersion: v1.8.1
     launched:
-      - image: cr.agentgateway.dev/agentgateway:v1.7.0
-        template: '{{env "AGW_PROXY_IMAGE_REGISTRY"}}/{{env "AGW_PROXY_IMAGE_REPOSITORY"}}:{{envOr "AGW_PROXY_IMAGE_TAG" "v1.7.0"}}'
+      - image: cr.agentgateway.dev/agentgateway:v1.8.1
+        template: '{{env "AGW_PROXY_IMAGE_REGISTRY"}}/{{env "AGW_PROXY_IMAGE_REPOSITORY"}}:{{envOr "AGW_PROXY_IMAGE_TAG" "v1.8.1"}}'
         source: >-
           Proxy the controller deploys for each Gateway. The reference is
           AGW_PROXY_IMAGE_REGISTRY/AGW_PROXY_IMAGE_REPOSITORY:tag. The chart
           sets AGW_PROXY_IMAGE_TAG only when proxy.image.tag or image.tag is
           set, so the controller uses its linker-set version with a v prefix,
-          which the v1.7.0 release builds as 1.7.0.
+          which the v1.8.1 release builds as 1.8.1.
     rendered:
-      - image: cr.agentgateway.dev/controller:v1.7.0
+      - image: cr.agentgateway.dev/controller:v1.8.1
         pins:
           - tag: controller.image.tag

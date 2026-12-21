@@ -1584,7 +1584,7 @@ components:
       defaultRepository: oci://cr.agentgateway.dev/charts
       defaultChart: agentgateway-crds
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway-crds
-      defaultVersion: v1.7.0
+      defaultVersion: v1.8.1
       defaultNamespace: agentgateway-system
 
   - name: gateway-api-crds
@@ -1624,7 +1624,7 @@ components:
       # Keep in lockstep with agentgateway-crds above; see the version floor
       # note there before changing this pin.
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway
-      defaultVersion: v1.7.0
+      defaultVersion: v1.8.1
       defaultNamespace: agentgateway-system
     nodeScheduling:
       system:
