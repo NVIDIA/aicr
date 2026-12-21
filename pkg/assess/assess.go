@@ -76,14 +76,16 @@ type Resolver interface {
 //
 // ResolvedAt is when the registry was asked for digests and platforms, and is
 // zero for an offline assessment, whose digests come only from the recipe's
-// references and the scans. UnmatchedScans lists, without their findings, the
-// scans that match no recipe image.
+// references and the scans. MinSeverity is the lowest severity a matched
+// scan's findings list, or empty for every finding. UnmatchedScans lists,
+// without their findings, the scans that match no recipe image.
 type Assessment struct {
 	APIVersion     string      `json:"apiVersion" yaml:"apiVersion"`
 	Kind           string      `json:"kind" yaml:"kind"`
 	Criteria       string      `json:"criteria,omitempty" yaml:"criteria,omitempty"`
 	PlatformSource string      `json:"platformSource" yaml:"platformSource"`
 	Offline        bool        `json:"offline,omitempty" yaml:"offline,omitempty"`
+	MinSeverity    string      `json:"minSeverity,omitempty" yaml:"minSeverity,omitempty"`
 	ResolvedAt     time.Time   `json:"resolvedAt,omitzero" yaml:"resolvedAt,omitempty"`
 	Coverage       Coverage    `json:"coverage" yaml:"coverage"`
 	Components     []Component `json:"components" yaml:"components"`
@@ -188,6 +190,16 @@ func WithScans(scans ...*Scan) Option {
 	}
 }
 
+// WithMinSeverity lists only findings at or above severity (negligible, low,
+// medium, high or critical, any case). A scan's Counts still cover every
+// severity, and a finding the scanner could not rate stays listed. Empty lists
+// every finding.
+func WithMinSeverity(severity string) Option {
+	return func(a *Assessor) {
+		a.minSeverity = severity
+	}
+}
+
 // WithClock sets the time ResolvedAt records.
 func WithClock(now func() time.Time) Option {
 	return func(a *Assessor) {
@@ -203,6 +215,7 @@ type Assessor struct {
 	offline         bool
 	scans           []*Scan
 	scanInput       bool
+	minSeverity     string
 	now             func() time.Time
 	componentConfig func(*recipe.RecipeResult) (func(string) *recipe.ComponentConfig, error)
 }
@@ -238,6 +251,10 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 	if rec == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required to assess images")
 	}
+	minSeverity, err := ParseSeverity(a.minSeverity)
+	if err != nil {
+		return nil, err
+	}
 	list, err := a.discoverer.Discover(ctx, rec)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "discover recipe images")
@@ -257,6 +274,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 		Criteria:       list.Metadata.Criteria,
 		PlatformSource: PlatformSourceRecipe,
 		Offline:        a.offline,
+		MinSeverity:    minSeverity,
 	}
 	if len(a.platforms) > 0 {
 		out.PlatformSource = PlatformSourceOverride
@@ -316,7 +334,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "assess recipe images")
 		}
 	}
-	out.UnmatchedScans = matchScans(images, a.scans)
+	out.UnmatchedScans = matchScans(images, filterFindings(a.scans, minSeverity))
 	for i := range images {
 		images[i].MissingPlatforms = missingPlatforms(images[i])
 		if a.scanInput {
@@ -372,6 +390,26 @@ func matchScans(images []Image, scans []*Scan) []Scan {
 	}
 	slices.SortFunc(unmatched, func(x, y Scan) int { return strings.Compare(x.Name, y.Name) })
 	return unmatched
+}
+
+// filterFindings returns copies of scans listing only findings at or above
+// min, leaving the caller's scans as they were.
+func filterFindings(scans []*Scan, min string) []*Scan {
+	if min == "" {
+		return scans
+	}
+	out := make([]*Scan, 0, len(scans))
+	for _, s := range scans {
+		c := *s
+		c.Findings = nil
+		for _, f := range s.Findings {
+			if atLeast(f.Severity, min) {
+				c.Findings = append(c.Findings, f)
+			}
+		}
+		out = append(out, &c)
+	}
+	return out
 }
 
 func matchedScan(s *Scan, by string) Scan {

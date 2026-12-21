@@ -45,7 +45,7 @@ func TestAssessCmdRegisteredWithFlags(t *testing.T) {
 	if !found {
 		t.Fatal("assess is not registered on the root command")
 	}
-	for _, name := range []string{"recipe", flagScanResults, flagImagePlatform, flagOffline, flagFormat, flagOutput, "data", "with", "external-only", "config", "kubeconfig"} {
+	for _, name := range []string{"recipe", flagScanResults, flagImagePlatform, flagOffline, flagMinSeverity, flagFormat, flagOutput, "data", "with", "external-only", "config", "kubeconfig"} {
 		if !slicesContainsFlag(assessCmd().Flags, name) {
 			t.Errorf("assess lacks --%s", name)
 		}
@@ -177,6 +177,7 @@ func TestRunAssessCmd(t *testing.T) {
 	var doc struct {
 		APIVersion     string `json:"apiVersion"`
 		Kind           string `json:"kind"`
+		MinSeverity    string `json:"minSeverity"`
 		UnmatchedScans []struct {
 			Name string `json:"name"`
 		} `json:"unmatchedScans"`
@@ -186,6 +187,14 @@ func TestRunAssessCmd(t *testing.T) {
 	}
 	if doc.Kind != "ImageAssessment" || doc.APIVersion != "aicr.run/v1beta1" || len(doc.UnmatchedScans) != 1 {
 		t.Errorf("document = %+v, want an ImageAssessment listing the unmatched scan", doc)
+	}
+	if doc.MinSeverity != "High" {
+		t.Errorf("minSeverity = %q, want High by default", doc.MinSeverity)
+	}
+	err = newRootCmd().Run(t.Context(), []string{"aicr", "assess", "--recipe", recipePath, "--offline",
+		"--min-severity", "severe"})
+	if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
+		t.Errorf("--min-severity severe error = %v, want invalid request", err)
 	}
 
 	err = newRootCmd().Run(t.Context(), []string{"aicr", "assess", "--recipe", recipePath, "--format", "table"})

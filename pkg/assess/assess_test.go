@@ -568,3 +568,67 @@ func TestAssessScanCoversOnlyTheManifestItRead(t *testing.T) {
 		})
 	}
 }
+
+// A threshold lists findings at or above it, keeps every severity in the
+// counts, and keeps a finding whose severity the scanner could not rate.
+func TestAssessMinSeverity(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	scan := &Scan{Name: "arm.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+		ManifestDigest: kubectlArm64, Platform: "linux/arm64",
+		Counts: map[string]int{"Critical": 1, "High": 1, "Medium": 1, "Low": 1},
+		Findings: []Finding{
+			{ID: "CVE-C", Severity: "Critical", Package: Package{Name: "a"}},
+			{ID: "CVE-H", Severity: "High", Package: Package{Name: "a"}},
+			{ID: "CVE-M", Severity: "Medium", Package: Package{Name: "a"}},
+			{ID: "CVE-L", Severity: "Low", Package: Package{Name: "a"}},
+			{ID: "CVE-U", Severity: "Unknown", Package: Package{Name: "a"}},
+		}}
+	tests := []struct {
+		name string
+		opts []Option
+		want []string
+	}{
+		{"no threshold lists every finding", nil, []string{"CVE-C", "CVE-H", "CVE-M", "CVE-L", "CVE-U"}},
+		{"high", []Option{WithMinSeverity("high")}, []string{"CVE-C", "CVE-H", "CVE-U"}},
+		{"case is ignored", []Option{WithMinSeverity("Critical")}, []string{"CVE-C", "CVE-U"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]Option{WithScans(scan)}, tt.opts...)
+			got, err := newTestAssessor(fakeDiscoverer{list: list}, res, opts...).Assess(context.Background(), gb300Recipe())
+			if err != nil {
+				t.Fatalf("Assess: %v", err)
+			}
+			kubectl := imageByRef(t, got, kubectlRef)
+			ids := make([]string, 0, len(kubectl.Scans[0].Findings))
+			for _, f := range kubectl.Scans[0].Findings {
+				ids = append(ids, f.ID)
+			}
+			if !reflect.DeepEqual(ids, tt.want) {
+				t.Errorf("findings = %v, want %v", ids, tt.want)
+			}
+			if kubectl.Scans[0].Counts["Low"] != 1 {
+				t.Errorf("counts = %v, want every severity kept", kubectl.Scans[0].Counts)
+			}
+			if len(scan.Findings) != 5 {
+				t.Fatalf("the caller's scan lost findings: %d", len(scan.Findings))
+			}
+		})
+	}
+}
+
+func TestParseSeverity(t *testing.T) {
+	for _, tt := range []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"high", "High", false}, {"MEDIUM", "Medium", false}, {"negligible", "Negligible", false},
+		{"", "", false}, {"severe", "", true}, {"unknown", "", true},
+	} {
+		got, err := ParseSeverity(tt.in)
+		if (err != nil) != tt.wantErr || got != tt.want {
+			t.Errorf("ParseSeverity(%q) = %q, %v; want %q, error %v", tt.in, got, err, tt.want, tt.wantErr)
+		}
+	}
+}

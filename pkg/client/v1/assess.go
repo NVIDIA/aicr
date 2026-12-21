@@ -47,10 +47,11 @@ func ReadGrypeScan(name string, r io.Reader) (*ImageScan, error) {
 type AssessOption func(*assessOptions)
 
 type assessOptions struct {
-	platforms []string
-	offline   bool
-	scans     []*ImageScan
-	scansSet  bool
+	platforms   []string
+	offline     bool
+	scans       []*ImageScan
+	scansSet    bool
+	minSeverity string
 }
 
 // WithAssessPlatforms replaces the platforms derived from the recipe, such as
@@ -79,6 +80,17 @@ func WithAssessScans(scans ...*ImageScan) AssessOption {
 	return func(o *assessOptions) {
 		o.scansSet = true
 		o.scans = append(o.scans, scans...)
+	}
+}
+
+// WithAssessMinSeverity lists only the findings at or above severity
+// (negligible, low, medium, high or critical, any case) in each matched scan.
+// The scan's per-severity counts still cover every finding, and a finding the
+// scanner could not rate stays listed. Without it every finding is listed;
+// aicr assess defaults to high.
+func WithAssessMinSeverity(severity string) AssessOption {
+	return func(o *assessOptions) {
+		o.minSeverity = severity
 	}
 }
 
@@ -130,7 +142,10 @@ func (c *Client) Assess(ctx context.Context, rec *RecipeResult, opts ...AssessOp
 		mirror.WithVersion(c.version),
 		mirror.WithKubeVersion(mirror.KubeVersionFromConstraints(internal.Constraints)),
 	)
-	assessOpts := []assess.Option{assess.WithPlatforms(settings.platforms...)}
+	assessOpts := []assess.Option{
+		assess.WithPlatforms(settings.platforms...),
+		assess.WithMinSeverity(settings.minSeverity),
+	}
 	if settings.offline {
 		assessOpts = append(assessOpts, assess.WithOffline())
 	}

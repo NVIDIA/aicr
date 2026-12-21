@@ -35,7 +35,11 @@ const (
 	flagScanResults   = "scan-results"
 	flagImagePlatform = "image-platform"
 	flagOffline       = "offline"
+	flagMinSeverity   = "min-severity"
 )
+
+// assessSeverities are the values --min-severity accepts, lowest first.
+var assessSeverities = []string{"negligible", "low", "medium", "high", "critical"}
 
 func assessCmd() *cli.Command {
 	return &cli.Command{
@@ -58,6 +62,8 @@ aicr mirror list, which can reach their repositories.
 
 Scan results are Grype JSON (grype -o json), one image platform per file.
 --scan-results takes files or directories, whose *.json files are read.
+Findings below --min-severity (high by default) are left out of the report;
+each scan's counts still cover every severity.
 
 The report is an ImageAssessment document (aicr.run/v1beta1). It is written
 in full, then the command exits 6 when coverage is incomplete: an image
@@ -105,6 +111,12 @@ func assessFlags() []cli.Flag {
 			Usage:    "platform every image must publish, such as linux/arm64; replaces the platforms derived from the recipe (repeatable)",
 			Category: catInput,
 		},
+		withCompletions(&cli.StringFlag{
+			Name:     flagMinSeverity,
+			Value:    "high",
+			Usage:    "list only findings at or above this severity (negligible, low, medium, high, critical); counts still cover every severity",
+			Category: catInput,
+		}, func() []string { return assessSeverities }),
 		&cli.BoolFlag{
 			Name:     flagOffline,
 			Usage:    "make no image registry request: digests come only from image references and scan results (charts still render, which can reach their repositories)",
@@ -132,7 +144,7 @@ func assessFlags() []cli.Flag {
 }
 
 func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
-	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, "config", "data", "kubeconfig", flagFormat, flagOutput); validErr != nil {
+	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, "config", "data", "kubeconfig", flagMinSeverity, flagFormat, flagOutput); validErr != nil {
 		return validErr
 	}
 	format := serializer.Format(cmd.String(flagFormat))
@@ -144,7 +156,10 @@ func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
 	if err != nil {
 		return err
 	}
-	opts := []aicr.AssessOption{aicr.WithAssessPlatforms(platforms...)}
+	opts := []aicr.AssessOption{
+		aicr.WithAssessPlatforms(platforms...),
+		aicr.WithAssessMinSeverity(cmd.String(flagMinSeverity)),
+	}
 	if cmd.Bool(flagOffline) {
 		opts = append(opts, aicr.WithAssessOffline())
 	}

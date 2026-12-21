@@ -4055,7 +4055,10 @@ registry served it when scanned). A scan covers the platform whose manifest it
 read: once the image's platform manifests are known, the scan's manifest digest
 decides the platform, not its label, and a scan of a manifest the image does not
 publish covers none, with the mismatch listed under the image's `problems`.
-Matches the scanner suppressed stay in the report with their reasons. Results from two scanners for one image stay
+Matches the scanner suppressed stay in the report with their reasons. Findings
+below `--min-severity` (`high` by default) are left out of the report, which
+records the threshold as `minSeverity`. Each scan's `counts` still cover every
+severity, so a lower-severity finding is counted but not listed. Results from two scanners for one image stay
 separate.
 
 **Exit codes.** The report is written in full first. The command then exits
@@ -4081,6 +4084,7 @@ aicr assess --recipe <recipe> [flags]
 | `--recipe` | `-r` | string | | Path/URI to a previously generated recipe. Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (`cm://namespace/name`). Required. |
 | `--scan-results` | | string[] | | Grype JSON scan result file, or a directory of them. Repeatable. |
 | `--image-platform` | | string[] | | Platform every image must publish, such as `linux/arm64`, replacing the platforms derived from the recipe. Repeatable, or comma-separated. |
+| `--min-severity` | | string | `high` | List only findings at or above this severity: `negligible`, `low`, `medium`, `high` or `critical`. Each scan's `counts` still cover every severity, and a finding the scanner could not rate stays listed. |
 | `--offline` | | bool | false | Make no image registry request. Digests come only from image references and scan results, and no platform is checked. Charts still render, which can reach their repositories. |
 | `--data` | | string | | External data directory to overlay on embedded data (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |

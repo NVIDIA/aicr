@@ -72,6 +72,25 @@ func TestClientAssess(t *testing.T) {
 	}
 }
 
+func TestClientAssessMinSeverity(t *testing.T) {
+	c := newSnapshotCriteriaClient(t)
+	empty := aicr.WrapResolved(&recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{}})
+	got, err := c.Assess(context.Background(), empty, aicr.WithAssessOffline(), aicr.WithAssessMinSeverity("high"))
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if got.MinSeverity != "High" {
+		t.Errorf("minSeverity = %q, want High", got.MinSeverity)
+	}
+	if got, err = c.Assess(context.Background(), empty, aicr.WithAssessOffline()); err != nil || got.MinSeverity != "" {
+		t.Errorf("without the option minSeverity = %q, err %v; want every finding listed", got.MinSeverity, err)
+	}
+	_, err = c.Assess(context.Background(), empty, aicr.WithAssessOffline(), aicr.WithAssessMinSeverity("severe"))
+	if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
+		t.Errorf("error = %v, want invalid request", err)
+	}
+}
+
 func TestClientAssessRejects(t *testing.T) {
 	c := newSnapshotCriteriaClient(t)
 	empty := aicr.WrapResolved(&recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{}})

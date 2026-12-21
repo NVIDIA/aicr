@@ -277,6 +277,33 @@ func finding(m grypeMatch, suppressed bool) (Finding, error) {
 	return f, nil
 }
 
+// severityRank orders the severities Grype reports. One it does not list,
+// such as Unknown, has no rank.
+var severityRank = map[string]int{"Negligible": 1, "Low": 2, "Medium": 3, "High": 4, "Critical": 5}
+
+// ParseSeverity returns the canonical spelling of a minimum severity given in
+// any case: negligible, low, medium, high or critical. Empty stays empty, and
+// anything else is an ErrCodeInvalidRequest error.
+func ParseSeverity(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	for name := range severityRank {
+		if strings.EqualFold(name, s) {
+			return name, nil
+		}
+	}
+	return "", errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("unknown severity %q: want negligible, low, medium, high or critical", s))
+}
+
+// atLeast reports whether a finding of severity is listed under min. A
+// severity without a rank cannot be shown to fall below min, so it is.
+func atLeast(severity, min string) bool {
+	rank, rated := severityRank[severity]
+	return !rated || rank >= severityRank[min]
+}
+
 // findingLess orders findings by advisory, then package, then the rest of
 // their fields, so two findings neither of which is less are identical.
 func findingLess(a, b Finding) bool {
