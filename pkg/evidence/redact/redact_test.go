@@ -1197,10 +1197,10 @@ func TestCTRFOmitsScaleRecord(t *testing.T) {
 // an accidental change fails, and a considered one costs one line.
 func TestPolicyVersionTracksTheRuleSet(t *testing.T) {
 	const (
-		wantVersion = "v16"
-		wantRules   = "ctrf.environment.extra.bound,ctrf.tests.extra.allowlist," +
-			"ctrf.tests.images.bound,ctrf.tests.omit:message,ctrf.tests.omit:scale," +
-			"ctrf.tests.omit:stdout,ctrf.tests.runtimeProvenance.bound"
+		wantVersion = "v18"
+		wantRules   = "ctrf.environment.extra.artifacts.bound,ctrf.environment.extra.bound," +
+			"ctrf.tests.extra.allowlist,ctrf.tests.images.bound,ctrf.tests.omit:message," +
+			"ctrf.tests.omit:scale,ctrf.tests.omit:stdout,ctrf.tests.runtimeProvenance.bound"
 	)
 
 	_, rules := redact.CTRF(sampleReport())
