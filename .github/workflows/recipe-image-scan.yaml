@@ -172,6 +172,9 @@ jobs:
           # download-artifact creates no directory when no shard uploaded.
           mkdir -p scans reports shards
           find shards -name '*.json' -exec cp {} scans/ \;
+          # One recipe that cannot be assessed, such as one whose scan result
+          # aicr assess refuses, must not stop the others or the upload.
+          failed=()
           for recipe in pilot-recipes/*.yaml; do
             name=$(basename "${recipe}" .yaml)
             bash tools/recipe-image-scan select plan.jsonl "${name}" scans "scans-${name}"
@@ -180,7 +183,8 @@ jobs:
               --output "reports/${name}.json" || status=$?
             if (( status != 0 && status != 6 )); then
               echo "::error::aicr assess failed for ${name} (exit ${status})"
-              exit "${status}"
+              rm -f "reports/${name}.json"
+              failed+=("${name}")
             fi
           done
           {
@@ -191,8 +195,16 @@ jobs:
             echo
             mapfile -t failures < <(find shards -name failures.txt)
             bash tools/recipe-image-scan summary reports "${failures[@]}"
+            if (( ${#failed[@]} > 0 )); then
+              echo
+              echo "Not assessed: ${failed[*]} (see the job log)."
+            fi
           } >>"${GITHUB_STEP_SUMMARY}"
+          if (( ${#failed[@]} > 0 )); then
+            exit 1
+          fi
       - name: Upload the reports
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: recipe-image-assessments

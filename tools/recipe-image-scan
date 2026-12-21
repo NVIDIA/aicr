@@ -114,15 +114,17 @@ select_recipe() {
 summary() {
     local reports_dir=$1
     shift
-    echo "| Recipe | Images | Digests | Unresolved | Missing platforms | Unscanned platforms | Scans | Critical | High |"
-    echo "|---|---|---|---|---|---|---|---|---|"
+    echo "| Recipe | Images | Digests | Unresolved | Missing platforms | Unchecked platforms | Unscanned platforms | Scans | Complete | Critical | High |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|"
     local f
     for f in "${reports_dir}"/*.json; do
         [[ -e "${f}" ]] || continue
         jq -r --arg recipe "$(basename "${f}" .json)" '
             [.images[]?.scans[]?.counts // {}] as $counts
             | def total($s): [$counts[][$s] // 0] | add // 0;
-            "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(total("Critical")) | \(total("High")) |"' "${f}"
+            (.coverage | .unresolved == 0 and .missingPlatforms == 0 and (.uncheckedPlatforms // 0) == 0
+                and .unscannedPlatforms == 0 and ((.incompleteComponents // []) | length) == 0) as $complete
+            | "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.uncheckedPlatforms // 0) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(if $complete then "yes" else "no" end) | \(total("Critical")) | \(total("High")) |"' "${f}"
     done
     local failures=""
     if [[ $# -gt 0 ]]; then
