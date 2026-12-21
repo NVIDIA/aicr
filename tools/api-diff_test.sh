@@ -140,6 +140,8 @@ ALIASES
         if [[ "${ALIAS_MAPPING_SCENARIO:-correct}" == "extra-generic" ]]; then
             echo 'GenericAlias|aicr.run/pkg/bundler/result|Result'
         fi
+        echo 'ImageAssessment|aicr.run/pkg/assess|Assessment'
+        echo 'ImageScan|aicr.run/pkg/assess|Scan'
         echo 'OIDCResolveOptions|aicr.run/pkg/bundler/attestation|ResolveOptions'
         echo 'RecipeSummary|aicr.run/pkg/recipe|Summary'
         echo 'UpgradeReport|aicr.run/pkg/upgrade|Report'
@@ -768,6 +770,7 @@ else
             "${internal_fixture}/tools/api-diff-closure" \
             "${internal_fixture}/pkg/client/v1" \
             "${internal_fixture}/pkg/artifact" \
+            "${internal_fixture}/pkg/assess" \
             "${internal_fixture}/pkg/bundler/attestation" \
             "${internal_fixture}/pkg/bundler/config" \
             "${internal_fixture}/pkg/bundler/result" \
@@ -796,6 +799,7 @@ package v1
 
 import (
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/assess"
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
@@ -818,6 +822,8 @@ type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report
 type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
+type ImageAssessment = assess.Assessment
+type ImageScan = assess.Scan
 EOF
         cat >"${internal_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -826,6 +832,13 @@ type Options struct {
 	Inventory        string
 	AllowCatalogPins []string
 }
+EOF
+        cat >"${internal_fixture}/pkg/assess/assess.go" <<'EOF'
+package assess
+
+type Assessment struct{}
+
+type Scan struct{}
 EOF
         cat >"${internal_fixture}/pkg/upgrade/upgrade.go" <<'EOF'
 package upgrade
@@ -932,6 +945,7 @@ else
             "${deleted_target_fixture}/tools/api-diff-closure" \
             "${deleted_target_fixture}/pkg/client/v1" \
             "${deleted_target_fixture}/pkg/artifact" \
+            "${deleted_target_fixture}/pkg/assess" \
             "${deleted_target_fixture}/pkg/bundler/attestation" \
             "${deleted_target_fixture}/pkg/bundler/config" \
             "${deleted_target_fixture}/pkg/bundler/result" \
@@ -961,6 +975,7 @@ package v1
 
 import (
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/assess"
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/result"
 	bundlerverifier "aicr.run/pkg/bundler/verifier"
@@ -983,6 +998,8 @@ type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report
 type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
+type ImageAssessment = assess.Assessment
+type ImageScan = assess.Scan
 EOF
         cat >"${deleted_target_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -991,6 +1008,13 @@ type Options struct {
 	Inventory        string
 	AllowCatalogPins []string
 }
+EOF
+        cat >"${deleted_target_fixture}/pkg/assess/assess.go" <<'EOF'
+package assess
+
+type Assessment struct{}
+
+type Scan struct{}
 EOF
         cat >"${deleted_target_fixture}/pkg/upgrade/upgrade.go" <<'EOF'
 package upgrade
@@ -1056,6 +1080,7 @@ package v1
 
 import (
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/assess"
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
@@ -1078,6 +1103,8 @@ type EvidenceVerification = evidenceverifier.VerifyResult
 type UpgradeReport = upgrade.Report
 type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
+type ImageAssessment = assess.Assessment
+type ImageScan = assess.Scan
 EOF
         rm "${deleted_target_fixture}/pkg/legacyconfig/config.go"
     ); then

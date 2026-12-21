@@ -300,6 +300,8 @@ func TestRunReportsCurrentAliasMappings(t *testing.T) {
 		"CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity\n" +
 		"CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry\n" +
 		"EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult\n" +
+		"ImageAssessment|aicr.run/pkg/assess|Assessment\n" +
+		"ImageScan|aicr.run/pkg/assess|Scan\n" +
 		"OIDCResolveOptions|aicr.run/pkg/bundler/attestation|ResolveOptions\n" +
 		"RecipeSummary|aicr.run/pkg/recipe|Summary\n" +
 		"UpgradeReport|aicr.run/pkg/upgrade|Report\n"

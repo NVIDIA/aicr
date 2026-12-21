@@ -223,6 +223,7 @@ func newRootCmd() *cli.Command {
 			diffCmd(),
 			upgradeCheckCmd(),
 			mirrorCmd(),
+			assessCmd(),
 			trustCmd(),
 			skillCmd(),
 		},

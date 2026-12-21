@@ -2196,3 +2196,8 @@ const AtRiskExpiredContinueRetries = 3
 // list again from its first page after the apiserver expires its continue
 // token, before it fails the scan.
 const CRDOwnersListRestarts = 3
+
+// ImageAssessmentTimeout bounds one image assessment: rendering every chart,
+// then a digest lookup and a platform listing for each image, each also
+// bounded by ImageDigestLookupTimeout.
+const ImageAssessmentTimeout = 10 * time.Minute
