@@ -49,6 +49,12 @@ FAILED_COMPONENTS=""
 NEEDS_RETRY=""
 MAX_RETRIES=5
 
+# Bounds for failure diagnostics so a large cluster cannot turn a failing
+# deploy into an unbounded log dump.
+DIAGNOSTIC_LOG_LINES=50
+DIAGNOSTIC_EVENT_LINES=20
+DIAGNOSTIC_MAX_NOT_READY_PODS=5
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-wait) NO_WAIT=true; shift ;;
@@ -199,23 +205,104 @@ function cleanup_helm_hooks() {
   done <<< "${job_names}"
 }
 
-function dump_kai_scheduler_helm_diagnostics() {
+function dump_helm_diagnostics() {
   local namespace="$1"
-  if [[ "${namespace}" != "kai-scheduler" ]]; then
-    return
-  fi
 
   echo "  --- ${namespace} diagnostics ---"
-  echo "  Jobs:"
-  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get jobs -n "${namespace}" 2>/dev/null || true
-  echo "  Job descriptions:"
-  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} describe jobs -n "${namespace}" 2>/dev/null || true
-  echo "  Pods:"
-  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get pods -n "${namespace}" -o wide 2>/dev/null || true
-  echo "  Pod descriptions:"
-  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} describe pods -n "${namespace}" 2>/dev/null || true
-  echo "  Recent events:"
-  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get events -n "${namespace}" --sort-by='.lastTimestamp' 2>/dev/null | tail -30 || true
+
+  # Keep the kai-scheduler namespace dump as it was: its hook Jobs are deleted
+  # between attempts, so the per-attempt dump is the only place that evidence
+  # survives. The namespace-wide describe is too large for every component.
+  if [[ "${namespace}" == "kai-scheduler" ]]; then
+    echo "  Jobs:"
+    kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get jobs -n "${namespace}" 2>/dev/null || true
+    echo "  Job descriptions:"
+    kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} describe jobs -n "${namespace}" 2>/dev/null || true
+    echo "  Pods:"
+    kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get pods -n "${namespace}" -o wide 2>/dev/null || true
+    echo "  Pod descriptions:"
+    kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} describe pods -n "${namespace}" 2>/dev/null || true
+    echo "  Recent events:"
+    kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get events -n "${namespace}" --sort-by='.lastTimestamp' 2>/dev/null | tail -30 || true
+  fi
+
+  # Bound the not-ready pod listing: a failing DaemonSet has one pod per node,
+  # so print the first few in full and count the rest.
+  local not_ready_pods pod
+  not_ready_pods=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get pods -n "${namespace}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .status.conditions[*]}{.type}={.status};{end}{"\n"}{end}' \
+    2>/dev/null | awk -F'\t' '$1 != "" && $2 != "Succeeded" && $3 !~ /(^|;)Ready=True;/ { print $1 }' || true)
+  if [[ -z "${not_ready_pods}" ]]; then
+    echo "  Not-ready pods: none"
+  else
+    local total shown=0
+    total=$(printf '%s\n' "${not_ready_pods}" | wc -l | tr -d ' ')
+    echo "  Not-ready pods (${total}):"
+    while IFS= read -r pod; do
+      [[ -z "${pod}" ]] && continue
+      shown=$((shown + 1))
+      if [[ ${shown} -gt ${DIAGNOSTIC_MAX_NOT_READY_PODS} ]]; then
+        break
+      fi
+
+      kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get pod "${pod}" -n "${namespace}" -o jsonpath='  - {.metadata.name} (phase={.status.phase})
+{range .status.initContainerStatuses[*]}    init container {.name}: restarts={.restartCount}; waiting={.state.waiting.reason}; terminated={.state.terminated.reason}; exit={.state.terminated.exitCode}; last-terminated={.lastState.terminated.reason}; last-exit={.lastState.terminated.exitCode}
+      termination message: {.state.terminated.message}
+      last termination message: {.lastState.terminated.message}
+{end}{range .status.containerStatuses[*]}    container {.name}: restarts={.restartCount}; waiting={.state.waiting.reason}; terminated={.state.terminated.reason}; exit={.state.terminated.exitCode}; last-terminated={.lastState.terminated.reason}; last-exit={.lastState.terminated.exitCode}
+      termination message: {.state.terminated.message}
+      last termination message: {.lastState.terminated.message}
+{end}' 2>/dev/null | sed -E \
+        -e '/^    (init )?container .*restarts=/ { s/; waiting=(;|$)/\1/g; s/; terminated=(;|$)/\1/g; s/; exit=(;|$)/\1/g; s/; last-terminated=(;|$)/\1/g; s/; last-exit=(;|$)/\1/g; }' \
+        -e '/^[[:space:]]+(last )?termination message:[[:space:]]*$/d' || true
+
+      local containers kind container restarts ready waiting terminated last_terminated
+      containers=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get pod "${pod}" -n "${namespace}" \
+        -o jsonpath='{range .status.initContainerStatuses[*]}init|{.name}|{.restartCount}|{.ready}|{.state.waiting.reason}|{.state.terminated.reason}|{.lastState.terminated.reason}{"\n"}{end}{range .status.containerStatuses[*]}container|{.name}|{.restartCount}|{.ready}|{.state.waiting.reason}|{.state.terminated.reason}|{.lastState.terminated.reason}{"\n"}{end}' \
+        2>/dev/null || true)
+      while IFS='|' read -r kind container restarts ready waiting terminated last_terminated; do
+        [[ -z "${container}" ]] && continue
+        restarts="${restarts:-0}"
+        local crashing=false
+        if [[ ${restarts} -gt 0 || -n "${waiting}" || -n "${last_terminated}" ]]; then
+          crashing=true
+        elif [[ -n "${terminated}" && "${terminated}" != "Completed" ]]; then
+          crashing=true
+        elif [[ "${ready}" != "true" && "${terminated}" != "Completed" ]]; then
+          crashing=true
+        fi
+        if [[ "${crashing}" != "true" ]]; then
+          continue
+        fi
+
+        local log_args logs log_note
+        log_args=(--tail "${DIAGNOSTIC_LOG_LINES}")
+        log_note="tail ${DIAGNOSTIC_LOG_LINES}"
+        if [[ ${restarts} -gt 0 ]]; then
+          log_args+=(--previous)
+          log_note="${log_note}, previous"
+        fi
+        logs=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} logs "${pod}" -n "${namespace}" -c "${container}" ${log_args[@]+"${log_args[@]}"} 2>/dev/null || true)
+        if [[ -z "${logs}" ]]; then
+          continue
+        fi
+        if [[ "${kind}" == "init" ]]; then
+          echo "    --- init container ${container} logs (${log_note}) ---"
+        else
+          echo "    --- container ${container} logs (${log_note}) ---"
+        fi
+        printf '%s\n' "${logs}" | sed 's/^/      /'
+      done <<< "${containers}"
+    done <<< "${not_ready_pods}"
+    if [[ ${total} -gt ${DIAGNOSTIC_MAX_NOT_READY_PODS} ]]; then
+      echo "    ... $((total - DIAGNOSTIC_MAX_NOT_READY_PODS)) more not-ready pod(s) not shown"
+    fi
+  fi
+
+  echo "  Recent warning events:"
+  kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get events -n "${namespace}" \
+    --field-selector=type=Warning --sort-by='.lastTimestamp' 2>/dev/null | tail -"${DIAGNOSTIC_EVENT_LINES}" || true
+
   echo "  --- End ${namespace} diagnostics ---"
 }
 
@@ -468,7 +555,7 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
   # Source the namespace from the folder's install.sh — not the folder
   # basename — because the helm release name and its target namespace can
   # differ (e.g. nodewright-operator → namespace skyhook; gpu-operator-post →
-  # namespace gpu-operator). cleanup_helm_hooks and the kai diagnostics
+  # namespace gpu-operator). cleanup_helm_hooks and the failure diagnostics
   # both operate on the namespace.
   namespace=$(awk '{ for (i=1;i<NF;i++) if ($i=="--namespace") { print $(i+1); exit } }' "${dir}/install.sh")
   _step_header "${STEP}" "${TOTAL_STEPS}" "${name}" "${namespace}" "${dir}"
@@ -514,8 +601,9 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
   fi
   export COMPONENT_WAIT_ARGS
 
-  # Invoke the per-folder install.sh with retry. On failure, dump kai-scheduler
-  # diagnostics and clean up stale Helm hook Jobs between attempts.
+  # Invoke the per-folder install.sh with retry. On failure, dump diagnostics
+  # for the component at final failure, and per attempt for kai-scheduler
+  # before cleanup_helm_hooks deletes its hook Jobs.
   attempt=0
   while true; do
     if ( cd "${dir}" && bash install.sh ); then
@@ -524,12 +612,16 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
     fi
 
     attempt=$((attempt + 1))
-    dump_kai_scheduler_helm_diagnostics "${namespace}"
 
     if [[ ${attempt} -gt ${COMPONENT_MAX_RETRIES} ]]; then
       _step_fail "${name}" "${attempt}"
+      dump_helm_diagnostics "${namespace}"
       helm_failed "${name}"
       break
+    fi
+
+    if [[ "${namespace}" == "kai-scheduler" ]]; then
+      dump_helm_diagnostics "${namespace}"
     fi
 
     cleanup_helm_hooks "${namespace}"
