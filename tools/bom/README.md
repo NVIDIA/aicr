@@ -113,7 +113,9 @@ supply-chain dashboards without conversion.
   case, its template resolves against the chart and manifests rendered with
   the chart value its `enabledBy` names set to `true` over `values.yaml`, one
   render for each value, and a chart that does not render that way fails the
-  run. See
+  run. That render only resolves templates. An image that only it runs, such
+  as the workload of a subchart that `values.yaml` turns off, is not added to
+  the BOM. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest

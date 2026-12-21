@@ -920,6 +920,9 @@ charts:
   and that value set to `true`, one render for each value, and fails when
   the chart does not render that way, or when `values.yaml` sets the value
   to anything but a bool or sets a value on its path that is not a map.
+  That render only resolves templates. An image that only it runs, such as
+  the workload of a subchart that `values.yaml` turns off, is not added to
+  the BOM.
   `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
   value, since its rendered pin check does not read the key yet, and
   `aicr mirror list` fails on any item whose `enabledBy` has a value, so
