@@ -66,6 +66,20 @@ def is_retry(title, reservation):
     return re.search(r"#\S*-" + re.escape(reservation) + r"-retry-\d+$", title) is not None
 
 
+def first_run_title(title, reservation):
+    """Title of the first run a retry title retries: the same key without "retry-"."""
+    return re.sub(r"-" + re.escape(reservation) + r"-retry-(\d+)$", "-" + reservation + r"-\1", title)
+
+
+def retry_verdict(retry_sha, first_sha):
+    """How to read a passed retry. Both runs build the moving main branch, so
+    only a retry on the first run's own commit shows the first failure was a
+    flake; on another commit the retry may have passed on a fix."""
+    if first_sha and retry_sha == first_sha:
+        return "flake"
+    return "different or unknown commit, not shown to be a flake"
+
+
 # Pre-2026-07-21 title lacked the intent: "UAT <reservation> @ <version>[ #key]"
 OLD_TITLE = re.compile(r"^UAT (\S+) @ (\S+?)(?:\s+#\S+-(\d+))?$")
 
@@ -386,10 +400,11 @@ def main():
             "-R", opts.repo,
             "--created", f">={cutoff}",
             "--limit", "500",
-            "--json", "displayTitle,conclusion,status,createdAt,url",
+            "--json", "displayTitle,conclusion,status,createdAt,url,headSha",
         ]
     )
 
+    sha_by_title = {r["displayTitle"]: r.get("headSha", "") for r in runs}
     agg = defaultdict(lambda: defaultdict(list))
     in_progress = excluded_versions = 0
     unparsed = []
@@ -407,9 +422,12 @@ def main():
             continue
         cloud, _, gpu = res.partition("-")
         key = (SERVICE.get(cloud, cloud.upper()), gpu.upper(), intent)
+        verdict = None
+        if is_retry(r["displayTitle"], res):
+            first_sha = sha_by_title.get(first_run_title(r["displayTitle"], res), "")
+            verdict = retry_verdict(r.get("headSha", ""), first_sha)
         agg[ver][key].append(
-            (r["createdAt"][:16], r["conclusion"], r["url"], derived,
-             is_retry(r["displayTitle"], res))
+            (r["createdAt"][:16], r["conclusion"], r["url"], derived, verdict)
         )
 
     failures = []
@@ -425,10 +443,10 @@ def main():
             rows = sorted(agg[ver][key])
             ok = sum(1 for _, c, _, _, _ in rows if c == "success")
             fails = [(ts, c, url, d) for ts, c, url, d, _ in rows if c != "success"]
-            flakes = [(ts, url) for ts, c, url, _, rt in rows if rt and c == "success"]
+            flakes = [(ts, url, v) for ts, c, url, _, v in rows if v and c == "success"]
             print(f"| {svc} | {gpu} | {intent} | {ok}/{len(rows)} | {len(fails)} | {len(flakes)} |")
-            for ts, url in flakes:
-                retried.append(f"- {svc}/{gpu}/{intent} {ts}Z passed on retry (flake)\n  {url}")
+            for ts, url, verdict in flakes:
+                retried.append(f"- {svc}/{gpu}/{intent} {ts}Z passed on retry ({verdict})\n  {url}")
             for ts, concl, url, derived in fails:
                 note = " (intent derived from dispatch-key cell)" if derived else ""
                 failures.append(

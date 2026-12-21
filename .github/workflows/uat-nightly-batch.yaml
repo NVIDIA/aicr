@@ -23,8 +23,8 @@ name: UAT Nightly Batch
 # (independent hardware); uat-run.yaml's per-reservation lease serializes runs
 # that share a reservation. When the time-box closes, remaining cells are
 # dropped oldest-release-first (they are ordered oldest-last, so the controller
-# simply stops). A failed `main` cell is retried once after the leg's other
-# cells, inside the same cutoff (#4552). Dispatch (not workflow_call) keeps uat-run.yaml top-level, so
+# simply stops). A failed `main` cell is retried once, right after main's other
+# intents and before any release cell, inside the same cutoff (#4552). Dispatch (not workflow_call) keeps uat-run.yaml top-level, so
 # its own lease + superseded observer apply and the reusable-nesting depth stays
 # at 3 (uat-run -> uat-{aws,gcp} -> evidence-ingest).
 #
@@ -578,7 +578,13 @@ jobs:
                   leg_failed=1
                   ;;
                 *)
-                  echo "::error::UAT ${RESERVATION} ${intent} @ main failed twice: first run ${first_url}, retry ${retry_url} (conclusion '${CELL_OUTCOME#failed:}')."
+                  if [[ -n "$CELL_CONFIRMED_FAILURE" ]]; then
+                    echo "::error::UAT ${RESERVATION} ${intent} @ main failed twice: first run ${first_url}, retry ${retry_url} (conclusion '${CELL_OUTCOME#failed:}')."
+                  else
+                    # An unreadable result proves nothing either way: the leg
+                    # still fails, but not as a confirmed second failure.
+                    echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and its retry's outcome could not be confirmed (${retry_url}, conclusion '${CELL_OUTCOME#failed:}')."
+                  fi
                   leg_failed=1
                   ;;
               esac

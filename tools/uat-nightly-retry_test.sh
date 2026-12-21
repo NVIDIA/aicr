@@ -223,6 +223,13 @@ check "fails twice: ::error:: links both runs" "1" \
     "$(grep -c '^::error::UAT aws-h100 training @ main failed twice: first run https://github.com/NVIDIA/aicr/actions/runs/1001, retry https://github.com/NVIDIA/aicr/actions/runs/1002 (conclusion .timed_out.)\.$' "${OUT}")"
 check "fails twice: no passed-on-retry summary" "0" "$(grep -c 'passed on retry' "${SUMMARY}")"
 
+echo "retry outcome unreadable:"
+drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=unreadable"
+check "retry unreadable: leg fails"  "nonzero" "$(nonzero "${RC}")"
+check "retry unreadable: not reported as failed twice" "0" "$(grep -c 'failed twice' "${OUT}")"
+check "retry unreadable: ::error:: says it could not be confirmed" "1" \
+    "$(grep -c "^::error::UAT aws-h100 training @ main failed (https://github.com/NVIDIA/aicr/actions/runs/1001) and its retry's outcome could not be confirmed (https://github.com/NVIDIA/aicr/actions/runs/1002, conclusion 'unknown')\.$" "${OUT}")"
+
 echo "retry superseded:"
 drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=cancelled:0"
 check "retry superseded: leg fails"  "nonzero" "$(nonzero "${RC}")"

@@ -130,8 +130,10 @@ A retry that went green the same night (same combo, later timestamp,
 success) downgrades the earlier failure to a flake. The nightly batch retries
 a failed `main` cell once by itself; that run's dispatch key ends in
 `-retry-<cell>`. The script counts a pass on it in the `Passed on retry`
-column and lists it under "Passed on retry": treat it as a flake, never as
-a clean pass.
+column and lists it under "Passed on retry", never as a clean pass. It calls
+the pass a flake only when the retry built the same commit as the failed first
+run; both build the moving `main` branch, so on a different commit the retry
+may have passed on a fix.
 
 ### Step 2b — Pull debug bundles (only for product-signal failures)
 
