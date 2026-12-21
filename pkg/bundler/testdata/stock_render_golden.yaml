@@ -4818,9 +4818,9 @@ h100-eks-ubuntu-training-kueue:
   018-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   018-kueue-post/values.yaml: d4158a3e32f8490a302dd57caa1ea08dc91b3e09db40f632b9cf6e8965252fc8
   README.md: f2d3ef964f136d8d113a6af03fb96523f1bc0429888db311d3e3398fee2270e1
-  UPGRADING.md: 3e01d5bed483e5aa3797b97515fbe38cf9bfe21d327a0779c919935a976a343d
+  UPGRADING.md: 1d661b853abb2b17150dd8ce46a3b0ad539b28382d8283b675d787d942e94923
   bundle-info.yaml: f96a738ac92228e7d3cf27ccfd408c3174cb20ec58cf6679ec8b0473bd95fd29
-  checksums.txt: 4eed100c6a9507dd0e3a29a70d969ab96a107d2e0bd090ef313de6f5d0cba0fe
+  checksums.txt: 295de67f309c251953cfd824410d6d7db89f995c86c0af1385f30531751fcfaa
   deploy.sh: 1c3409f773a44aa7bff59fa171a6eb6028a5b2628f30c75090f7f1b04e880a29
   recipe.yaml: b68824a69332e8be315889e948eb3df8bce31348ea6d6b32bf62efa7cb9304f0
 h100-eks-ubuntu-training-runai:
@@ -5812,9 +5812,9 @@ h100-gke-cos-training-kueue:
   019-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   019-kueue-post/values.yaml: d4158a3e32f8490a302dd57caa1ea08dc91b3e09db40f632b9cf6e8965252fc8
   README.md: 43d90ae6ff9ed280b04bc646d7a6ad78714947b6575ece2bf8bc48bfe22b9466
-  UPGRADING.md: 3df5312914cd50513f285990af11bbddc0877c9a3161888afbc0a3a443abe58b
+  UPGRADING.md: b827aeca0da1d8f99e9e43ef52c91828911737a9c4d317fcc443e31d648dc8a6
   bundle-info.yaml: 9d2f9318ad0b33d0279b79fd47af5592dfa6dd2f3bc01a8e3b76795b9c511963
-  checksums.txt: e1d6ff4a6f5ef35ec8e0c1e2fe0ebe878f5df294cf7af3f253e56074e1ff12a5
+  checksums.txt: 9c24f8e038ffe5466a87247adb5e839324b0ca012a969650549a8ce3827373f5
   deploy.sh: 42076fd903ccce2076d407376072a40f4a3a5a08ad3886a4ed151f02106331ca
   recipe.yaml: e1b8daa2bcef185543f78f9f5cf584b9cc40b9d5b5fd2785844c73c59db1cdb1
 h100-gke-cos-training-runai:
@@ -6243,9 +6243,9 @@ h100-kind-training-kueue:
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: d4158a3e32f8490a302dd57caa1ea08dc91b3e09db40f632b9cf6e8965252fc8
   README.md: 9ff1ff84b8632661750012883708f2096c92ee780cffc667a477b58349317839
-  UPGRADING.md: b5ee4564d62b768ad47059a6bb74d3bb58850e41475fc15ed281222285486769
+  UPGRADING.md: 30ce0276026ad07c573583f8da8229d3aabe89b5b7acaabc4d7e1bf66711e087
   bundle-info.yaml: b2fe6d3fc569277ea9a89b0d9ec394b24cfc5b69a0f39e2eb6d6b0156f83af9c
-  checksums.txt: 5dd4fd81fa8194adb6633faf2e67c567a9a43121b7b6117802d0c3fb577c4228
+  checksums.txt: 75904f38247e61736c5d751275357cde5eacf94c940920716a88c48d53c73e96
   deploy.sh: 3b790555e2ca68d0e64fa0498df0e788fc3b99e787e07bd3e07ec7136f9890d4
   recipe.yaml: dac9fca7932800fdcae236feeb4ef6b86afd3c843c685a0128d5cd0cb86cb115
 h100-kind-training-slurm:

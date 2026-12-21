@@ -4958,9 +4958,9 @@ directly or installed by another tool and never passed through that
 normalization.
 
 No output means nothing to do. Rename any hit to a qualified name such as
-`example.com/pods`. A rename also means updating the matching ClusterQueue
-`nominalQuota` entries in the same change, because the quota is keyed on the
-name you just changed.
+`example.com/pods`. In the same change, move the ClusterQueue
+`coveredResources` and `nominalQuota` meant for the transformed resource to the
+new name. A `pods` quota that limits pod count stays as it is.
 
 **Workloads you author yourself are validated more strictly from 0.19.1.**
 Topology-aware scheduling is on by default (`TopologyAwareScheduling` since
@@ -5094,8 +5094,9 @@ moves Kueue to 0.20.11, not ahead of it.
 `ReservedResourceNameValidation` gate on by default, so a `pods` entry in
 `resources.transformations` or `resources.deviceClassMappings`, which 0.19
 accepted with the gate off, stops the controller from starting. Find and rename
-it, with its ClusterQueue quota, as
-[0.18.x to 0.19.x](#kueue-018x-to-019x) describes.
+it, and move the ClusterQueue quota meant for it to the new name, as
+[0.18.x to 0.19.x](#kueue-018x-to-019x) describes. A `pods` quota that limits
+pod count stays as it is.
 
 **Defaults that change behavior.** A workload that names no priority class now
 gets the WorkloadPriorityClass named `default`, if you created one; AICR ships

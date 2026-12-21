@@ -498,9 +498,11 @@ transitions:
               Only if the override's managerConfig.controllerManagerConfigYaml
               uses pods as a resources.transformations input, multiplyBy or
               outputs key, or as a resources.deviceClassMappings name: rename
-              it to a qualified name such as example.com/pods, change the
-              ClusterQueue nominalQuota entries keyed on it to match, and
-              regenerate the 0.20.11 bundle with that override.
+              it to a qualified name such as example.com/pods, move the
+              ClusterQueue coveredResources and nominalQuota meant for the
+              transformed resource to the new name, keep a pods quota that
+              limits pod count as it is, and regenerate the 0.20.11 bundle
+              with that override.
             reason: >-
               0.20 turns ReservedResourceNameValidation on by default, so the
               controller refuses a configuration that uses the reserved name
@@ -660,9 +662,11 @@ transitions:
               Only if the override's managerConfig.controllerManagerConfigYaml
               uses pods as a resources.transformations input, multiplyBy or
               outputs key, or as a resources.deviceClassMappings name: rename
-              it to a qualified name such as example.com/pods, and change the
-              ClusterQueue nominalQuota entries keyed on it to match, in the
-              same commit that moves the kueue release to 0.20.11.
+              it to a qualified name such as example.com/pods, and move the
+              ClusterQueue coveredResources and nominalQuota meant for the
+              transformed resource to the new name, keeping a pods quota that
+              limits pod count as it is, in the same commit that moves the
+              kueue release to 0.20.11.
             reason: >-
               0.20 turns ReservedResourceNameValidation on by default, so the
               controller refuses a configuration that uses the reserved name
