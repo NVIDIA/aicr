@@ -471,7 +471,7 @@ recipe catalog a release embeds as a signed OCI artifact at
 | Job | What it does |
 |-----|--------------|
 | `publish` | Packages the catalog the tagged commit embeds (`recipes.FS`, so the Go sources and docs under `recipes/` stay out) with the catalog version and supported AICR range as manifest annotations, pushes it as `candidate-<run-id>`, signs the manifest digest keylessly with the workflow's identity, and attaches the Sigstore bundle as an OCI referrer. |
-| `qualify` | Fetches the candidate by digest and refuses it unless a signature verifies and the AICR version is in its range. Then it resolves the `uat-kind-sim` lane's recipe from the fetched catalog alone (`externalOnly`), deploys it on a kind cluster with simulated GPUs, and runs the conformance validator Jobs. It fails unless the recipe records the fetched catalog's content digest. |
+| `qualify` | Fetches the candidate by digest and refuses it unless a signature verifies and the AICR version is in its range. Then it resolves the `uat-kind-sim` lane's recipe from the fetched catalog alone (`externalOnly`), deploys it on a kind cluster with simulated GPUs, and runs the conformance validator Jobs. It fails unless the recipe records the fetched catalog's content digest and at least one validator Job ran. The `catalog-qualification` report records the AICR commit and the image IDs of the validators it built from that commit; side-loaded into kind, they have no registry digest. |
 | `promote` | Tags the qualified digest, and nothing else. |
 
 | Trigger | Catalog version | Supported AICR range | Promoted tag | Signer identity |

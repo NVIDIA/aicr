@@ -261,15 +261,35 @@ jobs:
             exit 1
           fi
           echo "recipe resolved from the fetched catalog alone (${want})"
+      - name: Check a validator Job ran
+        run: |
+          set -euo pipefail
+          ran=$(jq '[.. | objects | select(has("images")) | .images[]?] | length' validation.json)
+          if (( ran == 0 )); then
+            echo "::error::validation.json records no validator Job image, so no validator Job ran"
+            exit 1
+          fi
+      # The validators are built from this commit and side-loaded, so the CTRF
+      # records carry no registry digest; the local image IDs identify them.
       - name: Record what qualified
         if: ${{ !cancelled() }}
+        env:
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           images='[]'
           if [[ -f validation.json ]]; then
             images=$(jq -c '[.. | objects | select(has("images")) | .images[]?] | unique' validation.json)
           fi
-          jq --argjson images "${images}" '. + {validatorImages: $images}' catalog-report.json >catalog-report.qualified.json
+          ids=$(for phase in deployment conformance performance; do
+            ref="ko.local/aicr-validators/${phase}:latest"
+            if id=$(docker image inspect --format '{{.Id}}' "${ref}" 2>/dev/null); then
+              jq -nc --arg image "${ref}" --arg id "${id}" '{image: $image, imageID: $id}'
+            fi
+          done | jq -sc .)
+          jq --arg commit "${COMMIT_SHA}" --argjson images "${images}" --argjson ids "${ids}" \
+            '. + {aicrCommit: $commit, validatorImages: $images, validatorImageIDs: $ids}' \
+            catalog-report.json >catalog-report.qualified.json
           mv catalog-report.qualified.json catalog-report.json
           cat catalog-report.json
       - name: Upload the qualification record
