@@ -913,7 +913,7 @@ with no NATS relay, but least-loaded routing does not consume those events —
 only `DYN_ROUTER_MODE=kv` does. Set it to `gateway-epp`
 to exercise GAIE/EPP: the validator deploys an EPP component, worker frontend
 sidecars in direct mode, and an HTTPRoute through the recipe's inference
-gateway (agentgateway by default; a recipe whose components include no
+gateway (agentgateway in the shipped recipes; a recipe whose components include no
 inference gateway fails the run before anything is deployed). The direct-mode sidecars honor EPP routing headers; they do not
 relay KV events.
 

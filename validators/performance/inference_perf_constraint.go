@@ -222,7 +222,7 @@ const (
 	// expressions.
 	perfConstraintModel                  = "inference-model"
 	perfConstraintConcurrency            = "inference-concurrency-per-gpu"
-	perfConstraintRoutingMode            = "inference-routing-mode"
+	perfConstraintRoutingMode            = validatorv1.InferenceRoutingModeConstraint
 	perfConstraintModelCacheStorageClass = "inference-model-cache-storage-class"
 	perfConstraintGPUMemoryUtilization   = "inference-gpu-memory-utilization"
 
@@ -308,8 +308,8 @@ const inferenceFailMsgCRDNotInstalled = "recipe declares dynamo-platform but the
 type inferenceRoutingMode string
 
 const (
-	inferenceRoutingModeDynamoRouter inferenceRoutingMode = "dynamo-router"
-	inferenceRoutingModeGatewayEPP   inferenceRoutingMode = "gateway-epp"
+	inferenceRoutingModeDynamoRouter inferenceRoutingMode = validatorv1.InferenceRoutingModeDynamoRouter
+	inferenceRoutingModeGatewayEPP   inferenceRoutingMode = validatorv1.InferenceRoutingModeGatewayEPP
 )
 
 // dynRouterModeDefault is the Dynamo frontend routing strategy interpolated
@@ -2643,9 +2643,9 @@ func resolveInferenceEndpoint(ctx *validators.Context, config *inferenceWorkload
 // inferenceGatewayProfile is the recipe's inference gateway. Without a recipe
 // (a standalone run: no validation input, or one that lists no components,
 // which is how a Job without a recipe presents, since NewContext always loads
-// one) it is the built-in agentgateway profile. A recipe that selects
+// one) it is the default agentgateway profile. A recipe that selects
 // gateway-epp but declares no inference gateway among its components is an
-// error rather than a fallback to the built-in: benchmarking agentgateway's
+// error rather than a fallback to the default: benchmarking agentgateway's
 // conventional target on a cluster whose recipe does not ship it could pass
 // against a stale installation. A malformed declaration is an error for the
 // same reason: the recipe claims a gateway it cannot describe.
@@ -2660,7 +2660,7 @@ func inferenceGatewayProfile(ctx *validators.Context) (validators.InferenceGatew
 	if ctx != nil && ctx.ValidationInput != nil && len(ctx.ValidationInput.ComponentRefs) > 0 {
 		return validators.InferenceGatewayProfile{}, errors.New(errors.ErrCodeInvalidRequest,
 			"inference-routing-mode gateway-epp requires an enabled inference gateway component in the recipe "+
-				"(agentgateway, or a componentRef declaring overrides.inferenceGateway); none is declared")
+				"(a componentRef carrying inferenceGateway, which the registry declares for agentgateway); none is declared")
 	}
 	return validators.DefaultInferenceGatewayProfile(), nil
 }

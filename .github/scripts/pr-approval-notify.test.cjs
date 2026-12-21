@@ -423,6 +423,137 @@ test('adds no alert when no PR failed the check', async () => {
   assert.equal(lines[0], 'PRs waiting for CI approval:');
 });
 
+const twoWaiting = {
+  pulls: [pull(3713), pull(3488)],
+  waiting: { [sha(3713)]: ['2026-11-19T09:00:00Z'], [sha(3488)]: ['2026-11-18T09:00:00Z'] },
+};
+
+async function payloadFor(f) {
+  await invoke(f);
+  return JSON.parse(f.outputs.payload);
+}
+
+const details = '<https://github.com/NVIDIA/aicr/actions/runs/4242|details>';
+
+test('posts the PR numbers and a link to the run, and nothing else', async () => {
+  const payload = await payloadFor(fixture(twoWaiting));
+
+  assert.deepEqual(payload, {
+    text: `2 PRs waiting for CI approval: ${link(3488)} ${link(3713)} · ${details}`,
+    unfurl_links: false,
+    unfurl_media: false,
+  });
+});
+
+test('names the PRs that failed the check in the post', async () => {
+  const payload = await payloadFor(fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] } }));
+
+  assert.equal(payload.text, [
+    `:rotating_light: *${link(3713)} FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.*`,
+    `2 PRs waiting for CI approval: ${link(3488)} ${link(3713)} · ${details}`,
+  ].join('\n'));
+});
+
+test('names the PRs whose lookups failed in the post', async () => {
+  const payload = await payloadFor(fixture({
+    ...oneWaiting,
+    checksResponse: () => { throw new Error('HTTP 502'); },
+  }));
+
+  assert.equal(payload.text.split('\n')[0], `:warning: *Lookups failed for ${link(3713)}. See the ${runLog}.*`);
+});
+
+const mdLink = number => `[#${number}](https://github.com/NVIDIA/aicr/pull/${number})`;
+const mdEntry = (number, head = sha(number)) =>
+  `${mdLink(number)} [${head.slice(0, 7)}](https://github.com/NVIDIA/aicr/pull/${number}/commits/${head})`;
+
+test('writes the per-PR lines to the job summary as GitHub markdown', async () => {
+  const f = fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] } });
+
+  await invoke(f);
+
+  assert.equal(f.outputs.summary, [
+    '## PRs waiting for CI approval',
+    '',
+    ':rotating_light: **1 PR FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.**',
+    '',
+    `- ${mdEntry(3488)} ${PASS}`,
+    `- ${mdEntry(3713)} :rotating_light: **ci-safety: FAILED**`,
+    '',
+    reminder,
+  ].join('\n'));
+});
+
+test('marks a failed lookup in the job summary', async () => {
+  const f = fixture({ ...oneWaiting, checksResponse: () => { throw new Error('HTTP 502'); } });
+
+  await invoke(f);
+
+  const lines = f.outputs.summary.split('\n');
+  assert.equal(lines[2], ':warning: **Lookups failed for 1 PR, marked below. ' +
+    'See the [run log](https://github.com/NVIDIA/aicr/actions/runs/4242).**');
+  assert.ok(lines[4].startsWith(`- ${mdEntry(3713)} :warning: **ci-safety: lookup failed**`), lines[4]);
+});
+
+test('posts nothing when no PR is waiting', async () => {
+  const f = fixture({ pulls: [pull(3713)] });
+
+  await invoke(f);
+
+  assert.equal(f.outputs.payload, '');
+  assert.equal(f.outputs.summary, '');
+  assert.equal(f.outputs.fresh, 'false');
+  assert.equal(f.outputs.keys, '');
+});
+
+// What the last delivered post listed, as the workflow restores it.
+const postedPath = '.pr-approval-reminder/posted.txt';
+const afterPost = posted => path => {
+  if (path === postedPath) {
+    return posted;
+  }
+  if (!(path in allowlistFiles)) {
+    throw new Error(`ENOENT: ${path}`);
+  }
+  return allowlistFiles[path];
+};
+
+test('records each waiting PR and commit, and a failed check', async () => {
+  const f = fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] } });
+
+  await invoke(f);
+
+  assert.equal(f.outputs.keys, [`3488@${sha(3488)}`, `3713@${sha(3713)} failed`].join('\n'));
+});
+
+test('posts only when a waiting PR or commit was not in the last post', async t => {
+  const both = [`3488@${sha(3488)}`, `3713@${sha(3713)}`].join('\n');
+  const cases = [
+    { name: 'no record of an earlier post', readFile: undefined, fresh: 'true' },
+    { name: 'the same PRs and commits', readFile: afterPost(`${both}\n`), fresh: 'false' },
+    { name: 'a PR that is new', readFile: afterPost(`3488@${sha(3488)}\n`), fresh: 'true' },
+    { name: 'a commit that is new', readFile: afterPost(`3488@${sha(3488)}\n3713@${sha(99)}\n`), fresh: 'true' },
+    { name: 'a PR that left the list', readFile: afterPost(`${both}\n4000@${sha(4000)}\n`), fresh: 'false' },
+  ];
+  for (const { name, readFile, fresh } of cases) {
+    await t.test(name, async () => {
+      const f = fixture({ ...twoWaiting, ...(readFile ? { readFile } : {}) });
+
+      await invoke(f);
+
+      assert.equal(f.outputs.fresh, fresh);
+    });
+  }
+
+  await t.test('a listed commit that has since failed the check', async () => {
+    const f = fixture({ ...twoWaiting, checks: { [sha(3713)]: [failed()] }, readFile: afterPost(both) });
+
+    await invoke(f);
+
+    assert.equal(f.outputs.fresh, 'true');
+  });
+});
+
 test('flags edits to .github/workflows', async t => {
   const many = Array.from({ length: 300 }, (_, i) => `docs/page-${i}.md`);
   const cases = [

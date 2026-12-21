@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"golang.org/x/sys/unix"
 
@@ -1886,4 +1888,67 @@ func TestMergeCacheGetConcurrentCallersShareOneMerge(t *testing.T) {
 			t.Errorf("caller %d got %q, %v; want the shared merged result", i, results[i], errs[i])
 		}
 	}
+}
+
+// An external entry replaces the embedded one whole. An entry copied before
+// registry entries carried inferenceGateway would otherwise make the gateway it
+// replaces stop being one, and the inference-gateway check skip; through v1.x
+// it keeps the embedded declaration and warns.
+func TestMergeRegistriesKeepsAReplacedGatewayDeclaration(t *testing.T) {
+	var seen []deprecation.Notice
+	previous := warnDeprecated
+	warnDeprecated = func(n deprecation.Notice) { seen = append(seen, n) }
+	t.Cleanup(func() { warnDeprecated = previous })
+
+	declared := &InferenceGatewayConfig{GatewayClass: "embedded-class"}
+	embedded := &ComponentRegistry{Components: []ComponentConfig{
+		{Name: "gw", InferenceGateway: declared},
+		{Name: "plain"},
+	}}
+	own := &InferenceGatewayConfig{GatewayClass: "external-class"}
+	tests := []struct {
+		name        string
+		external    []ComponentConfig
+		want        map[string]*InferenceGatewayConfig
+		wantNotices int
+	}{
+		{"a copy without the declaration keeps the embedded one",
+			[]ComponentConfig{{Name: "gw"}}, map[string]*InferenceGatewayConfig{"gw": declared}, 1},
+		{"a copy with its own declaration keeps its own",
+			[]ComponentConfig{{Name: "gw", InferenceGateway: own}}, map[string]*InferenceGatewayConfig{"gw": own}, 0},
+		{"replacing a component that is not a gateway says nothing",
+			[]ComponentConfig{{Name: "plain"}}, map[string]*InferenceGatewayConfig{"gw": declared, "plain": nil}, 0},
+		{"a new component is not given one",
+			[]ComponentConfig{{Name: "new"}}, map[string]*InferenceGatewayConfig{"new": nil}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen = nil
+			merged := mergeRegistries(embedded, &ComponentRegistry{Components: tt.external})
+			for name, want := range tt.want {
+				var got *InferenceGatewayConfig
+				for i := range merged.Components {
+					if merged.Components[i].Name == name {
+						got = merged.Components[i].InferenceGateway
+					}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s inferenceGateway = %+v, want %+v", name, got, want)
+				}
+			}
+			wrongNotice := tt.wantNotices == 1 && len(seen) == 1 &&
+				(seen[0].RemovedIn != "v2.0.0" || seen[0].Anchor != inferenceGatewayOverrideAnchor)
+			if len(seen) != tt.wantNotices || wrongNotice {
+				t.Errorf("notices = %+v, want %d", seen, tt.wantNotices)
+			}
+		})
+	}
+
+	t.Run("the kept declaration is a copy", func(t *testing.T) {
+		merged := mergeRegistries(embedded, &ComponentRegistry{Components: []ComponentConfig{{Name: "gw"}}})
+		merged.Components[0].InferenceGateway.GatewayClass = "changed"
+		if declared.GatewayClass != "embedded-class" {
+			t.Error("the merged registry shares the embedded declaration")
+		}
+	})
 }

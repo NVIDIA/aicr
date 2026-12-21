@@ -47,12 +47,6 @@ const sampleIndex = `{
   ]
 }`
 
-func TestOriginHost(t *testing.T) {
-	if got := originHost(); got != "validation.aicr.run" {
-		t.Errorf("originHost() = %q, want validation.aicr.run", got)
-	}
-}
-
 func TestCheckRedirectRefusesOffOrigin(t *testing.T) {
 	client := newPinnedClient()
 	if client.CheckRedirect == nil {
@@ -64,10 +58,15 @@ func TestCheckRedirectRefusesOffOrigin(t *testing.T) {
 		rawURL  string
 		wantErr bool
 	}{
-		{"same-origin redirect allowed", "https://validation.aicr.run/data/other.json", false},
+		{"same-origin redirect allowed", "https://www.aicr.run/validation/data/other.json", false},
+		{"dashboard root without slash allowed", "https://www.aicr.run/validation", false},
+		{"same host outside the dashboard refused", "https://www.aicr.run/", true},
+		{"path prefix look-alike refused", "https://www.aicr.run/validation-old/data/index.json", true},
+		{"dot segments leaving the dashboard refused", "https://www.aicr.run/validation/../data/index.json", true},
 		{"off-origin redirect refused", "https://evil.example.com/data/index.json", true},
-		{"look-alike host refused", "https://validation.aicr.run.evil.com/x", true},
-		{"scheme downgrade to http refused", "http://validation.aicr.run/data/index.json", true},
+		{"look-alike host refused", "https://www.aicr.run.evil.com/x", true},
+		{"retired dashboard host refused", "https://validation.aicr.run/data/index.json", true},
+		{"scheme downgrade to http refused", "http://www.aicr.run/validation/data/index.json", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,13 +83,15 @@ func TestCheckRedirectRefusesOffOrigin(t *testing.T) {
 }
 
 func TestDecodeIndex(t *testing.T) {
-	oversized := strings.Repeat("a", int(defaults.HTTPResponseBodyLimit)+1)
+	oversized := strings.Repeat("a", int(defaults.DashboardIndexBodyLimit)+1)
 	tests := []struct {
 		name    string
 		body    string
 		wantErr bool
 	}{
 		{"valid", sampleIndex, false},
+		// The live index outgrew the 1 MiB limit sized for conformance checks.
+		{"index over 1 MiB accepted", sampleIndex + strings.Repeat(" ", int(defaults.HTTPResponseBodyLimit)), false},
 		{"oversized body rejected", oversized, true},
 		{"malformed json rejected", "{not json", true},
 	}

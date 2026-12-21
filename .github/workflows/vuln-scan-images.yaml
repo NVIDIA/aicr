@@ -474,13 +474,13 @@ jobs:
           - image: docker.io/percona/percona-server-mongodb
             tag: 8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97
           - image: docker.io/percona/mongodb_exporter
-            tag: 0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
+            tag: 0.56.0@sha256:2c74ea4e64550c152146f5c8abee2abe911ad4321b65a921e423c6716371675a
           - image: docker.io/percona/percona-backup-mongodb
             tag: 2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9
           - image: docker.io/percona/fluentbit
-            tag: 5.2.1-1@sha256:a8a37acf33a24892faf40b55c0a016ebfc23b46634283f79d8fc025400311c79
+            tag: 5.2.1-1@sha256:e6cc328dab307da134934ab7738eb0dcde693b12dfce7ce8c02caed0eac83d9e
           - image: docker.io/percona/pmm-client
-            tag: 3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587
+            tag: 3.12.0@sha256:b52450bf0f729d9732bbfdaaa6ff9258a7c5725c5aacbe632d2a72324f6464eb
           # Versioned independently of the nvsentinel chart -- this comes from
           # AICR's values override, not the chart's appVersion, so it does
           # not move with defaultVersion. Digest-pinned, so the tag is only

@@ -1,12 +1,14 @@
 # Evidence Dashboard Publish (GP5)
 
-The dashboard-publish pipeline is the repo's **first GitHub Pages** surface.
+The site-publish pipeline (workflow `Site: Publish`, file
+`evidence-dashboard-publish.yaml`) is the repo's **first GitHub Pages** surface.
 On every merge to `main`, on demand, and after every successful
 [evidence-ingest (GP2)](evidence-ingest.md) run (its `trigger-publishes` job
-dispatches this workflow), it regenerates the interim-evidence dashboard from
-the source-keyed evidence tree in GCS and deploys the static site to GitHub
-Pages. It is the consumer end of the chain whose producer is evidence-ingest:
-ingest writes the tree, publish renders and serves it. (For the full `GPn`
+dispatches this workflow by file name), it regenerates the interim-evidence
+dashboard from the source-keyed evidence tree in GCS and deploys it, with the
+project landing page, to GitHub Pages. It is the consumer end of the chain
+whose producer is evidence-ingest: ingest writes the tree, publish renders and
+serves it. (For the full `GPn`
 stage map of the evidence-corroboration pipeline, see
 [evidence-ingest.md](evidence-ingest.md).)
 
@@ -28,10 +30,13 @@ GCS source-keyed tree (read-only)
   rsync  gs://<bucket>/results → evidence/results
         │
         ▼
-  generate  corroborate -in evidence -out _site   (×2, byte-identical)
+  generate  corroborate -in evidence -out _site/validation   (×2, byte-identical)
         │
         ▼
-  determinism gate  diff -r _site _site_check  (fails closed)
+  determinism gate  diff -r _site/validation _site_check  (fails closed)
+        │
+        ▼
+  copy  site/ → _site   (landing page at the root; refuses site/validation and symlinks)
         │
         ▼
   upload-pages-artifact (_site)
@@ -45,6 +50,23 @@ The byte-deterministic generator (no clock, no random — see
 straight deploy: there is no drift-PR for the site. The in-job determinism
 gate runs the generator twice and diffs the output, so a non-reproducible
 build fails loudly instead of shipping.
+
+The site is served at `www.aicr.run`
+([#4574](https://github.com/NVIDIA/aicr/issues/4574)). Its root is the landing
+page from `site/`, and the dashboard is under `/validation/`. A redirect rule on
+the `aicr.run` zone sends every `validation.aicr.run` path to the same path
+under `www.aicr.run/validation/`, so existing dashboard links keep working. Do
+not link to `validation.aicr.run/validation/`: that link would lead to
+`/validation/validation/`, which does not exist.
+
+The landing page is plain HTML and CSS with no build step. It loads nothing
+from another host and runs no script: each page carries a Content Security
+Policy that says so, which the browser enforces. `404.html` refers to the
+site's files from `/`, because GitHub serves it at any depth. Add a file to
+`site/` and the next publish serves it at the root. The copy step refuses
+`site/validation`, which would overwrite the dashboard, and any symlink,
+because packing the artifact follows symlinks and could publish a file from
+the runner.
 
 **Service display names:** `pkg/recipe.CriteriaServiceType.DisplayName` is the
 canonical source beside the service ID constants. The generator adds
@@ -76,15 +98,19 @@ review as a merge to `main`.
 | `EVIDENCE_WIF_PROVIDER` | `projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider` | Full provider resource name for both service accounts. |
 | `EVIDENCE_WRITE_SERVICE_ACCOUNT` | `github-actions@eidosx.iam.gserviceaccount.com` | Ingest writer. The per-run sync needs permission to delete stale objects. |
 | `EVIDENCE_READ_SERVICE_ACCOUNT` | `evidence-read@eidosx.iam.gserviceaccount.com` | Dashboard reader. Both workflows fail when it equals the writer, and the dashboard also refuses the shared `github-actions@eidosx` account. IAM must keep the reader read-only. |
-| `EVIDENCE_DASHBOARD_DOMAIN` | `validation.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so set the same domain in the repository's Pages settings. Recipe-health Evidence deep links and the weekly `testgrid-link-check` use `pkg/testgrid.Origin`, which stays `https://validation.aicr.run` until code changes it. |
-| `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the header. |
-| `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the header. |
-| `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for visitors to copy. Review it as a shell command before publishing. |
+| `EVIDENCE_DASHBOARD_DOMAIN` | `www.aicr.run` | Hostname written to the Pages artifact's `CNAME` file. GitHub ignores that file for a custom Actions workflow, so the build job stops unless the repository's Pages settings name the same domain. Recipe-health Evidence deep links and the weekly `testgrid-link-check` use `pkg/testgrid.Origin`; keep its host on this domain, because the link check refuses redirects to another host. |
+| `EVIDENCE_PROJECT_URL` | `https://github.com/NVIDIA/aicr` | GitHub link in the dashboard header. |
+| `EVIDENCE_DOCS_URL` | `https://docs.aicr.run/` | Docs link in the dashboard header. |
+| `EVIDENCE_INSTALL_COMMAND` | `curl -sfL https://get.aicr.run \| bash` | One line of text for dashboard visitors to copy. Review it as a shell command before publishing. |
 | `EVIDENCE_COMMIT_BASE_URL` | `https://github.com/NVIDIA/aicr/commit/` | The renderer appends the commit SHA. Set this separately from the project URL. |
 
-For example, to use `lab-results` with `lab.example.org`, grant
+These variables change only the dashboard. The landing page's links and
+install commands are fixed in `site/`.
+
+For example, to use `lab-results` with `lab.example.org`, enable uniform
+bucket-level access on the bucket and grant
 `lab-reader@lab-project.iam.gserviceaccount.com` only
-`roles/storage.objectViewer` on that bucket. Grant a separate writer access
+`roles/storage.objectViewer` on it. Grant a separate writer access
 to sync runs, and make sure no other principal can write the `results/`
 prefix. The generator re-derives each source class from the signer recorded
 at ingest but does not re-verify attestations, so anything written there
@@ -96,7 +122,7 @@ the whole site. To switch buckets without losing history, pause every
 writer and deploy for the whole switch:
 
 1. Disable the `UAT Run`, `Evidence: Ingest` and
-   `Evidence: Dashboard Publish` workflows (`gh workflow disable`), and
+   `Site: Publish` workflows (`gh workflow disable`), and
    wait until none of their runs is queued or in progress. UAT ingests
    evidence in the `ingest-evidence` job of a `UAT Run` run, and UAT
    batches cannot dispatch `UAT Run` while it is disabled. This also prevents
@@ -137,7 +163,7 @@ writer and deploy for the whole switch:
    `meta.json` is in the new bucket; if not, copy that run there using the
    step-2 `rsync` command. Confirm each re-run and any required copy succeeds
    before treating the switch as done.
-5. Dispatch `Evidence: Dashboard Publish`.
+5. Dispatch `Site: Publish`.
 
 Switching back follows the same steps. Ingest replaces each run directory,
 the one that holds `meta.json`, as a unit, so a re-ingested run can have
@@ -166,10 +192,13 @@ Two jobs, neither holding the other's scope:
   Before authentication, both workflows fail when the reader and writer
   are the same account. After authentication, the build asks GCS whether
   the reader can create, update or delete objects, update or delete the
-  bucket, create or delete managed folders, or change IAM on the bucket,
-  an object or a managed folder, and fails if it can or if GCS rejects the
-  request. GCS answers only for the permissions named, so a
-  permission outside that list is not checked. The check sees bucket-level grants, not
+  bucket, create or delete managed folders, or change IAM on the bucket
+  or a managed folder, and fails if it can. It also fails if GCS rejects
+  the request, and then prints the start of the response. GCS answers
+  only for the permissions named, so a permission outside that list is
+  not checked. Changing object ACLs is not checked: GCS rejects that test
+  for a bucket with uniform bucket-level access, which disables object
+  ACLs, so enable it on the evidence bucket. The check sees bucket-level grants, not
   conditions scoped to an object prefix or IAM policies set on a managed
   folder.
   `infra/uat-gcp-account/evidence-dashboard.tf` grants the default reader
@@ -190,7 +219,13 @@ actionlint cannot express: the deploy job declares `pages: write` +
 `id-token: write` and targets the `github-pages` environment; the canonical
 publish chain (`configure-pages` → `upload-pages-artifact` → `deploy-pages`)
 is present; the build job checks its identity is not the writer or the
-shared account and cannot write the bucket before it syncs; the determinism gate is wired; and every job carries the
+shared account and cannot write the bucket before it syncs; the determinism gate is wired; the
+build steps, run each in its own shell with a stand-in generator and the
+repo's `site/`, publish the landing page at the root and the dashboard under
+`/validation/`, none of them can be skipped or allowed to fail, and a failed
+determinism gate, a `site/validation` or a symlink in `site/` stops before the
+root copy; every landing page carries its Content Security Policy and
+`404.html` refers to files from `/`; and every job carries the
 canonical-repo guard. Workflow syntax is covered by the repo actionlint gate
 in `merge-gate.yaml`.
 

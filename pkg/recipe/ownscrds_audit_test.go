@@ -41,8 +41,8 @@ import "testing"
 // See https://github.com/NVIDIA/aicr/issues/2264.
 var auditedOwnsCRDs = map[string]string{
 	"gatekeeper":     "3.23.1",
-	"k8s-aibom":      "1.7.0",
-	"nktp":           "0.4.0",
+	"k8s-aibom":      "1.7.1",
+	"nktp":           "0.5.0",
 	"nvcre":          "v0.16.0",
 	"nvsentinel":     "v1.36.0",
 	"psmdb-operator": "1.24.0",

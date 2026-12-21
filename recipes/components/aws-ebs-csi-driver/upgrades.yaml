@@ -94,3 +94,65 @@ transitions:
       Patch release of rebuilt images. Nothing to change on upgrade.
     references:
       - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/helm-chart-aws-ebs-csi-driver-2.68.1/CHANGELOG.md
+  # from starts at 2.68.0 rather than 2.68.1, which only rebuilt images, so a
+  # cluster still on 2.68.0 reaches the pin in one step with these steps.
+  - from: ">=2.68.0 <2.70.0"
+    to: "2.70.0"
+    verdict: manual
+    summary: >-
+      Chart 2.70.0 removes node.probeDirVolume, and its values schema allows
+      no unknown keys under node, so an override that still sets it fails to
+      render. It also refuses to render while
+      controller.volumeModificationFeature.enabled is true unless
+      controller.volumeModificationFeature.acknowledgeDeprecation is true as
+      well, because the volume-modifier-for-k8s sidecar loses upstream
+      support after 31 January 2027. Every sidecar, including the node
+      DaemonSet's node-driver-registrar and liveness-probe, now runs with all
+      Linux capabilities dropped and the RuntimeDefault seccomp profile. AICR
+      sets neither value, so a default install needs only the apply and the
+      node pod check.
+    precondition: >-
+      Know whether your values set node.probeDirVolume, and whether they set
+      controller.volumeModificationFeature.enabled to true. AICR's values set
+      neither.
+    stepsByDeployer:
+      - steps:
+          - id: drop-probe-dir-volume
+            description: >-
+              Only if your values set node.probeDirVolume: remove it before
+              applying.
+            reason: >-
+              The chart schema now rejects it ("additional properties
+              'probeDirVolume' not allowed"). The probe it configured has gone
+              unused for several driver releases, so removing it changes
+              nothing on the node.
+          - id: acknowledge-volume-modifier
+            description: >-
+              Only if your values set
+              controller.volumeModificationFeature.enabled to true: either set
+              controller.volumeModificationFeature.acknowledgeDeprecation to
+              true, or move volume changes to VolumeAttributesClass and set
+              enabled to false, before applying.
+            reason: >-
+              Without one of the two the chart fails to render. Upstream drops
+              the volume-modifier-for-k8s sidecar after 31 January 2027 and
+              recommends VolumeAttributesClass in its place.
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: >-
+              Moves aws-ebs-csi-driver to the new version.
+          - id: verify-node-pods
+            description: >-
+              Wait for every ebs-csi-node pod to be ready with all three
+              containers running, and for kubectl get csinode to list the
+              ebs.csi.aws.com driver on every node.
+            reason: >-
+              The node DaemonSet rolls with every sidecar's capabilities
+              dropped. node-driver-registrar must register the driver with the
+              kubelet before EBS volumes can attach on that node.
+    references:
+      - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/helm-chart-aws-ebs-csi-driver-2.70.0/charts/aws-ebs-csi-driver/CHANGELOG.md
+      - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/helm-chart-aws-ebs-csi-driver-2.70.0/CHANGELOG.md
+      - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/pull/3130
+      - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/helm-chart-aws-ebs-csi-driver-2.70.0/docs/modify-volume.md

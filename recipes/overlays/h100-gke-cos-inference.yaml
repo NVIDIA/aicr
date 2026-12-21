@@ -30,7 +30,7 @@ spec:
   # Specific constraints for H100 on GKE COS inference workloads
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
 
   componentRefs:
     - name: gpu-operator

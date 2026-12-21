@@ -56,3 +56,55 @@ transitions:
     references:
       - https://github.com/agentgateway/agentgateway/releases/tag/v1.6.0
       - https://github.com/agentgateway/agentgateway/releases/tag/v1.7.0
+  - from: ">=1.7.0 <1.8.1"
+    to: "1.8.1"
+    verdict: manual
+    summary: >-
+      The four agentgateway.dev CRDs keep v1alpha1. Two rules reject objects
+      that 1.7.0 accepted, on create and on an update that changes them: an
+      AgentgatewayModel virtualModel target or callout fallback modelRef
+      must name a model, where 1.7.0 defaulted the name to an empty string,
+      and an oauthTokenExchange.additionalParams map in an AgentgatewayPolicy,
+      AgentgatewayBackend or AgentgatewayModel may not set a parameter the
+      gateway sends itself, such as scope, audience, resource or client_id.
+      The other schema changes add fields or relax rules. The chart still
+      renders the CRDs as templates, so helm upgrade and a GitOps sync both
+      apply them. AICR creates no AgentgatewayModel, AgentgatewayPolicy or
+      AgentgatewayBackend, so a default install needs only the apply.
+    precondition: >-
+      Know whether any AgentgatewayModel has a virtualModel target or
+      callout fallback whose modelRef name is empty, and whether any
+      oauthTokenExchange.additionalParams map sets a reserved OAuth
+      parameter. If none does, only the apply step applies.
+    stepsByDeployer:
+      - steps:
+          - id: name-model-refs
+            description: >-
+              Only if an AgentgatewayModel has a virtualModel weighted,
+              failover or conditional target, or a callout fallback, whose
+              modelRef name is empty: set the name of the model it should
+              select, or remove the entry, in the source you apply it from,
+              before applying.
+            reason: >-
+              The 1.8.1 schema requires a non-empty name, so the object can
+              no longer be created or changed until it is fixed.
+          - id: move-reserved-params
+            description: >-
+              Only if an oauthTokenExchange.additionalParams map has a key the
+              gateway sets itself, in any case (grant_type, subject_token,
+              subject_token_type, actor_token, actor_token_type, assertion,
+              audience, resource, scope, requested_token_type, client_id,
+              client_secret, client_assertion or client_assertion_type):
+              remove the key and set the value through the typed field, such
+              as scopes, audiences, resources, subjectToken or clientAuth, in
+              the source you apply it from, before applying.
+            reason: >-
+              The 1.8.1 schema rejects those keys, so the object can no longer
+              be created or changed until it is fixed.
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: Moves agentgateway-crds to 1.8.1.
+    references:
+      - https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0
+      - https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1

@@ -1222,6 +1222,11 @@ const (
 	InferenceProbeBodyLimit = 8 * 1024 // 8 KiB
 )
 
+// DashboardIndexBodyLimit caps the evidence dashboard's data/index.json as
+// read by the weekly link check. The live index was 2.9 MB in December 2026
+// and grows with each recipe and evidence source.
+const DashboardIndexBodyLimit int64 = 16 << 20 // 16 MiB
+
 // Job configuration constants.
 const (
 	// JobTTLAfterFinished is the time-to-live for completed Jobs.
@@ -1844,10 +1849,10 @@ const (
 	//
 	// This is a render-safe floor, not a support floor. This constant must
 	// stay at or above the strictest kubeVersion any bundled chart declares.
-	// Do NOT lower it to match the ">= 1.32" recipe floor in
-	// recipes/overlays/base.yaml: recipes are validated against their own
-	// constraints, while mirror discovery raises lower versions to this
-	// value solely for Helm rendering (see mirror.KubeVersionFromConstraints).
+	// Do NOT tie it to the recipe floor in recipes/overlays/base.yaml:
+	// recipes are validated against their own constraints, while mirror
+	// discovery raises lower versions to this value solely for Helm
+	// rendering (see mirror.KubeVersionFromConstraints).
 	MirrorDefaultKubeVersion = "1.33.0"
 
 	// MirrorDiscoveryConcurrency caps the number of components rendered in

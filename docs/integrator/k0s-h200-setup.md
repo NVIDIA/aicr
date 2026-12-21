@@ -1,12 +1,12 @@
 # k0s H200 Setup
 
 AICR publishes one Preview coordinate for [k0s](https://k0sproject.io/):
-[`k0s/h200-ubuntu/training`](https://validation.aicr.run/#/k0s/h200-ubuntu/training).
+[`k0s/h200-ubuntu/training`](https://www.aicr.run/validation/#/k0s/h200-ubuntu/training).
 
 > **`service=k0s` is Preview.** It publishes an early-adopter recipe path
 > without the full production support and lifecycle qualification required
 > for Supported status. Published validation evidence is at
-> [validation.aicr.run](https://validation.aicr.run/).
+> [www.aicr.run/validation](https://www.aicr.run/validation/).
 
 The evidence comes from a k0s v1.36.3+k0s.0 cluster on Ubuntu 24.04 with
 2x H200 NVL attached by PCIe passthrough to a KubeVirt guest, and the

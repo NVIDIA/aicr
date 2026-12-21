@@ -124,6 +124,10 @@ func LoadPins(repoRoot string) ([]Pin, error) {
 	return pins, nil
 }
 
+// dockerDatasource is the Renovate datasource an OCI chart pin is looked up
+// through.
+const dockerDatasource = "docker"
+
 // expectedDep derives the Renovate coordinates a pin's annotation must declare.
 // OCI chart repositories are looked up through the docker datasource, where the
 // dep name is the full image path; HTTP chart repositories use the helm
@@ -131,7 +135,7 @@ func LoadPins(repoRoot string) ([]Pin, error) {
 // travels as registryUrl.
 func expectedDep(repo, chart string) (datasource, depName, registryURL string) {
 	if strings.HasPrefix(repo, "oci://") {
-		return "docker", strings.TrimPrefix(repo, "oci://") + "/" + chartLeaf(chart), ""
+		return dockerDatasource, strings.TrimPrefix(repo, "oci://") + "/" + chartLeaf(chart), ""
 	}
 	return "helm", chartLeaf(chart), repo
 }

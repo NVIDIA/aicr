@@ -38,5 +38,5 @@ charts:
       - servicemonitors.monitoring.coreos.com
       - thanosrulers.monitoring.coreos.com
     repository: https://prometheus-community.github.io/helm-charts
-    sourceVersion: 31.0.1
+    sourceVersion: 34.0.0
 component: prometheus-operator-crds

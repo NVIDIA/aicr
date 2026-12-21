@@ -617,18 +617,22 @@ jobs:
           # so the payload is built with jq, and the characters Slack treats as
           # markup (&, < and >) are escaped. An apostrophe, a quote or a
           # newline would otherwise produce invalid JSON, and `<!channel>`
-          # would notify the whole channel.
+          # would notify the whole channel. The message is one line linking
+          # the failed run. A plain failure needs no parenthetical, and the
+          # note, which only explains when a later failure stays quiet, goes
+          # to this run's job summary.
           PAYLOAD="$(jq -n \
             --arg wf "${WORKFLOW}" \
             --arg conclusion "${CONCLUSION}" \
             --arg detail "${DETAIL}" \
-            --arg note "${NOTE}" \
             --arg url "${RUN_URL}" \
             'def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
-             {text: ("Scheduled run of " + ($wf | slack) + " failed (" + $conclusion
-                     + (if $detail == "" then "" else ", " + ($detail | slack) end)
-                     + ")\n" + $url
-                     + (if $note == "" then "" else "\n" + $note end))}')"
+             ([if $conclusion == "failure" then empty else $conclusion end,
+               if $detail == "" then empty else $detail end] | join(", ")) as $why
+             | {text: ("Scheduled run of " + ($wf | slack) + " failed"
+                       + (if $why == "" then "" else " (" + ($why | slack) + ")" end)
+                       + " · <" + $url + "|run>"),
+                unfurl_links: false, unfurl_media: false}')"
           printf '%s\n' "${PAYLOAD}"
 
           if [[ -z "${SLACK_SERVICE}" ]]; then
@@ -649,3 +653,13 @@ jobs:
             echo "::error::Slack did not accept the message (HTTP ${status})"
             exit 1
           fi
+
+          # Written only after Slack accepted the message. A failed write fails
+          # the step, which costs the receipt and so at most allows a second
+          # post the same day, but never loses the message.
+          {
+            printf '## Posted to Slack\n\n~~~\n%s\n~~~\n' "$(jq -r .text <<< "${PAYLOAD}")"
+            if [[ -n "${NOTE}" ]]; then
+              printf '\n%s\n' "${NOTE}"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -37,7 +37,7 @@ spec:
 
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32.4"
+      value: ">= 1.33"
 
   # Opt-in: only recipes with platform=kueue install Kueue and Topograph, so
   # every other recipe renders as before. Topograph is a dependency of kueue

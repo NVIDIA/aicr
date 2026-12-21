@@ -87,7 +87,7 @@ name: UAT - Kind (simulated GPUs)
 #
 # Evidence: the run signs a bundle with THIS file's OIDC identity, and the
 # verify step pins that identity. The bundle is deliberately NOT ingested onto
-# validation.aicr.run, because it attests to simulated devices and
+# the evidence dashboard, because it attests to simulated devices and
 # corroboration evidence must describe real silicon. That is enforced rather
 # than trusted: recipes/evidence/allowlist.yaml and evidence-ingest.yaml's
 # FIRST_PARTY_IDENTITY both pin `uat-(aws|gcp|azure|kind).yaml`, which this

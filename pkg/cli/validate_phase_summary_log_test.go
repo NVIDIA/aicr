@@ -139,7 +139,7 @@ func phaseLogRecipe(t *testing.T) (*aicr.Client, *aicr.RecipeResult) {
 }
 
 // phaseLogSnapshot satisfies the h100-eks-training chain's readiness
-// constraint (K8s.server.version >= 1.32.4) so the run reaches the phases
+// constraint (K8s.server.version >= 1.33) so the run reaches the phases
 // rather than stopping at the pre-flight.
 func phaseLogSnapshot() *aicr.Snapshot {
 	return aicr.WrapSnapshot(&snapshotter.Snapshot{

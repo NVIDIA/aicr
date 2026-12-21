@@ -32,7 +32,7 @@ spec:
   # requirement, so the recipe keeps the OKE training baseline K8s floor.
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
     - name: K8s.oke-addons.nvidia-network-operator
       value: absent
       remediation: >-

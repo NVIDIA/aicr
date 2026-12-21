@@ -102,7 +102,7 @@ func FillPublished(ctx context.Context, lookups map[string]Lookup, fetch publish
 	}
 	var jobs []*job
 	for dep, l := range lookups {
-		if l.Datasource != "docker" || l.Problem != "" || len(l.Candidates) == 0 {
+		if l.Datasource != dockerDatasource || l.Problem != "" || len(l.Candidates) == 0 {
 			continue
 		}
 		if l.CurrentPublished.IsZero() {

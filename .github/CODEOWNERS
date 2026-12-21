@@ -47,6 +47,10 @@ pkg/health/** @nvidia/aicr-maintainer
 tools/health/** @nvidia/aicr-maintainer
 docs/user/recipe-health.md @nvidia/aicr-maintainer
 
+# Project site (www.aicr.run): a merge publishes site/ to the public root, and
+# the page carries the install command visitors copy.
+site/** @nvidia/aicr-maintainer
+
 # NodeWright tuning status (ADR-009 sibling): the generated component tuning
 # coverage table and its extractor/generator.
 pkg/tuning/** @nvidia/aicr-maintainer

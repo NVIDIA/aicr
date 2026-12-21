@@ -55,10 +55,13 @@ runID := v1.GenerateRunID()
 
 ### 2. Create the snapshot + validation ConfigMaps
 
-Derive what the checks read from the recipe catalog first. The checks listed
+Derive what the checks read from the recipe catalog first. Most checks listed
 in `v1.CatalogInputVersion` take their expectations from
 `validationInput.Catalog` and fail with `INVALID_REQUEST` without it; they
-never read the catalog built into the validator image. Pass the
+never read the catalog built into the validator image. `inference-gateway`
+and `inference-perf` read the inference gateway declaration on
+`componentRefs` instead, which the derivation completes from the registry.
+Without it they recognize agentgateway by name and give a verdict. Pass the
 `recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
 catalog, and the validator catalog, which says which checks the declared
 entries run. Load the validator catalog from the same provider, so an entry

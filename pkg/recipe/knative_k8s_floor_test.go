@@ -35,7 +35,7 @@ const knativeServingKubeMinor = 34
 // declares knative-serving also declares a Kubernetes floor Serving can start
 // on. The floor has to sit on the adopting overlay itself: constraints merge
 // by name with the later overlay winning, and the H100 inference bases admit
-// 1.32, so an adopting overlay without its own floor validates clean against
+// 1.33, so an adopting overlay without its own floor validates clean against
 // a cluster where the Serving controller exits.
 func TestKnativeAdoptingOverlaysClearServingK8sFloor(t *testing.T) {
 	t.Parallel()

@@ -65,26 +65,30 @@ jobs:
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           SHA: ${{ github.event.workflow_run.head_sha }}
-          ACTOR: ${{ github.event.workflow_run.actor.login }}
           COMMIT_MSG: ${{ github.event.workflow_run.head_commit.message }}
         run: |
           set -euo pipefail
 
-          # Commit messages and logins are contributor-controlled, so the
-          # payload is assembled with jq rather than string interpolation:
-          # an apostrophe or a newline would otherwise produce invalid JSON,
-          # and a crafted one could forge message structure.
+          # Commit messages are contributor-controlled, so the payload is
+          # assembled with jq rather than string interpolation: an apostrophe
+          # or a newline would otherwise produce invalid JSON, and a crafted
+          # one could forge message structure. Slack reads &, < and > as
+          # control syntax, so the jq escapes them too, or a subject could
+          # ping the channel or end the run link early. The subject is cut
+          # before escaping, so the cut cannot split an entity.
           SUBJECT="$(printf '%s' "${COMMIT_MSG}" | head -1)"
-          SHORT="${SHA:0:9}"
+          SHORT="${SHA:0:7}"
 
           PAYLOAD="$(jq -n \
             --arg wf "${WORKFLOW}" \
             --arg short "${SHORT}" \
-            --arg actor "${ACTOR}" \
             --arg subject "${SUBJECT}" \
             --arg url "${RUN_URL}" \
-            '{text: ("AICR main is RED — " + $wf + " failed on " + $short
-                     + " (" + $actor + ")\n" + $subject + "\n" + $url)}')"
+            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+             def clip: if length > 72 then .[0:71] + "…" else . end;
+             {text: (":red_circle: main RED: " + ($wf | esc) + " failed on " + $short
+                     + " " + ($subject | clip | esc) + " · <" + $url + "|run>"),
+              unfurl_links: false, unfurl_media: false}')"
 
           curl -sSf -X POST \
             -H 'Content-type: application/json' \

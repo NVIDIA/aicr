@@ -141,6 +141,17 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 // recognizes nothing is reported and never failed; the report's Source block
 // is what separates an empty cluster from a kubeconfig on the wrong context.
 //
+// A Helm-sourced cluster read also logs one warning per run through the
+// process logger, naming the removed components whose ownership it cannot
+// establish from a stamp, with `components`, `reason`, and `remedy`
+// attributes. A removed row carrying `unreadable` or `dual-driver`
+// unproven records is left out of the warning, and nothing logs when no
+// other unstamped removal remains. Absence of a warning does not
+// establish that AICR installed the release either. The report carries
+// no field for that set, so a caller that replaces the logger still
+// receives it; only a handler that drops WARN records loses it. The
+// deployed bundle or recipe remains the record of what AICR installed.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil or closed, ctx is nil, From
 //     is empty, a bundle directory holds no recipe.yaml, To is omitted for an
@@ -259,6 +270,15 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	}
 
 	results := upgrade.MatchIdentities(set, fromTable, toTable)
+	var predecessorUnproven map[string][]upgrade.ReportUnproven
+	if fromCluster {
+		// Name the removals whose ownership this read cannot establish;
+		// see warnUnattributedRemovals and inventory.Result.Stamped.
+		// Nothing is suppressed.
+		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
+		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+		predecessorUnproven = carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
+	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"a deployer is required: at least one component needs operator steps, and steps differ per deployer. "+
@@ -277,6 +297,8 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		Deployer:            deployer,
 		Source:              cluster.source,
 		Unproven:            cluster.unproven,
+		PredecessorUnproven: predecessorUnproven,
+		PassedOverStamped:   cluster.passedOverStamped,
 		AtRisk:              atRisk,
 		CRDOwners:           crdOwners,
 		ObjectNamesCompared: skipped == "",
@@ -288,8 +310,12 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 // artifact comparison.
 type clusterRead struct {
 	versions map[string]string
-	source   *upgrade.ReportSource
-	unproven map[string][]upgrade.ReportUnproven
+	// stamped is the read's stamp provenance, carried through untouched:
+	// warnUnattributedRemovals spends it, reportSourceFrom does not.
+	stamped           map[string]bool
+	source            *upgrade.ReportSource
+	unproven          map[string][]upgrade.ReportUnproven
+	passedOverStamped map[string][]upgrade.ReportPassedOver
 }
 
 // clusterVersions reads the installed inventory as the `from` table, and
@@ -315,11 +341,22 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 		return clusterRead{}, err
 	}
 
+	unproven := reportUnprovenFrom(result.Unproven)
+	// Passed-over stamped candidates ride their own field, never unproven:
+	// they did not leave the component unversioned, because the chosen
+	// record supplied its version. They name a stamped install selection
+	// passed over, without authenticating the chosen version.
+	passedOver := reportPassedOverFrom(result.PassedOverStamped)
+
 	return clusterRead{
 		versions: result.Versions,
+		stamped:  result.Stamped,
+		// Matched is the read count: it accounts for what the read
+		// resolved, including records the warning names as unattributed.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
 			len(result.Versions)),
-		unproven: reportUnprovenFrom(result.Unproven),
+		unproven:          unproven,
+		passedOverStamped: passedOver,
 	}, nil
 }
 
@@ -338,6 +375,28 @@ func reportUnprovenFrom(unproven map[string][]inventory.UnprovenRecord) map[stri
 				Name:      r.Name,
 				Namespace: r.Namespace,
 				Reason:    string(r.Reason),
+			}
+		}
+		out[component] = restated
+	}
+
+	return out
+}
+
+// reportPassedOverFrom restates stamped records selection passed over for
+// an unstamped chosen install, per component.
+func reportPassedOverFrom(passedOver map[string][]inventory.Record) map[string][]upgrade.ReportPassedOver {
+	if len(passedOver) == 0 {
+		return nil
+	}
+	out := make(map[string][]upgrade.ReportPassedOver, len(passedOver))
+	for component, records := range passedOver {
+		restated := make([]upgrade.ReportPassedOver, len(records))
+		for i, r := range records {
+			restated[i] = upgrade.ReportPassedOver{
+				Source:    r.Source,
+				Name:      r.Name,
+				Namespace: r.Namespace,
 			}
 		}
 		out[component] = restated
@@ -400,6 +459,90 @@ func clusterIdentities(versions map[string]string, toTable map[string]upgrade.Id
 	}
 
 	return table
+}
+
+// carryReplacementDiagnostics moves diagnostics keyed by a departing
+// component onto its arriving component's replaced row. Matching consumes
+// the departing component, and the report looks diagnostics up by the
+// arriving row's name only, so without the move a predecessor's unproven or
+// passed-over stamped records would vanish when a declared replacement
+// joins it. Predecessor unproven records move into their own returned map
+// so ReportComponent.Unproven keeps its component-only contract; verdict
+// and steps are the declaration's and are not touched.
+func carryReplacementDiagnostics(
+	results []upgrade.ComponentResult,
+	unproven map[string][]upgrade.ReportUnproven,
+	passedOver map[string][]upgrade.ReportPassedOver,
+) map[string][]upgrade.ReportUnproven {
+
+	var predecessorUnproven map[string][]upgrade.ReportUnproven
+	for _, r := range results {
+		if r.Change != upgrade.ChangeReplaced || r.ReplacedComponent == "" {
+			continue
+		}
+		if records, ok := unproven[r.ReplacedComponent]; ok {
+			if predecessorUnproven == nil {
+				predecessorUnproven = make(map[string][]upgrade.ReportUnproven)
+			}
+			predecessorUnproven[r.Component] = append(predecessorUnproven[r.Component], records...)
+			delete(unproven, r.ReplacedComponent)
+		}
+		if records, ok := passedOver[r.ReplacedComponent]; ok {
+			passedOver[r.Component] = append(passedOver[r.Component], records...)
+			delete(passedOver, r.ReplacedComponent)
+		}
+	}
+	return predecessorUnproven
+}
+
+// announceUnattributedRemovals is the warning hook for removed rows whose
+// ownership the cluster read cannot establish, a variable so tests can
+// observe the announcement without logger setup.
+var announceUnattributedRemovals = func(components []string) {
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp",
+		"components", components,
+		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
+		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
+}
+
+// warnUnattributedRemovals logs once, naming the ordinary removed rows
+// whose ownership this read cannot establish. It changes no row, and
+// nothing is suppressed.
+//
+// The named set is the decision this function owns: rows from a
+// Helm-sourced read (helmSourced) whose component is absent from
+// stamped, where stamped is inventory.Result.Stamped. Rows carrying
+// unproven records are left out, since that diagnostic already explains
+// the row; a passed-over stamp in PassedOverStamped does not settle
+// ownership, so a row whose only diagnostic is a passed-over stamp is
+// still named. Stamped rows are not named, and silence on them is not
+// verified ownership: see inventory.Result.Stamped for what a stamp
+// does and does not establish. An Argo CD read passes helmSourced
+// false and never warns.
+//
+// The set is defined against matched results, never the from table: a
+// declared replacement has already joined its predecessor during
+// matching, so no removed row exists for a joined predecessor. Version
+// and replaced rows are never named, and artifact comparisons never
+// reach this function.
+func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
+	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
+
+	if !helmSourced {
+		return
+	}
+	var names []string
+	for _, r := range results {
+		if r.Change != upgrade.ChangeRemoved || stamped[r.Component] {
+			continue
+		}
+		if len(unproven[r.Component]) == 0 {
+			names = append(names, r.Component)
+		}
+	}
+	if len(names) > 0 {
+		announceUnattributedRemovals(names)
+	}
 }
 
 // reportSourceFrom restates a read's account of itself for the report.

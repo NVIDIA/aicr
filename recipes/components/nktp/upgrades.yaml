@@ -156,3 +156,118 @@ transitions:
     references:
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#nktp-telemetry-pipeline
       - https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/216ee7c852dbce2308bd487255688e5db723509a/docs/upgrading.md
+  - from: ">=0.4.0 <0.5.0"
+    to: "0.5.0"
+    verdict: manual
+    summary: >-
+      Every install and upgrade now runs a hook Job that labels the release
+      namespace pod-security.kubernetes.io/enforce=privileged without
+      overwriting, so a namespace with another enforce value fails the Job and
+      blocks the upgrade, and the values schema rejects
+      namespace.labeling.enabled. The node collector's log and kubelet
+      receivers and every exporter to the gateways moved behind blueprints, so
+      overrides of the old keys are ignored or fail Collector validation, and
+      custom redaction/basic_v1 patterns stop applying before export.
+    stepsByDeployer:
+      - deployers: [helmfile, terraform, fleet]
+        steps:
+          - &nktp050CheckLabel
+            id: check-namespace-label
+            description: >-
+              Read the namespace's enforce label with kubectl get namespace
+              nktp -o
+              jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}',
+              using privileged-nktp with the os-talos mixin. Continue when it
+              is empty or privileged. Otherwise change the platform policy that
+              sets it so this namespace enforces privileged, before upgrading.
+            reason: >-
+              The hook adds the label when it is missing but never replaces
+              another value. It fails instead, and the upgrade stops before
+              any NKTP workload changes.
+          - &nktp050DropLabeling
+            id: drop-labeling-override
+            description: >-
+              Remove any nktp namespace.labeling.enabled override from --set
+              flags and recipe overlays.
+            reason: >-
+              The hook has no switch now, and the chart's values schema
+              rejects the key, so Helm refuses the release.
+          - &nktp050MoveOverrides
+            id: move-collector-overrides
+            description: >-
+              Move nktp overrides of these keys to the blueprint parameters
+              NKTP's upgrade notes give for each, then remove the old keys:
+              the daemonset collector's journald, file_log,
+              file_log/host-auth, file_log/host-audit,
+              file_log/kube-api-audit, file_log/operator,
+              file_log/targetallocator and prometheus/kubelet receivers, its
+              transform/operator and transform/targetallocator processors, its
+              logs/operator and logs/targetallocator pipelines, its
+              otlp_grpc/logs, otlp_grpc/metrics and otlp_grpc/traces
+              exporters, and the otlp_grpc exporter of large_target_metrics,
+              nodeless_metrics and cluster_events. Move custom
+              redaction/basic_v1 patterns to the otlp_gateway blueprint's
+              blocked_key_patterns and blocked_values parameters; for other
+              custom redaction settings, define a redaction processor with all
+              of its settings and add it to the gateway pipelines' processor
+              lists. Remove redaction/basic_v1 from processor lists you
+              replaced for those pipelines.
+            reason: >-
+              The default pipelines no longer list those components, so an
+              override of a receiver or pipeline is ignored, and a leftover
+              exporter override defines an exporter with no endpoint, which
+              fails Collector validation. The blueprint runs its own
+              redaction/basic_v1, so an override of the Collector's one no
+              longer applies and its patterns stop redacting.
+          - &nktp050Mirror
+            id: mirror-kubectl-images
+            description: >-
+              Only when the cluster installs from a mirror: mirror
+              registry.k8s.io/kubectl:v1.35.12, and confirm the mirror holds
+              registry.k8s.io/kubectl:v1.35.11, before upgrading.
+            reason: >-
+              The namespace-labeling hook runs v1.35.11 before every install
+              and upgrade, so a missing image stops the upgrade. The pre-delete
+              cleanup Job now runs v1.35.12 at uninstall.
+          - id: apply-new-crds
+            description: >-
+              Apply the CRDs before deployment using "Upgrading components
+              that own CRDs" in the component catalog with CHART=nktp,
+              REPO=https://helm.ngc.nvidia.com/nvidia, VERSION=0.5.0 and
+              EXCLUDE_SUBCHARTS="prometheus-crds opentelemetry-operator".
+              Set MANAGER to helm for helmfile, terraform-provider-helm for
+              terraform or the installed field manager for fleet.
+            reason: >-
+              These deployers skip changes to the chart's crds/ directory.
+              0.5.0 ships the same opentelemetry.io CRDs as 0.4.0, so the
+              apply changes nothing on a cluster that took the 0.4.0 step.
+          - &nktp050Apply
+            id: apply
+            description: Apply the regenerated bundle with your deployer.
+            reason: The bundle installs NKTP 0.5.0 after the namespace-labeling hook succeeds.
+          - &nktp050Verify
+            id: verify-telemetry
+            description: >-
+              Check that the namespace enforces privileged, that the daemonset
+              collector and target allocators are ready, and, while otel-lgtm
+              is enabled, that the new nktp-dependency-inventory Deployment is
+              ready. Then verify fresh telemetry at the backend. Expect host
+              and pod log entries written while each node collector restarted
+              to be missing, and NKTP operator and target allocator logs to
+              reach the watchdog a second time.
+            reason: >-
+              The operator rolls the collectors after deployment. Read
+              positions are stored per receiver, and the blueprint receivers
+              have new IDs, so the first restart starts host and pod logs at
+              the end of each source and rereads the NKTP component logs.
+      - steps:
+          - *nktp050CheckLabel
+          - *nktp050DropLabeling
+          - *nktp050MoveOverrides
+          - *nktp050Mirror
+          - *nktp050Apply
+          - *nktp050Verify
+    references:
+      - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#nktp-telemetry-pipeline
+      - https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/b7872b697dfad7714020b023b10f8d434f3924c2/docs/upgrading.md
+      - https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/b7872b697dfad7714020b023b10f8d434f3924c2/nktp/README.md#namespace-labeling
