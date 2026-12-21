@@ -57,10 +57,13 @@ fi
 # next destroy attempt or the next janitor run.
 NODEGROUP_DELETE_TIMEOUT="${NODEGROUP_DELETE_TIMEOUT:-600}"
 NODEGROUP_POLL_INTERVAL="${NODEGROUP_POLL_INTERVAL:-20}"
+# Per-call bounds. The deadline is checked between calls, so without them one
+# slow request could hold the wait past it by the CLI's 60s default per call.
+AWS_CALL_OPTS=(--cli-connect-timeout 10 --cli-read-timeout 30)
 
 echo "nodegroups: listing node groups still attached to ${CLUSTER}"
 if ! groups="$(aws eks list-nodegroups --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
-    --query 'nodegroups' --output text 2>&1)"; then
+    --query 'nodegroups' --output text "${AWS_CALL_OPTS[@]}" 2>&1)"; then
   # ResourceNotFoundException means the cluster is already gone, which is the
   # common case after a destroy that got past DeleteCluster.
   echo "nodegroups: could not list node groups for ${CLUSTER} (cluster gone or unreachable): ${groups}"
@@ -77,7 +80,7 @@ for ng in ${groups}; do
   echo "nodegroups: deleting ${CLUSTER}/${ng}"
   # A node group already DELETING answers ResourceInUseException; still wait on it.
   aws eks delete-nodegroup --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
-    --nodegroup-name "${ng}" >/dev/null \
+    --nodegroup-name "${ng}" "${AWS_CALL_OPTS[@]}" >/dev/null \
     || echo "nodegroups: delete request for ${ng} failed (it may already be deleting); waiting on it anyway"
   pending+=("${ng}")
 done
@@ -89,7 +92,7 @@ while (( ${#pending[@]} > 0 )); do
     # Gone only on ResourceNotFoundException. Any other failure (throttling,
     # expired credentials) proves nothing, so keep waiting on that group.
     if ! err="$(aws eks describe-nodegroup --region "${AWS_REGION}" --cluster-name "${CLUSTER}" \
-        --nodegroup-name "${ng}" 2>&1 >/dev/null)" &&
+        --nodegroup-name "${ng}" "${AWS_CALL_OPTS[@]}" 2>&1 >/dev/null)" &&
        [[ "${err}" == *ResourceNotFoundException* ]]; then
       continue
     fi

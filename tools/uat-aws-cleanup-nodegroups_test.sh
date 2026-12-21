@@ -62,7 +62,7 @@ case "\${op}" in
             echo "An error occurred (ThrottlingException): Rate exceeded" >&2; exit 254
         fi
         [ "\${DESCRIBE_LIVE:-1}" = forever ] && exit 0
-        n="\$(grep -c "describe-nodegroup .*--nodegroup-name \${ng}\\\$" "${TRACE}")"
+        n="\$(grep -c "describe-nodegroup .*--nodegroup-name \${ng} " "${TRACE}")"
         [ "\${n}" -le "\${DESCRIBE_LIVE:-1}" ] && exit 0
         echo "An error occurred (ResourceNotFoundException)" >&2; exit 254 ;;
 esac
@@ -122,12 +122,16 @@ echo "orphaned node groups:"
 LIST_STUB="ok:aicr-uat-7-system aicr-uat-7-gpu-worker" run_helper aicr-uat-7
 check "two groups: exits 0"            "0" "${RC}"
 check "two groups: deletes the system group" "1" \
-    "$(grep -c '^aws eks delete-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-system$' "${TRACE}")"
+    "$(grep -c '^aws eks delete-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-system --cli-connect-timeout 10 --cli-read-timeout 30$' "${TRACE}")"
 check "two groups: deletes the gpu group" "1" \
-    "$(grep -c '^aws eks delete-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-gpu-worker$' "${TRACE}")"
+    "$(grep -c '^aws eks delete-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-gpu-worker --cli-connect-timeout 10 --cli-read-timeout 30$' "${TRACE}")"
 check "two groups: no other delete"    "2" "$(calls delete-nodegroup)"
 check "two groups: waits until both are gone" "1" "$(grep -c 'all node groups of aicr-uat-7 deleted' "${OUT}")"
 check "two groups: no warning"         "0" "$(grep -c '^::warning::' "${OUT}")"
+# Every call is bounded, so one slow request cannot hold the wait far past its deadline.
+check "two groups: every aws call carries the per-call timeouts" "0" \
+    "$(grep -vc -- ' --cli-connect-timeout 10 --cli-read-timeout 30$' "${TRACE}")"
+check "two groups: the trace is not empty" "nonzero" "$( [ -s "${TRACE}" ] && echo nonzero || echo empty)"
 
 echo "failures stay best-effort:"
 LIST_STUB="ok:aicr-uat-7-system" DELETE_RC=254 run_helper aicr-uat-7
