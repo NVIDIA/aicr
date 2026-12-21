@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -28,6 +29,7 @@ import (
 	"aicr.run/pkg/errors"
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
+	"aicr.run/recipes"
 )
 
 // Release metadata, carried as manifest annotations so the signature over the
@@ -111,9 +113,18 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 
+	source := o.dir
+	if source == "" {
+		// The catalog this build embeds, as the binary ships it: recipes.FS
+		// holds the catalog files and not the Go sources and docs beside them.
+		source = filepath.Join(work, "catalog")
+		if err = os.CopyFS(source, recipes.FS); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "copy the embedded catalog", err)
+		}
+	}
 	packaged, err := deps.pkg(ctx, oci.PackageOptions{
-		SourceDir:  o.dir,
-		OutputDir:  work,
+		SourceDir:  source,
+		OutputDir:  filepath.Join(work, "layout"),
 		Registry:   registry,
 		Repository: repository,
 		Tag:        o.tag,
@@ -160,7 +171,7 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 			MainArtifact: evattest.MainArtifactDescriptor{
 				Digest: pushed.Digest, MediaType: pushed.MediaType, Size: pushed.Size,
 			},
-			ExcludedRoots: []string{o.dir},
+			ExcludedRoots: []string{source},
 		}); err != nil {
 			return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "attach the signature")
 		}

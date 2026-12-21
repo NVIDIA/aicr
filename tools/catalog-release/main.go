@@ -16,16 +16,17 @@
 // artifact and fetches one back, verified, for the Catalog Release workflow
 // (#3925).
 //
-//	catalog-release publish -dir recipes -repository ghcr.io/nvidia/aicr/catalog \
+//	catalog-release publish -repository ghcr.io/nvidia/aicr/catalog \
 //	    -tag candidate-<run> -version v1.6.0 -aicr-versions '>=1.6.0 <1.7.0' -sign -out publish.json
 //	catalog-release fetch -reference ghcr.io/nvidia/aicr/catalog@sha256:<hex> \
 //	    -identity <regexp> -aicr-version v1.6.0 -out catalog -report report.json
 //
-// publish packages the catalog tree as the artifact the SDK's OCI catalog
-// source reads, with the release metadata as manifest annotations, pushes it,
-// and, with -sign, signs the manifest digest keylessly with the GitHub Actions
-// OIDC token and attaches the Sigstore bundle as an OCI 1.1 referrer. Signing
-// the manifest digest covers the whole tree and the annotations.
+// publish packages the catalog this build embeds, or the tree -dir names, as
+// the artifact the SDK's OCI catalog source reads, with the release metadata
+// as manifest annotations, and pushes it. With -sign it signs the manifest
+// digest keylessly with the GitHub Actions OIDC token and attaches the
+// Sigstore bundle as an OCI 1.1 referrer. Signing the manifest digest covers
+// the whole tree and the annotations.
 //
 // fetch stages the artifact by digest, refuses it unless a Sigstore bundle
 // attached to it verifies against -identity and -aicr-version is in the
@@ -59,7 +60,7 @@ func run(ctx context.Context, args []string) error {
 	case "publish":
 		var o publishOptions
 		fs := flag.NewFlagSet("publish", flag.ContinueOnError)
-		fs.StringVar(&o.dir, "dir", "recipes", "catalog tree to publish; registry.yaml at its root")
+		fs.StringVar(&o.dir, "dir", "", "catalog tree to publish, registry.yaml at its root; default: the catalog this build embeds")
 		fs.StringVar(&o.repository, "repository", "", "registry/repository to push to, such as ghcr.io/nvidia/aicr/catalog")
 		fs.StringVar(&o.tag, "tag", "", "tag to push the candidate under; promotion tags the digest later")
 		fs.StringVar(&o.version, "version", "", "catalog version (SemVer)")

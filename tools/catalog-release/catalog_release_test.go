@@ -290,3 +290,27 @@ func TestContentDigestOfTheCatalogTree(t *testing.T) {
 		t.Errorf("second digest = %q, err %v; want %q", second, err, first)
 	}
 }
+
+// Without -dir, publish packages exactly what the binary embeds: the catalog
+// files, not the Go sources and docs beside them in recipes/.
+func TestPublishEmbeddedCatalog(t *testing.T) {
+	fake := &fakePublishDeps{}
+	deps := fake.deps()
+	var sawRegistry, sawGo bool
+	pkg := deps.pkg
+	deps.pkg = func(ctx context.Context, opts oci.PackageOptions) (*oci.PackageResult, error) {
+		_, err := os.Stat(filepath.Join(opts.SourceDir, "registry.yaml"))
+		sawRegistry = err == nil
+		_, err = os.Stat(filepath.Join(opts.SourceDir, "data.go"))
+		sawGo = err == nil
+		return pkg(ctx, opts)
+	}
+	err := publish(context.Background(), publishOptions{repository: "ghcr.io/nvidia/aicr/catalog", tag: "candidate-42",
+		version: "v1.6.0", aicrVersions: ">=1.6.0 <1.7.0", out: filepath.Join(t.TempDir(), "publish.json")}, deps)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if !sawRegistry || sawGo {
+		t.Errorf("packaged tree has registry.yaml=%v data.go=%v; want the embedded catalog only", sawRegistry, sawGo)
+	}
+}
