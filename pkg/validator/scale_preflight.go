@@ -94,6 +94,7 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 	if err != nil {
 		return nil, err
 	}
+	v.announceScenarios(scenarios)
 	if !v.NoCluster {
 		return nil, ScaleRunnerAbsent()
 	}
@@ -118,13 +119,6 @@ func scaleSkipChecksUnsupported() error {
 // scenarios fully resolved. Everything it does is offline: no cluster call is
 // made, and none may be made before it returns, so an oversized, unresolvable
 // or unrunnable scenario is rejected before a Job could exist.
-//
-// A scenario that resolves is logged before the caller does any cluster work:
-// its name, definition digest, runner and each disruptive operation with the
-// namespace, kind and name it would act on. ADR-033 requires the operator to
-// see the resolved targets before the first Job, and the declaration describes
-// intended writes without restricting them, so printing them is the only
-// warning there is.
 func (v *Validator) resolveScaleScenarios(
 	ctx context.Context,
 	cat *catalog.ValidatorCatalog,
@@ -201,6 +195,18 @@ func (v *Validator) resolveScaleScenarios(
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"scale validation does not match the validator catalog:\n  - "+strings.Join(problems, "\n  - "))
 	}
+	return scenarios, nil
+}
+
+// announceScenarios prints what the run resolved, before it does any cluster
+// work. Only a run announces a scenario: PreflightScale resolves the same
+// scenarios to reject a bad one and stays silent, so a caller that preflights
+// and then runs does not print the list twice.
+//
+// ADR-033 requires the operator to see the resolved targets before the first
+// Job, and the declaration describes intended writes without restricting them,
+// so printing them is the only warning there is.
+func (v *Validator) announceScenarios(scenarios []scaleScenario) {
 	if !v.NoCluster {
 		// A live run resolves and prints its scenarios and then fails closed,
 		// because no runner ships in this build. Saying so first keeps the
@@ -212,7 +218,6 @@ func (v *Validator) resolveScaleScenarios(
 	for _, s := range scenarios {
 		s.log()
 	}
-	return scenarios, nil
 }
 
 // resolveScaleScenario resolves one well-formed entry. It returns the

@@ -541,11 +541,10 @@ func captureInfoLogs(t *testing.T, fn func()) string {
 // TestPreflightScalePrintsResolvedActionsAndDigest pins the ADR-033 rule that
 // an operator sees what a scenario will write before any Job exists: the
 // namespace, kind and name an action resolves to, not the raw target string.
-func TestPreflightScalePrintsResolvedActionsAndDigest(t *testing.T) {
+func TestScaleRunPrintsResolvedActionsAndDigest(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
-		if err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
-			t.Fatalf("PreflightScale() = %v", err)
-		}
+		_, err := scaleValidator(t).ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
 	})
 	for _, want := range []string{
 		"scale scenario selected",
@@ -560,38 +559,40 @@ func TestPreflightScalePrintsResolvedActionsAndDigest(t *testing.T) {
 		"name=alpha-controller",
 	} {
 		if !strings.Contains(logs, want) {
-			t.Errorf("preflight log lacks %q; log:\n%s", want, logs)
+			t.Errorf("run log lacks %q; log:\n%s", want, logs)
 		}
 	}
 }
 
-// TestPreflightScaleReportsTheAbsenceOfActions keeps "declares none" from
-// being reported as silence, which is indistinguishable from a scenario whose
+// TestScaleRunReportsTheAbsenceOfActions keeps "declares none" from being
+// reported as silence, which is indistinguishable from a scenario whose
 // actions were never printed.
-func TestPreflightScaleReportsTheAbsenceOfActions(t *testing.T) {
+func TestScaleRunReportsTheAbsenceOfActions(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
-		if err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("ok")); err != nil {
-			t.Fatalf("PreflightScale() = %v", err)
+		v := scaleValidator(t, WithNoCluster(true))
+		if _, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil); err != nil {
+			t.Fatalf("ValidatePhases() = %v", err)
 		}
 	})
 	if !strings.Contains(logs, "scale scenario declares no disruptive actions") {
-		t.Errorf("preflight log lacks the no-actions line; log:\n%s", logs)
+		t.Errorf("run log lacks the no-actions line; log:\n%s", logs)
 	}
 	if strings.Contains(logs, "scale scenario disruptive action") {
-		t.Errorf("preflight logged an action for a scenario that declares none; log:\n%s", logs)
+		t.Errorf("run logged an action for a scenario that declares none; log:\n%s", logs)
 	}
 }
 
-// TestPreflightScalePrintsNothingForARejectedScenario keeps a scenario that
-// failed the contract from being announced as selected: a printed block is a
+// TestScaleRunPrintsNothingForARejectedScenario keeps a scenario that failed
+// the contract from being announced as selected: a printed block is a
 // statement that the run intends to perform those writes.
-func TestPreflightScalePrintsNothingForARejectedScenario(t *testing.T) {
+func TestScaleRunPrintsNothingForARejectedScenario(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
-		err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha", "restarts-absent"))
+		_, err := scaleValidator(t).ValidatePhases(
+			t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha", "restarts-absent"), nil)
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "restarts-absent")
 	})
 	if strings.Contains(logs, "scale scenario selected") {
-		t.Errorf("preflight announced a scenario although the run was rejected; log:\n%s", logs)
+		t.Errorf("the run announced a scenario although it was rejected; log:\n%s", logs)
 	}
 }
 
@@ -672,14 +673,13 @@ func TestPreflightScaleRejectsScenariosTooLargeInAggregate(t *testing.T) {
 // precedes the plan on the live path. Without it the resolved namespaces and
 // workloads below read as writes about to happen, when the run fails closed
 // on ScaleRunnerAbsent instead.
-func TestPreflightScaleWarnsThatALiveRunExecutesNothing(t *testing.T) {
+func TestScaleRunWarnsThatALiveRunExecutesNothing(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
-		if err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
-			t.Fatalf("PreflightScale() = %v", err)
-		}
+		_, err := scaleValidator(t).ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
 	})
 	if !strings.Contains(logs, "no scale runner ships in this build") {
-		t.Errorf("live preflight lacks the runner-absent banner; log:\n%s", logs)
+		t.Errorf("live run lacks the runner-absent banner; log:\n%s", logs)
 	}
 	if banner, plan := strings.Index(logs, "no scale runner ships in this build"),
 		strings.Index(logs, "scale scenario selected"); banner > plan {
@@ -687,21 +687,21 @@ func TestPreflightScaleWarnsThatALiveRunExecutesNothing(t *testing.T) {
 	}
 }
 
-// TestPreflightScaleNoClusterOmitsTheRunnerBanner keeps the banner off the
-// path it does not describe: --no-cluster already reports every scenario
-// skipped, so warning that nothing executes would be noise.
-func TestPreflightScaleNoClusterOmitsTheRunnerBanner(t *testing.T) {
+// TestScaleRunNoClusterOmitsTheRunnerBanner keeps the banner off the path it
+// does not describe: --no-cluster already reports every scenario skipped, so
+// warning that nothing executes would be noise.
+func TestScaleRunNoClusterOmitsTheRunnerBanner(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
 		v := scaleValidator(t, WithNoCluster(true))
-		if err := v.PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha")); err != nil {
-			t.Fatalf("PreflightScale() = %v", err)
+		if _, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil); err != nil {
+			t.Fatalf("ValidatePhases() = %v", err)
 		}
 	})
 	if strings.Contains(logs, "no scale runner ships in this build") {
-		t.Errorf("--no-cluster preflight printed the runner-absent banner; log:\n%s", logs)
+		t.Errorf("--no-cluster run printed the runner-absent banner; log:\n%s", logs)
 	}
 	if !strings.Contains(logs, "scale scenario selected") {
-		t.Errorf("--no-cluster preflight did not print the plan; log:\n%s", logs)
+		t.Errorf("--no-cluster run did not print the plan; log:\n%s", logs)
 	}
 }
 
@@ -800,15 +800,16 @@ func TestResolveScaleScenarioPropagatesADeadContext(t *testing.T) {
 	}
 }
 
-// TestPreflightScaleOmitsTheBannerForARejectedScenario keeps the banner with
-// the plan it introduces: a rejected contract prints neither.
-func TestPreflightScaleOmitsTheBannerForARejectedScenario(t *testing.T) {
+// TestScaleRunOmitsTheBannerForARejectedScenario keeps the banner with the
+// plan it introduces: a rejected contract prints neither.
+func TestScaleRunOmitsTheBannerForARejectedScenario(t *testing.T) {
 	logs := captureInfoLogs(t, func() {
-		err := scaleValidator(t).PreflightScale(t.Context(), scaleRecipeInput("restarts-alpha", "restarts-absent"))
+		_, err := scaleValidator(t).ValidatePhases(
+			t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha", "restarts-absent"), nil)
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "restarts-absent")
 	})
 	if strings.Contains(logs, "no scale runner ships in this build") {
-		t.Errorf("rejected preflight announced a plan banner; log:\n%s", logs)
+		t.Errorf("a rejected run announced a plan banner; log:\n%s", logs)
 	}
 }
 
