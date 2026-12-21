@@ -108,10 +108,10 @@ reviews:
       hold waited for. 24 AICR paths present; the metrics port rename and
       tokenrequest RBAC removal do not touch AICR. Manual record, one minor
       at a time per upstream. v1.22.0 deferred: 4 days old, stricter webhook
-      validation, supports K8s 1.34+ while base allows 1.32.
+      validation, supports K8s 1.34+ while base allows 1.33.
     revisit_when: >-
       v1.22.0: AICR is on 1.21.x, a 1.22.x patch has shipped, and the base
-      K8s floor is >= 1.34 (#4597 raises it to 1.33; forced at 1.21 end of
+      K8s floor is >= 1.34 (#4604 raised it to 1.33; forced at 1.21 end of
       life, about Apr 2027)
   - component: dynamo-platform
     from: 1.6.2

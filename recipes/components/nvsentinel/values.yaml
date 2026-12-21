@@ -86,7 +86,7 @@ labeler:
     # From v1.30.0 the chart's default gpu class has a ResourceSlice source,
     # which makes the labeler start a resource.k8s.io/v1 informer and skip
     # every node reconcile until it syncs. v1 is served from Kubernetes 1.34;
-    # this recipe supports 1.32 and 1.33, where it never syncs and the labeler
+    # this recipe supports 1.33, where it never syncs and the labeler
     # stops writing kata.enabled, so syslog-health-monitor-regular, which
     # selects kata.enabled=false, sits at 0 desired (from v1.34.0
     # driver.installed comes from nvidia-labeler, which reads no

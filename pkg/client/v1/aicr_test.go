@@ -980,7 +980,7 @@ spec:
 // evaluating its resolution constraints against an observed cluster Snapshot
 // (mirroring `aicr recipe --snapshot`). A snapshot reporting K8s server
 // version v1.34.0 satisfies the strictest readiness constraint on the
-// h100-eks-training chain (">= 1.32.4"), so the OS-pinned/version-gated
+// h100-eks-training chain (">= 1.33"), so the OS-pinned/version-gated
 // overlays are NOT excluded and the resolved recipe carries ComponentRefs —
 // proving the constraint evaluator ran without error against the snapshot.
 func TestResolveRecipeFromSnapshot(t *testing.T) {
@@ -1002,7 +1002,7 @@ func TestResolveRecipeFromSnapshot(t *testing.T) {
 	}
 
 	// k8sVersionSnapshot() reports v1.34.0, which clears the
-	// h100-eks-training chain's strictest readiness constraint (">= 1.32.4").
+	// h100-eks-training chain's strictest readiness constraint (">= 1.33").
 	snap := k8sVersionSnapshot()
 
 	rec, err := c.ResolveRecipeFromSnapshot(t.Context(), aicr.WrapCriteria(crit), snap)
@@ -1896,7 +1896,7 @@ func TestLoadRecipe_HydratesAndOwns(t *testing.T) {
 	// The loaded result must be usable by ValidateState (owner-stamped,
 	// internal populated). no-cluster mode keeps the run hermetic, but
 	// the readiness pre-flight still evaluates the recipe's resolution
-	// constraints (e.g., K8s.server.version >= 1.32.4) against the
+	// constraints (e.g., K8s.server.version >= 1.33) against the
 	// snapshot — so supply a snapshot that satisfies them.
 	phases, err := client.ValidateState(t.Context(), result, k8sVersionSnapshot(),
 		aicr.WithValidationNoCluster(true))
@@ -2256,10 +2256,10 @@ func okeAddonsSnapshotWithStrategy(addonState, nnoState, legacyState, strategy s
 
 // k8sVersionSnapshot builds a minimal Snapshot whose K8s/server/version
 // reading satisfies the readiness constraints carried by the embedded
-// h100-eks-training chain (the strictest is ">= 1.32.4").
+// h100-eks-training chain (the strictest is ">= 1.33").
 func k8sVersionSnapshot() *aicr.Snapshot {
 	// v1.34.0 clears the strictest readiness constraint on the
-	// h100-eks-training chain (">= 1.32.4"). All current callers want a
+	// h100-eks-training chain (">= 1.33"). All current callers want a
 	// satisfying version, so it is a fixed constant here rather than a
 	// parameter (unparam would flag a param that never varies).
 	const version = "v1.34.0"

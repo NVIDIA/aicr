@@ -89,7 +89,7 @@ aicr query --service eks --accelerator h100 --intent training --os ubuntu \
 
 ```yaml
 - name: K8s.server.version
-  value: '>= 1.32.4'
+  value: '>= 1.33'
 - name: OS.release.ID
   value: ubuntu
 - name: OS.release.VERSION_ID
@@ -108,7 +108,7 @@ aicr query --service gke --accelerator h100 --intent training --os cos \
 
 ```yaml
 - name: K8s.server.version
-  value: '>= 1.32'
+  value: '>= 1.33'
 - name: NodeTopology.gpu-nodes.label
   remediation: The gke-default profile (the default) requires GKE's managed device
     plugin to be the sole nvidia.com/gpu advertiser, so NO GPU node may carry the
@@ -116,16 +116,15 @@ aicr query --service gke --accelerator h100 --intent training --os cos \
   value: '!gke-no-default-nvidia-gpu-device-plugin'
 ```
 
-L40S (on OKE) resolves a different component set; its K8s floor now matches the
-catalog-wide minimum (every recipe carries the DRA driver, whose chart requires
-1.32):
+L40S (on OKE) resolves a different component set; its K8s floor is the
+catalog-wide minimum, 1.33:
 
 ```shell
 aicr query --service oke --accelerator l40s --intent training --os ol \
   --selector constraints
 ```
 
-> K8s minimum relaxes from `1.32.4` to `1.32`.
+> The K8s minimum is the same `1.33`; the OKE add-on constraints are what differ.
 
 ### Component set differs by intent
 

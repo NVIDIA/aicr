@@ -1165,7 +1165,7 @@ OVERLAYS
   Applied:  base, monitoring-hpa, h100-any, eks, eks-training, h100-eks-training
 
 CONSTRAINTS
-  K8s.server.version  >= 1.32.4
+  K8s.server.version  >= 1.33
 
 COMPONENTS (15)
 NAME                           TYPE  VERSION  NAMESPACE               DEPENDS ON
@@ -1314,9 +1314,9 @@ aicr query --service eks --accelerator gb300 --intent training \
   --selector components.nodewright-customizations.values
 
 # Watch constraints tighten as you add specificity
-# Just "EKS" yields 1 constraint (K8s >= 1.32)
+# Just "EKS" yields 1 constraint (K8s >= 1.33)
 aicr query --service eks --selector constraints
-# Adding GPU, intent, and OS yields 4 constraints (K8s >= 1.32.4, Ubuntu 24.04, kernel >= 6.8)
+# Adding GPU, intent, and OS yields 4 constraints (K8s >= 1.33, Ubuntu 24.04, kernel >= 6.8)
 aicr query --service eks --accelerator h100 --intent training --os ubuntu \
   --selector constraints
 ```

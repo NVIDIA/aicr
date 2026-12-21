@@ -38,7 +38,7 @@ spec:
 
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32.4"
+      value: ">= 1.33"
 
   # The Slinky operator (CRDs + operator + cluster instance) is declared
   # inline per slurm leaf, mirroring the dynamo-platform pattern in
