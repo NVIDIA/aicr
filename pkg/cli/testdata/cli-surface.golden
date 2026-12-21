@@ -7,6 +7,7 @@
 # breaking change to a frozen v1 surface and owes the notice period in
 # RELEASE.md § Deprecation Policy.
 command aicr  aliases= hidden=false
+command aicr assess  aliases= hidden=false
 command aicr bundle  aliases= hidden=false
 command aicr diff  aliases= hidden=false
 command aicr evidence  aliases= hidden=false
@@ -32,6 +33,18 @@ command aicr validate  aliases= hidden=false
 command aicr verify  aliases= hidden=false
 flag    aicr  --debug  type=bool default=false required=false hidden=false env=AICR_DEBUG
 flag    aicr  --log-json  type=bool default=false required=false hidden=false env=AICR_LOG_JSON
+flag    aicr assess  --config  type=string default= required=false hidden=false env=
+flag    aicr assess  --data  type=string default= required=false hidden=false env=
+flag    aicr assess  --external-only  type=bool default=false required=false hidden=false env=
+flag    aicr assess  --format,-t  type=string default="yaml" required=false hidden=false env=
+flag    aicr assess  --image-platform  type=string default= required=false hidden=false env=
+flag    aicr assess  --kubeconfig,-k  type=string default= required=false hidden=false env=
+flag    aicr assess  --min-severity  type=string default="high" required=false hidden=false env=
+flag    aicr assess  --offline  type=bool default=false required=false hidden=false env=
+flag    aicr assess  --output,-o  type=string default= required=false hidden=false env=
+flag    aicr assess  --recipe,-r  type=string default= required=true hidden=false env=
+flag    aicr assess  --scan-results  type=string default= required=false hidden=false env=
+flag    aicr assess  --with  type= default= required=false hidden=false env=
 flag    aicr bundle  --accelerated-node-selector  type=string default= required=false hidden=false env=
 flag    aicr bundle  --accelerated-node-toleration  type=string default= required=false hidden=false env=
 flag    aicr bundle  --app-name  type=string default= required=false hidden=false env=

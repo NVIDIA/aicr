@@ -21,6 +21,7 @@ This is a **different axis** from the per-recipe **Coverage** column in the reci
 
 | Item | Exercised by | Hardware | Cadence | Status | Notes |
 |------|--------------|----------|---------|--------|-------|
+| `assess` | — | — | — | not-yet-covered | — |
 | `bundle` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
 | `diff` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `evidence digest` | — | — | — | not-yet-covered | — |

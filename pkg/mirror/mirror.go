@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 )
 
@@ -97,6 +99,46 @@ type ComponentImages struct {
 	// one means Images may be incomplete or may name an image at a reference
 	// other than the one deployed, such as a chart that failed to render.
 	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	// Uses records, for each entry of Images, where discovery found it. It is
+	// not part of mirror list's output.
+	Uses map[string][]ImageUse `json:"-" yaml:"-"`
+}
+
+// Where discovery found an image: a chart render, a manifest file, a
+// declaration of the images an operator launches, or a driver an operator
+// builds on each node.
+const (
+	SourceChart    = "chart"
+	SourceManifest = "manifest"
+	SourceDeclared = "declared"
+	SourceDriver   = "driver"
+)
+
+// ImageUse is one place discovery found an image. For a chart or manifest
+// source, the embedded bom.ImageUse names the document that references it.
+type ImageUse struct {
+	Source string
+	bom.ImageUse
+}
+
+// addUses records source as a use of each of images, with the documents usage
+// names for it, if any.
+func (ci *ComponentImages) addUses(source string, images []string, usage map[string][]bom.ImageUse) {
+	if ci.Uses == nil {
+		ci.Uses = map[string][]ImageUse{}
+	}
+	for _, img := range images {
+		docs := usage[img]
+		if len(docs) == 0 {
+			docs = []bom.ImageUse{{}}
+		}
+		for _, doc := range docs {
+			use := ImageUse{Source: source, ImageUse: doc}
+			if !slices.Contains(ci.Uses[img], use) {
+				ci.Uses[img] = append(ci.Uses[img], use)
+			}
+		}
+	}
 }
 
 // MirrorListMetadata carries recipe provenance.

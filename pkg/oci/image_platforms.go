@@ -32,9 +32,9 @@ import (
 type ImagePlatform struct {
 	// Platform is os/architecture, with /variant when the image names one,
 	// such as linux/arm64/v8.
-	Platform string
+	Platform string `json:"platform" yaml:"platform"`
 	// Digest is the digest of that platform's image manifest.
-	Digest string
+	Digest string `json:"digest" yaml:"digest"`
 }
 
 // Platforms returns the platforms of the manifest that ref pins by digest,
