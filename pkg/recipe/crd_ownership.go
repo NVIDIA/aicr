@@ -15,7 +15,6 @@
 package recipe
 
 import (
-	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -27,6 +26,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
+	"aicr.run/pkg/manifest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -183,14 +183,35 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 	return nil
 }
 
+// ManifestRender renders the manifest files a component installs in one
+// release, its pre-manifest files when pre is set. files maps each file the
+// recipe lists to its content, and the result maps each file that deploys to
+// its rendered output; a file the result leaves out installs nothing. An
+// error coded ErrCodeInvalidRequest says what the files install cannot be
+// known, and any other error is a failure.
+type ManifestRender func(ref *ComponentRef, pre bool, values map[string]any,
+	files map[string][]byte) (map[string][]byte, error)
+
 // ManifestCRDs returns the CustomResourceDefinitions each enabled component
 // installs from its manifest files, in component order, leaving out the
-// components that install none. It reads what ValidateCRDOwnership reads.
+// components that install none. It reads the files ValidateCRDOwnership reads
+// and renders them with the component's effective values through render, so
+// it predicts what a bundle built without --set installs: a template block the
+// values turn off installs nothing, and a templated name is the one the values
+// give. A nil render renders each file on its own as the local deployers do
+// (ManifestRenderInput).
 //
-// A manifest file the data does not hold, or one ManifestCRDNames cannot read,
-// is an error here, where ValidateCRDOwnership skips it: a listing without
-// that file's CRDs would pass for a complete one.
-func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCRDs, error) {
+// A manifest file the data does not hold, files that do not render, and a
+// rendered CRD without a name leave the CRDs of that release not all known,
+// which the entry's PreUnknown or PostUnknown says, naming the first such
+// file in listed order, where ValidateCRDOwnership skips the file: a listing
+// without that file's CRDs would pass for a complete one. Pre or Post then
+// lists the CRDs known all the same: with a nil render those of every other
+// file, each rendered on its own; with render, which renders the release's
+// files together, those of the other files when it renders, else those of
+// the files with no template action (manifest.StaticCRDNames). Values that
+// cannot be resolved and a failed read are errors.
+func (r *RecipeResult) ManifestCRDs(ctx context.Context, render ManifestRender) ([]inventory.ManifestCRDs, error) {
 	if r == nil {
 		return nil, nil
 	}
@@ -204,54 +225,158 @@ func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCR
 		if !ref.IsEnabled() {
 			continue
 		}
-		pre, err := crdNamesIn(ctx, provider, ref.Name, ref.PreManifestFiles)
+		if len(ref.PreManifestFiles)+len(ref.ManifestFiles) == 0 {
+			continue
+		}
+		values, err := GetComponentValuesWithContext(ctx, provider, ref)
+		if err != nil {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				"failed to resolve the values of component "+ref.Name)
+		}
+		pre, preUnknown, err := renderedCRDNames(ctx, provider, ref, true, values, render)
 		if err != nil {
 			return nil, err
 		}
-		post, err := crdNamesIn(ctx, provider, ref.Name, ref.ManifestFiles)
+		post, postUnknown, err := renderedCRDNames(ctx, provider, ref, false, values, render)
 		if err != nil {
 			return nil, err
 		}
-		if len(pre)+len(post) == 0 {
+		// A read or render the caller abandoned answers nothing, whatever it
+		// returned.
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+		}
+		if len(pre)+len(post) == 0 && preUnknown == "" && postUnknown == "" {
 			continue
 		}
 		out = append(out, inventory.ManifestCRDs{
 			Component: ref.Name,
 			Namespace: ref.Namespace,
 			// The rule the bundle writer splits a component's folders on.
-			WithChart: ref.Source != "" && ref.Tag == "" && ref.Path == "",
-			ChartOnly: ref.Chart != "" && ref.Source == "",
-			Pre:       pre,
-			Post:      post,
+			WithChart:   ref.Source != "" && ref.Tag == "" && ref.Path == "",
+			ChartOnly:   ref.Chart != "" && ref.Source == "",
+			Pre:         pre,
+			Post:        post,
+			PreUnknown:  preUnknown,
+			PostUnknown: postUnknown,
 		})
 	}
 	return out, nil
 }
 
-// crdNamesIn returns the CRD names in component's files, in file order.
-func crdNamesIn(ctx context.Context, provider DataProvider, component string, files []string) ([]string, error) {
-	var out []string
-	for _, file := range files {
+// renderedCRDNames returns the CRD names the pre- or post-manifest files of
+// ref install once rendered, by render or, when it is nil, each file on its
+// own, in the order the recipe lists them. A reason they cannot all be known
+// comes second, with the names known all the same.
+func renderedCRDNames(ctx context.Context, provider DataProvider, ref *ComponentRef, pre bool,
+	values map[string]any, render ManifestRender) ([]string, string, error) {
+
+	listed := ref.ManifestFiles
+	if pre {
+		listed = ref.PreManifestFiles
+	}
+	if len(listed) == 0 {
+		return nil, "", nil
+	}
+	files := make(map[string][]byte, len(listed))
+	for _, file := range listed {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+			return nil, "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
 		}
 		data, found, err := readManifest(ctx, provider, file)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if !found {
-			return nil, errors.NewWithContext(errors.ErrCodeNotFound,
-				fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read against, "+
-					"so the CRDs it installs are unknown", file, component),
-				map[string]any{ctxKeyFile: file})
+		if found {
+			files[file] = data
 		}
-		names, err := ManifestCRDNames(data, file)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, names...)
 	}
-	return out, nil
+	if render == nil {
+		return eachManifestCRDNames(ref, listed, files, values)
+	}
+	for _, file := range listed {
+		if _, held := files[file]; !held {
+			// Rendering the release without the file could render the others
+			// differently.
+			return manifest.StaticCRDNames(listed, files), missingManifest(file, ref.Name), nil
+		}
+	}
+	rendered, err := render(ref, pre, values, files)
+	if err != nil {
+		var structured *errors.StructuredError
+		if ctx.Err() == nil && stderrors.As(err, &structured) && structured.Code == errors.ErrCodeInvalidRequest {
+			return manifest.StaticCRDNames(listed, files), errors.Text(structured), nil
+		}
+		return nil, "", errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to render the manifest files of component "+ref.Name)
+	}
+	var names []string
+	var unknown string
+	for _, file := range listed {
+		data, deployed := rendered[file]
+		if !deployed {
+			continue
+		}
+		found, err := manifest.CRDNames(data)
+		if err != nil {
+			if unknown == "" {
+				unknown = unreadableCRDs(file, ref.Name, err)
+			}
+			continue
+		}
+		names = append(names, found...)
+	}
+	return names, unknown, nil
+}
+
+// eachManifestCRDNames renders each of files on its own, as the local
+// deployers do, so a file that fails leaves the others as they are. The
+// reason names the first file in listed order whose CRDs cannot be known.
+func eachManifestCRDNames(ref *ComponentRef, listed []string, files map[string][]byte,
+	values map[string]any) ([]string, string, error) {
+
+	input := ref.ManifestRenderInput(values)
+	var names []string
+	var unknown string
+	for _, file := range listed {
+		data, held := files[file]
+		if !held {
+			if unknown == "" {
+				unknown = missingManifest(file, ref.Name)
+			}
+			continue
+		}
+		rendered, err := manifest.Render(data, input)
+		if err != nil {
+			if unknown == "" {
+				unknown = fmt.Sprintf("manifest file %s of component %s does not render with its values, "+
+					"so the CRDs it installs are unknown: %s", file, ref.Name, errors.Text(err))
+			}
+			continue
+		}
+		found, err := manifest.CRDNames(rendered)
+		if err != nil {
+			if unknown == "" {
+				unknown = unreadableCRDs(file, ref.Name, err)
+			}
+			continue
+		}
+		names = append(names, found...)
+	}
+	return names, unknown, nil
+}
+
+// missingManifest is the reason a manifest file the data does not hold gives.
+func missingManifest(file, component string) string {
+	return fmt.Sprintf("manifest file %s of component %s is not in the data this recipe is read against, "+
+		"so the CRDs it installs are unknown", file, component)
+}
+
+// unreadableCRDs is the reason a rendered file whose CRDs cannot be read
+// gives.
+func unreadableCRDs(file, component string, err error) string {
+	return fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+		file, component, errors.Text(err))
 }
 
 // readManifest reads a manifest file. found is false, with no data, for a
@@ -268,21 +393,6 @@ func readManifest(ctx context.Context, provider DataProvider, file string) (data
 			"failed to read manifest file "+file)
 	}
 	return data, true, nil
-}
-
-// ManifestCRDNames returns the metadata.name of every CustomResourceDefinition
-// document in the manifest data, which file names in an error. A file that
-// holds a template action and names the CRD kind is an error: it is rendered
-// later, from values the file does not hold, so its bytes are no proof of
-// which CRDs it installs.
-func ManifestCRDNames(data []byte, file string) ([]string, error) {
-	if bytes.Contains(data, []byte("{{")) && bytes.Contains(data, []byte(crdKind)) {
-		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("manifest file %s names a CustomResourceDefinition and holds template actions, so "+
-				"which CRDs it installs is not known until it renders", file),
-			map[string]any{ctxKeyFile: file})
-	}
-	return scanCRDNames(data, file)
 }
 
 // scanCRDNames returns the metadata.name of every CustomResourceDefinition

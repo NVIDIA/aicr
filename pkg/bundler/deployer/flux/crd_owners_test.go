@@ -46,13 +46,13 @@ func TestCRDOwnersNameTheReleaseFluxEmits(t *testing.T) {
 			ref.Type, ref.Namespace, ref.ManifestFiles = recipe.ComponentTypeHelm, "target", []string{"post.yaml"}
 			result := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}}
 			result.BindDataProvider(providertest.NewMap(files))
-			comps, err := result.ManifestCRDs(context.Background())
+			comps, err := result.ManifestCRDs(context.Background(), nil)
 			if err != nil {
 				t.Fatalf("ManifestCRDs() error = %v", err)
 			}
-			owners, ok := inventory.CRDOwners(inventory.DeployerFlux, comps)
-			if !ok || len(owners) != 1 {
-				t.Fatalf("CRDOwners() = %+v, %v, want one owner", owners, ok)
+			owners, unknown, ok := inventory.CRDOwners(inventory.DeployerFlux, comps)
+			if !ok || len(owners) != 1 || unknown != nil {
+				t.Fatalf("CRDOwners() = %+v, %+v, %v, want one owner", owners, unknown, ok)
 			}
 
 			emitted := terminalReleaseNameFor(ref, map[string]map[string][]byte{ref.Name: files})

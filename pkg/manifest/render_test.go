@@ -63,6 +63,13 @@ func TestRender(t *testing.T) {
 			wantSub: "helm.sh/chart: gpu-operator-pre-0.1.0_09d01b0b4d7d",
 		},
 		{
+			name:    "root values replace the values nested under the component name",
+			content: "{{ .Values.installCRDs }}|{{ .Values.mycomp }}",
+			input: RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"},
+				RootValues: map[string]any{"installCRDs": true}},
+			wantSub: "true|<no value>",
+		},
+		{
 			name:    "toYaml function",
 			content: "config: {{ toYaml .Values.mycomp }}",
 			input:   RenderInput{ComponentName: "mycomp", Values: map[string]any{"key": "value"}},
@@ -402,6 +409,32 @@ func TestRenderFail(t *testing.T) {
 	}
 	if IsFail(nil) {
 		t.Error("IsFail(nil) = true, want false")
+	}
+}
+
+func TestRenderRootValues(t *testing.T) {
+	const tmpl = `{{ if .Values }}set{{ else }}empty{{ end }}`
+	tests := []struct {
+		name   string
+		values map[string]any
+		root   map[string]any
+		want   string
+	}{
+		{name: "empty values keep the component key", want: "set"},
+		{name: "empty root values replace the values", values: map[string]any{"on": true},
+			root: map[string]any{}, want: "empty"},
+		{name: "root values used as .Values", root: map[string]any{"on": true}, want: "set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render([]byte(tmpl), RenderInput{ComponentName: "c", Values: tt.values, RootValues: tt.root})
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("Render() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

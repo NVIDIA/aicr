@@ -146,12 +146,12 @@ func NormalizeVersion(v string) string {
 }
 
 // NormalizeVersionWithDefault removes the 'v' prefix and defaults empty
-// strings to "0.1.0". Use this for Helm chart metadata where a version
-// is always required.
+// strings to defaults.UnversionedChartVersion. Use this for Helm chart
+// metadata where a version is always required.
 func NormalizeVersionWithDefault(v string) string {
 	v = strings.TrimPrefix(v, "v")
 	if v == "" {
-		return "0.1.0"
+		return defaults.UnversionedChartVersion
 	}
 	return v
 }
