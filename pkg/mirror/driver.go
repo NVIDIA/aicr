@@ -45,7 +45,7 @@ func DriverTargetForRecipe(rec *recipe.RecipeResult) (bom.DriverTarget, []string
 	target.OSVersion, note = exactConstraint(rec.Constraints, osVersionConstraintName)
 	notes = appendNonEmpty(notes, note)
 	if rec.Criteria != nil {
-		target.Arch = architectureForAccelerator(rec.Criteria.Accelerator)
+		target.Arch = ArchitectureForAccelerator(rec.Criteria.Accelerator)
 	}
 	return target, notes
 }
@@ -77,10 +77,10 @@ func appendNonEmpty(notes []string, note string) []string {
 	return append(notes, note)
 }
 
-// architectureForAccelerator maps an accelerator criterion to the CPU
+// ArchitectureForAccelerator maps an accelerator criterion to the CPU
 // architecture of its nodes: Grace-based platforms are arm64, the rest are
 // amd64. It returns "" for any or an unrecognized accelerator.
-func architectureForAccelerator(a recipe.CriteriaAcceleratorType) string {
+func ArchitectureForAccelerator(a recipe.CriteriaAcceleratorType) string {
 	switch a {
 	case recipe.CriteriaAcceleratorGB10, recipe.CriteriaAcceleratorGB200,
 		recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72,
