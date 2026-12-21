@@ -517,6 +517,20 @@ component, gathering values-path, lockstep-family, BOM, CRD/upgrade-record,
 and Kubernetes-compatibility evidence. The skill only recommends — the
 registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
 
+## Recipe Image Scan (pilot)
+
+`Recipe Image Scan (pilot)` (`.github/workflows/recipe-image-scan.yaml`) scans every image three pilot recipes deploy and matches the results back to each recipe with [`aicr assess`](../user/cli-reference.md#aicr-assess). The recipes are `h100-eks-ubuntu-training`, `gb300-eks-ubuntu-training-kubeflow` and `h100-gke-cos-inference-dynamo` ([#1473](https://github.com/NVIDIA/aicr/issues/1473)). It runs only on manual dispatch and posts nothing to Slack. The pilot exists to measure the manifests scanned, run time, registry traffic and finding volume before anyone chooses a cadence or a notification threshold. The `Weekly Image Vulnerability Scan` is unchanged.
+
+The workflow has three jobs:
+
+1. **Inventory.** It resolves each recipe and runs `aicr assess` without scans. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
+2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
+3. **Assess.** It runs `aicr assess --scan-results` for each recipe, against that recipe's own scans, and writes a summary table of coverage and unsuppressed finding counts.
+
+The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
+
+Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The pilot writes no VEX and caches no scans: every run scans every planned manifest.
+
 ## PR Approval Reminder
 
 The repository requires a maintainer to approve CI for every pull request from

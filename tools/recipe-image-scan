@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Plans, shards and summarizes the Recipe Image Scan workflow (#1473).
+#
+#   recipe-image-scan plan <inventory-dir> <plan-file>
+#   recipe-image-scan scan <plan-file> <shard> <shards> <out-dir>
+#   recipe-image-scan select <plan-file> <recipe> <scans-dir> <out-dir>
+#   recipe-image-scan summary <reports-dir> [failures-file...]
+#
+# plan reads every <recipe>.json ImageAssessment in inventory-dir, as
+# `aicr assess --format json` writes it, and writes one JSON line per manifest
+# to scan: each published platform a recipe needs, scanned once however many
+# recipes deploy it. An image whose platforms were not listed is planned at each
+# required platform. An image without a digest is not planned: its report says
+# why.
+#
+# scan runs grype over every line whose index modulo shards is shard, pinning
+# the image index digest and the platform, and records a failed scan in
+# <out-dir>/failures.txt instead of stopping. SCAN_TIMEOUT bounds one scan in
+# seconds (default 1200).
+#
+# select copies the results of a recipe's own manifests, so its report does not
+# list every other recipe's scans as unmatched.
+#
+# summary prints a Markdown table of the reports' coverage and unsuppressed
+# finding counts, then the failed scans.
+set -euo pipefail
+
+die() {
+    echo "recipe-image-scan: $*" >&2
+    exit 2
+}
+
+plan() {
+    local inventory_dir=$1 plan_file=$2
+    local files=("${inventory_dir}"/*.json)
+    [[ -e "${files[0]}" ]] || die "no inventory in ${inventory_dir}"
+    for f in "${files[@]}"; do
+        jq -c --arg recipe "$(basename "${f}" .json)" '
+            def satisfies($p; $want): $p == $want or ($p | startswith($want + "/"));
+            .images[]?
+            | select((.digest // "") != "")
+            | (.reference | sub("@.*$"; "") | sub(":[^/:]+$"; "")) as $repo
+            | . as $img
+            | if .platforms == null then
+                  (.requiredPlatforms // [])[] | {platform: ., manifest: ""}
+              else
+                  .platforms[]
+                  | select(.platform as $p | any($img.requiredPlatforms[]?; satisfies($p; .)))
+                  | {platform: .platform, manifest: .digest}
+              end
+            | {repository: $repo, digest: $img.digest, platform, manifest, recipe: $recipe}' "${f}"
+    done | jq -s -c '
+        group_by(if .manifest != "" then .manifest else "\(.repository)@\(.digest) \(.platform)" end)[]
+        | (.[0] | del(.recipe)) + {recipes: (map(.recipe) | unique)}
+        | . + {file: ((.repository | gsub("[^A-Za-z0-9._-]"; "_"))
+                      + "_" + (.digest | sub("^sha256:"; "") | .[0:12])
+                      + "_" + (.platform | gsub("/"; "-")) + ".json")}' >"${plan_file}"
+}
+
+scan() {
+    local plan_file=$1 shard=$2 shards=$3 out_dir=$4
+    [[ "${shards}" =~ ^[1-9][0-9]*$ && "${shard}" =~ ^[0-9]+$ && "${shard}" -lt "${shards}" ]] ||
+        die "shard ${shard} of ${shards} is not a valid shard"
+    mkdir -p "${out_dir}"
+    local index=0 line repository digest platform file status
+    while IFS= read -r line; do
+        if (( index++ % shards != shard )); then
+            continue
+        fi
+        repository=$(jq -r '.repository' <<<"${line}")
+        digest=$(jq -r '.digest' <<<"${line}")
+        platform=$(jq -r '.platform' <<<"${line}")
+        file=$(jq -r '.file' <<<"${line}")
+        echo "scanning ${repository}@${digest} ${platform}"
+        status=0
+        timeout "${SCAN_TIMEOUT:-1200}" grype "registry:${repository}@${digest}" --platform "${platform}" \
+            -o json --file "${out_dir}/${file}" -q || status=$?
+        if (( status != 0 )); then
+            rm -f "${out_dir}/${file}"
+            echo "${repository}@${digest} ${platform}: grype exited ${status}" >>"${out_dir}/failures.txt"
+        fi
+    done <"${plan_file}"
+}
+
+select_recipe() {
+    local plan_file=$1 recipe=$2 scans_dir=$3 out_dir=$4
+    mkdir -p "${out_dir}"
+    local file
+    while IFS= read -r file; do
+        if [[ -f "${scans_dir}/${file}" ]]; then
+            cp "${scans_dir}/${file}" "${out_dir}/${file}"
+        fi
+    done < <(jq -r --arg r "${recipe}" 'select(.recipes | index($r)) | .file' "${plan_file}")
+}
+
+summary() {
+    local reports_dir=$1
+    shift
+    echo "| Recipe | Images | Digests | Unresolved | Missing platforms | Unscanned platforms | Scans | Critical | High | Medium |"
+    echo "|---|---|---|---|---|---|---|---|---|---|"
+    local f
+    for f in "${reports_dir}"/*.json; do
+        [[ -e "${f}" ]] || continue
+        jq -r --arg recipe "$(basename "${f}" .json)" '
+            [.images[]?.scans[]?.counts // {}] as $counts
+            | def total($s): [$counts[][$s] // 0] | add // 0;
+            "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(total("Critical")) | \(total("High")) | \(total("Medium")) |"' "${f}"
+    done
+    local failures
+    failures=$(cat "$@" 2>/dev/null || true)
+    if [[ -n "${failures}" ]]; then
+        echo
+        echo "Failed scans (the image platform counts as unscanned):"
+        echo
+        sed 's/^/- /' <<<"${failures}"
+    fi
+}
+
+command -v jq >/dev/null 2>&1 || die "jq is required"
+case "${1:-}" in
+    plan) [[ $# -eq 3 ]] || die "usage: plan <inventory-dir> <plan-file>"; plan "$2" "$3" ;;
+    scan) [[ $# -eq 5 ]] || die "usage: scan <plan-file> <shard> <shards> <out-dir>"; scan "$2" "$3" "$4" "$5" ;;
+    select) [[ $# -eq 5 ]] || die "usage: select <plan-file> <recipe> <scans-dir> <out-dir>"; select_recipe "$2" "$3" "$4" "$5" ;;
+    summary) [[ $# -ge 2 ]] || die "usage: summary <reports-dir> [failures-file...]"; shift; summary "$@" ;;
+    *) die "usage: recipe-image-scan plan|scan|select|summary ..." ;;
+esac

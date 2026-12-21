@@ -1,0 +1,198 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe Image Scan pilot (#1473). Scans every image the pilot recipes deploy,
+# as `aicr assess` resolves them, and matches the results back to each recipe.
+#
+# 1. inventory: resolve each pilot recipe and run `aicr assess` without scans,
+#    which lists every image with its digest, the platforms the recipe needs and
+#    the platforms each digest publishes. tools/recipe-image-scan plans one scan
+#    per distinct platform manifest across the recipes.
+# 2. scan: a fixed number of shards run grype over the plan. A matrix of one
+#    job per image would pass the 256-job limit; a failed scan is recorded and
+#    the image platform counts as unscanned.
+# 3. assess: run `aicr assess --scan-results` per recipe and summarize coverage
+#    and finding counts.
+#
+# Manual dispatch only, with no Slack and no VEX output, until the pilot's
+# numbers (manifests, run time, registry traffic, finding volume) set the
+# cadence and notification thresholds. Registries are read anonymously: an
+# image in a private registry, such as the EKS EFA plugin in ECR, is reported
+# unresolved. The Weekly Image Vulnerability Scan is unchanged.
+name: Recipe Image Scan (pilot)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: Inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+      - name: Build aicr
+        run: bash .github/actions/aicr-build/build-cli.sh
+      - name: Resolve the pilot recipes and list their images
+        run: |
+          set -euo pipefail
+          mkdir -p recipes inventory
+          # name|criteria flags. Keep each name a leaf overlay's file name.
+          while IFS='|' read -r name criteria; do
+            # shellcheck disable=SC2086 # criteria is a fixed list of flags
+            ./dist/aicr recipe ${criteria} --output "recipes/${name}.yaml"
+            status=0
+            ./dist/aicr assess --recipe "recipes/${name}.yaml" --format json \
+              --output "inventory/${name}.json" || status=$?
+            # 6 is an incomplete assessment, which an inventory without scans
+            # always is; the report says what is missing.
+            if (( status != 0 && status != 6 )); then
+              echo "::error::aicr assess failed for ${name} (exit ${status})"
+              exit "${status}"
+            fi
+          done <<'EOF'
+          h100-eks-ubuntu-training|--service eks --accelerator h100 --intent training --os ubuntu
+          gb300-eks-ubuntu-training-kubeflow|--service eks --accelerator gb300 --intent training --os ubuntu --platform kubeflow
+          h100-gke-cos-inference-dynamo|--service gke --accelerator h100 --intent inference --os cos --platform dynamo
+          EOF
+          bash tools/recipe-image-scan plan inventory plan.jsonl
+          echo "Planned $(wc -l <plan.jsonl) platform manifests"
+      - name: Upload the inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: recipe-image-inventory
+          path: |
+            recipes/
+            inventory/
+            plan.jsonl
+          retention-days: 30
+
+  scan:
+    name: Scan (shard ${{ matrix.shard }})
+    needs: inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Install grype
+        uses: ./.github/actions/setup-build-tools
+        with:
+          install_grype: 'true'
+          grype_version: ${{ steps.versions.outputs.grype }}
+          grype_sha256: ${{ steps.versions.outputs.grype_sha256_linux_amd64 }}
+      - name: Download the inventory
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: recipe-image-inventory
+      - name: Scan this shard's platform manifests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: bash tools/recipe-image-scan scan plan.jsonl "${SHARD}" 12 scans
+      - name: Upload the scan results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: recipe-image-scans-${{ matrix.shard }}
+          path: scans/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  assess:
+    name: Assess
+    needs: [inventory, scan]
+    if: ${{ !cancelled() && needs.inventory.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+      - name: Build aicr
+        run: bash .github/actions/aicr-build/build-cli.sh
+      - name: Download the inventory
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: recipe-image-inventory
+      - name: Download the scan results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: recipe-image-scans-*
+          path: shards
+      - name: Match the scans to each recipe
+        run: |
+          set -euo pipefail
+          mkdir -p scans reports
+          find shards -name '*.json' -exec cp {} scans/ \;
+          for recipe in recipes/*.yaml; do
+            name=$(basename "${recipe}" .yaml)
+            bash tools/recipe-image-scan select plan.jsonl "${name}" scans "scans-${name}"
+            status=0
+            ./dist/aicr assess --recipe "${recipe}" --scan-results "scans-${name}" --format json \
+              --output "reports/${name}.json" || status=$?
+            if (( status != 0 && status != 6 )); then
+              echo "::error::aicr assess failed for ${name} (exit ${status})"
+              exit "${status}"
+            fi
+          done
+          {
+            echo "## Recipe image scan (pilot)"
+            echo
+            echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find recipes -name "*.yaml" | wc -l) recipes."
+            echo "Finding counts are unsuppressed, summed over the matched scans."
+            echo
+            mapfile -t failures < <(find shards -name failures.txt)
+            bash tools/recipe-image-scan summary reports "${failures[@]}"
+          } >>"${GITHUB_STEP_SUMMARY}"
+      - name: Upload the reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: recipe-image-assessments
+          path: reports/
+          retention-days: 30
