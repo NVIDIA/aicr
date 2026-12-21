@@ -62,7 +62,7 @@ case "\${op}" in
             echo "An error occurred (ThrottlingException): Rate exceeded" >&2; exit 254
         fi
         [ "\${DESCRIBE_LIVE:-1}" = forever ] && exit 0
-        n="\$(grep -c "describe-nodegroup .*--nodegroup-name \${ng} " "${TRACE}")"
+        n="\$(grep -cE "describe-nodegroup .*--nodegroup-name \${ng}( |\\\$)" "${TRACE}")"
         [ "\${n}" -le "\${DESCRIBE_LIVE:-1}" ] && exit 0
         echo "An error occurred (ResourceNotFoundException)" >&2; exit 254 ;;
 esac
@@ -88,6 +88,7 @@ run_helper() {
     (
         PATH="${STUB_DIR}:${PATH}"
         export AWS_REGION=us-east-2 NODEGROUP_POLL_INTERVAL=0
+        [ "${NO_REGION:-}" = 1 ] && unset AWS_REGION
         export NODEGROUP_DELETE_TIMEOUT="${TIMEOUT:-600}"
         bash "${HELPER}" "$@" >"${OUT}" 2>&1
     )
@@ -105,12 +106,16 @@ for bad in "aicr-uat-*" "aicr uat" "-aicr" "aicr'uat"; do
     check "invalid name '${bad}' makes no aws call" "0" "$(grep -c . "${TRACE}")"
 done
 
+NO_REGION=1 LIST_STUB=error run_helper aicr-uat-7
+check "unset AWS_REGION exits nonzero"           "nonzero" "$( [ "${RC}" -ne 0 ] && echo nonzero || echo zero)"
+check "unset AWS_REGION makes no aws call"       "0" "$(grep -c . "${TRACE}")"
+
 echo "nothing to delete:"
 LIST_STUB=error run_helper aicr-uat-7
 check "cluster gone: exits 0"          "0" "${RC}"
 check "cluster gone: no delete call"   "0" "$(calls delete-nodegroup)"
-check "cluster gone: lists this cluster in its region" "1" \
-    "$(grep -c '^aws eks list-nodegroups --region us-east-2 --cluster-name aicr-uat-7 ' "${TRACE}")"
+check "cluster gone: lists this cluster in its region, as text" "1" \
+    "$(grep -cx 'aws eks list-nodegroups --region us-east-2 --cluster-name aicr-uat-7 --query nodegroups --output text --cli-connect-timeout 10 --cli-read-timeout 30' "${TRACE}")"
 LIST_STUB=none run_helper aicr-uat-7
 check "no node groups: exits 0"        "0" "${RC}"
 check "no node groups: no delete call" "0" "$(calls delete-nodegroup)"
@@ -126,6 +131,14 @@ check "two groups: deletes the system group" "1" \
 check "two groups: deletes the gpu group" "1" \
     "$(grep -c '^aws eks delete-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-gpu-worker --cli-connect-timeout 10 --cli-read-timeout 30$' "${TRACE}")"
 check "two groups: no other delete"    "2" "$(calls delete-nodegroup)"
+check "two groups: lists this cluster in its region, as text" "1" \
+    "$(grep -cx 'aws eks list-nodegroups --region us-east-2 --cluster-name aicr-uat-7 --query nodegroups --output text --cli-connect-timeout 10 --cli-read-timeout 30' "${TRACE}")"
+for ng in aicr-uat-7-system aicr-uat-7-gpu-worker; do
+    check "two groups: describes ${ng} on this cluster in its region" "nonzero" \
+        "$( grep -qx "aws eks describe-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name ${ng} --cli-connect-timeout 10 --cli-read-timeout 30" "${TRACE}" && echo nonzero || echo zero)"
+done
+check "two groups: every describe is one of those exact lines" "0" \
+    "$(grep '^aws eks describe-nodegroup ' "${TRACE}" | grep -vcxE 'aws eks describe-nodegroup --region us-east-2 --cluster-name aicr-uat-7 --nodegroup-name aicr-uat-7-(system|gpu-worker) --cli-connect-timeout 10 --cli-read-timeout 30')"
 check "two groups: waits until both are gone" "1" "$(grep -c 'all node groups of aicr-uat-7 deleted' "${OUT}")"
 check "two groups: no warning"         "0" "$(grep -c '^::warning::' "${OUT}")"
 # Every call is bounded, so one slow request cannot hold the wait far past its deadline.
