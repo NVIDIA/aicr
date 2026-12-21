@@ -44,7 +44,10 @@ Update it in Step 5.
 entry with a `problem`, or an artifact from before the array existed, has no
 `lines` to compare: keep the recorded prerelease lines, and say in the review
 that the prerelease check did not run, rather than reading their absence as a
-change. A chart in `withheld[]` has no `latest`; its set is
+change. When a recorded prerelease verdict's chart has no `prerelease[]` entry
+at all, the report alone cannot say why, since `current[]` names components
+without versions: read the pin from `recipes/registry.yaml` at the report's
+`commit` before changing the record. A chart in `withheld[]` has no `latest`; its set is
 `current` plus `predating[]`.
 A verdict keyed on the version pair alone goes stale silently, because a new
 candidate can appear while `current` and `latest` both stay put: `kai-scheduler`
@@ -258,12 +261,13 @@ report rather than summarizing: an entry that omits a candidate makes next
 week's run confirm a verdict that never considered it. Record a `predating[]`
 entry with a `predating` prefix (`predating major v2.2.1`) so a withheld version
 is never read back as one that was offered, and a `prerelease[]` line with a
-`prerelease` prefix (`prerelease v0.2.2-beta1`). `recommends` is only meaningful
-when the row had alternatives, predating versions or prerelease lines; omit it
-otherwise, since the single candidate is already named by `to`. A `withheld[]` row has no `latest`, so omit `to` and set
+`prerelease` prefix (`prerelease v0.2.2-beta1`). Write `recommends` whenever
+the verdict names a version other than `to`, and omit it only when the two are
+equal: a recommendation the report never listed, such as an earlier minor, is
+still the verdict. A `withheld[]` row has no `latest`, so omit `to` and set
 `recommends` to the predating version the verdict names, if any. A verdict on a
-prerelease line always sets `recommends` to that exact version, and omits `to`
-when Renovate reported the pin current.
+prerelease line sets `recommends` to that exact version, and omits `to` when
+Renovate reported the pin current.
 
 ## Gotchas
 

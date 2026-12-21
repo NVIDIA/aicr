@@ -21,7 +21,7 @@
 #       - minor v1.23.0
 #       - patch v1.20.3
 #       - predating major v2.0.0
-#     recommends: v1.20.3    # omit when the row had no alternatives, predating versions or prerelease lines
+#     recommends: v1.20.3    # omit only when it equals `to`
 #     verdict: hold          # take | hold | defer
 #     reviewed: 2026-09-21
 #     reason: CRD migration needs an ADR-021 record first

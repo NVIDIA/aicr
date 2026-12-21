@@ -103,8 +103,7 @@ func cell(s string) string {
 func SummaryMarkdown(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Registry chart drift\n\n%s\n", headline(r))
-	if !needsReview(r.Summary) {
-		writePrerelease(&b, r.Prerelease)
+	if !needsReview(r.Summary) && len(r.Prerelease) == 0 {
 		return b.String()
 	}
 	b.WriteString("\nReview with `/aicr-reviewing-component-drift` (Codex: `$aicr-reviewing-component-drift`). " +
@@ -142,8 +141,8 @@ func SummaryMarkdown(r Report) string {
 	return b.String()
 }
 
-// writePrerelease lists newer prerelease lines whether or not anything needs
-// review: Renovate never raises them, so this table is where they surface.
+// writePrerelease lists newer prerelease lines. Renovate never raises them, so
+// they call for a review even when the counts do not.
 func writePrerelease(b *strings.Builder, rows []PrereleaseRow) {
 	if len(rows) == 0 {
 		return

@@ -193,8 +193,8 @@ func TestSummaryMarkdownOmitsEmptySections(t *testing.T) {
 	}
 }
 
-// A newer prerelease line is shown even in a week with nothing behind, since
-// Renovate never raises it and the digest does not count it.
+// A newer prerelease line is shown, with the call to review it, even in a week
+// with nothing behind: Renovate never raises it and the digest does not count it.
 func TestSummaryMarkdownPrerelease(t *testing.T) {
 	prerelease := []PrereleaseRow{
 		{Components: []string{"grove"}, Chart: "grove-charts", Current: "v0.1.0-alpha.17", Lines: []string{"v0.2.2-beta1"}},
@@ -217,8 +217,8 @@ func TestSummaryMarkdownPrerelease(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(SummaryMarkdown(clean), reviewCall) {
-		t.Error("a prerelease line alone must not call for a review")
+	if !strings.Contains(SummaryMarkdown(clean), reviewCall) {
+		t.Error("a prerelease line alone must still call for a review")
 	}
 	if got, want := payloadText(t, clean), payloadText(t, Report{SchemaVersion: schemaVersion,
 		GeneratedAt: "2026-12-28T07:00:09Z", Summary: Summary{Tracked: 34}}); got != want {
