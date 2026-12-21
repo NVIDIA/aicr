@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/mirror"
 	"aicr.run/pkg/oci"
@@ -420,5 +421,100 @@ func TestRegistryConfigReadsTheCatalog(t *testing.T) {
 	}
 	if configFor(names[0]) == nil || configFor("not-a-component") != nil {
 		t.Errorf("lookup of %q or of an unknown name disagrees with the registry", names[0])
+	}
+}
+
+func scanSetup(t *testing.T) (*mirror.MirrorList, *fakeResolver, []*Scan) {
+	t.Helper()
+	list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+		Component: "gpu-operator", Type: "helm",
+		Images: []string{kubectlRef, "registry.example/private:v1"},
+		Uses: map[string][]mirror.ImageUse{
+			kubectlRef: {{Source: mirror.SourceChart, ImageUse: bom.ImageUse{Kind: "Job", Name: "cleanup", Hook: "pre-delete"}}},
+		},
+	}}}
+	res := &fakeResolver{
+		digests:   map[string]string{kubectlRef: kubectlIndex},
+		platforms: map[string][]oci.ImagePlatform{kubectlIndex: {{Platform: "linux/amd64", Digest: amdManifest}, {Platform: "linux/arm64", Digest: kubectlArm64}}},
+	}
+	byReference := &Scan{Name: "private.json", Scanner: "grype", Reference: "registry.example/private:v1",
+		RepoDigests: []string{"registry.example/private@" + amdOnly}, Platform: "linux/amd64"}
+	unmatched := &Scan{Name: "other.json", Scanner: "grype", Reference: "registry.example/other:v9",
+		ManifestDigest: pinnedDigest, Platform: "linux/amd64", Findings: []Finding{{ID: "CVE-1", Package: Package{Name: "x"}}}}
+	return list, res, []*Scan{readFixture(t, kubectlFixture), byReference, unmatched}
+}
+
+func TestAssessMatchesScans(t *testing.T) {
+	list, res, scans := scanSetup(t)
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(scans...)).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+
+	kubectl := imageByRef(t, got, kubectlRef)
+	if len(kubectl.Scans) != 1 || kubectl.Scans[0].MatchedBy != MatchedByDigest || kubectl.Scans[0].Platform != "linux/arm64" {
+		t.Errorf("kubectl scans = %+v, want the arm64 scan matched by digest", kubectl.Scans)
+	}
+	if want := []string{"linux/amd64"}; !reflect.DeepEqual(kubectl.UnscannedPlatforms, want) {
+		t.Errorf("kubectl unscanned = %v, want %v", kubectl.UnscannedPlatforms, want)
+	}
+	if want := []Use{{Component: "gpu-operator", Source: mirror.SourceChart, Kind: "Job", Name: "cleanup", Hook: "pre-delete"}}; !reflect.DeepEqual(kubectl.Uses, want) {
+		t.Errorf("kubectl uses = %+v, want %+v", kubectl.Uses, want)
+	}
+
+	private := imageByRef(t, got, "registry.example/private:v1")
+	if private.Digest != amdOnly || private.DigestSource != DigestSourceScan {
+		t.Errorf("private digest = %s from %q, want the scan's, observed at scan time", private.Digest, private.DigestSource)
+	}
+	if len(private.Scans) != 1 || private.Scans[0].MatchedBy != MatchedByReference {
+		t.Errorf("private scans = %+v, want one matched by reference", private.Scans)
+	}
+	if want := []string{"linux/arm64"}; !reflect.DeepEqual(private.UnscannedPlatforms, want) {
+		t.Errorf("private unscanned = %v, want %v", private.UnscannedPlatforms, want)
+	}
+
+	if len(got.UnmatchedScans) != 1 || got.UnmatchedScans[0].Name != "other.json" || got.UnmatchedScans[0].Findings != nil {
+		t.Errorf("unmatched = %+v, want other.json without its findings", got.UnmatchedScans)
+	}
+	c := got.Coverage
+	if c.Scans != 3 || c.UnmatchedScans != 1 || c.UnscannedPlatforms != 2 || c.Complete() {
+		t.Errorf("coverage = %+v, want 3 scans, 1 unmatched, 2 unscanned platforms, incomplete", c)
+	}
+}
+
+// A scan that records only the platform manifest it read, not the index,
+// still matches through the index's platform list.
+func TestAssessMatchesScanByPlatformManifest(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	scan := &Scan{Name: "arm.json", Scanner: "grype", ManifestDigest: kubectlArm64, Platform: "linux/arm64"}
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(scan)).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if kubectl := imageByRef(t, got, kubectlRef); len(kubectl.Scans) != 1 || kubectl.Scans[0].MatchedBy != MatchedByDigest {
+		t.Errorf("kubectl scans = %+v, want the arm64 manifest matched by digest", kubectl.Scans)
+	}
+}
+
+// Without scan input the assessment is an inventory: nothing is counted as
+// unscanned.
+func TestAssessWithoutScans(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if got.Coverage.UnscannedPlatforms != 0 || imageByRef(t, got, kubectlRef).UnscannedPlatforms != nil {
+		t.Errorf("unscanned counted without scan input: %+v", got.Coverage)
+	}
+}
+
+func TestAssessmentHeader(t *testing.T) {
+	got, err := newTestAssessor(fakeDiscoverer{list: discovered()}, discoveredResolver()).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if got.APIVersion != APIVersion || got.Kind != Kind {
+		t.Errorf("header = %s %s, want %s %s", got.APIVersion, got.Kind, APIVersion, Kind)
 	}
 }
