@@ -1001,8 +1001,13 @@ checked as it is found: `helm uninstall` deletes only an object whose
 manifest has no `helm.sh/resource-policy` annotation, so `keep`, `Keep`,
 `delete` and an empty value all leave it in place. No warning is given for a
 kept CRD that carries the annotations of a release phase 1 uninstalls and no
-`helm.sh/resource-policy` annotation, since `helm uninstall` deletes that CRD
-with its release and leaves no webhook to die.
+`helm.sh/resource-policy` annotation, since such a CRD normally goes with its
+release. Its deletion can stall, though: the same uninstall deletes the
+operator and the Service, and the CRD stays `Terminating` while an instance
+keeps that operator's finalizer. That stalled deletion is caught only after
+phase 1, by the real run's check, which lists the `Terminating` CRD with its
+dead webhook and skips namespace deletion; neither the warning before the
+prompt nor a `--dry-run` reports it.
 
 ### When Cleanup Ends Incomplete
 

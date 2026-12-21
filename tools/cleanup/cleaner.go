@@ -306,9 +306,12 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // --keep-namespaces namespace deletion is skipped. It records each such
 // Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
 // treats as gone. A Service phase 1 does not delete, by deletedBy, is left to
-// the live check, and so is a CRD phase 1 deletes, since no webhook is then
-// left to die. A failure to list the CRDs or read a Service is left to
-// checkConversionWebhooks, which reads them again and reports it.
+// the live check, and so is a CRD phase 1 deletes, since such a CRD normally
+// goes with its release. Its deletion can stall while an instance keeps the
+// finalizer of the operator phase 1 removed; only the check after phase 1
+// catches that, and neither this warning nor a dry run reports it. A failure
+// to list the CRDs or read a Service is left to checkConversionWebhooks, which
+// reads them again and reports it.
 func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
 	kept, _ := c.keptCRDs(nil)
 	if kept == nil {
