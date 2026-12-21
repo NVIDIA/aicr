@@ -35,6 +35,11 @@ import (
 type validatorJobHooks struct {
 	// afterCapture runs on the captured result before it is recorded, within
 	// the capture budget. It must not block on cluster work.
+	//
+	// It is not called when the Job never deployed: that path records a
+	// result of its own without a capture. A caller that uses this hook to
+	// stamp fields it owns rather than the pod must therefore stamp that
+	// result too, or accept an unstamped one in the report.
 	afterCapture func(result *ctrf.ValidatorResult)
 
 	// afterTermination runs once the pod is terminal on the uninterrupted
@@ -146,8 +151,9 @@ func (v *Validator) runValidatorJob(
 	}
 	// A Job that ended Failed because its pod was killed (OOM, lost
 	// node, eviction) skipped the check's own teardown just as an
-	// abandoned one did. Classified only when the reap below could run;
-	// a pod whose fate is unknown is not reaped, since the reap deletes.
+	// abandoned one did. Classified only under the conditions afterTermination
+	// itself runs under, because that hook is what reaps; a pod whose fate is
+	// unknown is not reaped, since the reap deletes.
 	var killed bool
 	if waitErr == nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
 		var killedErr error
