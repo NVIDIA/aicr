@@ -65,6 +65,8 @@ readonly ALIAS_TARGETS=(
     'UpgradeReport|aicr.run/pkg/upgrade|Report'
     'CNCFRequirementAggregate|aicr.run/pkg/evidence/cncf|Aggregate'
     'RecipeSummary|aicr.run/pkg/recipe|Summary'
+    'ImageAssessment|aicr.run/pkg/assess|Assessment'
+    'ImageScan|aicr.run/pkg/assess|Scan'
 )
 readonly GO_MOD_FILE="${REPO_ROOT}/go.mod"
 readonly EXCEPTIONS_FILE="${API_DIFF_EXCEPTIONS_FILE:-${REPO_ROOT}/pkg/client/v1/api-diff-exceptions.yaml}"
