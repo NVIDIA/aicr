@@ -134,6 +134,39 @@ func TestParseTitle(t *testing.T) {
 				DispatchKey: "900-1-aws-h100-1", NightlyCell: true},
 			ok: true,
 		},
+		{
+			// The batch's one retry of a failed main cell (#4552) is still
+			// that lane's nightly cell.
+			name:  "retry of a main cell",
+			title: "UAT aws-h100 training @ main #900-1-aws-h100-retry-1",
+			want: ParsedTitle{Reservation: "aws-h100", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-h100-retry-1", NightlyCell: true, Retry: true},
+			ok: true,
+		},
+		{
+			// A reservation whose name ends in "-retry": its first-run key ends
+			// in "-retry-<cell>" too, and must not read as a retry.
+			name:  "reservation ending in -retry, first run",
+			title: "UAT aws-retry training @ main #900-1-aws-retry-1",
+			want: ParsedTitle{Reservation: "aws-retry", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-retry-1", NightlyCell: true},
+			ok: true,
+		},
+		{
+			name:  "reservation ending in -retry, its retry",
+			title: "UAT aws-retry training @ main #900-1-aws-retry-retry-1",
+			want: ParsedTitle{Reservation: "aws-retry", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-retry-retry-1", NightlyCell: true, Retry: true},
+			ok: true,
+		},
+		{
+			// A reservation whose name merely contains "retry" is not a retry.
+			name:  "reservation named like a retry",
+			title: "UAT aws-retry-1 training @ main #900-1-aws-retry-1-2",
+			want: ParsedTitle{Reservation: "aws-retry-1", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-retry-1-2", NightlyCell: true},
+			ok: true,
+		},
 		{"legacy title without intent", "UAT aws-h100 @ main", ParsedTitle{}, false},
 		{"unrelated workflow", "Merge Gate", ParsedTitle{}, false},
 		{"unknown intent", "UAT aws-h100 benchmarking @ main", ParsedTitle{}, false},
@@ -212,6 +245,44 @@ func TestBuildReportStatusFollowsLatestCompletedRun(t *testing.T) {
 	// is distinguishable from a steadily green one.
 	if lane.Passed != 1 || lane.Completed != 2 {
 		t.Errorf("window = %d/%d, want 1/2", lane.Passed, lane.Completed)
+	}
+}
+
+// A lane that passed only on the batch's retry is green, but must say that its
+// first run failed rather than read as a clean pass (#4552).
+func TestBuildReportPassOnRetryIsMarked(t *testing.T) {
+	tests := []struct {
+		name       string
+		newest     string
+		wantDetail string
+	}{
+		{"retry passed", "UAT aws-h100 training @ main #900-1-aws-h100-retry-1",
+			"passed on retry; the first run failed"},
+		{"guard: first-run pass is a clean pass", "UAT aws-h100 training @ main #901-1-aws-h100-1", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runs := []Run{
+				{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main",
+					Event: "workflow_dispatch", Conclusion: "failure", CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/1"},
+				{DatabaseID: 2, DisplayTitle: tt.newest, HeadBranch: "main",
+					Event: "workflow_dispatch", Conclusion: "success", CreatedAt: "2026-12-02T07:10:00Z", URL: "https://example.invalid/2"},
+			}
+			rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
+			if err != nil {
+				t.Fatalf("BuildReport: %v", err)
+			}
+			lane := laneByID(t, rep, "aws-h100/training")
+			if lane.Status != StatusPass {
+				t.Errorf("status = %q, want %q", lane.Status, StatusPass)
+			}
+			if lane.LastRun == nil || lane.LastRun.ID != "2" {
+				t.Errorf("lastRun = %+v, want run 2", lane.LastRun)
+			}
+			if lane.Detail != tt.wantDetail {
+				t.Errorf("detail = %q, want %q", lane.Detail, tt.wantDetail)
+			}
+		})
 	}
 }
 
