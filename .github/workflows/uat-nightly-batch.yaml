@@ -23,7 +23,8 @@ name: UAT Nightly Batch
 # (independent hardware); uat-run.yaml's per-reservation lease serializes runs
 # that share a reservation. When the time-box closes, remaining cells are
 # dropped oldest-release-first (they are ordered oldest-last, so the controller
-# simply stops). Dispatch (not workflow_call) keeps uat-run.yaml top-level, so
+# simply stops). A failed `main` cell is retried once after the leg's other
+# cells, inside the same cutoff (#4552). Dispatch (not workflow_call) keeps uat-run.yaml top-level, so
 # its own lease + superseded observer apply and the reusable-nesting depth stays
 # at 3 (uat-run -> uat-{aws,gcp} -> evidence-ingest).
 #
@@ -418,6 +419,90 @@ jobs:
           fi
           cell=0
           leg_failed=""
+
+          # run_cell <version> <intent> <dispatch_key>: dispatch one uat-run.yaml
+          # cell, wait for it, and set CELL_TITLE, CELL_RUN_ID and CELL_OUTCOME
+          # (success, superseded, or failed:<conclusion>). Exits the leg when the
+          # dispatched run cannot be resolved.
+          run_cell() {
+            local ver="$1" intent="$2" dispatch_key="$3"
+            local conclusion njobs
+            # MUST match uat-run.yaml's run-name exactly (now includes intent).
+            CELL_TITLE="UAT ${RESERVATION} ${intent} @ ${ver:-main} #${dispatch_key}"
+            CELL_RUN_ID=""
+            echo "::group::${CELL_TITLE} [intent=${intent}]"
+
+            dispatch_args=(-f reservation="$RESERVATION" -f aicr_version="$ver"
+              -f intent="$intent" -f dispatch_key="$dispatch_key")
+            # A rejected floor was deliberately not honored, so its cells are
+            # in the schedule; uat-run's own compat gate would still refuse
+            # them. Override it only then, keeping that gate as a backstop
+            # for every run where all floors are honored.
+            if [[ -n "$IGNORE_FLOOR_LINES" ]]; then
+              dispatch_args+=(-f allow_below_compat_floor=true)
+            fi
+            gh workflow run uat-run.yaml --repo "$REPO" --ref "$REF" "${dispatch_args[@]}"
+
+            # Resolve the dispatched run by its run-name — this title MUST match
+            # uat-run.yaml's `run-name:` (which appends the same dispatch_key).
+            # dispatch_key makes the title globally unique, so an exact title
+            # match is unambiguous; no createdAt filter (a runner clock running
+            # ahead of GitHub's API clock would falsely reject this dispatch).
+            for _ in $(seq 1 "$POLL_MAX_ATTEMPTS"); do
+              sleep "$POLL_INTERVAL_SECONDS"
+              CELL_RUN_ID=$(gh run list --repo "$REPO" --workflow uat-run.yaml \
+                --event workflow_dispatch --limit 50 \
+                --json databaseId,displayTitle,createdAt 2>/dev/null \
+                | jq -r --arg t "$CELL_TITLE" \
+                    'map(select(.displayTitle == $t))
+                     | sort_by(.createdAt) | .[-1].databaseId // empty' || true)
+              [[ -n "$CELL_RUN_ID" ]] && break
+            done
+            if [[ -z "$CELL_RUN_ID" ]]; then
+              # Fail the leg rather than continue: an unwatched run can still
+              # hold the reservation's pending slot and let a later (lower-
+              # priority) cell supersede it, breaking version ordering.
+              echo "::error::Dispatched ${CELL_TITLE} but could not resolve its run id; stopping this reservation leg to preserve version ordering."
+              echo "::endgroup::"
+              exit 1
+            fi
+
+            echo "Waiting on run ${CELL_RUN_ID} ..."
+            # --exit-status is intentionally not fatal here; classify the run's
+            # conclusion below so we can distinguish a benign superseded run from
+            # a real failure without aborting mid-loop.
+            # Output is discarded: in a non-TTY log `gh run watch` APPENDS a full
+            # status render every refresh (no in-place redraw), which flooded the
+            # drive log with tens of thousands of duplicate lines per multi-hour
+            # cell. We only need it to BLOCK until the run finishes; the
+            # conclusion is read from `gh run view` below, so the live render is
+            # redundant. --interval 60 keeps the polling gentle on the API.
+            gh run watch "$CELL_RUN_ID" --repo "$REPO" --interval 60 --exit-status >/dev/null 2>&1 || true
+
+            conclusion=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo "")
+            njobs=$(gh api "repos/${REPO}/actions/runs/${CELL_RUN_ID}/jobs" --jq '.total_count' 2>/dev/null || echo "")
+            if [[ "$conclusion" == "cancelled" && "$njobs" == "0" ]]; then
+              # Benign: the single-slot reservation lease dropped a pending run.
+              CELL_OUTCOME=superseded
+            elif [[ "$conclusion" != "success" ]]; then
+              CELL_OUTCOME="failed:${conclusion:-unknown}"
+            else
+              CELL_OUTCOME=success
+            fi
+            echo "::endgroup::"
+          }
+          run_url() { echo "https://github.com/${REPO}/actions/runs/$1"; }
+
+          # A failed `main` cell is retried once (#4552), so one transient
+          # failure (a registry blip, a validator timeout) does not turn the
+          # night red on a single sample. Only main: release cells are the
+          # previous-version baseline and keep single-shot behavior. Retries
+          # queue here and run after every other cell of the leg, so a retry
+          # can never push a release cell out of the dispatch window.
+          retry_intents=()
+          retry_cells=()
+          retry_first_runs=()
+
           # Version outer-loop, intent inner-loop: `main` runs every intent
           # before any release cell, so a time-box drop always sheds the OLDEST
           # release cells first — never main's inference. Each (version × intent)
@@ -447,80 +532,71 @@ jobs:
                 break 2
               fi
               cell=$((cell + 1))
-              label="${ver:-main}"
               # Unique per-dispatch key (controller run id + attempt + reservation
-              # + cell index) so the resolver below watches THIS run and never a
+              # + cell index) so the resolver watches THIS run and never a
               # concurrent manual dispatch of the same reservation/version. The
               # cell index increments per (version × intent), so the two intents
               # of one version get distinct keys and distinct run titles.
-              dispatch_key="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RESERVATION}-${cell}"
-              # MUST match uat-run.yaml's run-name exactly (now includes intent).
-              title="UAT ${RESERVATION} ${intent} @ ${label} #${dispatch_key}"
-              echo "::group::${title} [intent=${intent}]"
-
-              dispatch_args=(-f reservation="$RESERVATION" -f aicr_version="$ver"
-                -f intent="$intent" -f dispatch_key="$dispatch_key")
-              # A rejected floor was deliberately not honored, so its cells are
-              # in the schedule; uat-run's own compat gate would still refuse
-              # them. Override it only then, keeping that gate as a backstop
-              # for every run where all floors are honored.
-              if [[ -n "$IGNORE_FLOOR_LINES" ]]; then
-                dispatch_args+=(-f allow_below_compat_floor=true)
-              fi
-              gh workflow run uat-run.yaml --repo "$REPO" --ref "$REF" "${dispatch_args[@]}"
-
-              # Resolve the dispatched run by its run-name — this title MUST match
-              # uat-run.yaml's `run-name:` (which appends the same dispatch_key).
-              # dispatch_key makes the title globally unique, so an exact title
-              # match is unambiguous; no createdAt filter (a runner clock running
-              # ahead of GitHub's API clock would falsely reject this dispatch).
-              run_id=""
-              for _ in $(seq 1 "$POLL_MAX_ATTEMPTS"); do
-                sleep "$POLL_INTERVAL_SECONDS"
-                run_id=$(gh run list --repo "$REPO" --workflow uat-run.yaml \
-                  --event workflow_dispatch --limit 50 \
-                  --json databaseId,displayTitle,createdAt 2>/dev/null \
-                  | jq -r --arg t "$title" \
-                      'map(select(.displayTitle == $t))
-                       | sort_by(.createdAt) | .[-1].databaseId // empty' || true)
-                [[ -n "$run_id" ]] && break
-              done
-              if [[ -z "$run_id" ]]; then
-                # Fail the leg rather than continue: an unwatched run can still
-                # hold the reservation's pending slot and let a later (lower-
-                # priority) cell supersede it, breaking version ordering.
-                echo "::error::Dispatched ${title} but could not resolve its run id; stopping this reservation leg to preserve version ordering."
-                echo "::endgroup::"
-                exit 1
-              fi
-
-              echo "Waiting on run ${run_id} ..."
-              # --exit-status is intentionally not fatal here; classify the run's
-              # conclusion below so we can distinguish a benign superseded run from
-              # a real failure without aborting mid-loop.
-              # Output is discarded: in a non-TTY log `gh run watch` APPENDS a full
-              # status render every refresh (no in-place redraw), which flooded the
-              # drive log with tens of thousands of duplicate lines per multi-hour
-              # cell. We only need it to BLOCK until the run finishes; the
-              # conclusion is read from `gh run view` below, so the live render is
-              # redundant. --interval 60 keeps the polling gentle on the API.
-              gh run watch "$run_id" --repo "$REPO" --interval 60 --exit-status >/dev/null 2>&1 || true
-
-              conclusion=$(gh run view "$run_id" --repo "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo "")
-              njobs=$(gh api "repos/${REPO}/actions/runs/${run_id}/jobs" --jq '.total_count' 2>/dev/null || echo "")
-              if [[ "$conclusion" == "cancelled" && "$njobs" == "0" ]]; then
-                # Benign: the single-slot reservation lease dropped a pending run.
-                # Surface it (must not be silent) but do not fail the leg — the
-                # superseded-run observer complements this (DC1 superseded surfacing).
-                echo "::warning::${title} [intent=${intent}] was superseded while pending (dropped by the reservation lease); re-dispatch when the reservation frees."
-              elif [[ "$conclusion" != "success" ]]; then
-                # Real cell failure/timeout — record it so the leg (and thus the
-                # nightly batch) fails, but keep testing the remaining cells.
-                echo "::error::${title} [intent=${intent}] finished with conclusion '${conclusion:-unknown}'."
-                leg_failed=1
-              fi
-              echo "::endgroup::"
+              run_cell "$ver" "$intent" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RESERVATION}-${cell}"
+              case "$CELL_OUTCOME" in
+                superseded)
+                  # Surface it (must not be silent) but do not fail the leg — the
+                  # superseded-run observer complements this (DC1 superseded surfacing).
+                  echo "::warning::${CELL_TITLE} [intent=${intent}] was superseded while pending (dropped by the reservation lease); re-dispatch when the reservation frees."
+                  ;;
+                failed:*)
+                  if [[ -z "$ver" ]]; then
+                    # Not yet a leg failure: the retry below decides.
+                    echo "::warning::${CELL_TITLE} [intent=${intent}] finished with conclusion '${CELL_OUTCOME#failed:}'; retrying once after the remaining cells."
+                    retry_intents+=("$intent")
+                    retry_cells+=("$cell")
+                    retry_first_runs+=("$CELL_RUN_ID")
+                  else
+                    # Real cell failure/timeout — record it so the leg (and thus the
+                    # nightly batch) fails, but keep testing the remaining cells.
+                    echo "::error::${CELL_TITLE} [intent=${intent}] finished with conclusion '${CELL_OUTCOME#failed:}'."
+                    leg_failed=1
+                  fi
+                  ;;
+              esac
             done
+          done
+
+          # The retry key ends in the original cell index, so the dashboard
+          # still reads the retry as this lane's nightly cell; the `retry-`
+          # segment is what tells it, and the report skill, that it is a retry.
+          # It gets the same dispatch cutoff as any cell, so it always has a
+          # full cell budget before the drive job's timeout.
+          for i in "${!retry_intents[@]}"; do
+            intent="${retry_intents[$i]}"
+            first_url="$(run_url "${retry_first_runs[$i]}")"
+            if (( $(date +%s) >= deadline )); then
+              echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and the dispatch window has no room left to retry it."
+              leg_failed=1
+              continue
+            fi
+            run_cell "" "$intent" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RESERVATION}-retry-${retry_cells[$i]}"
+            retry_url="$(run_url "$CELL_RUN_ID")"
+            case "$CELL_OUTCOME" in
+              success)
+                # Green, but never a clean pass: name the first failure so a
+                # recurring flake stays visible.
+                echo "::warning title=UAT passed on retry::UAT ${RESERVATION} ${intent} @ main passed on retry (${retry_url}); the first run failed (${first_url})."
+                {
+                  echo "### UAT passed on retry"
+                  echo
+                  echo "${RESERVATION} ${intent} @ main: first run [${retry_first_runs[$i]}](${first_url}) failed, retry [${CELL_RUN_ID}](${retry_url}) passed."
+                } >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              superseded)
+                echo "::error::UAT ${RESERVATION} ${intent} @ main failed (${first_url}) and its retry was superseded while pending (${retry_url})."
+                leg_failed=1
+                ;;
+              *)
+                echo "::error::UAT ${RESERVATION} ${intent} @ main failed twice: first run ${first_url}, retry ${retry_url} (conclusion '${CELL_OUTCOME#failed:}')."
+                leg_failed=1
+                ;;
+            esac
           done
 
           # Rejected/inconclusive compat floors were NOT honored (their cells

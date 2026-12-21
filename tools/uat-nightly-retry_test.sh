@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Unit harness for the nightly batch's cell loop and its one retry of a failed
+# main cell (#4552). Run directly: bash tools/uat-nightly-retry_test.sh
+# Wired into CI via `make test` (test-shell target).
+#
+# Hermetic: extracts the drive step's script from uat-nightly-batch.yaml and
+# runs it with gh, go, git, date and sleep stubbed on PATH, so nothing is
+# dispatched and no API is called. The gh stub records every dispatch and
+# answers each run's conclusion from OUTCOMES, keyed by dispatch key.
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORKFLOW="${REPO_ROOT}/.github/workflows/uat-nightly-batch.yaml"
+STEP="Run version-matrix cells (sequential, time-boxed)"
+
+STUB_DIR="$(mktemp -d)"
+trap 'rm -rf "${STUB_DIR}"' EXIT
+BIN="${STUB_DIR}/bin"
+WORK="${STUB_DIR}/work"
+DISPATCHED="${STUB_DIR}/dispatched"
+OUT="${STUB_DIR}/out"
+SUMMARY="${STUB_DIR}/summary"
+mkdir -p "${BIN}" "${WORK}"
+
+DRIVE="${STUB_DIR}/drive.sh"
+if ! STEP="${STEP}" yq -r '.jobs.drive.steps[] | select(.name == strenv(STEP)) | .run' "${WORKFLOW}" >"${DRIVE}" ||
+   ! grep -q 'run_cell' "${DRIVE}"; then
+    echo "FAIL: could not extract the '${STEP}' script from ${WORKFLOW}"
+    exit 1
+fi
+
+# gh: `workflow run` appends "<key>|<title>" to DISPATCHED; `run list` lists
+# every dispatched title with id 1000+<line>; `run view` and `api .../jobs`
+# answer from OUTCOMES ("<key>=<conclusion>[:<jobs>]", comma-separated, default
+# success with one job).
+cat >"${BIN}/gh" <<STUB
+#!/usr/bin/env bash
+outcome_of() { # outcome_of <run id> -> "<conclusion> <jobs>"
+    local key spec
+    key="\$(sed -n "\$(( \$1 - 1000 ))p" "${DISPATCHED}" | cut -d'|' -f1)"
+    spec="\$(tr ',' '\n' <<<"\${OUTCOMES:-}" | sed -n "s/^\${key}=//p" | tail -1)"
+    spec="\${spec:-success}"
+    case "\${spec}" in *:*) echo "\${spec%%:*} \${spec#*:}" ;; *) echo "\${spec} 1" ;; esac
+}
+case "\$1 \$2" in
+    "workflow run")
+        res="" intent="" ver="" key=""
+        while [ \$# -gt 0 ]; do
+            case "\$1" in
+                -f) case "\$2" in
+                        reservation=*) res="\${2#*=}" ;;
+                        intent=*) intent="\${2#*=}" ;;
+                        aicr_version=*) ver="\${2#*=}" ;;
+                        dispatch_key=*) key="\${2#*=}" ;;
+                    esac; shift 2 ;;
+                *) shift ;;
+            esac
+        done
+        echo "\${key}|UAT \${res} \${intent} @ \${ver:-main} #\${key}" >>"${DISPATCHED}" ;;
+    "run list")
+        n=0; first=1; printf '['
+        while IFS='|' read -r _ title; do
+            n=\$((n + 1)); [ \$first -eq 1 ] || printf ','; first=0
+            printf '{"databaseId":%d,"displayTitle":"%s","createdAt":"2026-12-21T04:00:%02dZ"}' "\$((1000 + n))" "\${title}" "\${n}"
+        done <"${DISPATCHED}"
+        printf ']\n' ;;
+    "run watch") exit 0 ;;
+    "run view") outcome_of "\$3" | cut -d' ' -f1 ;;
+    "api "*) id="\${2##*/runs/}"; outcome_of "\${id%%/*}" | cut -d' ' -f2 ;;
+    *) echo "gh stub: unexpected \$*" >&2; exit 1 ;;
+esac
+STUB
+
+# go: `go build -o ./bin/uat-broker ...` installs a broker that resolves the
+# lane's nightly intents and prints SCHEDULE as the schedule.
+cat >"${BIN}/go" <<'STUB'
+#!/usr/bin/env bash
+mkdir -p ./bin
+cat >./bin/uat-broker <<'BROKER'
+#!/usr/bin/env bash
+case "$1" in
+    reservations) echo "nightly-intents=training" ;;
+    schedule) cat >/dev/null; printf '%s\n' "${SCHEDULE}" ;;
+esac
+BROKER
+chmod +x ./bin/uat-broker
+STUB
+
+# git: the drive step only lists release tags, which the stubbed schedule ignores.
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BIN}/git"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${BIN}/sleep"
+
+# date +%s pops the next value from DATE_SEQ (the last one repeats); anything
+# else goes to the real date. Calls in order: DRIVE_START, then one before
+# each cell and one before each retry.
+cat >"${BIN}/date" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = "+%s" ]; then
+    n=\$(( \$(cat "${STUB_DIR}/date-calls" 2>/dev/null || echo 0) + 1 ))
+    echo "\${n}" >"${STUB_DIR}/date-calls"
+    read -r -a seq <<<"\${DATE_SEQ:-0}"
+    i=\$(( n <= \${#seq[@]} ? n - 1 : \${#seq[@]} - 1 ))
+    echo "\${seq[\$i]}"
+    exit 0
+fi
+exec /bin/date "\$@"
+STUB
+chmod +x "${BIN}"/*
+
+# One main cell and one release cell, training only.
+SCHEDULE_TWO='{"aws-h100":[{"aicr_version":"","intents":["training"]},{"aicr_version":"v1.5.0","intents":["training"]}]}'
+
+FAILED=0
+check() { # check <label> <expected> <actual>
+    if [[ "$2" == "$3" ]]; then
+        echo "  ok   $1"
+    else
+        echo "  FAIL $1: expected '$2', got '$3'"
+        FAILED=1
+    fi
+}
+
+# drive <outcomes> [date-seq]: run the drive script for aws-h100 with
+# SCHEDULE_TWO. A batch start of 0 and the default 5h time-box put the
+# deadline at 18000, so the default date sequence leaves room for everything.
+# Reports through RC, KEYS (dispatched keys, comma-joined in order), OUT and
+# SUMMARY.
+drive() {
+    : >"${DISPATCHED}" ; : >"${SUMMARY}" ; rm -f "${STUB_DIR}/date-calls"
+    (
+        cd "${WORK}" || exit 9
+        PATH="${BIN}:${PATH}"
+        export OUTCOMES="$1" DATE_SEQ="${2:-0}" SCHEDULE="${SCHEDULE_TWO}"
+        export GH_TOKEN=dummy REPO=NVIDIA/aicr REF=main RESERVATION=aws-h100
+        export PREVIOUS_N=1 DEADLINE_OFFSET_HOURS=5 MAX_CELL_MINUTES=150 DRIVE_JOB_TIMEOUT_MINUTES=350
+        export BATCH_START=0 COMPAT_FILE=tests/uat/compat.yaml IGNORE_FLOOR_LINES="" COMPAT_REJECTIONS_FILE=""
+        export GITHUB_RUN_ID=900 GITHUB_RUN_ATTEMPT=1 GITHUB_STEP_SUMMARY="${SUMMARY}"
+        bash "${DRIVE}" >"${OUT}" 2>&1
+    )
+    RC=$?
+    KEYS="$(cut -d'|' -f1 "${DISPATCHED}" | paste -sd, -)"
+}
+nonzero() { [ "$1" -ne 0 ] && echo nonzero || echo zero; }
+
+echo "clean night:"
+drive ""
+check "all pass: leg passes"         "0" "${RC}"
+check "all pass: no retry"           "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+
+echo "main fails once:"
+drive "900-1-aws-h100-1=failure"
+check "retry passes: leg passes"     "0" "${RC}"
+check "retry runs after the release cell, keyed to the main cell" \
+    "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+check "retry passes: ::warning:: names both runs" "1" \
+    "$(grep -c '^::warning title=UAT passed on retry::UAT aws-h100 training @ main passed on retry (https://github.com/NVIDIA/aicr/actions/runs/1003); the first run failed (https://github.com/NVIDIA/aicr/actions/runs/1001)\.$' "${OUT}")"
+check "retry passes: step summary says so" "1" "$(grep -c '^### UAT passed on retry$' "${SUMMARY}")"
+check "retry passes: no ::error::"   "0" "$(grep -c '^::error::' "${OUT}")"
+
+echo "main fails twice:"
+drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=timed_out"
+check "fails twice: leg fails"       "nonzero" "$(nonzero "${RC}")"
+check "fails twice: exactly one retry" "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+check "fails twice: ::error:: links both runs" "1" \
+    "$(grep -c '^::error::UAT aws-h100 training @ main failed twice: first run https://github.com/NVIDIA/aicr/actions/runs/1001, retry https://github.com/NVIDIA/aicr/actions/runs/1003 (conclusion .timed_out.)\.$' "${OUT}")"
+check "fails twice: no passed-on-retry summary" "0" "$(grep -c 'passed on retry' "${SUMMARY}")"
+
+echo "retry superseded:"
+drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=cancelled:0"
+check "retry superseded: leg fails"  "nonzero" "$(nonzero "${RC}")"
+check "retry superseded: ::error:: says so" "1" "$(grep -c '^::error::.*its retry was superseded while pending' "${OUT}")"
+
+echo "no room left:"
+# DRIVE_START, main cell, release cell, then the retry check lands past 18000.
+drive "900-1-aws-h100-1=failure" "0 0 0 20000"
+check "no room: leg fails"           "nonzero" "$(nonzero "${RC}")"
+check "no room: no retry dispatched" "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+check "no room: ::error:: links the failed run" "1" \
+    "$(grep -c '^::error::UAT aws-h100 training @ main failed (https://github.com/NVIDIA/aicr/actions/runs/1001) and the dispatch window has no room left to retry it\.$' "${OUT}")"
+
+echo "guards (single-shot as before):"
+drive "900-1-aws-h100-2=failure"
+check "release cell fails: leg fails" "nonzero" "$(nonzero "${RC}")"
+check "release cell fails: no retry"  "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+check "release cell fails: ::error:: as before" "1" \
+    "$(grep -c "^::error::UAT aws-h100 training @ v1.5.0 #900-1-aws-h100-2 \[intent=training\] finished with conclusion 'failure'\.$" "${OUT}")"
+drive "900-1-aws-h100-1=cancelled:0"
+check "main superseded: leg passes"   "0" "${RC}"
+check "main superseded: no retry"     "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+check "main superseded: warning as before" "1" "$(grep -c '^::warning::.*was superseded while pending' "${OUT}")"
+drive "900-1-aws-h100-1=cancelled:3"
+check "main cancelled with jobs: retried like a failure" \
+    "900-1-aws-h100-1,900-1-aws-h100-2,900-1-aws-h100-retry-1" "${KEYS}"
+
+if [[ "${FAILED}" -eq 0 ]]; then
+    echo "PASS: uat-nightly-batch retry"
+else
+    echo "FAIL: uat-nightly-batch retry"
+fi
+exit "${FAILED}"

@@ -131,6 +131,11 @@ var titlePattern = regexp.MustCompile(
 // provision-and-hold or a teardown from a real CUJ run.
 var nightlyCellKey = regexp.MustCompile(`-[0-9]+$`)
 
+// retryCellKey matches the nightly batch's one retry of a failed main cell
+// (`<run-id>-<attempt>-<reservation>-retry-<cell>`, #4552). It still ends in
+// the cell index, so nightlyCellKey matches it too.
+var retryCellKey = regexp.MustCompile(`-retry-[0-9]+$`)
+
 // ParsedTitle is what a run-name encodes.
 type ParsedTitle struct {
 	Reservation string
@@ -147,6 +152,9 @@ type ParsedTitle struct {
 	// teardown paint a lane green forever after nightly dispatch stopped,
 	// which is the precise failure this dashboard exists to catch.
 	NightlyCell bool
+	// Retry reports whether the run is the nightly batch's retry of a main
+	// cell whose first run failed.
+	Retry bool
 }
 
 // ParseTitle reads a uat-run.yaml run-name. ok is false for any other title,
@@ -165,6 +173,7 @@ func ParseTitle(title string) (ParsedTitle, bool) {
 		Version:     m[4],
 		DispatchKey: m[5],
 		NightlyCell: m[5] != "" && nightlyCellKey.MatchString(m[5]),
+		Retry:       retryCellKey.MatchString(m[5]),
 	}, true
 }
 

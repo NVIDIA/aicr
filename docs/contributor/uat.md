@@ -366,7 +366,16 @@ Two rows that share one physical reservation (`aws-h100` and `aws-h100-dev-1` bo
 
 ## The version matrix
 
-The nightly batch runs a **cross-version regression** per reservation: `main` (built from source at tip) plus the previous **N** stable releases, so an older stable `aicr` is re-checked against today's cluster. `uat-broker schedule` orders the cells `main`-first, then releases in descending semver order; the controller runs them **sequentially** on the reservation (each cell dispatched through `uat-run.yaml`, so they share the lease) and **time-boxes** the batch — once the deadline passes it stops dispatching, so the in-flight cell finishes and the remaining (oldest) releases are dropped, guaranteeing `main` and the freshest releases always land. Release cells run against `main`'s fixtures and harness, so a release that predates a breaking `tests/uat/**` change is skipped by the [harness-compat floor](#release-cells-and-the-harness-compat-floor).
+The nightly batch runs a **cross-version regression** per reservation: `main` (built from source at tip) plus the previous **N** stable releases, so an older stable `aicr` is re-checked against today's cluster. `uat-broker schedule` orders the cells `main`-first, then releases in descending semver order; the controller runs them **sequentially** on the reservation (each cell dispatched through `uat-run.yaml`, so they share the lease) and **time-boxes** the batch — once the deadline passes it stops dispatching, so the in-flight cell finishes and the remaining (oldest) releases are dropped, guaranteeing `main` and the freshest releases always land.
+
+**One retry for a failed `main` cell.** A `main` cell that fails is retried once, after the leg's other cells, so a single transient failure such as a registry blip or a validator timeout does not turn the night red on one sample (#4552):
+
+- **Scope:** only `main` cells. Release cells keep single-shot behavior, and a superseded cell is not retried.
+- **Time box:** the retry needs the same dispatch cutoff as any cell, so it always has a full cell budget. With no room left, the failure stands and the leg fails.
+- **Title:** the retry's dispatch key is the original one with `retry-` before the cell index (`<run-id>-<attempt>-<reservation>-retry-<cell>`), so it still reads as that lane's nightly cell.
+- **Reporting:** a retry that passes keeps the leg green but emits a `UAT passed on retry` warning and a step-summary entry naming both runs, and the [status dashboard](#nightly-status-dashboard) marks the lane "passed on retry". A retry that fails too fails the leg, with both runs linked.
+
+Release cells run against `main`'s fixtures and harness, so a release that predates a breaking `tests/uat/**` change is skipped by the [harness-compat floor](#release-cells-and-the-harness-compat-floor).
 
 **Release cells install released artifacts, not source.** A `main` cell builds the `aicr` binary + validator/agent images from the checked-out tree. A release cell (`aicr_version=vX.Y.Z`) instead downloads the released `aicr` binary at that tag; the released binary self-resolves its own version's validator images (`…/aicr-validators/<phase>:vX.Y.Z`) and snapshot agent (`ghcr.io/nvidia/aicr:vX.Y.Z`), so no images are built for release cells. Each run's summary records its `aicr_version` (`main` or the tag).
 

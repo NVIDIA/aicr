@@ -127,7 +127,9 @@ annotation failed to post, or the run predates it), read the names from the
 last failed-validator block in `readiness-gate.log`.
 
 A retry that went green the same night (same combo, later timestamp,
-success) downgrades the earlier failure to a flake.
+success) downgrades the earlier failure to a flake. The nightly batch retries
+a failed `main` cell once by itself; that run's dispatch key ends in
+`-retry-<cell>`. Count a pass on it as a flake, never as a clean pass.
 
 ### Step 2b — Pull debug bundles (only for product-signal failures)
 
