@@ -1201,7 +1201,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.4.3
+      defaultVersion: 5.5.0
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -2493,7 +2493,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.4.3
+      defaultVersion: 5.5.0
       defaultNamespace: monitoring
     nodeScheduling:
       system:
