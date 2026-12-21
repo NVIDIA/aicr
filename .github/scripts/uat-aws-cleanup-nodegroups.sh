@@ -57,8 +57,11 @@ fi
 # next destroy attempt or the next janitor run.
 NODEGROUP_DELETE_TIMEOUT="${NODEGROUP_DELETE_TIMEOUT:-600}"
 NODEGROUP_POLL_INTERVAL="${NODEGROUP_POLL_INTERVAL:-20}"
-# Per-call bounds. The deadline is checked between calls, so without them one
-# slow request could hold the wait past it by the CLI's 60s default per call.
+# Per-call bounds. The deadline is checked between calls, so a slow request can
+# still hold the wait past it. These cap each attempt at 10s to connect and 30s
+# to read, down from the CLI's 60s defaults. The CLI makes up to 3 attempts per
+# call, so one call can still overrun by about 2 minutes. This is best-effort
+# cleanup, so that residual overrun is accepted.
 AWS_CALL_OPTS=(--cli-connect-timeout 10 --cli-read-timeout 30)
 
 echo "nodegroups: listing node groups still attached to ${CLUSTER}"
