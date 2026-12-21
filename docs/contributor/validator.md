@@ -248,15 +248,21 @@ pods by the controller's own selector, then watches from that list's
 resourceVersion, so the baseline is a set the apiserver reported at one
 instant and nothing created afterwards is confused with it. When the
 scenario's `observationWindow` closes, the action's `replacement` records how
-many pods with unseen UIDs appeared, a bounded sample of those UIDs
-(`defaults.ScaleMaxReplacementPodUIDs`), when the first arrived, whether the
-watch kept continuity, and a `detail` naming what broke it. The count is
+many pods with unseen UIDs appeared that a controller owns, a bounded sample
+of those UIDs (`defaults.ScaleMaxReplacementPodUIDs`), when the first
+arrived, whether the watch kept continuity, and a `detail` naming what broke
+it. An ownerless pod is not counted, because the disrupted controller did
+not put it there; neither is a pod seen only going away, which is the
+disruption rather than the recovery. The count is
 bounded by the window as well as by continuity: a controller still rolling
 when the window closes is recorded at the number seen by then. The record is absent,
-not zero, for an action whose pods could not be watched at all — it failed
-to issue, its workload is of an unsupported kind, the apiserver refused the
-read, or the controller declares no pod selector, an empty one matching the
-whole namespace being refused rather than widened. A record whose `complete`
+not zero, for an action whose pods could not be watched at all — the
+apiserver refused the patch, it refused the read, or the controller declares
+no pod selector, an empty one matching the whole namespace being refused
+rather than widened. A patch that failed *without* an answer from the
+apiserver — a deadline, a dropped connection, a 5xx — keeps its observation
+and marks it incomplete instead, because this process cannot say the change
+did not land, and the observation is the only thing that could. A record whose `complete`
 is false lost watch history, or had its window cut short by an interrupted
 run, so its count is a lower bound. The replacement record is informational:
 no pass condition reads it, and `evaluateConditions` sees only the

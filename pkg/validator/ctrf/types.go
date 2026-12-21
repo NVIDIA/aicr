@@ -295,8 +295,8 @@ type ScaleResult struct {
 }
 
 // Clone returns a deep copy of s, or nil for a nil receiver. Every slice is
-// reallocated and the Window pointer is replaced, so the copy shares no
-// mutable state with s.
+// reallocated and every pointer replaced -- the window, and each action's
+// observed replacement -- so the copy shares no mutable state with s.
 func (s *ScaleResult) Clone() *ScaleResult {
 	if s == nil {
 		return nil
