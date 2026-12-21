@@ -481,17 +481,35 @@ jobs:
 
             conclusion=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo "")
             njobs=$(gh api "repos/${REPO}/actions/runs/${CELL_RUN_ID}/jobs" --jq '.total_count' 2>/dev/null || echo "")
+            CELL_HEAD_SHA=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json headSha --jq '.headSha' 2>/dev/null || echo "")
+            # CELL_CONFIRMED_FAILURE is set only when the API proved the run
+            # failed. An unreadable conclusion or job count proves nothing: the
+            # run may have passed or been superseded, so it is never retried.
+            CELL_CONFIRMED_FAILURE=""
             if [[ "$conclusion" == "cancelled" && "$njobs" == "0" ]]; then
               # Benign: the single-slot reservation lease dropped a pending run.
               CELL_OUTCOME=superseded
             elif [[ "$conclusion" != "success" ]]; then
               CELL_OUTCOME="failed:${conclusion:-unknown}"
+              case "$conclusion" in
+                failure|timed_out|startup_failure) CELL_CONFIRMED_FAILURE=1 ;;
+                cancelled) [[ "$njobs" =~ ^[1-9][0-9]*$ ]] && CELL_CONFIRMED_FAILURE=1 ;;
+              esac
             else
               CELL_OUTCOME=success
             fi
             echo "::endgroup::"
           }
           run_url() { echo "https://github.com/${REPO}/actions/runs/$1"; }
+          # failed_steps <run id>: "<job> > <step>" for each failed step, or "unknown".
+          failed_steps() {
+            local steps
+            # shellcheck disable=SC2016  # $j is a jq variable, not a shell one
+            steps=$(gh api "repos/${REPO}/actions/runs/$1/jobs" \
+              --jq '[.jobs[] | .name as $j | .steps[]? | select(.conclusion == "failure") | "\($j) > \(.name)"] | join("; ")' \
+              2>/dev/null || echo "")
+            echo "${steps:-unknown}"
+          }
 
           # A failed `main` cell is retried once (#4552), so one transient
           # failure (a registry blip, a validator timeout) does not turn the
@@ -509,6 +527,8 @@ jobs:
           retry_intents=()
           retry_cells=()
           retry_first_runs=()
+          retry_first_steps=()
+          retry_first_shas=()
 
           # run_retries: run the queued retries and empty the queue. Each retry
           # gets the same dispatch cutoff as any cell, so it always has a full
@@ -518,7 +538,7 @@ jobs:
           # the `retry-` segment is what tells it, and the report skill, that it
           # is a retry.
           run_retries() {
-            local i intent first_url retry_url
+            local i intent first_url retry_url first_sha first_short retry_short commit_note first_step
             for i in "${!retry_intents[@]}"; do
               intent="${retry_intents[$i]}"
               first_url="$(run_url "${retry_first_runs[$i]}")"
@@ -531,13 +551,26 @@ jobs:
               retry_url="$(run_url "$CELL_RUN_ID")"
               case "$CELL_OUTCOME" in
                 success)
-                  # Green, but never a clean pass: name the first failure so a
-                  # recurring flake stays visible.
-                  echo "::warning title=UAT passed on retry::UAT ${RESERVATION} ${intent} @ main passed on retry (${retry_url}); the first run failed (${first_url})."
+                  # Green, but never a clean pass: name the first failure and its
+                  # failing step so a recurring flake stays visible. Both runs
+                  # resolve the moving main branch, so a retry on a newer commit
+                  # may have passed on a fix; say so rather than call it a flake.
+                  first_sha="${retry_first_shas[$i]}"
+                  first_short="${first_sha:0:9}"
+                  retry_short="${CELL_HEAD_SHA:0:9}"
+                  if [[ -n "$first_sha" && "$first_sha" == "$CELL_HEAD_SHA" ]]; then
+                    commit_note="same commit ${first_short}"
+                  else
+                    commit_note="different or unknown commits (${first_short:-?} then ${retry_short:-?}), so the first failure is not shown to be a flake"
+                  fi
+                  first_step="${retry_first_steps[$i]}"
+                  echo "::warning title=UAT passed on retry::UAT ${RESERVATION} ${intent} @ main passed on retry" \
+                    "(${retry_url}); the first run failed at ${first_step} (${first_url}); ${commit_note}."
                   {
                     echo "### UAT passed on retry"
                     echo
-                    echo "${RESERVATION} ${intent} @ main: first run [${retry_first_runs[$i]}](${first_url}) failed, retry [${CELL_RUN_ID}](${retry_url}) passed."
+                    echo "${RESERVATION} ${intent} @ main: first run [${retry_first_runs[$i]}](${first_url})" \
+                      "failed at ${first_step}; retry [${CELL_RUN_ID}](${retry_url}) passed; ${commit_note}."
                   } >> "$GITHUB_STEP_SUMMARY"
                   ;;
                 superseded)
@@ -553,6 +586,8 @@ jobs:
             retry_intents=()
             retry_cells=()
             retry_first_runs=()
+            retry_first_steps=()
+            retry_first_shas=()
           }
 
           # Version outer-loop, intent inner-loop: `main` runs every intent
@@ -597,12 +632,14 @@ jobs:
                   echo "::warning::${CELL_TITLE} [intent=${intent}] was superseded while pending (dropped by the reservation lease); re-dispatch when the reservation frees."
                   ;;
                 failed:*)
-                  if [[ -z "$ver" ]]; then
+                  if [[ -z "$ver" && -n "$CELL_CONFIRMED_FAILURE" ]]; then
                     # Not yet a leg failure: run_retries decides.
                     echo "::warning::${CELL_TITLE} [intent=${intent}] finished with conclusion '${CELL_OUTCOME#failed:}'; retrying once after main's other intents."
                     retry_intents+=("$intent")
                     retry_cells+=("$cell")
                     retry_first_runs+=("$CELL_RUN_ID")
+                    retry_first_steps+=("$(failed_steps "$CELL_RUN_ID")")
+                    retry_first_shas+=("$CELL_HEAD_SHA")
                   else
                     # Real cell failure/timeout — record it so the leg (and thus the
                     # nightly batch) fails, but keep testing the remaining cells.

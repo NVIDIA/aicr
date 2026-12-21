@@ -374,7 +374,8 @@ The nightly batch runs a **cross-version regression** per reservation: `main` (b
 - **Time box:** the retry needs the same dispatch cutoff as any cell, so it always has a full cell budget. With no room left, the failure stands and the leg fails.
 - **Ordering:** the retry runs before the release cells because a leg's dispatch window is about 190 minutes, and the H100 cloud legs fill it with release cells; queued behind them, a retry would never fit. When time is short, the oldest release cells drop instead, as before.
 - **Title:** the retry's dispatch key is the original one with `retry-` before the cell index (`<run-id>-<attempt>-<reservation>-retry-<cell>`), so it still reads as that lane's nightly cell.
-- **Reporting:** a retry that passes keeps the leg green but emits a `UAT passed on retry` warning and a step-summary entry naming both runs, and the [status dashboard](#nightly-status-dashboard) marks the lane "passed on retry". A retry that fails too fails the leg, with both runs linked.
+- **Only confirmed failures:** a cell is retried only when GitHub reports `failure`, `timed_out` or `startup_failure`, or `cancelled` after a job started. An unreadable conclusion fails the leg without a retry.
+- **Reporting:** a retry that passes keeps the leg green but emits a `UAT passed on retry` warning and a step-summary entry naming both runs and the first run's failing step, and the [status dashboard](#nightly-status-dashboard) marks the lane "passed on retry". Both runs build the moving `main` branch, so when their commits differ the warning says the first failure is not shown to be a flake. A retry that fails too fails the leg, with both runs linked.
 
 Release cells run against `main`'s fixtures and harness, so a release that predates a breaking `tests/uat/**` change is skipped by the [harness-compat floor](#release-cells-and-the-harness-compat-floor).
 

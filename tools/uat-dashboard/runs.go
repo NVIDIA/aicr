@@ -131,10 +131,17 @@ var titlePattern = regexp.MustCompile(
 // provision-and-hold or a teardown from a real CUJ run.
 var nightlyCellKey = regexp.MustCompile(`-[0-9]+$`)
 
-// retryCellKey matches the nightly batch's one retry of a failed main cell
-// (`<run-id>-<attempt>-<reservation>-retry-<cell>`, #4552). It still ends in
-// the cell index, so nightlyCellKey matches it too.
-var retryCellKey = regexp.MustCompile(`-retry-[0-9]+$`)
+// retryCellIndex is the tail of the nightly batch's one retry of a failed main
+// cell (`<run-id>-<attempt>-<reservation>-retry-<cell>`, #4552). isRetryKey
+// matches it only right after the run's own reservation, so a reservation
+// whose name ends in "-retry" is not read as a retry. A retry key still ends
+// in the cell index, so nightlyCellKey matches it too.
+var retryCellIndex = regexp.MustCompile(`^-retry-[0-9]+$`)
+
+func isRetryKey(key, reservation string) bool {
+	i := strings.LastIndex(key, "-"+reservation+"-retry-")
+	return i >= 0 && retryCellIndex.MatchString(key[i+len(reservation)+1:])
+}
 
 // ParsedTitle is what a run-name encodes.
 type ParsedTitle struct {
@@ -173,7 +180,7 @@ func ParseTitle(title string) (ParsedTitle, bool) {
 		Version:     m[4],
 		DispatchKey: m[5],
 		NightlyCell: m[5] != "" && nightlyCellKey.MatchString(m[5]),
-		Retry:       retryCellKey.MatchString(m[5]),
+		Retry:       isRetryKey(m[5], m[1]),
 	}, true
 }
 

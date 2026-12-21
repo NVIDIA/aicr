@@ -45,16 +45,18 @@ fi
 
 # gh: `workflow run` appends "<key>|<title>" to DISPATCHED; `run list` lists
 # every dispatched title with id 1000+<line>; `run view` and `api .../jobs`
-# answer from OUTCOMES ("<key>=<conclusion>[:<jobs>]", comma-separated, default
-# success with one job).
+# answer from OUTCOMES ("<key>=<conclusion>[:<jobs>[:<head sha>]]",
+# comma-separated; default success, one job, sha "aaaa"). A conclusion of
+# "unreadable" or a job count of "err" makes that call fail. The failed-steps
+# query answers "run-aws / uat-aws > UAT - validate".
 cat >"${BIN}/gh" <<STUB
 #!/usr/bin/env bash
-outcome_of() { # outcome_of <run id> -> "<conclusion> <jobs>"
-    local key spec
+outcome_of() { # outcome_of <run id> -> "<conclusion> <jobs> <sha>"
+    local key spec c j h
     key="\$(sed -n "\$(( \$1 - 1000 ))p" "${DISPATCHED}" | cut -d'|' -f1)"
     spec="\$(tr ',' '\n' <<<"\${OUTCOMES:-}" | sed -n "s/^\${key}=//p" | tail -1)"
-    spec="\${spec:-success}"
-    case "\${spec}" in *:*) echo "\${spec%%:*} \${spec#*:}" ;; *) echo "\${spec} 1" ;; esac
+    IFS=: read -r c j h <<<"\${spec:-success}"
+    echo "\${c:-success} \${j:-1} \${h:-aaaa}"
 }
 case "\$1 \$2" in
     "workflow run")
@@ -79,8 +81,19 @@ case "\$1 \$2" in
         done <"${DISPATCHED}"
         printf ']\n' ;;
     "run watch") exit 0 ;;
-    "run view") outcome_of "\$3" | cut -d' ' -f1 ;;
-    "api "*) id="\${2##*/runs/}"; outcome_of "\${id%%/*}" | cut -d' ' -f2 ;;
+    "run view")
+        read -r c _ h <<<"\$(outcome_of "\$3")"
+        case "\$*" in
+            *headSha*) echo "\${h}" ;;
+            *) [ "\${c}" = unreadable ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "\${c}" ;;
+        esac ;;
+    "api "*)
+        id="\${2##*/runs/}"
+        case "\$*" in
+            *steps*) echo "run-aws / uat-aws > UAT - validate" ;;
+            *) read -r _ j _ <<<"\$(outcome_of "\${id%%/*}")"
+               [ "\${j}" = err ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "\${j}" ;;
+        esac ;;
     *) echo "gh stub: unexpected \$*" >&2; exit 1 ;;
 esac
 STUB
@@ -182,9 +195,25 @@ check "retry passes: leg passes"     "0" "${RC}"
 check "retry runs before the release cell, keyed to the main cell" \
     "900-1-aws-h100-1,900-1-aws-h100-retry-1,900-1-aws-h100-2" "${KEYS}"
 check "retry passes: ::warning:: names both runs" "1" \
-    "$(grep -c '^::warning title=UAT passed on retry::UAT aws-h100 training @ main passed on retry (https://github.com/NVIDIA/aicr/actions/runs/1002); the first run failed (https://github.com/NVIDIA/aicr/actions/runs/1001)\.$' "${OUT}")"
+    "$(grep -c '^::warning title=UAT passed on retry::UAT aws-h100 training @ main passed on retry (https://github.com/NVIDIA/aicr/actions/runs/1002); the first run failed at run-aws / uat-aws > UAT - validate (https://github.com/NVIDIA/aicr/actions/runs/1001); same commit aaaa\.$' "${OUT}")"
 check "retry passes: step summary says so" "1" "$(grep -c '^### UAT passed on retry$' "${SUMMARY}")"
 check "retry passes: no ::error::"   "0" "$(grep -c '^::error::' "${OUT}")"
+
+echo "retry on a newer commit:"
+drive "900-1-aws-h100-1=failure:1:aaaa,900-1-aws-h100-retry-1=success:1:bbbb"
+check "newer commit: leg passes"     "0" "${RC}"
+check "newer commit: not called a flake" "1" \
+    "$(grep -c '^::warning title=UAT passed on retry::.*different or unknown commits (aaaa then bbbb), so the first failure is not shown to be a flake\.$' "${OUT}")"
+check "newer commit: summary says so" "1" "$(grep -c 'not shown to be a flake' "${SUMMARY}")"
+
+echo "unconfirmed failures are not retried:"
+drive "900-1-aws-h100-1=unreadable"
+check "unreadable conclusion: leg fails"  "nonzero" "$(nonzero "${RC}")"
+check "unreadable conclusion: no retry"   "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
+check "unreadable conclusion: ::error::"  "1" "$(grep -c "^::error::UAT aws-h100 training @ main #900-1-aws-h100-1 \[intent=training\] finished with conclusion 'unknown'\.$" "${OUT}")"
+drive "900-1-aws-h100-1=cancelled:err"
+check "cancelled, jobs unreadable: leg fails" "nonzero" "$(nonzero "${RC}")"
+check "cancelled, jobs unreadable: no retry"  "900-1-aws-h100-1,900-1-aws-h100-2" "${KEYS}"
 
 echo "main fails twice:"
 drive "900-1-aws-h100-1=failure,900-1-aws-h100-retry-1=timed_out"

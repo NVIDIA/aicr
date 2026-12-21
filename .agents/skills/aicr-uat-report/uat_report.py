@@ -59,6 +59,13 @@ SERVICE = {"aws": "EKS", "gcp": "GKE", "azure": "AKS", "kind": "Kind"}
 
 # Current title: "UAT <reservation> <intent> @ <version|main>[ #key]"
 NEW_TITLE = re.compile(r"^UAT (\S+) (training|inference) @ (\S+)")
+# The nightly batch's one retry of a failed main cell (#4552) carries the key
+# "<run>-<attempt>-<reservation>-retry-<cell>". A pass on it is a flake, never
+# a clean pass.
+def is_retry(title, reservation):
+    return re.search(r"#\S*-" + re.escape(reservation) + r"-retry-\d+$", title) is not None
+
+
 # Pre-2026-07-21 title lacked the intent: "UAT <reservation> @ <version>[ #key]"
 OLD_TITLE = re.compile(r"^UAT (\S+) @ (\S+?)(?:\s+#\S+-(\d+))?$")
 
@@ -401,22 +408,27 @@ def main():
         cloud, _, gpu = res.partition("-")
         key = (SERVICE.get(cloud, cloud.upper()), gpu.upper(), intent)
         agg[ver][key].append(
-            (r["createdAt"][:16], r["conclusion"], r["url"], derived)
+            (r["createdAt"][:16], r["conclusion"], r["url"], derived,
+             is_retry(r["displayTitle"], res))
         )
 
     failures = []
     print(f"# UAT runs on {opts.repo}, last {opts.days} days (since {cutoff}Z)\n")
     for ver in sorted(agg, key=lambda v: (v != "main", v)):
         print(f"## Version: {ver}\n")
-        print("| Service | GPU | Intent | Pass | Failures |")
-        print("|---|---|---|---|---|")
+        print("| Service | GPU | Intent | Pass | Failures | Passed on retry |")
+        print("|---|---|---|---|---|---|")
         details = []
+        retried = []
         for key in sorted(agg[ver]):
             svc, gpu, intent = key
             rows = sorted(agg[ver][key])
-            ok = sum(1 for _, c, _, _ in rows if c == "success")
-            fails = [(ts, c, url, d) for ts, c, url, d in rows if c != "success"]
-            print(f"| {svc} | {gpu} | {intent} | {ok}/{len(rows)} | {len(fails)} |")
+            ok = sum(1 for _, c, _, _, _ in rows if c == "success")
+            fails = [(ts, c, url, d) for ts, c, url, d, _ in rows if c != "success"]
+            flakes = [(ts, url) for ts, c, url, _, rt in rows if rt and c == "success"]
+            print(f"| {svc} | {gpu} | {intent} | {ok}/{len(rows)} | {len(fails)} | {len(flakes)} |")
+            for ts, url in flakes:
+                retried.append(f"- {svc}/{gpu}/{intent} {ts}Z passed on retry (flake)\n  {url}")
             for ts, concl, url, derived in fails:
                 note = " (intent derived from dispatch-key cell)" if derived else ""
                 failures.append(
@@ -431,6 +443,10 @@ def main():
         if details:
             print("### Failure detail\n")
             print("\n".join(details))
+            print()
+        if retried:
+            print("### Passed on retry\n")
+            print("\n".join(retried))
             print()
 
     if opts.download_debug:

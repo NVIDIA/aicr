@@ -144,6 +144,22 @@ func TestParseTitle(t *testing.T) {
 			ok: true,
 		},
 		{
+			// A reservation whose name ends in "-retry": its first-run key ends
+			// in "-retry-<cell>" too, and must not read as a retry.
+			name:  "reservation ending in -retry, first run",
+			title: "UAT aws-retry training @ main #900-1-aws-retry-1",
+			want: ParsedTitle{Reservation: "aws-retry", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-retry-1", NightlyCell: true},
+			ok: true,
+		},
+		{
+			name:  "reservation ending in -retry, its retry",
+			title: "UAT aws-retry training @ main #900-1-aws-retry-retry-1",
+			want: ParsedTitle{Reservation: "aws-retry", Intent: "training", Version: "main",
+				DispatchKey: "900-1-aws-retry-retry-1", NightlyCell: true, Retry: true},
+			ok: true,
+		},
+		{
 			// A reservation whose name merely contains "retry" is not a retry.
 			name:  "reservation named like a retry",
 			title: "UAT aws-retry-1 training @ main #900-1-aws-retry-1-2",
