@@ -58,3 +58,16 @@ transitions:
       No CRD change. Nothing to change on upgrade.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
+  - from: ">=1.2.5 <1.2.6"
+    to: "1.2.6"
+    verdict: safe
+    verifiedBy: >-
+      Upstream changelog CHANGELOG-1.2.md (SlinkyProject/slurm-operator) at
+      v1.2.6: the entries are fixes and Go CVE updates with no CRD change.
+      The slurm-operator-crds chart at 1.2.6 differs from 1.2.5 only in its
+      chart version and README badge (diff -r of the two pulled charts), so
+      the 6 CRDs it applies are byte-identical.
+    summary: >-
+      No CRD change. Nothing to change on upgrade.
+    references:
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/CHANGELOG/CHANGELOG-1.2.md

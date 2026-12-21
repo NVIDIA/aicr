@@ -43,17 +43,17 @@ transitions:
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.2/CHANGELOG/CHANGELOG-1.2.md
   - from: ">=1.2.2 <1.2.4"
-    # The ceiling reaches 1.2.5, a fix release assessed by the record below,
-    # so a jump from before 1.2.4 straight to the pin keeps these steps.
-    to: ">=1.2.4 <=1.2.5"
-    skips: ["1.2.5"]
+    # The ceiling reaches 1.2.6, through fix releases assessed by the records
+    # below, so a jump from before 1.2.4 straight to the pin keeps these steps.
+    to: ">=1.2.4 <=1.2.6"
+    skips: ["1.2.5", "1.2.6"]
     verdict: manual
     summary: >-
       From 1.2.3 a preStop handler set on a NodeSet's slurmd replaces the
       operator's default one instead of merging with it. The default marks
-      the Slurm node down (and from 1.2.4 drained) as its pod terminates, so
-      a NodeSet with its own preStop stops doing that unless the handler
-      runs those commands itself. The operator also builds slurmd pods with
+      the Slurm node down (and at 1.2.4 and 1.2.5 drained) as its pod
+      terminates, so a NodeSet with its own preStop stops doing that unless
+      the handler runs those commands itself. The operator also builds slurmd pods with
       CAP_SYS_RESOURCE and an emptyDir spool volume, so worker pods are
       replaced on upgrade.
     precondition: >-
@@ -66,9 +66,11 @@ transitions:
             description: >-
               Only if a NodeSet sets spec.slurmd.lifecycle.preStop: add
               `scontrol update nodename=$(hostname) state=down reason='slurm-operator: Pod is terminating'`
-              and `scontrol update nodename=$(hostname) state=drain reason='slurm-operator: Pod is terminating'`
               to that handler, keeping the `slurm-operator: ` prefix on the
-              reason.
+              reason. For a target of 1.2.4 or 1.2.5, also add
+              `scontrol update nodename=$(hostname) state=drain reason='slurm-operator: Pod is terminating'`.
+              From 1.2.6 the default no longer drains and keeps a reason the
+              node already has; its script, preStop.sh, is linked below.
             reason: >-
               Your handler now replaces the operator's default rather than
               running alongside it, so without these commands the Slurm
@@ -84,16 +86,19 @@ transitions:
               The pod template the operator builds changes (an added
               SYS_RESOURCE capability, an emptyDir spool volume and the new
               preStop), so the NodeSet controller replaces worker pods
-              according to its updateStrategy. At 1.2.5 with accounting
+              according to its updateStrategy. From 1.2.5 with accounting
               enabled, the slurmdbd pod is also replaced, and replaced again
               when the slinky-slurm chart moves, because that chart's version
-              label reaches the slurmdbd pod too.
+              label reaches the slurmdbd pod too. At 1.2.6 the restapi pod is
+              also replaced, because slurmrestd's listen address changes.
           - id: watch-worker-rollout
             description: >-
               Watch the NodeSet rollout until every pod is ready.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.4/CHANGELOG/CHANGELOG-1.2.md
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/CHANGELOG/CHANGELOG-1.2.md
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/internal/builder/workerbuilder/scripts/preStop.sh
   - from: ">=1.2.4 <1.2.5"
     to: "1.2.5"
     verdict: safe
@@ -116,3 +121,37 @@ transitions:
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
       - https://github.com/SlinkyProject/slurm-operator/compare/v1.2.4...v1.2.5
+  - from: ">=1.2.5 <1.2.6"
+    to: "1.2.6"
+    verdict: safe
+    verifiedBy: >-
+      Upstream changelog CHANGELOG-1.2.md (SlinkyProject/slurm-operator) at
+      v1.2.6: fixes and Go CVE updates with no CRD change. The
+      slurm-operator chart at 1.2.6 differs from 1.2.5 only in version
+      metadata (Chart.yaml, Chart.lock and README, its own and the bundled
+      crds subchart's; diff -r of the two pulled charts), and helm template
+      with AICR's values differs only in the operator and webhook image tags
+      and the version labels. Source compare v1.2.5...v1.2.6: the
+      default slurmd preStop (preStop.sh) runs scontrol update state=down
+      with the reason the node already has, or 'slurm-operator: Pod is
+      terminating' when it has none, and no longer drains; scale-in drains
+      keep an existing reason (overrideReason false); slurmrestd listens on
+      [::]:6820 but stays IPv4-only unless CommunicationParameters=EnableIPv6
+      is set, which AICR does not do; headless Services get ipFamilyPolicy
+      PreferDualStack. internal/builder/labels and
+      internal/controller/nodeset/slurmcontrol are unchanged, so the worker
+      selector and SlurmNodeStateDrain condition the slurm-drain-monitor
+      reads still hold. The NodeSet revision is computed from the NodeSet
+      spec, so the operator change alone does not replace worker pods.
+    summary: >-
+      The restapi pod is replaced, because slurmrestd's listen address
+      changes. When a worker pod terminates, the default preStop now marks
+      its Slurm node DOWN without draining it and keeps any reason the node
+      already has, so scripts keyed on the DRAIN state or on the
+      'slurm-operator: Pod is terminating' reason see a different state.
+      Worker pods get the new preStop when they are next replaced, as the
+      slinky-slurm chart move does. Nothing to change on upgrade.
+    references:
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/CHANGELOG/CHANGELOG-1.2.md
+      - https://github.com/SlinkyProject/slurm-operator/compare/v1.2.5...v1.2.6
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/internal/builder/workerbuilder/scripts/preStop.sh
