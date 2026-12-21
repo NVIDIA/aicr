@@ -128,82 +128,26 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
-          # This download is the release's proxy-coverage measurement. Restoring
-          # GOMODCACHE here would let it pass without contacting Artifactory.
+          # Never restore a cache into a release. Go trusts its module cache
+          # without rehashing it, so every module here is fetched fresh into the
+          # job's own GOMODCACHE and checked against go.sum on the way in.
           cache: false
 
-      # This is the step that makes "release dependencies flow through
-      # Artifactory" literally true. Before #2374 it could not be: the release
-      # built from committed vendor/ and contacted no proxy at all.
-      #
-      # Placement is deliberate and is the whole ballgame. It must precede the
-      # FIRST `go` command that touches application dependencies, which is the
-      # `go run ./cmd/aicr` inside generate-slsa-predicate below — not just the
-      # goreleaser build. Configure it any later and that earlier command warms
-      # the module cache from the public proxy, the release build then finds
-      # everything cached, and a green run proves nothing about coverage. That
-      # is the same zero-fetch false pass the retired probe workflow existed to
-      # catch.
-      #
-      # The cost of ordering it here used to be that the `go install` in
-      # install-go-licenses (inside go-build-release) resolved a module the warm
-      # cache did not cover. #2667 removed that: go-licenses is now built from
-      # the main module, so `go mod download` above covers it and the build needs
-      # no fetch at all. Every other release tool — ko, syft, goreleaser, crane,
-      # helm — comes from a GitHub release over curl and never touches GOPROXY.
-      - name: Configure the DGXC Go proxy
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
+      # Before the first `go` command that touches dependencies, which is the
+      # `go run ./cmd/aicr` inside generate-slsa-predicate below, so every
+      # module this job resolves goes through the same pinned settings.
+      - name: Configure the release Go environment
+        uses: ./.github/actions/release-go-env
 
-      # Carried over from the probe workflow, which #2374 deleted. It is the one
-      # assertion a real build cannot replace: if the action silently no-ops, or
-      # someone reverts it to `routed`, every build below still goes green while
-      # resolving from the public internet. GOPROXY is an ordered list consulted
-      # left to right on 404/410, so a second entry of any kind is a fallthrough.
-      - name: Assert the proxy is actually in front
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          echo "GOPROXY=${proxy}"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          [ "${proxy}" = "${expected}" ] \
-            || { echo "::error::GOPROXY is '${proxy}', expected exactly '${expected}'"; exit 1; }
-          case "${proxy}" in
-            *,*|*"|"*) echo "::error::GOPROXY has a fallback entry ('${proxy}'); this is not enforced"; exit 1 ;;
-          esac
-          [ "$(go env GOSUMDB)" != off ] \
-            || { echo "::error::GOSUMDB=off; modules would not be verified against the transparency log"; exit 1; }
-          echo "OK: Artifactory is the only GOPROXY entry and GOSUMDB is intact"
-
-      # Deliberately immediate, and the reason is the credential's lifetime.
-      #
-      # The OIDC-minted Artifactory token is good for ~15 minutes. This job has a
-      # 30-minute budget and does a lot between here and the goreleaser build:
-      # install cosign, run the SLSA predicate generator, download six release
-      # tools, then cross-build six binaries with cosign attestation hooks that
-      # retry with backoff. A module fetch that lands late in that sequence would
-      # meet an expired token and fail the release with a 401 — intermittently,
-      # which is the worst way to find out.
-      #
-      # Pulling the whole graph here removes the dependency on timing entirely:
-      # every later `go` command in this job resolves from a warm module cache
-      # and needs no credential at all. Everything that MUST happen inside the
-      # 15-minute window is therefore this one step.
-      #
-      # It doubles as the coverage measurement. With a single-entry GOPROXY,
-      # completing this download means every application dependency came from
-      # Artifactory — there is nowhere else it could have come from.
-      #
-      # The action logs the real `expires_in` from the exchange, so the window is
-      # observable in the run log rather than assumed.
-      - name: Warm the module cache through the proxy
+      # Resolve the whole graph once, before signing and packaging start, so a
+      # proxy outage fails here under its own name instead of partway through
+      # goreleaser. Every later `go` command in this job builds from this cache.
+      - name: Download Go modules
         shell: bash
         run: |
           set -euo pipefail
           go mod download
-          echo "OK: application dependency graph resolved through Artifactory"
+          echo "OK: dependency graph resolved from the public module proxy"
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -217,30 +161,6 @@ jobs:
         uses: ./.github/actions/generate-slsa-predicate
         with:
           workflow_file: on-tag.yaml
-
-      # Re-mint rather than reuse. The straggler this was originally added for
-      # is gone: #2667 moved go-licenses from `go install` -- which resolved its
-      # own module outside the warm cache -- to a `go build` from the main
-      # module, whose graph the `go mod download` above already covers. Measured
-      # on a cold module cache, `go mod download` followed by `go build` of both
-      # go-licenses and apidiff succeeds with GOPROXY=off.
-      #
-      # Kept because the step below still resolves through the proxy under
-      # `enforced` mode on any cache miss -- goreleaser cross-builds six
-      # binaries here -- and by this point the original token may be past its
-      # ~15-minute lifetime, where a 401 would fail the release intermittently.
-      #
-      # This is safe and cheap. GitHub's OIDC request credential
-      # (ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN) is available for the life of the
-      # job, so the action can exchange for a fresh Artifactory token as often as
-      # needed — no extra permission, no stored secret. Re-running it just
-      # rewrites the same GITHUB_ENV entries and overwrites the helper file, so
-      # it is idempotent; the teardown step at the end of the job still removes
-      # exactly one credential.
-      - name: Refresh the proxy credential
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
 
       # Stable tags only: pin the tag GoReleaser releases, and start the release
       # notes at the previous STABLE tag.
@@ -355,16 +275,6 @@ jobs:
           # generated formula available for that full recovery window.
           retention-days: 30
 
-      # Required, not tidy, and deliberately last. setup-dgxc-goproxy writes a
-      # GOAUTH helper holding a live Artifactory bearer token to $RUNNER_TEMP,
-      # and composite actions get no teardown hook — so until this runs, every
-      # later step in this job can read a valid credential. `if: always()` so a
-      # failed release still cleans up.
-      - name: Remove the proxy credential
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
-
   # =============================================================================
   # Docker Jobs: Native per-arch validator builds (parallel with GoReleaser)
   # =============================================================================
@@ -377,7 +287,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -420,27 +329,12 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
-          # A restored public-proxy module cache would put this release image
-          # outside the enforced Artifactory path without any visible failure.
+          # No restored cache in a release; see the matching step in build-ko.
           cache: false
 
-      - name: Configure the DGXC Go proxy
+      - name: Configure the release Go environment
         if: matrix.phase != 'aiperf-bench'
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Assert the proxy is actually in front
-        if: matrix.phase != 'aiperf-bench'
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          if [[ "${proxy}" != "${expected}" || "$(go env GOSUMDB)" == off ]]; then
-            echo "::error::release validator dependencies are not using the enforced proxy"
-            exit 1
-          fi
+        uses: ./.github/actions/release-go-env
 
       - name: Build validator binary
         if: matrix.phase != 'aiperf-bench'
@@ -449,11 +343,6 @@ jobs:
           VALIDATOR_ARCHES: ${{ matrix.arch }}
           VALIDATOR_PHASES: ${{ matrix.phase }}
         run: ./tools/build-validator-binaries
-
-      - name: Remove the proxy credential
-        if: always() && matrix.phase != 'aiperf-bench'
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
 
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -464,15 +353,13 @@ jobs:
           push: true
           tags: ${{ env.VALIDATOR_IMAGE_PREFIX }}/${{ matrix.phase }}:${{ needs.detect.outputs.candidate_tag }}-${{ matrix.arch }}
           provenance: false
-          # aiperf-bench builds without the layer cache on purpose (#2086).
-          # Its requirements.txt is deliberately unpinned so each rebuild
-          # resolves patched transitive versions, but `pip install` is opaque
-          # to BuildKit: neither the base image nor the COPY'd requirements.txt
-          # changes between releases, so a cache hit replays the old closure
-          # verbatim and the image silently stops picking up CVE fixes. The Go
-          # validators have no resolution step, so they keep the cache.
-          cache-from: ${{ matrix.phase != 'aiperf-bench' && 'type=gha' || '' }}
-          cache-to: ${{ matrix.phase != 'aiperf-bench' && 'type=gha,mode=max' || '' }}
+          # No layer cache in a release. Any workflow run on main can write
+          # the shared GitHub Actions cache, and a layer planted there would
+          # ship in the image with no source change. The Go validator images
+          # only add a prebuilt binary to a pinned base, so the cache saved
+          # almost nothing. aiperf-bench has a second reason (#2086): its
+          # requirements.txt is deliberately unpinned, and a cache hit would
+          # replay the previous dependency closure and miss CVE fixes.
           labels: |
             org.opencontainers.image.created=${{ github.event.head_commit.timestamp }}
             org.opencontainers.image.title=${{ matrix.image_title || format('aicr-validator-{0}', matrix.phase) }}
@@ -494,7 +381,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -533,33 +419,13 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
-          # Compilation itself is the proxy-coverage measurement for this image.
+          # No restored cache in a release; see the matching step in build-ko.
           cache: false
 
       # The gate binary is compiled here rather than in a Dockerfile builder
-      # stage, because a BuildKit stage cannot reach this proxy — see the header
-      # of cmd/gate/Dockerfile for why. Compiling on the runner is what makes the
-      # gate image's dependencies actually flow through Artifactory.
-      - name: Configure the DGXC Go proxy
-        uses: ./.github/actions/setup-dgxc-goproxy
-        with:
-          mode: enforced
-
-      - name: Assert the proxy is actually in front
-        shell: bash
-        run: |
-          set -euo pipefail
-          proxy="$(go env GOPROXY)"
-          echo "GOPROXY=${proxy}"
-          expected="https://edge.urm.nvidia.com/artifactory/api/go/dgxc-go-virtual"
-          [ "${proxy}" = "${expected}" ] \
-            || { echo "::error::GOPROXY is '${proxy}', expected exactly '${expected}'"; exit 1; }
-          case "${proxy}" in
-            *,*|*"|"*) echo "::error::GOPROXY has a fallback entry ('${proxy}'); this is not enforced"; exit 1 ;;
-          esac
-          [ "$(go env GOSUMDB)" != off ] \
-            || { echo "::error::GOSUMDB=off; modules would not be verified against the transparency log"; exit 1; }
-          echo "OK: Artifactory is the only GOPROXY entry and GOSUMDB is intact"
+      # stage; see the header of cmd/gate/Dockerfile for why.
+      - name: Configure the release Go environment
+        uses: ./.github/actions/release-go-env
 
       # GOARCH is set explicitly even though each matrix leg runs on a native
       # runner. It costs nothing and keeps the artifact correct if the runner
@@ -585,22 +451,13 @@ jobs:
           push: true
           tags: ${{ env.GATE_IMAGE }}:${{ needs.detect.outputs.candidate_tag }}-${{ matrix.arch }}
           provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No layer cache in a release; see the matching step in build-docker.
           labels: |
             org.opencontainers.image.created=${{ github.event.head_commit.timestamp }}
             org.opencontainers.image.title=aicr-gate
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-
-      # See the matching step in build-ko: the GOAUTH helper holds a live
-      # Artifactory bearer token and composite actions get no teardown hook, so
-      # this has to be explicit and last.
-      - name: Remove the proxy credential
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/dgxc-goauth"
 
   # =============================================================================
   # Docker Manifest: Combine per-arch images into multi-arch manifests

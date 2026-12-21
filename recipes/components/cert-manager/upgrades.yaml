@@ -15,6 +15,9 @@
 apiVersion: aicr.run/v1beta1
 kind: ComponentUpgrades
 component: cert-manager
+# Upstream recommends upgrading one minor version at a time, to the latest
+# patch of each.
+stepLimit: minor
 transitions:
   # from starts at 1.20.2, the release AICR pinned before 1.20.5 and the only
   # one assessed here; an origin below it resolves to blocked.
@@ -40,3 +43,116 @@ transitions:
     references:
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.20.3
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.20.5
+  # from starts at the same floor as the record above. The ceiling reaches
+  # 1.21.4, a patch assessed by the record below, so a jump from 1.20
+  # straight to the pin keeps these steps.
+  - from: ">=1.20.2 <1.21.0"
+    to: ">=1.21.0 <=1.21.4"
+    skips: ["1.21.4"]
+    verdict: manual
+    summary: >-
+      Chart 1.21 removes the prometheus.servicemonitor.targetPort,
+      prometheus.servicemonitor.path and prometheus.podmonitor.path values,
+      and its values schema rejects unknown keys, so an override that still
+      sets one fails to render. It stops creating the
+      cert-manager-tokenrequest Role and RoleBinding, so an issuer whose
+      serviceAccountRef names the controller ServiceAccount can no longer get
+      a token, and it renames the controller Service's metrics port from
+      tcp-prometheus-servicemonitor to http-metrics. AICR sets none of these
+      values and creates no such issuer, so a default install needs only the
+      apply.
+    precondition: >-
+      The cluster runs Kubernetes 1.33 or later (OpenShift 4.20 or later):
+      cert-manager 1.21 drops support for Kubernetes 1.32, which 1.20 still
+      supports.
+      Know whether your values set any of the three removed prometheus
+      values, whether any Issuer or ClusterIssuer sets serviceAccountRef.name
+      to cert-manager, the controller ServiceAccount in the cert-manager
+      namespace, and whether any scrape configuration or ServiceMonitor you
+      manage selects that Service's port by the name
+      tcp-prometheus-servicemonitor. From below 1.20.3, also know whether any
+      tooling creates Challenge or Order objects directly. If none does, only
+      the apply step applies.
+    stepsByDeployer:
+      - steps:
+          - id: drop-removed-metrics-values
+            description: >-
+              Only if your values set prometheus.servicemonitor.targetPort,
+              prometheus.servicemonitor.path or prometheus.podmonitor.path:
+              remove them before applying.
+            reason: >-
+              1.21 hardcodes the http-metrics port name and the /metrics path,
+              and its values schema rejects unknown keys, so the chart fails
+              to render while any of them is set.
+          - id: keep-token-rbac
+            description: >-
+              Only if an Issuer or ClusterIssuer sets serviceAccountRef.name
+              to cert-manager: before applying, create a Role in the
+              cert-manager namespace that allows create on
+              serviceaccounts/token with resourceNames [cert-manager], and a
+              RoleBinding that grants it to the cert-manager ServiceAccount,
+              both named something other than cert-manager-tokenrequest.
+              Upstream recommends moving the issuer to a dedicated
+              ServiceAccount instead.
+            reason: >-
+              The upgrade deletes the chart's cert-manager-tokenrequest Role
+              and RoleBinding, after which the controller cannot request a
+              token for its own ServiceAccount and the issuer fails to
+              authenticate, for example to Vault or Route53.
+          - id: grant-acme-rbac
+            description: >-
+              Only if you start below 1.20.3 and tooling creates Challenge or
+              Order objects directly: grant that tooling create on
+              challenges.acme.cert-manager.io and create, patch and update on
+              orders.acme.cert-manager.io in a role of its own.
+            reason: >-
+              From 1.20.3 the cert-manager-edit aggregate ClusterRole no
+              longer grants these (GHSA-8rvj-mm4h-c258), because the
+              controller manages both objects itself.
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: >-
+              Moves cert-manager to the new version.
+          - id: rename-scrape-port
+            description: >-
+              Only if a scrape configuration or ServiceMonitor you manage
+              selects the cert-manager Service's port by the name
+              tcp-prometheus-servicemonitor: change it to http-metrics once
+              the new version runs.
+            reason: >-
+              A selector on the old name stops matching, so cert-manager
+              metrics stop being scraped. The chart's own ServiceMonitor
+              targets the container port and keeps working.
+    references:
+      - https://cert-manager.io/docs/releases/upgrading/upgrading-1.20-1.21/
+      - https://cert-manager.io/docs/installation/upgrade/
+      - https://cert-manager.io/docs/releases/
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.0
+  - from: ">=1.21.0 <1.21.4"
+    to: "1.21.4"
+    verdict: safe
+    verifiedBy: >-
+      Upstream release notes v1.21.1, v1.21.2, v1.21.3 and v1.21.4
+      (cert-manager/cert-manager): bug and security fixes on the supported
+      1.21 line, with v1.21.1 fixing the three known issues 1.21.0 shipped
+      with. helm template of 1.21.0 and 1.21.4 with AICR's values renders the
+      same 51 objects. The charts differ in the Certificate CRD (an optional
+      status.acme.ari.certID field and a field description), quoting of the
+      controller's proxy environment values, a values comment and the
+      version labels (diff -r of the two pulled charts).
+    summary: >-
+      Patch releases with bug and security fixes. From 1.21.2 the Vault
+      issuer no longer uses the controller's ambient AWS credentials for a
+      namespaced Issuer unless the controller runs with
+      --issuer-ambient-credentials.
+    precondition: >-
+      If a namespaced Vault Issuer authenticates with AWS IAM through the
+      controller's ambient credentials, an option added in 1.21.0, confirm
+      the controller's extraArgs include --issuer-ambient-credentials, or
+      give the Issuer a serviceAccountRef.
+    references:
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.1
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.2
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.3
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.4

@@ -49,7 +49,7 @@ spec:
   constraints:
     # Multi-node inference on GB300 crosses the NVL72 IMEX domain via DRA,
     # which needs the GA resource.k8s.io/v1 API (Kubernetes 1.34+). Tighter
-    # than the eks-inference base's >= 1.32.4.
+    # than the eks-inference base's >= 1.33.
     - name: K8s.server.version
       value: ">= 1.34"
 

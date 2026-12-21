@@ -6,7 +6,7 @@
 
 AI Cluster Runtime (AICR) is an open source project created by NVIDIA. It provides a common workflow for discovering cluster capabilities, selecting a recipe, generating deployment artifacts, and validating AI infrastructure on Kubernetes.
 
-The built-in catalog covers NVIDIA accelerators across several Kubernetes environments. Platform teams and community contributors can bring their own catalogs, add validation checks, and publish signed results from the environments they know. See the [recipe catalog](docs/user/recipe-health.md) and [validation dashboard](https://validation.aicr.run/) for coverage and evidence for specific configurations.
+The built-in catalog covers NVIDIA accelerators across several Kubernetes environments. Platform teams and community contributors can bring their own catalogs, add validation checks, and publish signed results from the environments they know. See the [recipe catalog](docs/user/recipe-health.md) and [validation dashboard](https://www.aicr.run/validation/) for coverage and evidence for specific configurations.
 
 > **Full documentation:** [docs.nvidia.com/aicr](https://docs.nvidia.com/aicr)
 
@@ -89,11 +89,11 @@ See the full [Component Catalog](docs/user/component-catalog.md) for every compo
 
 ## Built-in Recipe Coverage
 
-The table lists the criteria values the built-in catalog recognizes. Not every value or combination has a recipe: [Recipe Health](docs/user/recipe-health.md) lists the exact recipe coordinates, the [validation dashboard](https://validation.aicr.run/) shows signed validation evidence where it has been published, and the [maturity policy](ROADMAP.md#maturity) defines what Supported and Preview mean.
+The table lists the criteria values the built-in catalog recognizes. Not every value or combination has a recipe: [Recipe Health](docs/user/recipe-health.md) lists the exact recipe coordinates, the [validation dashboard](https://www.aicr.run/validation/) shows signed validation evidence where it has been published, and the [maturity policy](ROADMAP.md#maturity) defines what Supported and Preview mean.
 
 | Dimension | Values |
 |-----------|--------|
-| **Services** | AKS, BCM, CKS (Preview), EKS, generic, GKE, k0s, Kind, LKE, Metal3, Mistral (Preview), MK8s, NVKE (Preview), OCP, OKE, RKE2 |
+| **Services** | AKS, BCM, CKS (Preview), EKS, generic, GKE, k0s, Kind, LKE, Metal3, Mistral (Preview), MK8s, NKP, NVKE (Preview), OCP, OKE, RKE2 |
 | **Accelerators** | A100, A40, B200, B300, GB10 (Preview), GB200, GB300, H100, H200, L4, L40, L40S, RTX PRO 6000, Vera Rubin NVL72 (Preview) |
 | **Operating systems** | Amazon Linux, COS, Oracle Linux, RHEL, Rocky Linux, SLES, Talos, Ubuntu |
 | **Workload intents** | Inference, Training |

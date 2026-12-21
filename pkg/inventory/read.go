@@ -193,6 +193,37 @@ type Result struct {
 	// so there is no sentinel to invent.
 	Versions map[string]string
 
+	// Stamped names the components whose chosen install carries an AICR
+	// stamp. A stamp records that the release came through AICR's wrapper
+	// writer, but it is chart metadata anyone publishing or installing the
+	// chart can set, so it is recorded provenance, not verified ownership.
+	// A stamped injected folder in the chosen install's namespace also
+	// counts toward it, though it never supplies the version. Provenance
+	// follows the chosen record because the version came from it: a
+	// stamped install in one namespace does not stamp a version another
+	// namespace's unstamped record supplied. A component with no chosen
+	// install is never named here, because every candidate was unproven
+	// then and unproven records carry no stamp annotations. An Argo CD
+	// Application carries no stamp and never appears here, a Helm
+	// release installed before stamping shipped has none either, and
+	// neither does an upstream chart a bundle installs directly:
+	// absence proves only that this read found no stamp recorded as
+	// AICR's. Nil when no chosen record is stamped and no
+	// same-namespace stamped folder counts beside it; a component whose
+	// stamped records were all passed over is named in
+	// PassedOverStamped instead.
+	Stamped map[string]bool
+
+	// PassedOverStamped names, per component, stamped records attributed
+	// to it that selection passed over for an unstamped chosen install.
+	// Such a record names a stamped install in another namespace
+	// (recorded, unverified), without authenticating the chosen record or
+	// its version, so a comparison can surface it as a diagnostic while
+	// keeping the selected version unattributed. An Argo CD Application
+	// carries no stamp and never appears here. Nil when no stamped record
+	// was passed over.
+	PassedOverStamped map[string][]Record
+
 	// Unproven names, per component, the records that left it unversioned.
 	// Those are the install chosen for it, when that record could not
 	// establish a version, and every unplaced Application matched to it. An
@@ -273,10 +304,10 @@ type HelmInfo struct {
 	// --keep-history` left the record behind.
 	Uninstalled int
 
-	// StampedUnmatched is records carrying an AICR stamp annotation that
-	// matched no component under this deployer's name transform. It is the
-	// detector for a broken mapping: AICR wrote those records, so anything
-	// above zero means this package no longer recognizes its own output.
+	// StampedUnmatched is records stamped as AICR's that matched no
+	// component under this deployer's name transform. It is the detector
+	// for a broken mapping: anything above zero means this package no
+	// longer recognizes a record stamped as its own.
 	StampedUnmatched int
 }
 
@@ -509,10 +540,13 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 			unproven[name] = records
 		}
 	}
-
+	// Only Helm records carry a stamp (stamped requires sourceHelm), so
+	// provenance comes from the Helm mapping alone.
 	return Result{
-		Versions: versions,
-		Unproven: unproven,
+		Versions:          versions,
+		Stamped:           helmMapped.stamped,
+		PassedOverStamped: helmMapped.passedOverStamped,
+		Unproven:          unproven,
 		Source: SourceInfo{
 			Helm: HelmInfo{
 				Read:             readsHelm(d),
@@ -538,6 +572,18 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 type mapping struct {
 	versions map[string]string
 
+	// stamped names the components whose chosen install carries an AICR
+	// stamp, or beside which a stamped injected folder sits in the chosen
+	// install's namespace. It is provenance for the comparison to spend,
+	// kept beside the versions because the stamp is read off the same
+	// records and not recoverable from a version string.
+	stamped map[string]bool
+
+	// passedOverStamped names stamped candidates selection passed over
+	// for an unstamped chosen install, beside stamped because the two are
+	// the provenance split the comparison spends: chosen or not.
+	passedOverStamped map[string][]Record
+
 	// unproven names the records behind each component this reader left
 	// unversioned.
 	unproven map[string][]UnprovenRecord
@@ -558,20 +604,31 @@ type mappingCounts struct {
 func installedVersions(d Deployer, comps []Component, records []installedRelease) (mapping, error) {
 	var counts mappingCounts
 	candidates := make(map[int][]installedRelease, len(comps))
+	// injectedStampedNS lists, per component, the namespaces of its stamped
+	// injected folders that were not uninstalled. It records provenance
+	// only: an injected folder never supplies the component version, and
+	// it counts only beside a chosen install in the same namespace.
+	injectedStampedNS := make(map[int][]string)
 	for _, record := range records {
 		index, kind := attributeRecord(d, comps, record)
 		switch {
 		case kind == matchNone:
 			// Dropped: the overwhelming majority of a real cluster is
-			// workloads this project knows nothing about. A stamp is what
-			// makes one of them a finding, because AICR wrote it.
+			// workloads this project knows nothing about. A stamped one is
+			// counted instead: it means the mapping no longer recognizes
+			// a release stamped as AICR's.
 			if stamped(record) {
 				counts.stampedUnmatched++
 			}
 		case kind == matchInjected:
-			// Absorbed and silent. An injected folder's chart is
+			// Absorbed for versioning: an injected folder's chart is
 			// AICR-authored scaffolding stamped with the AICR release
-			// version, never the component's payload version.
+			// version, never the component's payload version. A stamped
+			// one still records that AICR installed the component where
+			// the folder sits, beside a chosen install there.
+			if stamped(record) && record.Status != helmStatusUninstalled {
+				injectedStampedNS[index] = append(injectedStampedNS[index], record.installNamespace())
+			}
 		case record.Source == sourceHelm && record.Status == helmStatusUninstalled:
 			counts.uninstalled++
 		case kind == matchUnplaced:
@@ -608,6 +665,26 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		if err != nil {
 			return mapping{}, err
 		}
+		// Provenance follows the chosen record, which supplied the version
+		// below, with one addition: a stamped injected folder in the
+		// chosen install's namespace counts with it, without supplying the
+		// version. A stamped install in another namespace must not stamp
+		// a version an unstamped record supplied. Stamped candidates it
+		// passed over are kept beside that denial, naming a stamped
+		// install somewhere without authenticating this version.
+		if stamped(found[chosen]) || slices.Contains(injectedStampedNS[i], found[chosen].installNamespace()) {
+			out.markStamped(comps[i].Name)
+		} else {
+			for j, record := range found {
+				if j != chosen && stamped(record) {
+					if out.passedOverStamped == nil {
+						out.passedOverStamped = make(map[string][]Record)
+					}
+					name := comps[i].Name
+					out.passedOverStamped[name] = append(out.passedOverStamped[name], publicRecord(record, false))
+				}
+			}
+		}
 		version := versionFor(found[chosen], comps[i])
 		out.versions[comps[i].Name] = version
 		if named := unversionedBy(found, chosen); version == "" && len(named) > 0 {
@@ -632,6 +709,14 @@ func unversionedBy(records []installedRelease, chosen int) []installedRelease {
 	}
 
 	return out
+}
+
+// markStamped records that component's install carries an AICR stamp.
+func (m *mapping) markStamped(component string) {
+	if m.stamped == nil {
+		m.stamped = make(map[string]bool)
+	}
+	m.stamped[component] = true
 }
 
 // markUnproven names records as the ones that left component unversioned.
@@ -969,9 +1054,9 @@ func stampsWrapperVersion(record installedRelease, c Component) bool {
 	return ok && generatedBy == record.Annotations[header.AnnotationComponentVersion]
 }
 
-// stamped reports a record AICR wrote. Either annotation counts: a wrapper
-// carries both, and a record with one and not the other is still this
-// project's output read through a mapping that no longer recognizes it.
+// stamped reports a record stamped as AICR's. Either annotation counts: a
+// wrapper carries both, and a record with one and not the other is still
+// stamped as AICR's under a mapping that no longer recognizes it.
 func stamped(record installedRelease) bool {
 	if record.Source != sourceHelm {
 		return false

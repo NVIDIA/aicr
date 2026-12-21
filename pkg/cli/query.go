@@ -525,14 +525,9 @@ func writeQueryResult(w io.Writer, val any, format serializer.Format) error {
 		return writeComplexValue(w, val, format)
 	}
 
-	switch v := val.(type) {
-	case string:
-		if _, err := fmt.Fprintln(w, v); err != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "failed to write query result", err)
-		}
-		return nil
-	case bool, int, int64, float64:
-		if _, err := fmt.Fprintln(w, v); err != nil {
+	switch val.(type) {
+	case string, bool, int, int64, float64:
+		if _, err := fmt.Fprintln(w, val); err != nil {
 			return errors.Wrap(errors.ErrCodeInternal, "failed to write query result", err)
 		}
 		return nil

@@ -285,13 +285,13 @@ jobs:
           for attempt in 1 2 3; do
             if gh workflow run evidence-dashboard-publish.yaml \
               --repo "$REPO" --ref main; then
-              echo "dispatched Evidence: Dashboard Publish on main"
+              echo "dispatched Site: Publish on main"
               exit 0
             fi
             echo "dispatch attempt ${attempt} failed; retrying in 5s..."
             sleep 5
           done
-          echo "::warning::could not dispatch Evidence: Dashboard Publish after 3 attempts; the dashboard will refresh on the next ingest or push to main"
+          echo "::warning::could not dispatch Site: Publish after 3 attempts; the dashboard will refresh on the next ingest or push to main"
 
       - name: Dispatch TestGrid publish
         if: >-

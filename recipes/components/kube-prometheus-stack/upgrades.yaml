@@ -20,9 +20,9 @@
 #
 # AICR v1.3.0 is the only release that pins 84.5.0. A cluster on v1.2.0 or
 # earlier (84.4.0, or 83.7.0 on AKS) can upgrade past v1.3.0, and then crosses
-# the reduction and the later chart bump in one upgrade. The reduction is the
+# the reduction and the later chart bumps in one upgrade. The reduction is the
 # only boundary that asks anything of an operator, so its to range reaches
-# through the current pin and skips lists the safe boundary inside it. A jump
+# through the current pin and skips lists the safe boundaries inside it. A jump
 # from below 84.5.0 then lands on the reduction steps, and a bundle at the pin
 # carries them, rather than being told to deploy a v1.3.0 bundle on the way.
 #
@@ -37,8 +37,8 @@ kind: ComponentUpgrades
 component: kube-prometheus-stack
 transitions:
   - from: "<84.5.0"
-    to: ">=84.5.0 <=88.6.5"
-    skips: ["88.6.5"]
+    to: ">=84.5.0 <=96.9.1"
+    skips: ["88.6.5", "96.2.1", "96.9.1"]
     verdict: manual
     summary: >-
       The upgrade deletes Grafana, Alertmanager, node-exporter,
@@ -163,3 +163,86 @@ transitions:
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.92.0
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.93.0
       - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.93.1
+  # The stack half of the prometheus-operator v0.95.2 upgrade, which
+  # prometheus-operator-crds 33.0.2 pairs with, as the record above pairs
+  # 88.6.5 with 31.0.1.
+  - from: ">=88.6.5 <96.2.1"
+    to: "=96.2.1"
+    verdict: safe
+    verifiedBy: >-
+      Upstream UPGRADE.md for 89.x through 96.x. 89.x and 95.x upgrade the
+      Grafana subchart, 96.x moves Alertmanager to its distroless image, and
+      94.x stops mounting a service account token in Alertmanager, Thanos
+      Ruler and the standalone admission webhook Deployment; AICR deploys
+      none of them. 90.x has the control-plane ServiceMonitors authenticate
+      with a token Secret the chart creates, which AICR's values turn off
+      because those ServiceMonitors are off, renames only values under
+      them, and stops the operator's Secret field selector excluding
+      service account tokens, which AICR's values set back to the 88.x
+      default. 91.x and 93.x upgrade prometheus-operator
+      (v0.94.0, v0.95.1), replace the operator ClusterRole's wildcard verbs
+      with named ones, drop its delete on pods, and ask only for the
+      matching CRDs to be applied first, which prometheus-operator-crds
+      33.0.2 does. 92.x adds a kubernetes.io/os: linux nodeSelector, so the
+      operator and Prometheus restart once. prometheus-operator v0.94.0 to
+      v0.95.2 release notes: the CHANGE entries are the default Alertmanager
+      version and ScrapeConfig and Alertmanager validation, and AICR ships
+      no ScrapeConfig or Alertmanager; v0.95.1 republishes v0.95.0's images
+      and v0.95.2 fixes them for platforms other than linux/amd64. Prometheus
+      v3.15.0 to v3.17.0 release notes change nothing in scraping or in the
+      PromQL results prometheus-adapter reads. Rendering 88.6.5 and 96.2.1
+      with the values of the Kind, EKS Run:ai, EKS, GKE, AKS and NVKE GB200
+      bundles gives the same eleven objects, differing, besides chart version
+      labels, only in the operator, config-reloader, Prometheus and Thanos
+      images, the operator ClusterRole and the nodeSelector, and no value
+      path AICR sets is renamed or removed.
+    summary: >-
+      Prometheus moves to v3.17.0 and the operator to v0.95.2. The operator's
+      ClusterRole names its verbs instead of granting all of them and no
+      longer deletes pods. The operator and Prometheus gain a
+      kubernetes.io/os: linux nodeSelector, so the Prometheus StatefulSet
+      rolls once and its emptyDir history restarts. Upgrade the
+      prometheus-operator-crds release first, as the bundle's dependency
+      order already does. A private registry that mirrors the stack's images
+      needs the new tags. From below 88.6.5, Prometheus also moves to its
+      -distroless image, which has no shell for kubectl exec.
+    references:
+      - https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.94.0
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.0
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.1
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.95.2
+  # The stack half of the prometheus-operator v0.96.0 upgrade, which
+  # prometheus-operator-crds 34.0.0 pairs with.
+  - from: ">=96.2.1 <96.9.1"
+    to: "=96.9.1"
+    verdict: safe
+    verifiedBy: >-
+      Upstream UPGRADE.md has no section inside 96.x. The 96.2.1 and 96.9.1
+      values files differ only in added keys and comments, and no value path
+      AICR sets is renamed or removed. Rendering 96.2.1 and 96.9.1 with AICR's
+      values gives the same eleven objects, differing, besides chart version
+      labels, only in the operator image and its --prometheus-config-reloader
+      argument. prometheus-operator v0.96.0 release notes: the CHANGE entries
+      turn the StatusForConfigurationResources gate on by default, so the
+      operator writes the status of the ServiceMonitors, PodMonitors and
+      PrometheusRules it reads, which the rendered operator ClusterRole
+      already permits, and move the operator's PromQL parser, which only
+      checks rules, to v3.16.0; AICR's Prometheus loads no rules.
+    summary: >-
+      The operator moves to v0.96.0 and now writes the status of the
+      ServiceMonitors, PodMonitors and PrometheusRules it reads. The
+      config-reloader sidecar image changes, so the Prometheus StatefulSet
+      rolls once, its emptyDir history restarts, and prometheus-adapter's
+      metrics are briefly unavailable. Upgrade the prometheus-operator-crds
+      release first, as the bundle's dependency order already does. A private
+      registry that mirrors the stack's images needs the new tags. From below
+      96.2.1, Prometheus also moves to v3.17.0, the operator's ClusterRole
+      names its verbs and no longer deletes pods, and the operator and
+      Prometheus gain a kubernetes.io/os: linux nodeSelector. From below
+      88.6.5, Prometheus also moves to its -distroless image, which has no
+      shell for kubectl exec.
+    references:
+      - https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md
+      - https://github.com/prometheus-community/helm-charts/releases/tag/kube-prometheus-stack-96.9.1
+      - https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.96.0

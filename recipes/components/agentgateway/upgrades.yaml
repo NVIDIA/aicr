@@ -129,3 +129,123 @@ transitions:
     references:
       - https://github.com/agentgateway/agentgateway/releases/tag/v1.6.0
       - https://github.com/agentgateway/agentgateway/releases/tag/v1.7.0
+  - from: ">=1.7.0 <1.8.1"
+    to: "1.8.1"
+    verdict: manual
+    summary: >-
+      Bedrock chat requests move from Converse to Bedrock's native endpoints,
+      which IAM authorizes as bedrock:InvokeModel, so a role scoped to
+      Converse can be denied. With standardAttributes.user unset,
+      agentgateway.user prefers jwt.email to jwt.sub, which splits per-user
+      history. The chart drops the agentgatewayModels value, so the
+      controller always serves AgentgatewayModel. With
+      AGW_BACKEND_REF_GRANT_MODE=route-and-policy, a cross-namespace backend
+      in an AgentgatewayBackend's inline policies needs a ReferenceGrant.
+      Policy-generated responses log their own reason instead of
+      DirectResponse, client-supplied model and MCP resource metric labels
+      become _OTHER when the upstream rejects them or past 1000 distinct
+      values, and retries buffer request bodies up to maxBufferSize, which
+      raises proxy memory. AICR configures none of these, so a default
+      install needs only the apply.
+    precondition: >-
+      Know whether any AgentgatewayModel or AgentgatewayBackend uses the
+      Bedrock provider, whether logs, metrics or CEL expressions read
+      agentgateway.user, whether the agentgatewayModels.enabled value was
+      overridden to false, whether the controller runs with
+      AGW_BACKEND_REF_GRANT_MODE=route-and-policy, whether an
+      AgentgatewayParameters spec.rawConfig defines llm models that set
+      passthrough, whether routes with retry policies carry large request
+      bodies through a proxy with a memory limit, and whether dashboards or
+      alerts filter on the DirectResponse reason or on per-model or MCP
+      resource metric labels. If none does, only the apply step applies.
+    stepsByDeployer:
+      - steps:
+          - id: review-models
+            description: >-
+              Only if the agentgatewayModels.enabled value was overridden to
+              false: confirm each AgentgatewayModel object should serve
+              traffic, and delete the ones that should not, before applying.
+            reason: >-
+              1.8 removes the value and the controller always serves the
+              kind, so existing AgentgatewayModel objects start routing.
+          - id: grant-bedrock-invoke
+            description: >-
+              Only if an AgentgatewayModel or AgentgatewayBackend uses the
+              Bedrock provider: allow bedrock:InvokeModel and
+              bedrock:InvokeModelWithResponseStream on those models for the
+              gateway's AWS role, or set AGENTGATEWAY_BEDROCK_RUNTIME_CONVERSE
+              to true in the spec.env of an AgentgatewayParameters you
+              manage, before applying. AICR re-creates its own system-proxy
+              parameters on every upgrade.
+            reason: >-
+              1.8 sends Bedrock chat requests to the native endpoints, which
+              IAM authorizes separately from Converse, and they drop
+              web_search tools and oauth-* betas on Messages requests.
+          - id: keep-user-attribute
+            description: >-
+              Only if logs, metrics or CEL expressions that read
+              agentgateway.user must keep identifying callers as 1.7 did:
+              set config.standardAttributes.user to the 1.7 expression from
+              the v1.8.0 release notes in the spec.rawConfig of an
+              AgentgatewayParameters you manage, before applying.
+            reason: >-
+              With the attribute unset, 1.8 resolves the user to jwt.email
+              before jwt.sub and no longer falls back to the API key name, so
+              a request with both a JWT and an API key is attributed to the
+              JWT user.
+          - id: grant-policy-backends
+            description: >-
+              Only if the controller runs with
+              AGW_BACKEND_REF_GRANT_MODE=route-and-policy: for each
+              AgentgatewayBackend whose inline spec.policies reference a
+              backend in another namespace, such as through tunnel, extAuth
+              or jwks, create a ReferenceGrant in the target namespace that
+              allows AgentgatewayBackend from the source namespace, before
+              applying.
+            reason: >-
+              1.8 enforces the grant for those references in this mode, so
+              without one the reference stops resolving. The default mode
+              does not check them.
+          - id: review-passthrough
+            description: >-
+              Only if an AgentgatewayParameters spec.rawConfig defines llm
+              models that set passthrough, and known paths such as
+              /v1/chat/completions must still be parsed for them: remove
+              passthrough from those models, before applying.
+            reason: >-
+              1.8 applies a model's passthrough to every path, where 1.7
+              applied it only to paths it did not recognize. AgentgatewayModel
+              has no such field, so models defined as AgentgatewayModel
+              objects are not affected.
+          - id: limit-retry-buffering
+            description: >-
+              Only if routes with retry policies carry large request bodies
+              and the proxy runs with a memory limit: lower
+              spec.frontend.http.maxBufferSize in an AgentgatewayPolicy, or
+              raise the proxy memory limit, before applying.
+            reason: >-
+              1.8 buffers and retries request bodies up to maxBufferSize (2
+              MiB by default, 32 MiB for LLM requests), where 1.7 retried
+              only bodies up to 64 KiB.
+          - id: update-dashboards
+            description: >-
+              Only if dashboards or alerts filter on the DirectResponse
+              response reason, or on the gen_ai_request_model or MCP resource
+              metric labels: match the new reasons, such as ExtAuth, ExtProc,
+              Authorization, InvalidRequest and ModelRouting, and the _OTHER
+              label value. If more than 1000 distinct values are legitimate,
+              set METRICS_LABEL_VALUE_LIMIT in the spec.env of an
+              AgentgatewayParameters you manage, before applying.
+            reason: >-
+              Policy-generated responses no longer log as DirectResponse, and
+              label values the upstream rejected or past the cap are recorded
+              as _OTHER.
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer.
+            reason: Moves agentgateway to 1.8.1.
+    references:
+      - https://github.com/agentgateway/agentgateway/releases/tag/v1.8.0
+      - https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1
+      - https://github.com/agentgateway/agentgateway/security/advisories/GHSA-cmpv-28qp-fqjm
+      - https://github.com/agentgateway/agentgateway/security/advisories/GHSA-jpww-24cc-55hq

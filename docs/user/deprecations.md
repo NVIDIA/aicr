@@ -472,6 +472,51 @@ carries the CRD under one of them. See
 [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)
 for what the check reads and what it cannot see.
 
+### `overrides.inferenceGateway` on a componentRef
+
+**Surface:** recipe, overlay and mixin files, CLI, Go SDK, aicrd serving an
+`AICR_DATA_DIR` catalog ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A component declared itself as the recipe's inference gateway, for the
+`inference-gateway` conformance check and the performance validator's
+`gateway-epp` mode, through a reserved `overrides.inferenceGateway` key on its
+`componentRef`, and agentgateway was recognized by its name. The declaration is
+now a field of its own, `inferenceGateway`, on the registry entry and the
+`componentRef`, with the same `gatewayClass`, `gateway` and `dataPlane` fields.
+Recipe resolution copies it from the registry, and the embedded registry
+declares agentgateway.
+
+Through v1.x the validators still read the override, whose fields apply over
+the declaration. Resolving a recipe with one on an enabled component, and
+validating such a recipe, warns once per process; Go SDK callers see the
+warning through `slog`. `aicr bundle` on a recipe file that is already
+resolved does not warn. Because it is an override, it is also merged into the
+chart's values, as before. A recipe file resolved before the field existed
+carries no declaration; `aicr validate` fills it from the registry it loads.
+From v2.0.0 the override is an ordinary chart value and declares nothing.
+
+A `--data` registry entry replaces the embedded entry of the same name whole,
+so a copy of agentgateway's entry written before the field existed has none.
+Through v1.x such a copy keeps the embedded declaration, with a warning. A
+standalone (`--external-only`) catalog has no embedded entry to keep; through
+v1.x its agentgateway is recognized by name, as before, when no enabled
+component carries an `inferenceGateway` field. From v2.0.0 the component such a copy describes is no
+longer the recipe's inference gateway, and the `inference-gateway` check skips.
+
+aicrd serving a layered `AICR_DATA_DIR` catalog reaches both warnings; with
+`AICR_EXTERNAL_ONLY` it reaches only the override warning. This is a notice to
+the server's operator: the warnings are in the server's log only, and
+responses carry no `Deprecation` or `Link` header for them.
+
+**What to do.** Move the fields from `overrides.inferenceGateway` to an
+`inferenceGateway` field on the component's `componentRef`, or on its registry
+entry in a `--data` directory. On the ref, the fields you leave out come from
+the registry entry, so re-pointing agentgateway at another Gateway needs only
+`gateway`. Add the `inferenceGateway` block to any `--data` copy of an entry
+that has one. See
+[Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway).
+
 ### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
 
 **Surface:** CLI, Go SDK (`pkg/client/v1`) ·

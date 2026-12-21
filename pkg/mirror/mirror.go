@@ -93,8 +93,9 @@ type ComponentImages struct {
 	Type string `json:"type" yaml:"type"`
 	// Images is the sorted, deduplicated list of container images.
 	Images []string `json:"images" yaml:"images"`
-	// Warnings contains non-fatal issues encountered during discovery
-	// (e.g., helm template render warnings).
+	// Warnings contains non-fatal issues encountered during discovery. Each
+	// one means Images may be incomplete or may name an image at a reference
+	// other than the one deployed, such as a chart that failed to render.
 	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 

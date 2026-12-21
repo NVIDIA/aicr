@@ -18,11 +18,11 @@ component: slinky-slurm-operator
 charts:
   - repository: oci://ghcr.io/slinkyproject/charts
     chart: slurm-operator
-    sourceVersion: 1.2.5
+    sourceVersion: 1.2.6
     rendered:
-      - image: ghcr.io/slinkyproject/slurm-operator:1.2.5
+      - image: ghcr.io/slinkyproject/slurm-operator:1.2.6
         pins:
           - reference: operator.image
-      - image: ghcr.io/slinkyproject/slurm-operator-webhook:1.2.5
+      - image: ghcr.io/slinkyproject/slurm-operator-webhook:1.2.6
         pins:
           - reference: webhook.image

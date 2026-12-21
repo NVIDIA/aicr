@@ -29,7 +29,7 @@ import (
 // in the values a bundle ships reads ResourceSlices. From NVSentinel v1.30.0
 // the labeler then starts a resource.k8s.io/v1 informer and skips every node
 // reconcile until it syncs; v1 is served from Kubernetes 1.34, and recipes
-// support 1.32 and 1.33, where it never does.
+// support 1.33, where it never does.
 func TestNVSentinelLabelerReadsNoResourceSlices(t *testing.T) {
 	store, err := recipe.LoadMetadataStoreFor(context.Background(), nil)
 	if err != nil {
@@ -90,7 +90,7 @@ var labelerClassName = regexp.MustCompile(`(?m)^\s*\[\[classes\]\]\s*\n\s*name =
 // render the label-based classes the values set, for example because a later
 // chart moves labeler.expectedDeviceCounts and ignores the key: the values
 // test above then still passes while the labeler falls back to its default
-// class and stalls on Kubernetes 1.32 and 1.33.
+// class and stalls on Kubernetes 1.33.
 //
 // Pulls the chart over the network, so it is excluded from `make test` (always
 // -short). Run on demand:

@@ -209,15 +209,15 @@ func TestApplyRuntimeInventoryGrantsOnGKE(t *testing.T) {
 	}
 }
 
-// Dynamo, NIMService and LeaderWorkerSet late discovery is verified. The
-// grant keeps the lws edge, when lws is enabled, until #4468 removes it.
+// Late discovery is verified for Dynamo, NIMService and LeaderWorkerSet.
+// Granting runtime inventory requires no ordering edges to these components.
 func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name     string
-		lws      *ComponentRef
-		wantDeps []string
+		name    string
+		lws     *ComponentRef
+		nimDeps []string
 	}{
 		{name: "absent"},
 		{
@@ -225,9 +225,9 @@ func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 			lws:  &ComponentRef{Name: "lws", Type: ComponentTypeHelm, Overrides: map[string]any{"install": false}},
 		},
 		{
-			name:     "enabled",
-			lws:      &ComponentRef{Name: "lws", Type: ComponentTypeHelm},
-			wantDeps: []string{"lws"},
+			name:    "enabled",
+			lws:     &ComponentRef{Name: "lws", Type: ComponentTypeHelm},
+			nimDeps: []string{"lws"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,7 +238,7 @@ func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 				ComponentRefs: []ComponentRef{
 					{Name: "gpu-operator", Type: ComponentTypeHelm},
 					{Name: "dynamo-platform", Type: ComponentTypeHelm},
-					{Name: "k8s-nim-operator", Type: ComponentTypeHelm, DependencyRefs: tt.wantDeps},
+					{Name: "k8s-nim-operator", Type: ComponentTypeHelm, DependencyRefs: tt.nimDeps},
 				},
 			}
 			if tt.lws != nil {
@@ -252,14 +252,17 @@ func TestGrantedRuntimeInventoryDependencies(t *testing.T) {
 			if ref == nil {
 				t.Fatal("k8s-aibom was not granted")
 			}
-			if !slices.Equal(ref.DependencyRefs, tt.wantDeps) {
-				t.Errorf("granted k8s-aibom dependencies = %v, want %v", ref.DependencyRefs, tt.wantDeps)
+			if len(ref.DependencyRefs) != 0 {
+				t.Errorf("granted k8s-aibom dependencies = %v, want none", ref.DependencyRefs)
 			}
-			if len(tt.wantDeps) > 0 {
-				aibomIndex := slices.Index(result.DeploymentOrder, runtimeInventoryComponentName)
+			if !slices.Contains(result.DeploymentOrder, runtimeInventoryComponentName) {
+				t.Errorf("k8s-aibom missing from deploymentOrder %v", result.DeploymentOrder)
+			}
+			if len(tt.nimDeps) > 0 {
 				lwsIndex := slices.Index(result.DeploymentOrder, "lws")
-				if lwsIndex < 0 || aibomIndex <= lwsIndex {
-					t.Errorf("expected k8s-aibom after lws in deployment order %v", result.DeploymentOrder)
+				nimIndex := slices.Index(result.DeploymentOrder, "k8s-nim-operator")
+				if lwsIndex < 0 || nimIndex <= lwsIndex {
+					t.Errorf("expected k8s-nim-operator after lws in deployment order %v", result.DeploymentOrder)
 				}
 			}
 		})

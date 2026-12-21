@@ -31,20 +31,21 @@ func main() {
 	renovateReport := flag.String("renovate-report", "drift-report-raw.json", "Renovate report written with RENOVATE_REPORT_TYPE=file")
 	out := flag.String("out", "drift-report.json", "normalized drift report to write")
 	slackOut := flag.String("slack-out", "", "Slack webhook payload to write (optional)")
+	summaryOut := flag.String("summary-out", "", "Markdown job summary to write (optional)")
 	runURL := flag.String("run-url", "", "workflow run URL to link from the digest")
 	commit := flag.String("commit", "", "commit the report was generated from")
 	generatedAt := flag.String("generated-at", "", "RFC3339 timestamp; omitted when empty for reproducible output")
 	flag.Parse()
 
-	if err := run(*repoRoot, *renovateReport, *out, *slackOut, Meta{
+	if err := run(*repoRoot, *renovateReport, *out, *slackOut, *summaryOut, Meta{
 		GeneratedAt: *generatedAt, Commit: *commit, RunURL: *runURL,
-	}, ociPublished); err != nil {
+	}, ociPublished, ociTags); err != nil {
 		slog.Error("drift-report failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(repoRoot, renovateReport, out, slackOut string, meta Meta, fetch publishedFunc) error {
+func run(repoRoot, renovateReport, out, slackOut, summaryOut string, meta Meta, fetch publishedFunc, list tagsFunc) error {
 	pins, err := LoadPins(repoRoot)
 	if err != nil {
 		return err
@@ -61,6 +62,7 @@ func run(repoRoot, renovateReport, out, slackOut string, meta Meta, fetch publis
 	ctx, cancel := context.WithTimeout(context.Background(), publishedBudget)
 	defer cancel()
 	FillPublished(ctx, lookups, fetch)
+	FillPrereleaseLines(ctx, lookups, list)
 	report, err := BuildReport(pins, lookups, meta)
 	if err != nil {
 		return err
@@ -69,26 +71,37 @@ func run(repoRoot, renovateReport, out, slackOut string, meta Meta, fetch publis
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "encode drift report", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "mkdir out parent", err)
-	}
-	if err := os.WriteFile(out, append(data, '\n'), 0o600); err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "write drift report", err)
+	if err := writeOutput(out, append(data, '\n'), "drift report"); err != nil {
+		return err
 	}
 	if slackOut != "" {
 		payload, err := SlackPayload(report)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(slackOut), 0o755); err != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "mkdir slack-out parent", err)
+		if err := writeOutput(slackOut, append(payload, '\n'), "Slack payload"); err != nil {
+			return err
 		}
-		if err := os.WriteFile(slackOut, append(payload, '\n'), 0o600); err != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "write Slack payload", err)
+	}
+	if summaryOut != "" {
+		if err := writeOutput(summaryOut, []byte(SummaryMarkdown(report)), "job summary"); err != nil {
+			return err
 		}
 	}
 	fmt.Fprintf(os.Stdout, "tracked=%d behind=%d unresolved=%d withheld=%d unscreened=%d\n",
 		report.Summary.Tracked, report.Summary.Behind, report.Summary.Unresolved,
 		report.Summary.Withheld, report.Summary.Unscreened)
+	return nil
+}
+
+// writeOutput creates path's parent directories, since the Makefile's default
+// outputs sit in a gitignored directory a clean checkout lacks.
+func writeOutput(path string, data []byte, what string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "mkdir parent of "+what, err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "write "+what, err)
+	}
 	return nil
 }

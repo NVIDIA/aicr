@@ -28,9 +28,14 @@ fields. When field changes are proposed, check `viewerCanSetFields` on each
 affected issue before offering them. Use a credential with the required
 repository permissions. Report access failures directly.
 
+The commands here run on any `gh` release. Older releases lack
+`gh api --slurp`, `stateReason` and `closingIssuesReferences` in `--json`, and
+`gh issue close --duplicate-of`, so the skill does not use them: `--paginate`
+writes one JSON document per page, and `jq -s` collects the pages.
+
 ```bash
 triage_dir="$(mktemp -d)" || exit 1
-gh api graphql --paginate --slurp -f query='
+gh api graphql --paginate -f query='
 query($endCursor: String) {
   repository(owner: "NVIDIA", name: "aicr") {
     nameWithOwner
@@ -58,7 +63,8 @@ query($endCursor: String) {
       }
     }
   }
-}' > "$triage_dir/issues.json" || exit 1
+}' > "$triage_dir/issues.pages" || exit 1
+jq -s . "$triage_dir/issues.pages" > "$triage_dir/issues.json" || exit 1
 
 jq -e '
   map(.data.repository) as $repos
@@ -116,7 +122,7 @@ Read each open issue's latest comments and linked pull requests in a second
 pass. Use 50 issues per page.
 
 ```bash
-gh api graphql --paginate --slurp -f query='
+gh api graphql --paginate -f query='
 query($endCursor: String) {
   repository(owner: "NVIDIA", name: "aicr") {
     issues(states: OPEN, first: 50, after: $endCursor) {
@@ -148,7 +154,8 @@ query($endCursor: String) {
       }
     }
   }
-}' > "$triage_dir/links.json" || exit 1
+}' > "$triage_dir/links.pages" || exit 1
+jq -s . "$triage_dir/links.pages" > "$triage_dir/links.json" || exit 1
 ```
 
 The last 20 cross-references can miss older PRs on a long-running epic. Read
@@ -170,10 +177,27 @@ since="<YYYY-MM-DD>"
 gh issue list -R NVIDIA/aicr --state all --search "created:>=$since" \
   --limit 200 --json number,title,author,createdAt
 gh issue list -R NVIDIA/aicr --state closed --search "closed:>=$since" \
-  --limit 200 --json number,title,stateReason,labels
-gh pr list -R NVIDIA/aicr --state merged --search "merged:>=$since" \
-  --limit 200 --json number,title,body,author,baseRefName,closingIssuesReferences
+  --limit 200 --json number,title,closedAt,labels
+gh api graphql --paginate -f q="repo:NVIDIA/aicr is:pr is:merged merged:>=$since" -f query='
+query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        number title body author { login } baseRefName mergedAt
+        closingIssuesReferences(first: 10) { nodes { number } }
+      }
+    }
+  }
+}' > "$triage_dir/merged.pages" || exit 1
+jq -s '[.[].data.search.nodes[]]' "$triage_dir/merged.pages" \
+  > "$triage_dir/merged.json" || exit 1
 ```
+
+Search returns at most 1,000 results; narrow the window if `issueCount` exceeds
+it. When a proposal depends on why an issue closed, read
+`issue(number: ...) { stateReason }` in GraphQL.
 
 For a proposed closure or a change to an existing classification or assignment,
 read the full comment thread using `gh api --paginate`.
@@ -444,11 +468,12 @@ replacement endpoints that accept the issue's full field list.
 - Apply a separately approved comment with `gh issue comment -R NVIDIA/aicr
   --body-file` using the approved body in a file. Post the approved closure
   reason before attempting to close. A failed comment leaves the close pending.
-- Use `gh issue close -R NVIDIA/aicr --reason 'not planned'` for superseded work
-  or `--reason duplicate --duplicate-of` for a duplicate. Verify the CLI
-  supports `--duplicate-of` before offering those closures. For a cross-repo
-  duplicate, pass the surviving issue's full URL. Verify native closed state
-  and reason directly. For a duplicate, read
+- Use `gh issue close -R NVIDIA/aicr --reason 'not planned'` for superseded
+  work. Close a duplicate with the GraphQL `closeIssue` mutation, passing the
+  closed issue's node ID as `issueId`, `stateReason: DUPLICATE`, and the
+  surviving issue's node ID as `duplicateIssueId`. Read that node ID from the
+  surviving issue's own repository, which also covers a cross-repo duplicate.
+  Verify native closed state and reason directly. For a duplicate, read
   `duplicateOf { number repository { nameWithOwner } }` from the closed issue
   in GraphQL. Verify the surviving issue's repository and number against
   the approved target. Report a mismatch or unreadable relationship as

@@ -15,6 +15,7 @@
 package server_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -420,6 +421,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		"expectedResources":  "array",
 		"healthCheckAsserts": "string",
 		"healthCheckSkip":    "boolean",
+		"inferenceGateway":   "object",
 	}
 	recipeResponseBase := openAPIObjectAt(t, schemas, "RecipeResponseBase")
 	componentProperties := openAPIObjectAt(t, recipeResponseBase,
@@ -452,6 +454,17 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		if !openAPIHasString(configuredComponentNames, field) {
 			t.Errorf("ConfiguredRecipeResponse componentRefs does not allow %s", field)
 		}
+	}
+	// A ref may declare part of its inference gateway; recipe resolution
+	// fills the rest from the registry entry, which may itself declare none.
+	inferenceGateway := openAPIObjectAt(t, componentProperties, "inferenceGateway")
+	if required, ok := inferenceGateway["required"]; ok {
+		t.Errorf("RecipeResponse componentRefs.inferenceGateway requires %v, want no required field", required)
+	}
+	dataPlanes := openAPISequence(t, openAPIObjectAt(t, inferenceGateway, "properties", "dataPlane")["enum"],
+		"RecipeResponse componentRefs.inferenceGateway.dataPlane.enum")
+	if got, want := fmt.Sprint(dataPlanes), fmt.Sprint(recipe.GetInferenceGatewayDataPlanes()); got != want {
+		t.Errorf("RecipeResponse componentRefs.inferenceGateway.dataPlane enum = %s, want %s", got, want)
 	}
 	if got := openAPIObjectAt(t, componentProperties, "archiveDigest")["pattern"]; got != digestform.SHA256Pattern() {
 		t.Errorf("RecipeResponse componentRefs.archiveDigest pattern = %v, want the sha256 digest pattern", got)

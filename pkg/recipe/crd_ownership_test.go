@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	stderrors "errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -1254,7 +1255,9 @@ func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
 
 // On a recipe that takes agentgateway-crds from the platform-inference mixin,
 // an overlay cannot swap the CRD owner, but a --data directory can replace the
-// mixin file. The replacement declares gateway-api-crds and another gateway.
+// mixin file. The replacement declares gateway-api-crds and another gateway,
+// whose inference gateway declaration comes from its registry entry or, through
+// v1.x, from the deprecated override on the mixin's ref, which warns.
 func TestBuilderResolvesReplacedInferenceMixin(t *testing.T) {
 	const (
 		registry = `apiVersion: aicr.run/v1beta1
@@ -1268,6 +1271,9 @@ components:
       defaultChart: example-gateway
       defaultVersion: v1.0.0
       defaultNamespace: example-gateway-system
+`
+		registryDeclaration = `    inferenceGateway:
+      gatewayClass: example-gateway-class
 `
 		mixin = `kind: RecipeMixin
 apiVersion: aicr.run/v1beta1
@@ -1283,52 +1289,83 @@ spec:
 
     - name: example-gateway
       type: Helm
-      overrides:
-        inferenceGateway:
-          gatewayClass: example-gateway-class
-      dependencyRefs:
+%s      dependencyRefs:
         - gateway-api-crds
         - cert-manager
 `
+		overrideDeclaration = `      overrides:
+        inferenceGateway:
+          gatewayClass: example-gateway-class
+`
+		// A mixin may declare the gateway on a component it introduces; it
+		// may not make an already chained component the gateway.
+		typedDeclaration = `      inferenceGateway:
+        gatewayClass: example-gateway-class
+`
 	)
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
-		ExternalDir: providertest.WriteDir(t, map[string][]byte{
-			RegistryFileName:                 []byte(registry),
-			"mixins/platform-inference.yaml": []byte(mixin),
-		}),
-	})
-	if err != nil {
-		t.Fatalf("NewLayeredDataProvider: %v", err)
+	tests := []struct {
+		name         string
+		registry     string
+		mixin        string
+		wantTyped    bool
+		wantOverride bool
+	}{
+		{"declared in the registry", registry + registryDeclaration, fmt.Sprintf(mixin, ""), true, false},
+		{"deprecated override on the mixin ref", registry, fmt.Sprintf(mixin, overrideDeclaration), false, true},
+		{"declared on the ref the mixin introduces", registry, fmt.Sprintf(mixin, typedDeclaration), true, false},
 	}
-	t.Cleanup(func() { EvictCachedRegistry(provider) })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
+				ExternalDir: providertest.WriteDir(t, map[string][]byte{
+					RegistryFileName:                 []byte(tt.registry),
+					"mixins/platform-inference.yaml": []byte(tt.mixin),
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			t.Cleanup(func() { EvictCachedRegistry(provider) })
 
-	logs, notices := captureCRDOwnershipWarnings(t)
-	ctx := context.Background()
-	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
-		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
-	if err != nil {
-		t.Fatalf("BuildFromCriteria() error = %v", err)
-	}
-	if err := result.ValidateCRDOwnership(ctx); err != nil {
-		t.Errorf("ValidateCRDOwnership() error = %v", err)
-	}
-	if logs.Len() != 0 || len(*notices) != 0 {
-		t.Errorf("warnings = %q, notices = %v, want none", logs, *notices)
-	}
+			logs, notices := captureCRDOwnershipWarnings(t)
+			ctx := context.Background()
+			result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+				&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
+			if err != nil {
+				t.Fatalf("BuildFromCriteria() error = %v", err)
+			}
+			if err := result.ValidateCRDOwnership(ctx); err != nil {
+				t.Errorf("ValidateCRDOwnership() error = %v", err)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("warnings = %q, want none", logs)
+			}
+			wantNotices := 0
+			if tt.wantOverride {
+				wantNotices = 1
+			}
+			if len(*notices) != wantNotices || (wantNotices == 1 && (*notices)[0].Anchor != inferenceGatewayOverrideAnchor) {
+				t.Errorf("notices = %v, want %d inference gateway override notice(s)", *notices, wantNotices)
+			}
 
-	owner := result.GetComponentRef("gateway-api-crds")
-	if owner == nil || !owner.IsEnabled() || len(owner.ManifestFiles) != 2 {
-		t.Fatalf("gateway-api-crds ref = %+v, want it enabled with both CRD manifests", owner)
-	}
-	if ref := result.GetComponentRef("agentgateway-crds"); ref != nil {
-		t.Errorf("agentgateway-crds ref = %+v, want the replaced mixin to leave it out", ref)
-	}
-	gateway := result.GetComponentRef("example-gateway")
-	if gateway == nil || !slices.Contains(gateway.DependencyRefs, "gateway-api-crds") {
-		t.Fatalf("example-gateway ref = %+v, want it to depend on gateway-api-crds", gateway)
-	}
-	if _, declared := gateway.Overrides["inferenceGateway"]; !declared {
-		t.Errorf("example-gateway overrides = %v, want the inferenceGateway declaration", gateway.Overrides)
+			owner := result.GetComponentRef("gateway-api-crds")
+			if owner == nil || !owner.IsEnabled() || len(owner.ManifestFiles) != 2 {
+				t.Fatalf("gateway-api-crds ref = %+v, want it enabled with both CRD manifests", owner)
+			}
+			if ref := result.GetComponentRef("agentgateway-crds"); ref != nil {
+				t.Errorf("agentgateway-crds ref = %+v, want the replaced mixin to leave it out", ref)
+			}
+			gateway := result.GetComponentRef("example-gateway")
+			if gateway == nil || !slices.Contains(gateway.DependencyRefs, "gateway-api-crds") {
+				t.Fatalf("example-gateway ref = %+v, want it to depend on gateway-api-crds", gateway)
+			}
+			if typed := gateway.InferenceGateway != nil && gateway.InferenceGateway.GatewayClass == "example-gateway-class"; typed != tt.wantTyped {
+				t.Errorf("example-gateway inferenceGateway = %+v, want the registry declaration: %v", gateway.InferenceGateway, tt.wantTyped)
+			}
+			if _, declared := gateway.Overrides[InferenceGatewayOverrideKey]; declared != tt.wantOverride {
+				t.Errorf("example-gateway overrides = %v, want the deprecated declaration: %v", gateway.Overrides, tt.wantOverride)
+			}
+		})
 	}
 }
 

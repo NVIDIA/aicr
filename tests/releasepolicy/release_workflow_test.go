@@ -1734,35 +1734,6 @@ func TestReleaseRunnableJobsHaveTimeouts(t *testing.T) {
 	}
 }
 
-// A release job that configures the DGXC Go proxy without a static token
-// mints its credential through GitHub OIDC, so it needs id-token: write; a
-// job-level permissions block withholds every scope it does not list.
-func TestReleaseGoProxyJobsCanMintOIDC(t *testing.T) {
-	t.Parallel()
-	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
-	checked := 0
-	for name, raw := range jobs {
-		job, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		for _, step := range jobUses(t, job, "./.github/actions/setup-dgxc-goproxy") {
-			with, _ := step["with"].(map[string]any)
-			if _, static := with["token"]; static {
-				continue
-			}
-			checked++
-			permissions, _ := job["permissions"].(map[string]any)
-			if fmt.Sprint(permissions["id-token"]) != "write" {
-				t.Errorf("on-tag.yaml job %s configures the Go proxy through OIDC but lacks id-token: write", name)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no on-tag.yaml job configures the Go proxy; the policy checks nothing")
-	}
-}
-
 // jobUses reports the steps of job that use the local action at path.
 func jobUses(t *testing.T, job map[string]any, path string) []map[string]any {
 	t.Helper()

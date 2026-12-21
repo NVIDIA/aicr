@@ -13,48 +13,23 @@
 # limitations under the License.
 
 ---
-# Pre-merge signal on dependency bumps, for PRs that cannot authenticate.
+# Pre-merge signal on dependency bumps.
 #
-# #2374 removed vendor/ and put the DGXC Go proxy in the release build path. That
-# created a gap this workflow closes. Dependabot PRs run with a read-only token,
-# no secrets, and no `id-token: write`, so they cannot mint the OIDC credential
-# setup-dgxc-goproxy needs — the same restriction fork PRs have. A check that
-# talks to Artifactory therefore *cannot* run on the PRs that change dependencies
-# most often (Dependabot authored 23 of 48 vendor-touching commits in 90 days).
-#
-# Without something here, a bump introducing a module Artifactory cannot serve
-# would pass its own PR, merge, and break the release build on main with no
-# pre-merge warning.
-#
-# ---------------------------------------------------------------------------
-# WHAT THIS CHECKS, AND WHAT IT DOES NOT
+# Release builds resolve Go modules only from the public module proxy, with no
+# `direct` fallback (.github/actions/release-go-env). PR CI builds with Go's
+# default GOPROXY, which does fall back to the origin repository, so a module
+# version the proxy cannot serve would pass its own PR, merge, and fail the next
+# release. This check closes that gap.
 #
 # It asserts that every module version newly added to go.sum resolves on the
-# PUBLIC proxy and is present in the PUBLIC checksum database. Both are
-# unauthenticated, so this runs identically on Dependabot, forks, and ordinary
-# PRs.
+# public proxy and is present in the public checksum database with the hashes
+# go.sum records. Both are unauthenticated, so this runs identically on bot,
+# fork, and ordinary PRs.
 #
-# That is a proxy for the real question rather than an answer to it. The chain:
-# `dgxc-go-virtual` is a *virtual* repository, so a module it does not already
-# hold is re-fetched from upstream on first request rather than 404'd. A version
-# that resolves publicly is therefore one Artifactory can serve on demand.
-#
-# It is deliberately NOT claimed to be equivalent. Two cases slip through:
-#
-#   - Artifactory deliberately withholds a module — pulled for a security
-#     reason. That is intended behavior upstream, and a green check here does
-#     not mean the release will resolve it.
-#   - Artifactory is down or the module is evicted mid-flight.
-#
-# Neither is detectable without a credential, which is the constraint. What this
-# does catch is the common and otherwise-silent case: a version that does not
-# exist publicly at all — a typo, a retracted tag, a bad pseudo-version, or a
-# go.sum entry whose hash disagrees with the transparency log.
-#
-# The strong check still exists; it just runs later. The release build resolves
-# through Artifactory in `enforced` mode, so an unserved module fails there
-# loudly. This workflow narrows the window, it does not replace that.
-# ---------------------------------------------------------------------------
+# What it catches: a version that does not exist publicly (a typo, a deleted
+# tag, a bad pseudo-version) or a go.sum entry whose hash disagrees with the
+# transparency log. What it cannot catch: a proxy outage on release day; rerun
+# the failed release jobs for that (RELEASE.md, Troubleshooting).
 name: Dependency Resolvability
 
 on:
@@ -66,9 +41,8 @@ on:
       - '.github/scripts/check-dependency-resolvability.py'
       - '.github/workflows/dependency-resolvability.yaml'
 
-# No secrets, no id-token. Everything below is an unauthenticated GET, which is
-# the entire point — adding either would reintroduce the restriction this exists
-# to work around.
+# No secrets, no id-token: everything below is an unauthenticated GET, so the
+# check runs the same on fork and bot PRs, which get neither.
 permissions:
   contents: read
 

@@ -630,13 +630,13 @@ func TestGKEDRATightensComposedK8sFloor(t *testing.T) {
 			name:      "the default selection keeps the chain floor",
 			criteria:  gkeCriteria(),
 			selection: "",
-			want:      ">= 1.32",
+			want:      ">= 1.33",
 		},
 		{
 			name:      "bundle-installer keeps the chain floor",
 			criteria:  gkeCriteria(),
 			selection: "gpuStack=bundle-installer",
-			want:      ">= 1.32",
+			want:      ">= 1.33",
 		},
 		{
 			// The gb300 chain's floor is per-GKE-track alternatives. The

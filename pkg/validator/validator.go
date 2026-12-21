@@ -422,6 +422,7 @@ func (v *Validator) ValidatePhases(
 	if err = v.deriveCatalogInputs(ctx, cat, phases, validationInput); err != nil {
 		return nil, err
 	}
+	selected = selected.forInput(validationInput)
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -563,6 +564,7 @@ func (v *Validator) ValidatePhase(
 	if err = v.deriveCatalogInputs(ctx, cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
+	selected = selected.forInput(validationInput)
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -592,6 +594,22 @@ type catalogSelection struct {
 	// (WithBundle), whose secondary networks an image that derives them
 	// itself does not see.
 	bundle bool
+	// olderImageGatewayDiffers reports an input whose inference gateway an
+	// image before v1.InferenceGatewayInputVersion resolves differently
+	// (v1.OlderImageResolvesAnotherInferenceGateway).
+	olderImageGatewayDiffers bool
+	// perfBypassesGateway reports an input on which inference-perf takes the
+	// dynamo-router path and reads no gateway declaration
+	// (v1.InferencePerfReadsInferenceGateway), so neither cutoff applies to it.
+	perfBypassesGateway bool
+}
+
+// forInput returns s with what it records about vi, the input the run's Jobs
+// read once deriveCatalogInputs has filled it.
+func (s catalogSelection) forInput(vi *v1.ValidationInput) catalogSelection {
+	s.olderImageGatewayDiffers = v1.OlderImageResolvesAnotherInferenceGateway(vi)
+	s.perfBypassesGateway = !v1.InferencePerfReadsInferenceGateway(vi)
+	return s
 }
 
 // selectedCatalog identifies the catalog of v's data provider. A Validator
@@ -642,15 +660,24 @@ func (v *Validator) selectedCatalogIdentity() catalogSelection {
 // result's Job ran (v1.ValidatorEntry.Check), when that check derives its
 // expectations from the recipe catalog and its image did not report the
 // ValidationInput version that carries them. Such an image read the catalog
-// built into it, which the selected catalog can differ from. A
+// built into it, which the selected catalog can differ from. Under any catalog
+// it withholds an older image's inference-gateway and inference-perf verdicts
+// when the input declares a gateway that image resolves differently
+// (catalogSelection.olderImageGatewayDiffers). inference-perf is exempt from
+// both when it takes the dynamo-router path, which reads no gateway. A
 // failure or skip whose logs could not be read carries no version either, and
 // is withheld the same way. A result that is not the container's own verdict
 // is left as it is: a timeout, a crash, or an outcome the orchestrator
 // derived from Job state, such as a Job stopped at its deadline.
 func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(check)
+	if check == v1.InferencePerfCheckName && selected.perfBypassesGateway {
+		derives = false
+	}
 	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
-	if (!selected.external && !fromBundle) || !derives || !result.FromContainer || result.InputVersion >= required {
+	fromRecipe := selected.olderImageGatewayDiffers &&
+		(check == v1.InferenceGatewayCheckName || check == v1.InferencePerfCheckName)
+	if (!selected.external && !fromBundle && !fromRecipe) || !derives || !result.FromContainer || result.InputVersion >= required {
 		return
 	}
 	verdict := result.CTRFStatus()
@@ -664,6 +691,13 @@ func requireCatalogInputVersion(selected catalogSelection, check string, result 
 		cause = "the image reads version " + strconv.Itoa(result.InputVersion) + ", so it read the catalog built into the image"
 	}
 	result.ExitCode = -1
+	if !selected.external && fromRecipe {
+		result.TerminationMsg = fmt.Sprintf(
+			"check %q is not credited with the inference gateway the recipe declares, which an image that "+
+				"predates the declaration does not read: it needs validation input version %d and %s; its %s verdict is withheld",
+			result.Name, required, cause, verdict)
+		return
+	}
 	if !selected.external {
 		result.TerminationMsg = fmt.Sprintf(
 			"check %q is not credited with the bundle that deployed the recipe, whose secondary networks an image "+

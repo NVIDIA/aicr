@@ -909,10 +909,11 @@ func TestBundleOutputTargetRetainsGeneratedIdentity(t *testing.T) {
 	if err := target.validate(context.Background()); err != nil {
 		t.Fatalf("validate() error = %v", err)
 	}
-	infos, infosErr := target.regularFileInfos(context.Background())
+	entries, infosErr := target.entryInfos(context.Background())
 	if infosErr != nil {
-		t.Fatalf("regularFileInfos() error = %v", infosErr)
+		t.Fatalf("entryInfos() error = %v", infosErr)
 	}
+	infos := entries.regularFiles
 	if len(infos) != 1 || infos[0].Size() != int64(len("original")) {
 		t.Fatalf("regular file infos = %#v", infos)
 	}

@@ -286,7 +286,7 @@ What this does and does not show:
   kubectl get resourceslice
   ```
 - The `test` provider reads a model built into the image; `tas-lab-multitier.yaml`
-  is in the Topograph 1.2.0 source tree (`tests/models/`) that AICR pins, and the
+  is in the Topograph 1.3.0 source tree (`tests/models/`) that AICR pins, and the
   run recorded above used it from the published image. The node names are fixed
   by that model.
 
@@ -310,7 +310,7 @@ node-data-broker's ServiceAccount on every accelerated node, so a compromised GP
 node's token could do the same. `infiniband-bm` is not an
 option for this leaf: it runs `pdsh -R ssh ... sudo ibnetdiscover` from the
 Topograph pod, so it needs SSH keys with passwordless sudo on every node, and
-the stock image has no `pdsh`. Topograph 1.2.0 has no
+the stock image has no `pdsh`. Topograph 1.3.0 has no
 UFM provider. On EKS/GKE `k8s-node-labels` needs no credentials. Supply
 credentials from a Secret or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.

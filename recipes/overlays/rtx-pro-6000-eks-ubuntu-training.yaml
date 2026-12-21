@@ -34,7 +34,7 @@ spec:
   # Constraints for RTX PRO 6000 on EKS with Ubuntu for training workloads
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32.4"
+      value: ">= 1.33"
 
   componentRefs: []
 

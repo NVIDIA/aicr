@@ -169,10 +169,10 @@
 // than ceding it to a parent that does not exist.
 //
 // A record matching no component is dropped, because on a real cluster that is
-// almost everything installed. One carrying an AICR stamp annotation and
-// matching no component is counted, and that count is the detector for a
-// broken mapping: AICR wrote the record, so anything above zero means this
-// package no longer recognizes its own output. It is a Helm-side signal only,
+// almost everything installed. One stamped as AICR's and matching no
+// component is counted, and that count is the detector for a broken
+// mapping: anything above zero means this package no longer recognizes a
+// record stamped as its own. It is a Helm-side signal only,
 // since a generated Argo Application carries no such annotation.
 //
 // The version comes from the stamp when it is present and from the release's

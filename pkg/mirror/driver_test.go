@@ -172,26 +172,26 @@ func TestArchitectureForAccelerator(t *testing.T) {
 	// A recipe saved by an earlier release reaches here with the earlier
 	// Vera Rubin value, which is no longer among the listed ones.
 	//nolint:staticcheck // SA1019: the deprecated constant is the input under test.
-	if got := architectureForAccelerator(recipe.CriteriaAcceleratorVR200); got != bom.ArchARM64 {
-		t.Errorf("architectureForAccelerator(the earlier Vera Rubin value) = %q, want %q", got, bom.ArchARM64)
+	if got := ArchitectureForAccelerator(recipe.CriteriaAcceleratorVR200); got != bom.ArchARM64 {
+		t.Errorf("ArchitectureForAccelerator(the earlier Vera Rubin value) = %q, want %q", got, bom.ArchARM64)
 	}
 	accelerators := append(recipe.GetCriteriaAcceleratorTypes(), recipe.CriteriaAnyValue)
 	for _, name := range accelerators {
 		accelerator := recipe.CriteriaAcceleratorType(name)
 		wantArch, listed := want[accelerator]
 		if !listed {
-			t.Errorf("accelerator %q has no expected architecture in this test; decide it in architectureForAccelerator", name)
+			t.Errorf("accelerator %q has no expected architecture in this test; decide it in ArchitectureForAccelerator", name)
 			continue
 		}
-		if got := architectureForAccelerator(accelerator); got != wantArch {
-			t.Errorf("architectureForAccelerator(%q) = %q, want %q", name, got, wantArch)
+		if got := ArchitectureForAccelerator(accelerator); got != wantArch {
+			t.Errorf("ArchitectureForAccelerator(%q) = %q, want %q", name, got, wantArch)
 		}
 	}
 	if len(want) != len(accelerators) {
 		t.Errorf("expectation table has %d entries for %d accelerator criteria", len(want), len(accelerators))
 	}
-	if got := architectureForAccelerator("brand-new"); got != "" {
-		t.Errorf("architectureForAccelerator(unknown) = %q, want empty", got)
+	if got := ArchitectureForAccelerator("brand-new"); got != "" {
+		t.Errorf("ArchitectureForAccelerator(unknown) = %q, want empty", got)
 	}
 }
 

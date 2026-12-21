@@ -12,14 +12,14 @@ Every OCP-managed operator follows this same two-phase pattern. As additional op
 
 ### Kubernetes Version Compatibility
 
-OCP recipes constrain `K8s.server.version` to `>= 1.32`, driven by the `nvidia-dra-driver-gpu-ocp` chart's `kubeVersion: '>=1.32.0-0'` requirement. Since OpenShift ships Kubernetes roughly one minor behind upstream per release:
+OCP recipes constrain `K8s.server.version` to `>= 1.33`, the catalog-wide floor, which also clears the `nvidia-dra-driver-gpu-ocp` chart's `kubeVersion: '>=1.32.0-0'` requirement. Since OpenShift ships Kubernetes roughly one minor behind upstream per release:
 
 | OCP version | Kubernetes version | Supported |
 |---|---|---|
-| 4.16 - 4.18 | 1.29 - 1.31 | No |
-| 4.19+ | 1.32+ | Yes |
+| 4.16 - 4.19 | 1.29 - 1.32 | No |
+| 4.20+ | 1.33+ | Yes |
 
-**OCP recipes require OpenShift 4.19 or later.** Earlier versions fail recipe constraint validation before `helm install` is attempted. See [issue #1818](https://github.com/NVIDIA/aicr/issues/1818).
+**OCP recipes require OpenShift 4.20 or later.** On an earlier release, `aicr validate` fails the recipe's Kubernetes constraint before any validation phase runs. `aicr bundle` does not check it, so in the workflow below, which generates the recipe from criteria, nothing stops `helm install` on an earlier release: check the cluster version before you deploy. See [issue #1818](https://github.com/NVIDIA/aicr/issues/1818).
 
 ### Why Helm?
 
@@ -72,7 +72,7 @@ Three OLM Subscriptions install an exact operator version (CSV) instead of which
 | `cert-manager-ocp-olm` | `cert-manager-operator.v1.20.1` | `stable-v1` |
 | `network-operator-ocp-olm` | `nvidia-network-operator.v26.7.1` | `v26.7` |
 
-The catalogs of every supported OpenShift release (4.19 to 4.22) carry all three CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
+The catalogs of every supported OpenShift release (4.20 to 4.22) carry all three CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
 
 The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images: the `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values. A node pulls the DOCA driver at that tag plus a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`; only with `forcePrecompiled: true` does it need a kernel-specific precompiled tag instead. See [Driver images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#driver-images) and [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2610/advanced/images-sha256.html#doca-ofed-driver-container-images).
 

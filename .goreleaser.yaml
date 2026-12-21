@@ -145,11 +145,9 @@ builds:
 # builds that copy instead of the checkout. That is a different question from where
 # dependencies come from, and we want the checkout — it is what CI verified.
 #
-# Dependency resolution is what #2374 moved onto the proxy. With vendor/ gone and
-# the `-mod=vendor` pins dropped from both builds, deps resolve through the ambient
-# GOPROXY, which the release workflow points at Artifactory in `enforced` mode. So
-# this staying false is not "the release contacts no proxy" any more; it is only
-# "the release builds the source it checked out".
+# Dependencies resolve through the ambient GOPROXY, which the release workflow
+# pins to the public module proxy (.github/actions/release-go-env). This staying
+# false means only "the release builds the source it checked out".
 gomod:
   proxy: false
 

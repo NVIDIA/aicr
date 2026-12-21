@@ -127,6 +127,8 @@ func criteriaEnums() map[string][]string {
 		"recipe.CriteriaIntentType":      withAny(recipe.GetCriteriaIntentTypes()),
 		"recipe.CriteriaOSType":          withAny(recipe.GetCriteriaOSTypes()),
 		"recipe.CriteriaPlatformType":    withAny(recipe.GetCriteriaPlatformTypes()),
+		// No wildcard: a declaration names one probe.
+		"recipe.InferenceGatewayDataPlane": recipe.GetInferenceGatewayDataPlanes(),
 	}
 }
 

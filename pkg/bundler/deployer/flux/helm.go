@@ -252,8 +252,12 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // paths is not rendered, because their values are completed in the
 // component's valuesFrom ConfigMap at install time; the skip is logged when
 // the component has manifests.
-// The render uses Sprig's default, so that default does not steer the check
-// away from what Helm does.
+// The render uses Sprig's default and Helm's missingkey=zero, and the values
+// the release's spec.values sets under the component key, so that neither
+// steers the check away from what Helm does: a field read through a missing
+// key is logged as Helm would fail it, not rendered as "<no value>". A
+// template that stops at such a key is rendered again under the default
+// rule, and a fail it reaches there still refuses the bundle.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
 	for _, ref := range refs {
 		if dynamicPaths := g.DynamicValues[ref.Name]; len(dynamicPaths) > 0 {
@@ -282,12 +286,13 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 		} {
 			data := g.chartDataFor(chart.name, ref.Version)
 			input := manifest.RenderInput{
-				ComponentName: ref.Name,
-				Namespace:     namespace,
-				ChartName:     data.Name,
-				ChartVersion:  data.AICRVersion,
-				Values:        values,
-				SprigDefault:  true,
+				ComponentName:  ref.Name,
+				Namespace:      namespace,
+				ChartName:      data.Name,
+				ChartVersion:   data.AICRVersion,
+				Values:         values,
+				SprigDefault:   true,
+				HelmMissingKey: true,
 			}
 			names := make([]string, 0, len(chart.manifests))
 			for name := range chart.manifests {
@@ -302,6 +307,15 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 					return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
 				}
 				_, err := manifest.Render(chart.manifests[name], input)
+				if err != nil && !manifest.IsFail(err) {
+					// Helm's rule stops at a missing key that the default
+					// rule reads past; a fail beyond it still refuses.
+					lenient := input
+					lenient.HelmMissingKey = false
+					if _, lenientErr := manifest.Render(chart.manifests[name], lenient); manifest.IsFail(lenientErr) {
+						err = lenientErr
+					}
+				}
 				if manifest.IsFail(err) {
 					return errors.Wrap(errors.ErrCodeInvalidRequest,
 						fmt.Sprintf("render manifest %s for %s", name, ref.Name), err)
@@ -399,16 +413,16 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 		wroteConfigMap = true
 	}
 
-	var valuesYAML string
-	if len(values) > 0 {
-		wrapped := map[string]any{compName: values}
-		yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(wrapped)
-		if marshalErr != nil {
-			return false, nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to marshal values for %s", compName), marshalErr)
-		}
-		valuesYAML = "    " + strings.ReplaceAll(strings.TrimRight(string(yamlBytes), "\n"), "\n", "\n    ")
+	// The component key is set even when the component has no values: the
+	// other deployers render manifests with .Values.<component> always a map,
+	// and helm-controller renders these templates with spec.values alone, so
+	// a template that indexes the key would fail on a missing one.
+	yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(map[string]any{compName: values})
+	if marshalErr != nil {
+		return false, nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to marshal values for %s", compName), marshalErr)
 	}
+	valuesYAML := "    " + strings.ReplaceAll(strings.TrimRight(string(yamlBytes), "\n"), "\n", "\n    ")
 
 	// OCI mode: emit ArtifactGenerator + chartRef HelmRelease. The
 	// ArtifactGenerator extracts this chart's directory from the outer

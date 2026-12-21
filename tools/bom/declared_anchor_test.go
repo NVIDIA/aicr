@@ -959,6 +959,8 @@ func TestManifestPins(t *testing.T) {
 			"example.com/op/new:v1{{ else }}example.com/op/operator:v1{{ end }}'"),
 		"components/op/manifests/missing-key.yaml": deployment("'{{ if .Values.op.legacy }}example.com/op/operator:v1" +
 			"{{ else }}example.com/op/operator:v1{{ end }}'"),
+		"components/op/manifests/missing-field.yaml": deployment("'{{ if .Values.op.legacy.on }}example.com/op/operator:v1" +
+			"{{ else }}example.com/op/operator:v1{{ end }}'"),
 		"components/op/manifests/templated.yaml": []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n" +
 			"    spec:\n      containers:\n{{- if .Values.op.legacy }}\n      - name: c\n" +
 			"        image: example.com/op/operator:v1\n{{- else }}\n      - name: c\n" +
@@ -1073,12 +1075,15 @@ func TestManifestPins(t *testing.T) {
 		{name: "leaf that names no valuesFile renders with no values", leaves: []recipe.ResolvedLeaf{
 			leaf("n", manifestRef([]string{"components/op/manifests/operator.yaml"}, nil, nil))},
 			want: map[string][]string{"example.com/op/operator:v1": {"leaf recipe n"}}},
+		{name: "values key a leaf with no values lacks, which Flux sets to an empty map",
+			leaves: []recipe.ResolvedLeaf{leaf("n", manifestRef([]string{"components/op/manifests/missing-key.yaml"}, nil, nil))},
+			want:   map[string][]string{"example.com/op/operator:v1": {"leaf recipe n"}}},
 		{name: "field of a values key a leaf with no values lacks, which Helm fails to render under Flux",
-			leaves:   []recipe.ResolvedLeaf{leaf("n", manifestRef([]string{"components/op/manifests/missing-key.yaml"}, nil, nil))},
+			leaves:   []recipe.ResolvedLeaf{leaf("n", manifestRef([]string{"components/op/manifests/missing-field.yaml"}, nil, nil))},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render the manifests of component op as Flux renders them"},
-		{name: "image chosen by whether .Values is set, which it is not under Flux for a leaf with no values",
-			leaves:   []recipe.ResolvedLeaf{leaf("v", manifestRef([]string{"components/op/manifests/values-set.yaml"}, nil, nil))},
-			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "image chosen by whether .Values is set, which it is under Flux for a leaf with no values",
+			leaves: []recipe.ResolvedLeaf{leaf("v", manifestRef([]string{"components/op/manifests/values-set.yaml"}, nil, nil))},
+			want:   map[string][]string{"example.com/op/operator:v1": {"leaf recipe v"}}},
 		{name: "image chosen by whether .Values is set, for a leaf with values",
 			leaves: []recipe.ResolvedLeaf{leaf("w", valuesRef("components/op/values.yaml",
 				"components/op/manifests/values-set.yaml"))},

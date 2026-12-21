@@ -150,6 +150,7 @@ components:
 | `upgrades.file` | string | no | Path to a `ComponentUpgrades` transition record (relative to data dir, e.g. `components/nodewright-operator/upgrades.yaml`), ADR-021. Empty means the component has no transition records. See [Transition records](#transition-records) below. |
 | `sizing.file` | string | no | Path to a `ComponentSizing` file of node-count memory tiers (relative to data dir, e.g. `components/gpu-operator/sizing.yaml`), ADR-030. Empty means the component is never sized. See [Component Memory Sizing](component-sizing.md). |
 | `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Non-empty, a mixin introducing it fresh sets no `valuesFile` and only listed paths; for `dynamo-platform` that only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)). Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
+| `inferenceGateway` | `InferenceGatewayConfig` | no | Declares the component an inference gateway: `gatewayClass`, `gateway` (the Gateway object's name; empty means `inference-gateway`) and `dataPlane` (`service-endpoints`, the default, or `gateway-address`). Recipe resolution fills each field a componentRef leaves empty from it. The `inference-gateway` and `inference-perf` validators find the recipe's gateway by it; it is not a chart value. The embedded registry declares agentgateway. See [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway) |
 | `telemetry` | `TelemetryConfig` | no | Runtime metrics contract (ADR-026): a consumer declares `promql.monitorsFrom` and `promql.series`; the runtime Prometheus server declares `promqlServer` value paths the bundler fills. See [Runtime metrics declarations](../integrator/recipe-development.md#runtime-metrics-declarations) |
 | `argocd.syncRetry` | `ArgoCDSyncRetryConfig` | no | Default `spec.syncPolicy.retry` for the component's primary Application under the `argocd` and `argocd-helm` deployers, applied only when the recipe includes every component in `whenComponents`. A sync retry set for the bundle (`--argocd-sync-retry-*` or the config file) replaces it. The limit must be at least `1`, and `whenComponents` must name other registry components |
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
@@ -247,7 +248,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
-| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
+| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nkp`, `nvke`, `cks`, `mistral` |
 | `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `a40`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
@@ -450,10 +451,11 @@ an overlay composes at most one of them.
   `preManifestFiles`, `dependencyRefs`. Setting any of `chart`,
   `type`, `source`, `version`, `tag`, `path`, `valuesFile`,
   `patches`, `cleanup`, `expectedResources`,
-  `healthCheckAsserts`, or `healthCheckSkip` is rejected at compose time — those fields
-  silently override the chain's chosen chart, so the resolver names
-  the offending field and refuses to merge (see ADR-005 "Silent
-  constraint override" mitigation).
+  `healthCheckAsserts`, `healthCheckSkip`, or `inferenceGateway` is rejected at compose time — those fields
+  silently override the chain's chosen chart, or, for `inferenceGateway`,
+  make the chained component the recipe's inference gateway, so the
+  resolver names the offending field and refuses to merge (see ADR-005
+  "Silent constraint override" mitigation).
   `dependencyRefs` is in the safe set because the merge is a
   deduplicated union, never a replacement: a mixin can add an edge the
   component needs but cannot drop one the chain declared, and the
@@ -462,8 +464,9 @@ an overlay composes at most one of them.
   fails closed without `kai-scheduler`'s `PodGroup` CRD, so it must
   add that edge to an already-chained `nvsentinel`.
 - A mixin **introducing a genuinely new component** (one not already in
-  the chain) may set those structural fields — that is how
-  `platform-kubeflow` and `platform-inference` add their components,
+  the chain) may set those structural fields and `inferenceGateway` — that is how
+  `platform-kubeflow` and `platform-inference` add their components, and
+  how a replacement `platform-inference` mixin can bring its own gateway,
   and how the three NVSentinel remediation steps add `psmdb-operator`
   and `nvsentinel-mongodb` (while adding an `nvsentinel-mongodb` edge to
   the already-chained `nvsentinel` through `dependencyRefs`).
@@ -525,7 +528,7 @@ such as `gb200-any.yaml` (match `service: any`) and
 spec:
   base: base
   criteria:
-    service: any        # wildcard — matches eks, oke, gke, ...
+    service: any        # wildcard — matches eks, oke, gke, nkp, ...
     accelerator: gb200
   validation:
     deployment:
@@ -857,6 +860,7 @@ externally-visible product. Fields beyond `ComponentRefs` and
 | `HealthCheckAsserts` | Raw Chainsaw assert YAML loaded from the registry's `healthCheck.assertFile`; overlay wins if set. |
 | `Cleanup` | Bundler uninstalls this component after validation (used for ephemeral validators like `nccl-doctor`). |
 | `ArchiveDigest` | `sha256:<hex>` of the chart archive the ref's source, chart and version name: the registry's `helm.defaultDigest`, for a ref that keeps the registry's chart pin. Output only: an overlay, mixin or direct overlay input that sets it is rejected (`authoredArchiveDigest`), and the `schema:"emitted"` tag keeps it out of the `RecipeMetadata` and `RecipeMixin` schemas. `ValidateCoherence` rejects a malformed one, or one on a ref with no chart source, and `PrepareAndValidate` one that differs from the registry's digest for the same pin (`PinnedArchiveDigest`, `CONFLICT`). `--vendor-charts` verifies a pulled archive against the registry's digest, or else this one (`deployer.ResolveChartDigests`), and a bundle's `recipe.yaml` carries it as given. Readers accept it a release before AICR generates it (ADR-022 §3, [#3221](https://github.com/NVIDIA/aicr/issues/3221)). |
+| `InferenceGateway` | The component's inference gateway declaration (`gatewayClass`, `gateway`, `dataPlane`). Recipe resolution fills each field the ref leaves empty from the registry entry's `inferenceGateway`. An overlay's value replaces the base's whole. A mixin may set it on a component it introduces, never on one already in the chain. Through v1.x the deprecated `overrides.inferenceGateway` mapping still applies over it, with a warning. |
 
 ## Adding a Recipe
 
