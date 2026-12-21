@@ -445,6 +445,13 @@ function dump_helm_diagnostics() {
           log_note="${log_note}, previous"
         fi
         logs=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} logs "${pod}" -n "${namespace}" -c "${container}" ${log_args[@]+"${log_args[@]}"} 2>/dev/null || true)
+        if [[ -z "${logs}" && ${restarts} -gt 0 ]]; then
+          # Previous-instance logs can be gone (pod rescheduled, rotated, or an
+          # init container that never had a previous run); fall back once to
+          # the current container's logs.
+          logs=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} logs "${pod}" -n "${namespace}" -c "${container}" --tail "${DIAGNOSTIC_LOG_LINES}" 2>/dev/null || true)
+          log_note="tail ${DIAGNOSTIC_LOG_LINES}, current"
+        fi
         if [[ -z "${logs}" ]]; then
           continue
         fi
@@ -613,6 +620,11 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
   # namespace gpu-operator). cleanup_helm_hooks and the failure diagnostics
   # both operate on the namespace.
   namespace=$(awk '{ for (i=1;i<NF;i++) if ($i=="--namespace") { print $(i+1); exit } }' "${dir}/install.sh")
+  # localformat's shq wraps the namespace in single quotes; strip one surrounding
+  # pair so kubectl and comparisons see the raw value. Unquoted values pass through.
+  if [[ "${namespace}" == \'*\' ]]; then
+    namespace="${namespace:1:${#namespace}-2}"
+  fi
   _step_header "${STEP}" "${TOTAL_STEPS}" "${name}" "${namespace}" "${dir}"
   # Derive wait args: global --wait/--no-wait behavior + per-component timeout.
   COMPONENT_HELM_TIMEOUT="${HELM_TIMEOUT}"
