@@ -31,6 +31,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/oci"
@@ -586,6 +587,17 @@ func TestPlanImagePinsNilResolver(t *testing.T) {
 	}
 }
 
+// planAliasFanOut returns a render whose anchor at each of levels nesting
+// levels is a sequence of two aliases to the anchor below it.
+func planAliasFanOut(levels int) []byte {
+	var b strings.Builder
+	b.WriteString("kind: Pod\na0: &a0 {image: " + pinTestImage + "}\n")
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	return []byte(b.String())
+}
+
 func TestPlanImagePinsRefuses(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -607,6 +619,19 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 				"    digest: not-a-digest\n"),
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantText: "malformed member",
+		},
+		{
+			name:     "a render with a cyclic YAML alias",
+			render:   []byte("kind: Pod\nspec: &a [*a]\n"),
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: "read the images of the rendered chart: a YAML alias in it refers to a node that contains it",
+		},
+		{
+			name:     "a render whose YAML aliases pass the node limit",
+			render:   planAliasFanOut(40),
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: fmt.Sprintf("read the images of the rendered chart: its YAML aliases lead to more than %d nodes",
+				defaults.ImageWalkAliasNodeLimit),
 		},
 		{
 			name:     "an item that does not parse",
@@ -697,6 +722,7 @@ func TestPlanImagePinsQuotesOnlyReferences(t *testing.T) {
 		secretDocs + "---\nkind: Pod\nspec: *" + pinTestSecret + "\n",
 		secretDocs + "---\nkind: Pod\nspec:\n  image:\n    repository: registry.example.com/x\n" +
 			"    digest: " + pinTestSecret + "\n",
+		secretDocs + "---\nkind: Pod\nspec: &" + pinTestSecret + " [*" + pinTestSecret + "]\n",
 	}
 	for _, render := range unreadable {
 		_, err := planImagePins(context.Background(), "example", items, []byte(render), &fakeDigestResolver{})

@@ -27,6 +27,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -1248,13 +1249,156 @@ spec:
 	}
 }
 
+func TestExtractImageSetFromYAML_AliasCycle(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		want    []string
+		wantErr string // position text of the refusal, empty when the input is valid
+	}{
+		{name: "sequence holds an alias to itself", in: "a: &a [*a]\n", wantErr: "alias *a at line 1, column 8"},
+		{name: "merge key names its own mapping",
+			in: "&self\n<<: *self\nimage: quay.io/team/operator:v1\n", wantErr: "alias *self at line 2, column 5"},
+		{name: "cycle under a mapping whose args are read",
+			in:      "image: quay.io/team/operator:v1\nargs: &args [*args]\n",
+			wantErr: "alias *args at line 2, column 14"},
+		{name: "env entry merges itself",
+			in:      "image: quay.io/team/operator:v1\nenv: [&e {name: A, value: quay.io/team/worker:v1, <<: *e}]\n",
+			wantErr: "alias *e at line 2, column 55"},
+		{name: "cycle inside embedded YAML",
+			in:      "kind: ConfigMap\ndata:\n  config.yaml: |\n    image: quay.io/team/operator:v1\n    a: &a [*a]\n",
+			wantErr: "embedded in the scalar at line 3: [INVALID_REQUEST] cyclic YAML alias: the alias *a at line 2, column 8"},
+		{name: "cycle two embedded documents deep",
+			in: "kind: ConfigMap\ndata:\n  outer.yaml: |\n    inner.yaml: |\n      a: &a [*a]\n      b: 1\n",
+			wantErr: "embedded in the scalar at line 3: [INVALID_REQUEST] YAML document embedded in the scalar at line 1: " +
+				"[INVALID_REQUEST] cyclic YAML alias: the alias *a at line 1, column 8"},
+		{name: "cycle in a document after one that uses an alias",
+			in:      "a: &x\n  image: quay.io/team/operator:v1\nb: *x\n---\na: &a [*a]\n",
+			wantErr: "alias *a at line 5, column 8"},
+		{name: "one anchor used in several places",
+			in: `shared: &shared
+  image: quay.io/team/sidecar:v1
+pod: &pod
+  containers: [*shared, *shared]
+copies: [*pod, *pod]
+`,
+			want: []string{"quay.io/team/sidecar:v1"}},
+		{name: "merge key chain that is not a cycle",
+			in: `base: &base
+  image: quay.io/team/base:v1
+mid: &mid
+  <<: *base
+  name: mid
+spec:
+  containers:
+    - <<: [*mid, *base]
+      name: app
+`,
+			want: []string{"quay.io/team/base:v1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set, err := ExtractImageSetFromYAML([]byte(tt.in))
+			images, imagesErr := ExtractImagesFromYAML([]byte(tt.in))
+			if tt.wantErr != "" {
+				substr := tt.wantErr + " refers to a node that contains it"
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, substr)
+				errorstest.WantError(t, imagesErr, errors.ErrCodeInvalidRequest, substr)
+				return
+			}
+			if err != nil || imagesErr != nil {
+				t.Fatalf("ExtractImageSetFromYAML() error = %v, ExtractImagesFromYAML() error = %v", err, imagesErr)
+			}
+			if !reflect.DeepEqual(set.Images, tt.want) {
+				t.Errorf("ExtractImageSetFromYAML() images = %v, want %v", set.Images, tt.want)
+			}
+			if !reflect.DeepEqual(images, tt.want) {
+				t.Errorf("ExtractImagesFromYAML() = %v, want %v", images, tt.want)
+			}
+		})
+	}
+}
+
+// aliasFanOut returns a mapping whose anchor at each of levels nesting levels
+// is a sequence of two aliases to the anchor below it, so the walk reaches
+// 10*(2^levels-1) - 6*levels nodes through aliases.
+func aliasFanOut(levels int, indent string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%sa0: &a0 {image: example.com/a:1}\n", indent)
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "%sa%d: &a%d [*a%d, *a%d]\n", indent, i, i, i-1, i-1)
+	}
+	return b.String()
+}
+
+// aliasList returns a mapping with an image and a sequence of n aliases to one
+// scalar, so the walk reaches exactly n nodes through aliases.
+func aliasList(n int, indent string) string {
+	return indent + "image: example.com/a:1\n" + indent + "s: &s v\n" +
+		indent + "l: [" + strings.Repeat("*s, ", n-1) + "*s]\n"
+}
+
+func TestExtractImageSetFromYAML_AliasNodeLimit(t *testing.T) {
+	limit := defaults.ImageWalkAliasNodeLimit
+	tests := []struct {
+		name    string
+		in      string
+		want    []string
+		wantErr string // text after the error code, empty when the input is read
+		wantAt  string // text after the limit in the error, when the row checks it
+	}{
+		{name: "fan-out far over the limit", in: aliasFanOut(40, ""),
+			wantErr: "runaway YAML aliases: following YAML aliases reaches more than"},
+		{name: "fan-out under the limit", in: aliasFanOut(10, ""), want: []string{"example.com/a:1"}},
+		{name: "aliases reaching the limit", in: aliasList(limit, ""), want: []string{"example.com/a:1"}},
+		{name: "aliases reaching one node past the limit", in: aliasList(limit+1, ""),
+			wantErr: "runaway YAML aliases: following YAML aliases reaches more than",
+			wantAt:  ", passing the limit at line 2, column 4"},
+		{name: "fan-out inside embedded YAML",
+			in: "kind: ConfigMap\ndata:\n  config.yaml: |\n" + aliasFanOut(40, "    "),
+			wantErr: "YAML document embedded in the scalar at line 3: [INVALID_REQUEST] runaway YAML aliases: " +
+				"following YAML aliases reaches more than"},
+		{name: "embedded documents share one limit",
+			in: "kind: ConfigMap\ndata:\n  one.yaml: |\n" + aliasList(limit/2+1, "    ") +
+				"  two.yaml: |\n" + aliasList(limit/2+1, "    "),
+			wantErr: "YAML document embedded in the scalar at line 7: [INVALID_REQUEST] runaway YAML aliases: " +
+				"following YAML aliases reaches more than",
+			wantAt: ", passing the limit at line 2, column 4"},
+		{name: "embedded YAML reached again through aliases is walked once",
+			in:   "doc: &d |\n" + aliasList(limit*2/3, "  ") + "refs: [*d, *d]\n",
+			want: []string{"example.com/a:1"}},
+		{name: "embedded YAML first reached through an alias",
+			in:   "? &k |\n  image: example.com/a:1\n  name: app\n: v\nrefs: [*k]\n",
+			want: []string{"example.com/a:1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set, err := ExtractImageSetFromYAML([]byte(tt.in))
+			images, imagesErr := ExtractImagesFromYAML([]byte(tt.in))
+			if tt.wantErr != "" {
+				substr := fmt.Sprintf("%s %d nodes%s", tt.wantErr, limit, tt.wantAt)
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, substr)
+				errorstest.WantError(t, imagesErr, errors.ErrCodeInvalidRequest, substr)
+				return
+			}
+			if err != nil || imagesErr != nil {
+				t.Fatalf("ExtractImageSetFromYAML() error = %v, ExtractImagesFromYAML() error = %v", err, imagesErr)
+			}
+			if !reflect.DeepEqual(set.Images, tt.want) {
+				t.Errorf("ExtractImageSetFromYAML() images = %v, want %v", set.Images, tt.want)
+			}
+			if !reflect.DeepEqual(images, tt.want) {
+				t.Errorf("ExtractImagesFromYAML() = %v, want %v", images, tt.want)
+			}
+		})
+	}
+}
+
 // TestExtractImagesFromYAML_InvalidCRDDigest exercises the fail-loud
 // guard for digests held in CRD sibling fields. A `containerSHA`, or a
 // `version` that starts with `sha256:`, that digestform.IsAccepted refuses
-// must surface as an invalidStructuredImageDescriptorError. Mirror discovery,
-// the BOM survey and embedded-YAML scalars fail closed only on that error
-// class. Any other error is downgraded to a warning and the manifest's images
-// are dropped.
+// must surface as an invalidStructuredImageDescriptorError, which an
+// embedded-YAML scalar passes up.
 func TestExtractImagesFromYAML_InvalidCRDDigest(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1306,8 +1450,8 @@ func TestExtractImagesFromYAML_InvalidCRDDigest(t *testing.T) {
 			wantSub: `field "version" at line 5, column 14`,
 		},
 		{
-			// walkEmbeddedYAMLScalar propagates only descriptor errors, so a
-			// plain error here would vanish without even a warning.
+			// walkEmbeddedYAMLScalar drops a plain error, so one here would
+			// vanish without even a warning.
 			name: "malformed digest version inside an embedded YAML scalar",
 			in: `apiVersion: v1
 kind: ConfigMap
@@ -1319,7 +1463,8 @@ data:
         repository: nvcr.io/nvidia/mellanox
         version: sha256:abc123
 `,
-			wantSub: `field "version" at line 5, column 14`,
+			wantSub: `YAML document embedded in the scalar at line 4: [INVALID_REQUEST] ` +
+				`invalid image descriptor member: field "version" at line 5, column 14`,
 		},
 	}
 	for _, tt := range tests {

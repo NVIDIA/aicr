@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/oci"
@@ -157,11 +158,16 @@ func planImagePins(ctx context.Context, component string, items []bom.RenderedIm
 	}
 	set, err := bom.ExtractImageSetFromYAML(rendered)
 	if err != nil {
-		// The cause is not wrapped, since a YAML or descriptor error can
-		// quote content of the render.
+		// The cause is not wrapped, since a YAML, descriptor or alias error
+		// can quote content of the render.
 		reason := "it is not valid YAML"
-		if bom.IsInvalidStructuredImageDescriptor(err) {
+		switch {
+		case bom.IsInvalidStructuredImageDescriptor(err):
 			reason = "an image descriptor in it has a malformed member"
+		case bom.IsYAMLAliasCycle(err):
+			reason = "a YAML alias in it refers to a node that contains it"
+		case bom.IsYAMLAliasLimitExceeded(err):
+			reason = fmt.Sprintf("its YAML aliases lead to more than %d nodes", defaults.ImageWalkAliasNodeLimit)
 		}
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%s: read the images of the rendered chart: %s", scope, reason))

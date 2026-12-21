@@ -38,9 +38,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
+	"aicr.run/pkg/yamlalias"
 )
 
 // helmTemplatePlaceholder replaces Go-template directives ({{...}}) before
@@ -122,7 +124,18 @@ func stripHelmTemplates(data []byte) []byte {
 // holding an unresolved Helm value is treated as absent.
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
-// e.g. a ConfigMap data value embedding a whole manifest.
+// e.g. a ConfigMap data value embedding a whole manifest. An error from such a
+// document gives positions counted from the start of the scalar's value, and
+// also the line of each scalar that holds it, counted from the start of data
+// or of the scalar value that holds that scalar.
+//
+// An alias that is a mapping value or a sequence item is followed to its
+// anchor, and one inside the node it refers to returns an invalid-request
+// error that names the alias and gives its line and column. An alias used as a
+// mapping key is not followed. Data whose aliases lead the walk to more than
+// defaults.ImageWalkAliasNodeLimit nodes, its embedded documents included,
+// returns an invalid-request error that gives the limit and the line and
+// column of the node that passed it.
 //
 // In a mapping with an `image` scalar, set directly or through a YAML merge
 // key, each `args` and `command` element, the part after the first "=" in such
@@ -318,12 +331,19 @@ type ImageSet struct {
 // driver pod, so a ClusterPolicy with spec.driver.enabled=false marks them
 // Disabled.
 func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
+	return extractImageSet(data, yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
+}
+
+// extractImageSet is ExtractImageSetFromYAML with aliases, the guard shared
+// with the walks of YAML embedded in data.
+func extractImageSet(data []byte, aliases *yamlalias.Guard) (ImageSet, error) {
 	data = stripHelmTemplates(data)
 	x := &extraction{
 		seen:       map[string]struct{}{},
 		uses:       map[string][]ImageUse{},
 		containers: map[*yaml.Node]*containerFields{},
 		scanned:    map[*yaml.Node]bool{},
+		aliases:    aliases,
 	}
 	err := EachYAMLDocument(data, func(node *yaml.Node) error {
 		x.kind = documentKind(node)
@@ -372,8 +392,10 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // document being walked, use is that document as an ImageUse, and driverOff
 // reports that it is a ClusterPolicy with spec.driver.enabled=false.
 // containers caches containerFieldsOf for every mapping resolved so far, and
-// scanned holds the mappings containerValueImages has already read, since the
-// walk reaches a mapping again through each alias.
+// scanned holds the mappings containerValueImages has already read and the
+// scalars whose embedded YAML has been walked, since the walk reaches a node
+// again through each alias. aliases guards the walk and the walks of YAML
+// embedded in it.
 type extraction struct {
 	seen       map[string]struct{}
 	uses       map[string][]ImageUse
@@ -383,6 +405,44 @@ type extraction struct {
 	driverOff  bool
 	containers map[*yaml.Node]*containerFields
 	scanned    map[*yaml.Node]bool
+	aliases    *yamlalias.Guard
+}
+
+// aliasCycleError reports an alias the walk reaches inside the node it refers
+// to, which yaml.v3 parses but no Kubernetes object can hold.
+type aliasCycleError struct {
+	anchor       string
+	line, column int
+}
+
+func (e *aliasCycleError) Error() string {
+	return fmt.Sprintf("the alias *%s at line %d, column %d refers to a node that contains it",
+		e.anchor, e.line, e.column)
+}
+
+// aliasLimitError reports YAML whose aliases lead the walk to more than
+// defaults.ImageWalkAliasNodeLimit nodes, and the node at which it passed them.
+type aliasLimitError struct {
+	line, column int
+}
+
+func (e *aliasLimitError) Error() string {
+	return fmt.Sprintf("following YAML aliases reaches more than %d nodes, passing the limit at line %d, column %d",
+		defaults.ImageWalkAliasNodeLimit, e.line, e.column)
+}
+
+// IsYAMLAliasCycle reports whether err was caused by an alias that refers to a
+// node containing it.
+func IsYAMLAliasCycle(err error) bool {
+	var target *aliasCycleError
+	return stderrors.As(err, &target)
+}
+
+// IsYAMLAliasLimitExceeded reports whether err was caused by YAML whose aliases
+// lead the walk to more than defaults.ImageWalkAliasNodeLimit nodes.
+func IsYAMLAliasLimitExceeded(err error) bool {
+	var target *aliasLimitError
+	return stderrors.As(err, &target)
 }
 
 // add records img as referenced by the document being walked.
@@ -514,6 +574,12 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 	if n == nil {
 		return nil
 	}
+	// The guard has only an aliased-node bound, so Enter refuses nothing else.
+	if x.aliases.Enter() != yamlalias.Within {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "runaway YAML aliases",
+			&aliasLimitError{line: n.Line, column: n.Column})
+	}
+	defer x.aliases.Leave()
 	switch n.Kind {
 	case yaml.MappingNode:
 		// First pass: collect sibling scalars for `image`, `repository`,
@@ -616,6 +682,11 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 	case yaml.AliasNode:
 		// Follow the anchor target so an `image:` value reached via *alias
 		// is still surveyed. Rare in K8s manifests but cheap to handle.
+		if !x.aliases.Follow(n) {
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "cyclic YAML alias",
+				&aliasCycleError{anchor: n.Value, line: n.Line, column: n.Column})
+		}
+		defer x.aliases.Unfollow(n)
 		return walkForImages(n.Alias, parentKey, x)
 	case yaml.ScalarNode:
 		return walkEmbeddedYAMLScalar(n, x)
@@ -626,18 +697,23 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 // walkEmbeddedYAMLScalar recurses into n if its value is itself a
 // serialized YAML document, merging any images and drivers found into x. It
 // returns nil, not an error, when n's value isn't valid YAML (a script, a
-// certificate). An invalid image descriptor inside a real embedded document
-// still returns an error. The embedded document is walked with its own kind.
+// certificate). An invalid image descriptor or a refused alias inside a real
+// embedded document still returns an error, which also gives the line of n.
+// The embedded document is walked with its own kind and x's alias guard. A
+// scalar reached again through an alias is not walked again, since what it
+// holds does not depend on where it is reached.
 func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
-	if !strings.Contains(n.Value, "\n") {
+	if !strings.Contains(n.Value, "\n") || x.scanned[n] {
 		return nil
 	}
-	set, err := ExtractImageSetFromYAML([]byte(n.Value))
+	x.scanned[n] = true
+	set, err := extractImageSet([]byte(n.Value), x.aliases)
 	if err != nil {
-		if IsInvalidStructuredImageDescriptor(err) {
-			return err
+		if !IsInvalidStructuredImageDescriptor(err) && !IsYAMLAliasCycle(err) && !IsYAMLAliasLimitExceeded(err) {
+			return nil
 		}
-		return nil
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("YAML document embedded in the scalar at line %d", n.Line), err)
 	}
 	for _, img := range set.Images {
 		x.seen[img] = struct{}{}
