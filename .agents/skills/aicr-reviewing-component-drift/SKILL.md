@@ -79,8 +79,8 @@ In order of preference:
    supported — pass `--run <id>` explicitly (option 1) rather than relying on
    the default.
 3. A local `drift-report.json` path the user provides
-4. A pasted Slack digest — it carries counts and a `report artifact` link, no
-   component names, so take the run ID out of that link and download the
+4. A pasted Slack digest — one line of counts and a `details` link to the run,
+   no component names, so take the run ID out of that link and download the
    artifact per option 1. If the artifact has expired, re-derive the drift
    set from `recipes/registry.yaml` and the upstream registry (`helm show
    chart` for HTTP repos, `crane ls` for `oci://`). That re-derivation is

@@ -654,7 +654,7 @@ func inspectPlannedDirectory(
 	ctx context.Context,
 	absPath string,
 	lstat func(string) (fs.FileInfo, error),
-) (ancestorPath, relativePath string, outputInfo fs.FileInfo, retErr error) {
+) (ancestorPath, relativePath string, outputInfo fs.FileInfo, _ error) {
 
 	prefixes, prefixErr := absolutePathPrefixes(absPath)
 	if prefixErr != nil {
@@ -692,9 +692,6 @@ func inspectPlannedDirectory(
 		return "", "", nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			"failed to anchor bundle output path", relErr)
 	}
-	if relativePath == "" {
-		relativePath = "."
-	}
 	return ancestorPath, relativePath, outputInfo, nil
 }
 
@@ -707,18 +704,12 @@ func absolutePathPrefixes(absPath string) ([]string, error) {
 	remainder := strings.TrimPrefix(clean, volume)
 	remainder = strings.TrimLeft(remainder, string(filepath.Separator))
 	root := volume + string(filepath.Separator)
-	if root == "" {
-		root = string(filepath.Separator)
-	}
 	prefixes := []string{root}
 	if remainder == "" {
 		return prefixes, nil
 	}
 	current := root
 	for component := range strings.SplitSeq(remainder, string(filepath.Separator)) {
-		if component == "" || component == "." || component == ".." {
-			return nil, errors.New(errors.ErrCodeInvalidRequest, "path contains an unsafe component")
-		}
 		current = filepath.Join(current, component)
 		prefixes = append(prefixes, current)
 	}
@@ -887,14 +878,6 @@ func (t *bundleOutputTarget) entryInfos(ctx context.Context) (*bundleEntryInfos,
 		return nil, err
 	}
 	return infos, nil
-}
-
-func (t *bundleOutputTarget) regularFileInfos(ctx context.Context) ([]fs.FileInfo, error) {
-	infos, err := t.entryInfos(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return infos.regularFiles, nil
 }
 
 // close releases the target's directory handles. It is safe to call on a nil

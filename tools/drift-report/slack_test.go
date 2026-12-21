@@ -20,23 +20,34 @@ import (
 	"testing"
 )
 
-func payloadText(t *testing.T, r Report) string {
+const reviewCall = "Review with `/aicr-reviewing-component-drift` (Codex: `$aicr-reviewing-component-drift`)"
+
+type slackMessage struct {
+	Text        string `json:"text"`
+	UnfurlLinks *bool  `json:"unfurl_links"`
+	UnfurlMedia *bool  `json:"unfurl_media"`
+}
+
+func payload(t *testing.T, r Report) slackMessage {
 	t.Helper()
 	b, err := SlackPayload(r)
 	if err != nil {
 		t.Fatalf("SlackPayload: %v", err)
 	}
-	var p struct {
-		Text string `json:"text"`
-	}
+	var p slackMessage
 	if err := json.Unmarshal(b, &p); err != nil {
 		t.Fatalf("payload is not valid JSON: %v", err)
 	}
-	return p.Text
+	return p
 }
 
-func TestSlackPayloadDrift(t *testing.T) {
-	r := Report{
+func payloadText(t *testing.T, r Report) string {
+	t.Helper()
+	return payload(t, r).Text
+}
+
+func driftReport() Report {
+	return Report{
 		SchemaVersion: schemaVersion,
 		GeneratedAt:   "2026-09-21T07:00:11Z",
 		RunURL:        "https://example/run/1",
@@ -48,33 +59,31 @@ func TestSlackPayloadDrift(t *testing.T) {
 		},
 		Unresolved: []Unresolved{{Components: []string{"dynamo-platform"}, Chart: "dynamo-platform", Reason: "lookup failed"}},
 	}
+}
+
+func TestSlackPayloadDrift(t *testing.T) {
+	p := payload(t, driftReport())
+	want := "AICR component drift - 2026-09-21: 2 charts behind, 1 unresolved (34 pins tracked) · <https://example/run/1|details>"
+	if p.Text != want {
+		t.Errorf("text = %q, want %q", p.Text, want)
+	}
+	if p.UnfurlLinks == nil || *p.UnfurlLinks || p.UnfurlMedia == nil || *p.UnfurlMedia {
+		t.Errorf("link previews must be off: unfurl_links=%v unfurl_media=%v", p.UnfurlLinks, p.UnfurlMedia)
+	}
+}
+
+func TestSlackPayloadIsOneLine(t *testing.T) {
+	r := driftReport()
+	r.Summary.Withheld, r.Summary.Unscreened = 1, 1
 	text := payloadText(t, r)
-	for _, want := range []string{
-		"34 pins, 2 charts behind, 1 charts unresolved, 0 charts withheld",
-		"https://example/run/1",
-		"Review with /aicr-reviewing-component-drift (Codex: $aicr-reviewing-component-drift)",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("message missing %q:\n%s", want, text)
-		}
+	if strings.Contains(text, "\n") {
+		t.Errorf("digest must be one line:\n%s", text)
 	}
-
-	// Per-chart rows belong to drift-report.json, not the channel post.
-	for _, unwanted := range []string{"nvsentinel", "prometheus-adapter", "dynamo-platform", "v1.20.0", "->", "•"} {
+	// Per-chart rows and the call to action belong to the job summary.
+	for _, unwanted := range []string{"nvsentinel", "prometheus-adapter", "dynamo-platform", "v1.20.0", "aicr-reviewing-component-drift"} {
 		if strings.Contains(text, unwanted) {
-			t.Errorf("message must not carry per-chart detail %q:\n%s", unwanted, text)
+			t.Errorf("message must not carry %q:\n%s", unwanted, text)
 		}
-	}
-	if lines := strings.Count(text, "\n") + 1; lines != 3 {
-		t.Errorf("digest should be header + link + call to action, got %d lines:\n%s", lines, text)
-	}
-
-	raw, err := SlackPayload(r)
-	if err != nil {
-		t.Fatalf("SlackPayload: %v", err)
-	}
-	if !strings.Contains(string(raw), `Review with /aicr-reviewing-component-drift (Codex: $aicr-reviewing-component-drift)`) {
-		t.Errorf("$ form did not survive JSON encoding literally:\n%s", raw)
 	}
 }
 
@@ -82,43 +91,19 @@ func TestSlackPayloadCleanWeek(t *testing.T) {
 	r := Report{
 		SchemaVersion: schemaVersion,
 		GeneratedAt:   "2026-09-28T07:00:09Z",
+		RunURL:        "https://example/run/2",
 		Summary:       Summary{Tracked: 34},
 	}
-	text := payloadText(t, r)
-	if !strings.Contains(text, "all 34 pins current") {
-		t.Errorf("clean-week heartbeat missing:\n%s", text)
-	}
-	if strings.Contains(text, "aicr-reviewing-component-drift") {
-		t.Errorf("clean-week heartbeat must not include a call to action:\n%s", text)
+	if got, want := payloadText(t, r), "AICR component drift - 2026-09-28: all 34 pins current · <https://example/run/2|details>"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
 	}
 }
 
-func TestSlackPayloadDriftWithoutRunURL(t *testing.T) {
-	r := Report{
-		SchemaVersion: schemaVersion,
-		GeneratedAt:   "2026-09-21T07:00:11Z",
-		Summary:       Summary{Tracked: 34, Behind: 2},
-		Drift: []Row{
-			{Components: []string{"nvsentinel"}, Chart: "nvsentinel", Current: "v1.20.0", Latest: "v1.23.0", UpdateType: "minor"},
-		},
-	}
-	text := payloadText(t, r)
-	if !strings.Contains(text, "Review with /aicr-reviewing-component-drift (Codex: $aicr-reviewing-component-drift)") {
-		t.Errorf("call to action must not depend on RunURL:\n%s", text)
-	}
-}
-
-func TestSlackPayloadUnresolvedOnly(t *testing.T) {
-	r := Report{
-		SchemaVersion: schemaVersion,
-		GeneratedAt:   "2026-09-21T07:00:11Z",
-		RunURL:        "https://example/run/1",
-		Summary:       Summary{Tracked: 34, Unresolved: 1},
-		Unresolved:    []Unresolved{{Components: []string{"dynamo-platform"}, Chart: "dynamo-platform", Reason: "lookup failed"}},
-	}
-	text := payloadText(t, r)
-	if !strings.Contains(text, "Review with /aicr-reviewing-component-drift (Codex: $aicr-reviewing-component-drift)") {
-		t.Errorf("unresolved-only report missing call to action:\n%s", text)
+func TestSlackPayloadWithoutRunURL(t *testing.T) {
+	r := driftReport()
+	r.RunURL = ""
+	if text := payloadText(t, r); strings.Contains(text, "details") || strings.Contains(text, "·") {
+		t.Errorf("a report without a run URL must not link one:\n%s", text)
 	}
 }
 
@@ -129,22 +114,10 @@ func TestSlackPayloadWithheldOnly(t *testing.T) {
 	r := Report{
 		SchemaVersion: schemaVersion,
 		GeneratedAt:   "2026-09-21T07:00:11Z",
-		RunURL:        "https://example/run/1",
 		Summary:       Summary{Tracked: 34, Withheld: 1},
-		Withheld: []Row{{Components: []string{"agentgateway"}, Chart: "agentgateway", Current: "v1.5.0",
-			Predating: []Candidate{{Version: "v2.2.1", UpdateType: "major"}}}},
 	}
-	text := payloadText(t, r)
-	if strings.Contains(text, "pins current") {
-		t.Errorf("withheld chart reported as a clean week:\n%s", text)
-	}
-	for _, want := range []string{
-		"34 pins, 0 charts behind, 0 charts unresolved, 1 charts withheld",
-		"Review with /aicr-reviewing-component-drift",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("message missing %q:\n%s", want, text)
-		}
+	if got, want := payloadText(t, r), "AICR component drift - 2026-09-21: 1 chart withheld (34 pins tracked)"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
 	}
 }
 
@@ -157,11 +130,65 @@ func TestSlackPayloadCountsUnscreenedRows(t *testing.T) {
 		GeneratedAt:   "2026-09-21T07:00:11Z",
 		Summary:       Summary{Tracked: 34, Behind: 2, Unscreened: 2},
 	}
-	if text := payloadText(t, r); !strings.Contains(text, "; 2 charts unscreened") {
+	if text := payloadText(t, r); !strings.Contains(text, "2 charts behind, 2 unscreened") {
 		t.Errorf("unscreened rows missing from the digest:\n%s", text)
 	}
 	r.Summary.Unscreened = 0
 	if text := payloadText(t, r); strings.Contains(text, "unscreened") {
 		t.Errorf("a fully screened week must not mention unscreened rows:\n%s", text)
+	}
+}
+
+func TestSummaryMarkdown(t *testing.T) {
+	r := driftReport()
+	r.Summary.Withheld, r.Summary.Unscreened = 1, 1
+	r.Drift[0].Unscreened = "no publish date for v1.23.0; offered without the check"
+	r.Withheld = []Row{{Components: []string{"agentgateway"}, Chart: "agentgateway", Current: "v1.5.0",
+		Predating: []Candidate{{Version: "v2.2.1", UpdateType: "major"}, {Version: "v2.1.0", UpdateType: "major"}}}}
+	r.Unresolved[0].Reason = "registry said a|b\nthen gave up"
+
+	md := SummaryMarkdown(r)
+	for _, want := range []string{
+		"## Registry chart drift\n\nAICR component drift - 2026-09-21: 2 charts behind, 1 unresolved, 1 withheld, 1 unscreened (34 pins tracked)\n",
+		reviewCall,
+		"### Behind (2)",
+		"| nvsentinel | nvsentinel | v1.20.0 | v1.23.0 (unscreened) | minor |",
+		"| prometheus-community/prometheus-adapter | prometheus-adapter, prometheus-adapter-ocp | 5.3.0 | 5.4.0 | minor |",
+		"### Withheld (1)",
+		"| agentgateway | agentgateway | v1.5.0 | v2.2.1, v2.1.0 |",
+		"### Unresolved (1)",
+		`| dynamo-platform | dynamo-platform | registry said a\|b then gave up |`,
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("summary missing %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "<https://") {
+		t.Errorf("summary must not carry Slack link syntax:\n%s", md)
+	}
+}
+
+func TestSummaryMarkdownCleanWeek(t *testing.T) {
+	r := Report{SchemaVersion: schemaVersion, GeneratedAt: "2026-09-28T07:00:09Z", Summary: Summary{Tracked: 34}}
+	want := "## Registry chart drift\n\nAICR component drift - 2026-09-28: all 34 pins current\n"
+	if got := SummaryMarkdown(r); got != want {
+		t.Errorf("summary = %q, want %q", got, want)
+	}
+}
+
+func TestSummaryMarkdownOmitsEmptySections(t *testing.T) {
+	r := Report{
+		SchemaVersion: schemaVersion,
+		Summary:       Summary{Tracked: 34, Unresolved: 1},
+		Unresolved:    []Unresolved{{Components: []string{"dynamo-platform"}, Chart: "dynamo-platform", Reason: "lookup failed"}},
+	}
+	md := SummaryMarkdown(r)
+	if !strings.Contains(md, reviewCall) {
+		t.Errorf("an unresolved-only report needs the call to action:\n%s", md)
+	}
+	for _, unwanted := range []string{"### Behind", "### Withheld"} {
+		if strings.Contains(md, unwanted) {
+			t.Errorf("summary carries empty section %q:\n%s", unwanted, md)
+		}
 	}
 }
