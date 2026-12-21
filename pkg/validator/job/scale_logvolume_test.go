@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/validator/ctrf"
 )
 
@@ -61,5 +62,39 @@ func TestScaleSentinelLogVolumeIsBounded(t *testing.T) {
 	}
 	if got := counter.n.Load(); got > 4 {
 		t.Errorf("1000 uncredited scale lines logged %d records, want at most 4", got)
+	}
+}
+
+// TestCreditedScaleLineLogVolumeIsBounded is the other half of the ceiling.
+// The validator container is given the Job's nonce, so a check that prints
+// thousands of well-formed lines reaches the credited arm thousands of times
+// — the one path a pod can drive without guessing anything. Sanitizing each
+// of them would put the clamp's five warnings through the operator's log per
+// line, which is the volume the drop path above is careful not to allow.
+func TestCreditedScaleLineLogVolumeIsBounded(t *testing.T) {
+	counter := &countingHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(counter))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	residue := `"` + strings.Repeat(`a","`, 40) + `a"`
+	var b strings.Builder
+	for range 1000 {
+		b.WriteString(ctrf.ScaleLinePrefix)
+		b.WriteString(testScaleNonce + ` {"cleanup":"made-up","residue":[` + residue + `]}`)
+		b.WriteString("\n")
+	}
+
+	_, s := parseSentinels(b.String(), testScaleNonce)
+	if s.scale == nil {
+		t.Fatal("a record carrying the Job's nonce was not credited")
+	}
+	if got := len(s.scale.Residue); got != defaults.ScaleMaxResidueEntries {
+		t.Errorf("credited record kept %d residue entries, want the cap of %d",
+			got, defaults.ScaleMaxResidueEntries)
+	}
+	// One unknown-cleanup warning plus one per clamped list.
+	if got := counter.n.Load(); got > 5 {
+		t.Errorf("1000 credited scale lines logged %d records, want at most 5", got)
 	}
 }

@@ -48,7 +48,9 @@ type ValidatorResult struct {
 
 	// Scale is the scale scenario outcome parsed from the container's
 	// ScaleLinePrefix sentinel line, with the orchestrator-owned fields
-	// stripped and then set by the orchestrator; nil when none was emitted.
+	// stripped; nil when none was emitted. Stripped is all that happens
+	// here: the orchestrator sets them where it runs the scenario, so a
+	// record this package hands on carries them empty.
 	Scale *ScaleResult
 
 	// Images lists the validator image and the images the check reports
