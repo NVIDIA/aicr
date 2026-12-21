@@ -93,7 +93,7 @@ python3 .agents/skills/aicr-uat-report/uat_report.py --days 3
 ```
 
 It prints, per version, a Markdown table (`Service | GPU | Intent | Pass |
-Failures`) and a "Failure detail" section listing each failing run's
+Failures | Passed on retry`) and a "Failure detail" section listing each failing run's
 timestamp, URL, and the failed job/step names. It is read-only
 (`gh run list` / `gh run view`). If `gh` is not authenticated, stop and
 tell the user to run `gh auth status`.
@@ -127,7 +127,15 @@ annotation failed to post, or the run predates it), read the names from the
 last failed-validator block in `readiness-gate.log`.
 
 A retry that went green the same night (same combo, later timestamp,
-success) downgrades the earlier failure to a flake.
+success) on the same commit downgrades the earlier failure to a flake. Runs
+build the moving `main` branch, so compare `headSha` first: a green rerun on a
+newer commit may have passed on a fix. The nightly batch retries
+a failed `main` cell once by itself; that run's dispatch key ends in
+`-retry-<cell>`. The script counts a pass on it in the `Passed on retry`
+column and lists it under "Passed on retry", never as a clean pass. It calls
+the pass a flake only when the retry built the same commit as the failed first
+run; both build the moving `main` branch, so on a different commit the retry
+may have passed on a fix.
 
 ### Step 2b — Pull debug bundles (only for product-signal failures)
 
