@@ -16,7 +16,7 @@ apiVersion: aicr.run/v1beta1
 kind: ComponentUpgrades
 component: node-problem-detector
 transitions:
-  # from starts at 2.4.1, the release AICR pinned before 2.4.2 and the only
+  # from starts at 2.4.1, the release AICR pinned before 2.4.2 and the earliest
   # one assessed here; an origin below it resolves to blocked.
   - from: ">=2.4.1 <2.4.2"
     to: "2.4.2"
@@ -33,3 +33,19 @@ transitions:
       chart label, so its pods restart once on upgrade; nothing to change.
     references:
       - https://github.com/deliveryhero/helm-charts/commit/7e0af1d3f4
+  - from: ">=2.4.2 <2.4.3"
+    to: "2.4.3"
+    verdict: safe
+    verifiedBy: >-
+      Chart 2.4.3 in deliveryhero/helm-charts (stable/node-problem-detector,
+      commit 72c969280d, PR 867; the repo publishes no per-chart release):
+      it adds a shareProcessNamespace value that defaults to false and keeps
+      appVersion v1.35.1 and the image. helm template of 2.4.2 and 2.4.3 with
+      AICR's values renders the same 7 objects, differing only in the chart
+      label, the config checksum annotation that hashes it, and an explicit
+      shareProcessNamespace: false on the DaemonSet's pod spec.
+    summary: >-
+      Chart-only release. The DaemonSet's config checksum changes with the
+      chart label, so its pods restart once on upgrade; nothing to change.
+    references:
+      - https://github.com/deliveryhero/helm-charts/commit/72c969280d

@@ -44,7 +44,7 @@ spec:
     platform: runai
 
   # Run:ai 3.0's support matrix covers upstream Kubernetes 1.35 through 1.37,
-  # with GKE following upstream. Tighter than the parent's 1.32 floor, and
+  # with GKE following upstream. Tighter than the parent's 1.33 floor, and
   # above the 1.34 that Knative Serving 1.23 refuses to start below.
   # Full precision deliberately: the gpuStack dra value's own ">= 1.35.0"
   # floor intersects this one (#2643), and same-direction bounds at
@@ -123,15 +123,6 @@ spec:
         - kind: Deployment
           namespace: nvidia-nim
           name: k8s-nim-operator
-
-    # Ordering only -- the k8s-aibom ref and its values come from
-    # h100-gke-cos-inference. lws stays first until
-    # https://github.com/NVIDIA/aicr/issues/4468 removes the edge; v1.7.0
-    # discovers LeaderWorkerSet and NIMService installed after it starts.
-    - name: k8s-aibom
-      type: Helm
-      dependencyRefs:
-        - lws
 
     # Per-cluster inputs: the control plane URL and cluster UID are --set at
     # bundle time; the bootstrap token is declared with --dynamic and written

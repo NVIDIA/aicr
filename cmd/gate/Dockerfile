@@ -24,21 +24,15 @@
 # else.
 #
 # ---------------------------------------------------------------------------
-# THIS FILE NO LONGER COMPILES ANYTHING. It expects `dist/gate` to already exist
-# in the build context, built by the `build-gate` job in on-tag.yaml.
+# THIS FILE COMPILES NOTHING. It expects `dist/gate` to already exist in the
+# build context, built by the `build-gate` job in on-tag.yaml.
 #
-# That is not a stylistic choice. #2374 removed vendor/, so a builder stage here
-# would have to fetch modules — and a BuildKit stage cannot reach the DGXC Go
-# proxy. setup-dgxc-goproxy exports GOPROXY/GOSUMDB/GOAUTH to GITHUB_ENV and
-# writes its credential to $RUNNER_TEMP, neither of which crosses into the build
-# container; the credential is a bearer token, so `--build-arg` is not an option
-# either (build args are recorded in image history). A builder stage would
-# therefore resolve from the public proxy while every assertion around it looked
-# healthy — routing nothing, silently.
-#
-# Building on the runner instead makes proxy coverage true by construction, and
-# has the side benefit that producing this image now requires no network egress
-# at all.
+# Building on the runner keeps the gate binary under the same Go environment as
+# every other release binary (.github/actions/release-go-env): the toolchain
+# from .go-version, a fresh module cache, -mod=readonly, and checksum
+# verification. A builder stage would compile with whatever Go its base image
+# ships and resolve modules under its own settings, none of which the release
+# workflow checks. Producing this image also needs no network egress.
 #
 # Consequence to know about: `docker build -f cmd/gate/Dockerfile .` no longer
 # produces the image on its own. Build the binary first:

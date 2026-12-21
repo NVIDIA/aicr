@@ -37,7 +37,7 @@ spec:
   # L40S + OKE specific constraints; kept aligned with l40s-oke-training.
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
     # Snapshot resolution checks only a leaf's own constraints, so this leaf
     # declares the add-on gate itself.
     - name: K8s.oke-addons.nvidia-network-operator

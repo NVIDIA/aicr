@@ -3290,3 +3290,49 @@ func TestGB200GKEIncludesRDMA(t *testing.T) {
 		}
 	}
 }
+
+func TestComponentRefApplyRegistryDefaults_InferenceGateway(t *testing.T) {
+	registry := &InferenceGatewayConfig{GatewayClass: "example", Gateway: "edge", DataPlane: "gateway-address"}
+	declared := &InferenceGatewayConfig{GatewayClass: "declared"}
+	tests := []struct {
+		name     string
+		registry *InferenceGatewayConfig
+		ref      *InferenceGatewayConfig
+		want     *InferenceGatewayConfig
+	}{
+		{name: "filled from the registry when the ref has none", registry: registry, want: registry},
+		{name: "a ref's own fields win and the registry fills the rest", registry: registry, ref: declared,
+			want: &InferenceGatewayConfig{GatewayClass: "declared", Gateway: "edge", DataPlane: "gateway-address"}},
+		{name: "a ref that renames the Gateway keeps the registry's class", registry: &InferenceGatewayConfig{GatewayClass: "example"},
+			ref: &InferenceGatewayConfig{Gateway: "other"}, want: &InferenceGatewayConfig{GatewayClass: "example", Gateway: "other"}},
+		{name: "a ref's declaration stands when the registry declares none", ref: declared, want: declared},
+		{name: "no-op when the registry declares none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := &ComponentConfig{Name: "gw", InferenceGateway: tt.registry,
+				Helm: HelmConfig{DefaultRepository: "https://charts.example.com"}}
+			ref := &ComponentRef{Name: "gw", InferenceGateway: tt.ref}
+
+			ref.ApplyRegistryDefaults(config)
+
+			if !reflect.DeepEqual(ref.InferenceGateway, tt.want) {
+				t.Errorf("InferenceGateway = %+v, want %+v", ref.InferenceGateway, tt.want)
+			}
+		})
+	}
+
+	t.Run("registry declaration is cloned", func(t *testing.T) {
+		config := &ComponentConfig{Name: "gw", InferenceGateway: &InferenceGatewayConfig{GatewayClass: "example"},
+			Helm: HelmConfig{DefaultRepository: "https://charts.example.com"}}
+		ref := &ComponentRef{Name: "gw"}
+
+		ref.ApplyRegistryDefaults(config)
+		ref.InferenceGateway.GatewayClass = "mutated"
+
+		if config.InferenceGateway.GatewayClass != "example" {
+			t.Errorf("registry gatewayClass = %q after a ref mutation, want it unchanged",
+				config.InferenceGateway.GatewayClass)
+		}
+	})
+}

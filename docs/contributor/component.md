@@ -179,6 +179,7 @@ One-liner per field:
 | `ownsCRDsExcludeSubcharts` | Bare subchart names whose CRDs an `ownsCRDs` component does not own. The bundle's `apply-crds.sh` otherwise collects every `crds/` directory in the chart, disabled subcharts included, and would re-apply a CRD another component owns at this chart's schema. `nvsentinel` lists `mongodb-store`, whose Percona CRDs belong to `psmdb-operator`; `nktp` lists `prometheus-crds`, whose CRDs belong to `prometheus-operator-crds`, and `opentelemetry-operator`, whose `conf/crds/` holds Helm templates the collection would otherwise pick up. `TestCRDExclusionsMatchChart` checks each entry against the pinned chart. Valid only with `ownsCRDs` |
 | `manifestFiles` | Default manifest YAML paths bundled when the componentRef declares none (ref-declared lists take precedence). No opt-out: an empty ref-declared list is indistinguishable from absent (len == 0 → defaults filled) — to suppress the defaults, declare a replacement list. Helm components only; the loader rejects the combination with `kustomize:` |
 | `mixinSafeOverridePaths` | Exact dotted value paths (e.g. `global.tracing.enabled`) a `RecipeMixin` may set on this component via `Overrides`. Empty (the default) means the component hasn't opted into mixin overrides — a mixin introducing it fresh still has unrestricted `valuesFile`/`overrides`, but once the component is already in the chain (or has a non-empty allowlist), every mixin Overrides path is validated against this list ([recipe.md](recipe.md#mixin-composition)). A mixin introducing `dynamo-platform` fresh with other values only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)) |
+| `inferenceGateway` | Declares the component as the recipe's inference gateway: `gatewayClass` (required), `gateway` and `dataPlane`. Recipe resolution copies it onto the componentRef, filling each field the ref leaves empty. See [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway) |
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
 | `telemetry.promqlServer` | `namespaceSelectorPaths`, `monitorSelectorPaths`, `scrapeClassesPath`: value paths the bundler owns on the runtime Prometheus server and fills from the enabled consumers' declarations |
 | `argocd.syncRetry` | Default `spec.syncPolicy.retry` (`limit`, `backoff.duration`, `backoff.factor`, `backoff.maxDuration`) for the component's primary Argo CD Application, applied only when the recipe includes every component in `whenComponents`. A bundle-wide sync retry replaces it. `dynamo-platform` uses it to wait out its Grove preflight hook |
@@ -1120,8 +1121,8 @@ render through it, and a hook kustomize does not read fails the check though
 Flux would install it. That inlines the items of an object
 whose kind ends in `List`, at any depth, and rejects an object that names no
 kind or no `metadata.name`. A deployment with no values gets a
-`HelmRelease` that sets none, so `.Values` there has no key for the
-component, as the check renders it. helm-controller reads the values as
+`HelmRelease` that sets the component key to an empty map, as the check
+renders it. helm-controller reads the values as
 JSON, so the check renders with each number as a float64, which prints a
 large whole number in exponent form and does not equal an int in `eq`. The
 check also reads a missing key as

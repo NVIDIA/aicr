@@ -858,45 +858,123 @@ async function findWaitingPullRequests(github, repo, core, allowlist) {
 
 const countPRs = count => (count === 1 ? '1 PR' : `${count} PRs`);
 
+const pullLink = (repoUrl, number) => `<${repoUrl}/pull/${number}|#${number}>`;
+
+// With repoUrl, the alerts name the PRs they are about, for the Slack post,
+// which carries no per-PR lines; without it they count PRs marked in the list
+// below them.
+function alertLines(waiting, runUrl, repoUrl = null) {
+  const subject = prs => (repoUrl === null
+    ? countPRs(prs.length)
+    : prs.map(({ number }) => pullLink(repoUrl, number)).join(' '));
+  const lines = [];
+  const failed = waiting.filter(({ verdict }) => failedVerdicts.has(verdict));
+  if (failed.length > 0) {
+    lines.push(`:rotating_light: *${subject(failed)} FAILED the CodeRabbit CI safety check. ` +
+      'Read its findings on the PR before approving.*');
+  }
+  const unavailable = waiting.filter(({ verdict, workflows }) =>
+    verdict === 'unavailable' || workflows === 'unavailable');
+  if (unavailable.length > 0) {
+    const marked = repoUrl === null ? ', marked below' : '';
+    lines.push(`:warning: *Lookups failed for ${subject(unavailable)}${marked}. ` +
+      `See the <${runUrl}|run log>.*`);
+  }
+  return lines;
+}
+
+function entryLine({ number, sha, verdict, workflows, flags }, repoUrl) {
+  const parts = [
+    pullLink(repoUrl, number),
+    `<${repoUrl}/pull/${number}/commits/${sha}|${sha.slice(0, 7)}>`,
+    verdictText[verdict],
+  ];
+  if (workflows) {
+    parts.push(workflowText[workflows]);
+  }
+  // A stale, missing or failed ci-safety result, or files that were not
+  // checked, never reads as clean.
+  if (flags?.length > 0) {
+    parts.push(`· flags: ${formatFlags(flags)}`);
+  } else if (flags !== null && verdict === 'pass') {
+    parts.push('· no flags');
+  } else if (!failedVerdicts.has(verdict)) {
+    parts.push(`· ${incompleteText}`);
+  }
+  return parts.join(' ');
+}
+
 function formatMessage(waiting, repoUrl, runUrl) {
   if (waiting.length === 0) {
     return '';
   }
-  const lines = [];
-  const failed = waiting.filter(({ verdict }) => verdict === 'failed' || verdict === 'failedEarlier').length;
-  if (failed > 0) {
-    lines.push(`:rotating_light: *${countPRs(failed)} FAILED the CodeRabbit CI safety check. ` +
-      'Read its findings on the PR before approving.*');
+  return [
+    ...alertLines(waiting, runUrl),
+    'PRs waiting for CI approval:',
+    ...waiting.map(pr => entryLine(pr, repoUrl)),
+    reviewReminder,
+  ].join('\n');
+}
+
+// The Slack post is the alerts and one line of PR numbers with a link to the
+// run, whose job summary carries the per-PR lines. Slack folds attachment
+// text only past 700 characters or 5 line breaks, and a folded attachment
+// still shows its first lines, so the per-PR lines would make the post
+// several lines tall.
+function formatPayload(waiting, repoUrl, runUrl) {
+  if (waiting.length === 0) {
+    return null;
   }
-  const unavailable = waiting.filter(({ verdict, workflows }) =>
-    verdict === 'unavailable' || workflows === 'unavailable').length;
-  if (unavailable > 0) {
-    lines.push(`:warning: *Lookups failed for ${countPRs(unavailable)}, marked below. ` +
-      `See the <${runUrl}|run log>.*`);
+  const numbers = waiting.map(({ number }) => pullLink(repoUrl, number)).join(' ');
+  return {
+    text: [
+      ...alertLines(waiting, runUrl, repoUrl),
+      `${countPRs(waiting.length)} waiting for CI approval: ${numbers} · <${runUrl}|details>`,
+    ].join('\n'),
+    unfurl_links: false,
+    unfurl_media: false,
+  };
+}
+
+// GitHub markdown reads Slack's <url|text> links and *bold* as literal text.
+// Nothing else in the message uses that syntax: its only data is PR numbers,
+// commit hashes, image source prefixes and file names, none of which can hold
+// <, | or *.
+const toMarkdown = text => text
+  .replace(/<([^<>|]+)\|([^<>]+)>/g, '[$2]($1)')
+  .replace(/\*([^*\n]+)\*/g, '**$1**');
+
+// The run's job summary, which the Slack post links as its details.
+function formatSummary(waiting, repoUrl, runUrl) {
+  if (waiting.length === 0) {
+    return '';
   }
-  lines.push('PRs waiting for CI approval:');
-  for (const { number, sha, verdict, workflows, flags } of waiting) {
-    const parts = [
-      `<${repoUrl}/pull/${number}|#${number}>`,
-      `<${repoUrl}/pull/${number}/commits/${sha}|${sha.slice(0, 7)}>`,
-      verdictText[verdict],
-    ];
-    if (workflows) {
-      parts.push(workflowText[workflows]);
-    }
-    // A stale, missing or failed ci-safety result, or files that were not
-    // checked, never reads as clean.
-    if (flags?.length > 0) {
-      parts.push(`· flags: ${formatFlags(flags)}`);
-    } else if (flags !== null && verdict === 'pass') {
-      parts.push('· no flags');
-    } else if (!failedVerdicts.has(verdict)) {
-      parts.push(`· ${incompleteText}`);
-    }
-    lines.push(parts.join(' '));
+  return toMarkdown([
+    '## PRs waiting for CI approval',
+    '',
+    ...alertLines(waiting, runUrl).flatMap(line => [line, '']),
+    ...waiting.map(pr => `- ${entryLine(pr, repoUrl)}`),
+    '',
+    reviewReminder,
+  ].join('\n'));
+}
+
+// The workflow restores what its last delivered post listed to this path and
+// saves the new list there after a post. A failed verdict is part of the
+// entry, so a listed commit that fails the check later is news again.
+const postedPath = '.pr-approval-reminder/posted.txt';
+
+const postedKeys = waiting => waiting
+  .map(({ number, sha, verdict }) => `${number}@${sha}${failedVerdicts.has(verdict) ? ' failed' : ''}`)
+  .sort();
+
+// No record, which is also what an evicted cache entry looks like, means post.
+function lastPosted(readFile) {
+  try {
+    return new Set(readFile(postedPath).split('\n').map(line => line.trim()).filter(Boolean));
+  } catch {
+    return null;
   }
-  lines.push(reviewReminder);
-  return lines.join('\n');
 }
 
 const readCheckoutFile = path => fs.readFileSync(path, 'utf8');
@@ -904,9 +982,22 @@ const readCheckoutFile = path => fs.readFileSync(path, 'utf8');
 module.exports = async function notifyPendingApprovals({ github, context, core, readFile = readCheckoutFile }) {
   const repo = context.repo;
   const repoUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}`;
+  const runUrl = `${repoUrl}/actions/runs/${context.runId}`;
   const allowlist = loadSourceAllowlist(core, readFile);
   const waiting = await findWaitingPullRequests(github, repo, core, allowlist);
-  const message = formatMessage(waiting, repoUrl, `${repoUrl}/actions/runs/${context.runId}`);
+  const message = formatMessage(waiting, repoUrl, runUrl);
   core.info(message || 'No pull request is waiting for workflow approval');
   core.setOutput('message', message);
+
+  const payload = formatPayload(waiting, repoUrl, runUrl);
+  const keys = postedKeys(waiting);
+  const posted = lastPosted(readFile);
+  const fresh = payload !== null && (posted === null || keys.some(key => !posted.has(key)));
+  if (payload !== null && !fresh) {
+    core.info('Every waiting PR and commit was in the last post');
+  }
+  core.setOutput('payload', payload === null ? '' : JSON.stringify(payload));
+  core.setOutput('summary', formatSummary(waiting, repoUrl, runUrl));
+  core.setOutput('keys', keys.join('\n'));
+  core.setOutput('fresh', String(fresh));
 };

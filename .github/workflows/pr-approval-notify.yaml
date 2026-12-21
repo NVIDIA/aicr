@@ -46,6 +46,12 @@
 # limited to letters, digits and ._/@+- : titles, branch names, logins and
 # check output are contributor-controlled.
 #
+# The post carries the alerts, the PR numbers and a link to the run, whose job
+# summary holds the per-PR lines. A run posts only when a waiting PR, its
+# waiting commit, or a failed verdict on it was not in the last delivered
+# post, which an Actions cache entry records; a manual run with notify_slack
+# posts regardless.
+#
 # Nothing is posted when no PR is waiting. A failed verdict or changed-file
 # lookup marks only that PR's line and adds a warning that links the run. A failed or
 # hung lookup of waiting PRs posts a pointer to the run instead; the lookup's
@@ -92,6 +98,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # The newest record wins: each delivered post saves under its own key.
+      # A miss, such as an entry GitHub evicted, means the next run posts, and
+      # so does a restore that errors, which must not cost the reminder.
+      - name: Restore the record of the last post
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .pr-approval-reminder
+          key: pr-approval-reminder-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pr-approval-reminder-
+
       - name: Find PRs waiting for approval
         id: find
         timeout-minutes: 3
@@ -102,32 +119,67 @@ jobs:
             await notifyPendingApprovals({ github, context, core });
 
       - name: Post to Slack
+        id: post
         if: ${{ !cancelled() }}
         env:
           SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
           POST_SLACK: ${{ github.event_name == 'schedule' || inputs.notify_slack }}
+          ASKED_TO_POST: ${{ github.event_name == 'workflow_dispatch' && inputs.notify_slack }}
           FIND_OUTCOME: ${{ steps.find.outcome }}
           MESSAGE: ${{ steps.find.outputs.message }}
+          PAYLOAD: ${{ steps.find.outputs.payload }}
+          SUMMARY: ${{ steps.find.outputs.summary }}
+          FRESH: ${{ steps.find.outputs.fresh }}
+          KEYS: ${{ steps.find.outputs.keys }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
 
+          # A failed lookup always posts and is never recorded, so it cannot
+          # stand in for a list.
+          record=true
           if [[ "${FIND_OUTCOME}" != "success" ]]; then
             MESSAGE="The PR approval check failed, so PRs may be waiting unlisted: <${RUN_URL}|run log>"
+            PAYLOAD="$(jq -n --arg text "${MESSAGE}" '{text: $text}')"
+            SUMMARY=""
+            FRESH=true
+            record=false
           fi
           if [[ -z "${MESSAGE}" ]]; then
             echo "No PR is waiting for workflow approval; nothing to post"
             exit 0
           fi
           printf '%s\n' "${MESSAGE}"
+          # The post links the run for these lines, so they are written
+          # before it goes out.
+          if [[ -n "${SUMMARY:-}" ]]; then
+            printf '%s\n' "${SUMMARY}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
           if [[ "${POST_SLACK}" != "true" ]]; then
             echo "Slack posting is off for this run (POST_SLACK=${POST_SLACK})"
+          elif [[ "${FRESH}" != "true" && "${ASKED_TO_POST}" != "true" ]]; then
+            echo "Every waiting PR and commit was in the last post; not posting it again"
           elif [[ -z "${SLACK_SERVICE}" ]]; then
             echo "::warning::SLACK_SERVICE is not set; the reminder was not posted"
           else
-            jq -n --arg text "${MESSAGE}" '{text: $text}' | curl -sSf --max-time 30 -X POST \
+            printf '%s' "${PAYLOAD}" | curl -sSf --max-time 30 -X POST \
               -H 'Content-type: application/json' \
               --data @- \
               "https://hooks.slack.com/services/${SLACK_SERVICE}"
+            if [[ "${record}" == "true" ]]; then
+              mkdir -p .pr-approval-reminder
+              printf '%s\n' "${KEYS}" > .pr-approval-reminder/posted.txt
+              echo "delivered=true" >> "${GITHUB_OUTPUT}"
+            fi
           fi
+
+      # Only after a delivered post, so a failed one is retried next run. A
+      # failed save costs one repeated post, not the reminder.
+      - name: Record what was posted
+        if: ${{ !cancelled() && steps.post.outputs.delivered == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .pr-approval-reminder
+          key: pr-approval-reminder-${{ github.run_id }}-${{ github.run_attempt }}

@@ -86,7 +86,10 @@ transitions:
       - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.16.18
       - https://github.com/kai-scheduler/KAI-Scheduler/blob/main/SUPPORT.md
   - from: ">=0.17.1 <0.18.8"
-    to: "=0.18.8"
+    # The ceiling reaches 0.18.11, a patch assessed by the record below, so a
+    # jump from 0.17 straight to the pin keeps these steps.
+    to: ">=0.18.8 <=0.18.11"
+    skips: ["0.18.11"]
     verdict: manual
     summary: >-
       0.18.0 changes the chart's GPU sharing default from off to
@@ -95,8 +98,8 @@ transitions:
       reject. It also replaces the crd-upgrader hook image with helm-hooks.
     precondition: >-
       This guidance covers the 0.17.1 record's landing point through 0.18.7,
-      assessed against the 0.18.0 through 0.18.8 release changes. CRD names and
-      served versions are unchanged across the range.
+      assessed against the 0.18.0 through 0.18.11 release changes. CRD names
+      and served versions are unchanged across the range.
     stepsByDeployer:
       - steps:
           - id: pin-gpu-sharing-mode
@@ -130,3 +133,25 @@ transitions:
     references:
       - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.0
       - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.8
+  - from: ">=0.18.8 <0.18.11"
+    to: "0.18.11"
+    verdict: safe
+    verifiedBy: >-
+      Upstream release notes v0.18.9, v0.18.10 and v0.18.11
+      (kai-scheduler/KAI-Scheduler), which list fixes on the v0.18 LTS line
+      and no action required. The v0.18.11 chart's values.yaml is
+      byte-identical to v0.18.8 (diff of the two pulled charts); in crds/,
+      only the Topology CRD changes, dropping one CEL rule, which relaxes
+      validation. helm template with AICR's values.yaml and
+      values-mk8s-b300.yaml differs only in image tags and in events create
+      and patch added to the podgroupcontroller and queuecontroller
+      ClusterRoles.
+    summary: >-
+      Patch releases on the v0.18 LTS line; values are unchanged and the
+      CRDs only relax one Topology validation rule. Nothing to change on
+      upgrade.
+    references:
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.9
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.10
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.11
+      - https://github.com/kai-scheduler/KAI-Scheduler/blob/main/SUPPORT.md

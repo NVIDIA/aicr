@@ -32,7 +32,7 @@ spec:
   # Constraints for H100 on GKE COS for Kubeflow training workloads
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
 
   # Kubeflow Training Operator for TrainJob support
   componentRefs:

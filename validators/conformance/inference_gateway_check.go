@@ -561,7 +561,7 @@ func validateGatewayDataPlane(ctx *validators.Context, profile *validators.Infer
 	if report.MatchingEndpointSlice == 0 {
 		return nil, errors.New(errors.ErrCodeNotFound,
 			fmt.Sprintf("no EndpointSlice in %s belongs to a Service named %q or %q-*: the %s proxy Service was not found; "+
-				"check componentRef.namespace and overrides.inferenceGateway.gateway, or declare dataPlane: gateway-address when the proxy Service is not named after the Gateway in its namespace",
+				"check componentRef.namespace and inferenceGateway.gateway, or declare dataPlane: gateway-address when the proxy Service is not named after the Gateway in its namespace",
 				profile.Namespace, profile.GatewayName, profile.GatewayName, profile.Component))
 	}
 	if report.ReadyEndpoints == 0 {

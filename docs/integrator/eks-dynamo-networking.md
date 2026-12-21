@@ -36,7 +36,7 @@ receiver, it is the pod security group.
 | `4317` | Logs gateway | Daemonset and cluster-events collectors | OTLP gRPC with mTLS |
 | `4317` | Traces gateway | Daemonset collectors | OTLP gRPC with mTLS |
 | `4317` | Watchdog | Daemonset collectors and all collector sidecars except the watchdog's own | OTLP gRPC with mTLS |
-| `4317` | `lgtm` | Gateways and watchdog | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
+| `4317` | `lgtm` | Gateways, watchdog and `nktp-dependency-inventory` | Plaintext OTLP gRPC. Only when the bundled `otel-lgtm` backend is enabled, as by default |
 | `8443` | `nktp-daemonset-targetallocator` | Daemonset collectors | mTLS. Service port `443` maps to pod port `8443`. Collector startup waits for the first sync |
 | `8443` | `nktp-watchdog-targetallocator`, `nktp-large-target-metrics-targetallocator` | Watchdog and large-target collectors | mTLS, as above |
 | `8443` | `nktp-nodeless-metrics-targetallocator` | Nodeless collectors | mTLS, as above |
@@ -143,7 +143,7 @@ dial tcp <gateway pod IP>:4317: i/o timeout
 ```
 
 A timeout like this shows that the export path to at least one replica is
-blocked. NKTP 0.4.0 resolves the headless gateway Services to pod IPs and uses
+blocked. Since 0.4.0, NKTP resolves the headless gateway Services to pod IPs and uses
 gRPC round-robin across ready connections. The watchdog still uses a ClusterIP.
 Check every replica because a restrictive security group can block just the
 replicas on one node group.
@@ -194,7 +194,8 @@ security groups exactly, whatever selects them. Pick the sender per port:
 - From each large-target collector pod, probe each metrics gateway address
   on `4317`. From the cluster-events collector, probe each logs gateway
   address on `4317`.
-- `4317` to the `lgtm` address: from each gateway and watchdog pod.
+- `4317` to the `lgtm` address: from each gateway, watchdog and
+  `nktp-dependency-inventory` pod.
 - `8443` to the `nktp-operator` address: from each watchdog pod.
 - `4320` to the watchdog addresses: from each target allocator pod
   (`nktp-*-targetallocator-*`). This holds with or without

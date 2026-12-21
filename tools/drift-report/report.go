@@ -76,19 +76,34 @@ type Summary struct {
 	Unscreened int `json:"unscreened"`
 }
 
+// PrereleaseRow is a chart pinned to a prerelease that has newer prerelease
+// lines Renovate did not offer: Lines holds the newest version of each, lowest
+// first. It is information beside the pin, which stays wherever Renovate's
+// answer put it, so it adds to no Summary count. Problem says why the tags
+// could not be listed, and is never read as nothing newer.
+type PrereleaseRow struct {
+	Components []string `json:"components"`
+	Chart      string   `json:"chart"`
+	Registry   string   `json:"registry"`
+	Current    string   `json:"current"`
+	Lines      []string `json:"lines,omitempty"`
+	Problem    string   `json:"problem,omitempty"`
+}
+
 // Report is the drift-report.json artifact. Withheld holds charts whose every
 // candidate was published before the pinned version: nothing is proposed, and a
 // reviewer decides explicitly whether any of them is a real upgrade.
 type Report struct {
-	SchemaVersion int          `json:"schemaVersion"`
-	GeneratedAt   string       `json:"generatedAt,omitempty"`
-	Commit        string       `json:"commit,omitempty"`
-	RunURL        string       `json:"runUrl,omitempty"`
-	Summary       Summary      `json:"summary"`
-	Drift         []Row        `json:"drift"`
-	Withheld      []Row        `json:"withheld"`
-	Current       []string     `json:"current"`
-	Unresolved    []Unresolved `json:"unresolved"`
+	SchemaVersion int             `json:"schemaVersion"`
+	GeneratedAt   string          `json:"generatedAt,omitempty"`
+	Commit        string          `json:"commit,omitempty"`
+	RunURL        string          `json:"runUrl,omitempty"`
+	Summary       Summary         `json:"summary"`
+	Drift         []Row           `json:"drift"`
+	Withheld      []Row           `json:"withheld"`
+	Current       []string        `json:"current"`
+	Unresolved    []Unresolved    `json:"unresolved"`
+	Prerelease    []PrereleaseRow `json:"prerelease"`
 }
 
 // Meta carries run identity. GeneratedAt is injected rather than read from the
@@ -135,11 +150,13 @@ func BuildReport(pins []Pin, lookups map[string]Lookup, meta Meta) (Report, erro
 		Withheld:      []Row{},
 		Current:       []string{},
 		Unresolved:    []Unresolved{},
+		Prerelease:    []PrereleaseRow{},
 	}
 
 	drift := map[groupKey]*Row{}
 	withheld := map[groupKey]*Row{}
 	unresolved := map[groupKey]*Unresolved{}
+	prerelease := map[groupKey]*PrereleaseRow{}
 	// resolved counts pins whose DepName appeared in lookups — including
 	// Problem-bearing ones — so the guard below only fires on total join
 	// failure (Renovate's report shape changed or the run failed outright),
@@ -153,6 +170,9 @@ func BuildReport(pins []Pin, lookups map[string]Lookup, meta Meta) (Report, erro
 		r.Summary.Tracked++
 		key := groupKey{chart: p.Chart, registry: p.Repository, current: p.Version}
 		l, ok := lookups[p.DepName]
+		if ok && l.Problem == "" && l.Current == p.Version && (len(l.PrereleaseLines) > 0 || l.PrereleaseProblem != "") {
+			appendPrerelease(prerelease, key, p, l)
+		}
 		switch {
 		case !ok:
 			appendUnresolved(unresolved, key, p, "absent from Renovate report")
@@ -213,6 +233,13 @@ func BuildReport(pins []Pin, lookups map[string]Lookup, meta Meta) (Report, erro
 		return r.Unresolved[i].Components[0] < r.Unresolved[j].Components[0]
 	})
 	sort.Strings(r.Current)
+	for _, row := range prerelease {
+		sort.Strings(row.Components)
+		r.Prerelease = append(r.Prerelease, *row)
+	}
+	sort.Slice(r.Prerelease, func(i, j int) bool {
+		return r.Prerelease[i].Components[0] < r.Prerelease[j].Components[0]
+	})
 
 	r.Summary.Behind = len(r.Drift)
 	r.Summary.Unresolved = len(r.Unresolved)
@@ -233,6 +260,21 @@ func sortedRows(m map[groupKey]*Row) []Row {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Components[0] < out[j].Components[0] })
 	return out
+}
+
+func appendPrerelease(m map[groupKey]*PrereleaseRow, key groupKey, p Pin, l Lookup) {
+	if row, seen := m[key]; seen {
+		row.Components = append(row.Components, p.Component)
+		return
+	}
+	m[key] = &PrereleaseRow{
+		Components: []string{p.Component},
+		Chart:      p.Chart,
+		Registry:   p.Repository,
+		Current:    p.Version,
+		Lines:      l.PrereleaseLines,
+		Problem:    l.PrereleaseProblem,
+	}
 }
 
 func appendUnresolved(m map[groupKey]*Unresolved, key groupKey, p Pin, reason string) {

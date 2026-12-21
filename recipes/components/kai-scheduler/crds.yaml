@@ -34,5 +34,5 @@ charts:
       - schedulingshards.kai.scheduler
       - topologies.kai.scheduler
     repository: oci://ghcr.io/kai-scheduler/kai-scheduler
-    sourceVersion: v0.18.8
+    sourceVersion: v0.18.11
 component: kai-scheduler

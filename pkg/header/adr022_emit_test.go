@@ -361,29 +361,50 @@ func TestADR022RecipeResultEmitsItsTrack(t *testing.T) {
 func TestADR022ProvenanceEmitsStableTrack(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	records := []localformat.VendorRecord{{
-		Name:        "gpu-operator",
-		Chart:       "gpu-operator",
-		Version:     "v25.3.0",
-		Repository:  "https://helm.ngc.nvidia.com/nvidia",
-		SHA256:      strings.Repeat("a", 64),
-		TarballName: "gpu-operator-v25.3.0.tgz",
-	}}
-
-	path, _, err := localformat.WriteProvenance(t.Context(), dir, records)
-	if err != nil {
-		t.Fatalf("WriteProvenance() error = %v", err)
+	tests := []struct {
+		name       string
+		provenance localformat.Provenance
+	}{
+		{
+			name: "vendored chart",
+			provenance: localformat.Provenance{VendoredCharts: []localformat.VendorRecord{{
+				Name:        "gpu-operator",
+				Chart:       "gpu-operator",
+				Version:     "v25.3.0",
+				Repository:  "https://helm.ngc.nvidia.com/nvidia",
+				SHA256:      strings.Repeat("a", 64),
+				TarballName: "gpu-operator-v25.3.0.tgz",
+			}}},
+		},
+		{
+			name: "image record",
+			provenance: localformat.Provenance{Images: []localformat.ImageRecord{{
+				Image:     "nvcr.io/nvidia/gpu-operator:v25.3.0@sha256:" + strings.Repeat("b", 64),
+				Digest:    "sha256:" + strings.Repeat("b", 64),
+				Component: "gpu-operator",
+				Origin:    localformat.ImageOriginChartDefault,
+			}}},
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	data, err := os.ReadFile(path) //nolint:gosec // path returned by WriteProvenance under t.TempDir()
-	if err != nil {
-		t.Fatalf("read provenance: %v", err)
-	}
+			path, _, err := localformat.WriteProvenance(t.Context(), t.TempDir(), tt.provenance)
+			if err != nil {
+				t.Fatalf("WriteProvenance() error = %v", err)
+			}
 
-	hdr := parseArtifactHeader(t, data)
-	if hdr.APIVersion != localformat.ProvenanceAPIVersion {
-		t.Errorf("BundleProvenance apiVersion = %q, want %q (ADR-022 stable track)",
-			hdr.APIVersion, localformat.ProvenanceAPIVersion)
+			data, err := os.ReadFile(path) //nolint:gosec // path returned by WriteProvenance under t.TempDir()
+			if err != nil {
+				t.Fatalf("read provenance: %v", err)
+			}
+
+			hdr := parseArtifactHeader(t, data)
+			if hdr.APIVersion != localformat.ProvenanceAPIVersion {
+				t.Errorf("BundleProvenance apiVersion = %q, want %q (ADR-022 stable track)",
+					hdr.APIVersion, localformat.ProvenanceAPIVersion)
+			}
+		})
 	}
 }

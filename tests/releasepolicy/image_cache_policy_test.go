@@ -186,3 +186,40 @@ func assertAIPerfBenchCacheDisabled(t *testing.T, workflow, jobName string, job 
 	}
 	return found
 }
+
+// TestReleaseImagesBuildWithoutLayerCache keeps every on-tag.yaml image build
+// off the shared GitHub Actions cache. Any workflow run on main can write that
+// cache, and a release that imports a planted layer ships it with no source
+// change, so the release builds every layer itself.
+func TestReleaseImagesBuildWithoutLayerCache(t *testing.T) {
+	t.Parallel()
+	jobs := mapValue(t, loadYAML(t, ".github/workflows/on-tag.yaml"), "jobs")
+	checked := 0
+	for jobName, raw := range jobs {
+		job, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		steps, _ := job["steps"].([]any)
+		for _, rawStep := range steps {
+			step, ok := rawStep.(map[string]any)
+			if !ok {
+				continue
+			}
+			if uses, _ := step["uses"].(string); !strings.Contains(uses, buildPushAction) {
+				continue
+			}
+			checked++
+			with, _ := step["with"].(map[string]any)
+			for _, key := range []string{"cache-from", "cache-to"} {
+				if value, present := with[key]; present {
+					t.Errorf("on-tag.yaml job %s sets %s=%v; release image builds must not use a layer cache",
+						jobName, key, value)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatalf("no on-tag.yaml job uses %s; the policy checks nothing", buildPushAction)
+	}
+}

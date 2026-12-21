@@ -24,7 +24,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// Fields of the recipe.InferenceGatewayOverrideKey mapping.
+// Keys of an inference gateway declaration, as recipe.InferenceGatewayConfig
+// fields and in the deprecated recipe.InferenceGatewayOverrideKey mapping.
 const (
 	inferenceGatewayClassField     = "gatewayClass"
 	inferenceGatewayNameField      = "gateway"
@@ -44,8 +45,8 @@ const DefaultInferenceGatewayName = "inference-gateway"
 type GatewayDataPlaneProbe string
 
 const (
-	GatewayProbeServiceEndpoints GatewayDataPlaneProbe = "service-endpoints"
-	GatewayProbeGatewayAddress   GatewayDataPlaneProbe = "gateway-address"
+	GatewayProbeServiceEndpoints = GatewayDataPlaneProbe(recipe.InferenceGatewayDataPlaneServiceEndpoints)
+	GatewayProbeGatewayAddress   = GatewayDataPlaneProbe(recipe.InferenceGatewayDataPlaneGatewayAddress)
 )
 
 // InferenceGatewayProfile is what the inference-gateway conformance check
@@ -60,21 +61,16 @@ type InferenceGatewayProfile struct {
 	Probe        GatewayDataPlaneProbe
 }
 
-// builtinAgentgateway is the inference gateway AICR ships; its profile is the
-// fallback for validators that run without a recipe.
-const builtinAgentgateway = "agentgateway"
-
-// builtinInferenceGatewayProfiles covers the implementations AICR ships. A
-// recipe may override a built-in's gatewayClass, gateway or dataPlane through
-// the override key; its namespace follows the ref.
-var builtinInferenceGatewayProfiles = map[string]InferenceGatewayProfile{
-	builtinAgentgateway: {
-		Component:    builtinAgentgateway,
-		GatewayClass: builtinAgentgateway,
-		GatewayName:  DefaultInferenceGatewayName,
-		Namespace:    "agentgateway-system",
-		Probe:        GatewayProbeServiceEndpoints,
-	},
+// defaultInferenceGatewayProfile is the profile of the inference gateway AICR
+// ships, for validators that run without a recipe. With a recipe, a gateway is
+// found by its declaration (recipe.InferenceGatewayConfig), which the registry
+// supplies.
+var defaultInferenceGatewayProfile = InferenceGatewayProfile{
+	Component:    "agentgateway",
+	GatewayClass: "agentgateway",
+	GatewayName:  DefaultInferenceGatewayName,
+	Namespace:    "agentgateway-system",
+	Probe:        GatewayProbeServiceEndpoints,
 }
 
 // gatewayControlPlaneNameMarkers identify control-plane components (controller
@@ -87,7 +83,7 @@ var gatewayControlPlaneNameMarkers = []string{"controller-manager", "webhook", "
 // it runs without a recipe: the AICR-shipped agentgateway in its registry
 // namespace, which is what every validator assumed before profiles existed.
 func DefaultInferenceGatewayProfile() InferenceGatewayProfile {
-	return builtinInferenceGatewayProfiles[builtinAgentgateway]
+	return defaultInferenceGatewayProfile
 }
 
 // IsProxyName reports whether name is the Gateway's data-plane proxy Service
@@ -119,14 +115,101 @@ func (p InferenceGatewayProfile) IsProxyName(name string) bool {
 	return true
 }
 
+// applyInferenceGatewayField sets the profile field a declaration key names,
+// rejecting an unknown key or data-plane probe. path names the declaration in
+// errors.
+func applyInferenceGatewayField(profile *InferenceGatewayProfile, component, path, key, value string) error {
+	switch key {
+	case inferenceGatewayClassField:
+		profile.GatewayClass = value
+	case inferenceGatewayNameField:
+		profile.GatewayName = value
+	case inferenceGatewayDataPlaneField:
+		probe := GatewayDataPlaneProbe(value)
+		if probe != GatewayProbeServiceEndpoints && probe != GatewayProbeGatewayAddress {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: %s.%s %q is not one of %q, %q",
+					component, path, key, value, GatewayProbeServiceEndpoints, GatewayProbeGatewayAddress))
+		}
+		profile.Probe = probe
+	default:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component %q: unknown %s key %q", component, path, key))
+	}
+	return nil
+}
+
 // overrideKeyNormalizer folds the spellings a near miss of the override key
 // takes: case, dashes and underscores.
 var overrideKeyNormalizer = strings.NewReplacer("-", "", "_", "")
 
+// ResolveInputInferenceGatewayProfile resolves the inference gateway of a
+// validation input. Through v1.x an enabled agentgateway ref is read as
+// declaring the default profile, as v1.5 recognized it by name, when the input
+// predates InferenceGatewayInputVersion or no enabled ref carries
+// recipe.InferenceGatewayConfig: a standalone catalog copied before the registry
+// declaration, or an input built without the registry fill. A deprecated
+// override does not count, so a component declared only by one is a second
+// gateway beside agentgateway, as in v1.5. Nil-safe: a nil input reports not
+// found.
+func ResolveInputInferenceGatewayProfile(in *ValidationInput) (InferenceGatewayProfile, bool, error) {
+	if in == nil {
+		return InferenceGatewayProfile{}, false, nil
+	}
+	if in.InputVersion >= InferenceGatewayInputVersion && carriesInferenceGatewayConfig(in.ComponentRefs) {
+		return ResolveInferenceGatewayProfile(in.ComponentRefs)
+	}
+	refs := make([]recipe.ComponentRef, len(in.ComponentRefs))
+	copy(refs, in.ComponentRefs)
+	for i := range refs {
+		if refs[i].Name != defaultInferenceGatewayProfile.Component || refs[i].InferenceGateway != nil {
+			continue
+		}
+		refs[i].InferenceGateway = &recipe.InferenceGatewayConfig{GatewayClass: defaultInferenceGatewayProfile.GatewayClass}
+	}
+	return ResolveInferenceGatewayProfile(refs)
+}
+
+// OlderImageResolvesAnotherInferenceGateway reports whether an image that
+// predates InferenceGatewayInputVersion would resolve a different inference
+// gateway for in than this one does. Such an image reads neither
+// recipe.InferenceGatewayConfig nor the input version, only agentgateway by
+// name and the deprecated override, so its verdict on a gateway in declares
+// through the typed field is about another Gateway. in is read as the Jobs read
+// it, at ValidationInputVersion, whatever version it carries. Both readings
+// failing counts as alike: either image's verdict is then a failure. Nil-safe.
+func OlderImageResolvesAnotherInferenceGateway(in *ValidationInput) bool {
+	if in == nil {
+		return false
+	}
+	current := *in
+	current.InputVersion = ValidationInputVersion
+	profile, found, err := ResolveInputInferenceGatewayProfile(&current)
+	older := &ValidationInput{InputVersion: InferenceGatewayInputVersion - 1,
+		ComponentRefs: make([]recipe.ComponentRef, len(in.ComponentRefs))}
+	for i := range in.ComponentRefs {
+		older.ComponentRefs[i] = in.ComponentRefs[i]
+		older.ComponentRefs[i].InferenceGateway = nil
+	}
+	olderProfile, olderFound, olderErr := ResolveInputInferenceGatewayProfile(older)
+	return found != olderFound || profile != olderProfile || (err == nil) != (olderErr == nil)
+}
+
+// carriesInferenceGatewayConfig reports whether an enabled ref carries
+// recipe.InferenceGatewayConfig.
+func carriesInferenceGatewayConfig(refs []recipe.ComponentRef) bool {
+	for i := range refs {
+		if refs[i].IsEnabled() && refs[i].InferenceGateway != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveInferenceGatewayProfile finds the one enabled component among refs
-// that is an inference gateway, either because it is a built-in
-// implementation or because its componentRef declares
-// recipe.InferenceGatewayOverrideKey. found is false when no component is an
+// that is an inference gateway: its componentRef carries InferenceGateway, or
+// the deprecated recipe.InferenceGatewayOverrideKey override, whose fields
+// apply over InferenceGateway's. found is false when no component is an
 // inference gateway, which is the capability-gated skip. More than one
 // enabled gateway is an error: routes and the performance validator need a
 // single Gateway to attach to. A malformed declaration is an error, not a
@@ -164,9 +247,8 @@ func ResolveInferenceGatewayProfile(refs []recipe.ComponentRef) (profile Inferen
 }
 
 func inferenceGatewayProfileFromRef(ref *recipe.ComponentRef) (InferenceGatewayProfile, bool, error) {
-	profile, builtin := builtinInferenceGatewayProfiles[ref.Name]
-	raw, declared := ref.Overrides[recipe.InferenceGatewayOverrideKey]
-	if !declared {
+	raw, legacy := ref.Overrides[recipe.InferenceGatewayOverrideKey]
+	if !legacy {
 		// A near miss (case, dashes or underscores) would otherwise pass
 		// silently as an ordinary chart value, and the component would not be
 		// a gateway. Keys are visited in order so the error names the same
@@ -181,51 +263,63 @@ func inferenceGatewayProfileFromRef(ref *recipe.ComponentRef) (InferenceGatewayP
 			}
 		}
 	}
-	if !builtin && !declared {
+	if ref.InferenceGateway == nil && !legacy {
 		return InferenceGatewayProfile{}, false, nil
 	}
-	path := "overrides." + recipe.InferenceGatewayOverrideKey
-	if !builtin {
-		profile = InferenceGatewayProfile{
-			Component:   ref.Name,
-			GatewayName: DefaultInferenceGatewayName,
-			Probe:       GatewayProbeServiceEndpoints,
+	profile := InferenceGatewayProfile{
+		Component:   ref.Name,
+		GatewayName: DefaultInferenceGatewayName,
+		Probe:       GatewayProbeServiceEndpoints,
+	}
+	// sources records which declaration set each field, for its error.
+	path := "inferenceGateway"
+	sources := map[string]string{}
+	if typed := ref.InferenceGateway; typed != nil {
+		for _, field := range []struct{ key, value string }{
+			{inferenceGatewayClassField, typed.GatewayClass},
+			{inferenceGatewayNameField, typed.Gateway},
+			{inferenceGatewayDataPlaneField, string(typed.DataPlane)},
+		} {
+			if field.value == "" {
+				continue
+			}
+			if err := applyInferenceGatewayField(&profile, ref.Name, path, field.key, field.value); err != nil {
+				return InferenceGatewayProfile{}, false, err
+			}
+			sources[field.key] = path
 		}
 	}
-	if declared {
+	if legacy {
+		path = "overrides." + recipe.InferenceGatewayOverrideKey
 		fields, ok := raw.(map[string]any)
 		if !ok {
 			return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("component %q: %s must be a mapping", ref.Name, path))
 		}
 		for _, key := range sortedKeys(fields) {
-			value := fields[key]
-			s, ok := value.(string)
+			s, ok := fields[key].(string)
 			if !ok {
 				return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q: %s.%s must be a string", ref.Name, path, key))
 			}
-			switch key {
-			case inferenceGatewayClassField:
-				profile.GatewayClass = s
-			case inferenceGatewayNameField:
-				profile.GatewayName = s
-			case inferenceGatewayDataPlaneField:
-				probe := GatewayDataPlaneProbe(s)
-				if probe != GatewayProbeServiceEndpoints && probe != GatewayProbeGatewayAddress {
-					return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
-						fmt.Sprintf("component %q: %s.%s %q is not one of %q, %q",
-							ref.Name, path, key, s, GatewayProbeServiceEndpoints, GatewayProbeGatewayAddress))
-				}
-				profile.Probe = probe
-			default:
-				return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("component %q: unknown %s key %q", ref.Name, path, key))
+			if err := applyInferenceGatewayField(&profile, ref.Name, path, key, s); err != nil {
+				return InferenceGatewayProfile{}, false, err
 			}
+			sources[key] = path
 		}
 	}
-	if ref.Namespace != "" {
+	source := func(field string) string {
+		if p, ok := sources[field]; ok {
+			return p + "." + field
+		}
+		return "inferenceGateway." + field
+	}
+	switch {
+	case ref.Namespace != "":
 		profile.Namespace = ref.Namespace
+	case ref.Name == defaultInferenceGatewayProfile.Component:
+		// Through v1.x, as v1.5 resolved a saved ref that names none.
+		profile.Namespace = defaultInferenceGatewayProfile.Namespace
 	}
 	if profile.GatewayClass == "" {
 		return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
@@ -233,7 +327,7 @@ func inferenceGatewayProfileFromRef(ref *recipe.ComponentRef) (InferenceGatewayP
 	}
 	if profile.GatewayName == "" {
 		return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("component %q: %s.%s may not be empty", ref.Name, path, inferenceGatewayNameField))
+			fmt.Sprintf("component %q: %s may not be empty", ref.Name, source(inferenceGatewayNameField)))
 	}
 	if profile.Namespace == "" {
 		return InferenceGatewayProfile{}, false, errors.New(errors.ErrCodeInvalidRequest,
@@ -248,8 +342,8 @@ func inferenceGatewayProfileFromRef(ref *recipe.ComponentRef) (InferenceGatewayP
 		field, value string
 		problems     []string
 	}{
-		{path + "." + inferenceGatewayClassField, profile.GatewayClass, validation.IsDNS1123Subdomain(profile.GatewayClass)},
-		{path + "." + inferenceGatewayNameField, profile.GatewayName, validation.IsDNS1123Subdomain(profile.GatewayName)},
+		{source(inferenceGatewayClassField), profile.GatewayClass, validation.IsDNS1123Subdomain(profile.GatewayClass)},
+		{source(inferenceGatewayNameField), profile.GatewayName, validation.IsDNS1123Subdomain(profile.GatewayName)},
 		{"namespace", profile.Namespace, validation.IsDNS1123Label(profile.Namespace)},
 	} {
 		if len(check.problems) > 0 {

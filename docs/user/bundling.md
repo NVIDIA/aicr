@@ -1005,11 +1005,17 @@ That check uses AICR's own renderer, not Helm, and only a template's own
 `fail` refuses the bundle. For the check alone, `default` follows Helm's rule
 and returns its fallback for `false`, `0` and an empty list or map, so that
 `default` does not steer the check away from what Helm does; the other
-deployers keep such a value when they render. A manifest that the renderer
-cannot evaluate, such as one in an external `--data` directory that uses
-`.Release.Name`, `include` or `required`, is logged as not checked and left
-for Flux to render. The other deployers render with AICR's renderer when the
-bundle is built, so they refuse such a manifest. The check also leaves out a
+deployers keep such a value when they render. The check also reads a
+missing key as Helm does, so a field read through one, such as
+`.Values.op.image` with no `op` key, fails to render; the check logs that
+manifest as not checked and leaves it for Flux, which fails the release,
+unless a `fail` lies past that read, which still refuses the bundle. The
+other deployers render that field as `<no value>`. A manifest that the
+renderer cannot evaluate, such as one in an external `--data` directory that
+uses `.Release.Name`, `include` or `required`, is logged as not checked and
+left for Flux to render. The other deployers render with AICR's renderer when
+the bundle is built, so they refuse a manifest it cannot evaluate, but not
+one that reads through a missing key. The check also leaves out a
 file whose name starts with `_`, which Helm treats as a partial and does not
 render on its own; the other deployers render it like any other manifest.
 

@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **65**
-- Unique images: **192**
+- Unique images: **205**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -41,11 +41,11 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 
 | Component | Type | Chart | Pinned Version | Images |
 |-----------|------|-------|----------------|--------|
-| agentgateway | helm | agentgateway | v1.7.0 | 2 |
-| agentgateway-crds | helm | agentgateway-crds | v1.7.0 | 0 |
-| aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.68.1 | 6 |
+| agentgateway | helm | agentgateway | v1.8.1 | 2 |
+| agentgateway-crds | helm | agentgateway-crds | v1.8.1 | 0 |
+| aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.70.0 | 6 |
 | aws-efa | helm | aws-efa-k8s-device-plugin | v0.5.29 | 1 |
-| cert-manager | helm | jetstack/cert-manager | v1.20.5 | 5 |
+| cert-manager | helm | jetstack/cert-manager | v1.21.4 | 5 |
 | cert-manager-ocp | manifest | — | — | 0 |
 | cert-manager-ocp-olm | manifest | — | — | 0 |
 | dra-node-labeler | manifest | — | — | 1 |
@@ -60,17 +60,17 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | gpu-operator-ocp | manifest | — | — | 0 |
 | gpu-operator-ocp-olm | manifest | — | — | 0 |
 | grove | helm | grove-charts | v0.1.0-alpha.17 | 2 |
-| k8s-aibom | helm | k8s-aibom | 1.7.0 | 1 |
-| k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.21.3 | 1 |
+| k8s-aibom | helm | k8s-aibom | 1.7.1 | 1 |
+| k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.22.1 | 1 |
 | k8s-nim-operator | helm | k8s-nim-operator | 3.1.4 | 1 |
 | k8s-nim-operator-ocp | helm | k8s-nim-operator | 3.1.4 | 1 |
-| kai-scheduler | helm | kai-scheduler | v0.18.8 | 12 |
+| kai-scheduler | helm | kai-scheduler | v0.18.11 | 12 |
 | knative-operator | helm | knative-operator | v1.23.1 | 2 |
 | knative-serving | manifest | — | — | 0 |
-| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 88.6.5 | 4 |
+| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 96.9.1 | 4 |
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
 | kubeflow-training-operator | manifest | — | — | 1 |
-| kueue | helm | kueue | 0.19.14 | 1 |
+| kueue | helm | kueue | 0.20.11 | 1 |
 | lws | helm | lws | 0.10.0 | 1 |
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
 | mariadb-operator-crds | helm | mariadb-operator-crds | 26.10.2 | 0 |
@@ -81,8 +81,8 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nfd | helm | node-feature-discovery | 0.20.1 | 1 |
 | nfd-ocp | manifest | — | — | 0 |
 | nfd-ocp-olm | manifest | — | — | 0 |
-| nktp | helm | nktp | 0.4.0 | 8 |
-| node-problem-detector | helm | node-problem-detector | 2.4.2 | 1 |
+| nktp | helm | nktp | 0.5.0 | 9 |
+| node-problem-detector | helm | node-problem-detector | 2.4.3 | 1 |
 | nodewright-customizations | manifest | — | — | 8 |
 | nodewright-operator | helm | nodewright | v0.22.0 | 3 |
 | nvcre | helm | cluster-readiness-engine | v0.16.0 | 5 |
@@ -90,22 +90,22 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvsentinel | helm | nvsentinel | v1.36.0 | 7 |
 | nvsentinel-mongodb | helm | psmdb-db | 1.24.0 | 5 |
-| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
-| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.3 | 1 |
-| prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 31.0.1 | 0 |
+| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.5.0 | 1 |
+| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.5.0 | 1 |
+| prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 34.0.0 | 0 |
 | psmdb-operator | helm | psmdb-operator | 1.24.0 | 1 |
 | rdma-modules | manifest | — | — | 1 |
 | runai-cluster | helm | runai-cluster | 3.0.26 | 46 |
 | slinky-drainer | manifest | — | — | 1 |
 | slinky-drainer-crds | manifest | — | — | 0 |
-| slinky-slurm | helm | slurm | 1.2.5 | 5 |
-| slinky-slurm-operator | helm | slurm-operator | 1.2.5 | 2 |
-| slinky-slurm-operator-crds | helm | slurm-operator-crds | 1.2.5 | 0 |
-| slinky-topograph | helm | topograph/topograph | 1.2.0 | 1 |
+| slinky-slurm | helm | slurm | 1.2.6 | 5 |
+| slinky-slurm-operator | helm | slurm-operator | 1.2.6 | 2 |
+| slinky-slurm-operator-crds | helm | slurm-operator-crds | 1.2.6 | 0 |
+| slinky-topograph | helm | topograph/topograph | 1.3.0 | 1 |
 | slurm-accounting-mariadb | helm | mariadb-cluster | 26.10.2 | 1 |
 | snapshot | helm | snapshot | 0.2.0 | 4 |
 | sriov-ib-networks | manifest | — | — | 0 |
-| topograph | helm | topograph/topograph | 1.2.0 | 1 |
+| topograph | helm | topograph/topograph | 1.3.0 | 1 |
 
 ## Version variants
 
@@ -122,8 +122,8 @@ from the component's registry default above.
 
 ### agentgateway
 
-- `cr.agentgateway.dev/agentgateway:v1.7.0`
-- `cr.agentgateway.dev/controller:v1.7.0`
+- `cr.agentgateway.dev/agentgateway:v1.8.1`
+- `cr.agentgateway.dev/controller:v1.8.1`
 
 ### agentgateway-crds
 
@@ -131,12 +131,12 @@ _No images extracted._
 
 ### aws-ebs-csi-driver
 
-- `public.ecr.aws/csi-components/csi-attacher:v4.13.0-eksbuild.6`
-- `public.ecr.aws/csi-components/csi-node-driver-registrar:v2.18.0-eksbuild.6`
-- `public.ecr.aws/csi-components/csi-provisioner:v6.4.0-eksbuild.6`
-- `public.ecr.aws/csi-components/csi-resizer:v2.3.0-eksbuild.6`
-- `public.ecr.aws/csi-components/livenessprobe:v2.20.0-eksbuild.6`
-- `public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.68.1`
+- `public.ecr.aws/csi-components/csi-attacher:v4.13.1-eksbuild.1`
+- `public.ecr.aws/csi-components/csi-node-driver-registrar:v2.18.1-eksbuild.1`
+- `public.ecr.aws/csi-components/csi-provisioner:v6.4.1-eksbuild.1`
+- `public.ecr.aws/csi-components/csi-resizer:v2.3.1-eksbuild.1`
+- `public.ecr.aws/csi-components/livenessprobe:v2.20.1-eksbuild.1`
+- `public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.70.0`
 
 ### aws-efa
 
@@ -144,11 +144,11 @@ _No images extracted._
 
 ### cert-manager
 
-- `quay.io/jetstack/cert-manager-acmesolver:v1.20.5`
-- `quay.io/jetstack/cert-manager-cainjector:v1.20.5`
-- `quay.io/jetstack/cert-manager-controller:v1.20.5`
-- `quay.io/jetstack/cert-manager-startupapicheck:v1.20.5`
-- `quay.io/jetstack/cert-manager-webhook:v1.20.5`
+- `quay.io/jetstack/cert-manager-acmesolver:v1.21.4`
+- `quay.io/jetstack/cert-manager-cainjector:v1.21.4`
+- `quay.io/jetstack/cert-manager-controller:v1.21.4`
+- `quay.io/jetstack/cert-manager-startupapicheck:v1.21.4`
+- `quay.io/jetstack/cert-manager-webhook:v1.21.4`
 
 ### cert-manager-ocp
 
@@ -168,7 +168,7 @@ _No images extracted._
 
 ### dynamo-platform
 
-- `docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`
+- `docker.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14`
 - `nvcr.io/nvidia/ai-dynamo/kubernetes-operator:1.6.2`
 
 ### gatekeeper
@@ -232,11 +232,11 @@ _No images extracted._
 
 ### k8s-aibom
 
-- `ghcr.io/googlecloudplatform/k8s-aibom@sha256:87fa554f15727452be86b00819ddbe61205741a8a658bb52094afb60d5e38995`
+- `ghcr.io/googlecloudplatform/k8s-aibom@sha256:5abc2136c1084198f2ee16d35c99ac9583e9f6407f81d3ea628c3b5542fc5a57`
 
 ### k8s-ephemeral-storage-metrics
 
-- `ghcr.io/jmcgrath207/k8s-ephemeral-storage-metrics:1.21.3`
+- `ghcr.io/jmcgrath207/k8s-ephemeral-storage-metrics:1.22.1`
 
 ### k8s-nim-operator
 
@@ -248,18 +248,18 @@ _No images extracted._
 
 ### kai-scheduler
 
-- `ghcr.io/kai-scheduler/kai-scheduler/admission:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/binder:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/nodescaleadjuster:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/numa-placement-exporter:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/operator:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/podgroupcontroller:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/podgrouper:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/queuecontroller:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/resourcereservation:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/scalingpod:v0.18.8`
-- `ghcr.io/kai-scheduler/kai-scheduler/scheduler:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/admission:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/binder:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/nodescaleadjuster:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/numa-placement-exporter:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/operator:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/podgroupcontroller:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/podgrouper:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/queuecontroller:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/resourcereservation:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/scalingpod:v0.18.11`
+- `ghcr.io/kai-scheduler/kai-scheduler/scheduler:v0.18.11`
 
 ### knative-operator
 
@@ -272,10 +272,10 @@ _No images extracted._
 
 ### kube-prometheus-stack
 
-- `quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1`
-- `quay.io/prometheus-operator/prometheus-operator:v0.93.1`
-- `quay.io/prometheus/prometheus:v3.14.0-distroless`
-- `quay.io/thanos/thanos:v0.42.4`
+- `quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0`
+- `quay.io/prometheus-operator/prometheus-operator:v0.96.0`
+- `quay.io/prometheus/prometheus:v3.17.0-distroless`
+- `quay.io/thanos/thanos:v0.42.5`
 
 ### kubeflow-trainer
 
@@ -290,7 +290,7 @@ _No images extracted._
 
 ### kueue
 
-- `registry.k8s.io/kueue/kueue:v0.19.14`
+- `registry.k8s.io/kueue/kueue:v0.20.11`
 
 ### lws
 
@@ -363,6 +363,7 @@ _No images extracted._
 - `quay.io/prometheus/node-exporter:v1.13.1`
 - `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0`
 - `registry.k8s.io/kubectl:v1.35.11`
+- `registry.k8s.io/kubectl:v1.35.12`
 
 ### node-problem-detector
 
@@ -413,11 +414,11 @@ _No images extracted._
 
 ### nvsentinel-mongodb
 
-- `docker.io/percona/fluentbit:5.2.1-1@sha256:a8a37acf33a24892faf40b55c0a016ebfc23b46634283f79d8fc025400311c79`
-- `docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a`
+- `docker.io/percona/fluentbit:5.2.1-1@sha256:e6cc328dab307da134934ab7738eb0dcde693b12dfce7ce8c02caed0eac83d9e`
+- `docker.io/percona/mongodb_exporter:0.56.0@sha256:2c74ea4e64550c152146f5c8abee2abe911ad4321b65a921e423c6716371675a`
 - `docker.io/percona/percona-backup-mongodb:2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9`
 - `docker.io/percona/percona-server-mongodb:8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97`
-- `docker.io/percona/pmm-client:3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587`
+- `docker.io/percona/pmm-client:3.12.0@sha256:b52450bf0f729d9732bbfdaaa6ff9258a7c5725c5aacbe632d2a72324f6464eb`
 
 ### prometheus-adapter
 
@@ -506,8 +507,8 @@ _No images extracted._
 
 ### slinky-slurm-operator
 
-- `ghcr.io/slinkyproject/slurm-operator-webhook:1.2.5`
-- `ghcr.io/slinkyproject/slurm-operator:1.2.5`
+- `ghcr.io/slinkyproject/slurm-operator-webhook:1.2.6`
+- `ghcr.io/slinkyproject/slurm-operator:1.2.6`
 
 ### slinky-slurm-operator-crds
 
@@ -515,7 +516,7 @@ _No images extracted._
 
 ### slinky-topograph
 
-- `nvcr.io/nvidia/topograph/topograph:v1.2.0`
+- `nvcr.io/nvidia/topograph/topograph:v1.3.0`
 
 ### slurm-accounting-mariadb
 
@@ -534,7 +535,7 @@ _No images extracted._
 
 ### topograph
 
-- `nvcr.io/nvidia/topograph/topograph:v1.2.0`
+- `nvcr.io/nvidia/topograph/topograph:v1.3.0`
 
 ### kubeflow-trainer@2.2.1 (variant)
 

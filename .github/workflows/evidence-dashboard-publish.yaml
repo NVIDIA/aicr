@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# GP5 — Evidence dashboard publish to GitHub Pages (#1405).
+# GP5 — Project site publish to GitHub Pages (#1405, #4574).
 #
 # The repo's FIRST GitHub Pages pipeline. On merge to main (and on demand),
 # it syncs the source-keyed corroboration evidence tree from GCS read-only,
-# runs the GP4 generator (tools/corroborate) to emit the deterministic static
-# site, verifies the build is reproducible, then publishes via the canonical
-# configure-pages -> upload-pages-artifact -> deploy-pages chain.
+# runs the GP4 generator (tools/corroborate) to emit the deterministic
+# validation dashboard under /validation/, verifies the build is
+# reproducible, adds the landing page from site/ at the root, then publishes
+# via the canonical configure-pages -> upload-pages-artifact -> deploy-pages
+# chain. The file name stays: evidence-ingest.yaml dispatches it by name.
 #
 # (Fern publishes the product docs to docs.nvidia.com via publish-fern-docs.yml,
 # a separate surface; this is the only workflow that deploys to GitHub Pages.)
@@ -32,7 +34,7 @@
 #   - The credentialed build job (id-token for GCS WIF) is separate from the
 #     deploy job (pages: write); neither grants the other's scope.
 
-name: "Evidence: Dashboard Publish"
+name: "Site: Publish"
 
 on:
   push:
@@ -70,7 +72,7 @@ jobs:
       GCS_READ_SERVICE_ACCOUNT: ${{ vars.EVIDENCE_READ_SERVICE_ACCOUNT || 'evidence-read@eidosx.iam.gserviceaccount.com' }}
       EVIDENCE_WRITER: ${{ vars.EVIDENCE_WRITE_SERVICE_ACCOUNT || 'github-actions@eidosx.iam.gserviceaccount.com' }}
       BUCKET: ${{ vars.EVIDENCE_BUCKET || 'aicr-testgrid-staging' }}
-      DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'validation.aicr.run' }}
+      DASHBOARD_DOMAIN: ${{ vars.EVIDENCE_DASHBOARD_DOMAIN || 'www.aicr.run' }}
     steps:
       - name: Check evidence destination
         run: |
@@ -131,18 +133,27 @@ jobs:
           token="$(gcloud auth print-access-token)"
           echo "::add-mask::${token}"
           # testIamPermissions answers only for the permissions named here.
+          # storage.objects.setIamPolicy is not named: GCS rejects the whole
+          # request for a bucket with uniform bucket-level access.
           query='permissions=storage.objects.create&permissions=storage.objects.delete&permissions=storage.objects.update'
-          query+='&permissions=storage.objects.setIamPolicy&permissions=storage.buckets.delete'
+          query+='&permissions=storage.buckets.delete'
           query+='&permissions=storage.buckets.setIamPolicy&permissions=storage.buckets.update'
           query+='&permissions=storage.managedFolders.create&permissions=storage.managedFolders.delete'
           query+='&permissions=storage.managedFolders.setIamPolicy'
           # The header goes through stdin so the token stays out of the process list.
-          if ! granted="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-                curl -fsS --max-time 30 --retry 3 --retry-delay 2 -K - \
-                  "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?${query}")"; then
+          # The body goes to a file: on stdout a retried attempt's body would
+          # stay ahead of the last one.
+          response="$(mktemp)"
+          if ! printf 'header = "Authorization: Bearer %s"\n' "$token" |
+                curl -sS --fail-with-body --max-time 30 --retry 3 --retry-delay 2 -K - -o "$response" \
+                  "https://storage.googleapis.com/storage/v1/b/${BUCKET}/iam/testPermissions?${query}"; then
+            # The runner reads a workflow command after a line break or from
+            # "##[", so only characters that can form neither are printed.
+            echo "response: $(LC_ALL=C tr -cd 'A-Za-z0-9 .,:_/"{}=-' <"$response" | cut -c1-400)"
             echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT permission check on gs://${BUCKET} failed"
             exit 1
           fi
+          granted="$(<"$response")"
           # A response with no permissions omits the key; anything else fails closed.
           if [[ "$granted" != *'"storage#testIamPermissionsResponse"'* || "$granted" == *'"permissions"'* ]]; then
             echo "::error::EVIDENCE_READ_SERVICE_ACCOUNT can write gs://${BUCKET} or change its IAM; grant it only roles/storage.objectViewer"
@@ -183,25 +194,67 @@ jobs:
             -install-command "$INSTALL_COMMAND"
             -commit-base-url "$COMMIT_BASE_URL"
           )
-          ./bin/corroborate -in evidence -out _site "${options[@]}"
+          ./bin/corroborate -in evidence -out _site/validation "${options[@]}"
           ./bin/corroborate -in evidence -out _site_check "${options[@]}"
-          if ! diff -r _site _site_check; then
+          if ! diff -r _site/validation _site_check; then
             echo "::error::corroborate output is not reproducible (determinism gate failed)"
             exit 1
           fi
           rm -rf _site_check
 
-      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
-      # settings is authoritative. The file records the intended host. Placed
-      # AFTER the determinism diff so the extra file never trips the gate above.
-      - name: Assert custom domain
-        run: printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
+      # cp follows site/ itself when it is a symlink, which the tree check
+      # before upload cannot see, so site/ is checked here too.
+      - name: Copy landing page to site root
+        run: |
+          set -euo pipefail
+          if [[ -e site/validation ]]; then
+            echo "::error::site/validation would overwrite the dashboard"
+            exit 1
+          fi
+          links="$(find site -type l)"
+          if [[ -n "$links" ]]; then
+            echo "::error::site/ must not contain symlinks"
+            exit 1
+          fi
+          cp -R site/. _site/
 
       - name: Configure Pages
+        id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
 
+      # GitHub ignores CNAME for a custom Actions workflow; the domain in repo
+      # settings is authoritative, so publishing stops until it is this one.
+      # The file records the intended host.
+      - name: Assert custom domain
+        env:
+          PAGES_HOST: ${{ steps.pages.outputs.host }}
+        run: |
+          set -euo pipefail
+          # tr, not ${var,,}: the contract test runs this step with the local
+          # bash, which is 3.2 on macOS.
+          pages_host="$(printf '%s' "$PAGES_HOST" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+          domain="$(printf '%s' "$DASHBOARD_DOMAIN" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+          if [[ "$pages_host" != "$domain" ]]; then
+            echo "::error::Pages serves ${PAGES_HOST:-no custom domain}, not ${DASHBOARD_DOMAIN}; set the domain in the repository's Pages settings first"
+            exit 1
+          fi
+          printf '%s\n' "$DASHBOARD_DOMAIN" > _site/CNAME
+
+      # upload-pages-artifact follows symlinks and hard links when it packs
+      # the site, which could publish a file from the runner, and it drops
+      # dotfiles.
+      - name: Check site tree
+        run: |
+          set -euo pipefail
+          found="$(find _site \( -type l -o -type f -links +1 -o -name '.*' \) -print)"
+          if [[ -n "$found" ]]; then
+            echo "::error::_site must not contain symlinks, hard links or dotfiles"
+            printf '%s\n' "$found" | LC_ALL=C tr -cd 'A-Za-z0-9 ./_\n-'
+            exit 1
+          fi
+
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: _site
 

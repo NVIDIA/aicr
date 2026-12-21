@@ -595,8 +595,8 @@ func manifestContainerImages(repoRoot string, c component, files map[string][]by
 //
 // primary and pre, when non-empty, name the manifests and pre-manifests of one
 // deployment, which are also rendered as Flux renders them, each set as one
-// chart, <name> and <name>-pre, in the deployment's namespace, with no
-// component key under .Values when input has no values.
+// chart, <name> and <name>-pre, in the deployment's namespace, with the
+// component key under .Values set to an empty map when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
 //   - a file uses what templateRead looks for, which Flux can render
@@ -687,8 +687,6 @@ func fluxRenderInput(input manifest.RenderInput, chart string) (manifest.RenderI
 	input.ChartVersion = "0.0.0-chart-probe"
 	// Helm's default replaces an explicit false or zero with its fallback.
 	input.SprigDefault = true
-	// The HelmRelease sets no values when the deployment has none.
-	input.OmitEmptyValues = true
 	input.HelmMissingKey = true
 	return input, nil
 }

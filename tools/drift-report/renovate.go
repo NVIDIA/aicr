@@ -42,13 +42,18 @@ type Candidate struct {
 // whenever both existed: in the 2026-09-28 run kube-prometheus-stack offered
 // minor 84.5.0 next to major 91.5.2, and a reviewer reading the digest saw only
 // the major (#2791).
+//
+// PrereleaseLines and PrereleaseProblem are FillPrereleaseLines' answer for a
+// pin on a prerelease; Renovate sets neither.
 type Lookup struct {
-	DepName          string
-	Datasource       string
-	Current          string
-	CurrentPublished time.Time
-	Candidates       []Candidate
-	Problem          string
+	DepName           string
+	Datasource        string
+	Current           string
+	CurrentPublished  time.Time
+	Candidates        []Candidate
+	Problem           string
+	PrereleaseLines   []string
+	PrereleaseProblem string
 }
 
 // registryChartDepType is the depTypeTemplate set by the custom manager in

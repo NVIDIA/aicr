@@ -219,7 +219,7 @@ works.
   listed in [recipe development](docs/integrator/recipe-development.md#current-preview-coordinates).
 - **Planned:** tracked work that is not yet part of AICR's support contract.
 
-[AICR Recipe Validation](https://validation.aicr.run/) is the canonical public
+[AICR Recipe Validation](https://www.aicr.run/validation/) is the canonical public
 evidence channel. It publishes recipe coordinates, AICR and Kubernetes
 versions, per-source and per-test results, evidence identities, historical
 runs, and reproducible `aicr evidence verify` commands. Validation measures the

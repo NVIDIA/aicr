@@ -47,3 +47,26 @@ transitions:
       - https://github.com/prometheus-community/helm-charts/releases/tag/prometheus-adapter-5.4.3
       - https://github.com/prometheus-community/helm-charts/pull/7492
       - https://github.com/prometheus-community/helm-charts/pull/7710
+  - from: ">=5.4.3 <5.5.0"
+    to: "5.5.0"
+    verdict: safe
+    verifiedBy: >-
+      Releases prometheus-adapter-5.4.4 and 5.5.0
+      (prometheus-community/helm-charts): appVersion stays v0.12.0. 5.4.4
+      fixes the indentation of service.annotations
+      (prometheus-community/helm-charts#7532), which AICR's values do not
+      set. 5.5.0 adds certManager.caCertPrivateKey and
+      certManager.certPrivateKey (prometheus-community/helm-charts#7681),
+      rendered only when certManager is enabled, which AICR's values do not
+      do. helm template of 5.4.3 and 5.5.0 with AICR's values renders the
+      same 14 objects, differing only in the helm.sh/chart label and the
+      checksum/config annotation.
+    summary: >-
+      Chart-only release. The Deployment's checksum/config annotation changes
+      with the chart label, so its pod restarts once and the custom and
+      external metrics APIs are briefly unavailable; nothing to change.
+    references:
+      - https://github.com/prometheus-community/helm-charts/releases/tag/prometheus-adapter-5.4.4
+      - https://github.com/prometheus-community/helm-charts/releases/tag/prometheus-adapter-5.5.0
+      - https://github.com/prometheus-community/helm-charts/pull/7532
+      - https://github.com/prometheus-community/helm-charts/pull/7681

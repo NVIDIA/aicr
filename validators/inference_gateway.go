@@ -41,7 +41,7 @@ const (
 	DefaultInferenceGatewayName  = v1.DefaultInferenceGatewayName
 )
 
-// DefaultInferenceGatewayProfile is the built-in agentgateway profile, the
+// DefaultInferenceGatewayProfile is the profile of agentgateway as AICR ships it, the
 // target of a validator that runs without a recipe.
 func DefaultInferenceGatewayProfile() InferenceGatewayProfile {
 	return v1.DefaultInferenceGatewayProfile()
@@ -54,5 +54,5 @@ func ResolveInferenceGatewayProfile(ctx *Context) (InferenceGatewayProfile, bool
 	if ctx == nil || ctx.ValidationInput == nil {
 		return InferenceGatewayProfile{}, false, nil
 	}
-	return v1.ResolveInferenceGatewayProfile(ctx.ValidationInput.ComponentRefs)
+	return v1.ResolveInputInferenceGatewayProfile(ctx.ValidationInput)
 }
