@@ -23,7 +23,9 @@
   },
   {
     "id": "aws-h100/training",
-    "status": "pass"
+    "status": "fail",
+    "detail": "validate (all phases) + emit signed evidence failed",
+    "signal": "product"
   },
   {
     "id": "aws-l4/inference",
@@ -31,7 +33,9 @@
   },
   {
     "id": "azure-h100/inference",
-    "status": "pass"
+    "status": "fail",
+    "detail": "Build and push validator images failed",
+    "signal": "ambiguous"
   },
   {
     "id": "azure-h100/training",
