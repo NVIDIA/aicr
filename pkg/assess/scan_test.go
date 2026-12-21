@@ -105,6 +105,11 @@ func TestReadGrypeScanRejects(t *testing.T) {
 		{"no source", `{"matches": []}`},
 		{"an image without a digest", `{"matches": [], "source": {"type": "image",
 			"target": {"userInput": "busybox:latest", "architecture": "amd64", "os": "linux"}}}`},
+		{"a malformed manifest digest", `{"matches": [], "source": {"type": "image",
+			"target": {"userInput": "busybox:latest", "manifestDigest": "garbage", "architecture": "amd64", "os": "linux"}}}`},
+		{"a malformed repository digest", `{"matches": [], "source": {"type": "image",
+			"target": {"userInput": "busybox:latest", "manifestDigest": "` + kubectlArm64 + `",
+			"repoDigests": ["not-a-digest"], "architecture": "amd64", "os": "linux"}}}`},
 		{"a match without an ID", `{"matches": [{"vulnerability": {"severity": "High"}, "artifact": {"name": "x"}}],
 			"source": {"type": "image", "target": {"userInput": "busybox:latest",
 			"manifestDigest": "` + kubectlArm64 + `", "architecture": "amd64", "os": "linux"}}}`},
@@ -128,9 +133,47 @@ func (endlessReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type countingReader struct {
+	r    io.Reader
+	read int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read += int64(n)
+	return n, err
+}
+
 func TestReadGrypeScanBoundsTheRead(t *testing.T) {
-	_, err := readGrypeScan("huge.json", io.LimitReader(endlessReader{}, 1<<20), 1024)
+	const limit = 1024
+	src := &countingReader{r: io.LimitReader(endlessReader{}, 1<<20)}
+	_, err := readGrypeScan("huge.json", src, limit)
 	if !stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) || !strings.Contains(err.Error(), "1024") {
 		t.Errorf("error = %v, want an invalid-request error naming the cap", err)
+	}
+	if src.read > limit+1 {
+		t.Errorf("read %d bytes, want at most %d: the cap must bound the read, not only the check", src.read, limit+1)
+	}
+}
+
+// Grype reports one match per package instance, so the same advisory and
+// package at two paths are two findings; only an exact repeat is dropped.
+func TestReadGrypeScanKeepsDistinctMatches(t *testing.T) {
+	match := func(path string) string {
+		return `{"vulnerability": {"id": "CVE-2026-1", "severity": "High"},
+			"artifact": {"name": "libx", "version": "1.0", "locations": [{"path": "` + path + `"}]}}`
+	}
+	body := `{"matches": [` + match("/a") + `, ` + match("/b") + `, ` + match("/a") + `],
+		"source": {"type": "image", "target": {"manifestDigest": "` + kubectlArm64 + `", "architecture": "amd64", "os": "linux"}}}`
+	scan, err := ReadGrypeScan("dupes.json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("ReadGrypeScan: %v", err)
+	}
+	paths := make([]string, 0, len(scan.Findings))
+	for _, f := range scan.Findings {
+		paths = append(paths, strings.Join(f.Package.Locations, ","))
+	}
+	if want := []string{"/a", "/b"}; !reflect.DeepEqual(paths, want) {
+		t.Errorf("findings at %v, want %v", paths, want)
 	}
 }

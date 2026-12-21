@@ -21,6 +21,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/distribution/reference"
+	"github.com/opencontainers/go-digest"
+
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 )
@@ -171,6 +174,18 @@ func readGrypeScan(name string, r io.Reader, limit int64) (*Scan, error) {
 		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 			"scan result names no image digest, so it cannot be matched to a recipe image", fields)
 	}
+	if target.ManifestDigest != "" {
+		if _, derr := digest.Parse(target.ManifestDigest); derr != nil {
+			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "invalid manifest digest in scan result", derr, fields)
+		}
+	}
+	for _, rd := range target.RepoDigests {
+		named, rerr := reference.ParseNormalizedNamed(rd)
+		if _, digested := named.(reference.Digested); rerr != nil || !digested {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("invalid repository digest %q in scan result", rd), fields)
+		}
+	}
 
 	scan := &Scan{
 		Name:           name,
@@ -262,14 +277,20 @@ func finding(m grypeMatch, suppressed bool) (Finding, error) {
 	return f, nil
 }
 
-// findingLess orders findings by advisory, then package, then suppression.
+// findingLess orders findings by advisory, then package, then the rest of
+// their fields, so two findings neither of which is less are identical.
 func findingLess(a, b Finding) bool {
-	ka := []string{a.ID, a.Package.Name, a.Package.Version, a.Package.Type, a.Package.PURL}
-	kb := []string{b.ID, b.Package.Name, b.Package.Version, b.Package.Type, b.Package.PURL}
-	if c := slices.Compare(ka, kb); c != 0 {
+	if c := slices.Compare(findingKey(a), findingKey(b)); c != 0 {
 		return c < 0
 	}
 	return !a.Suppressed && b.Suppressed
+}
+
+func findingKey(f Finding) []string {
+	join := func(s []string) string { return strings.Join(s, "\x00") }
+	return []string{f.ID, f.Package.Name, f.Package.Version, f.Package.Type, f.Package.PURL,
+		join(f.Package.Locations), f.Severity, f.Fix.State, join(f.Fix.Versions), join(f.Aliases),
+		join(f.SuppressionReasons)}
 }
 
 func platformOf(t grypeTarget) string {

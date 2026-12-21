@@ -62,9 +62,10 @@ func WithAssessPlatforms(platforms ...string) AssessOption {
 	}
 }
 
-// WithAssessOffline makes no registry request. Digests come only from image
-// references that carry one and from matched scans, and no platform is
-// checked.
+// WithAssessOffline makes no image registry request. Digests come only from
+// image references that carry one and from matched scans, and no platform is
+// checked. Charts still render as MirrorInventory renders them, which can reach
+// their repositories.
 func WithAssessOffline() AssessOption {
 	return func(o *assessOptions) {
 		o.offline = true

@@ -114,6 +114,17 @@ func TestReadScanResults(t *testing.T) {
 		t.Errorf("scans = %v, want %v: a directory's JSON files, sorted, then the file", names, want)
 	}
 
+	literal := filepath.Join(t.TempDir(), "scans[1]")
+	if err = os.Mkdir(literal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(literal, "c.json"), []byte(assessTestScan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if scans, err = readScanResults(t.Context(), []string{literal}); err != nil || len(scans) != 1 {
+		t.Errorf("a directory named like a glob pattern read %d scans, err %v; want 1", len(scans), err)
+	}
+
 	if _, err = readScanResults(t.Context(), []string{filepath.Join(dir, "missing.json")}); errorstest.ReportedCode(err) != errors.ErrCodeNotFound {
 		t.Errorf("missing file error = %v, want not found", err)
 	}
@@ -180,5 +191,12 @@ func TestRunAssessCmd(t *testing.T) {
 	err = newRootCmd().Run(t.Context(), []string{"aicr", "assess", "--recipe", recipePath, "--format", "table"})
 	if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
 		t.Errorf("--format table error = %v, want invalid request", err)
+	}
+	for _, flag := range []string{"config", "data", "kubeconfig"} {
+		err = newRootCmd().Run(t.Context(), []string{"aicr", "assess", "--recipe", recipePath,
+			"--" + flag, "a", "--" + flag, "b"})
+		if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
+			t.Errorf("repeated --%s error = %v, want invalid request", flag, err)
+		}
 	}
 }

@@ -4038,7 +4038,8 @@ the component incomplete until `--image-platform` sets the platforms.
 **Digests.** A reference that carries a digest keeps it. Unless `--offline`,
 the image's registry is asked for the digest the tag points at, and for the
 platforms that digest publishes, with the credentials your Docker or Podman
-configuration holds. For a multi-platform image the digest is the image
+configuration holds. `--offline` stops only those requests: charts still
+render as they do for `aicr mirror list`, which can reach their repositories. For a multi-platform image the digest is the image
 index's. A lookup that fails is recorded on its image and does not stop the
 run.
 
@@ -4077,7 +4078,7 @@ aicr assess --recipe <recipe> [flags]
 | `--recipe` | `-r` | string | | Path/URI to a previously generated recipe. Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (`cm://namespace/name`). Required. |
 | `--scan-results` | | string[] | | Grype JSON scan result file, or a directory of them. Repeatable. |
 | `--image-platform` | | string[] | | Platform every image must publish, such as `linux/arm64`, replacing the platforms derived from the recipe. Repeatable, or comma-separated. |
-| `--offline` | | bool | false | Make no registry request. Digests come only from image references and scan results, and no platform is checked. |
+| `--offline` | | bool | false | Make no image registry request. Digests come only from image references and scan results, and no platform is checked. Charts still render, which can reach their repositories. |
 | `--data` | | string | | External data directory to overlay on embedded data (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--with` | | string[] | | Compose catalogs by graph union (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
@@ -4092,6 +4093,7 @@ aicr assess --recipe <recipe> [flags]
 aicr assess --recipe recipe.yaml
 
 # Scan an image for one platform, then match the results to the recipe
+mkdir -p scans
 grype docker.io/alpine/kubectl:1.36.2 --platform linux/arm64 -o json > scans/kubectl-arm64.json
 aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output assessment.json
 

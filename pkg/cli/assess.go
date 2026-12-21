@@ -53,6 +53,8 @@ Required platforms come from the recipe: components on accelerated nodes
 need the accelerator's architecture, and the rest need linux/amd64.
 --image-platform replaces that set. Unless --offline, each image's registry is
 asked for its digest and platforms with your Docker or Podman credentials.
+--offline stops those requests only: charts still render as they do for
+aicr mirror list, which can reach their repositories.
 
 Scan results are Grype JSON (grype -o json), one image platform per file.
 --scan-results takes files or directories, whose *.json files are read.
@@ -72,6 +74,7 @@ List the images a recipe deploys and what a scan must cover:
   aicr assess --recipe recipe.yaml
 
 Match scan results to the recipe:
+  mkdir -p scans
   grype docker.io/alpine/kubectl:1.36.2 --platform linux/arm64 -o json > scans/kubectl-arm64.json
   aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output assessment.json
 
@@ -104,7 +107,7 @@ func assessFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     flagOffline,
-			Usage:    "make no registry request: digests come only from image references and scan results",
+			Usage:    "make no image registry request: digests come only from image references and scan results (charts still render, which can reach their repositories)",
 			Category: catInput,
 		},
 		dataFlag(),
@@ -129,7 +132,7 @@ func assessFlags() []cli.Flag {
 }
 
 func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
-	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, flagFormat, flagOutput); validErr != nil {
+	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, "config", "data", "kubeconfig", flagFormat, flagOutput); validErr != nil {
 		return validErr
 	}
 	format := serializer.Format(cmd.String(flagFormat))
@@ -231,12 +234,15 @@ func readScanResults(ctx context.Context, paths []string) ([]*aicr.ImageScan, er
 			files = append(files, p)
 			continue
 		}
-		matches, err := filepath.Glob(filepath.Join(p, "*.json"))
+		entries, err := os.ReadDir(p)
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "list --"+flagScanResults+" "+p, err)
 		}
-		slices.Sort(matches)
-		files = append(files, matches...)
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				files = append(files, filepath.Join(p, e.Name()))
+			}
+		}
 	}
 	if len(files) > defaults.ScanResultFiles {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
