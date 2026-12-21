@@ -321,6 +321,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 		images[i].MissingPlatforms = missingPlatforms(images[i])
 		if a.scanInput {
 			images[i].UnscannedPlatforms = unscannedPlatforms(images[i])
+			images[i].Problems = append(images[i].Problems, scanProblems(images[i])...)
 		}
 	}
 	out.Images = images
@@ -435,10 +436,58 @@ func unscannedPlatforms(img Image) []string {
 	var out []string
 	for _, want := range img.RequiredPlatforms {
 		covered := slices.ContainsFunc(img.Scans, func(s Scan) bool {
-			return s.Platform == want || strings.HasPrefix(s.Platform, want+"/")
+			return slices.ContainsFunc(creditedPlatforms(img, s), func(p string) bool { return samePlatform(p, want) })
 		})
 		if !covered {
 			out = append(out, want)
+		}
+	}
+	return out
+}
+
+// creditedPlatforms returns the platforms a scan of img establishes. Once the
+// image's platform manifests are known, that is the platform whose manifest
+// the scan read, whatever its label says. Until then the label is all there
+// is to go on.
+func creditedPlatforms(img Image, s Scan) []string {
+	if img.Platforms == nil {
+		if s.Platform == "" {
+			return nil
+		}
+		return []string{s.Platform}
+	}
+	var out []string
+	for _, p := range img.Platforms {
+		if s.ManifestDigest != "" && p.Digest == s.ManifestDigest {
+			out = append(out, p.Platform)
+		}
+	}
+	return out
+}
+
+// samePlatform reports whether a and b name one platform, a variant matching
+// the platform it refines.
+func samePlatform(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// scanProblems says, for each scan of img whose manifest is checked against
+// the image's platform manifests, when that manifest is none of them or is
+// another platform's than the scan's label claims.
+func scanProblems(img Image) []string {
+	if img.Platforms == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range img.Scans {
+		credited := creditedPlatforms(img, s)
+		switch {
+		case len(credited) == 0:
+			out = append(out, fmt.Sprintf("scan %s read manifest %s, which is not a platform manifest of this image, "+
+				"so it covers no platform", s.Name, s.ManifestDigest))
+		case s.Platform != "" && !slices.ContainsFunc(credited, func(p string) bool { return samePlatform(p, s.Platform) }):
+			out = append(out, fmt.Sprintf("scan %s labels its platform %s, but the manifest it read is this image's %s, "+
+				"so it covers %s", s.Name, s.Platform, strings.Join(credited, ", "), strings.Join(credited, ", ")))
 		}
 	}
 	return out

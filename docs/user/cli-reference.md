@@ -4051,8 +4051,11 @@ container image, or names no image digest. A scan matches every recipe image
 whose index or platform manifest digest it records. A scan that matches none
 of them is matched to an image without a digest whose reference it was given,
 and the image takes the digest the scan records (`digestSource: scan`, as the
-registry served it when scanned). Matches the scanner suppressed stay in the
-report with their reasons. Results from two scanners for one image stay
+registry served it when scanned). A scan covers the platform whose manifest it
+read: once the image's platform manifests are known, the scan's manifest digest
+decides the platform, not its label, and a scan of a manifest the image does not
+publish covers none, with the mismatch listed under the image's `problems`.
+Matches the scanner suppressed stay in the report with their reasons. Results from two scanners for one image stay
 separate.
 
 **Exit codes.** The report is written in full first. The command then exits

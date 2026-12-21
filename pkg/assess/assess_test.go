@@ -518,3 +518,53 @@ func TestAssessmentHeader(t *testing.T) {
 		t.Errorf("header = %s %s, want %s %s", got.APIVersion, got.Kind, APIVersion, Kind)
 	}
 }
+
+// A scan attached through the index digest covers only the platform whose
+// manifest it records; its platform label alone proves nothing.
+func TestAssessScanCoversOnlyTheManifestItRead(t *testing.T) {
+	tests := []struct {
+		name          string
+		scan          *Scan
+		wantUnscanned []string
+		wantProblem   string
+	}{
+		{
+			name: "label and manifest agree",
+			scan: &Scan{Name: "arm.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: kubectlArm64, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/amd64"},
+		},
+		{
+			name: "manifest is not one of the index's",
+			scan: &Scan{Name: "other.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: pinnedDigest, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/amd64", "linux/arm64"},
+			wantProblem:   "is not a platform manifest",
+		},
+		{
+			name: "label disagrees with the manifest",
+			scan: &Scan{Name: "mislabeled.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: amdManifest, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/arm64"},
+			wantProblem:   "labels its platform linux/arm64",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			list, res, _ := scanSetup(t)
+			got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(tt.scan)).
+				Assess(context.Background(), gb300Recipe())
+			if err != nil {
+				t.Fatalf("Assess: %v", err)
+			}
+			kubectl := imageByRef(t, got, kubectlRef)
+			if !reflect.DeepEqual(kubectl.UnscannedPlatforms, tt.wantUnscanned) {
+				t.Errorf("unscanned = %v, want %v", kubectl.UnscannedPlatforms, tt.wantUnscanned)
+			}
+			problems := strings.Join(kubectl.Problems, " | ")
+			if (tt.wantProblem == "") != (problems == "") || !strings.Contains(problems, tt.wantProblem) {
+				t.Errorf("problems = %q, want one containing %q", problems, tt.wantProblem)
+			}
+		})
+	}
+}
