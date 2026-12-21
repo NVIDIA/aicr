@@ -65,13 +65,14 @@ jobs:
       - name: Resolve the pilot recipes and list their images
         run: |
           set -euo pipefail
-          mkdir -p recipes inventory
+          # Generated recipes stay out of the checked-in recipes/ tree.
+          mkdir -p pilot-recipes inventory
           # name|criteria flags. Keep each name a leaf overlay's file name.
           while IFS='|' read -r name criteria; do
             # shellcheck disable=SC2086 # criteria is a fixed list of flags
-            ./dist/aicr recipe ${criteria} --output "recipes/${name}.yaml"
+            ./dist/aicr recipe ${criteria} --output "pilot-recipes/${name}.yaml"
             status=0
-            ./dist/aicr assess --recipe "recipes/${name}.yaml" --format json \
+            ./dist/aicr assess --recipe "pilot-recipes/${name}.yaml" --format json \
               --output "inventory/${name}.json" || status=$?
             # 6 is an incomplete assessment, which an inventory without scans
             # always is; the report says what is missing.
@@ -91,7 +92,7 @@ jobs:
         with:
           name: recipe-image-inventory
           path: |
-            recipes/
+            pilot-recipes/
             inventory/
             plan.jsonl
           retention-days: 30
@@ -168,9 +169,10 @@ jobs:
       - name: Match the scans to each recipe
         run: |
           set -euo pipefail
-          mkdir -p scans reports
+          # download-artifact creates no directory when no shard uploaded.
+          mkdir -p scans reports shards
           find shards -name '*.json' -exec cp {} scans/ \;
-          for recipe in recipes/*.yaml; do
+          for recipe in pilot-recipes/*.yaml; do
             name=$(basename "${recipe}" .yaml)
             bash tools/recipe-image-scan select plan.jsonl "${name}" scans "scans-${name}"
             status=0
@@ -184,7 +186,7 @@ jobs:
           {
             echo "## Recipe image scan (pilot)"
             echo
-            echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find recipes -name "*.yaml" | wc -l) recipes."
+            echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find pilot-recipes -name "*.yaml" | wc -l) recipes."
             echo "Finding counts are unsuppressed Critical and High findings, summed over the matched scans."
             echo
             mapfile -t failures < <(find shards -name failures.txt)

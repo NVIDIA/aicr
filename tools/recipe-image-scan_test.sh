@@ -121,6 +121,11 @@ cp "${WORK_DIR}"/scans-*/*.json "${WORK_DIR}/all/"
 bash "${TOOL}" select "${plan}" recipe-b "${WORK_DIR}/all" "${WORK_DIR}/recipe-b" || fail "select-runs"
 [[ "$(ls "${WORK_DIR}/recipe-b" | wc -l)" -eq 1 ]] || fail "select-copies-only-the-recipe's-manifests: $(ls "${WORK_DIR}/recipe-b")"
 
+# select fails, rather than selecting nothing, when the plan cannot be read.
+if bash "${TOOL}" select "${WORK_DIR}/missing.jsonl" recipe-b "${WORK_DIR}/all" "${WORK_DIR}/none" 2>/dev/null; then
+    fail "select-fails-on-an-unreadable-plan"
+fi
+
 # summary: one row per report, findings summed over every matched scan.
 mkdir -p "${WORK_DIR}/reports"
 cat >"${WORK_DIR}/reports/recipe-a.json" <<'EOF'
@@ -132,6 +137,10 @@ summary="$(bash "${TOOL}" summary "${WORK_DIR}/reports" "${WORK_DIR}/scans-0/fai
 grep -qF '| recipe-a | 4 | 3 | 1 | 0 | 1 | 2 | 1 | 3 |' <<<"${summary}" || fail "summary-row: ${summary}"
 grep -q 'Medium' <<<"${summary}" && fail "summary-counts-high-and-above-only: ${summary}"
 grep -q 'docker.io/alpine/kubectl' <<<"${summary}" || fail "summary-lists-failed-scans"
+# Without failure files, summary must not wait on stdin.
+if ! timeout 10 bash "${TOOL}" summary "${WORK_DIR}/reports" < <(sleep 30) >/dev/null 2>&1; then
+    fail "summary-without-failure-files-does-not-read-stdin"
+fi
 
 if [[ "${fails}" -gt 0 ]]; then
     echo "${fails} test(s) failed" >&2

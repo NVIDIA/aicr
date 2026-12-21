@@ -99,13 +99,16 @@ scan() {
 
 select_recipe() {
     local plan_file=$1 recipe=$2 scans_dir=$3 out_dir=$4
+    local files
+    files=$(jq -r --arg r "${recipe}" 'select(.recipes | index($r)) | .file' "${plan_file}") ||
+        die "cannot read plan ${plan_file}"
     mkdir -p "${out_dir}"
     local file
     while IFS= read -r file; do
-        if [[ -f "${scans_dir}/${file}" ]]; then
+        if [[ -n "${file}" && -f "${scans_dir}/${file}" ]]; then
             cp "${scans_dir}/${file}" "${out_dir}/${file}"
         fi
-    done < <(jq -r --arg r "${recipe}" 'select(.recipes | index($r)) | .file' "${plan_file}")
+    done <<<"${files}"
 }
 
 summary() {
@@ -121,8 +124,10 @@ summary() {
             | def total($s): [$counts[][$s] // 0] | add // 0;
             "| \($recipe) | \(.coverage.images) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(total("Critical")) | \(total("High")) |"' "${f}"
     done
-    local failures
-    failures=$(cat "$@" 2>/dev/null || true)
+    local failures=""
+    if [[ $# -gt 0 ]]; then
+        failures=$(cat "$@" 2>/dev/null || true)
+    fi
     if [[ -n "${failures}" ]]; then
         echo
         echo "Failed scans (the image platform counts as unscanned):"
