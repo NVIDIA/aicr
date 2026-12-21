@@ -431,6 +431,11 @@ func fillStatus(lane *Lane, obs []observation, opts Options, batchCutoff time.Ti
 		lane.LastRun = runRef(newestResult, newestResult.Conclusion)
 		if newestResult.Conclusion == ConclusionSuccess {
 			lane.Status = StatusPass
+			// A pass on the batch's retry is green, but its first run failed;
+			// saying so keeps a recurring flake visible.
+			if t, ok := ParseTitle(newestResult.DisplayTitle); ok && t.Retry {
+				lane.Detail = "passed on retry; the first run failed"
+			}
 			return nil
 		}
 		return fillFailure(lane, newestResult, opts)
