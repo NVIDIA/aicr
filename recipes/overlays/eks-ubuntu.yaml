@@ -32,6 +32,6 @@ spec:
   # K8s floor matches the eks service tier (see eks.yaml)
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
 
   componentRefs: []

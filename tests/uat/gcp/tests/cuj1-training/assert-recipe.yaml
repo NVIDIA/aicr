@@ -31,7 +31,7 @@ criteria:
   platform: kubeflow
 constraints:
   - name: K8s.server.version
-    value: '>= 1.32'
+    value: '>= 1.33'
   - name: NodeTopology.gpu-nodes.label
     value: '!gke-no-default-nvidia-gpu-device-plugin'
 componentRefs: ## alphabetically sorted

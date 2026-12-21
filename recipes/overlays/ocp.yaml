@@ -22,12 +22,13 @@ spec:
     service: ocp
 
   constraints:
-    # nvidia-dra-driver-gpu-ocp (chart 0.5.1) declares kubeVersion:
-    # '>=1.32.0-0'. Raised from >= 1.29 so DRA's floor doesn't silently
-    # pass recipe-time constraint checks and then fail at `helm install`.
-    # This effectively requires OCP 4.19+ (first OCP minor shipping k8s 1.32).
+    # Catalog-wide floor. It also stays at or above the kubeVersion
+    # '>=1.32.0-0' that nvidia-dra-driver-gpu-ocp (chart 0.5.1) declares, so
+    # DRA's floor cannot pass recipe-time constraint checks and then fail at
+    # `helm install`. This effectively requires OCP 4.20+ (first OCP minor
+    # shipping k8s 1.33).
     - name: K8s.server.version
-      value: ">= 1.32"
+      value: ">= 1.33"
 
   componentRefs:
     # OCP uses OLM-managed operators via in-tree Helm charts where a

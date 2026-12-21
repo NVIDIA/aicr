@@ -38,7 +38,7 @@ spec:
     platform: runai
 
   # Run:ai 3.0's support matrix covers upstream Kubernetes 1.35 through 1.37,
-  # with GKE following upstream. Tighter than the parent's 1.32 floor.
+  # with GKE following upstream. Tighter than the parent's 1.33 floor.
   # Full precision deliberately: the gpuStack dra value's own ">= 1.35.0"
   # floor intersects this one (#2643), and same-direction bounds at
   # different precisions do not order — ">= 1.35" would reject the dra

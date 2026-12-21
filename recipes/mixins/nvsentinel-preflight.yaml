@@ -60,7 +60,7 @@ spec:
             # its generated RBAC are gated on it.
             enabled: true
           # The chart's default ({}) needs native gang APIs that only exist on
-          # K8s 1.35+/1.36+; AICR's floor is 1.32. annotationKeys is required --
+          # K8s 1.35+/1.36+; AICR's floor is 1.33. annotationKeys is required --
           # upstream refuses to build a discoverer without it and exits at
           # startup.
           gangDiscovery:

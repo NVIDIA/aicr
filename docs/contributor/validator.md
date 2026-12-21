@@ -34,7 +34,7 @@ only to add a new **operator**.
 spec:
   constraints:
     - name: K8s.server.version
-      value: ">= 1.32.4"
+      value: ">= 1.33"
     - name: OS.release.ID
       value: "ubuntu"
   validation:

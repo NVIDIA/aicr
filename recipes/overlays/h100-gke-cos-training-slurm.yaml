@@ -48,9 +48,9 @@ spec:
   # gke-cos.yaml already disables GPU driver installation and pins
   # DRA / nodewright paths for COS's read-only rootfs.
   #
-  # K8s.server.version (>= 1.32) is inherited from h100-gke-cos-training.yaml;
+  # K8s.server.version (>= 1.33) is inherited from h100-gke-cos-training.yaml;
   # Slinky on GKE has no tighter floor than the parent leaf, so we don't
-  # restate it here (cf. the EKS slurm leaf, which restates >= 1.32.4 to
+  # restate it here (cf. the EKS slurm leaf, which restates >= 1.33 to
   # match its parent).
 
   # The Slinky operator (CRDs + operator + cluster instance) is declared
