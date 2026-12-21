@@ -380,9 +380,11 @@ func scalePhaseStatus(report *ctrf.Report) string {
 
 // scaleDeployer builds the Deployer for one scenario's Job. The plan comes
 // from v1.BuildScaleJobPlan rather than the catalog path, and the generic
-// scheduling inputs are deliberately not passed: a scale run rejects
-// --node-selector and drops the tolerations it cannot reject, and neither
-// must reach the load.
+// scheduling inputs are deliberately not passed. The CLI rejects both
+// --node-selector and --toleration for a scale run; the SDK preflight can
+// only reject the selector, because New defaults the tolerations to
+// tolerate-all, so they are dropped here instead. Neither must reach the
+// load.
 func (v *Validator) scaleDeployer(
 	clientset kubernetes.Interface,
 	factory informers.SharedInformerFactory,

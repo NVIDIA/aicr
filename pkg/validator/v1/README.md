@@ -395,7 +395,7 @@ rather than `validators:`, and is planned by this function instead. A
 controller that drives the scale phase itself calls it per scenario.
 
 `ScaleJobOptions` is a struct, not a parameter list, because this is an
-external entry point and a positional list of eight strings is where a caller
+external entry point and a positional list of ten arguments is where a caller
 swaps two. It carries `Image` (already through `catalog.ResolveImage` and any
 registry override — this function resolves nothing), `RunID`, `Namespace`,
 `ServiceAccount`, `Version`, `Commit`, `ImagePullSecrets`,
@@ -409,9 +409,10 @@ It differs from `BuildJobPlan` in four ways, each a property of the phase:
   `validators.LoadContext` reads as the declared no-snapshot mode rather than
   as a missing file.
 - **No `AICR_NODE_SELECTOR` or `AICR_TOLERATIONS`.** Neither reaches the
-  generated load. A scale run rejects the validator node selector outright;
-  tolerations are not rejected, because `New` defaults them to tolerate-all
-  and a non-empty value therefore does not say the caller set one.
+  generated load. The `aicr` CLI rejects `--node-selector` and `--toleration`
+  for a scale run; the Go SDK's preflight rejects only the node selector,
+  because `validator.New` defaults the tolerations to tolerate-all, so a
+  non-empty value does not say the caller set one.
 - **`RunnerNodeSelector` becomes a required node affinity** on the runner pod,
   replacing the prefer-CPU default. It constrains the orchestrator pod alone
   — it never reaches the generated load, and it is a node affinity, so other

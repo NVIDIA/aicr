@@ -48,7 +48,8 @@ scale:
       type: kube-burner             # Required; must be a runner this build ships
       config: {}                    # Inline runner config, or configRef — never both.
                                     # Shown empty for shape only: the runner
-                                    # rejects a scenario carrying neither.
+                                    # rejects a scenario carrying neither,
+                                    # in-cluster (see below), not at load.
       # configRef: scale/runner.yaml  # Clean relative path, read from --data or the embedded data; its content is digested
     workload:
       components: [node-feature-discovery]   # Recipe components that must be present and enabled
@@ -163,15 +164,15 @@ scenario: the job type is always `create`, the namespace is the one the run
 owns, the ownership labels are injected, the generator's own garbage
 collection is off (it must not delete anything, or "confirmed clean" would
 mean "nothing looked"), and the indexer is local with no external endpoint,
-so the runner makes no network call of its own. A template is inline only —
+so the run sends no telemetry outside the cluster. A template is inline only —
 there is no path or URL form — which keeps the applied bytes inside what the
 definition digest covers.
 
 The runner rejects, before it creates anything:
 
-- an object template that is not a single YAML document whose `apiVersion`,
-  `kind` and `metadata` are literal — a multi-document template would carry
-  an unchecked second object past every gate below;
+- an object template that is empty, or that is not a single YAML document
+  whose `apiVersion`, `kind` and `metadata` are literal — a multi-document
+  template would carry an unchecked second object past every gate below;
 - a template naming a cluster-scoped kind, asked of the cluster's own
   discovery rather than a built-in list, so deleting the run's namespace
   reclaims everything the scenario made;
