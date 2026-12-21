@@ -39,8 +39,8 @@ whose candidates have not changed since last week is confirmed, not re-derived.
 Update it in Step 5.
 
 **Reuse a verdict only after comparing the whole candidate set** — `current`,
-`latest`, and every entry in `alternatives[]` and `predating[]` — against what
-the entry records. A chart in `withheld[]` has no `latest`; its set is
+`latest`, every entry in `alternatives[]` and `predating[]`, and the chart's
+`lines` in `prerelease[]` — against what the entry records. A chart in `withheld[]` has no `latest`; its set is
 `current` plus `predating[]`.
 A verdict keyed on the version pair alone goes stale silently, because a new
 candidate can appear while `current` and `latest` both stay put: `kai-scheduler`
@@ -105,20 +105,27 @@ fixing ahead of any bump.
 
 **Read `alternatives[]` on every row that has one.** `latest` is the largest
 step on offer, not the only one and not necessarily the one to take. A row
-carrying `alternatives` has a smaller step available — usually the one worth
-recommending, since it crosses fewer upstream changes. Name both in the verdict
+carrying `alternatives` has smaller steps available. Name them in the verdict
 and say which you are recommending; a verdict that discusses only `latest` when
 the row offered a minor beside a major has reviewed the wrong upgrade (#2791).
-The field is absent when only one candidate was offered, the common case.
+The tool offers one version per release line Renovate returns, so a chart two
+minors ahead lists both, and a chart that ships a minor every week
+(`kube-prometheus-stack`) lists each. Choose by the upstream's upgrade rules: a
+chart that refuses to skip a minor (`dynamo-platform` 1.8) or an upstream that
+supports one minor at a time (`cert-manager`) needs the nearest line, while a
+chart that breaks only across majors can take its newest minor (#4598). The
+field is absent when only one candidate was offered.
 
 **Read `predating[]` and `withheld[]`.** A registry can carry a frozen or
 retracted line numbered above the maintained one, and Renovate offers the
 highest number. That is how `kai-scheduler`'s retracted `v0.20.1` and
 `agentgateway`'s kgateway-lineage `v2.2.1` were proposed for weeks (#2791). The
-tool walks each update type from the highest version down. It withholds
-versions published more than a day before the current pin (`currentPublished`)
-until it reaches one that is not, offers that one, and drops lower versions of
-that type unexamined. A withheld version stays visible in the row's
+tool walks each release line from the highest version down: a major for a
+major update, a major and minor otherwise. It withholds versions published
+more than a day before the current pin (`currentPublished`) until it reaches
+one that is not, offers that one, and drops older versions of that line
+unexamined. Renovate sends one version per line, so in practice each line is
+either offered or withheld. A withheld version stays visible in the row's
 `predating[]`; a chart whose every candidate was withheld moves out of
 `drift[]` into `withheld[]` and has no `latest`. Publish order is a signal, not
 a verdict: a maintained parallel line is withheld too when its newest release
@@ -127,13 +134,24 @@ line. Never recommend a withheld version without confirming upstream still
 maintains its line (`gh release list`, the release being marked Latest, no
 retraction), and say in the verdict that you did.
 
+**Read `prerelease[]`.** Renovate does not move a pin on a prerelease to
+another line's prerelease, so the tool lists each such chart's newer prerelease
+lines itself: `lines` holds the newest version of each, lowest first. `grove`
+was reported current at `v0.1.0-alpha.17` while `v0.2.0-beta1` through
+`v0.2.2-beta1` existed, and `dynamo-platform` 1.7.x needs one of them (#4598).
+The entry is information: the pin also stays in `current[]` or `drift[]` where
+Renovate's answer put it, and no count includes it. A `problem` means the tags
+were not listed, not that nothing is newer. A prerelease line carries no
+stability promise, so a verdict to take one cites the upstream's notes for the
+line and the reason to move, such as another chart that requires it.
+
 **Treat `unscreened` as unchecked.** It is set when an offered version could
 not be checked against the pin: the pin itself has no publish date (then
 nothing was withheld), or an offered version has none. Causes are a failed
 registry lookup, an OCI chart without a usable
 `org.opencontainers.image.created` annotation, or a Helm entry Renovate left
 undated. An unscreened version is offered exactly as before the screen
-existed, and lower lines of its type were not examined. Check the dates
+existed, and older versions of its line were not examined. Check the dates
 yourself (`crane manifest <image>:<tag>` for `oci://`, `helm search repo -l`
 or the repo index for Helm) and look for a maintained line below it
 (`crane ls`) before recommending one. `summary.unscreened` counts these rows,
@@ -233,7 +251,8 @@ repeating with it.
 report rather than summarizing: an entry that omits a candidate makes next
 week's run confirm a verdict that never considered it. Record a `predating[]`
 entry with a `predating` prefix (`predating major v2.2.1`) so a withheld version
-is never read back as one that was offered. `recommends` is only meaningful
+is never read back as one that was offered, and a `prerelease[]` line with a
+`prerelease` prefix (`prerelease v0.2.2-beta1`). `recommends` is only meaningful
 when the row had alternatives or predating versions; omit it otherwise, since
 the single candidate is already named by `to`. A `withheld[]` row has no `latest`, so omit `to` and set
 `recommends` to the predating version the verdict names, if any.

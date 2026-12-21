@@ -346,8 +346,8 @@ func TestBuildReportOffersMaintainedLineOverPredatingOne(t *testing.T) {
 	if !row.LatestPublished.Equal(mustTime(t, "2026-10-09T12:00:00Z")) {
 		t.Errorf("latestPublished = %v, want v0.18.5's date", row.LatestPublished)
 	}
-	if got := versions(row.Alternatives); !reflect.DeepEqual(got, []string{"patch v0.16.11"}) {
-		t.Errorf("alternatives = %v, want [patch v0.16.11]", got)
+	if got := versions(row.Alternatives); !reflect.DeepEqual(got, []string{"patch v0.16.11", "minor v0.17.2"}) {
+		t.Errorf("alternatives = %v, want [patch v0.16.11 minor v0.17.2]", got)
 	}
 	if got := versions(row.Predating); !reflect.DeepEqual(got, []string{"minor v0.20.1"}) {
 		t.Errorf("predating = %v, want [minor v0.20.1]", got)

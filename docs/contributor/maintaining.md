@@ -477,7 +477,8 @@ branch or opening a PR.
 
 Each run posts a one-line digest to Slack, counts only, with a `details` link
 to the run. The run's job summary carries the same headline, the call to review
-and a table each of the charts behind, withheld and unresolved. The run also
+and a table each of the charts behind, withheld and unresolved, plus any newer
+prerelease lines. The run also
 uploads a `drift-report` artifact (`drift-report.json` plus the raw Renovate
 report) retained for 90 days — long enough to review weeks after the Monday post. A
 manual `workflow_dispatch` run has Slack posting off by default so it can be
@@ -488,15 +489,26 @@ Renovate offers the highest version number per release line, which is not the
 same as the newest release: a registry can carry a frozen or retracted line
 numbered above the maintained one. The report therefore screens candidates by
 publish date. Helm dates come from Renovate, and OCI dates come from each chart
-manifest's `org.opencontainers.image.created` annotation. Within each update
-type, the report walks down from the highest version. A version published more
-than a day before the current pin is withheld and listed in the row's
-`predating` field. The first version that is not withheld is offered, and lower
-versions of that type are dropped. A chart whose every candidate was withheld
+manifest's `org.opencontainers.image.created` annotation. Within each release
+line (a major for a major update, a major and minor otherwise), the report
+walks down from the highest version. A version published more than a day
+before the current pin is withheld and listed in the row's `predating` field.
+The first version that is not withheld is offered, and older versions of that
+line are dropped. Every line is offered on its own terms, so a chart two minors
+ahead offers both, and the nearer one is listed in `alternatives`: it is often
+the step to take, as when a chart refuses an upgrade that skips a minor. A chart
+whose every candidate was withheld
 is counted as `withheld` rather than behind, so a reviewer decides it
 explicitly. A version that could not be dated is still offered, as before the
 screen existed. Its row's `unscreened` field says why, and the digest counts
 such rows.
+
+Renovate does not move a pin on a prerelease to another line's prerelease, so
+for an OCI chart pinned to one the report lists the repository's tags itself.
+The report's `prerelease` array names the newest version of each newer
+prerelease line, such as grove's `v0.2.2-beta1` beside its `v0.1.0-alpha.17`
+pin. It is information: the pin stays where Renovate's answer put it, the digest
+does not count it, and a `problem` says the tags could not be listed.
 
 On receiving the Monday digest, review it with the
 [`aicr-reviewing-component-drift`](https://github.com/NVIDIA/aicr/blob/main/.agents/skills/aicr-reviewing-component-drift/SKILL.md)

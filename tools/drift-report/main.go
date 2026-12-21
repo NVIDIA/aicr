@@ -39,13 +39,13 @@ func main() {
 
 	if err := run(*repoRoot, *renovateReport, *out, *slackOut, *summaryOut, Meta{
 		GeneratedAt: *generatedAt, Commit: *commit, RunURL: *runURL,
-	}, ociPublished); err != nil {
+	}, ociPublished, ociTags); err != nil {
 		slog.Error("drift-report failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(repoRoot, renovateReport, out, slackOut, summaryOut string, meta Meta, fetch publishedFunc) error {
+func run(repoRoot, renovateReport, out, slackOut, summaryOut string, meta Meta, fetch publishedFunc, list tagsFunc) error {
 	pins, err := LoadPins(repoRoot)
 	if err != nil {
 		return err
@@ -62,6 +62,7 @@ func run(repoRoot, renovateReport, out, slackOut, summaryOut string, meta Meta, 
 	ctx, cancel := context.WithTimeout(context.Background(), publishedBudget)
 	defer cancel()
 	FillPublished(ctx, lookups, fetch)
+	FillPrereleaseLines(ctx, lookups, list)
 	report, err := BuildReport(pins, lookups, meta)
 	if err != nil {
 		return err

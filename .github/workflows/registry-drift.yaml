@@ -165,11 +165,10 @@ jobs:
           # line numbered above the maintained one: kai-scheduler's retracted
           # v0.20.1 hid the v0.18.x line upstream marks Latest, and
           # agentgateway's registry carries kgateway's v2.2.x above its own
-          # v1.x (#2791). tools/drift-report walks each update type from the
+          # v1.x (#2791). tools/drift-report walks each release line from the
           # highest version down, withholds versions published before the
-          # current pin until it reaches one that is not, offers that one, and
-          # drops the rest, so the report shape does not grow with the raw
-          # entry count.
+          # current pin until it reaches one that is not, and offers that one,
+          # so a near minor line stays visible beside a far one (#4598).
           #
           # The third rule forces `semver` versioning on registry-chart OCI
           # pins (datasource=docker). Docker's default `docker` versioning

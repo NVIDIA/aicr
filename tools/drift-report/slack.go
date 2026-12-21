@@ -104,6 +104,7 @@ func SummaryMarkdown(r Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Registry chart drift\n\n%s\n", headline(r))
 	if !needsReview(r.Summary) {
+		writePrerelease(&b, r.Prerelease)
 		return b.String()
 	}
 	b.WriteString("\nReview with `/aicr-reviewing-component-drift` (Codex: `$aicr-reviewing-component-drift`). " +
@@ -137,5 +138,23 @@ func SummaryMarkdown(r Report) string {
 			fmt.Fprintf(&b, "| %s | %s | %s |\n", cell(u.Chart), cell(strings.Join(u.Components, ", ")), cell(u.Reason))
 		}
 	}
+	writePrerelease(&b, r.Prerelease)
 	return b.String()
+}
+
+// writePrerelease lists newer prerelease lines whether or not anything needs
+// review: Renovate never raises them, so this table is where they surface.
+func writePrerelease(b *strings.Builder, rows []PrereleaseRow) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n### Newer prerelease lines (%d)\n\n| Chart | Components | Current | Newer lines |\n|---|---|---|---|\n", len(rows))
+	for _, row := range rows {
+		lines := strings.Join(row.Lines, ", ")
+		if row.Problem != "" {
+			lines = "not checked: " + row.Problem
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %s |\n", cell(row.Chart), cell(strings.Join(row.Components, ", ")),
+			cell(row.Current), cell(lines))
+	}
 }
