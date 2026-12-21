@@ -93,7 +93,7 @@ func TestResumeJobWatch_ContextEndsDuringBackoff(t *testing.T) {
 				return true, &batchv1.JobList{}, nil
 			})
 
-			terminal, w, err := resumeJobWatch(tt.ctx(), client, "default", "j")
+			terminal, w, err := resumeJobWatch(tt.ctx(), client, "default", "j", "")
 			if w != nil || terminal != nil {
 				t.Fatalf("expected no watcher/terminal on ended context, got w=%v terminal=%v", w, terminal)
 			}
@@ -142,7 +142,7 @@ func TestResumeJobWatch_ListTransientRetries(t *testing.T) {
 			})
 			client.PrependWatchReactor("jobs", k8stesting.DefaultWatchReactor(watch.NewFake(), nil))
 
-			terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+			terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j", "")
 			if err != nil {
 				t.Fatalf("resumeJobWatch() error = %v, want a re-established watch", err)
 			}
@@ -194,7 +194,7 @@ func TestResumeJobWatch_ListTransientUntilDeadline(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
-			terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
+			terminal, w, err := resumeJobWatch(ctx, client, "default", "j", "")
 			if w != nil || terminal != nil {
 				t.Fatalf("expected no watcher/terminal, got w=%v terminal=%v", w, terminal)
 			}
@@ -265,7 +265,7 @@ func TestResumeJobWatch_InFlightAtDeadline(t *testing.T) {
 				tt.setup(client)
 				ctx, cancel := context.WithTimeout(t.Context(), deadline)
 				defer cancel()
-				_, _, err := resumeJobWatch(ctx, client, "default", "j")
+				_, _, err := resumeJobWatch(ctx, client, "default", "j", "")
 				assertUntilDeadlineOutage(t, err, "connection refused")
 			})
 		})
@@ -287,8 +287,31 @@ func TestResumeJobWatch_CanceledDuringOutage(t *testing.T) {
 		return true, nil, connRefused()
 	})
 
-	_, _, err := resumeJobWatch(ctx, client, "default", "j")
+	_, _, err := resumeJobWatch(ctx, client, "default", "j", "")
 	assertStructuredCode(t, err, errors.ErrCodeCanceled)
+}
+
+func TestResumeJobWatch_RefusesDifferentJobUID(t *testing.T) {
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: "observed"},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
+			{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+		}},
+	}
+	client := fake.NewClientset(job)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	terminal, watcher, err := resumeJobWatch(ctx, client, "default", "j", "applied")
+	assertStructuredCode(t, err, errors.ErrCodeConflict)
+	if terminal != nil || watcher != nil {
+		t.Fatalf("returned a different Job or watcher, got terminal=%v watcher=%v", terminal, watcher)
+	}
+
+	terminal, watcher, err = resumeJobWatch(ctx, client, "default", "j", job.UID)
+	if err != nil || terminal == nil || terminal.UID != job.UID || watcher != nil {
+		t.Fatalf("did not return the original terminal Job: terminal=%v watcher=%v err=%v", terminal, watcher, err)
+	}
 }
 
 // TestResumeJobWatch_ListFailsNonTransient covers the resync-List failure
@@ -306,7 +329,7 @@ func TestResumeJobWatch_ListFailsNonTransient(t *testing.T) {
 	// returns on the first attempt, long before it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
+	terminal, w, err := resumeJobWatch(ctx, client, "default", "j", "")
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal on List failure, got w=%v terminal=%v", w, terminal)
 	}
@@ -325,7 +348,7 @@ func TestResumeJobWatch_JobDeleted(t *testing.T) {
 		return true, &batchv1.JobList{ListMeta: metav1.ListMeta{ResourceVersion: "9"}}, nil
 	})
 
-	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j", "")
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal when Job is gone, got w=%v terminal=%v", w, terminal)
 	}
@@ -349,7 +372,7 @@ func TestResumeJobWatch_WatchFailsTransient(t *testing.T) {
 		return true, watch.NewFake(), nil
 	})
 
-	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j")
+	terminal, w, err := resumeJobWatch(context.Background(), client, "default", "j", "")
 	if err != nil {
 		t.Fatalf("resumeJobWatch() error = %v, want a re-established watch", err)
 	}
@@ -376,7 +399,7 @@ func TestResumeJobWatch_WatchFailsNonTransient(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	terminal, w, err := resumeJobWatch(ctx, client, "default", "j")
+	terminal, w, err := resumeJobWatch(ctx, client, "default", "j", "")
 	if w != nil || terminal != nil {
 		t.Fatalf("expected no watcher/terminal on Watch failure, got w=%v terminal=%v", w, terminal)
 	}
@@ -788,7 +811,7 @@ func TestResumeJobWatch_OutageBackoffGrows(t *testing.T) {
 		})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		_, _, err := resumeJobWatch(ctx, client, "default", "j")
+		_, _, err := resumeJobWatch(ctx, client, "default", "j", "")
 		assertStructuredCode(t, err, errors.ErrCodeUnavailable)
 	})
 	if got := lists.Load(); got < 2 || got > 8 {
@@ -813,7 +836,7 @@ func TestResumeJobWatch_OutageLogLevels(t *testing.T) {
 		}
 		return true, runningJobList(), nil
 	})
-	if _, _, err := resumeJobWatch(context.Background(), client, "default", "j"); err != nil {
+	if _, _, err := resumeJobWatch(context.Background(), client, "default", "j", ""); err != nil {
 		t.Fatalf("resumeJobWatch() error = %v", err)
 	}
 

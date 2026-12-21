@@ -36,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -914,6 +915,35 @@ func TestWaitForCompletionFastPath(t *testing.T) {
 
 	if err := d.WaitForCompletion(ctx, 1*time.Minute); err != nil {
 		t.Fatalf("WaitForCompletion() failed: %v", err)
+	}
+}
+
+func TestWaitForCompletionRefusesDifferentJobUID(t *testing.T) {
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "default", UID: "observed"},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
+			{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+		}},
+	}
+	for _, tc := range []struct {
+		name         string
+		uid          types.UID
+		wantConflict bool
+	}{
+		{"applied Job", job.UID, false},
+		{"different Job", "applied", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewDeployer(Config{Clientset: fake.NewClientset(job.DeepCopy()), Namespace: job.Namespace})
+			d.jobName, d.jobUID = job.Name, tc.uid
+			err := d.WaitForCompletion(t.Context(), time.Minute)
+			if !tc.wantConflict && err != nil {
+				t.Fatalf("WaitForCompletion() returned %v, want success", err)
+			}
+			if tc.wantConflict && !stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeConflict, "")) {
+				t.Fatalf("WaitForCompletion() returned %v, want conflict", err)
+			}
+		})
 	}
 }
 

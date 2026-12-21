@@ -459,7 +459,7 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 		// a resync failure retrying cannot fix), ErrCodeCanceled on operator
 		// abort, ErrCodeInternal otherwise. Propagate as-is so callers can tell an outage from a slow check.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
-		terminal, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
+		terminal, err := pod.WaitForJobTerminalWithUID(ctx, d.config.Clientset, d.config.Namespace, d.jobName, d.jobUID, waitTimeout)
 		if err == nil {
 			d.jobFailed = jobConditionTrue(terminal, batchv1.JobFailed)
 			return nil
@@ -496,7 +496,7 @@ func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart 
 		slog.Debug("failed to read Job start time after wait expired", "job", d.jobName, "error", err)
 		return time.Time{}, false
 	}
-	if job.Status.StartTime == nil {
+	if (d.jobUID != "" && job.UID != d.jobUID) || job.Status.StartTime == nil {
 		return time.Time{}, false
 	}
 	started := job.Status.StartTime.Time
