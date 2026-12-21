@@ -405,6 +405,60 @@ install_pinned_oras() {
     require_active_version oras "${version}" "$(installed_oras_version || true)" || exit 1
 }
 
+# restore_go_toolchain puts back the GOTOOLCHAIN setting that install_pinned_go
+# replaced. had_setting says whether the user's Go config held one. Go runs
+# both forms on the local toolchain, so they work while the setting names a
+# toolchain Go cannot download. A plain `go env -u GOTOOLCHAIN` would try that
+# download first.
+restore_go_toolchain() {
+    local previous="$1" had_setting="$2"
+
+    if [[ "${had_setting}" == "true" ]]; then
+        env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous}" || true
+    else
+        GOTOOLCHAIN=local go env -u GOTOOLCHAIN || true
+    fi
+}
+
+# install_pinned_go makes the Go version in $1 the Go this user runs. It writes
+# the per-user GOTOOLCHAIN setting, and Go downloads the toolchain that setting
+# names the next time it runs. A setting that names a toolchain Go cannot
+# download fails every go command the user runs, so the previous setting is put
+# back when the install fails or is interrupted.
+install_pinned_go() {
+    local version="$1" previous goenv had_setting="false" selection undo installed="unknown"
+
+    previous=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN) || return 1
+    goenv=$(GOTOOLCHAIN=local go env GOENV) || return 1
+    undo="go env -u GOTOOLCHAIN"
+    if grep -q '^GOTOOLCHAIN=' "${goenv}" 2>/dev/null; then
+        had_setting="true"
+        undo="go env -w GOTOOLCHAIN=${previous}"
+    fi
+    # "+auto" lets a module whose go.mod needs a newer Go download it, so it is
+    # added only when the previous setting already allowed that.
+    selection="go${version}"
+    if [[ "${previous}" == "auto" || "${previous}" == *"+auto" ]]; then
+        selection+="+auto"
+    fi
+
+    log_info "Installing Go ${version}. This sets GOTOOLCHAIN=${selection} for your user with 'go env -w', and every Go command you run then uses it."
+    prompt_continue || return 0
+
+    trap 'restore_go_toolchain "${previous}" "${had_setting}"; exit 1' INT TERM
+    if env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${selection}"; then
+        installed=$(installed_go_version || echo "unknown")
+    fi
+    if [[ "${installed}" != "${version}" ]]; then
+        restore_go_toolchain "${previous}" "${had_setting}"
+        trap - INT TERM
+        log_error "Go ${version} could not be installed (go reports ${installed}). Install it from https://go.dev/dl/"
+        return 1
+    fi
+    trap - INT TERM
+    log_success "Go ${version} installed. Undo with '${undo}'"
+}
+
 # oasdiff_release_asset prints the oasdiff release archive name for version.
 # macOS has one universal build, named "all" rather than by architecture.
 oasdiff_release_asset() {
@@ -745,24 +799,7 @@ if [[ "${SKIP_GO}" == "false" ]]; then
             log_success "Go ${GO_VERSION} already installed"
         else
             log_warning "Go version mismatch (current: ${CURRENT_GO}, target: ${GO_VERSION})"
-            log_info "Installing Go ${GO_VERSION} as a Go toolchain..."
-            if prompt_continue; then
-                # Go downloads the toolchain this setting names the next time
-                # it runs. The setting is per user, and "+auto" still lets a
-                # module whose go.mod needs a newer Go switch to it.
-                previous_toolchain=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)
-                if env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=go${GO_VERSION}+auto"; then
-                    CURRENT_GO=$(installed_go_version || echo "unknown")
-                fi
-                if [[ "${CURRENT_GO}" != "${GO_VERSION}" ]]; then
-                    # A setting that names a toolchain Go cannot download fails
-                    # every go command this user runs, so it is put back.
-                    env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous_toolchain}" || true
-                    log_error "Go ${GO_VERSION} could not be installed (go reports ${CURRENT_GO}). Install it from https://go.dev/dl/"
-                    exit 1
-                fi
-                log_success "Go ${GO_VERSION} installed (GOTOOLCHAIN was ${previous_toolchain})"
-            fi
+            install_pinned_go "${GO_VERSION}" || exit 1
         fi
     else
         log_warning "Go not found"
