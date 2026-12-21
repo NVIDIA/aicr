@@ -1012,8 +1012,20 @@ reinstalling the operator does not recover it, and skips namespace deletion.
 Neither the warning before the prompt nor a `--dry-run` reports any of this.
 A reinstall leaves the CRD `Terminating`: an install that waits fails, and one
 that does not loses the CRD again once its instances are gone. To finish the
-deletion, remove the finalizers of that CRD's instances yourself, once nothing
-depends on them, which touches nothing else. Or re-run cleanup without what
+deletion, first make sure nothing depends on any instance of that CRD, in any
+namespace, `--exclude-ns` ones included: the CRD's deletion removes them all.
+Then set its conversion strategy to `None` and remove its webhook in the same
+update, which the API server requires, as phase 3 does:
+
+```shell
+kubectl patch crd <name> --type merge -p '{"spec":{"conversion":{"strategy":"None","webhook":null}}}'
+```
+
+Once the API server can read the instances, it deletes each one without a
+finalizer at once and marks the rest. Remove the finalizers of the marked ones
+yourself. This touches no other CRD. Without the conversion change, an
+instance stored at a version other than the storage version cannot be read,
+so the API server deletes and marks none of them. Or re-run cleanup without what
 kept the CRD: phase 3 then sets its conversion strategy to `None` and clears
 the finalizers of its marked instances outside `--exclude-ns` namespaces. That
 run also removes what the dropped flag protected. Without `--keep-crds`, phase

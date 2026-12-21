@@ -1270,7 +1270,8 @@ func TestRunAdvisesFinishingStalledDeletionOfKeptCRD(t *testing.T) {
 		"skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone")
 	f.wantOutput(t, `level=WARN msg="kept CRD is terminating and converts through a webhook whose Service is gone, `+
 		`so deleting any namespace hangs until the CRD is gone. Reinstalling its operator does not recover it. `+
-		`Remove the finalizers of its instances, or re-run cleanup without what keeps it" `+
+		`Once nothing depends on its instances, set its conversion strategy to None and remove its webhook in one update, `+
+		`which lets the API server delete them, then remove their finalizers, or re-run cleanup without what keeps it" `+
 		`name=dynamographdeployments.nvidia.com service=dynamo-system/op`)
 	if strings.Contains(f.out.String(), "Reinstall the operator") {
 		t.Errorf("advised reinstalling the operator of a terminating CRD:\n%s", f.out.String())

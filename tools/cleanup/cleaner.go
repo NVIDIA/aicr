@@ -307,13 +307,10 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
 // treats as gone. A Service phase 1 does not delete, by deletedBy, is left to
 // the live check, and so is a CRD phase 1 deletes, since such a CRD normally
-// goes with its release. Its deletion can stall while an instance keeps the
-// finalizer of the operator phase 1 removed. Phase 1 then reports that
-// release's uninstall as failed, since helm uninstall --wait waits for the
-// CRD to be gone, and the check after phase 1 reports the stalled CRD; neither
-// this warning nor a dry run reports it. A failure
-// to list the CRDs or read a Service is left to checkConversionWebhooks, which
-// reads them again and reports it.
+// goes with its release. Neither this warning nor a dry run predicts a
+// stalled deletion of such a CRD, which checkConversionWebhooks reports after
+// phase 1. A failure to list the CRDs or read a Service is left to
+// checkConversionWebhooks, which reads them again and reports it.
 func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
 	kept, _ := c.keptCRDs(nil)
 	if kept == nil {
@@ -940,7 +937,7 @@ func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name st
 		if crd.GetDeletionTimestamp() != nil {
 			c.log.Warn("kept CRD is terminating and converts through a webhook whose Service is gone, so deleting any namespace "+
 				"hangs until the CRD is gone. Reinstalling its operator does not recover it. "+
-				"Remove the finalizers of its instances, or re-run cleanup without what keeps it",
+				"Once nothing depends on its instances, set its conversion strategy to None and remove its webhook in one update, which lets the API server delete them, then remove their finalizers, or re-run cleanup without what keeps it",
 				"name", crd.GetName(), "service", svcNS+"/"+svcName)
 			continue
 		}
