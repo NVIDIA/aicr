@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-19T07:39:22Z",
+  "generatedAt": "2026-12-21T07:35:45Z",
   "repo": "NVIDIA/aicr",
   "windowDays": 3,
-  "commit": "3f8c72df1e872dff7cd2fa2fa905ee7eecff08ae",
-  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/50460874304",
+  "commit": "295eeedff635a6bf48beddfbf74e392aee4433c2",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/50752496658",
   "summary": {
     "total": 12,
-    "pass": 9,
-    "fail": 0,
+    "pass": 7,
+    "fail": 2,
     "noRun": 0,
     "inProgress": 0,
     "optedOut": 3
@@ -16,7 +16,7 @@
     "offBranch": 0,
     "offEvent": 0,
     "stale": 0,
-    "nonNightly": 23
+    "nonNightly": 24
   },
   "lanes": [
     {
@@ -28,29 +28,12 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50450505726",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50450505726",
-        "createdAt": "2026-12-19T05:44:59Z",
+        "id": "50736999335",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50736999335",
+        "createdAt": "2026-12-21T05:40:17Z",
         "conclusion": "success"
       },
       "passed": 3,
-      "completed": 3
-    },
-    {
-      "id": "aws-h100/training",
-      "reservation": "aws-h100",
-      "cloud": "aws",
-      "service": "EKS",
-      "accelerator": "h100",
-      "intent": "training",
-      "status": "pass",
-      "lastRun": {
-        "id": "50441044476",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50441044476",
-        "createdAt": "2026-12-19T04:03:19Z",
-        "conclusion": "success"
-      },
-      "passed": 2,
       "completed": 3
     },
     {
@@ -62,26 +45,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50441054654",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50441054654",
-        "createdAt": "2026-12-19T04:03:25Z",
-        "conclusion": "success"
-      },
-      "passed": 3,
-      "completed": 3
-    },
-    {
-      "id": "azure-h100/inference",
-      "reservation": "azure-h100",
-      "cloud": "azure",
-      "service": "AKS",
-      "accelerator": "h100",
-      "intent": "inference",
-      "status": "pass",
-      "lastRun": {
-        "id": "50447637327",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50447637327",
-        "createdAt": "2026-12-19T05:13:31Z",
+        "id": "50725357906",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50725357906",
+        "createdAt": "2026-12-21T04:03:43Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -96,9 +62,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "50441045071",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50441045071",
-        "createdAt": "2026-12-19T04:03:19Z",
+        "id": "50725364795",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50725364795",
+        "createdAt": "2026-12-21T04:03:47Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -113,12 +79,12 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50447362331",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50447362331",
-        "createdAt": "2026-12-19T05:10:39Z",
+        "id": "50733085260",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50733085260",
+        "createdAt": "2026-12-21T05:09:42Z",
         "conclusion": "success"
       },
-      "passed": 2,
+      "passed": 3,
       "completed": 3
     },
     {
@@ -130,9 +96,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "50441059937",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50441059937",
-        "createdAt": "2026-12-19T04:03:28Z",
+        "id": "50725351550",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50725351550",
+        "createdAt": "2026-12-21T04:03:40Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -147,9 +113,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50443556536",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50443556536",
-        "createdAt": "2026-12-19T04:29:47Z",
+        "id": "50728784284",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50728784284",
+        "createdAt": "2026-12-21T04:32:18Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -164,12 +130,50 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "50441046250",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50441046250",
-        "createdAt": "2026-12-19T04:03:20Z",
+        "id": "50725358757",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50725358757",
+        "createdAt": "2026-12-21T04:03:44Z",
         "conclusion": "success"
       },
       "passed": 3,
+      "completed": 3
+    },
+    {
+      "id": "aws-h100/training",
+      "reservation": "aws-h100",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "fail",
+      "detail": "validate (all phases) + emit signed evidence failed",
+      "signal": "product",
+      "lastRun": {
+        "id": "50725353688",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50725353688",
+        "createdAt": "2026-12-21T04:03:41Z",
+        "conclusion": "failure"
+      },
+      "passed": 2,
+      "completed": 3
+    },
+    {
+      "id": "azure-h100/inference",
+      "reservation": "azure-h100",
+      "cloud": "azure",
+      "service": "AKS",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "fail",
+      "detail": "Build and push validator images failed",
+      "signal": "ambiguous",
+      "lastRun": {
+        "id": "50734027914",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/50734027914",
+        "createdAt": "2026-12-21T05:17:04Z",
+        "conclusion": "failure"
+      },
+      "passed": 2,
       "completed": 3
     },
     {
