@@ -1250,8 +1250,10 @@ components:
       # renovate: datasource=helm depName=nktp registryUrl=https://helm.ngc.nvidia.com/nvidia
       defaultVersion: "0.5.0"
       # The node collector is privileged. The chart's pre-install and
-      # pre-upgrade hook labels this namespace privileged, and fails when it
-      # already enforces another level.
+      # pre-upgrade hook labels this namespace privileged without
+      # --overwrite: it fails when the namespace already has another enforce
+      # label, and otherwise adds one, overriding a cluster-wide Pod Security
+      # default for this namespace.
       defaultNamespace: nktp
     # The three node agents (the daemonset collector, node-exporter, and the
     # kube-state-metrics pods DaemonSet) are absent: system-toleration

@@ -415,11 +415,13 @@ transitions:
       so a workload that fits a domain but no single node is no longer
       admitted (AICR's Topologies end at the hostname); and log keys and
       verbosity levels changed across 0.20.x, which log-based alerts may
-      match on. If you keep Workload priorities set directly with
-      WorkloadPriorityClassWatchesWorkloads off, this upgrade's controller
-      restart puts them back to the class value, as at 0.19.14; record and
-      restore them as the 0.19.14 record's record-direct-priorities and
-      reapply-direct-priorities steps describe. If your override re-enables
+      match on. Know whether, with WorkloadPriorityClassWatchesWorkloads
+      off, any Workload whose spec.priorityClassRef names a
+      WorkloadPriorityClass, other than a MultiKueue remote Workload,
+      carries a spec.priority that differs from the class value and must
+      keep it: this upgrade's controller restart puts it back to the class
+      value, as at 0.19.14. If none does, the record-direct-priorities and
+      reapply-direct-priorities steps do not apply. If your override re-enables
       ray.io/rayservice, read the 0.20.0 RayService note first.
     stepsByDeployer:
       - deployers: [helm, helmfile, terraform]
@@ -497,12 +499,70 @@ transitions:
               kueue 0.20 manages TrainJobs through the Trainer v2.3 API,
               which upstream states is not compatible with v2.2. No AICR
               recipe installs kueue beside a Trainer older than v2.3.
+          - id: record-direct-priorities
+            description: >-
+              Only if such priorities must be kept: before applying, record
+              the namespace, name, metadata.uid, spec.priorityClassRef.name
+              and spec.priority of every Workload whose spec.priorityClassRef
+              has kind WorkloadPriorityClass, whose spec.priority differs from
+              that class's value, and which does not carry the
+              kueue.x-k8s.io/multikueue-origin label, and mark the ones whose
+              priority must be kept.
+            reason: >-
+              Reconciling the class overwrites spec.priority with the class
+              value and nothing else keeps the old one, so the
+              reapply-direct-priorities step needs this record; the Workloads
+              not kept tell that step when the reset has finished. The
+              reconciler skips Workloads with the MultiKueue origin label, so
+              a remote Workload keeps its priority and needs no step.
           - id: apply
             description: >-
               Re-run install.sh (helm), helmfile apply (helmfile), or
               terraform apply on the regenerated bundle (terraform).
             reason: >-
               Moves kueue and its CRDs to 0.20.11.
+          - id: reapply-direct-priorities
+            description: >-
+              Only if such priorities must be kept: wait until no recorded
+              Workload that still has its recorded metadata.uid and
+              spec.priorityClassRef shows its recorded spec.priority, unless
+              that value is now its class's value; one moved to another class,
+              or showing any other value, was reset or changed on purpose
+              during the rollout and does not hold the wait. Then,
+              for each Workload marked to keep whose metadata.uid and
+              spec.priorityClassRef still match the record and whose
+              spec.priority equals its class value, set the recorded priority
+              again. A minute after each restore, check the Workload: one that
+              no longer has its recorded metadata.uid and
+              spec.priorityClassRef is done and left alone; one that still has
+              them and is back at its class value was reset by a retried pass
+              for its class, so set the recorded priority again; one that
+              holds is done once kueue's controller log shows no "Failed to
+              update workload priority" for its class in the last 20 minutes;
+              one showing any other value was changed on purpose and is done
+              and left alone. Check the rest again a minute later until each
+              is done. If that log line keeps naming the same Workload, the
+              wait and these checks for its class cannot finish until the
+              error it logs is fixed and kueue can update that Workload.
+            reason: >-
+              The controller reconciles every WorkloadPriorityClass when it
+              starts and puts each Workload that references one, other than a
+              MultiKueue remote Workload, back to the class value, with the
+              gate on or off. kueue reports Ready before the new pod holds the
+              leader lease, which AICR's values turn on, and a failed update
+              requeues the class for a pass that resets restored priorities
+              too, so the restore waits until every recorded Workload has left
+              its recorded value. A Workload that was not recorded never holds
+              the wait. kueue retries a failed pass after 5 milliseconds and
+              doubles the delay with each failure in a row, up to 1000
+              seconds, and logs each failure as "Failed to update workload
+              priority" with the Workload it could not update, so a class with
+              no such failure in the last 20 minutes has no retry pending.
+              Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized after kueue's reset
+              pass; one reprioritized before that pass is reset by it and gets
+              the recorded priority back.
           - id: verify-queues
             description: >-
               Check that every ClusterQueue reports Active:
@@ -589,11 +649,69 @@ transitions:
               kueue 0.20 manages TrainJobs through the Trainer v2.3 API,
               which upstream states is not compatible with v2.2. No AICR
               recipe installs kueue beside a Trainer older than v2.3.
+          - id: record-direct-priorities
+            description: >-
+              Only if such priorities must be kept: before applying, record
+              the namespace, name, metadata.uid, spec.priorityClassRef.name
+              and spec.priority of every Workload whose spec.priorityClassRef
+              has kind WorkloadPriorityClass, whose spec.priority differs from
+              that class's value, and which does not carry the
+              kueue.x-k8s.io/multikueue-origin label, and mark the ones whose
+              priority must be kept.
+            reason: >-
+              Reconciling the class overwrites spec.priority with the class
+              value and nothing else keeps the old one, so the
+              reapply-direct-priorities step needs this record; the Workloads
+              not kept tell that step when the reset has finished. The
+              reconciler skips Workloads with the MultiKueue origin label, so
+              a remote Workload keeps its priority and needs no step.
           - id: apply
             description: >-
               Sync or reconcile the kueue release.
             reason: >-
               Moves kueue and its CRDs to 0.20.11.
+          - id: reapply-direct-priorities
+            description: >-
+              Only if such priorities must be kept: wait until no recorded
+              Workload that still has its recorded metadata.uid and
+              spec.priorityClassRef shows its recorded spec.priority, unless
+              that value is now its class's value; one moved to another class,
+              or showing any other value, was reset or changed on purpose
+              during the rollout and does not hold the wait. Then,
+              for each Workload marked to keep whose metadata.uid and
+              spec.priorityClassRef still match the record and whose
+              spec.priority equals its class value, set the recorded priority
+              again. A minute after each restore, check the Workload: one that
+              no longer has its recorded metadata.uid and
+              spec.priorityClassRef is done and left alone; one that still has
+              them and is back at its class value was reset by a retried pass
+              for its class, so set the recorded priority again; one that
+              holds is done once kueue's controller log shows no "Failed to
+              update workload priority" for its class in the last 20 minutes;
+              one showing any other value was changed on purpose and is done
+              and left alone. Check the rest again a minute later until each
+              is done. If that log line keeps naming the same Workload, the
+              wait and these checks for its class cannot finish until the
+              error it logs is fixed and kueue can update that Workload.
+            reason: >-
+              The controller reconciles every WorkloadPriorityClass when it
+              starts and puts each Workload that references one, other than a
+              MultiKueue remote Workload, back to the class value, with the
+              gate on or off. kueue reports Ready before the new pod holds the
+              leader lease, which AICR's values turn on, and a failed update
+              requeues the class for a pass that resets restored priorities
+              too, so the restore waits until every recorded Workload has left
+              its recorded value. A Workload that was not recorded never holds
+              the wait. kueue retries a failed pass after 5 milliseconds and
+              doubles the delay with each failure in a row, up to 1000
+              seconds, and logs each failure as "Failed to update workload
+              priority" with the Workload it could not update, so a class with
+              no such failure in the last 20 minutes has no retry pending.
+              Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized after kueue's reset
+              pass; one reprioritized before that pass is reset by it and gets
+              the recorded priority back.
           - id: verify-queues
             description: >-
               Check that every ClusterQueue reports Active:

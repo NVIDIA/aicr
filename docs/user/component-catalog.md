@@ -3053,10 +3053,12 @@ Every stock recipe installs it except `ocp` and
   hosts and CoreWeave's own exporter use 9100.
 - Before each install and upgrade, a chart hook Job labels its namespace
   `pod-security.kubernetes.io/enforce=privileged`, which the node collector
-  needs. If the namespace already enforces another level, the Job fails and
-  blocks the install or upgrade, so first change the platform policy that sets
-  that label. On Talos, the `os-talos` mixin installs it in `privileged-nktp`,
-  which already carries the label.
+  needs. It does not overwrite: if the namespace already has another
+  `enforce` label, the Job fails and blocks the install or upgrade, so first
+  change the platform policy that sets that label. If the namespace has no
+  `enforce` label, the Job adds one, which overrides a cluster-wide Pod
+  Security default for that namespace. On Talos, the `os-talos` mixin
+  installs it in `privileged-nktp`, which already carries the label.
 
 Its bundled backend, `otel-lgtm`, is for evaluation only: one pod with every
 signal on `emptyDir`, anonymous Grafana Admin, and no alerting. NKTP collects
@@ -4834,7 +4836,7 @@ worth doing, but it is not the control that keeps it away from your Secrets.
 The consequence for you is that **only Gateways in the listed namespaces are
 provisioned**. A Gateway elsewhere is accepted by the API server but never gets
 an address — the controller cannot create its Deployment or Service there. The
-Gateway reports it: v1.7.0 sets `Programmed=False` with reason
+Gateway reports it: v1.8.1 sets `Programmed=False` with reason
 `DeploymentFailed` when those writes are denied, so
 `kubectl get gateway <name> -n <ns> -o yaml` shows the cause in `status.conditions`,
 with matching `forbidden` errors in the controller log. This is

@@ -62,6 +62,9 @@ transitions:
       values and creates no such issuer, so a default install needs only the
       apply.
     precondition: >-
+      The cluster runs Kubernetes 1.33 or later (OpenShift 4.20 or later):
+      cert-manager 1.21 drops support for Kubernetes 1.32, which 1.20 still
+      supports.
       Know whether your values set any of the three removed prometheus
       values, whether any Issuer or ClusterIssuer sets serviceAccountRef.name
       to cert-manager, the controller ServiceAccount in the cert-manager
@@ -124,6 +127,7 @@ transitions:
     references:
       - https://cert-manager.io/docs/releases/upgrading/upgrading-1.20-1.21/
       - https://cert-manager.io/docs/installation/upgrade/
+      - https://cert-manager.io/docs/releases/
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.0
   - from: ">=1.21.0 <1.21.4"
     to: "1.21.4"
@@ -150,4 +154,5 @@ transitions:
     references:
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.1
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.2
+      - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.3
       - https://github.com/cert-manager/cert-manager/releases/tag/v1.21.4

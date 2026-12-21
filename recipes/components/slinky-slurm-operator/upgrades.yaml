@@ -147,10 +147,13 @@ transitions:
       The restapi pod is replaced, because slurmrestd's listen address
       changes. When a worker pod terminates, the default preStop now marks
       its Slurm node DOWN without draining it and keeps any reason the node
-      already has, so scripts keyed on the DRAIN state or on the
-      'slurm-operator: Pod is terminating' reason see a different state.
-      Worker pods get the new preStop when they are next replaced, as the
-      slinky-slurm chart move does. Nothing to change on upgrade.
+      already has. Worker pods get the new preStop when they are next
+      replaced, as the slinky-slurm chart move does. Nothing to change on
+      upgrade.
+    precondition: >-
+      Check any script or alert that expects a terminating worker's Slurm
+      node to be in DRAIN state or to carry the reason 'slurm-operator: Pod
+      is terminating'.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.6/CHANGELOG/CHANGELOG-1.2.md
       - https://github.com/SlinkyProject/slurm-operator/compare/v1.2.5...v1.2.6

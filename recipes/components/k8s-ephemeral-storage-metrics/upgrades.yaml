@@ -66,11 +66,13 @@ transitions:
       ephemeral_storage_container_volume_limit_percentage, both enabled in
       AICR's values, now read about 2.3% lower than before and can exceed 100
       for a container over its limit, because the exporter dropped an extra
-      1.024 factor and its cap at 100. NKTP, where it is installed, collects
-      both through the exporter's ServiceMonitor, so a dashboard or alert
-      built on them may need a new threshold. client-go's log lines, which
-      were plain text, are now JSON like the rest of the exporter's output.
+      1.024 factor and its cap at 100. client-go's log lines, which were
+      plain text, are now JSON like the rest of the exporter's output.
       Nothing to change on upgrade.
+    precondition: >-
+      Check any dashboard or alert built on the two percentage metrics,
+      which NKTP collects through the exporter's ServiceMonitor where it is
+      installed, for a threshold that needs moving.
     references:
       - https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics/releases/tag/1.21.4
       - https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics/releases/tag/1.21.5
