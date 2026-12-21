@@ -221,20 +221,7 @@ func TestNoFileReadsTheRemovedToolPins(t *testing.T) {
 
 	const self = "tests/architecture/tool_pins_test.go"
 
-	// -z because a path may contain anything but NUL; the default listing
-	// quotes such paths instead, which would not resolve as a filename.
-	cmd := exec.Command("git", "-C", root, "ls-files", "--cached", "--others",
-		"--exclude-standard", "-z")
-	cmd.Env = gitScanEnv(t)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		// Without stderr this reports only "exit status 128", which is the
-		// same for a missing git, a non-repository, and a permission error.
-		t.Fatalf("git ls-files in %s: %v: %s", root, err, strings.TrimSpace(stderr.String()))
-	}
-	paths := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	paths := gitListFiles(t, root, "--cached", "--others", "--exclude-standard")
 
 	scanned := 0
 	for _, rel := range paths {
