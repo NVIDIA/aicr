@@ -48,8 +48,9 @@ enablePrometheus: true
 # reserved `pods` resource name, stricter validation of directly-authored TAS
 # Workloads, and the ten feature gates, checked against 0.19.6, that an
 # override disabling TAS now has to set together) or a 0.19.x install (v1beta1
-# no longer served, removed and newly dependent feature gates): see "Upgrade
-# Notes" > kueue in docs/user/component-catalog.md.
+# no longer served, removed and newly dependent feature gates, the reserved
+# `pods` name now refused by default): see "Upgrade Notes" > kueue in
+# docs/user/component-catalog.md.
 #
 # MAINTENANCE: this is a string blob (Helm does not merge it). On every
 # chart version bump, re-diff against

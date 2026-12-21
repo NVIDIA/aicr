@@ -407,6 +407,9 @@ transitions:
       `kubectl get configmap kueue-manager-config -n kueue-system -o jsonpath='{.data.controller_manager_config\.yaml}'`
       for a featureGates block. If neither sets gates, the
       remove-retired-gates and disable-dependent-gates steps do not apply.
+      Know whether the override names pods in resources.transformations or
+      resources.deviceClassMappings; if not, the rename-reserved-pods step
+      does not apply.
       These need no step but change behavior: a WorkloadPriorityClass named
       default, if you created one, is now given to workloads that name no
       priority class; an unadmitted Workload's QuotaReserved condition
@@ -490,6 +493,18 @@ transitions:
               AdmissionFairSharingAnchorAtQuotaReservation are new in 0.20;
               a bundle before 0.20 rejects them as unrecognized feature
               gates.
+          - id: rename-reserved-pods
+            description: >-
+              Only if the override's managerConfig.controllerManagerConfigYaml
+              uses pods as a resources.transformations input, multiplyBy or
+              outputs key, or as a resources.deviceClassMappings name: rename
+              it to a qualified name such as example.com/pods, change the
+              ClusterQueue nominalQuota entries keyed on it to match, and
+              regenerate the 0.20.11 bundle with that override.
+            reason: >-
+              0.20 turns ReservedResourceNameValidation on by default, so the
+              controller refuses a configuration that uses the reserved name
+              and does not start. 0.19 left the gate off and accepted it.
           - id: upgrade-trainer
             description: >-
               Only if a Kubeflow Trainer older than v2.3 runs in the
@@ -640,6 +655,18 @@ transitions:
               AdmissionFairSharingAnchorAtQuotaReservation are new in 0.20;
               committed ahead of the bump, a 0.19.x controller rejects them
               as unrecognized feature gates.
+          - id: rename-reserved-pods
+            description: >-
+              Only if the override's managerConfig.controllerManagerConfigYaml
+              uses pods as a resources.transformations input, multiplyBy or
+              outputs key, or as a resources.deviceClassMappings name: rename
+              it to a qualified name such as example.com/pods, and change the
+              ClusterQueue nominalQuota entries keyed on it to match, in the
+              same commit that moves the kueue release to 0.20.11.
+            reason: >-
+              0.20 turns ReservedResourceNameValidation on by default, so the
+              controller refuses a configuration that uses the reserved name
+              and does not start. 0.19 left the gate off and accepted it.
           - id: upgrade-trainer
             description: >-
               Only if a Kubeflow Trainer older than v2.3 runs in the

@@ -166,7 +166,8 @@ transitions:
       blocks the upgrade, and the values schema rejects
       namespace.labeling.enabled. The node collector's log and kubelet
       receivers and every exporter to the gateways moved behind blueprints, so
-      overrides of the old keys are ignored or fail Collector validation.
+      overrides of the old keys are ignored or fail Collector validation, and
+      custom redaction/basic_v1 patterns stop applying before export.
     stepsByDeployer:
       - deployers: [helmfile, terraform, fleet]
         steps:
@@ -204,12 +205,20 @@ transitions:
               logs/operator and logs/targetallocator pipelines, its
               otlp_grpc/logs, otlp_grpc/metrics and otlp_grpc/traces
               exporters, and the otlp_grpc exporter of large_target_metrics,
-              nodeless_metrics and cluster_events.
+              nodeless_metrics and cluster_events. Move custom
+              redaction/basic_v1 patterns to the otlp_gateway blueprint's
+              blocked_key_patterns and blocked_values parameters; for other
+              custom redaction settings, define a redaction processor with all
+              of its settings and add it to the gateway pipelines' processor
+              lists. Remove redaction/basic_v1 from processor lists you
+              replaced for those pipelines.
             reason: >-
               The default pipelines no longer list those components, so an
               override of a receiver or pipeline is ignored, and a leftover
               exporter override defines an exporter with no endpoint, which
-              fails Collector validation.
+              fails Collector validation. The blueprint runs its own
+              redaction/basic_v1, so an override of the Collector's one no
+              longer applies and its patterns stop redacting.
           - &nktp050Mirror
             id: mirror-kubectl-images
             description: >-

@@ -3181,7 +3181,8 @@ retiring NKTP, delete them after uninstall:
 
 ```shell
 NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
-SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,app.kubernetes.io/instance=nktp,nktp.nvidia.io/release-namespace=${NAMESPACE}"
+# No release-name term: Flux names the release nktp-nktp, the other deployers nktp.
+SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-namespace=${NAMESPACE}"
 
 kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
 kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
@@ -5044,7 +5045,8 @@ still name. 0.21 is not taken yet; it removes `v1beta1` from the CRDs entirely.
 A default install needs nothing. AICR's own Kueue objects are `v1beta2`, Kueue
 first installed by AICR has only ever stored `v1beta2`, and AICR sets no
 feature gates. The rest applies if you author Kueue objects or clients
-yourself, or set feature gates through an override on the `kueue` component.
+yourself, or set feature gates or resource mappings through an override on the
+`kueue` component.
 
 **`kueue.x-k8s.io/v1beta1` is no longer served.** The CRDs still list it with
 `served: false`, so a manifest, script or client that reads or writes it gets
@@ -5087,6 +5089,13 @@ the last four gates pass when turned off alone at 0.19.14 and fail at 0.20.11.
 `AdmissionFairSharingAnchorAtQuotaReservation` are new in 0.20 and 0.19.14
 rejects them as unrecognized, so make these changes in the same change that
 moves Kueue to 0.20.11, not ahead of it.
+
+**A resource named `pods` now stops the controller.** 0.20 turns the
+`ReservedResourceNameValidation` gate on by default, so a `pods` entry in
+`resources.transformations` or `resources.deviceClassMappings`, which 0.19
+accepted with the gate off, stops the controller from starting. Find and rename
+it, with its ClusterQueue quota, as
+[0.18.x to 0.19.x](#kueue-018x-to-019x) describes.
 
 **Defaults that change behavior.** A workload that names no priority class now
 gets the WorkloadPriorityClass named `default`, if you created one; AICR ships
