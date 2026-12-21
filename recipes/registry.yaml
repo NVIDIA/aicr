@@ -1406,7 +1406,7 @@ components:
       defaultRepository: oci://ghcr.io/kai-scheduler/kai-scheduler
       defaultChart: kai-scheduler
       # renovate: datasource=docker depName=ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler
-      defaultVersion: v0.18.8
+      defaultVersion: v0.18.11
       defaultNamespace: kai-scheduler
     nodeScheduling:
       system:

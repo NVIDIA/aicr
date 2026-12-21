@@ -130,3 +130,25 @@ transitions:
     references:
       - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.0
       - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.8
+  - from: ">=0.18.8 <0.18.11"
+    to: "0.18.11"
+    verdict: safe
+    verifiedBy: >-
+      Upstream release notes v0.18.9, v0.18.10 and v0.18.11
+      (kai-scheduler/KAI-Scheduler), which list fixes on the v0.18 LTS line
+      and no action required. The v0.18.11 chart's values.yaml is
+      byte-identical to v0.18.8 (diff of the two pulled charts); in crds/,
+      only the Topology CRD changes, dropping one CEL rule, which relaxes
+      validation. helm template with AICR's values.yaml and
+      values-mk8s-b300.yaml differs only in image tags and in events create
+      and patch added to the podgroupcontroller and queuecontroller
+      ClusterRoles.
+    summary: >-
+      Patch releases on the v0.18 LTS line; values are unchanged and the
+      CRDs only relax one Topology validation rule. Nothing to change on
+      upgrade.
+    references:
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.9
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.10
+      - https://github.com/kai-scheduler/KAI-Scheduler/releases/tag/v0.18.11
+      - https://github.com/kai-scheduler/KAI-Scheduler/blob/main/SUPPORT.md
