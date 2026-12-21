@@ -393,6 +393,18 @@ install_pinned_yq() {
     require_active_version yq "${version}" "${got}"
 }
 
+# install_pinned_oras installs the oras release for this OS at the version in
+# $1. It returns non-zero when the release cannot be reached, and exits when
+# another oras earlier on PATH still runs.
+install_pinned_oras() {
+    local version="${1#v}" release
+    release="https://github.com/oras-project/oras/releases/download/v${version}"
+    install_release_binary "${release}/oras_${version}_${OS}_${GO_ARCH}.tar.gz" \
+        "manifest:${release}/oras_${version}_checksums.txt" \
+        oras "oras ${version} for ${OS} ${GO_ARCH}" || return 1
+    require_active_version oras "${version}" "$(installed_oras_version || true)" || exit 1
+}
+
 # oasdiff_release_asset prints the oasdiff release archive name for version.
 # macOS has one universal build, named "all" rather than by architecture.
 oasdiff_release_asset() {
@@ -1086,12 +1098,7 @@ if [[ "${SKIP_TOOLS}" == "false" ]]; then
     else
         log_info "Installing oras ${ORAS_VERSION}..."
         if prompt_continue; then
-            ORAS_VER="${ORAS_VERSION#v}"
-            ORAS_RELEASE="https://github.com/oras-project/oras/releases/download/v${ORAS_VER}"
-            if install_release_binary "${ORAS_RELEASE}/oras_${ORAS_VER}_${OS}_${GO_ARCH}.tar.gz" \
-                "manifest:${ORAS_RELEASE}/oras_${ORAS_VER}_checksums.txt" \
-                oras "oras ${ORAS_VERSION} for ${OS} ${GO_ARCH}"; then
-                require_active_version oras "${ORAS_VER}" "$(installed_oras_version || true)" || exit 1
+            if install_pinned_oras "${ORAS_VERSION}"; then
                 log_success "oras installed"
             else
                 log_error "Failed to install oras. Please install manually."

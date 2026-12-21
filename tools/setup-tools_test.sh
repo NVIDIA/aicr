@@ -756,6 +756,65 @@ if grep -q '^INSTALL' <<< "${output}"; then
 fi
 echo "Pinned yq: installs the pinned asset against checksums-bsd; fails when the download fails, when shadowed on PATH, or when unpinned"
 
+# Homebrew installs its latest oras, not the pin, and `make tools-check`
+# requires the exact version. macOS therefore downloads the pinned release, and
+# an oras earlier on PATH that shadows it must fail the install.
+run_install_pinned_oras() {
+    local os="$1" active_version="$2"
+    (
+        export SETUP_TOOLS_SOURCE_ONLY="true"
+        # shellcheck source=tools/setup-tools
+        source "${SETUP_TOOLS}"
+
+        scratch=$(mktemp -d)
+        trap 'rm -rf "${scratch}"' EXIT
+        OS="${os}"
+        GO_ARCH="arm64"
+        mkdir "${scratch}/bin"
+        printf '#!/usr/bin/env bash\necho "Version:        %s"\n' "${active_version}" > "${scratch}/bin/oras"
+        chmod +x "${scratch}/bin/oras"
+        PATH="${scratch}/bin:${PATH}"
+        install_release_binary() { echo "INSTALL $*"; }
+
+        rc=0
+        install_pinned_oras "v7.6.5" || rc=$?
+        exit "${rc}"
+    ) 2>&1
+}
+
+oras_release="https://github.com/oras-project/oras/releases/download/v7.6.5"
+if ! output=$(run_install_pinned_oras darwin "7.6.5"); then
+    echo "FAIL: install_pinned_oras failed although the pinned oras is the one on PATH" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if ! grep -qxF "INSTALL ${oras_release}/oras_7.6.5_darwin_arm64.tar.gz manifest:${oras_release}/oras_7.6.5_checksums.txt oras oras 7.6.5 for darwin arm64" <<< "${output}"; then
+    echo "FAIL: install_pinned_oras did not install the pinned macOS asset against the release checksums" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if output=$(run_install_pinned_oras darwin "7.6.4"); then
+    echo "FAIL: an oras 7.6.4 ahead of the pinned 7.6.5 on PATH did not fail install_pinned_oras" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if ! grep -q '7.6.4' <<< "${output}"; then
+    echo "FAIL: the shadowing error does not name the oras that runs (7.6.4)" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+# Calling install_pinned_oras directly proves nothing if setup-tools stops
+# calling it, or calls Homebrew first.
+if ! grep -qE '^[[:space:]]+if install_pinned_oras "\$\{ORAS_VERSION\}"; then$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer installs oras with install_pinned_oras" >&2
+    exit 1
+fi
+if grep -nE '^[^#]*brew install oras' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools installs oras with Homebrew, which gives the latest release, not the pin" >&2
+    exit 1
+fi
+echo "Pinned oras: installs the pinned macOS asset against the release checksums; fails when shadowed on PATH"
+
 # A Linux oasdiff archive installs on macOS without error, then fails every run
 # with "exec format error". CI runs only on Linux, so this is the only guard.
 oasdiff_asset_for() {
