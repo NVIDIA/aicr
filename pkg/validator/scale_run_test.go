@@ -25,10 +25,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -919,14 +921,22 @@ func TestRequireScaleRecord(t *testing.T) {
 		exit          int32
 		fromContainer bool
 		emitted       bool
+		conditions    int
+		declared      int
 		wantExit      int32
 	}{
-		{"a pass with no record is withheld", 0, true, false, -1},
-		{"a pass with a record stands", 0, true, true, 0},
-		{"a failure with no record keeps its own reason", 1, true, false, 1},
-		{"a skip with no record stays a skip", 2, true, false, 2},
-		{"a withheld verdict is not re-withheld", -1, true, false, -1},
-		{"a result that never reached a container is left alone", 0, false, false, 0},
+		{"a pass with no record is withheld", 0, true, false, 0, 0, -1},
+		{"a pass with a record stands", 0, true, true, 2, 2, 0},
+		{"a failure with no record keeps its own reason", 1, true, false, 0, 0, 1},
+		{"a skip with no record stays a skip", 2, true, false, 0, 0, 2},
+		{"a withheld verdict is not re-withheld", -1, true, false, 0, 0, -1},
+		{"a result that never reached a container is left alone", 0, false, false, 0, 0, 0},
+		// A well-formed sentinel carrying {} decodes to a record that
+		// exists and says nothing. Crediting it would make the emptiest
+		// possible claim the easiest one to pass with.
+		{"a pass whose record evaluated nothing is withheld", 0, true, true, 0, 2, -1},
+		{"a pass whose record is short of a condition is withheld", 0, true, true, 1, 2, -1},
+		{"a scenario declaring no condition is not held to one", 0, true, true, 0, 0, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -936,7 +946,12 @@ func TestRequireScaleRecord(t *testing.T) {
 				FromContainer:  tt.fromContainer,
 				TerminationMsg: own,
 			}
-			requireScaleRecord(result, tt.emitted)
+			if tt.emitted {
+				result.Scale = &ctrf.ScaleResult{
+					Conditions: make([]ctrf.ScaleConditionResult, tt.conditions),
+				}
+			}
+			requireScaleRecord(result, tt.emitted, tt.declared)
 			if result.ExitCode != tt.wantExit {
 				t.Errorf("exit code = %d, want %d", result.ExitCode, tt.wantExit)
 			}
@@ -1051,5 +1066,54 @@ func TestAwaitRunnerGoneDoesNotInheritTheCallersCancellation(t *testing.T) {
 	if !awaitRunnerGone(dead, deployer, s.entry.Name) {
 		t.Error("the wait reported the runner still terminating, " +
 			"when it only inherited the caller's cancellation")
+	}
+}
+
+// TestReclaimScaleLoadNeedsALiveBudget is why the interrupted path takes a
+// fresh one. awaitRunnerGone waits for the runner's whole termination grace,
+// which outlasts a detached cleanup budget, and it waits in wall time: the
+// context the caller passed it is spent by the time it returns. A reclaim
+// handed that context lists nothing, deletes nothing and reports the state
+// it cannot read — leaving an interrupted destructive run's load standing,
+// which is the one outcome that path exists to prevent.
+func TestReclaimScaleLoadNeedsALiveBudget(t *testing.T) {
+	const (
+		runID = "20260101-000000-abcdef0123456789"
+		check = "ok"
+		token = "token-0123456789"
+	)
+	owned := v1.ScaleLoadNamespace(runID, check, 0)
+
+	for _, tt := range []struct {
+		name        string
+		spent       bool
+		wantCleanup string
+		wantDeleted bool
+	}{
+		{"a live budget reclaims", false, ctrf.ScaleCleanupClean, true},
+		{"a spent one cannot", true, ctrf.ScaleCleanupUnreadable, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := fake.NewSimpleClientset(scaleLoadNamespace(owned, runID, token, check, nil))
+			v := scaleValidator(t, WithRunID(runID))
+			builder := ctrf.NewBuilder("aicr", "test", string(PhaseScale))
+			builder.AddResult(&ctrf.ValidatorResult{Name: check, Phase: string(PhaseScale)})
+
+			ctx := t.Context()
+			if tt.spent {
+				spent, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+				ctx = spent
+			}
+			v.reclaimScaleLoad(ctx, cs, builder, check)
+
+			if got := builder.Build().Results.Tests[0].Scale.Cleanup; got != tt.wantCleanup {
+				t.Errorf("cleanup = %q, want %q", got, tt.wantCleanup)
+			}
+			_, err := cs.CoreV1().Namespaces().Get(t.Context(), owned, metav1.GetOptions{})
+			if deleted := apierrors.IsNotFound(err); deleted != tt.wantDeleted {
+				t.Errorf("namespace deleted = %v, want %v (get error %v)", deleted, tt.wantDeleted, err)
+			}
+		})
 	}
 }

@@ -924,9 +924,9 @@ that carries its inputs:
   `inference-perf` on the `dynamo-router` path, which reads no gateway
   (`v1.InferencePerfReadsInferenceGateway`).
 
-Version 4 is not in that list: it carries `catalog.scaleScenarios`, which no
+Version 5 is not in that list: it carries `catalog.scaleScenarios`, which no
 `validators:` check reads. The scale runner reads it through
-`v1.RequireScaleScenario`, which rejects an input below version 4 rather
+`v1.RequireScaleScenario`, which rejects an input below version 5 rather
 than falling back to a scenario built into the image — there is none.
 
 The caller derives these in `pkg/validator/derive`, reading values and
