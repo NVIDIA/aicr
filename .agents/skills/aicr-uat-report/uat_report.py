@@ -59,9 +59,11 @@ SERVICE = {"aws": "EKS", "gcp": "GKE", "azure": "AKS", "kind": "Kind"}
 
 # Current title: "UAT <reservation> <intent> @ <version|main>[ #key]"
 NEW_TITLE = re.compile(r"^UAT (\S+) (training|inference) @ (\S+)")
+
+
 # The nightly batch's one retry of a failed main cell (#4552) carries the key
-# "<run>-<attempt>-<reservation>-retry-<cell>". A pass on it is a flake, never
-# a clean pass.
+# "<run>-<attempt>-<reservation>-retry-<cell>". A pass on it is never a clean
+# pass, and it is a flake only on the first run's commit (retry_verdict).
 def is_retry(title, reservation):
     """Return True if the title is the nightly batch's retry of a reservation's cell."""
     return re.search(r"#\S*-" + re.escape(reservation) + r"-retry-\d+$", title) is not None
