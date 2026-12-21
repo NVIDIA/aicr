@@ -38,19 +38,26 @@ set -euo pipefail
 FIXTURES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="${WORK:-/tmp/aicr-scale-lane}"
 
-# Several assertions grep slog.Info records out of the run's own output, so
-# the lane pins the level rather than inherit whatever the runner exports: at
-# warn a correct run prints none of them and the lane reports that the
-# disruption never happened.
-export AICR_LOG_LEVEL="${AICR_LOG_LEVEL:-info}"
+# Several assertions grep slog records out of the run's own output as
+# key=value text, so the lane pins the two variables that choose the handler
+# rather than inherit whatever the runner exports. AICR_LOG_JSON renders the
+# same records as JSON (pkg/cli/root.go Before), and "operation":"restart"
+# does not contain the operation=restart those assertions look for; AICR_DEBUG
+# switches handlers too. Not AICR_LOG_LEVEL: the CLI does not read it -- it
+# derives the level from --debug alone -- so exporting it pins nothing.
+export AICR_LOG_JSON=false
+export AICR_DEBUG=false
 
 # The PID of the background `aicr validate` a case currently has in flight,
 # empty between cases. Three cases launch a run and then assert against the
 # cluster, and an assertion that fails in between would leave that run
 # writing to the cluster for the rest of the lane -- every later case
 # asserts cluster-wide, so the interference would land somewhere else
-# entirely. The EXIT trap below ends it. EXIT, not RETURN: RETURN does not
-# fire on the exit() that fail() performs.
+# entirely. The trap below ends it. EXIT, not RETURN: RETURN does not fire on
+# the exit() that fail() performs. INT and TERM as well as EXIT, because bash
+# does not run an EXIT trap when it dies on an untrapped signal -- which is
+# what a cancelled job and an expired step timeout send, and those are
+# precisely the paths that would leave a run writing to the cluster.
 BACKGROUND_RUN_PID=""
 
 reap_background_run() {
@@ -59,7 +66,7 @@ reap_background_run() {
     wait "${BACKGROUND_RUN_PID}" 2>/dev/null || true
     BACKGROUND_RUN_PID=""
 }
-trap reap_background_run EXIT
+trap reap_background_run EXIT INT TERM
 
 # The --data overlay. Only validators/catalog.yaml lives under it, so the
 # layered provider sees exactly the scale entries and nothing else.
@@ -325,7 +332,7 @@ cmd_case1() {
     BACKGROUND_RUN_PID="${pid}"
 
     local load_ns=""
-    if wait_for "the generated load namespace" 300 run_alive_and_load_exists "${pid}"; then
+    if wait_for "the generated load, scheduled" 300 run_alive_and_load_scheduled "${pid}"; then
         load_ns="$(load_namespaces | awk 'NR==1')"
         # Immediately, before the churn check finishes and the pod's deferred
         # cleanup deletes the namespace out from under the read.
@@ -355,9 +362,11 @@ cmd_case1() {
     # unique, so this selects exactly this scenario's pod.
     local runner_node want_node pod_count
     want_node="$(cat "${WORK}/runner-node")"
-    # Failed and terminating pods are filtered out: a single Job backoff
-    # retry would otherwise leave two pods and fail the count, and
-    # .items[0] would be whichever the apiserver listed first.
+    # Failed and terminating pods are filtered out so .items[0] is not
+    # whichever the apiserver listed first. Not for a backoff retry: the
+    # scale Job sets BackoffLimit 0 (v1/job_plan.go), so there is never a
+    # second attempt -- a pod left over from an earlier case is the shape
+    # this guards against.
     local runner_json="${WORK}/case1-runner-pods.json"
     kubectl get pods --all-namespaces -l "${RUNNER_POD_SELECTOR}" -o json >"${runner_json}"
     jq '[.items[] | select(.status.phase != "Failed" and .metadata.deletionTimestamp == null)]' \
@@ -376,12 +385,16 @@ cmd_case1() {
 
     local kwok_nodes
     kwok_nodes="$(kubectl get nodes -l type=kwok -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)"
-    local node
+    # Read into a variable first: a process substitution hides its
+    # producer's exit status, so a jq that failed here would yield zero
+    # iterations and pass this assertion without evaluating anything.
+    local node load_nodes
+    load_nodes="$(jq -r '.items[].spec.nodeName // ""' "${load_json}")"
     while IFS= read -r node; do
         [[ -n "${node}" ]] || fail "a load pod has no node assigned"
         grep -qxF "${node}" <<<"${kwok_nodes}" ||
             fail "a load pod landed on ${node}, which is not a KWOK node"
-    done < <(jq -r '.items[].spec.nodeName // ""' "${load_json}")
+    done <<<"${load_nodes}"
 
     # (c) The runner's selector never reached the load. Both directions:
     #     no load pod carries the selector key, and no load pod carries the
@@ -401,7 +414,29 @@ cmd_case1() {
         fail "cannot read ${load_json} to check the runner affinity did not reach the load"
     ((leaked_affinity == 0)) ||
         fail "${leaked_affinity} load pod(s) carry a required node affinity; the runner constraint reached the load"
-    note "case 1 passed (runner on ${want_node}, ${load_count} load pod(s) in ${load_ns})"
+    # (d) The disruption was observed, not merely issued. This is the only
+    #     end-to-end proof the replacement observer works against a real
+    #     apiserver: a pass condition cannot supply it, because none of them
+    #     reads the replacement record.
+    local action_count issued replacement_count replacement_complete
+    action_count="$(ctrf "${report}" "${test_path} | .scale.actions | length")"
+    ((action_count == 1)) ||
+        fail "the record carries ${action_count} action(s), want the 1 the scenario declares"
+    # ctrf fails on an absent or null value, which is what an action the
+    # apiserver never accepted carries here.
+    issued="$(ctrf "${report}" "${test_path} | .scale.actions[0].issuedAt")"
+    note "the restart was accepted at ${issued}"
+    # Absent, not zero, when nothing watched -- so this distinguishes "the
+    # observer never started" from "it ran and saw no replacement".
+    replacement_count="$(ctrf "${report}" "${test_path} | .scale.actions[0].replacement.count")"
+    ((replacement_count >= 1)) ||
+        fail "the restart observed ${replacement_count} replacement pod(s); the rollout replaced nothing"
+    replacement_complete="$(ctrf "${report}" "${test_path} | .scale.actions[0].replacement.complete")"
+    [[ "${replacement_complete}" == "true" ]] ||
+        fail "the replacement observation is incomplete, so its count is only a lower bound"
+
+    note "case 1 passed (runner on ${want_node}, ${load_count} load pod(s) in ${load_ns}," \
+        "${replacement_count} replacement pod(s) observed)"
 }
 
 # Case 3 — the scale phase runs snapshot-free.
@@ -567,7 +602,11 @@ cmd_case4() {
     # Checked before the rest: "not passed" and "clean" are both true of a run
     # that never got anywhere, so without this the case would be green for a
     # scenario that was never cut short. unknown is admitted because a run
-    # interrupted during capture legitimately cannot classify itself.
+    # interrupted during capture legitimately cannot classify itself -- but
+    # it is also what a run interrupted in PREFLIGHT reports, so on its own
+    # it would readmit the very case this check excludes. What rules that
+    # out is the wait above: the load namespace existed before the signal,
+    # which only a runner that reached the cluster creates.
     execution="$(ctrf "${out}" "${test_path} | .scale.execution")"
     case "${execution}" in
         started | unknown) ;;
@@ -677,8 +716,12 @@ cmd_case5() {
     # Decoy 2 is the one that tests the predicate itself.
     local decoy_unlabeled
     decoy_unlabeled="aicr-scale-$(printf '%s' "${run_id}" | sha256sum | cut -c1-8)-dead"
-    # A perfectly shaped name for this run, right down to the run suffix and a
-    # four-hex check hash -- and no labels. Guard against the vanishingly
+    # A name of the right family -- the aicr-scale- prefix and a trailing
+    # segment -- and no labels. Not the real shape: a load namespace is
+    # aicr-scale-<WorkloadNamespaceSuffix(runID)>-<4 hex> (v1/scale_load.go),
+    # and neither middle nor trailing segment here matches that. It does not
+    # need to: an unlabeled namespace is refused before its name is read.
+    # Guard against the vanishingly
     # unlikely case where "dead" IS this check's hash: the decoy must be a
     # namespace the sweep would otherwise be entitled to delete, not the one it
     # is required to delete.
@@ -786,16 +829,36 @@ load_namespace_exists() {
     [[ -n "$(load_namespaces | awk 'NR==1')" ]]
 }
 
-# run_alive_and_load_exists is load_namespace_exists for a wait that must not
-# outlive the run it is waiting on. A run that died early — a bad image, a
-# preflight rejection — can never create the load, and waiting the full
+# load_pods_scheduled waits for what the assertions actually read, not for
+# the namespace that precedes it. The ownership labels are on the namespace,
+# which the runner creates before it generates anything into it, so a wait on
+# the namespace alone returns in the gap before the four load pods exist or
+# are bound — and the caller then snapshots an empty list and fails a correct
+# run for holding no pod, or for a pod with no node.
+load_pods_scheduled() {
+    local ns scheduled
+    ns="$(load_namespaces | awk 'NR==1')" || return 1
+    [[ -n "${ns}" ]] || return 1
+    scheduled="$(kubectl get pods -n "${ns}" \
+        -o jsonpath='{range .items[?(@.spec.nodeName)]}{.metadata.name}{"\n"}{end}')" || return 1
+    [[ -n "${scheduled}" ]]
+}
+
+# run_alive_and_load_scheduled is load_pods_scheduled for a wait that must
+# not outlive the run it is waiting on. A run that died early — a bad image,
+# a preflight rejection — can never create the load, and waiting the full
 # envelope for it buries the real failure under a timeout.
-run_alive_and_load_exists() {
+#
+# The early arm returns 0 meaning STOP WAITING, not "found": the caller
+# distinguishes the two by the emptiness of the namespace it then reads, and
+# fails on an empty one. (It fires rarely in any case — an exited child this
+# shell has not reaped is a zombie, for which kill -0 still succeeds.)
+run_alive_and_load_scheduled() {
     local pid="$1"
     if ! kill -0 "${pid}" 2>/dev/null; then
         return 0
     fi
-    load_namespace_exists
+    load_pods_scheduled
 }
 
 # require_context pins kubectl to the lane's own cluster. Without it the

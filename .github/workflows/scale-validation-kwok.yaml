@@ -73,16 +73,32 @@ on:
       # digest case 6 asserts on.
       - 'pkg/constraints/**'
       - 'pkg/serializer/**'
+      # Also linked into the scale validator image, by way of
+      # validators/context.go and validators/applicability.go --
+      # 'validators/*.go' above does not match a subdirectory.
+      - 'pkg/k8s/client/**'
+      - 'pkg/snapshotter/**'
+      - 'validators/internal/**'
+      # The package that names aicr-snapshot-<runID> and labels the
+      # agent Job app.kubernetes.io/component=snapshot-agent -- the
+      # two strings case 3 greps for to prove the scale phase runs
+      # snapshot-free. A change here is exactly what that case exists
+      # to catch, so the lane has to run on it.
+      - 'pkg/k8s/agent/**'
       - 'go.mod'
       - 'go.sum'
       - 'tools/build-validator-binaries'
       - 'recipes/overlays/eks*.yaml'
       - 'recipes/overlays/base.yaml'
-      # Deliberately NOT .settings.yaml, though the kube-burner pin and its
-      # checksum live there and a bad one fails the image build: without a
-      # route job the lane would run on every unrelated pin bump. Routing it
-      # needs a new group in .github/settings-routes.yaml; until then the
-      # gap is this comment.
+      # Deliberately NOT .settings.yaml: without a route job the lane
+      # would run on every unrelated pin bump. The gap is real and this
+      # comment is all there is of it -- the kube-burner pin and its
+      # checksums live there, and this is the ONLY workflow that builds
+      # the scale image (every other passes validator_phases none, or
+      # the three other phases), so no CI job exercises a bad one. It
+      # merges unexercised and first breaks here, on main. Closing it
+      # means routing the three kube_burner keys through
+      # .github/settings-routes.yaml and gating on that route.
       # The lane's own moving parts: the workflow, the composite actions it
       # calls, and the KWOK node machinery it reuses rather than reinvents.
       - '.github/workflows/scale-validation-kwok.yaml'
