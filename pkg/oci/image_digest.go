@@ -1129,15 +1129,15 @@ func errResponseTooLarge() error {
 		fmt.Sprintf("registry response exceeds %d bytes", defaults.ImageManifestMaxBytes))
 }
 
-// classifyImageLookupError returns the error for a failed lookup of tag,
-// written ref. Once ctx, the lookup's own context, has ended, the code is
+// classifyImageLookupError returns the error for a failed lookup of tag, a
+// tag or digest reference written ref. Once ctx, the lookup's own context, has ended, the code is
 // Timeout or Canceled whatever err is, and the text still names the step that
 // stalled. A 404 is NotFound only when it answered tag's manifest request,
 // not the ping or token exchange. Otherwise the code follows err's HTTP
 // status. The returned error never wraps err. Its cause is ctx's error once
 // ctx has ended and safeLookupCause(tag, err) otherwise, and its text
 // describes err by safeLookupCause(tag, err) either way.
-func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
+func classifyImageLookupError(ctx context.Context, tag name.Reference, ref string, err error) error {
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		cause := safeLookupCause(tag, err).Error()
@@ -1178,7 +1178,7 @@ func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err
 //     reaches, of each absolute URL, and of each quoted URL
 //   - the text after each responseQuotes marker, where the error quotes a
 //     registry's response
-func safeLookupCause(tag name.Tag, err error) error {
+func safeLookupCause(tag name.Reference, err error) error {
 	// A *transport.Error keeps the request, whose header or body can hold a
 	// credential, and quotes the response, which can hold one too.
 	response, ok := stderrors.AsType[*transport.Error](err)
@@ -1348,14 +1348,14 @@ func withoutResponseQuotes(text string) string {
 // it, was the HEAD or GET of tag's manifest at its registry. The manifest URL
 // has no query, so a token request to a realm at the same path, which carries
 // scope and service parameters, does not match.
-func askedForManifest(req *http.Request, tag name.Tag) bool {
+func askedForManifest(req *http.Request, tag name.Reference) bool {
 	for req != nil && req.Response != nil && req.Response.Request != nil {
 		req = req.Response.Request
 	}
 	if req == nil || req.URL == nil || (req.Method != http.MethodHead && req.Method != http.MethodGet) {
 		return false
 	}
-	return req.URL.Host == tag.RegistryStr() &&
-		req.URL.Path == "/v2/"+tag.RepositoryStr()+"/manifests/"+tag.TagStr() &&
+	return req.URL.Host == tag.Context().RegistryStr() &&
+		req.URL.Path == "/v2/"+tag.Context().RepositoryStr()+"/manifests/"+tag.Identifier() &&
 		req.URL.RawQuery == ""
 }
