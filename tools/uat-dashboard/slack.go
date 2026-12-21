@@ -95,8 +95,12 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		fmt.Fprintf(&b, "\n<%s|full dashboard>", pageURL)
 	}
 
+	// Link previews stay off: every digest carries a dashboard link, and an
+	// unfurled preview would bury the table under a card.
 	payload, err := json.Marshal(struct {
-		Text string `json:"text"`
+		Text        string `json:"text"`
+		UnfurlLinks bool   `json:"unfurl_links"`
+		UnfurlMedia bool   `json:"unfurl_media"`
 	}{Text: b.String()})
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "encode Slack payload", err)

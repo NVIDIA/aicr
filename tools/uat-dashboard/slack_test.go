@@ -17,6 +17,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -472,6 +473,31 @@ func TestSlackPayloadEncodesTheTableAsOneJSONString(t *testing.T) {
 	}
 	if rows := tableRows(t, decodeSlack(t, payload)); len(rows) != 3 {
 		t.Errorf("decoded payload lost its rows: %v", rows)
+	}
+}
+
+// Link previews stay off, as they are for the other bot posts: the digest
+// carries the dashboard link, and Slack unfurls a link unless told not to.
+func TestSlackPayloadTurnsOffLinkPreviews(t *testing.T) {
+	payload, err := SlackPayload(sampleReport(), "https://example.invalid/uat-status.md")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if got := strings.Join(keys, ","); got != "text,unfurl_links,unfurl_media" {
+		t.Errorf("payload fields = %s, want text and the two unfurl switches only", got)
+	}
+	if fields["unfurl_links"] != false || fields["unfurl_media"] != false {
+		t.Errorf("link previews are not turned off: unfurl_links=%v unfurl_media=%v",
+			fields["unfurl_links"], fields["unfurl_media"])
 	}
 }
 
