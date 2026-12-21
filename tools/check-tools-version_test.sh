@@ -38,6 +38,9 @@ ORAS_PINNED_VERSION="1.3.3"
 ORAS_MISMATCH_VERSION="1.3.4"
 HELM_PINNED_VERSION="v4.3.0"
 HELM_MISMATCH_VERSION="v4.2.4"
+HAULER_PINNED_VERSION="v9.4.1"
+HAULER_MISMATCH_VERSION="9.3.0"
+FLUX_VERSION="9.8.7"
 DOCKER_VERSION="27.3.1"
 GO_PINNED_VERSION="1.27.5"
 GO_PATCH_VERSION="1.27.3"
@@ -53,6 +56,7 @@ export ADDLICENSE_PINNED_VERSION ADDLICENSE_MISMATCH_VERSION
 export GO_LICENSES_PINNED_VERSION GO_LICENSES_MISMATCH_VERSION
 export ORAS_PINNED_VERSION ORAS_MISMATCH_VERSION
 export HELM_PINNED_VERSION HELM_MISMATCH_VERSION DOCKER_VERSION
+export HAULER_PINNED_VERSION HAULER_MISMATCH_VERSION FLUX_VERSION
 export GO_PINNED_VERSION GO_PATCH_VERSION GO_MISMATCH_VERSION
 
 cat >"${STUB_DIR}/go" <<'STUB'
@@ -173,13 +177,16 @@ case "${1:-}" in
         echo oras
         ;;
     '.testing_tools | keys | .[]')
-        echo helm
+        printf 'hauler\nhelm\n'
         ;;
     '.linting.addlicense')
         echo "${ADDLICENSE_PINNED_VERSION}"
         ;;
     '.security_tools.oras')
         echo "${ORAS_PINNED_VERSION}"
+        ;;
+    '.testing_tools.hauler')
+        echo "${HAULER_PINNED_VERSION}"
         ;;
     '.testing_tools.helm')
         echo "${HELM_PINNED_VERSION}"
@@ -239,6 +246,32 @@ fi
 printf '%s+g1234567\n' "${version}"
 STUB
 
+# hauler and flux print their versions with no leading v. hauler prints its
+# under a banner.
+cat >"${STUB_DIR}/hauler" <<'STUB'
+#!/usr/bin/env bash
+version="${HAULER_PINNED_VERSION#v}"
+if [[ "${TOOL_TARGET:-}" == "hauler" ]]; then
+    case "${TOOL_MODE:-correct}" in
+        correct)
+            ;;
+        mismatch)
+            version="${HAULER_MISMATCH_VERSION}"
+            ;;
+        *)
+            exit 2
+            ;;
+    esac
+fi
+printf 'hauler: Airgap Swiss Army Knife\n\n'
+printf 'GitVersion:    %s\nGitCommit:     0123abc\nGoVersion:     go1.26.0\n' "${version}"
+STUB
+
+cat >"${STUB_DIR}/flux" <<'STUB'
+#!/usr/bin/env bash
+printf 'flux version %s\n' "${FLUX_VERSION}"
+STUB
+
 cat >"${STUB_DIR}/docker" <<'STUB'
 #!/usr/bin/env bash
 if [[ "${1:-}" != "version" ]]; then
@@ -252,7 +285,8 @@ STUB
 
 chmod +x "${STUB_DIR}/go" "${STUB_DIR}/yq" \
     "${STUB_DIR}/apidiff" "${STUB_DIR}/addlicense" \
-    "${STUB_DIR}/go-licenses" "${STUB_DIR}/oras" "${STUB_DIR}/helm" "${STUB_DIR}/docker"
+    "${STUB_DIR}/go-licenses" "${STUB_DIR}/oras" "${STUB_DIR}/helm" "${STUB_DIR}/docker" \
+    "${STUB_DIR}/hauler" "${STUB_DIR}/flux"
 
 # Keep missing-tool cases hermetic: after a stub is moved aside, PATH must not
 # fall through to a copy of that tool preinstalled on the host or CI runner.
@@ -523,6 +557,19 @@ check_tools_row "rejects-unreadable-helm" helm unreadable 1 \
     "${HELM_PINNED_VERSION}|unknown|⚠"
 check_tools_row "rejects-missing-helm" helm missing 1 \
     "${HELM_PINNED_VERSION}|-|✗"
+
+check_tools_row "reads-hauler-version-without-leading-v" hauler correct 0 \
+    "${HAULER_PINNED_VERSION}|${HAULER_PINNED_VERSION#v}|✓"
+check_tools_row "warns-on-mismatched-hauler" hauler mismatch 0 \
+    "${HAULER_PINNED_VERSION}|${HAULER_MISMATCH_VERSION}|⚠"
+
+# flux has no row in check-tools, so its probe is called directly.
+flux_version=$(installed_flux_version)
+if [[ "${flux_version}" == "${FLUX_VERSION}" ]]; then
+    pass "reads-flux-version-without-leading-v"
+else
+    fail "reads-flux-version-without-leading-v" "want '${FLUX_VERSION}', got '${flux_version}'"
+fi
 
 check_tools_row "reports-any-running-docker-version" docker correct 0 \
     "any|${DOCKER_VERSION}|✓"
