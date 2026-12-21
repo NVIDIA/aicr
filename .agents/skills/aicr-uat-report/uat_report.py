@@ -63,6 +63,7 @@ NEW_TITLE = re.compile(r"^UAT (\S+) (training|inference) @ (\S+)")
 # "<run>-<attempt>-<reservation>-retry-<cell>". A pass on it is a flake, never
 # a clean pass.
 def is_retry(title, reservation):
+    """Return True if the title is the nightly batch's retry of a reservation's cell."""
     return re.search(r"#\S*-" + re.escape(reservation) + r"-retry-\d+$", title) is not None
 
 
