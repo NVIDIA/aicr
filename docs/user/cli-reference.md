@@ -4015,9 +4015,9 @@ vulnerability database and registry credentials, then pass the results with
 `--scan-results`. The report lists, for each image:
 
 - the components that deploy it and how: a chart or manifest document (its
-  kind, name and Helm hook, such as a `pre-delete` Job), an image an operator
-  launches at run time (declared in `images.yaml`), or a driver an operator
-  builds on each node
+  kind, name and Helm hook, such as a `pre-delete` Job, and the container's
+  `imagePullPolicy`), an image an operator launches at run time (declared in
+  `images.yaml`), or a driver an operator builds on each node
 - the platforms the recipe's nodes need
 - its digest and where the digest came from: the reference, a registry lookup,
   or a scan result
@@ -4043,6 +4043,16 @@ render as they do for `aicr mirror list`, which can reach their repositories. Fo
 index's. A lookup that fails is recorded on its image and does not stop the
 run.
 
+**Node-provided images.** An image that every use runs with
+`imagePullPolicy: Never`, such as the COS driver installer image GKE preloads,
+is one the node already holds and no registry serves. It is reported with
+`nodeProvided: true` and counted under `coverage.nodeProvided`. No registry is
+asked about it, and it does not count as unresolved, unchecked or unscanned. A
+digest its reference carries is kept, so a scan of that digest still matches.
+The pull policy decides this, not a list of names, and the effective policy
+counts, including one a container takes through a YAML merge key. If even one
+use may pull the image, it needs a digest like any other.
+
 **Scan results.** Each file is one Grype JSON result (`grype <image> -o json`)
 for one image platform. `--scan-results` takes files and directories; a
 directory's `*.json` files are read in name order, without descending. A file
@@ -4064,7 +4074,7 @@ separate.
 **Exit codes.** The report is written in full first. The command then exits
 `6` when coverage is incomplete, and the error names what is missing:
 
-- an image without a digest
+- an image without a digest, unless it is node-provided
 - an image missing a required platform, or whose platforms were not checked
 - a component whose images could not all be discovered, such as a chart that
   failed to render
