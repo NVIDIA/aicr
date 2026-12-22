@@ -338,8 +338,7 @@ func prepareGuardedImageRefsTarget(
 }
 
 func pathsConflict(candidate, bundle string) bool {
-	return lexpath.Contains(bundle, candidate) ||
-		lexpath.Contains(strings.ToLower(bundle), strings.ToLower(candidate))
+	return lexpath.Contains(strings.ToLower(bundle), strings.ToLower(candidate))
 }
 
 func (t *imageRefsTarget) validateParent(ctx context.Context) error {

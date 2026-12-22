@@ -155,10 +155,7 @@ func pathsOverlap(a, b string) bool {
 }
 
 func sameOrBelow(child, parent string) bool {
-	child = filepath.Clean(child)
-	parent = filepath.Clean(parent)
-	return lexpath.Contains(parent, child) ||
-		lexpath.Contains(strings.ToLower(parent), strings.ToLower(child))
+	return lexpath.Contains(strings.ToLower(parent), strings.ToLower(child))
 }
 
 type workspaceDependencies struct {

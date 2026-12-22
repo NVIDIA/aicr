@@ -81,18 +81,17 @@ func TestPathContainmentHelpersDetectConservativeCaseAliases(t *testing.T) {
 	tests := []struct {
 		name string
 		got  bool
-		want bool
 	}{
-		{name: "overlap aliased child", got: pathsOverlap(parent, aliasedChild), want: true},
-		{name: "overlap aliased parent", got: pathsOverlap(aliasedChild, parent), want: true},
-		{name: "below aliased parent", got: sameOrBelow(aliasedChild, parent), want: true},
+		{name: "overlap aliased child", got: pathsOverlap(parent, aliasedChild)},
+		{name: "overlap aliased parent", got: pathsOverlap(aliasedChild, parent)},
+		{name: "below aliased parent", got: sameOrBelow(aliasedChild, parent)},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if tt.got != tt.want {
-				t.Fatalf("containment result = %v, want %v", tt.got, tt.want)
+			if !tt.got {
+				t.Fatal("case alias was not treated as overlapping")
 			}
 		})
 	}
