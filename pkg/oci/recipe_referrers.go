@@ -17,6 +17,7 @@ package oci
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -120,7 +121,8 @@ func referrerProblem(manifest ociv1.Manifest, artifactType string, subject ociv1
 
 // readVerified fetches desc's content, refusing it before the read when its
 // declared size is over maxBytes, and checks the bytes against its size and
-// digest.
+// digest. Only content that fails those checks is ErrCodeInvalidRequest; a
+// read that breaks off is ErrCodeUnavailable, or the context's code.
 func (a *StagedRecipeArtifact) readVerified(ctx context.Context, desc ociv1.Descriptor, maxBytes int64,
 	what string) ([]byte, error) {
 
@@ -135,9 +137,14 @@ func (a *StagedRecipeArtifact) readVerified(ctx context.Context, desc ociv1.Desc
 	}
 	defer func() { _ = rc.Close() }()
 	data, err := content.ReadAll(rc, desc)
-	if err != nil {
+	switch {
+	case stderrors.Is(err, content.ErrMismatchedDigest), stderrors.Is(err, content.ErrTrailingData),
+		stderrors.Is(err, content.ErrInvalidDescriptorSize):
 		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%s %s does not match its descriptor", what, desc.Digest), err)
+	case err != nil:
+		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("read %s %s", what, desc.Digest))
 	}
 	return data, nil
 }

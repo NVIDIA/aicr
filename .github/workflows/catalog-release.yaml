@@ -134,6 +134,7 @@ jobs:
         with:
           name: catalog-publish
           path: publish.json
+          overwrite: true
           retention-days: 90
 
   qualify:
@@ -302,6 +303,7 @@ jobs:
             validation.json
             bundle/recipe.yaml
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 90
 
   promote:

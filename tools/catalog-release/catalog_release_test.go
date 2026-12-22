@@ -227,6 +227,22 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
+	deps := fetchDepsFor(newFakeStaged(t))
+	deps.identify = func(context.Context, string) (string, error) {
+		return "", errors.New(errors.ErrCodeInternal, "catalog does not load")
+	}
+	out := filepath.Join(t.TempDir(), "catalog")
+	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: filepath.Join(t.TempDir(), "r.json")}, deps)
+	if err == nil {
+		t.Fatal("fetch succeeded with a catalog that does not load")
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", out, statErr)
+	}
+}
+
 func TestFetchRejects(t *testing.T) {
 	tests := []struct {
 		name     string

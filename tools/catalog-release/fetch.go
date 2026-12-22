@@ -138,6 +138,14 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "extract "+o.reference)
 	}
+	// -out did not exist before this run, so a failure from here on removes
+	// it: a half-written catalog must not be used, nor block the next fetch.
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(o.out)
+		}
+	}()
 	if err = os.CopyFS(o.out, os.DirFS(extracted)); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "copy the catalog to "+o.out, err)
 	}
@@ -145,13 +153,16 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("catalog verified and extracted", "reference", o.reference, "signer", signer, "out", o.out)
-
-	return writeJSON(o.report, fetchReport{
+	if err = writeJSON(o.report, fetchReport{
 		Reference: o.reference, ManifestDigest: manifestDigest.String(), ContentDigest: content,
 		CatalogVersion: version, AICRVersions: annotations[annotationAICRVersions],
 		AICRVersion: o.aicrVersion, Signer: signer,
-	})
+	}); err != nil {
+		return err
+	}
+	keep = true
+	slog.Info("catalog verified and extracted", "reference", o.reference, "signer", signer, "out", o.out)
+	return nil
 }
 
 // releaseMetadata reads and checks the release metadata publish writes.

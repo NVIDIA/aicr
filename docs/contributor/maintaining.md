@@ -497,7 +497,7 @@ extract it unless a signature from the release identity verifies:
 go run ./tools/catalog-release fetch \
   -reference "ghcr.io/nvidia/aicr/catalog@$(crane digest ghcr.io/nvidia/aicr/catalog:v1.6.0)" \
   -identity '^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$' \
-  -aicr-version v1.6.0 -out catalog -report report.json
+  -aicr-version v1.6.0 -out catalog -report report.json &&
 aicr recipe --data catalog --external-only --service eks --accelerator h100 --intent training
 ```
 

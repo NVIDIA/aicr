@@ -15,6 +15,7 @@
 package oci
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -22,7 +23,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
@@ -30,6 +33,7 @@ import (
 	storeoci "oras.land/oras-go/v2/content/oci"
 
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 const testBundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
@@ -150,8 +154,10 @@ func TestStagedRecipeArtifactReferrerLayersRejects(t *testing.T) {
 		edit     func(*ociv1.Manifest)
 		corrupt  bool
 		maxBytes int64
+		wantMsg  string
 	}{
-		{name: "layer over the cap", content: []byte(`{"bundle": "large enough"}`), maxBytes: 8},
+		{name: "layer over the cap", content: bytes.Repeat([]byte("a"), 4096), maxBytes: 2048,
+			wantMsg: "referrer layer"},
 		{name: "referrer of another manifest", content: []byte(`{}`),
 			edit: func(m *ociv1.Manifest) { m.Subject = &other }},
 		{name: "two layers", content: []byte(`{}`),
@@ -178,6 +184,20 @@ func TestStagedRecipeArtifactReferrerLayersRejects(t *testing.T) {
 			if !stderrors.Is(err, apperrors.New(apperrors.ErrCodeInvalidRequest, "")) {
 				t.Errorf("error = %v, want an invalid-request refusal", err)
 			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Errorf("error = %v, want it to name %q", err, tt.wantMsg)
+			}
 		})
 	}
+}
+
+func TestStagedRecipeArtifactReferrerLayersReadFailureIsUnavailable(t *testing.T) {
+	staged, repo := stageAnnotatedCatalog(t, nil)
+	content := []byte(`{"bundle": true}`)
+	addReferrer(t, repo, staged.Descriptor(), content, nil)
+	repo.fetchReaders[digest.FromBytes(content)] = []io.ReadCloser{
+		io.NopCloser(iotest.ErrReader(stderrors.New("connection reset by peer"))),
+	}
+	_, err := staged.ReferrerLayers(context.Background(), testBundleType, 1<<20)
+	errorstest.WantReportedCode(t, err, apperrors.ErrCodeUnavailable)
 }
