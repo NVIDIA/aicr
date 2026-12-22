@@ -15,7 +15,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -36,7 +35,6 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
-	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
@@ -488,39 +486,6 @@ func validateBundleQueryParameters(r *http.Request) error {
 	allowed := bundler.SupportedBundleQueryParameters()
 	allowed["attest"] = struct{}{}
 	return validateStrictQueryParameters(r, allowed)
-}
-
-func decodeRecipeResultRequest(body io.Reader, result *recipe.RecipeResult) error {
-	data, err := io.ReadAll(body)
-	if err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			"failed to read request body", err)
-	}
-	var artifactHeader struct {
-		APIVersion string `json:"apiVersion"`
-	}
-	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&artifactHeader); err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			"failed to inspect request apiVersion", err)
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if header.IsSupportedProfileAPIVersion(artifactHeader.APIVersion) {
-		decoder.DisallowUnknownFields()
-	}
-	if err := decoder.Decode(result); err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			"failed to decode RecipeResult", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !stderrors.Is(err, io.EOF) {
-		if err == nil {
-			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-				"request body must contain exactly one RecipeResult")
-		}
-		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			"failed to validate trailing request content", err)
-	}
-	return nil
 }
 
 // resolveAttestRequest parses the ?attest query parameter and validates it
