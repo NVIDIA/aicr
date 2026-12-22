@@ -245,22 +245,29 @@ jobs:
           AICR_BIN: ${{ github.workspace }}/aicr
           RUN_ID: ${{ github.run_id }}
         run: ./tests/uat/kind/run-sim install "${TEST_CONFIG}"
+      # Validates the recipe the catalog resolved, not the bundle's trimmed copy:
+      # the lane disables the GPU operator and DRA driver it cannot run in kind,
+      # so the bundle's recipe names no GPU advertiser and fails the allocation
+      # check (#1327). The lane's mock device plugin advertises nvidia.com/gpu,
+      # which matches the device-plugin policy the full recipe resolves (#3993).
       - name: Validate (conformance validator Jobs)
         timeout-minutes: 45
         run: |
           set -euo pipefail
-          ./aicr validate --config "${TEST_CONFIG}" --recipe bundle/recipe.yaml --phase conformance \
+          ./aicr validate --config "${TEST_CONFIG}" --recipe recipe.yaml --phase conformance \
             --allow-mutable-validator-tags --output validation.json
       - name: Check the recipe came from the fetched catalog
         run: |
           set -euo pipefail
           want=$(jq -r .contentDigest catalog-report.json)
-          got=$(yq -r '.metadata.catalog.digest // ""' bundle/recipe.yaml)
-          mode=$(yq -r '.metadata.catalog.mode // ""' bundle/recipe.yaml)
-          if [[ "${got}" != "${want}" || "${mode}" != "standalone" ]]; then
-            echo "::error::the qualified recipe records catalog ${mode:-none} ${got:-none}, not the fetched standalone catalog ${want}"
-            exit 1
-          fi
+          for recipe in recipe.yaml bundle/recipe.yaml; do
+            got=$(yq -r '.metadata.catalog.digest // ""' "${recipe}")
+            mode=$(yq -r '.metadata.catalog.mode // ""' "${recipe}")
+            if [[ "${got}" != "${want}" || "${mode}" != "standalone" ]]; then
+              echo "::error::${recipe} records catalog ${mode:-none} ${got:-none}, not the fetched standalone catalog ${want}"
+              exit 1
+            fi
+          done
           echo "recipe resolved from the fetched catalog alone (${want})"
       - name: Check a validator Job ran
         run: |
@@ -301,6 +308,7 @@ jobs:
           path: |
             catalog-report.json
             validation.json
+            recipe.yaml
             bundle/recipe.yaml
           if-no-files-found: ignore
           overwrite: true
