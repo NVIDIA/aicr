@@ -449,6 +449,9 @@ type componentFlags struct {
 	HasSelfRefCRDs        bool
 	ManifestsUseChartCRDs bool
 	DiffAPIVersions       []string
+	// Override is the component's registry deploy override, nil when it
+	// declares none.
+	Override *deployer.ComponentOverride
 }
 
 // componentFlagsByName returns a per-component map of registry flags
@@ -471,11 +474,15 @@ func componentFlagsByName(refs []recipe.ComponentRef, provider recipe.DataProvid
 		if cfg == nil {
 			continue
 		}
-		out[ref.Name] = componentFlags{
+		flags := componentFlags{
 			HasSelfRefCRDs:        cfg.HasSelfRefCRDs,
 			ManifestsUseChartCRDs: cfg.ManifestsUseChartCRDs,
 			DiffAPIVersions:       slices.Clone(cfg.DiffAPIVersions),
 		}
+		if ov, ok := deployer.OverrideFrom(cfg.Deploy); ok {
+			flags.Override = &ov
+		}
+		out[ref.Name] = flags
 	}
 	return out, nil
 }
