@@ -1686,6 +1686,12 @@ exit `4` when it is not bound to `cluster-admin` or the caller may not ask. It
 never falls back to per-run RBAC, because that fallback would create the
 `cluster-admin` binding the flag exists to avoid.
 
+Name a dedicated ServiceAccount, not `default`. A run without the flag sets
+`automountServiceAccountToken: false` on the `aicr-validation` namespace's
+`default` ServiceAccount (CIS 5.1.5), so a later run that names `default` stops
+with exit `2`. Binding `cluster-admin` to `default` would also hand that grant
+to every pod in the namespace that names no ServiceAccount.
+
 An administrator provisions the namespace, the ServiceAccount, and its binding
 once:
 
