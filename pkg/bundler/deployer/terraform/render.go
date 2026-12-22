@@ -123,7 +123,10 @@ func align(indent string, attrs []attr) string {
 
 // bundleData assembles the render input. digests maps a bundled chart folder's
 // dir to its content digest (see chartDigests); upstream charts have none.
-func (g *Generator) bundleData(components []component, digests map[string]string) bundleData {
+// overrides are the registry's deploy overrides, keyed by component.
+func (g *Generator) bundleData(components []component, digests map[string]string,
+	overrides map[string]deployer.ComponentOverride) bundleData {
+
 	criteria := ""
 	if g.RecipeResult.Criteria != nil {
 		criteria = g.RecipeResult.Criteria.String()
@@ -165,8 +168,9 @@ func (g *Generator) bundleData(components []component, digests map[string]string
 		// they render as literals: an operator flipping var.wait for the bundle
 		// must not silently re-enable a wait that is known to time out. The
 		// readiness slot ignores var.wait entirely, so an async component
-		// cannot disarm its own gate. deploy.sh and helmfile share the table.
-		if ov, hasOverride := deployer.ComponentOverrideFor(c.Name); hasOverride {
+		// cannot disarm its own gate. deploy.sh and helmfile read the same
+		// registry deploy block.
+		if ov, hasOverride := overrides[c.Name]; hasOverride {
 			cd.Behavior = overrideBehavior(cd.Behavior, ov)
 			cd.Note = overrideNote(ov)
 		}
@@ -240,12 +244,16 @@ func overrideBehavior(base []attr, ov deployer.ComponentOverride) []attr {
 	for _, a := range base {
 		switch a.Name {
 		case argWait:
-			out = append(out, attr{argWait, strconv.FormatBool(ov.Wait)})
+			if ov.Wait == nil {
+				out = append(out, a)
+				continue
+			}
+			out = append(out, attr{argWait, strconv.FormatBool(*ov.Wait)})
 		case argAtomic:
 			// Helm turns wait on whenever atomic is set (action.Install and
 			// action.Upgrade both do Wait = Wait || Atomic), so var.atomic
 			// would re-arm the wait this override exists to turn off.
-			if !ov.Wait {
+			if ov.Async() {
 				out = append(out, attr{argAtomic, "false"})
 				continue
 			}
@@ -266,7 +274,7 @@ func overrideBehavior(base []attr, ov deployer.ComponentOverride) []attr {
 // overrideNote explains an override at its call site. A generated argument
 // that silently contradicts the bundle-wide variable reads as a bug.
 func overrideNote(ov deployer.ComponentOverride) string {
-	if !ov.Wait {
+	if ov.Async() {
 		return "Asynchronous: helm --wait times out on this component's custom-resource\n  # readiness even though its pods start. Ordering still holds; readiness does not.\n  # atomic stays off too: Helm waits whenever atomic is set."
 	}
 	return "Per-component override."
