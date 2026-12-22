@@ -13,12 +13,22 @@
 # limitations under the License.
 
 exclude:
-  - '**/.terraform/**'
-  - '**/node_modules/**'
+  # './' anchors these to a source scan's root, so they never match inside an image.
+  - './**/.terraform/**'
+  - './**/node_modules/**'
   # Exclude generated local binaries and release output from source scans.
+  # A './' entry matches only in a directory scan such as `make scan`, since
+  # an image scan with this config matches absolute paths such as /performance.
   - './bin/**'
   - './aicr'
   - './aicrd'
+  - './bom'
+  - './cleanup'
+  - './health'
+  - './performance'
+  - './registry-inventory'
+  - './testgrid-publish'
+  - './tlsproxy'
   - './dist/**'
   # Coding-agent git worktrees: full checkouts at older commits whose stale
   # go.mod files resurface already-fixed module findings. Local-only (CI

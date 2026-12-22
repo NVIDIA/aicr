@@ -483,17 +483,29 @@ jobs:
           for phase in deployment performance conformance aiperf-bench; do
             IMAGE="${VALIDATOR_IMAGE_PREFIX}/${phase}:${VALIDATOR_TAG}"
             case "${phase}" in
-              aiperf-bench)
-                docker buildx build --platform="${BUILD_PLATFORMS}" \
-                  -f validators/performance/aiperf-bench.Dockerfile \
-                  -t "${IMAGE}" --push .
-                ;;
-              *)
-                docker buildx build --platform="${BUILD_PLATFORMS}" \
-                  -f "validators/${phase}/Dockerfile" \
-                  -t "${IMAGE}" --push .
-                ;;
+              aiperf-bench) DOCKERFILE=validators/performance/aiperf-bench.Dockerfile ;;
+              *) DOCKERFILE="validators/${phase}/Dockerfile" ;;
             esac
+            # GHCR intermittently rejects the manifest with "unknown blob" right
+            # after reporting every layer present (#4654). The push is part of
+            # the build here, so a retry re-runs the build against the builder's
+            # cache.
+            pushed=false
+            for attempt in 1 2 3; do
+              if docker buildx build --platform="${BUILD_PLATFORMS}" \
+                -f "${DOCKERFILE}" -t "${IMAGE}" --push .; then
+                pushed=true
+                break
+              fi
+              if [[ ${attempt} -lt 3 ]]; then
+                echo "::warning::build and push of ${IMAGE} failed (attempt ${attempt}/3); retrying in 20s"
+                sleep 20
+              fi
+            done
+            if [[ ${pushed} != true ]]; then
+              echo "::error::could not build and push ${IMAGE} after 3 attempts"
+              exit 1
+            fi
           done
 
       # Auth
@@ -1404,6 +1416,14 @@ jobs:
       # sleep) when another attempt will actually run: a sweep after the final
       # attempt would delete the SG but leave the VPC (no retry follows), so it
       # is skipped there.
+      #
+      # The same point also deletes node groups left outside Terraform state
+      # (#4609): a bring-up whose CreateNodegroup answered 409 "already exists"
+      # never records the node group, so every destroy fails at DeleteCluster
+      # ("Cluster has nodegroups attached"). That destroy fails within a minute
+      # or two, not after the ~18m of a real one, so the helper's bounded wait
+      # (10m) does not stack on a full-length attempt in the budget above. It is
+      # a no-op once the cluster is gone or has no node groups.
       - name: Destroy Cluster
         if: >-
           always() && (
@@ -1447,8 +1467,9 @@ jobs:
             # Only sweep + back off when another attempt follows: a sweep after
             # the final attempt would strip the SG but never re-run DeleteVpc.
             if [ "${attempt}" -lt "${attempts}" ]; then
-              echo "Destroy attempt ${attempt} failed; sweeping orphaned LB resources before retry..."
+              echo "Destroy attempt ${attempt} failed; sweeping orphaned LB resources and node groups before retry..."
               ./.github/scripts/uat-aws-cleanup-lb.sh sweep "${DEPLOYMENT_ID}" || true
+              ./.github/scripts/uat-aws-cleanup-nodegroups.sh "${DEPLOYMENT_ID}" || true
               sleep 30
             else
               echo "Destroy attempt ${attempt} failed (final attempt; no sweep/retry follows)"

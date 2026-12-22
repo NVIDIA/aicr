@@ -24,6 +24,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // compositeStep returns the run script of the named step of a composite action.
@@ -686,6 +688,27 @@ func TestGitleaksAllowlistPathsAreAnchored(t *testing.T) {
 			if pattern.MatchString(other) {
 				t.Errorf("%s also matches %s", m[1], other)
 			}
+		}
+	}
+}
+
+// The image scans read .grype.yaml too, and Grype matches an exclude against
+// an image's absolute paths. A './' entry never matches one, so it limits the
+// exclude to source scans.
+func TestGrypeExcludesSkipImages(t *testing.T) {
+	t.Parallel()
+	var config struct {
+		Exclude []string `yaml:"exclude"`
+	}
+	if err := yaml.Unmarshal(readFile(t, ".grype.yaml"), &config); err != nil {
+		t.Fatalf("parse .grype.yaml: %v", err)
+	}
+	if len(config.Exclude) == 0 {
+		t.Fatal("no exclude entries in .grype.yaml")
+	}
+	for _, pattern := range config.Exclude {
+		if !strings.HasPrefix(pattern, "./") {
+			t.Errorf("exclude %q does not start with ./, so it also matches inside a scanned image", pattern)
 		}
 	}
 }

@@ -508,11 +508,17 @@ reap() {
       # destroy, and if that fails, sweep the leaked ELB/SG and retry once so a
       # VPC-only remnant still tears down. Both helper modes are scoped to this
       # deployment id's ownership tag and always exit 0.
+      #
+      # The retry also deletes node groups left outside Terraform state (#4609):
+      # one blocks DeleteCluster ("Cluster has nodegroups attached") and the
+      # node role's instance-profile detach, failing every cycle the same way.
+      # The helper is scoped to the cluster named by this id and always exits 0.
       "$SCRIPT_DIR/uat-aws-cleanup-lb.sh" graceful "$id" || true
       aws_actuator_destroy "$cfg" || rc=$?
       if [ "$rc" -ne 0 ]; then
-        log "aws destroy failed for ${id} (rc=${rc}); sweeping leaked LB resources and retrying once"
+        log "aws destroy failed for ${id} (rc=${rc}); sweeping leaked LB resources and node groups, then retrying once"
         "$SCRIPT_DIR/uat-aws-cleanup-lb.sh" sweep "$id" || true
+        "$SCRIPT_DIR/uat-aws-cleanup-nodegroups.sh" "$id" || true
         rc=0
         aws_actuator_destroy "$cfg" || rc=$?
       fi

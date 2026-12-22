@@ -300,7 +300,9 @@ func (b *DefaultBundler) validateSplitHelmIdentities(ctx context.Context, enable
 
 // splitContextFor describes one class directory for the helm deployer: the
 // set's class order and what this class shares with an earlier class.
-func splitContextFor(p *splitPartition, plan classPlan, componentValues map[string]map[string]any) *helm.SplitContext {
+func splitContextFor(p *splitPartition, plan classPlan, componentValues map[string]map[string]any,
+	registry *recipe.ComponentRegistry) *helm.SplitContext {
+
 	ctxt := &helm.SplitContext{Class: string(plan.class), ClassOrder: p.classNames()}
 	rank, _ := plan.class.Rank()
 
@@ -311,7 +313,7 @@ func splitContextFor(p *splitPartition, plan classPlan, componentValues map[stri
 		}
 		for _, ref := range earlier.refs {
 			earlierNamespaces[ref.Namespace] = struct{}{}
-			for _, group := range helm.CRDGroupsInstalledBy(ref.Name, componentValues[ref.Name]) {
+			for _, group := range helm.CRDGroupsInstalledBy(registry, ref.Name, componentValues[ref.Name]) {
 				if !slices.Contains(ctxt.SharedCRDGroups, group) {
 					ctxt.SharedCRDGroups = append(ctxt.SharedCRDGroups, group)
 				}
@@ -390,6 +392,11 @@ func (r *bundleRun) makeSplit(
 	if identityErr := r.validateSplitHelmIdentities(ctx, enabled, componentValues); identityErr != nil {
 		return nil, identityErr
 	}
+	registry, err := recipe.GetComponentRegistryFor(enabled.DataProvider())
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to load the component registry for the bundle set's shared CRD groups")
+	}
 
 	stage, err := os.MkdirTemp(parent, splitStagePrefix+filepath.Base(dest)+"-")
 	if err != nil {
@@ -452,7 +459,7 @@ func (r *bundleRun) makeSplit(
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("--split rendered an unexpected deployer %T; only the helm deployer is supported", d))
 		}
-		gen.Split = splitContextFor(partition, plan, componentValues)
+		gen.Split = splitContextFor(partition, plan, componentValues, registry)
 		gen.Puller = r.chartPuller
 
 		classDir := filepath.Join(stage, string(plan.class))

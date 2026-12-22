@@ -718,6 +718,59 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			want: []string{reloader},
 		},
 		{
+			name: "nameless env value followed by a nameless literal",
+			container: `env:
+  - value: ` + reloader + `
+  - value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "empty and null env names",
+			container: `env:
+  - name: ""
+    value: ` + reloader + `
+  - name:
+    value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "nameless env value followed by a named literal",
+			container: `env:
+  - value: ` + reloader + `
+  - name: OTHER
+    value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "named env value followed by a nameless literal",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name referenced by a nameless entry",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/first:v1
+  - value: $(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"quay.io/team/first:v1", reloader},
+		},
+		{
+			name: "repeated env name after an empty reference",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_ARG
+    value: $()
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
 			name:      "single-dash flag=value arg",
 			container: "args:\n  - -reloader-image=" + reloader,
 			want:      []string{reloader},
