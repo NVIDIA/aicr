@@ -692,6 +692,13 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
 
     if [[ ${attempt} -gt ${COMPONENT_MAX_RETRIES} ]]; then
       _step_fail "${name}" "${attempt}"
+      # Print read-only commands for the operator to run; this script does not run them.
+      echo "  ${name} failed in namespace ${namespace}. Troubleshoot with:"
+      echo "    ${KUBECTL_HINT} get pods -n ${namespace}"
+      echo "    ${KUBECTL_HINT} describe pod '<pod>' -n ${namespace}"
+      echo "    ${KUBECTL_HINT} logs '<pod>' -n ${namespace} --all-containers --ignore-errors"
+      echo "    ${KUBECTL_HINT} logs '<pod>' -n ${namespace} --all-containers --previous --ignore-errors"
+      echo "    ${KUBECTL_HINT} get events -n ${namespace} --sort-by='.lastTimestamp'"
       helm_failed "${name}"
       break
     fi
