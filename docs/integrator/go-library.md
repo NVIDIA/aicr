@@ -1183,7 +1183,8 @@ if report.FailsRun() {
   warns once per run through the process `slog` logger, with `components`,
   `reason`, and `remedy` attributes naming the components whose ownership
   the read cannot establish from a stamp or, under `helm`, AICR's
-  component label; an Argo CD read never warns.
+  component label on the selected deployed record (a label on a failed,
+  pending or passed-over record does not count); an Argo CD read never warns.
   A removed row carrying `unreadable` or `dual-driver` unproven records
   is left out of the warning, and nothing logs when no other removal that
   needs a name remains. Absence of a warning does not establish that AICR
