@@ -495,9 +495,11 @@ extract it unless a signature from the release identity verifies. The steps
 below work as described only when `catalog` is on a case-sensitive filesystem.
 On a case-insensitive filesystem, such as the macOS default, this catalog
 cannot be captured. There `fetch` verifies and extracts it, then fails,
-removes `catalog` and writes no report, so `aicr recipe` does not run. Given
-such a catalog another way, `aicr recipe --external-only` resolves a recipe
-with a warning, and the recipe records no `metadata.catalog`. See
+removes `catalog` and writes no report, so `aicr recipe` does not run.
+`aicr recipe` checks no signature on a `--data` directory, so a catalog is
+verified only when `fetch` produced it. Given such a catalog another way,
+`aicr recipe --external-only` resolves a recipe from it without verifying it,
+logs a warning, and the recipe records no `metadata.catalog`. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```shell
