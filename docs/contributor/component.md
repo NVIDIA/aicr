@@ -183,6 +183,9 @@ One-liner per field:
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
 | `telemetry.promqlServer` | `namespaceSelectorPaths`, `monitorSelectorPaths`, `scrapeClassesPath`: value paths the bundler owns on the runtime Prometheus server and fills from the enabled consumers' declarations |
 | `argocd.syncRetry` | Default `spec.syncPolicy.retry` (`limit`, `backoff.duration`, `backoff.factor`, `backoff.maxDuration`) for the component's primary Argo CD Application, applied only when the recipe includes every component in `whenComponents`. A bundle-wide sync retry replaces it. `dynamo-platform` uses it to wait out its Grove preflight hook |
+| `deploy.wait`, `deploy.timeout`, `deploy.maxRetries` | Install behavior where the component differs from the deployers' defaults. `wait: false` installs without blocking on the workloads, for a component whose custom-resource readiness outlasts a helm `--wait`. `timeout` replaces the helm timeout, as a Go duration in whole seconds (`20m`). `maxRetries` replaces `deploy.sh`'s install attempts and applies only to the helm deployer. The helm, helmfile and terraform deployers apply `wait` and `timeout` to the component's own release. Helmfile and terraform also apply them to its `-pre` and `-post` releases, while the helm deployer's `deploy.sh` matches the component's folder by name only. A `-readiness` gate always keeps its own wait and timeout. An unset `wait` keeps each deployer's setting, terraform's `var.wait` included. `kai-scheduler` sets all three |
+| `deploy.crdGroups` | API groups of the CRDs the component's release installs that `deploy.sh`'s orphaned-CRD scan and a bundle set's shared-CRD list cover. Each matches exactly, not as a suffix. Groups that a chart installs only when a value enables a subchart (NFD, the maintenance operator) are attributed in Go, by those values |
+| `deploy.readinessReads` | `{group, resources}` entries the component's `readiness.yaml` reads beyond the gate's base rules. Each becomes a `get`/`list`/`watch` rule on that gate's ClusterRole. The group must be a non-core DNS subdomain and each resource a plural name, with no wildcard or subresource. The bundle fails when the Test reads a group nothing covers ([Adding a Component Readiness Gate](../integrator/recipe-development.md#adding-a-component-readiness-gate)) |
 | `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs`, `diffAPIVersions` | Narrow service-specific flags (see godoc) |
 
 ## `nodeScheduling.system` vs `accelerated`
@@ -494,7 +497,7 @@ slots are assigned by the same `-pre`/`-post`/`-readiness` suffix test
 argocd's `waveForFolder` uses. See `buildComponents` and `phaseOf`.
 
 The readiness slot hardcodes `wait` rather than reading the bundle-wide
-variable: an async component (see `deployer.ComponentOverrideFor`) may
+variable: an async component (registry `deploy.wait: false`) may
 skip waiting on its own workloads, never on the gate that asserts it came
 up. The gate Job is a helm hook, so the release blocks on it without
 `wait_for_jobs`, and its `timeout` is the gate's own deadline plus the
@@ -1183,7 +1186,9 @@ component with no `images.yaml` adds nothing.
 A component entry describes *what* to deploy and where its values
 land. Components do **not** carry apply, wait, uninstall, rollback,
 or readiness-polling logic — those concerns belong to the deployer
-that consumes the bundle. If you find yourself writing custom apply
+that consumes the bundle. An entry may declare data a deployer acts
+on, such as `deploy.wait` and `deploy.timeout`; the code that acts on
+it stays in the deployer. If you find yourself writing custom apply
 code inside the bundler or under `pkg/component/`, you are on the
 wrong side of the boundary — see
 [index.md "What AICR Is Not"](index.md#what-aicr-is-not).
