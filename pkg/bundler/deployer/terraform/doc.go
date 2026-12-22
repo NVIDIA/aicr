@@ -75,8 +75,8 @@ see the recipe graph without opening the module.
 With ComponentReadiness set, a component's gate is the last slot in its module:
 a Job asserting the signal that actually means ready, which helm's own wait
 cannot see. The slot hardcodes wait rather than reading var.wait, so a
-component carrying an async override (see deployer.ComponentOverrideFor)
-cannot disarm its own gate.
+component carrying an async override (a registry deploy block, see
+deployer.ComponentOverrides) cannot disarm its own gate.
 
 The gate Job carries the same helm.sh/hook annotations the helm deployer's gate
 does, and the hook is what holds the release open: helm waits for a hook to

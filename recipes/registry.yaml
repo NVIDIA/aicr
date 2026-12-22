@@ -53,6 +53,13 @@
 #     promql:            monitorsFrom (components exposing the data) and series
 #                        (RE2 patterns) a component queries from Prometheus
 #     promqlServer:      Value paths the bundler fills on the Prometheus server
+#   deploy:            Install behavior where it differs from the deployers'
+#                      defaults, applied by helm, helmfile and terraform
+#     wait:              false installs without blocking on the workloads
+#     timeout:           Helm timeout, Go duration in whole seconds (e.g. 20m)
+#     maxRetries:        deploy.sh install attempts (helm deployer only)
+#     crdGroups:         API groups of the CRDs the release installs that the
+#                        orphaned-CRD scan covers, each matched exactly
 #
 # Note: A component must have either 'helm' OR 'kustomize' configuration, not both.
 # Node scheduling paths define WHERE CLI flags like --system-node-selector are applied.
@@ -107,6 +114,10 @@ components:
   - name: gpu-operator
     displayName: gpu-operator
     class: core
+    deploy:
+      crdGroups:
+        - nvidia.com
+        - resource.nvidia.com
     valueOverrideKeys:
       - gpuoperator
     # Default chart sets priorityClassName: system-node-critical on the
@@ -191,6 +202,9 @@ components:
     hasSelfRefCRDs: true
     displayName: network-operator
     class: core
+    deploy:
+      crdGroups:
+        - nv-ipam.nvidia.com
     valueOverrideKeys:
       - networkoperator
     # Overlays attach NicClusterPolicy CRs (mellanox.com API group) as
@@ -420,6 +434,10 @@ components:
   - name: nodewright-operator
     displayName: nodewright
     class: core
+    deploy:
+      crdGroups:
+        - nodewright.nvidia.com
+        - skyhook.nvidia.com
     valueOverrideKeys:
       - nodewright
       - skyhook
@@ -1074,6 +1092,9 @@ components:
   - name: nvidia-dra-driver-gpu
     displayName: nvidia-dra-driver-gpu
     class: core
+    deploy:
+      crdGroups:
+        - resource.nvidia.com
     upgrades:
       file: components/nvidia-dra-driver-gpu/upgrades.yaml
     valueOverrideKeys:
@@ -1125,6 +1146,9 @@ components:
   - name: prometheus-operator-crds
     displayName: prometheus-operator-crds
     class: core
+    deploy:
+      crdGroups:
+        - monitoring.coreos.com
     valueOverrideKeys:
       - prometheusoperatorcrds
     healthCheck:
@@ -1392,6 +1416,15 @@ components:
       file: components/kai-scheduler/upgrades.yaml
     displayName: kai-scheduler
     class: ops
+    # helm --wait times out on kai-scheduler's custom-resource readiness
+    # even though every pod started.
+    deploy:
+      wait: false
+      timeout: 20m
+      maxRetries: 1
+      crdGroups:
+        - kai.scheduler
+        - scheduling.run.ai
     valueOverrideKeys:
       - kaischeduler
     # kai-scheduler ships Queue (scheduling.run.ai/v2) and SchedulingShard
@@ -1451,6 +1484,10 @@ components:
       file: components/dynamo-platform/upgrades.yaml
     displayName: dynamo-platform
     class: ops
+    deploy:
+      crdGroups:
+        - grove.io
+        - scheduler.grove.io
     valueOverrideKeys:
       - dynamoplatform
       - dynamo
@@ -1638,6 +1675,9 @@ components:
   - name: k8s-nim-operator
     displayName: k8s-nim-operator
     class: ops
+    deploy:
+      crdGroups:
+        - apps.nvidia.com
     valueOverrideKeys:
       - nimoperator
       - nim
@@ -1783,6 +1823,10 @@ components:
   - name: kubeflow-trainer
     displayName: kubeflow-trainer
     class: ops
+    deploy:
+      crdGroups:
+        - trainer.kubeflow.org
+        - jobset.x-k8s.io
     valueOverrideKeys:
       - kubeflowtrainer
       - trainer
@@ -2034,6 +2078,9 @@ components:
   - name: nvcre
     displayName: NVIDIA Cluster Readiness Engine
     class: ops
+    deploy:
+      crdGroups:
+        - nvcre.nvidia.com
     ownsCRDs: true
     valueOverrideKeys:
       - nvcre

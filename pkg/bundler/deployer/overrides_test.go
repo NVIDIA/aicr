@@ -15,127 +15,73 @@
 package deployer
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
-	"time"
+
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 )
 
-// TestComponentOverrides_ParityWithHelmDeployScript guards against silent
-// drift between the componentOverrides table in this package and the hardcoded
-// ASYNC_COMPONENTS / COMPONENT_HELM_TIMEOUT case block in
-// pkg/bundler/deployer/helm/templates/deploy.sh.tmpl. Either side changing
-// without the other must fail this test until the duplication is unified.
-//
-// Specifically, for every component name in componentOverrides:
-//   - Wait==false  ⟺  the name appears in ASYNC_COMPONENTS="…"
-//   - Timeout != 0 ⟺  a "<name>) COMPONENT_HELM_TIMEOUT="<n>m" ;;"
-//     case exists with matching duration
-//
-// The reverse direction is also asserted: any component in either
-// deploy.sh.tmpl construct must be present in componentOverrides.
-func TestComponentOverrides_ParityWithHelmDeployScript(t *testing.T) {
-	scriptPath := filepath.Join("helm", "templates", "deploy.sh.tmpl")
-	body, err := os.ReadFile(scriptPath)
+// TestComponentOverrides_EmbeddedRegistry pins that the embedded registry's
+// deploy blocks reach the deployers, keyed by component. A component's
+// injected -pre, -post and -readiness releases have their own names, and a
+// caller must look the override up by the parent: keying by release name
+// would return nothing for every injected folder and re-arm a wait known to
+// time out.
+func TestComponentOverrides_EmbeddedRegistry(t *testing.T) {
+	overrides, err := ComponentOverrides(nil)
 	if err != nil {
-		t.Fatalf("read %s: %v", scriptPath, err)
+		t.Fatalf("ComponentOverrides() error = %v", err)
 	}
-	script := string(body)
-
-	// Parse ASYNC_COMPONENTS="<space-separated names>".
-	asyncRe := regexp.MustCompile(`(?m)^ASYNC_COMPONENTS="([^"]*)"`)
-	asyncMatch := asyncRe.FindStringSubmatch(script)
-	if asyncMatch == nil {
-		t.Fatalf("could not find ASYNC_COMPONENTS=\"…\" in %s", scriptPath)
+	kai, ok := overrides["kai-scheduler"]
+	if !ok {
+		t.Fatal("kai-scheduler has no override; its registry deploy block did not load")
 	}
-	asyncNames := map[string]bool{}
-	for n := range strings.FieldsSeq(asyncMatch[1]) {
-		asyncNames[n] = true
+	want := ComponentOverride{Wait: false, Timeout: "20m", TimeoutSeconds: 20 * 60, MaxRetries: 1}
+	if kai != want {
+		t.Errorf("kai-scheduler override = %+v, want %+v", kai, want)
 	}
-
-	// Parse the "<name>) COMPONENT_HELM_TIMEOUT=\"<N>m\"" case block.
-	// Pattern is a stable two-line shape in deploy.sh.tmpl.
-	caseRe := regexp.MustCompile(`(?m)^\s*([a-z0-9-]+)\)\s*\n\s*COMPONENT_HELM_TIMEOUT="(\d+)m"`)
-	scriptTimeouts := map[string]time.Duration{}
-	for _, m := range caseRe.FindAllStringSubmatch(script, -1) {
-		mins, parseErr := time.ParseDuration(m[2] + "m")
-		if parseErr != nil {
-			t.Fatalf("parse %sm: %v", m[2], parseErr)
-		}
-		scriptTimeouts[m[1]] = mins
+	if _, found := overrides["kai-scheduler-readiness"]; found {
+		t.Error("an injected release name resolves as its own key; callers must key by the parent")
 	}
-
-	// Forward direction: every Go override must match deploy.sh.tmpl.
-	for name, ov := range componentOverrides {
-		if !ov.Wait && !asyncNames[name] {
-			t.Errorf("componentOverrides[%q].Wait=false but %q not in ASYNC_COMPONENTS=%q "+
-				"(update deploy.sh.tmpl or the Go map together)",
-				name, name, asyncMatch[1])
-		}
-		if ov.TimeoutSeconds != 0 {
-			want := time.Duration(ov.TimeoutSeconds) * time.Second
-			got, ok := scriptTimeouts[name]
-			if !ok {
-				t.Errorf("componentOverrides[%q].TimeoutSeconds=%v but no COMPONENT_HELM_TIMEOUT case "+
-					"for %q in deploy.sh.tmpl (update deploy.sh.tmpl or the Go map together)",
-					name, want, name)
-			} else if got != want {
-				t.Errorf("componentOverrides[%q].TimeoutSeconds=%v but deploy.sh.tmpl case sets %v "+
-					"(update deploy.sh.tmpl or the Go map together)",
-					name, want, got)
-			}
-		}
-	}
-
-	// Reverse direction: every name in either deploy.sh.tmpl construct must
-	// exist in componentOverrides.
-	for name := range asyncNames {
-		if _, ok := componentOverrides[name]; !ok {
-			t.Errorf("deploy.sh.tmpl ASYNC_COMPONENTS lists %q but componentOverrides has no entry "+
-				"(helmfile bundles would --wait on a release the helm deployer treats as async)", name)
-		}
-	}
-	for name := range scriptTimeouts {
-		if _, ok := componentOverrides[name]; !ok {
-			t.Errorf("deploy.sh.tmpl has COMPONENT_HELM_TIMEOUT case for %q but componentOverrides has no entry "+
-				"(helmfile bundles would use the global timeout for a release the helm deployer special-cases)", name)
-		}
+	if _, found := overrides["gpu-operator"]; found {
+		t.Error("gpu-operator declares only crdGroups, which is not an install override")
 	}
 }
 
-// TestSanitizeRepoAlias_Edges covers the slug edge cases (empty input,
-// >63 char truncation, double-hyphen collapsing) so a future URL with
-// embedded ports or query strings doesn't silently produce a malformed
-// helmfile repository name.
+// TestComponentOverrides_ExternalCatalog pins the point of #4605: a component
+// an external catalog adds gets the same install behavior from data that
+// kai-scheduler gets.
+func TestComponentOverrides_ExternalCatalog(t *testing.T) {
+	registry := `apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: example-operator
+    displayName: Example Operator
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: example/operator
+      defaultVersion: v1.0.0
+    deploy:
+      wait: false
+      timeout: 90s
+`
+	provider, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+		recipe.LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			recipe.RegistryFileName: []byte(registry)})})
+	if err != nil {
+		t.Fatalf("layer registry: %v", err)
+	}
+	t.Cleanup(func() { recipe.EvictCachedRegistry(provider) })
 
-// TestComponentOverrideFor_KeysByParent pins the accessor's contract, which
-// the parity test above does not reach: it reads the map directly.
-//
-// The parent-keyed lookup is the load-bearing half. A component's injected
-// -pre, -post and -readiness folders are separate releases with separate
-// names, and each carries the SAME wait and timeout as the component it
-// belongs to -- so a caller looks the override up by the parent's name, not
-// by the release's. Keying by release name would silently return no override
-// for every injected folder, re-arming a wait known to time out.
-func TestComponentOverrideFor_KeysByParent(t *testing.T) {
-	ov, ok := ComponentOverrideFor("kai-scheduler")
-	if !ok {
-		t.Fatal("kai-scheduler has no override; the async table lost its only entry")
+	overrides, err := ComponentOverrides(provider)
+	if err != nil {
+		t.Fatalf("ComponentOverrides() error = %v", err)
 	}
-	if ov.Wait {
-		t.Errorf("kai-scheduler Wait = true, want false")
+	want := ComponentOverride{Wait: false, Timeout: "90s", TimeoutSeconds: 90}
+	if got := overrides["example-operator"]; got != want {
+		t.Errorf("example-operator override = %+v, want %+v", got, want)
 	}
-	if ov.TimeoutSeconds != 20*60 {
-		t.Errorf("kai-scheduler TimeoutSeconds = %d, want %d", ov.TimeoutSeconds, 20*60)
-	}
-
-	// A release name derived from that component is NOT itself a key.
-	if _, found := ComponentOverrideFor("kai-scheduler-readiness"); found {
-		t.Error("an injected release name resolves as its own key; callers must key by the parent")
-	}
-	if _, found := ComponentOverrideFor("cert-manager"); found {
-		t.Error("cert-manager has an override; the table is meant to be the exception list")
+	if _, found := overrides["kai-scheduler"]; !found {
+		t.Error("the embedded kai-scheduler override was lost when an external registry was layered on")
 	}
 }

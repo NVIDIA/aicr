@@ -509,11 +509,19 @@ func (g *Generator) generateDeployScript(ctx context.Context, components []Compo
 		return "", 0, err
 	}
 
+	registry, err := recipe.GetComponentRegistryFor(g.RecipeResult.DataProvider())
+	if err != nil {
+		return "", 0, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to load the component registry for deploy.sh")
+	}
+	asyncComponents, overrides := deployScriptOverrides(registry)
 	data := deployTemplateData{
 		BundlerVersion:  g.Version,
 		Components:      components,
 		Split:           g.Split,
-		OrphanedCRDScan: g.orphanedCRDScan(components),
+		OrphanedCRDScan: g.orphanedCRDScan(registry, components),
+		AsyncComponents: asyncComponents,
+		DeployOverrides: overrides,
 		// Helm cannot wait indefinitely on the readiness gate Job, so derive
 		// its --timeout from the gate's own deadline (max-wait) plus a buffer.
 		// Keeping this a derived value — rather than a second hand-tuned knob —
@@ -561,27 +569,6 @@ type SplitContext struct {
 	SharedCRDGroups  []string
 }
 
-// crdGroupsByComponent maps a component to the CRD groups of its release that
-// deploy.sh's orphaned-CRD scan covers, not every group the chart installs.
-// The scan matches a group exactly: a group listed for one component does not
-// cover a subgroup such as nv-ipam.nvidia.com that another release installs.
-// The NFD and maintenance
-// groups are absent because CRDGroupsInstalledBy attributes them by values.
-// An ordinary bundle attributes monitoring.coreos.com to
-// kube-prometheus-stack instead (see orphanedCRDScan).
-var crdGroupsByComponent = map[string][]string{
-	"kai-scheduler":            {"kai.scheduler", "scheduling.run.ai"},
-	"gpu-operator":             {"nvidia.com", "resource.nvidia.com"},
-	networkOperatorComponent:   {"nv-ipam.nvidia.com"},
-	"nodewright-operator":      {"nodewright.nvidia.com", "skyhook.nvidia.com"},
-	"nvidia-dra-driver-gpu":    {"resource.nvidia.com"},
-	"nvcre":                    {"nvcre.nvidia.com"},
-	"dynamo-platform":          {"grove.io", "scheduler.grove.io"},
-	"prometheus-operator-crds": {monitoringCRDGroup},
-	"k8s-nim-operator":         {"apps.nvidia.com"},
-	"kubeflow-trainer":         {"trainer.kubeflow.org", "jobset.x-k8s.io"},
-}
-
 const (
 	networkOperatorComponent = "network-operator"
 
@@ -595,14 +582,19 @@ const (
 var nfdSubchartComponents = []string{"gpu-operator", networkOperatorComponent}
 
 // CRDGroupsInstalledBy returns the CRD groups the release of the named
-// component installs with the given values, in a fixed order. The NFD group
+// component installs with the given values, in a fixed order: first the
+// groups its registry entry declares (deploy.crdGroups), which deploy.sh's
+// orphaned-CRD scan covers, then the groups its values add. The NFD group
 // belongs to the nfd component, or to a component of nfdSubchartComponents
 // whose values leave the subchart enabled; a bundle with neither leaves
 // NFD's CRDs to whoever provides NFD on the cluster. The maintenance group
 // belongs to network-operator only when its values turn the maintenance
-// operator subchart on.
-func CRDGroupsInstalledBy(component string, values map[string]any) []string {
-	groups := slices.Clone(crdGroupsByComponent[component])
+// operator subchart on. A nil registry declares nothing.
+func CRDGroupsInstalledBy(registry *recipe.ComponentRegistry, component string, values map[string]any) []string {
+	var groups []string
+	if cfg := registry.Get(component); cfg != nil {
+		groups = slices.Clone(cfg.Deploy.CRDGroups)
+	}
 	if component == networkOperatorComponent && maintenanceOperatorEnabled(values) {
 		groups = append(groups, maintenanceCRDGroup)
 	}
@@ -641,11 +633,11 @@ func maintenanceOperatorEnabled(values map[string]any) bool {
 // class directory keys it by prometheus-operator-crds, the component that
 // installs it, so an earlier class's CRDs are not listed when a later class
 // deploys.
-func (g *Generator) orphanedCRDScan(components []ComponentData) []string {
+func (g *Generator) orphanedCRDScan(registry *recipe.ComponentRegistry, components []ComponentData) []string {
 	var scan []string
 	seen := map[string]struct{}{}
 	for _, c := range components {
-		groups := CRDGroupsInstalledBy(c.Name, g.ComponentValues[c.Name])
+		groups := CRDGroupsInstalledBy(registry, c.Name, g.ComponentValues[c.Name])
 		if g.Split == nil {
 			switch c.Name {
 			case "prometheus-operator-crds":
@@ -702,4 +694,43 @@ type deployTemplateData struct {
 	// OrphanedCRDScan holds one entry per component that installs CRD
 	// groups: the space-separated groups the orphaned-CRD scan matches.
 	OrphanedCRDScan []string
+	// AsyncComponents is the space-separated, sorted names of the registry
+	// components whose deploy block sets wait: false.
+	AsyncComponents string
+	// DeployOverrides are the registry components whose deploy block sets a
+	// timeout or a retry count, sorted by name.
+	DeployOverrides []deployScriptOverride
+}
+
+// deployScriptOverride is one component's case in deploy.sh's per-component
+// timeout and retry block. An empty Timeout or zero MaxRetries keeps the
+// script's default.
+type deployScriptOverride struct {
+	Name       string
+	Timeout    string
+	MaxRetries int
+}
+
+// deployScriptOverrides returns what deploy.sh needs from every registry
+// entry's deploy block, not only the bundle's components: the script's
+// ASYNC_COMPONENTS line and case block list each component the registry
+// declares, matching by folder name at run time.
+func deployScriptOverrides(registry *recipe.ComponentRegistry) (string, []deployScriptOverride) {
+	var async []string
+	var overrides []deployScriptOverride
+	for _, comp := range registry.Components {
+		ov, ok := deployer.OverrideFrom(comp.Deploy)
+		if !ok {
+			continue
+		}
+		if !ov.Wait {
+			async = append(async, comp.Name)
+		}
+		if ov.Timeout != "" || ov.MaxRetries > 0 {
+			overrides = append(overrides, deployScriptOverride{Name: comp.Name, Timeout: ov.Timeout, MaxRetries: ov.MaxRetries})
+		}
+	}
+	slices.Sort(async)
+	slices.SortFunc(overrides, func(a, b deployScriptOverride) int { return strings.Compare(a.Name, b.Name) })
+	return strings.Join(async, " "), overrides
 }

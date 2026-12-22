@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/digestform"
@@ -302,6 +303,55 @@ type ComponentConfig struct {
 	// ArgoCD holds what the argocd and argocd-helm deployers apply to this
 	// component's child Application. The other deployers ignore it.
 	ArgoCD ArgoCDComponentConfig `yaml:"argocd,omitempty"`
+
+	// Deploy is how the deployers install this component where it differs
+	// from their defaults.
+	Deploy ComponentDeployConfig `yaml:"deploy,omitempty"`
+}
+
+// ComponentDeployConfig is a component's install behavior and the CRD groups
+// its release installs. The helm, helmfile and terraform deployers apply
+// Wait and Timeout; MaxRetries is the helm deployer's deploy.sh retry count.
+// A component's injected -pre, -post and -readiness releases inherit Wait
+// and Timeout.
+type ComponentDeployConfig struct {
+	// Wait false installs without blocking on the release's workloads, for a
+	// component whose custom-resource readiness outlasts a helm --wait even
+	// though its pods start. Unset keeps the deployer's default.
+	Wait *bool `yaml:"wait,omitempty"`
+
+	// Timeout replaces the deployer's default helm timeout, in Go duration
+	// syntax with whole seconds (20m, 90s).
+	Timeout string `yaml:"timeout,omitempty"`
+
+	// MaxRetries replaces deploy.sh's default install attempts for the
+	// component. Zero keeps the default.
+	MaxRetries int `yaml:"maxRetries,omitempty"`
+
+	// CRDGroups are the API groups of the CRDs the component's release
+	// installs that deploy.sh's orphaned-CRD scan and a bundle set's shared
+	// CRD list cover. Each matches exactly, not as a suffix.
+	CRDGroups []string `yaml:"crdGroups,omitempty"`
+}
+
+// Waits reports whether deployers block on the component's workloads.
+func (d ComponentDeployConfig) Waits() bool {
+	return d.Wait == nil || *d.Wait
+}
+
+// TimeoutDuration returns Timeout as a duration, or zero when it is unset.
+// The registry loader has already rejected one that does not parse.
+func (d ComponentDeployConfig) TimeoutDuration() time.Duration {
+	timeout, err := time.ParseDuration(d.Timeout)
+	if err != nil {
+		return 0
+	}
+	return timeout
+}
+
+// HasOverride reports whether the component changes a deployer default.
+func (d ComponentDeployConfig) HasOverride() bool {
+	return !d.Waits() || d.Timeout != "" || d.MaxRetries > 0
 }
 
 // ArgoCDComponentConfig is a component's Argo CD child Application settings.
@@ -711,6 +761,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateArgoCDSyncRetry(comp); err != nil {
 			return nil, err
 		}
+		if err := validateComponentDeploy(comp); err != nil {
+			return nil, err
+		}
 		if err := validateDiffAPIVersions(comp); err != nil {
 			return nil, err
 		}
@@ -1072,8 +1125,45 @@ func (r *ComponentRegistry) Validate() []error {
 
 	errs = append(errs, r.validateTelemetry()...)
 	errs = append(errs, r.validateArgoCD()...)
+	for i := range r.Components {
+		if err := validateComponentDeploy(&r.Components[i]); err != nil {
+			errs = append(errs, err)
+		}
+	}
 
 	return errs
+}
+
+// crdGroupPattern is a lowercase DNS subdomain with at least one dot, the
+// form Kubernetes requires of a CRD's spec.group.
+var crdGroupPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
+
+// validateComponentDeploy runs at load, so an external registry cannot hand a
+// deployer a timeout helm rejects or a CRD group the scan cannot match.
+func validateComponentDeploy(comp *ComponentConfig) error {
+	d := comp.Deploy
+	if d.Timeout != "" {
+		timeout, err := time.ParseDuration(d.Timeout)
+		if err != nil || timeout <= 0 || timeout%time.Second != 0 {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: deploy.timeout %q must be a positive Go duration in whole seconds, such as 20m",
+				comp.Name, d.Timeout))
+		}
+	}
+	if d.MaxRetries < 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q: deploy.maxRetries must not be negative, got %d", comp.Name, d.MaxRetries))
+	}
+	seen := make(map[string]bool, len(d.CRDGroups))
+	for _, group := range d.CRDGroups {
+		if len(group) > 253 || !crdGroupPattern.MatchString(group) || seen[group] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: deploy.crdGroups entry %q must be a unique lowercase DNS subdomain with at least one dot",
+				comp.Name, group))
+		}
+		seen[group] = true
+	}
+	return nil
 }
 
 // validateArgoCD checks the registry's argocd.syncRetry declarations. The

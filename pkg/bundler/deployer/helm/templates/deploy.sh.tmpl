@@ -222,7 +222,7 @@ function dump_kai_scheduler_helm_diagnostics() {
 # Components that use operator patterns with custom resources that reconcile
 # asynchronously. Helm --wait may time out waiting for CR readiness even though
 # all pods start successfully. These components are installed without --wait.
-ASYNC_COMPONENTS="kai-scheduler"
+ASYNC_COMPONENTS="{{ .AsyncComponents }}"
 
 # ==============================================================================
 # Pre-flight checks
@@ -477,10 +477,16 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
   COMPONENT_MAX_RETRIES="${MAX_RETRIES}"
   COMPONENT_WAIT_ARGS=""
   case "${name}" in
-    kai-scheduler)
-      COMPONENT_HELM_TIMEOUT="20m"
-      COMPONENT_MAX_RETRIES="1"
+{{- range .DeployOverrides }}
+    {{ .Name }})
+{{- if .Timeout }}
+      COMPONENT_HELM_TIMEOUT="{{ .Timeout }}"
+{{- end }}
+{{- if .MaxRetries }}
+      COMPONENT_MAX_RETRIES="{{ .MaxRetries }}"
+{{- end }}
       ;;
+{{- end }}
     *-readiness)
       # Readiness gate folders run the gate CLI as a post-install/post-upgrade
       # helm hook Job that polls component signals until they pass or the gate's
