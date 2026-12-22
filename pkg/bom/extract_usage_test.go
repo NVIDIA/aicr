@@ -196,3 +196,25 @@ spec:
 		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
 	}
 }
+
+// A descriptor that takes image and containerSHA through a merge key deploys
+// only the pinned reference, so the inherited tag is not recorded beside it.
+func TestExtractImageSetMergedDescriptorKeepsOnlyPinned(t *testing.T) {
+	const rendered = `apiVersion: skyhook.nvidia.com/v1alpha1
+kind: Package
+metadata:
+  name: tuning
+spec:
+  <<:
+    image: registry.example/tool:v1
+    containerSHA: sha256:1111111111111111111111111111111111111111111111111111111111111111
+`
+	set, err := ExtractImageSetFromYAML([]byte(rendered))
+	if err != nil {
+		t.Fatalf("ExtractImageSetFromYAML: %v", err)
+	}
+	want := []string{"registry.example/tool:v1@sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+	if !reflect.DeepEqual(set.Images, want) {
+		t.Errorf("Images = %v, want only %v", set.Images, want)
+	}
+}
