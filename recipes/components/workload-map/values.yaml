@@ -20,7 +20,7 @@ exporter:
   enabled: true
   rbac:
     # List/watch the built-in Karta workload and child kinds from v0.4.1 and
-    # common controller owners, including TrainJobs that own JobSets.
+    # controller owners used by AICR, including infrastructure operators.
     # The chart grants Pods, Namespaces and Kartas separately. Extend this
     # list for custom workloads and ownership chains.
     workloadRules:
@@ -46,18 +46,34 @@ exporter:
         resources: [podcliques, podcliquescalinggroups, podcliquesets]
       - apiGroups: [inference.networking.k8s.io]
         resources: [inferencepools]
+      - apiGroups: [janitor.dgxc.nvidia.com]
+        resources: [gpuresets]
       - apiGroups: [jobset.x-k8s.io]
         resources: [jobsets]
+      - apiGroups: [k8s.mariadb.com]
+        resources: [mariadbs]
       - apiGroups: [kubeflow.org]
         resources: [mpijobs, pytorchjobs]
       - apiGroups: [kueue.x-k8s.io]
         resources: [workloads]
       - apiGroups: [leaderworkerset.x-k8s.io]
         resources: [leaderworkersets]
+      - apiGroups: [mellanox.com]
+        resources: [nicclusterpolicies]
       - apiGroups: [milvus.io]
         resources: [milvuses]
+      - apiGroups: [monitoring.coreos.com]
+        resources: [prometheuses]
       - apiGroups: [nvidia.com]
-        resources: [dynamocomponentdeployments, dynamographdeployments]
+        resources: [clusterpolicies, dynamocomponentdeployments, dynamographdeployments, gpuclusters, nvidiadrivers]
+      - apiGroups: [nvsentinel.nvidia.com]
+        resources: [validationrequests]
+      - apiGroups: [opentelemetry.io]
+        resources: [opentelemetrycollectors, targetallocators]
+      - apiGroups: [operator.knative.dev]
+        resources: [knativeservings]
+      - apiGroups: [psmdb.percona.com]
+        resources: [perconaservermongodbs]
       - apiGroups: [ray.io]
         resources: [rayclusters, rayjobs, rayservices]
       - apiGroups: [scheduler.grove.io]

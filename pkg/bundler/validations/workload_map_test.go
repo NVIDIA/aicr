@@ -19,6 +19,7 @@ import (
 	"context"
 	"testing"
 
+	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/bundler/config"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -37,6 +38,8 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 	disabledWorkloadMap, disabledRunai := workloadMap, runai
 	disabledWorkloadMap.Overrides = map[string]any{"enabled": false}
 	disabledRunai.Overrides = map[string]any{"enabled": false}
+	unrelatedWorkloadMap := workloadMap
+	unrelatedWorkloadMap.Chart = "unrelated-chart"
 	bothOwnersRecipe := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{workloadMap, runai}}
 	// Subset bundles filter the output refs, but keep both owners declared.
 	workloadMapSubset := (&recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
@@ -64,6 +67,16 @@ func TestCheckWorkloadMapKartaOwnership(t *testing.T) {
 			name:         "reject recipe declaring both owners enabled",
 			recipeResult: bothOwnersRecipe,
 			wantConflict: true,
+		},
+		{
+			name: "allow unrelated workload-map chart with an image binding and a Run:ai chart binding",
+			recipeResult: &recipe.RecipeResult{
+				ComponentRefs: []recipe.ComponentRef{unrelatedWorkloadMap, runai},
+				Metadata: recipe.RecipeResultMetadata{Artifacts: &artifact.Provenance{Applied: []artifact.Applied{
+					{Image: &artifact.Image{Targets: []artifact.Target{{Component: workloadMap.Name}}}},
+					{Chart: &artifact.Chart{Component: runai.Name}},
+				}}},
+			},
 		},
 		{
 			name: "allow both declared when runai-cluster is disabled in recipe",
