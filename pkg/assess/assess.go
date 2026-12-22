@@ -59,6 +59,10 @@ const (
 // does not name.
 const systemPlatform = "linux/amd64"
 
+// pullPolicyNever is the imagePullPolicy under which the kubelet runs only an
+// image the node already holds.
+const pullPolicyNever = "Never"
+
 // Discoverer lists the images a recipe deploys. *mirror.Lister satisfies it.
 type Discoverer interface {
 	Discover(ctx context.Context, rec *recipe.RecipeResult) (*mirror.MirrorList, error)
@@ -107,10 +111,13 @@ type Component struct {
 // nil when it was not read and empty when the image publishes none, and
 // MissingPlatforms is set only when it was read. UnscannedPlatforms is set
 // only when scan results were given. Problems says why a digest or platform
-// list is absent.
+// list is absent. NodeProvided marks an image every use runs with
+// imagePullPolicy Never: the node already holds it, so no registry is asked
+// about it and the gaps that follow do not make coverage incomplete.
 type Image struct {
 	Reference          string              `json:"reference" yaml:"reference"`
 	Components         []string            `json:"components" yaml:"components"`
+	NodeProvided       bool                `json:"nodeProvided,omitempty" yaml:"nodeProvided,omitempty"`
 	Uses               []Use               `json:"uses,omitempty" yaml:"uses,omitempty"`
 	RequiredPlatforms  []string            `json:"requiredPlatforms,omitempty" yaml:"requiredPlatforms,omitempty"`
 	Digest             string              `json:"digest,omitempty" yaml:"digest,omitempty"`
@@ -124,21 +131,23 @@ type Image struct {
 
 // Use is where a component deploys an image: its discovery source (one of
 // the mirror.Source values) and, for a chart or manifest, the document's kind,
-// name and Helm hook.
+// name and Helm hook, and the imagePullPolicy of the container that names it.
 type Use struct {
-	Component string `json:"component" yaml:"component"`
-	Source    string `json:"source" yaml:"source"`
-	Kind      string `json:"kind,omitempty" yaml:"kind,omitempty"`
-	Name      string `json:"name,omitempty" yaml:"name,omitempty"`
-	Hook      string `json:"hook,omitempty" yaml:"hook,omitempty"`
+	Component  string `json:"component" yaml:"component"`
+	Source     string `json:"source" yaml:"source"`
+	Kind       string `json:"kind,omitempty" yaml:"kind,omitempty"`
+	Name       string `json:"name,omitempty" yaml:"name,omitempty"`
+	Hook       string `json:"hook,omitempty" yaml:"hook,omitempty"`
+	PullPolicy string `json:"pullPolicy,omitempty" yaml:"pullPolicy,omitempty"`
 }
 
 // Coverage counts what the assessment could not establish. The image counts
-// are over images, and an unresolved image is also unchecked.
-// UnscannedPlatforms counts required image platforms no scan covers, and is
-// zero when no scan results were given.
+// are over images, and an unresolved image is also unchecked. A node-provided
+// image is counted only as NodeProvided. UnscannedPlatforms counts required
+// image platforms no scan covers, and is zero when no scan results were given.
 type Coverage struct {
 	Images               int      `json:"images" yaml:"images"`
+	NodeProvided         int      `json:"nodeProvided" yaml:"nodeProvided"`
 	Digests              int      `json:"digests" yaml:"digests"`
 	Unresolved           int      `json:"unresolved" yaml:"unresolved"`
 	UncheckedPlatforms   int      `json:"uncheckedPlatforms" yaml:"uncheckedPlatforms"`
@@ -302,7 +311,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 			img.RequiredPlatforms = append(img.RequiredPlatforms, platforms...)
 			for _, use := range ci.Uses[ref] {
 				img.Uses = append(img.Uses, Use{Component: ci.Component, Source: use.Source,
-					Kind: use.Kind, Name: use.Name, Hook: use.Hook})
+					Kind: use.Kind, Name: use.Name, Hook: use.Hook, PullPolicy: use.PullPolicy})
 			}
 		}
 	}
@@ -316,11 +325,12 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 		img := byRef[ref]
 		slices.Sort(img.Components)
 		slices.SortFunc(img.Uses, func(x, y Use) int {
-			return slices.Compare([]string{x.Component, x.Source, x.Kind, x.Name, x.Hook},
-				[]string{y.Component, y.Source, y.Kind, y.Name, y.Hook})
+			return slices.Compare([]string{x.Component, x.Source, x.Kind, x.Name, x.Hook, x.PullPolicy},
+				[]string{y.Component, y.Source, y.Kind, y.Name, y.Hook, y.PullPolicy})
 		})
 		slices.Sort(img.RequiredPlatforms)
 		img.RequiredPlatforms = slices.Compact(img.RequiredPlatforms)
+		img.NodeProvided = nodeProvided(img.Uses)
 		images = append(images, *img)
 	}
 
@@ -337,7 +347,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 	out.UnmatchedScans = matchScans(images, filterFindings(a.scans, minSeverity))
 	for i := range images {
 		images[i].MissingPlatforms = missingPlatforms(images[i])
-		if a.scanInput {
+		if a.scanInput && !images[i].NodeProvided {
 			images[i].UnscannedPlatforms = unscannedPlatforms(images[i])
 			images[i].Problems = append(images[i].Problems, scanProblems(images[i])...)
 		}
@@ -572,10 +582,19 @@ func placed(p recipe.SchedulingPaths) bool {
 	return len(p.NodeSelectorPaths) > 0 || len(p.TolerationPaths) > 0
 }
 
+// nodeProvided reports whether every use runs the image with imagePullPolicy
+// Never, so the kubelet never pulls it.
+func nodeProvided(uses []Use) bool {
+	return len(uses) > 0 && !slices.ContainsFunc(uses, func(u Use) bool { return u.PullPolicy != pullPolicyNever })
+}
+
 // pinOffline keeps the digests the references carry and marks the rest as
 // not looked up.
 func pinOffline(images []Image) {
 	for i := range images {
+		if images[i].NodeProvided {
+			continue
+		}
 		named, err := reference.ParseDockerRef(images[i].Reference)
 		if err != nil {
 			images[i].Problems = append(images[i].Problems, "invalid image reference: "+err.Error())
@@ -590,17 +609,22 @@ func pinOffline(images []Image) {
 }
 
 func (a *Assessor) resolve(ctx context.Context, images []Image) {
-	refs := make([]string, len(images))
+	var refs []string
+	var at []int
 	for i := range images {
-		refs[i] = images[i].Reference
+		if !images[i].NodeProvided {
+			refs = append(refs, images[i].Reference)
+			at = append(at, i)
+		}
 	}
-	for i, result := range a.resolver.ResolveAll(ctx, refs) {
+	for j, result := range a.resolver.ResolveAll(ctx, refs) {
+		i := at[j]
 		if result.Err != nil {
 			images[i].Problems = append(images[i].Problems, result.Err.Error())
 			continue
 		}
 		images[i].Digest, images[i].DigestSource = result.Digest, DigestSourceRegistry
-		if named, err := reference.ParseDockerRef(refs[i]); err == nil {
+		if named, err := reference.ParseDockerRef(refs[j]); err == nil {
 			if _, pinned := named.(reference.Digested); pinned {
 				images[i].DigestSource = DigestSourceReference
 			}
@@ -685,6 +709,8 @@ func coverage(components []Component, images []Image) Coverage {
 	}
 	for _, img := range images {
 		switch {
+		case img.NodeProvided:
+			c.NodeProvided++
 		case img.Digest == "":
 			c.Unresolved++
 			c.UncheckedPlatforms++

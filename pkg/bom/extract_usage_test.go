@@ -100,3 +100,58 @@ data:
 		}
 	}
 }
+
+// A use records the imagePullPolicy of the container that names the image, so
+// one document can use an image both ways. The COS driver installer runs a
+// node-local image with Never (#4651).
+func TestExtractImageSetUsagePullPolicy(t *testing.T) {
+	const rendered = `apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-driver-installer
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: nvidia-driver-installer
+          image: "cos-nvidia-installer:fixed"
+          imagePullPolicy: Never
+      containers:
+        - name: pause
+          image: gke.gcr.io/pause:3.10
+          imagePullPolicy: IfNotPresent
+        - name: same-image-pulled
+          image: "cos-nvidia-installer:fixed"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: embedded
+data:
+  manifest.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: probe
+    spec:
+      containers:
+        - name: probe
+          image: ghcr.io/example/probe:v2
+          imagePullPolicy: Never
+`
+	set, err := ExtractImageSetFromYAML([]byte(rendered))
+	if err != nil {
+		t.Fatalf("ExtractImageSetFromYAML: %v", err)
+	}
+	want := map[string][]ImageUse{
+		"cos-nvidia-installer:fixed": {
+			{Kind: "DaemonSet", Name: "nvidia-driver-installer"},
+			{Kind: "DaemonSet", Name: "nvidia-driver-installer", PullPolicy: "Never"},
+		},
+		"gke.gcr.io/pause:3.10":    {{Kind: "DaemonSet", Name: "nvidia-driver-installer", PullPolicy: "IfNotPresent"}},
+		"ghcr.io/example/probe:v2": {{Kind: "Pod", Name: "probe", PullPolicy: "Never"}},
+	}
+	if !reflect.DeepEqual(set.Usage, want) {
+		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
+	}
+}

@@ -129,12 +129,12 @@ fi
 # summary: one row per report, findings summed over every matched scan.
 mkdir -p "${WORK_DIR}/reports"
 cat >"${WORK_DIR}/reports/recipe-a.json" <<'EOF'
-{"coverage": {"images": 4, "digests": 3, "unresolved": 1, "missingPlatforms": 0, "uncheckedPlatforms": 2, "unscannedPlatforms": 1, "scans": 2,
+{"coverage": {"images": 4, "nodeProvided": 1, "digests": 3, "unresolved": 1, "missingPlatforms": 0, "uncheckedPlatforms": 2, "unscannedPlatforms": 1, "scans": 2,
   "incompleteComponents": ["aws-efa"]},
  "images": [{"scans": [{"counts": {"Critical": 1, "High": 2}}, {"counts": {"High": 1, "Medium": 4}}]}, {}]}
 EOF
 summary="$(bash "${TOOL}" summary "${WORK_DIR}/reports" "${WORK_DIR}/scans-0/failures.txt" "${WORK_DIR}/scans-1/failures.txt")"
-grep -qF '| recipe-a | 4 | 3 | 1 | 0 | 2 | 1 | 2 | no | 1 | 3 |' <<<"${summary}" || fail "summary-row: ${summary}"
+grep -qF '| recipe-a | 4 | 1 | 3 | 1 | 0 | 2 | 1 | 2 | no | 1 | 3 |' <<<"${summary}" || fail "summary-row: ${summary}"
 grep -q 'Medium' <<<"${summary}" && fail "summary-counts-high-and-above-only: ${summary}"
 grep -q 'docker.io/alpine/kubectl' <<<"${summary}" || fail "summary-lists-failed-scans"
 # Without failure files, summary must not wait on stdin.

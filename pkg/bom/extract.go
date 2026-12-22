@@ -53,6 +53,7 @@ const (
 	imageRepositoryKey      = "repository"
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
+	imagePullPolicyKey      = "imagePullPolicy"
 
 	// Structural sites of operator-built driver images (see driverKindFor).
 	kindClusterPolicy    = "ClusterPolicy"
@@ -281,12 +282,14 @@ type DriverImage struct {
 }
 
 // ImageUse is a manifest document that references an image: its kind, its
-// metadata.name and, for a Helm hook, its helm.sh/hook annotation, such as
-// pre-upgrade.
+// metadata.name, for a Helm hook its helm.sh/hook annotation, such as
+// pre-upgrade, and the imagePullPolicy of the container that names the image,
+// when it sets one.
 type ImageUse struct {
-	Kind string
-	Name string
-	Hook string
+	Kind       string
+	Name       string
+	Hook       string
+	PullPolicy string
 }
 
 // ImageSet is the result of ExtractImageSetFromYAML.
@@ -336,7 +339,8 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	sort.Strings(set.Images)
 	for _, uses := range set.Usage {
 		slices.SortFunc(uses, func(a, b ImageUse) int {
-			return strings.Compare(a.Kind+"\x00"+a.Name+"\x00"+a.Hook, b.Kind+"\x00"+b.Name+"\x00"+b.Hook)
+			return strings.Compare(a.Kind+"\x00"+a.Name+"\x00"+a.Hook+"\x00"+a.PullPolicy,
+				b.Kind+"\x00"+b.Name+"\x00"+b.Hook+"\x00"+b.PullPolicy)
 		})
 	}
 	slices.SortStableFunc(set.Drivers, func(a, b DriverImage) int { return strings.Compare(a.Ref, b.Ref) })
@@ -381,8 +385,16 @@ type extraction struct {
 
 // add records img as referenced by the document being walked.
 func (x *extraction) add(img string) {
+	x.addPulled(img, "")
+}
+
+// addPulled records img as referenced by the document being walked, by a
+// container with the given imagePullPolicy.
+func (x *extraction) addPulled(img, pullPolicy string) {
 	x.seen[img] = struct{}{}
-	x.addUse(img, x.use)
+	use := x.use
+	use.PullPolicy = pullPolicy
+	x.addUse(img, use)
 }
 
 func (x *extraction) addUse(img string, use ImageUse) {
@@ -501,9 +513,9 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 		// or a `version` that is itself a digest (NicClusterPolicy),
 		// supplies the OCI digest and is folded in as `@<sha>`.
 		var (
-			imgScalar, repoScalar, verScalar, shaScalar string
-			verNode, shaNode                            *yaml.Node
-			imgMappings                                 []*yaml.Node
+			imgScalar, repoScalar, verScalar, shaScalar, pullPolicy string
+			verNode, shaNode                                        *yaml.Node
+			imgMappings                                             []*yaml.Node
 		)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
@@ -524,6 +536,8 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				verScalar, verNode = strings.TrimSpace(target.Value), target
 			case "containerSHA":
 				shaScalar, shaNode = strings.TrimSpace(target.Value), target
+			case imagePullPolicyKey:
+				pullPolicy = strings.TrimSpace(target.Value)
 			}
 		}
 		for _, imgMapping := range imgMappings {
@@ -555,7 +569,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
-					x.add(withDigest)
+					x.addPulled(withDigest, pullPolicy)
 				}
 			}
 		}

@@ -632,3 +632,89 @@ func TestParseSeverity(t *testing.T) {
 		}
 	}
 }
+
+// An image every use runs with imagePullPolicy Never is preloaded on the
+// node: no registry has it, so it is reported as node-provided instead of
+// unresolved, and the registry is not asked about it (#4651). One use that
+// may pull is enough to need a digest.
+func TestAssessNodeProvidedImage(t *testing.T) {
+	const local = "cos-nvidia-installer:fixed"
+	never := mirror.ImageUse{Source: mirror.SourceManifest,
+		ImageUse: bom.ImageUse{Kind: "DaemonSet", Name: "nvidia-driver-installer", PullPolicy: "Never"}}
+	pulled := mirror.ImageUse{Source: mirror.SourceManifest,
+		ImageUse: bom.ImageUse{Kind: "DaemonSet", Name: "nvidia-driver-installer"}}
+	tests := []struct {
+		name         string
+		uses         []mirror.ImageUse
+		opts         []Option
+		nodeProvided bool
+	}{
+		{"every use Never", []mirror.ImageUse{never}, nil, true},
+		{"every use Never, offline", []mirror.ImageUse{never}, []Option{WithOffline()}, true},
+		{"every use Never, with scans", []mirror.ImageUse{never}, []Option{WithScans()}, true},
+		{"one use may pull", []mirror.ImageUse{never, pulled}, nil, false},
+		{"no recorded use", nil, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+				Component: "gcp-driver-installer", Type: "manifest", Images: []string{local},
+				Uses: map[string][]mirror.ImageUse{local: tt.uses},
+			}}}
+			res := &fakeResolver{}
+			got, err := newTestAssessor(fakeDiscoverer{list: list}, res, tt.opts...).Assess(context.Background(), gb300Recipe())
+			if err != nil {
+				t.Fatalf("Assess: %v", err)
+			}
+			img := imageByRef(t, got, local)
+			if img.NodeProvided != tt.nodeProvided {
+				t.Fatalf("nodeProvided = %v, want %v: %+v", img.NodeProvided, tt.nodeProvided, img)
+			}
+			if !tt.nodeProvided {
+				if got.Coverage.NodeProvided != 0 || got.Coverage.Complete() {
+					t.Errorf("coverage = %+v, want the image to need a digest", got.Coverage)
+				}
+				return
+			}
+			if slices.Contains(res.resolved, local) || len(img.Problems) != 0 || img.Digest != "" {
+				t.Errorf("node-provided image looked up or flagged: resolved %v, image %+v", res.resolved, img)
+			}
+			if img.Uses[0].PullPolicy != "Never" {
+				t.Errorf("uses = %+v, want the pull policy recorded", img.Uses)
+			}
+			want := Coverage{Images: 1, NodeProvided: 1}
+			if !reflect.DeepEqual(got.Coverage, want) || !got.Coverage.Complete() {
+				t.Errorf("coverage = %+v, want %+v and complete", got.Coverage, want)
+			}
+		})
+	}
+}
+
+// Skipping a node-provided image keeps every other image's lookup result,
+// and its digest source, with the image it belongs to.
+func TestAssessNodeProvidedBesideRegistryImages(t *testing.T) {
+	const (
+		local  = "cos-nvidia-installer:fixed"
+		tagged = "nvcr.io/nvidia/gpu-operator:v26.10.1"
+		pinned = "registry.example/shared@" + pinnedDigest
+	)
+	never := []mirror.ImageUse{{Source: mirror.SourceManifest, ImageUse: bom.ImageUse{Kind: "DaemonSet", PullPolicy: "Never"}}}
+	list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+		Component: "gpu-operator", Type: "helm", Images: []string{local, tagged, pinned},
+		Uses: map[string][]mirror.ImageUse{local: never},
+	}}}
+	res := &fakeResolver{digests: map[string]string{tagged: indexDigest}}
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if want := []string{tagged, pinned}; !reflect.DeepEqual(res.resolved, want) {
+		t.Errorf("resolved %v, want %v", res.resolved, want)
+	}
+	if img := imageByRef(t, got, tagged); img.Digest != indexDigest || img.DigestSource != DigestSourceRegistry {
+		t.Errorf("%s = %s from %q, want %s from the registry", tagged, img.Digest, img.DigestSource, indexDigest)
+	}
+	if img := imageByRef(t, got, pinned); img.Digest != pinnedDigest || img.DigestSource != DigestSourceReference {
+		t.Errorf("%s = %s from %q, want its own digest from the reference", pinned, img.Digest, img.DigestSource)
+	}
+}
