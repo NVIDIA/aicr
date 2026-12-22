@@ -334,6 +334,7 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 		images = append(images, *img)
 	}
 
+	pinNodeProvided(images)
 	if a.offline {
 		pinOffline(images)
 	} else {
@@ -588,6 +589,21 @@ func nodeProvided(uses []Use) bool {
 	return len(uses) > 0 && !slices.ContainsFunc(uses, func(u Use) bool { return u.PullPolicy != pullPolicyNever })
 }
 
+// pinNodeProvided keeps the digest a node-provided image's reference carries.
+// No registry is asked about such an image.
+func pinNodeProvided(images []Image) {
+	for i := range images {
+		if !images[i].NodeProvided {
+			continue
+		}
+		if named, err := reference.ParseDockerRef(images[i].Reference); err == nil {
+			if digested, ok := named.(reference.Digested); ok {
+				images[i].Digest, images[i].DigestSource = digested.Digest().String(), DigestSourceReference
+			}
+		}
+	}
+}
+
 // pinOffline keeps the digests the references carry and marks the rest as
 // not looked up.
 func pinOffline(images []Image) {
@@ -636,7 +652,7 @@ func (a *Assessor) listPlatforms(ctx context.Context, images []Image) {
 	var g errgroup.Group
 	g.SetLimit(defaults.ImageDigestLookupConcurrency)
 	for i := range images {
-		if images[i].Digest == "" {
+		if images[i].Digest == "" || images[i].NodeProvided {
 			continue
 		}
 		if ctx.Err() != nil {

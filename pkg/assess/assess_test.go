@@ -718,3 +718,37 @@ func TestAssessNodeProvidedBesideRegistryImages(t *testing.T) {
 		t.Errorf("%s = %s from %q, want its own digest from the reference", pinned, img.Digest, img.DigestSource)
 	}
 }
+
+// A node-provided image whose reference carries a digest keeps it without a
+// registry request, so a scan of that digest under another name still matches.
+func TestAssessNodeProvidedKeepsReferenceDigest(t *testing.T) {
+	pinned := "registry.example/tool@" + pinnedDigest
+	never := []mirror.ImageUse{{Source: mirror.SourceManifest, ImageUse: bom.ImageUse{Kind: "DaemonSet", PullPolicy: "Never"}}}
+	scan := &Scan{Name: "tool.json", Scanner: "grype", Reference: "mirror.example/tool@" + pinnedDigest,
+		ManifestDigest: pinnedDigest, Platform: "linux/amd64"}
+	for _, offline := range []bool{false, true} {
+		opts := []Option{WithScans(scan)}
+		if offline {
+			opts = append(opts, WithOffline())
+		}
+		list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+			Component: "driver-installer", Type: "manifest", Images: []string{pinned},
+			Uses: map[string][]mirror.ImageUse{pinned: never},
+		}}}
+		res := &fakeResolver{}
+		got, err := newTestAssessor(fakeDiscoverer{list: list}, res, opts...).Assess(context.Background(), gb300Recipe())
+		if err != nil {
+			t.Fatalf("offline=%v Assess: %v", offline, err)
+		}
+		img := imageByRef(t, got, pinned)
+		if !img.NodeProvided || img.Digest != pinnedDigest || img.DigestSource != DigestSourceReference {
+			t.Errorf("offline=%v image = %+v, want node-provided with its reference digest", offline, img)
+		}
+		if len(img.Scans) != 1 || img.Scans[0].MatchedBy != MatchedByDigest || len(got.UnmatchedScans) != 0 {
+			t.Errorf("offline=%v scans %+v, unmatched %+v; want the scan matched by digest", offline, img.Scans, got.UnmatchedScans)
+		}
+		if len(res.resolved)+len(res.listed) != 0 {
+			t.Errorf("offline=%v asked the registry: resolved %v, listed %v", offline, res.resolved, res.listed)
+		}
+	}
+}

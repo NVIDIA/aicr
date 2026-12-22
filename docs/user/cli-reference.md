@@ -4047,9 +4047,11 @@ run.
 `imagePullPolicy: Never`, such as the COS driver installer image GKE preloads,
 is one the node already holds and no registry serves. It is reported with
 `nodeProvided: true` and counted under `coverage.nodeProvided`. No registry is
-asked about it, and it does not count as unresolved, unchecked or unscanned. The
-pull policy decides this, not a list of names. If even one use may pull the
-image, it needs a digest like any other.
+asked about it, and it does not count as unresolved, unchecked or unscanned. A
+digest its reference carries is kept, so a scan of that digest still matches.
+The pull policy decides this, not a list of names, and the effective policy
+counts, including one a container takes through a YAML merge key. If even one
+use may pull the image, it needs a digest like any other.
 
 **Scan results.** Each file is one Grype JSON result (`grype <image> -o json`)
 for one image platform. `--scan-results` takes files and directories; a

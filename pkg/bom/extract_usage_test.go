@@ -155,3 +155,44 @@ data:
 		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
 	}
 }
+
+// A container that takes its image or pull policy through a YAML merge key
+// records the effective pair: an override on the merging container wins over
+// what it inherits.
+func TestExtractImageSetUsagePullPolicyMergeKey(t *testing.T) {
+	const rendered = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tools
+spec:
+  template:
+    spec:
+      containers:
+        - &base
+          name: local
+          image: registry.example/tool:v1
+          imagePullPolicy: Never
+        - <<: *base
+          name: pulled
+          imagePullPolicy: Always
+        - <<: *base
+          name: also-local
+        - <<: *base
+          name: other-image
+          image: registry.example/other:v2
+`
+	set, err := ExtractImageSetFromYAML([]byte(rendered))
+	if err != nil {
+		t.Fatalf("ExtractImageSetFromYAML: %v", err)
+	}
+	want := map[string][]ImageUse{
+		"registry.example/tool:v1": {
+			{Kind: "Deployment", Name: "tools", PullPolicy: "Always"},
+			{Kind: "Deployment", Name: "tools", PullPolicy: "Never"},
+		},
+		"registry.example/other:v2": {{Kind: "Deployment", Name: "tools", PullPolicy: "Never"}},
+	}
+	if !reflect.DeepEqual(set.Usage, want) {
+		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
+	}
+}
