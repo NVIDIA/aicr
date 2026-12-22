@@ -281,6 +281,12 @@ run-scoped ServiceAccount does not help.
 An unset `--service-account-name` is never probed for existence, so a stray
 ServiceAccount named `aicr` cannot silently capture a run.
 
+In `aicr-validation`, name a dedicated ServiceAccount, not `default`. An
+`aicr validate` run without `--validator-service-account-name` sets
+`automountServiceAccountToken: false` on that namespace's `default`
+ServiceAccount (CIS 5.1.5), so an agent pod running as `default` would get no
+token to reach the API server.
+
 ### Migrating a pre-created ServiceAccount
 
 **What changed.** Before run isolation, passing `--service-account-name` at a
