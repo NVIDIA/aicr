@@ -228,6 +228,24 @@ func TestRunAssessCmdDigestsFrom(t *testing.T) {
 		t.Errorf("assess reusing the inventory: %v", err)
 	}
 
+	var inventory map[string]any
+	data, err := os.ReadFile(inventoryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	inventory["criteria"] = "service=other"
+	otherPath := filepath.Join(dir, "other-recipe.json")
+	if data, err = json.Marshal(inventory); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(otherPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errorstest.WantError(t, assess("--"+flagDigestsFrom, otherPath), errors.ErrCodeInvalidRequest, `"service=other"`)
+
 	notAnAssessment := filepath.Join(dir, "recipe-as-assessment.yaml")
 	if err := os.WriteFile(notAnAssessment, []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\n"), 0o600); err != nil {
 		t.Fatal(err)

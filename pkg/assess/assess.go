@@ -42,8 +42,8 @@ const (
 )
 
 // Where an image's digest came from: its reference, a registry lookup at
-// ResolvedAt, a scan result, as the registry served it when scanned, or the
-// earlier assessment given to WithDigestsFrom, which looked it up at
+// ResolvedAt, a scan result, as the registry served it when scanned, or a
+// registry lookup the earlier assessment given to WithDigestsFrom made at
 // PriorResolvedAt.
 const (
 	DigestSourceReference  = "reference"
@@ -216,12 +216,13 @@ func WithMinSeverity(severity string) Option {
 }
 
 // WithDigestsFrom reuses the digests an earlier assessment of the same recipe
-// recorded, such as the inventory a scan plan was made from, so a tag that
-// fails to resolve again or has moved since keeps the digest that was planned
-// and scanned. A platform list is reused for the same digest. Only the images
-// it has no digest for are looked up, and the images whose digest it has no
-// platform list for have it listed by digest. Assess refuses an assessment of
-// other criteria, or one that records an invalid digest.
+// looked up in a registry, such as the inventory a scan plan was made from, so
+// a tag that fails to resolve again or has moved since keeps the digest that
+// was planned and scanned. A reference that carries a digest keeps its own,
+// and a platform list is reused for the same digest. Only the images left
+// without a digest are looked up, and the images whose digest has no platform
+// list have it listed by digest. Assess refuses an assessment of other
+// criteria, or one that records a digest that does not parse.
 func WithDigestsFrom(prior *Assessment) Option {
 	return func(a *Assessor) {
 		a.prior = prior
@@ -631,35 +632,55 @@ func pinNodeProvided(images []Image) {
 		if !images[i].NodeProvided {
 			continue
 		}
-		if named, err := reference.ParseDockerRef(images[i].Reference); err == nil {
-			if digested, ok := named.(reference.Digested); ok {
-				images[i].Digest, images[i].DigestSource = digested.Digest().String(), DigestSourceReference
-			}
+		if d, ok := referenceDigest(images[i].Reference); ok {
+			images[i].Digest, images[i].DigestSource = d, DigestSourceReference
 		}
 	}
 }
 
-// reuseDigests gives each image the digest prior recorded for its reference,
-// unless the reference carries its own, and reports whether it gave any.
+// reuseDigests gives each reference that carries a digest that digest, and
+// each other image the digest prior looked up in a registry for its reference,
+// neither with a registry request. It reports whether it reused a looked-up
+// digest. Every digest prior records must parse.
 func reuseDigests(images []Image, prior *Assessment) (bool, error) {
 	byRef := make(map[string]Image, len(prior.Images))
 	for _, p := range prior.Images {
+		if p.Digest != "" {
+			if _, err := digest.Parse(p.Digest); err != nil {
+				return false, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"the assessment to reuse digests from records invalid digest %q for %s", p.Digest, p.Reference), err)
+			}
+		}
 		byRef[p.Reference] = p
 	}
 	reused := false
 	for i := range images {
-		p, ok := byRef[images[i].Reference]
-		if images[i].NodeProvided || !ok || p.Digest == "" || p.DigestSource == DigestSourceReference {
+		if images[i].NodeProvided {
 			continue
 		}
-		if _, err := digest.Parse(p.Digest); err != nil {
-			return false, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"the assessment to reuse digests from records invalid digest %q for %s", p.Digest, p.Reference), err)
+		if d, ok := referenceDigest(images[i].Reference); ok {
+			images[i].Digest, images[i].DigestSource = d, DigestSourceReference
+			continue
 		}
-		images[i].Digest, images[i].DigestSource = p.Digest, DigestSourceAssessment
-		reused = true
+		if p, ok := byRef[images[i].Reference]; ok && p.Digest != "" && p.DigestSource == DigestSourceRegistry {
+			images[i].Digest, images[i].DigestSource = p.Digest, DigestSourceAssessment
+			reused = true
+		}
 	}
 	return reused, nil
+}
+
+// referenceDigest returns the digest ref carries, if it parses and carries one.
+func referenceDigest(ref string) (string, bool) {
+	named, err := reference.ParseDockerRef(ref)
+	if err != nil {
+		return "", false
+	}
+	digested, ok := named.(reference.Digested)
+	if !ok {
+		return "", false
+	}
+	return digested.Digest().String(), true
 }
 
 // reusePlatforms gives each image with a digest and no platform list the list

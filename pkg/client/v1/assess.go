@@ -107,10 +107,12 @@ func WithAssessMinSeverity(severity string) AssessOption {
 }
 
 // WithAssessDigestsFrom reuses the digests an earlier assessment of the same
-// recipe recorded, and its platform lists for those digests, so a tag that
-// fails to resolve again or has moved since keeps the digest that was planned
-// and scanned. Only what it lacks is looked up. Assess refuses an assessment
-// of other criteria, or one that records an invalid digest.
+// recipe looked up in a registry, and its platform lists for those digests, so
+// a tag that fails to resolve again or has moved since keeps the digest that
+// was planned and scanned. A reference that carries a digest keeps its own.
+// Only what is left without a digest is looked up. Assess refuses an
+// assessment of other criteria, or one that records a digest that does not
+// parse.
 func WithAssessDigestsFrom(prior *ImageAssessment) AssessOption {
 	return func(o *assessOptions) {
 		o.prior = prior

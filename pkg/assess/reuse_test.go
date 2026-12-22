@@ -76,9 +76,8 @@ func TestAssessDigestsFrom(t *testing.T) {
 	if img := imageByRef(t, got, pinned); img.DigestSource != DigestSourceReference {
 		t.Errorf("pinned digest source = %q, want reference", img.DigestSource)
 	}
-	slices.Sort(res.resolved)
-	if want := []string{private, pinned}; !reflect.DeepEqual(res.resolved, want) {
-		t.Errorf("resolved %v, want only %v: the inventory had no digest for the first, the second carries its own", res.resolved, want)
+	if want := []string{private}; !reflect.DeepEqual(res.resolved, want) {
+		t.Errorf("resolved %v, want only %v, the one image the inventory has no digest for", res.resolved, want)
 	}
 	if len(res.listed) != 0 {
 		t.Errorf("listed platforms of %v; the inventory already listed every digest", res.listed)
@@ -149,14 +148,11 @@ func TestAssessDigestsFromListsMissingPlatforms(t *testing.T) {
 }
 
 // The earlier assessment is input from a file: a digest that does not parse
-// is refused, not reported as an image's digest.
+// refuses it, whether or not this recipe would reuse that digest.
 func TestAssessDigestsFromInvalidDigest(t *testing.T) {
 	prior := inventory(t)
-	for i := range prior.Images {
-		if prior.Images[i].Reference == "nvcr.io/nvidia/gpu-operator:v26.10.1" {
-			prior.Images[i].Digest = "sha256:not-hex"
-		}
-	}
+	prior.Images = append(prior.Images, Image{Reference: "registry.example/gone:v1",
+		Digest: "sha256:not-hex", DigestSource: DigestSourceRegistry})
 	got, err := newTestAssessor(fakeDiscoverer{list: discovered()}, discoveredResolver(), WithDigestsFrom(prior)).
 		Assess(context.Background(), gb300Recipe())
 	if got != nil {
@@ -186,5 +182,67 @@ func TestAssessDigestsFromSkipsNodeProvided(t *testing.T) {
 	}
 	if !got.Coverage.Complete() || got.Coverage.NodeProvided != 1 {
 		t.Errorf("coverage = %+v, want complete with one node-provided image", got.Coverage)
+	}
+}
+
+// Only a digest the earlier assessment looked up in a registry is reused, so
+// PriorResolvedAt is exactly when it was looked up. A digest that assessment
+// itself reused, or took from a scan, has another lookup time, and is looked
+// up again instead.
+func TestAssessDigestsFromReusesOnlyRegistryLookups(t *testing.T) {
+	const (
+		op  = "nvcr.io/nvidia/gpu-operator:v26.10.1"
+		amd = "registry.example/amd-only:v1"
+	)
+	prior := inventory(t)
+	for i := range prior.Images {
+		switch prior.Images[i].Reference {
+		case op:
+			prior.Images[i].DigestSource = DigestSourceAssessment
+		case amd:
+			prior.Images[i].DigestSource = DigestSourceScan
+		}
+	}
+	res := discoveredResolver()
+	got, err := newTestAssessor(fakeDiscoverer{list: discovered()}, res, later(), WithDigestsFrom(prior)).
+		Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	for _, ref := range []string{op, amd} {
+		if img := imageByRef(t, got, ref); img.DigestSource != DigestSourceRegistry || !slices.Contains(res.resolved, ref) {
+			t.Errorf("%s from %q, resolved %v; want it looked up again", ref, img.DigestSource, res.resolved)
+		}
+	}
+	if !got.PriorResolvedAt.IsZero() {
+		t.Errorf("priorResolvedAt = %v with no digest reused", got.PriorResolvedAt)
+	}
+}
+
+// A reference that carries a digest keeps it, without a registry request,
+// whatever digest the earlier assessment recorded for it, and takes that
+// assessment's platform list for its own digest.
+func TestAssessDigestsFromPinnedReference(t *testing.T) {
+	pinned := "registry.example/shared@" + pinnedDigest
+	prior := inventory(t)
+	for i := range prior.Images {
+		if prior.Images[i].Reference == pinned {
+			prior.Images[i].Digest, prior.Images[i].DigestSource = amdOnly, DigestSourceRegistry
+		}
+	}
+	prior.Images = append(prior.Images, Image{Reference: "registry.example/other@" + pinnedDigest,
+		Digest: pinnedDigest, DigestSource: DigestSourceReference, Platforms: discoveredResolver().platforms[pinnedDigest]})
+	res := discoveredResolver()
+	got, err := newTestAssessor(fakeDiscoverer{list: discovered()}, res, WithDigestsFrom(prior)).
+		Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	img := imageByRef(t, got, pinned)
+	if img.Digest != pinnedDigest || img.DigestSource != DigestSourceReference || img.Platforms == nil {
+		t.Errorf("pinned = %+v, want its own digest from the reference and the earlier platform list", img)
+	}
+	if slices.Contains(res.resolved, pinned) || len(res.listed) != 0 {
+		t.Errorf("asked the registry about the pinned reference: resolved %v, listed %v", res.resolved, res.listed)
 	}
 }

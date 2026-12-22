@@ -63,10 +63,10 @@ aicr mirror list, which can reach their repositories. An image that every use
 runs with imagePullPolicy Never is reported as node-provided: the node already
 holds it, so no registry is asked about it.
 
---digests-from reuses the digests, and their platform lists, that an earlier
-aicr assess report of the same recipe recorded, such as the one scans were
-planned from, so a tag that has moved or fails to resolve again keeps the digest
-that was scanned. Only what that report lacks is looked up.
+--digests-from reuses the digests an earlier aicr assess report of the same
+recipe looked up in a registry, and their platform lists, such as the report
+scans were planned from, so a tag that has moved or fails to resolve again keeps
+the digest that was scanned. Only what is left without a digest is looked up.
 
 Scan results are Grype JSON (grype -o json), one image platform per file.
 --scan-results takes files or directories, whose *.json files are read.
@@ -132,7 +132,7 @@ func assessFlags() []cli.Flag {
 		}, func() []string { return assessSeverities }),
 		&cli.StringFlag{
 			Name:     flagDigestsFrom,
-			Usage:    "earlier aicr assess report of this recipe, such as one written without --scan-results, whose image digests to reuse; only what it lacks is looked up",
+			Usage:    "earlier aicr assess report of this recipe, such as one written without --scan-results, whose registry-looked-up image digests to reuse; only what is left without a digest is looked up",
 			Category: catInput,
 		},
 		&cli.BoolFlag{
