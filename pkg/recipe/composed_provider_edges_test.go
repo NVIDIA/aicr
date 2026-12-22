@@ -16,7 +16,6 @@ package recipe
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -28,6 +27,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 // overlayWithRefs is an overlay on the base whose one componentRef names
@@ -834,15 +834,11 @@ func TestValidatorEntriesExpandAliases(t *testing.T) {
 
 	t.Run("an alias bomb fails", func(t *testing.T) {
 		t.Parallel()
-		var b strings.Builder
-		b.WriteString("x0: &x0 [a, a, a, a, a, a, a, a, a, a]\n")
-		for i := 1; i <= 8; i++ {
-			fmt.Fprintf(&b, "x%d: &x%d [*x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d, *x%d]\n", i, i, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1)
-		}
-		b.WriteString("validators:\n  - name: bomb\n    args: *x8\n")
+		bomb := yamlaliastest.FanOut{Width: 10, Levels: 8, Name: "x", Scalar: "a"}.String() +
+			"validators:\n  - name: bomb\n    args: *x8\n"
 		peer := mapCatalog("./peer", false, map[string]string{
 			"registry.yaml": registryDoc("peer"),
-			catalogFileName: b.String(),
+			catalogFileName: bomb,
 		})
 		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), peer})
 		if err == nil || !strings.Contains(err.Error(), "YAML nodes") {
