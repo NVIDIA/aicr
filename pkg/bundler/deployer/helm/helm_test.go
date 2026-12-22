@@ -32,6 +32,7 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/deployertest"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/component"
@@ -1886,7 +1887,7 @@ func TestBundleGolden_OwnsCRDsChartOverride(t *testing.T) {
 func TestBundleGolden_ReadinessGate(t *testing.T) {
 	gate, err := gatemanifest.Render("foo", "nvcr.io/nvidia/aicr:v1.0.0",
 		[]byte("apiVersion: chainsaw.kyverno.io/v1alpha1\nkind: Test\n"),
-		config.DeployerHelm, gatemanifest.Placement{})
+		config.DeployerHelm, gatemanifest.Placement{}, nil)
 	if err != nil {
 		t.Fatalf("render gate manifest: %v", err)
 	}
@@ -2680,6 +2681,10 @@ func TestGenerate_SplitContextShapesClassDirectory(t *testing.T) {
 
 func TestCRDGroupsInstalledBy(t *testing.T) {
 	t.Parallel()
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load embedded registry: %v", err)
+	}
 	nfdOff := map[string]any{"nfd": map[string]any{"enabled": false}}
 	tests := []struct {
 		component string
@@ -2707,14 +2712,17 @@ func TestCRDGroupsInstalledBy(t *testing.T) {
 			want: []string{"nv-ipam.nvidia.com", "maintenance.nvidia.com"}},
 	}
 	for _, tt := range tests {
-		if got := CRDGroupsInstalledBy(tt.component, tt.values); !slices.Equal(got, tt.want) {
+		if got := CRDGroupsInstalledBy(registry, tt.component, tt.values); !slices.Equal(got, tt.want) {
 			t.Errorf("CRDGroupsInstalledBy(%s, %v) = %v, want %v", tt.component, tt.values, got, tt.want)
 		}
 	}
-	got := CRDGroupsInstalledBy("gpu-operator", nfdOff)
+	got := CRDGroupsInstalledBy(registry, "gpu-operator", nfdOff)
 	got[0] = "mutated"
-	if again := CRDGroupsInstalledBy("gpu-operator", nfdOff); again[0] == "mutated" {
-		t.Errorf("CRDGroupsInstalledBy returns the shared slice")
+	if again := CRDGroupsInstalledBy(registry, "gpu-operator", nfdOff); again[0] == "mutated" {
+		t.Errorf("CRDGroupsInstalledBy returns the registry's slice")
+	}
+	if groups := CRDGroupsInstalledBy(nil, "kai-scheduler", nil); groups != nil {
+		t.Errorf("CRDGroupsInstalledBy without a registry = %v, want none", groups)
 	}
 }
 
@@ -2748,5 +2756,33 @@ func TestGenerate_RejectsDynamicOnManifestOnly(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 	if !strings.Contains(err.Error(), `component "nodewright-customizations"`) || !strings.Contains(err.Error(), "acceleratedTolerations") {
 		t.Errorf("error should name the component and path, got: %v", err)
+	}
+}
+
+// TestGenerate_ExternalComponentDeclaresDeployBehavior pins #4605: a component
+// an external catalog adds declares its install behavior and CRD groups in
+// its registry entry, and deploy.sh applies them as it does kai-scheduler's.
+func TestGenerate_ExternalComponentDeclaresDeployBehavior(t *testing.T) {
+	outDir := t.TempDir()
+	g := &Generator{
+		RecipeResult:    deployertest.DeployBehaviorRecipe(t),
+		ComponentValues: map[string]map[string]any{deployertest.DeployBehaviorComponent: {}},
+		Version:         "v1.0.0",
+	}
+	if _, err := g.Generate(context.Background(), outDir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	script, err := os.ReadFile(filepath.Join(outDir, "deploy.sh"))
+	if err != nil {
+		t.Fatalf("read deploy.sh: %v", err)
+	}
+	for _, want := range []string{
+		`ASYNC_COMPONENTS="example-operator kai-scheduler"`,
+		"    example-operator)\n      COMPONENT_HELM_TIMEOUT=\"90s\"\n      COMPONENT_MAX_RETRIES=\"2\"\n      ;;\n",
+		`ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} operator.example.com"`,
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("deploy.sh lacks %q", want)
+		}
 	}
 }

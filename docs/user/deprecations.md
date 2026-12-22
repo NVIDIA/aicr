@@ -517,6 +517,36 @@ the registry entry, so re-pointing agentgateway at another Gateway needs only
 that has one. See
 [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway).
 
+### Registry entries for Network Operator without `deploy.readinessReads`
+
+**Surface:** `--data` registry entries, aicrd serving an `AICR_DATA_DIR`
+catalog · **Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A readiness gate's ClusterRole granted `mellanox.com` NicClusterPolicy reads
+to `network-operator` and `network-operator-ocp` by component name. A registry
+entry now declares the groups its gate reads in `deploy.readinessReads`, and
+the embedded entries for both components declare that read. A `--data` entry
+replaces the embedded entry of the same name whole, so a copy written before
+the field existed declares none.
+
+Through v1.x the gate of such an entry, and of a standalone
+(`--external-only`) catalog's entry, keeps the read its name granted, and
+`aicr bundle --readiness-hooks` warns once per process when it emits that
+gate. From v2.0.0 the
+entry is read as written: its gate gets only the base rules, and the bundle
+fails because the readiness Test reads a group nothing covers.
+
+**What to do.** Add the read to the entry:
+
+```yaml
+    deploy:
+      readinessReads:
+        - group: mellanox.com
+          resources: [nicclusterpolicies]
+```
+
+See [API groups the gate reads](../integrator/recipe-development.md#api-groups-the-gate-reads).
+
 ### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
 
 **Surface:** CLI, Go SDK (`pkg/client/v1`) ·
