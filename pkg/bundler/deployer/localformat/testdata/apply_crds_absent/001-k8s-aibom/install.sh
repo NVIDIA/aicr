@@ -202,10 +202,12 @@ if [[ "${HELM_MAJOR:-0}" -ge 4 ]]; then
 fi
 # Release labels need Helm 3.13 or later (4 included). An older Helm
 # installs without the label, and upgrade-check keeps its current
-# warning behavior for it.
-COMPONENT_LABEL_FLAG=""
+# warning behavior for it. An array keeps the quoted name one argument;
+# the +"${arr[@]}" guard is what an empty array needs under set -u on
+# bash 3.2.
+COMPONENT_LABEL_ARGS=()
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
-  COMPONENT_LABEL_FLAG="--labels aicr.run/component=k8s-aibom"
+  COMPONENT_LABEL_ARGS=(--labels aicr.run/component='k8s-aibom')
 fi
 
 # CHART carries the full OCI URI for OCI charts and just the chart name for
@@ -227,7 +229,7 @@ if [[ -z "${DRY_RUN_FLAG:-}" && -f "${SCRIPT_DIR}/.aicr-chart.tgz" ]]; then
   REPO=""
 fi
 
-helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_FLAG:-} 'k8s-aibom' "${CHART_REF}" \
+helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_ARGS[@]+"${COMPONENT_LABEL_ARGS[@]}"} 'k8s-aibom' "${CHART_REF}" \
   ${REPO:+--repo "${REPO}"} ${CHART_VERSION_ARGS[@]+"${CHART_VERSION_ARGS[@]}"} \
   --namespace 'k8s-aibom-system' --create-namespace \
   -f values.yaml -f cluster-values.yaml \

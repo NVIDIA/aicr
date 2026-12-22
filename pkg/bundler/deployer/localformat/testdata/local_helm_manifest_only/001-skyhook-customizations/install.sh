@@ -198,13 +198,15 @@ if [[ "${HELM_MAJOR:-0}" -ge 4 ]]; then
 fi
 # Release labels need Helm 3.13 or later (4 included). An older Helm
 # installs without the label, and upgrade-check keeps its current
-# warning behavior for it.
-COMPONENT_LABEL_FLAG=""
+# warning behavior for it. An array keeps the quoted name one argument;
+# the +"${arr[@]}" guard is what an empty array needs under set -u on
+# bash 3.2.
+COMPONENT_LABEL_ARGS=()
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
-  COMPONENT_LABEL_FLAG="--labels aicr.run/component=skyhook-customizations"
+  COMPONENT_LABEL_ARGS=(--labels aicr.run/component='skyhook-customizations')
 fi
 
-helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_FLAG:-} 'skyhook-customizations' ./ \
+helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_ARGS[@]+"${COMPONENT_LABEL_ARGS[@]}"} 'skyhook-customizations' ./ \
   --namespace 'skyhook' --create-namespace \
   -f values.yaml -f cluster-values.yaml \
   ${COMPONENT_WAIT_ARGS:-} ${DRY_RUN_FLAG:-} ${HELM_CONN[@]+"${HELM_CONN[@]}"} ${HELM_DEBUG_FLAG:-}

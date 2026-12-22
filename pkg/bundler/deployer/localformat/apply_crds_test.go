@@ -1222,11 +1222,25 @@ func TestApplyCRDsScript_FailsClosedWhenCollectionLosesFiles(t *testing.T) {
 // folder's absolute directory and install.sh path.
 func writeInstallScript(t *testing.T, c localformat.Component) (folderDir, installPath string) {
 	t.Helper()
+
+	return writeInstallScriptWithManifests(t, c, nil)
+}
+
+// writeInstallScriptWithManifests writes one component with the given post
+// manifests. A non-empty set is what classify reads as a local-helm folder,
+// so passing one exercises install-local-helm.sh.tmpl rather than the
+// upstream shape.
+func writeInstallScriptWithManifests(t *testing.T, c localformat.Component, manifests map[string][]byte) (folderDir, installPath string) {
+	t.Helper()
 	outDir := t.TempDir()
-	res, err := localformat.Write(context.Background(), localformat.Options{
+	opts := localformat.Options{
 		OutputDir:  outDir,
 		Components: []localformat.Component{c},
-	})
+	}
+	if manifests != nil {
+		opts.ComponentPostManifests = map[string]map[string][]byte{c.Name: manifests}
+	}
+	res, err := localformat.Write(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -1305,6 +1319,37 @@ func TestInstallScript_DryRunIgnoresStaleChartArchive(t *testing.T) {
 	}
 }
 
+// installScriptVariant is one install.sh shape: the upstream template, or
+// the local one, which classify selects only when the component has post
+// manifests.
+type installScriptVariant struct {
+	name      string
+	component localformat.Component
+	manifests map[string][]byte
+}
+
+func (v installScriptVariant) write(t *testing.T) (folderDir, installPath string) {
+	t.Helper()
+
+	return writeInstallScriptWithManifests(t, v.component, v.manifests)
+}
+
+// installScriptVariants covers both install.sh templates. The local shape
+// needs a post manifest to classify as local-helm; without one the upstream
+// template renders and a local-only regression would go unseen.
+func installScriptVariants() []installScriptVariant {
+	return []installScriptVariant{
+		{name: "upstream-helm", component: ownsCRDsComponent(true)},
+		{
+			name:      "local-helm",
+			component: localformat.Component{Name: "skyhook-customizations", Namespace: "skyhook"},
+			manifests: map[string][]byte{
+				"components/skyhook-customizations/manifests/customization.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: skyhook\n"),
+			},
+		},
+	}
+}
+
 // TestInstallScript_ComponentLabelGatedOnHelmVersion runs each generated
 // install.sh shape (upstream and local Helm) against a recording helm stub
 // and pins the 3.13 gate: the component label is passed from Helm 3.13 (and
@@ -1314,10 +1359,7 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-	variants := map[string]localformat.Component{
-		"upstream-helm": ownsCRDsComponent(true),
-		"local-helm":    {Name: "skyhook-customizations", Namespace: "skyhook"},
-	}
+	variants := installScriptVariants()
 	tests := []struct {
 		helmVersion string
 		wantLabel   bool
@@ -1327,10 +1369,10 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 		{"v3.12.3", false},
 		{"v2.17.0", false},
 	}
-	for variant, component := range variants {
-		_, installPath := writeInstallScript(t, component)
+	for _, variant := range variants {
+		_, installPath := variant.write(t)
 		for _, tt := range tests {
-			t.Run(variant+"/"+tt.helmVersion, func(t *testing.T) {
+			t.Run(variant.name+"/"+tt.helmVersion, func(t *testing.T) {
 				callsFile := filepath.Join(t.TempDir(), "helm-calls")
 				helm := "#!/usr/bin/env bash\n" +
 					"printf '%s\\n' \"$*\" >> " + callsFile + "\n" +
@@ -1359,13 +1401,79 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 				if upgradeCall == "" {
 					t.Fatalf("helm was never invoked with upgrade\ncalls:\n%s\nscript output:\n%s", body, out)
 				}
-				got := strings.Contains(upgradeCall, "--labels aicr.run/component=skyhook-customizations") ||
-					strings.Contains(upgradeCall, "--labels aicr.run/component=k8s-aibom")
+				got := strings.Contains(upgradeCall, "--labels aicr.run/component="+variant.component.Name)
 				if got != tt.wantLabel {
 					t.Fatalf("upgrade call carries the component label = %v, want %v: %s", got, tt.wantLabel, upgradeCall)
 				}
+				if !tt.wantLabel && strings.Contains(upgradeCall, "--labels") {
+					t.Fatalf("unsupported Helm version passed a label: %s", upgradeCall)
+				}
 			})
 		}
+	}
+}
+
+// TestInstallScript_ComponentLabelQuotesTheName runs both generated
+// install.sh shapes for a component name carrying shell metacharacters and
+// pins that the label reaches helm as one literal argument while nothing in
+// the name executes. Component names are validated only as path components,
+// so the shell quoting is the guard.
+func TestInstallScript_ComponentLabelQuotesTheName(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	const name = "inject; touch PWNED; echo"
+	variants := []installScriptVariant{
+		{name: "upstream-helm", component: localformat.Component{Name: name, Namespace: "inject-ns"}},
+		{
+			name:      "local-helm",
+			component: localformat.Component{Name: name, Namespace: "inject-ns"},
+			manifests: map[string][]byte{
+				"components/" + name + "/manifests/customization.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: inject\n"),
+			},
+		},
+	}
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			folderDir, installPath := variant.write(t)
+
+			callsFile := filepath.Join(t.TempDir(), "helm-calls")
+			helm := "#!/usr/bin/env bash\n" +
+				"printf '%s\\n' \"$*\" >> " + callsFile + "\n" +
+				"if [[ \"$1\" == version ]]; then echo v4.3.3; fi\n" +
+				"exit 0\n"
+			path := stubPATH(t, map[string]string{"helm": helm})
+
+			cmd := exec.Command("bash", installPath)
+			cmd.Env = append(os.Environ(), "PATH="+path, "DRY_RUN_FLAG=--dry-run")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("install failed: %v\n%s", err, out)
+			}
+			// install.sh cds to its own folder, so an injected command
+			// would land there.
+			if _, err := os.Stat(filepath.Join(folderDir, "PWNED")); err == nil {
+				t.Fatalf("the component name executed: PWNED was created in %s", folderDir)
+			}
+
+			body, readErr := os.ReadFile(callsFile)
+			if readErr != nil {
+				t.Fatalf("helm was never invoked (%v)\n%s", readErr, out)
+			}
+			var upgradeCall string
+			for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
+				if strings.HasPrefix(line, "upgrade ") {
+					upgradeCall = line
+					break
+				}
+			}
+			if upgradeCall == "" {
+				t.Fatalf("helm was never invoked with upgrade\ncalls:\n%s\nscript output:\n%s", body, out)
+			}
+			if !strings.Contains(upgradeCall, "aicr.run/component="+name) {
+				t.Fatalf("label argument lost the literal name: %s", upgradeCall)
+			}
+		})
 	}
 }
 
