@@ -16,7 +16,9 @@
 // Both the bundler and validator use this package to render Go-templated manifests
 // that use .Values, .Release, .Chart, and Helm functions (toYaml, nindent, etc.).
 // ReadObjects reads a rendered manifest into its objects, as Kubernetes clients
-// read it.
+// read it, and ContainerImages lists the images their containers run.
+// TemplateShape reports a template's structure from its parse tree,
+// for checks that compare it with a reviewed one.
 package manifest
 
 import (

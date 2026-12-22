@@ -474,14 +474,23 @@ combination records: `recipes/components/nvcre/workload-images.yaml` for
 `eks` x `h100`, and `recipes/components/nvcre/workload-images-gb300.yaml` for
 `eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`), and
 `recipes/components/nvcre/workload-images-azure.yaml` for `aks` x `h100`; see the CRE section
-of [Validation](validation.md). The `gke` x `h100` entry pins no digest, so
-mirror `nvcr.io/nvidia/pytorch:25.06-py3` (TCPXO plugin v1.0.15 and v1.0.16) or
-`nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) by tag, whichever your cluster's
-plugin selects, plus the `cre-training-goodput` image by tag (`25.06-py3` again
-for v1.0.15 and v1.0.16, `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17),
-together with the `tcpxo-daemon` image CRE pairs with that plugin release:
-`us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.21`
-(plugin v1.0.15), `v1.0.22` (v1.0.16) or `v1.0.23` (v1.0.17), pulled with
+of [Validation](validation.md). The `gke` x `h100` entry pins no digest.
+For the TCPXO plugin release AICR's `gke-nccl-tcpxo` installer pins (v1.0.15),
+`recipes/components/nvcre/workload-images-gcp.yaml` lists the set to mirror,
+with the digest each tag should be served at; it is a union, so it also lists
+base images the v1.0.15 profile replaces. Copying the `tcpxo-daemon` image into
+the mirror needs pull access to Google's auth-gated `us-docker.pkg.dev/gce-ai-infra`
+registry; the closure records its tag and digest but cannot fetch it for you.
+AICR's weekly image vulnerability scan cannot pull it either and lists it as not
+scanned, so scan your mirrored copy yourself. On a cluster running plugin v1.0.16
+or v1.0.17, which that file does not cover, mirror by tag
+`nvcr.io/nvidia/pytorch:25.06-py3` (v1.0.16) or
+`nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) for `nccl-cre-all-reduce-bw`,
+plus the `cre-training-goodput` image (`25.06-py3` again for v1.0.16,
+`nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17), together with the
+`tcpxo-daemon` image CRE pairs with that plugin release:
+`us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.22`
+(v1.0.16) or `v1.0.23` (v1.0.17). CRE pulls the daemon with
 `imagePullPolicy: Always`. Their references keep the `public.ecr.aws`,
 `nvcr.io` and `us-docker.pkg.dev` hosts, so a disconnected cluster also needs
 its nodes' container runtime to redirect those registries to your mirror, for example with a

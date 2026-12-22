@@ -739,18 +739,21 @@ images its combination pins at the recorded digests:
 for `eks` x `gb300`, and `workload-images-azure.yaml` for `aks` x `h100`. The `gke` x `h100` entry of `nccl-cre-all-reduce-bw`
 pins no image: CRE picks the workload image from the TCPXO plugin release it
 detects on the cluster (`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15
-and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so no closure
-records a digest for it and the run pulls that image by tag. CRE also runs a
+and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so the check
+pins no digest for it and the run pulls that image by tag. CRE also runs a
 `tcpxo-daemon` container from
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev`, by the tag
 Google pairs with the plugin release (`v1.0.21` for plugin v1.0.15, `v1.0.22`
 for v1.0.16, `v1.0.23` for v1.0.17) and with `imagePullPolicy: Always`, so a
 mirror for `gke` x `h100` has to serve that image and tag as well. The `gke` x
-`h100` entry of `cre-training-goodput` pins no image either, because no
-committed closure covers `gcp`: the run pulls the catalog's image by tag,
+`h100` entry of `cre-training-goodput` pins no image either, for the same
+reason: the run pulls the catalog's image by tag,
 `nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15 and v1.0.16 and
 `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17, so the `gke` mirror serves
-that image too.
+that image too. `recipes/components/nvcre/workload-images-gcp.yaml` records
+these images for the plugin release AICR's `gke-nccl-tcpxo` installer pins
+(v1.0.15), with the `tcpxo-daemon` digest taken from AICR's own manifests;
+neither `gke` entry pins from it, and it does not cover v1.0.16 or v1.0.17.
 
 On every combination, `cre-training-goodput` also needs Megatron-LM source at
 pod start, and the image AICR pins does not carry it. The workload clones

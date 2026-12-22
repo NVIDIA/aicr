@@ -313,6 +313,48 @@ daemon. Google also advises that workloads should not be running while the
 installer is upgraded. This is a sequence, not a statement that a mismatched
 pair is supported to run.
 
+**Bumping the pair in AICR:** NVCRE's `pkg/catalog/tcpxo.go` at the NVCRE
+version AICR pins must already map the new plugin release exactly; if it does
+not, bump NVCRE first, because the closure tool has no fallback. Then:
+
+1. Move the installer image and every daemon pin. The daemon in the
+   kubeflow-trainer `torch-distributed-tcpxo` runtime manifest must stay pinned
+   by digest (`tcpgpudmarxd-dev:<tag>@sha256:<digest>`), because the closure
+   takes the daemon's digest from it. If you change that manifest's template
+   actions, check the change cannot alter which image a container runs, then
+   update its shape in `gatedPinFiles` (`tools/nvcre-closure/tcpxo.go`) and
+   `tcpxoRuntimeShape` (`recipes/gke_tcpxo_pairing_test.go`).
+2. In `recipes/gke_tcpxo_pairing_test.go`, add the new pair to
+   `gkeTCXOPluginToDaemonPair` and the release's NCCL and training images to
+   `gkeTCPXOProfileWorkloadImage`, and update the daemon tag
+   `TestTCPXORuntimeRendersRecordedMapping` expects. Update the real-manifest
+   rows of `TestPinnedTCPXOPlugin` and `TestGatedPins` in
+   `tools/nvcre-closure/tcpxo_test.go`, and move the plugin and daemon in
+   `demos/workloads/training/gke-nccl-test-tcpxo.yaml`.
+3. Run `make nvcre-closure`, `make bom-docs` and `make update-goldens` (the
+   stock-render golden records both manifests' digests); review the golden's
+   diff before committing it.
+4. In `.github/workflows/vuln-scan-images.yaml`, give every image the
+   regenerated `workload-images-gcp.yaml` records a `closure: nvcre` leg and
+   remove legs whose image no closure records any more. Keep
+   `auth_gated: true`, and no `large`, on the `tcpxo-daemon` leg: the workflow has no
+   credentials for Google's registry, so that leg is reported as not scanned
+   instead of failing the weekly run.
+5. Update the release this page names (the pair table above and the demo
+   sentence) and the docs that name the release the gcp closure covers:
+   `docs/user/air-gap-mirror.md`, `docs/user/validation.md`,
+   `docs/user/component-catalog.md` and `docs/contributor/validator.md`.
+6. Commit the regenerated `recipes/components/nvcre/workload-images-gcp.yaml`
+   and `docs/user/container-images.md` with the rest.
+
+`make test` catches a missed step 1, 2, 3 (the closure) or 4, but not 5:
+`TestGKETCPXODaemonPluginPairing`, `TestGKETCPXOClosureMatchesInstaller` and
+`TestGKETCPXOClosureHoldsProfileImages` compare the closure with the pins and
+tables, the `tcpxo_test.go` rows read the real manifests, and
+`TestWeeklyScanCoversWorkloadClosures` compares the scan legs with every
+closure. Nothing at PR time checks that `make bom-docs` ran or that the docs in
+step 5 moved.
+
 [tcpxo-releases]: https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/master/gpudirect-tcpxo/README.md
 
 ## Running the NCCL Benchmark

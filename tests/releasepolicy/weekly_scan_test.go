@@ -48,7 +48,7 @@ func TestWeeklyScanExtractWritesOneResultPerImage(t *testing.T) {
 	t.Run("env", func(t *testing.T) {
 		t.Parallel()
 		env := mapValue(t, extract, "env")
-		want := map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}"}
+		want := map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}", "AUTH_GATED": "${{ matrix.auth_gated }}"}
 		if !maps.Equal(env, want) {
 			t.Errorf("extract step env = %v, want %v", env, want)
 		}
@@ -92,7 +92,7 @@ func TestWeeklyScanExtractWritesOneResultPerImage(t *testing.T) {
 			if tt.writeJSON {
 				writeGrypeJSON(t, grypeJSON, 1)
 			}
-			out, err := runExtract(t, run, work, grypeJSON, tt.image, tt.scanName)
+			out, err := runExtract(t, run, work, grypeJSON, tt.image, tt.scanName, false)
 			results, globErr := filepath.Glob(filepath.Join(work, "scan-results", "*"))
 			if globErr != nil {
 				t.Fatal(globErr)
@@ -162,8 +162,9 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 			t.Errorf("closure leg %v: timeout_minutes = %#v, want %#v", leg["name"], got, wantTimeout)
 		}
 	}
-	// The closure legs reach the scanner only through matrix.tag, from the
-	// registry, on the large runner.
+	// Scanned closure legs reach the scanner only through matrix.tag, from the
+	// registry, on the large runner; an auth_gated leg is not scanned and
+	// takes the default runner.
 	if got, want := fmt.Sprint(scan["runs-on"]), "${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}"; got != want {
 		t.Errorf("scan job runs-on = %q, want %q", got, want)
 	}
@@ -171,8 +172,71 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		"${{ matrix.large && 'registry:' || '' }}${{ matrix.image }}:${{ matrix.tag || env.SCAN_TAG }}"; got != want {
 		t.Errorf("scan step image = %q, want %q", got, want)
 	}
+	// An auth_gated leg skips grype; the extract and upload steps report it
+	// instead, so they must run for every leg.
+	if got, want := fmt.Sprint(weeklyScanStep(t, "Scan container image")["if"]), "${{ !matrix.auth_gated }}"; got != want {
+		t.Errorf("scan step if = %q, want %q", got, want)
+	}
+	for _, name := range []string{"Extract severity counts and IDs", "Upload scan result"} {
+		if cond, ok := weeklyScanStep(t, name)["if"]; ok {
+			t.Errorf("%q step has if: %v; it must run for every leg, auth_gated ones included", name, cond)
+		}
+	}
+	// An auth_gated leg skips the steps it does not use, so their failure
+	// cannot stop it from writing its not-scanned record.
+	for _, name := range []string{"Authenticate to registry", "Load versions"} {
+		if got, want := fmt.Sprint(weeklyScanStep(t, name)["if"]), "${{ !matrix.auth_gated }}"; got != want {
+			t.Errorf("%q step if = %q, want %q", name, got, want)
+		}
+	}
+	// Each leg scans, then extracts, then uploads; a reordered step would
+	// upload nothing.
+	scanSteps := sliceValue(t, scan, "steps")
+	if s, e, u := stepIndex(scanSteps, "Scan container image"), stepIndex(scanSteps, "Extract severity counts and IDs"),
+		stepIndex(scanSteps, "Upload scan result"); s < 0 || e < s || u < e {
+		t.Errorf("scan step order: scan %d, extract %d, upload %d; want scan, then extract, then upload", s, e, u)
+	}
+	// The summary reads every leg's result file, the not-scanned line
+	// included, only through this artifact hand-off.
+	upload := mapValue(t, weeklyScanStep(t, "Upload scan result"), "with")
+	if got := fmt.Sprint(upload["path"]); got != "scan-results/" {
+		t.Errorf("upload path = %q, want scan-results/, where the extract step writes", got)
+	}
+	// One artifact per leg: a shared name would make the legs collide.
+	if got, want := fmt.Sprint(upload["name"]), "scan-${{ strategy.job-index }}"; got != want {
+		t.Errorf("upload name = %q, want %q, unique per leg and matched by the notify download", got, want)
+	}
+	notify := mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "notify")
+	steps := sliceValue(t, notify, "steps")
+	i := stepIndex(steps, "Download all scan results")
+	if i < 0 {
+		t.Fatal("the notify job has no Download all scan results step")
+	}
+	if cond, ok := steps[i].(map[string]any)["if"]; ok {
+		t.Errorf("download step has if: %v; it must run whenever the notify job does", cond)
+	}
+	post := stepIndex(steps, "Post to Slack")
+	if post < 0 || post < i {
+		t.Errorf("notify step order: download at %d, Post to Slack at %d; the summary must run after the download", i, post)
+	} else {
+		postStep, _ := steps[post].(map[string]any)
+		if cond, ok := postStep["if"]; ok {
+			// It also writes the job summary, which manual runs without Slack rely on.
+			t.Errorf("Post to Slack step has if: %v; it writes the job summary and must run whenever the notify job does", cond)
+		}
+		// The --markdown form lists not-scanned legs by name, and it reaches
+		// the job summary only through this redirect.
+		summary := "tools/vuln-scan-summary --markdown scan-results <<< \"${INCOMPLETE}\"\n          } >> \"${GITHUB_STEP_SUMMARY}\""
+		if run, _ := postStep["run"].(string); !strings.Contains(run, strings.ReplaceAll(summary, "\n          ", "\n")) {
+			t.Error("Post to Slack step does not write tools/vuln-scan-summary --markdown scan-results into GITHUB_STEP_SUMMARY")
+		}
+	}
+	download := mapValue(t, steps[i].(map[string]any), "with")
+	if want := (map[string]any{"pattern": "scan-*", "merge-multiple": true, "path": "scan-results"}); !maps.Equal(download, want) {
+		t.Errorf("download with = %v, want %v", download, want)
+	}
 	env := mapValue(t, weeklyScanExtractStep(t), "env")
-	if want := (map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}"}); !maps.Equal(env, want) {
+	if want := (map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}", "AUTH_GATED": "${{ matrix.auth_gated }}"}); !maps.Equal(env, want) {
 		t.Errorf("extract step env = %v, want %v", env, want)
 	}
 }
@@ -196,14 +260,25 @@ func TestWeeklyScanReportsEachWorkloadImage(t *testing.T) {
 	work := t.TempDir()
 	wantFiles := make([]string, 0, len(legs))
 	wantRows := make([]string, 0, len(legs))
+	var wantNotScanned []string
 	for i, leg := range legs {
 		name := stringValue(t, leg, "name")
 		grypeJSON := filepath.Join(work, fmt.Sprintf("grype-%d.json", i))
-		writeGrypeJSON(t, grypeJSON, i+1)
-		if out, err := runExtract(t, run, work, grypeJSON, stringValue(t, leg, "image"), &name); err != nil {
+		gated := leg["auth_gated"] == true
+		if gated {
+			// The scan step is skipped, so its output is empty.
+			grypeJSON = ""
+		} else {
+			writeGrypeJSON(t, grypeJSON, i+1)
+		}
+		if out, err := runExtract(t, run, work, grypeJSON, stringValue(t, leg, "image"), &name, gated); err != nil {
 			t.Fatalf("extract %s: %v\n%s", name, err, out)
 		}
 		wantFiles = append(wantFiles, filepath.Join(work, "scan-results", name+".txt"))
+		if gated {
+			wantNotScanned = append(wantNotScanned, "- "+name+": auth-gated registry")
+			continue
+		}
 		wantRows = append(wantRows, fmt.Sprintf("| %s | 0 | %d | 0 | 0 | 0 | 0 |", name, i+1))
 	}
 	files, err := filepath.Glob(filepath.Join(work, "scan-results", "*.txt"))
@@ -245,9 +320,17 @@ func TestWeeklyScanReportsEachWorkloadImage(t *testing.T) {
 	if !slices.Equal(rows, wantRows) {
 		t.Errorf("summary severity rows = %q, want %q\n%s", rows, wantRows, out)
 	}
+	for _, line := range wantNotScanned {
+		if !strings.Contains(string(out), "### Not scanned\n") || !strings.Contains(string(out), line+"\n") {
+			t.Errorf("summary does not list %q under Not scanned\n%s", line, out)
+		}
+	}
 }
 
 const nvcreClosureDir = "recipes/components/nvcre"
+
+// authGatedRegistry is the only registry a scan leg may mark auth_gated.
+const authGatedRegistry = "us-docker.pkg.dev/gce-ai-infra/"
 
 var scanResultKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -466,12 +549,27 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 			report("leg %s: result key %q is not a file name of [A-Za-z0-9._-] starting with a letter or digit", image, key)
 		}
 
+		tag, _ := l.values["tag"].(string)
+		ref := image + ":" + tag
+		// auth_gated skips the scan, so every leg on the registry this
+		// workflow holds no credentials for needs it, and no other leg may
+		// carry it.
+		switch gated, onGated := l.values["auth_gated"], strings.HasPrefix(image, authGatedRegistry); {
+		case onGated && gated != true:
+			report("leg %s: auth_gated is %#v, want true: this workflow cannot pull from %s", ref, gated, authGatedRegistry)
+		case !onGated && gated != nil:
+			report("leg %s: auth_gated is allowed only on %s, which this workflow cannot pull from", ref, authGatedRegistry)
+		}
+		// An auth_gated leg pulls nothing, so it takes the default runner.
+		gated := l.values["auth_gated"] == true
+		if large := l.values["large"]; gated && large != nil {
+			report("leg %s: large is %#v on an auth_gated leg, which scans nothing; drop it", ref, large)
+		}
+
 		closure, _ := l.values["closure"].(string)
 		if closure == "" {
 			continue
 		}
-		tag, _ := l.values["tag"].(string)
-		ref := image + ":" + tag
 		if closure != "nvcre" {
 			report("leg %s: closure is %q, want nvcre", ref, closure)
 			closureRefs[ref]++
@@ -487,8 +585,8 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 		if wantName := path.Base(image) + "-" + version; version != "" && key != wantName {
 			report("leg %s: result key (name, else repository basename) is %q, want %q", ref, key, wantName)
 		}
-		if large, _ := l.values["large"].(bool); !large {
-			report("leg %s: large is %#v, want true: the image needs the large runner", ref, l.values["large"])
+		if large := l.values["large"]; !gated && large != true {
+			report("leg %s: large is %#v, want true: the image needs the large runner", ref, large)
 		}
 	}
 	for key, n := range keys {
@@ -503,7 +601,7 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 	}
 	for ref, files := range want {
 		if closureRefs[ref] == 0 {
-			report("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true",
+			report("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true (on "+authGatedRegistry+", auth_gated: true in place of large)",
 				ref, strings.Join(files, ", "))
 		}
 	}
@@ -549,7 +647,7 @@ const scriptPipeWaitDelay = 2 * time.Second
 // runExtract runs the extract step's script in dir as the leg for image would,
 // with SCAN_NAME unset when scanName is nil. Neither variable is inherited
 // from the test's own environment.
-func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *string) (string, error) {
+func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *string, authGated bool) (string, error) {
 	t.Helper()
 	budget := scriptBudget(t)
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -558,9 +656,14 @@ func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *strin
 	cmd.Dir = dir
 	cmd.WaitDelay = scriptPipeWaitDelay
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "IMAGE=") || strings.HasPrefix(kv, "SCAN_NAME=")
+		return strings.HasPrefix(kv, "IMAGE=") || strings.HasPrefix(kv, "SCAN_NAME=") || strings.HasPrefix(kv, "AUTH_GATED=")
 	})
-	cmd.Env = append(cmd.Env, "IMAGE="+image)
+	// GitHub expands a leg with no auth_gated key to an empty string.
+	gated := ""
+	if authGated {
+		gated = "true"
+	}
+	cmd.Env = append(cmd.Env, "IMAGE="+image, "AUTH_GATED="+gated)
 	if scanName != nil {
 		cmd.Env = append(cmd.Env, "SCAN_NAME="+*scanName)
 	}
@@ -895,7 +998,7 @@ func TestReadWorkloadClosures(t *testing.T) {
 }
 
 func noLegProblem(ref, files string) string {
-	return fmt.Sprintf("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true", ref, files)
+	return fmt.Sprintf("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true (on "+authGatedRegistry+", auth_gated: true in place of large)", ref, files)
 }
 
 func staleProblem(ref string) string {
@@ -953,6 +1056,11 @@ func TestWorkloadClosureScanProblems(t *testing.T) {
 	withB := func(old, new string) string { return listed + "include:\n" + strings.Replace(legB, old, new, 1) + legC }
 	withC := func(old, new string) string { return listed + "include:\n" + legB + strings.Replace(legC, old, new, 1) }
 	noLegB, noLegC := noLegProblem(refB2, base0), noLegProblem(refC2, gb300)
+	refGated := authGatedRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev:v1.0.21@" + digestX
+	legGated := func(marker string) string {
+		return "  - {image: " + authGatedRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev, name: tcpgpudmarxd-dev-v1.0.21, tag: v1.0.21@" +
+			digestX + ", closure: nvcre" + marker + "}\n"
+	}
 	tests := []struct {
 		name     string
 		matrix   string
@@ -989,6 +1097,44 @@ func TestWorkloadClosureScanProblems(t *testing.T) {
 			problems: []string{noLegB, staleProblem("nvcr.io/nvidia/pytorch:26.02-py3@" + digestX)},
 		},
 		{name: "closure image without a leg", matrix: listed + "include:\n" + legB, problems: []string{noLegC}},
+		{
+			name:     "auth_gated off the gated registry",
+			matrix:   withB(", large: true}", ", auth_gated: true}"),
+			problems: []string{"leg " + refB2 + ": auth_gated is allowed only on " + authGatedRegistry + ", which this workflow cannot pull from"},
+		},
+		{
+			name:   "auth_gated daemon leg",
+			matrix: clean + legGated(", auth_gated: true"),
+			want:   map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
+		},
+		{
+			name:     "gated leg without auth_gated",
+			matrix:   clean + legGated(", large: true, auth_gated: false"),
+			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
+			problems: []string{"leg " + refGated + ": auth_gated is false, want true: this workflow cannot pull from " + authGatedRegistry},
+		},
+		{
+			name:     "gated leg with no auth_gated key",
+			matrix:   clean + legGated(", large: true"),
+			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
+			problems: []string{"leg " + refGated + ": auth_gated is <nil>, want true: this workflow cannot pull from " + authGatedRegistry},
+		},
+		{
+			name:     "auth_gated leg on the large runner",
+			matrix:   clean + legGated(", large: true, auth_gated: true"),
+			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
+			problems: []string{"leg " + refGated + ": large is true on an auth_gated leg, which scans nothing; drop it"},
+		},
+		{
+			name:     "non-closure auth_gated leg on the large runner",
+			matrix:   clean + "  - {image: " + authGatedRegistry + "example/other, tag: v1, auth_gated: true, large: true}\n",
+			problems: []string{"leg " + authGatedRegistry + "example/other:v1: large is true on an auth_gated leg, which scans nothing; drop it"},
+		},
+		{
+			name:     "auth_gated on a leg that is not a closure leg",
+			matrix:   clean + "  - {image: ghcr.io/nvidia/nvsentinel/janitor, tag: v1, auth_gated: true}\n",
+			problems: []string{"leg ghcr.io/nvidia/nvsentinel/janitor:v1: auth_gated is allowed only on " + authGatedRegistry + ", which this workflow cannot pull from"},
+		},
 		{
 			name:     "stale leg whose repository left every closure",
 			matrix:   clean,
