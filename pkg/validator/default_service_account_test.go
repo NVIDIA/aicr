@@ -47,12 +47,19 @@ func TestEnsureNamespaceDefaultServiceAccount(t *testing.T) {
 
 			patched := false
 			for _, action := range cs.Actions() {
-				patch, ok := action.(clienttesting.PatchAction)
+				patch, ok := action.(clienttesting.PatchActionImpl)
 				if !ok || patch.GetResource().Resource != "serviceaccounts" {
 					continue
 				}
 				if patch.GetName() != "default" || patch.GetNamespace() != tt.namespace {
 					t.Errorf("patched ServiceAccount %s/%s, want %s/default", patch.GetNamespace(), patch.GetName(), tt.namespace)
+				}
+				opts := patch.GetPatchOptions()
+				if opts.FieldManager != validatorFieldManager {
+					t.Errorf("FieldManager = %q, want %q", opts.FieldManager, validatorFieldManager)
+				}
+				if opts.Force == nil || !*opts.Force {
+					t.Error("Force is not true, want true so a field owned by another manager is reset")
 				}
 				var sa corev1.ServiceAccount
 				if err := json.Unmarshal(patch.GetPatch(), &sa); err != nil {
