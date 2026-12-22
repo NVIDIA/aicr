@@ -19,7 +19,8 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,18 +220,13 @@ func TestMake_FluxDynamicManifestOperator(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Make() error = %v", err)
 			}
-			var configMaps []string
-			walkErr := filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
-				if err == nil && !d.IsDir() && d.Name() == "configmap-values.yaml" {
-					configMaps = append(configMaps, p)
-				}
-				return err
-			})
-			if walkErr != nil {
-				t.Fatalf("walk bundle: %v", walkErr)
+			// Flux writes each ConfigMap in a folder at the bundle root.
+			configMaps, err := fs.Glob(os.DirFS(out), "*/configmap-values.yaml")
+			if err != nil {
+				t.Fatalf("glob bundle: %v", err)
 			}
-			if len(configMaps) != 1 || !strings.Contains(configMaps[0], name) {
-				t.Errorf("configmap-values.yaml files = %q, want one for %s", configMaps, name)
+			if want := []string{name + "/configmap-values.yaml"}; !slices.Equal(configMaps, want) {
+				t.Errorf("configmap-values.yaml files = %q, want %q", configMaps, want)
 			}
 		})
 	}
