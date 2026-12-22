@@ -502,9 +502,9 @@ aicr recipe --data catalog --external-only --service eks --accelerator h100 --in
 ```
 
 The recipe's `metadata.catalog` records mode `standalone` and the report's
-`contentDigest`. Go callers can load the same digest with
-`aicr.OCISource(repository, digest)`, which does not check the signature, so
-verify first. Resolving a named catalog by reference belongs to #3913.
+`contentDigest`. Go callers can load the catalog by the report's
+`manifestDigest` with `aicr.OCISource(repository, digest)`, which does not
+check the signature, so verify first. Resolving a named catalog by reference belongs to #3913.
 
 ## Registry Chart Drift Report
 
