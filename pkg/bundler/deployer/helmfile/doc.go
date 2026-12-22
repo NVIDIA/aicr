@@ -41,11 +41,9 @@
 //     components; the helmfile deployer treats them uniformly)
 //   - DynamicValues[name]    → extra values: entry referencing
 //     cluster-values.yaml so operators can edit it pre-apply
-//   - ASYNC_COMPONENTS list  → per-release wait: false
-//     (mirrored from pkg/bundler/deployer/helm/templates/deploy.sh.tmpl;
-//     promoting these to the recipe schema is tracked as a follow-up to
-//     #632)
-//   - Component-specific helm timeout (e.g., kai-scheduler 20m) →
+//   - registry deploy.wait: false → per-release wait: false, from the same
+//     deploy block deploy.sh's ASYNC_COMPONENTS reads
+//   - registry deploy.timeout (e.g., kai-scheduler 20m) →
 //     per-release timeout: <seconds>
 //
 // # Non-goals (per issue #632)
