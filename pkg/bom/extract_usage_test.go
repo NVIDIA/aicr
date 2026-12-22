@@ -1,0 +1,102 @@
+// Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package bom
+
+import (
+	"reflect"
+	"testing"
+)
+
+// The Nodewright pilot in #4599: one kubectl helper ran only in upgrade and
+// delete hooks, beside a controller that runs all the time. Usage is what
+// tells the two apart.
+func TestExtractImageSetUsage(t *testing.T) {
+	const rendered = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller
+spec:
+  template:
+    spec:
+      containers:
+        - name: manager
+          image: ghcr.io/example/operator:v1
+          env:
+            - name: AGENT_IMAGE
+              value: ghcr.io/example/agent:v7
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pre-delete
+  annotations:
+    helm.sh/hook: pre-delete
+spec:
+  template:
+    spec:
+      containers:
+        - name: kubectl
+          image: docker.io/alpine/kubectl:1.36.2
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pre-upgrade
+  annotations:
+    helm.sh/hook: pre-upgrade
+spec:
+  template:
+    spec:
+      containers:
+        - name: kubectl
+          image: docker.io/alpine/kubectl:1.36.2
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: embedded
+data:
+  manifest.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: probe
+    spec:
+      containers:
+        - name: probe
+          image: ghcr.io/example/probe:v2
+`
+	set, err := ExtractImageSetFromYAML([]byte(rendered))
+	if err != nil {
+		t.Fatalf("ExtractImageSetFromYAML: %v", err)
+	}
+	want := map[string][]ImageUse{
+		"docker.io/alpine/kubectl:1.36.2": {
+			{Kind: "Job", Name: "pre-delete", Hook: "pre-delete"},
+			{Kind: "Job", Name: "pre-upgrade", Hook: "pre-upgrade"},
+		},
+		"ghcr.io/example/agent:v7":    {{Kind: "Deployment", Name: "controller"}},
+		"ghcr.io/example/operator:v1": {{Kind: "Deployment", Name: "controller"}},
+		"ghcr.io/example/probe:v2":    {{Kind: "Pod", Name: "probe"}},
+	}
+	if !reflect.DeepEqual(set.Usage, want) {
+		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
+	}
+	for _, img := range set.Images {
+		if _, ok := set.Usage[img]; !ok {
+			t.Errorf("image %s has no usage", img)
+		}
+	}
+}

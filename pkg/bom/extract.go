@@ -280,6 +280,15 @@ type DriverImage struct {
 	Disabled    bool // the descriptor's sibling enabled is false, or a GDRCopy/GDS sidecar of a driver that is off
 }
 
+// ImageUse is a manifest document that references an image: its kind, its
+// metadata.name and, for a Helm hook, its helm.sh/hook annotation, such as
+// pre-upgrade.
+type ImageUse struct {
+	Kind string
+	Name string
+	Hook string
+}
+
 // ImageSet is the result of ExtractImageSetFromYAML.
 type ImageSet struct {
 	// Images is the sorted, de-duplicated set of image references, excluding
@@ -287,6 +296,10 @@ type ImageSet struct {
 	Images []string
 	// Drivers lists the driver descriptors, sorted by Ref.
 	Drivers []DriverImage
+	// Usage lists, for each entry of Images, the documents that reference it,
+	// sorted by kind, name and hook. A document embedded in another, such as a
+	// manifest in a ConfigMap, is listed as itself.
+	Usage map[string][]ImageUse
 }
 
 // ExtractImageSetFromYAML extracts images as ExtractImagesFromYAML does, but
@@ -303,22 +316,29 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	data = stripHelmTemplates(data)
 	x := &extraction{
 		seen:       map[string]struct{}{},
+		uses:       map[string][]ImageUse{},
 		containers: map[*yaml.Node]*containerFields{},
 		scanned:    map[*yaml.Node]bool{},
 	}
 	err := EachYAMLDocument(data, func(node *yaml.Node) error {
 		x.kind = documentKind(node)
+		x.use = documentUse(node, x.kind)
 		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
 		return walkForImages(node, "", x)
 	})
 	if err != nil {
 		return ImageSet{}, err
 	}
-	set := ImageSet{Images: make([]string, 0, len(x.seen)), Drivers: x.drivers}
+	set := ImageSet{Images: make([]string, 0, len(x.seen)), Drivers: x.drivers, Usage: x.uses}
 	for img := range x.seen {
 		set.Images = append(set.Images, img)
 	}
 	sort.Strings(set.Images)
+	for _, uses := range set.Usage {
+		slices.SortFunc(uses, func(a, b ImageUse) int {
+			return strings.Compare(a.Kind+"\x00"+a.Name+"\x00"+a.Hook, b.Kind+"\x00"+b.Name+"\x00"+b.Hook)
+		})
+	}
 	slices.SortStableFunc(set.Drivers, func(a, b DriverImage) int { return strings.Compare(a.Ref, b.Ref) })
 	return set, nil
 }
@@ -343,17 +363,44 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 }
 
 // extraction accumulates the results of one walk. kind is the `kind` of the
-// document being walked and driverOff reports that it is a ClusterPolicy with
-// spec.driver.enabled=false. containers caches containerFieldsOf for every
-// mapping resolved so far, and scanned holds the mappings containerValueImages
-// has already read, since the walk reaches a mapping again through each alias.
+// document being walked, use is that document as an ImageUse, and driverOff
+// reports that it is a ClusterPolicy with spec.driver.enabled=false.
+// containers caches containerFieldsOf for every mapping resolved so far, and
+// scanned holds the mappings containerValueImages has already read, since the
+// walk reaches a mapping again through each alias.
 type extraction struct {
 	seen       map[string]struct{}
+	uses       map[string][]ImageUse
 	drivers    []DriverImage
 	kind       string
+	use        ImageUse
 	driverOff  bool
 	containers map[*yaml.Node]*containerFields
 	scanned    map[*yaml.Node]bool
+}
+
+// add records img as referenced by the document being walked.
+func (x *extraction) add(img string) {
+	x.seen[img] = struct{}{}
+	x.addUse(img, x.use)
+}
+
+func (x *extraction) addUse(img string, use ImageUse) {
+	if !slices.Contains(x.uses[img], use) {
+		x.uses[img] = append(x.uses[img], use)
+	}
+}
+
+// documentUse returns the ImageUse naming doc, a document of the given kind.
+func documentUse(doc *yaml.Node, kind string) ImageUse {
+	use := ImageUse{Kind: kind}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return use
+	}
+	metadata := mappingValue(doc.Content[0], "metadata")
+	use.Name = mappingScalar(metadata, "name")
+	use.Hook = mappingScalar(mappingValue(metadata, "annotations"), "helm.sh/hook")
+	return use
 }
 
 func (x *extraction) addDriver(d DriverImage) {
@@ -485,7 +532,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				return err
 			}
 			if isLikelyImage(mapped) {
-				x.seen[mapped] = struct{}{}
+				x.add(mapped)
 			}
 		}
 		if imgScalar != "" {
@@ -508,12 +555,12 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
-					x.seen[withDigest] = struct{}{}
+					x.add(withDigest)
 				}
 			}
 		}
 		for _, img := range containerValueImages(n, x) {
-			x.seen[img] = struct{}{}
+			x.add(img)
 		}
 
 		// Second pass: recurse into every value to catch image references
@@ -557,6 +604,9 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	}
 	for _, img := range set.Images {
 		x.seen[img] = struct{}{}
+		for _, use := range set.Usage[img] {
+			x.addUse(img, use)
+		}
 	}
 	for _, d := range set.Drivers {
 		x.addDriver(d)
@@ -945,8 +995,12 @@ type envEntry struct {
 // the same name, with no entry from env[i+1] through that one reading
 // $(name) as kubelet expands it, where $$ is an escaped $. A later valueFrom
 // does not shadow, since one that resolves to nothing leaves the earlier value
-// in place.
+// in place. An entry with no name defines no variable, so it shadows nothing
+// and nothing shadows it.
 func envShadowed(env []envEntry, i int) bool {
+	if env[i].Name == "" {
+		return false
+	}
 	read := false
 	readsName := func(name string) string {
 		read = read || name == env[i].Name

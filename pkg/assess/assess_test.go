@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/mirror"
 	"aicr.run/pkg/oci"
@@ -420,5 +421,214 @@ func TestRegistryConfigReadsTheCatalog(t *testing.T) {
 	}
 	if configFor(names[0]) == nil || configFor("not-a-component") != nil {
 		t.Errorf("lookup of %q or of an unknown name disagrees with the registry", names[0])
+	}
+}
+
+func scanSetup(t *testing.T) (*mirror.MirrorList, *fakeResolver, []*Scan) {
+	t.Helper()
+	list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+		Component: "gpu-operator", Type: "helm",
+		Images: []string{kubectlRef, "registry.example/private:v1"},
+		Uses: map[string][]mirror.ImageUse{
+			kubectlRef: {{Source: mirror.SourceChart, ImageUse: bom.ImageUse{Kind: "Job", Name: "cleanup", Hook: "pre-delete"}}},
+		},
+	}}}
+	res := &fakeResolver{
+		digests:   map[string]string{kubectlRef: kubectlIndex},
+		platforms: map[string][]oci.ImagePlatform{kubectlIndex: {{Platform: "linux/amd64", Digest: amdManifest}, {Platform: "linux/arm64", Digest: kubectlArm64}}},
+	}
+	byReference := &Scan{Name: "private.json", Scanner: "grype", Reference: "registry.example/private:v1",
+		RepoDigests: []string{"registry.example/private@" + amdOnly}, Platform: "linux/amd64"}
+	unmatched := &Scan{Name: "other.json", Scanner: "grype", Reference: "registry.example/other:v9",
+		ManifestDigest: pinnedDigest, Platform: "linux/amd64", Findings: []Finding{{ID: "CVE-1", Package: Package{Name: "x"}}}}
+	return list, res, []*Scan{readFixture(t, kubectlFixture), byReference, unmatched}
+}
+
+func TestAssessMatchesScans(t *testing.T) {
+	list, res, scans := scanSetup(t)
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(scans...)).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+
+	kubectl := imageByRef(t, got, kubectlRef)
+	if len(kubectl.Scans) != 1 || kubectl.Scans[0].MatchedBy != MatchedByDigest || kubectl.Scans[0].Platform != "linux/arm64" {
+		t.Errorf("kubectl scans = %+v, want the arm64 scan matched by digest", kubectl.Scans)
+	}
+	if want := []string{"linux/amd64"}; !reflect.DeepEqual(kubectl.UnscannedPlatforms, want) {
+		t.Errorf("kubectl unscanned = %v, want %v", kubectl.UnscannedPlatforms, want)
+	}
+	if want := []Use{{Component: "gpu-operator", Source: mirror.SourceChart, Kind: "Job", Name: "cleanup", Hook: "pre-delete"}}; !reflect.DeepEqual(kubectl.Uses, want) {
+		t.Errorf("kubectl uses = %+v, want %+v", kubectl.Uses, want)
+	}
+
+	private := imageByRef(t, got, "registry.example/private:v1")
+	if private.Digest != amdOnly || private.DigestSource != DigestSourceScan {
+		t.Errorf("private digest = %s from %q, want the scan's, observed at scan time", private.Digest, private.DigestSource)
+	}
+	if len(private.Scans) != 1 || private.Scans[0].MatchedBy != MatchedByReference {
+		t.Errorf("private scans = %+v, want one matched by reference", private.Scans)
+	}
+	if want := []string{"linux/arm64"}; !reflect.DeepEqual(private.UnscannedPlatforms, want) {
+		t.Errorf("private unscanned = %v, want %v", private.UnscannedPlatforms, want)
+	}
+
+	if len(got.UnmatchedScans) != 1 || got.UnmatchedScans[0].Name != "other.json" || got.UnmatchedScans[0].Findings != nil {
+		t.Errorf("unmatched = %+v, want other.json without its findings", got.UnmatchedScans)
+	}
+	c := got.Coverage
+	if c.Scans != 3 || c.UnmatchedScans != 1 || c.UnscannedPlatforms != 2 || c.Complete() {
+		t.Errorf("coverage = %+v, want 3 scans, 1 unmatched, 2 unscanned platforms, incomplete", c)
+	}
+}
+
+// A scan that records only the platform manifest it read, not the index,
+// still matches through the index's platform list.
+func TestAssessMatchesScanByPlatformManifest(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	scan := &Scan{Name: "arm.json", Scanner: "grype", ManifestDigest: kubectlArm64, Platform: "linux/arm64"}
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(scan)).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if kubectl := imageByRef(t, got, kubectlRef); len(kubectl.Scans) != 1 || kubectl.Scans[0].MatchedBy != MatchedByDigest {
+		t.Errorf("kubectl scans = %+v, want the arm64 manifest matched by digest", kubectl.Scans)
+	}
+}
+
+// Without scan input the assessment is an inventory: nothing is counted as
+// unscanned.
+func TestAssessWithoutScans(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, res).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if got.Coverage.UnscannedPlatforms != 0 || imageByRef(t, got, kubectlRef).UnscannedPlatforms != nil {
+		t.Errorf("unscanned counted without scan input: %+v", got.Coverage)
+	}
+}
+
+func TestAssessmentHeader(t *testing.T) {
+	got, err := newTestAssessor(fakeDiscoverer{list: discovered()}, discoveredResolver()).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	if got.APIVersion != APIVersion || got.Kind != Kind {
+		t.Errorf("header = %s %s, want %s %s", got.APIVersion, got.Kind, APIVersion, Kind)
+	}
+}
+
+// A scan attached through the index digest covers only the platform whose
+// manifest it records; its platform label alone proves nothing.
+func TestAssessScanCoversOnlyTheManifestItRead(t *testing.T) {
+	tests := []struct {
+		name          string
+		scan          *Scan
+		wantUnscanned []string
+		wantProblem   string
+	}{
+		{
+			name: "label and manifest agree",
+			scan: &Scan{Name: "arm.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: kubectlArm64, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/amd64"},
+		},
+		{
+			name: "manifest is not one of the index's",
+			scan: &Scan{Name: "other.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: pinnedDigest, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/amd64", "linux/arm64"},
+			wantProblem:   "is not a platform manifest",
+		},
+		{
+			name: "label disagrees with the manifest",
+			scan: &Scan{Name: "mislabeled.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+				ManifestDigest: amdManifest, Platform: "linux/arm64"},
+			wantUnscanned: []string{"linux/arm64"},
+			wantProblem:   "labels its platform linux/arm64",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			list, res, _ := scanSetup(t)
+			got, err := newTestAssessor(fakeDiscoverer{list: list}, res, WithScans(tt.scan)).
+				Assess(context.Background(), gb300Recipe())
+			if err != nil {
+				t.Fatalf("Assess: %v", err)
+			}
+			kubectl := imageByRef(t, got, kubectlRef)
+			if !reflect.DeepEqual(kubectl.UnscannedPlatforms, tt.wantUnscanned) {
+				t.Errorf("unscanned = %v, want %v", kubectl.UnscannedPlatforms, tt.wantUnscanned)
+			}
+			problems := strings.Join(kubectl.Problems, " | ")
+			if (tt.wantProblem == "") != (problems == "") || !strings.Contains(problems, tt.wantProblem) {
+				t.Errorf("problems = %q, want one containing %q", problems, tt.wantProblem)
+			}
+		})
+	}
+}
+
+// A threshold lists findings at or above it, keeps every severity in the
+// counts, and keeps a finding whose severity the scanner could not rate.
+func TestAssessMinSeverity(t *testing.T) {
+	list, res, _ := scanSetup(t)
+	scan := &Scan{Name: "arm.json", Scanner: "grype", RepoDigests: []string{kubectlRepoDigs},
+		ManifestDigest: kubectlArm64, Platform: "linux/arm64",
+		Counts: map[string]int{"Critical": 1, "High": 1, "Medium": 1, "Low": 1},
+		Findings: []Finding{
+			{ID: "CVE-C", Severity: "Critical", Package: Package{Name: "a"}},
+			{ID: "CVE-H", Severity: "High", Package: Package{Name: "a"}},
+			{ID: "CVE-M", Severity: "Medium", Package: Package{Name: "a"}},
+			{ID: "CVE-L", Severity: "Low", Package: Package{Name: "a"}},
+			{ID: "CVE-U", Severity: "Unknown", Package: Package{Name: "a"}},
+		}}
+	tests := []struct {
+		name string
+		opts []Option
+		want []string
+	}{
+		{"no threshold lists every finding", nil, []string{"CVE-C", "CVE-H", "CVE-M", "CVE-L", "CVE-U"}},
+		{"high", []Option{WithMinSeverity("high")}, []string{"CVE-C", "CVE-H", "CVE-U"}},
+		{"case is ignored", []Option{WithMinSeverity("Critical")}, []string{"CVE-C", "CVE-U"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]Option{WithScans(scan)}, tt.opts...)
+			got, err := newTestAssessor(fakeDiscoverer{list: list}, res, opts...).Assess(context.Background(), gb300Recipe())
+			if err != nil {
+				t.Fatalf("Assess: %v", err)
+			}
+			kubectl := imageByRef(t, got, kubectlRef)
+			ids := make([]string, 0, len(kubectl.Scans[0].Findings))
+			for _, f := range kubectl.Scans[0].Findings {
+				ids = append(ids, f.ID)
+			}
+			if !reflect.DeepEqual(ids, tt.want) {
+				t.Errorf("findings = %v, want %v", ids, tt.want)
+			}
+			if kubectl.Scans[0].Counts["Low"] != 1 {
+				t.Errorf("counts = %v, want every severity kept", kubectl.Scans[0].Counts)
+			}
+			if len(scan.Findings) != 5 {
+				t.Fatalf("the caller's scan lost findings: %d", len(scan.Findings))
+			}
+		})
+	}
+}
+
+func TestParseSeverity(t *testing.T) {
+	for _, tt := range []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"high", "High", false}, {"MEDIUM", "Medium", false}, {"negligible", "Negligible", false},
+		{"", "", false}, {"severe", "", true}, {"unknown", "", true},
+	} {
+		got, err := ParseSeverity(tt.in)
+		if (err != nil) != tt.wantErr || got != tt.want {
+			t.Errorf("ParseSeverity(%q) = %q, %v; want %q, error %v", tt.in, got, err, tt.want, tt.wantErr)
+		}
 	}
 }

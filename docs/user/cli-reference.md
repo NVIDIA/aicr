@@ -2944,7 +2944,7 @@ The `--system-node-selector` and `--system-node-toleration` values are checked a
 
 The gate evaluates the test **in-process**: it reads cluster state through its own ServiceAccount and applies the assertions itself, using the same executor `aicr validate --phase deployment` uses. The image ships no Chainsaw binary.
 
-Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued.
+Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued. The ClusterRole holds a fixed set of base rules plus the API groups the component's registry entry declares in `deploy.readinessReads`, and the bundle fails if the test reads a group neither covers ([Adding a Component Readiness Gate](../integrator/recipe-development.md#adding-a-component-readiness-gate)).
 
 ```bash
 # Deploy and block on each component's readiness gate (helm)
@@ -3243,7 +3243,7 @@ bundles/
 
 Previous releases used a flat `<component>/` layout with `manifests/` siblings and a `--deployer helm` script that branched on component kind. The new format is uniform:
 
-- All folders carry a rendered `install.sh`. The top-level `deploy.sh` is a generic loop with no per-component branching — name-matched special-case blocks (nodewright-operator taint cleanup, kai-scheduler async timeout, orphan-CRD scan, DRA kubelet-plugin restart) live around the loop, not inside it.
+- All folders carry a rendered `install.sh`. The top-level `deploy.sh` is a generic loop with no per-component branching — special-case blocks live around the loop, not inside it. The nodewright-operator taint cleanup and the DRA kubelet-plugin restart match by component name, and the async components, per-component timeouts and orphan-CRD scan render from each registry entry's `deploy` block.
 - Raw manifests for mixed components now apply **post-install only**, via the injected `-post` wrapped chart. The earlier pre-apply mechanism with a CRD-race retry wrapper is gone — Helm now owns CRD ordering for mixed components natively.
 - Tooling that parsed bundle paths by bare component name must account for the `NNN-` prefix.
 
@@ -3706,7 +3706,7 @@ Use `--retries 0` to disable retries (fail-fast behavior). When `--best-effort` 
 
 **Async components:**
 
-Components that use operator patterns with custom resources that reconcile asynchronously (e.g., `kai-scheduler`) are installed without `--wait` to avoid Helm timing out on CR readiness.
+Components that use operator patterns with custom resources that reconcile asynchronously (e.g., `kai-scheduler`) are installed without `--wait` to avoid Helm timing out on CR readiness. A component opts in with `deploy.wait: false` in its registry entry, so a component an external catalog adds can too.
 
 ##### DRA kubelet plugin registration
 
@@ -4001,6 +4001,111 @@ aicr mirror list --recipe recipe.yaml --format zarf --output zarf.yaml
 
 # Override a value that affects image discovery
 aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
+```
+
+---
+
+### aicr assess
+
+> **Preview.** The command and the `ImageAssessment` document it writes may change.
+
+Assess the container images a resolved recipe deploys against scan results you
+supply. `aicr assess` runs no scanner: scan each image with your own tool,
+vulnerability database and registry credentials, then pass the results with
+`--scan-results`. The report lists, for each image:
+
+- the components that deploy it and how: a chart or manifest document (its
+  kind, name and Helm hook, such as a `pre-delete` Job), an image an operator
+  launches at run time (declared in `images.yaml`), or a driver an operator
+  builds on each node
+- the platforms the recipe's nodes need
+- its digest and where the digest came from: the reference, a registry lookup,
+  or a scan result
+- the platforms the digest publishes
+- the scan results matched to it, with their findings
+
+Images are discovered as [`aicr mirror list`](#aicr-mirror-list) discovers
+them.
+
+**Required platforms.** A component the registry places only on accelerated
+nodes needs the accelerator's architecture (Grace-based accelerators are
+`arm64`, the rest `amd64`). One placed only on system nodes needs
+`linux/amd64`, and one with both placements, neither, or no registry entry
+needs both. An accelerator that names no architecture, such as `any`, leaves
+the component incomplete until `--image-platform` sets the platforms.
+`--image-platform` replaces the derived set for every component.
+
+**Digests.** A reference that carries a digest keeps it. Unless `--offline`,
+the image's registry is asked for the digest the tag points at, and for the
+platforms that digest publishes, with the credentials your Docker or Podman
+configuration holds. `--offline` stops only those requests: charts still
+render as they do for `aicr mirror list`, which can reach their repositories. For a multi-platform image the digest is the image
+index's. A lookup that fails is recorded on its image and does not stop the
+run.
+
+**Scan results.** Each file is one Grype JSON result (`grype <image> -o json`)
+for one image platform. `--scan-results` takes files and directories; a
+directory's `*.json` files are read in name order, without descending. A file
+is refused when it exceeds 128 MiB, does not decode, scans anything but a
+container image, or names no image digest. A scan matches every recipe image
+whose index or platform manifest digest it records. A scan that matches none
+of them is matched to an image without a digest whose reference it was given,
+and the image takes the digest the scan records (`digestSource: scan`, as the
+registry served it when scanned). A scan covers the platform whose manifest it
+read: once the image's platform manifests are known, the scan's manifest digest
+decides the platform, not its label, and a scan of a manifest the image does not
+publish covers none, with the mismatch listed under the image's `problems`.
+Matches the scanner suppressed stay in the report with their reasons. Findings
+below `--min-severity` (`high` by default) are left out of the report, which
+records the threshold as `minSeverity`. Each scan's `counts` still cover every
+severity, so a lower-severity finding is counted but not listed. Results from two scanners for one image stay
+separate.
+
+**Exit codes.** The report is written in full first. The command then exits
+`6` when coverage is incomplete, and the error names what is missing:
+
+- an image without a digest
+- an image missing a required platform, or whose platforms were not checked
+- a component whose images could not all be discovered, such as a chart that
+  failed to render
+- with `--scan-results`, a required image platform that no scan covers
+
+A scan that matches no recipe image is listed under `unmatchedScans` and does
+not change the exit code.
+
+**Synopsis:**
+```text
+aicr assess --recipe <recipe> [flags]
+```
+
+**Flags:**
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--recipe` | `-r` | string | | Path/URI to a previously generated recipe. Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (`cm://namespace/name`). Required. |
+| `--scan-results` | | string[] | | Grype JSON scan result file, or a directory of them. Repeatable. |
+| `--image-platform` | | string[] | | Platform every image must publish, such as `linux/arm64`, replacing the platforms derived from the recipe. Repeatable, or comma-separated. |
+| `--min-severity` | | string | `high` | List only findings at or above this severity: `negligible`, `low`, `medium`, `high` or `critical`. Each scan's `counts` still cover every severity, and a finding the scanner could not rate stays listed. |
+| `--offline` | | bool | false | Make no image registry request. Digests come only from image references and scan results, and no platform is checked. Charts still render, which can reach their repositories. |
+| `--data` | | string | | External data directory to overlay on embedded data (see [External Data](#external-data-directory)). |
+| `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
+| `--with` | | string[] | | Compose catalogs by graph union (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
+| `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON) |
+| `--kubeconfig` | `-k` | string | ~/.kube/config | Path to kubeconfig file (overrides `KUBECONFIG`), used to read a `cm://` recipe |
+| `--format` | `-t` | string | `yaml` | Output format: `yaml`, `json` |
+| `--output` | `-o` | string | stdout | Output file path |
+
+**Examples:**
+```shell
+# List the images a recipe deploys and what a scan must cover
+aicr assess --recipe recipe.yaml
+
+# Scan an image for one platform, then match the results to the recipe
+mkdir -p scans
+grype docker.io/alpine/kubectl:1.36.2 --platform linux/arm64 -o json > scans/kubectl-arm64.json
+aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output assessment.json
+
+# Assess without registry access
+aicr assess --recipe recipe.yaml --offline --scan-results scans/
 ```
 
 ---
