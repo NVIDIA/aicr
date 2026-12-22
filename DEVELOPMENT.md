@@ -189,7 +189,7 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 | Tool | Purpose | Installation |
 |------|---------|--------------|
-| **Go**, the exact version in `.go-version` | Language runtime. `make tools-check` warns on any other version | [golang.org/dl](https://golang.org/dl/) |
+| **Go**, the exact version in `.go-version` | Language runtime. `make tools-check` warns on any other version | [golang.org/dl](https://golang.org/dl/). `make tools-setup` installs the pinned version when another Go, 1.21 or newer, is installed |
 | **make** | Build automation | Pre-installed on macOS; `apt install make` on Ubuntu/Debian |
 | **git** | Version control | Pre-installed on most systems |
 | **Docker** | Container builds | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
@@ -257,7 +257,7 @@ make tools-check
 
 CI uses the versions pinned in `.settings.yaml`. When Renovate bumps a pinned version (e.g. `golangci-lint`), your local install drifts behind CI until you run `make tools-update`. The most painful symptom is **silent false-negative lint runs locally**: a newer `golangci-lint` may default-enable a check (e.g. tighter `goconst` thresholds) that your older local version doesn't flag, so `make qualify` passes locally and fails in CI on the same code.
 
-Run `make tools-update` after a `git pull` that touches `.settings.yaml`, or whenever `make tools-check` shows a `⚠` for a lint-sensitive tool.
+Run `make tools-update` after a `git pull` that touches `.settings.yaml` or `.go-version`, or whenever `make tools-check` shows a `⚠` for a lint-sensitive tool.
 
 Example `make tools-check` output:
 
@@ -274,7 +274,9 @@ ko                   <pinned>        <installed>     ✓
 
 (The go row's expected version comes from `.go-version`, the apidiff and go-licenses rows' from `go.mod`, and every other row's from `.settings.yaml`.)
 
-Legend: ✓ = installed, ⚠ = version mismatch, ✗ = missing
+Legend: ✓ = installed, ⚠ = version mismatch or warning, ✗ = missing
+        <os>-binary = built for another OS. Reinstall with 'make tools-update'.
+        If it remains, an earlier copy on PATH still runs. Remove that copy.
 ```
 
 ### Version Management
@@ -756,7 +758,7 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 
 | Issue | Solution |
 |-------|----------|
-| `make tools-check` shows a Go version mismatch | `make tools-update` does not install Go. Install the version in `.go-version` from [go.dev/dl](https://go.dev/dl/), or select it with `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting applies to every module you build, and `+auto` still lets a module whose `go.mod` needs a newer Go switch to it. It keeps selecting that version, even over a newer Go you install later, until you re-run it after a `.go-version` bump or undo it with `go env -u GOTOOLCHAIN`. A `GOTOOLCHAIN` exported in your shell overrides the setting, and `make tools-check` does not see that export, so remove it from your shell first |
+| `make tools-check` shows a Go version mismatch | Run `make tools-setup` or `make tools-update`. Either installs the version in `.go-version`. This needs Go 1.21 or newer, the first release that reads `GOTOOLCHAIN`. With an older Go, install the pinned version from [go.dev/dl](https://go.dev/dl/) first. Go downloads that toolchain, and setup then sets `go env -w GOTOOLCHAIN=go$(cat .go-version)+auto`. That setting is per user and applies to every module you build. `+auto` still lets a module whose `go.mod` needs a newer Go download it, and setup leaves `+auto` off when your previous setting did not allow that (`local`, `path`, a fixed version, or a `+path` form). A `path` or `+path` setting cannot be kept, because Go would look for the downloaded toolchain only on your `PATH`, so a module of yours that switched to a newer Go on `PATH` no longer does. The setting keeps selecting that version, even over a newer Go you install later, until you change it, and `go env GOTOOLCHAIN` shows it. Either target writes the setting only when the Go that runs in this repository is not the pin. When it already is, setup changes nothing. That happens when you installed the pinned Go yourself, and when the setting ends in `+auto` and `go.mod` already requires the new version, in which case your other modules keep the older setting. Setup prints the command that puts back the setting from before that run, which after an earlier setup run is the version that run selected. `GOTOOLCHAIN=local go env -u GOTOOLCHAIN` removes the setting and returns to Go's default. A `GOTOOLCHAIN` exported in your shell overrides the setting, and `make tools-check` does not see that export, so remove it from your shell first |
 | `make tools-check` shows a version mismatch for another tool | Run `make tools-update` to upgrade tools to the pinned versions |
 | `make qualify` passes locally but lint fails in CI | Local toolchain has drifted behind CI; run `make tools-update` and re-run `make qualify` |
 | `make scan` fails locally on a `stdlib` advisory for a Go version other than the one in `.go-version`, or on a module version that `go.mod` does not require | A stale Go binary sits in the checkout outside the `exclude` list of `.grype.yaml`, so list every Go binary with the Go and module versions it was built with by running `go version -m .` from the repository root, and move the stale one out of the checkout |

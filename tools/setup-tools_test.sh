@@ -271,8 +271,8 @@ if ! grep -qE '^if ! GO_VERSION=\$\(go_toolchain_version \.go-version\); then$' 
     echo "FAIL: setup-tools no longer resolves GO_VERSION through go_toolchain_version .go-version" >&2
     exit 1
 fi
-# Without the exit, setup-tools runs on with an empty target and prints
-# "target: " and "Please install Go ".
+# Without the exit, setup-tools runs on with an empty target, prints
+# "target: " and tries to install Go with no version.
 go_target_block=$(awk '
     $0 == "if ! GO_VERSION=$(go_toolchain_version .go-version); then" { inside = 1; next }
     inside && $0 == "fi" { exit }
@@ -285,8 +285,14 @@ fi
 # Under make, the exported GOTOOLCHAIN makes a bare `go version` report the pin,
 # so the check would pass whatever Go is on PATH. GOTOOLCHAIN=local instead
 # would ignore a `go env -w GOTOOLCHAIN` selection such as the Dev Container's.
-if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(env -u GOTOOLCHAIN go version \|' "${SETUP_TOOLS}"; then
-    echo "FAIL: setup-tools no longer probes the installed Go with make's GOTOOLCHAIN unset" >&2
+if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(installed_go_version ' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer probes the installed Go with installed_go_version" >&2
+    exit 1
+fi
+# The summary at the end has the same trap. With a bare `go version` it would
+# list the pin as installed whatever Go runs.
+if ! grep -qxE '[[:space:]]+"go:installed_go_version"' "${SETUP_TOOLS}"; then
+    echo "FAIL: the setup-tools summary no longer reads the installed Go with installed_go_version" >&2
     exit 1
 fi
 if ! grep -qE '^[[:space:]]+if \[\[ "\$\{CURRENT_GO\}" == "\$\{GO_VERSION\}" \]\]; then$' "${SETUP_TOOLS}"; then
@@ -335,6 +341,181 @@ if ! reason=$(check_go_toolchain_version); then
     exit 1
 fi
 echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty, X.Y or malformed, probed with make's GOTOOLCHAIN unset, matched exactly"
+
+# install_pinned_go writes a per-user Go setting. One that names a toolchain Go
+# cannot download fails every go command the user runs, so the download comes
+# before the write, and a failure after the write puts the previous setting
+# back unless someone else has changed it since.
+#
+# The go stub keeps GOTOOLCHAIN in the GOENV file, as `go env -w` does. Like
+# Go, it runs `env GOTOOLCHAIN` and `env -w GOTOOLCHAIN=` itself and every
+# other command on the toolchain GOTOOLCHAIN names. Its modes:
+#   stuck          no toolchain can be downloaded
+#   kill-download  the installer is killed during the download
+#   read-only      the file cannot be written
+#   unusable       the downloaded toolchain does not run once the setting names it
+#   signal-<NAME>  the installer gets that signal during the check after the write
+#   replaced       another writer changes the setting before that check fails
+#   no-restore     that check fails and the previous setting cannot be put back
+#   unreadable     that check fails and the setting can no longer be read
+#   no-setting-read, no-goenv-read  the setting, or the path of the Go config, cannot be read at all
+run_install_pinned_go() {
+    local scratch="$1" mode="$2" answer="$3"
+    (
+        export SETUP_TOOLS_SOURCE_ONLY="true"
+        # shellcheck source=tools/setup-tools
+        source "${SETUP_TOOLS}"
+
+        cat > "${scratch}/go" << 'STUB'
+#!/usr/bin/env bash
+setting=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
+selected="${GOTOOLCHAIN:-${setting}}"
+case "$*" in
+    "env GOTOOLCHAIN")
+        [[ "${STUB_GO_MODE}" != "no-setting-read" ]] || exit 1
+        [[ "${STUB_GO_MODE}" != "unreadable" || "${setting}" != go9.8.2* ]] || exit 1
+        echo "${GOTOOLCHAIN:-${setting:-auto}}"
+        exit 0
+        ;;
+    "env -w GOTOOLCHAIN="*)
+        [[ "${STUB_GO_MODE}" != "read-only" ]] || exit 1
+        [[ "${STUB_GO_MODE}" != "no-restore" || "$3" == GOTOOLCHAIN=go9.8.2* ]] || exit 1
+        echo "$3" > "${GOENV}"
+        exit 0
+        ;;
+esac
+if [[ "${selected}" == go* ]]; then
+    if [[ "${STUB_GO_MODE}" == "stuck" ]] ||
+        [[ -z "${GOTOOLCHAIN:-}" && "${STUB_GO_MODE}" =~ ^(unusable|no-restore|unreadable)$ ]]; then
+        echo "go: download ${selected}: toolchain not available" >&2
+        exit 1
+    fi
+fi
+case "$*" in
+    "env GOENV")
+        [[ "${STUB_GO_MODE}" != "no-goenv-read" ]] || exit 1
+        echo "${GOENV}"
+        ;;
+    "env -u GOTOOLCHAIN")
+        [[ "${STUB_GO_MODE}" != "no-restore" ]] || exit 1
+        : > "${GOENV}"
+        ;;
+    "version")
+        if [[ "${GOTOOLCHAIN:-}" == "go9.8.2" ]]; then
+            # The download, which the installer runs with GOTOOLCHAIN set to the pin.
+            [[ "${STUB_GO_MODE}" != "kill-download" ]] || kill -KILL "${STUB_INSTALLER_PID}"
+        elif [[ -z "${GOTOOLCHAIN:-}" ]]; then
+            # The check after the write.
+            case "${STUB_GO_MODE}" in
+                signal-*) kill -"${STUB_GO_MODE#signal-}" "${STUB_INSTALLER_PID}" ;;
+                replaced)
+                    [[ "${setting}" != go9.8.2* ]] || echo "GOTOOLCHAIN=go9.9.9" > "${GOENV}"
+                    selected=""
+                    ;;
+            esac
+        fi
+        if [[ "${selected}" == go* ]]; then
+            echo "go version ${selected%+auto} linux/amd64"
+        else
+            echo "go version go9.8.1 linux/amd64"
+        fi
+        ;;
+    *)
+        exit 2
+        ;;
+esac
+STUB
+        chmod +x "${scratch}/go"
+        PATH="${scratch}:${PATH}"
+        export GOENV="${scratch}/goenv" STUB_GO_MODE="${mode}" STUB_INSTALLER_PID="${BASHPID}"
+        # The caller's own GOTOOLCHAIN, as make exports one. The install has to
+        # read and write past it, and set the pin itself for the download. An
+        # empty CALLER_GOTOOLCHAIN runs the install with none, as a terminal does.
+        export GOTOOLCHAIN="${CALLER_GOTOOLCHAIN-go9.8.1}"
+        [[ -n "${GOTOOLCHAIN}" ]] || unset GOTOOLCHAIN
+        AUTO_MODE="false"
+
+        rc=0
+        install_pinned_go "9.8.2" <<< "${answer}" || rc=$?
+        [[ -z "$(trap -p HUP INT TERM)" ]] || echo "TRAP LEFT SET"
+        exit "${rc}"
+    ) 2>&1
+}
+
+check_install_pinned_go() {
+    local name="$1" mode="$2" setting="$3" answer="$4" want_rc="$5" want_setting="$6"
+    local want_text="${7:-}" also_want_text="${8:-}"
+    local scratch output got_setting rc=0
+
+    scratch=$(mktemp -d)
+    printf '%s' "${setting:+${setting}$'\n'}" > "${scratch}/goenv"
+    # The redirect keeps bash's notice about a killed installer out of the output.
+    output=$(run_install_pinned_go "${scratch}" "${mode}" "${answer}" 2> /dev/null) || rc=1
+    got_setting=$(tr -d '\n' < "${scratch}/goenv")
+    rm -rf "${scratch}"
+    if [[ "${rc}" != "${want_rc}" || "${got_setting}" != "${want_setting}" ]] ||
+        ! grep -qF -- "${want_text}" <<< "${output}" || ! grep -qF -- "${also_want_text}" <<< "${output}" ||
+        grep -qx 'TRAP LEFT SET' <<< "${output}"; then
+        echo "FAIL: install_pinned_go ${name}: want rc=${want_rc}, setting '${want_setting}', text '${want_text}' '${also_want_text}'" >&2
+        echo "got rc=${rc}, setting '${got_setting}'" >&2
+        echo "${output}" >&2
+        exit 1
+    fi
+}
+
+go_pin_setting="GOTOOLCHAIN=go9.8.2"
+check_install_pinned_go "with no setting" ok "" y 0 "${go_pin_setting}+auto" \
+    "installed. To go back to the previous setting, run 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
+check_install_pinned_go "over a setting that allows a newer Go" ok "GOTOOLCHAIN=go9.8.0+auto" y 0 \
+    "${go_pin_setting}+auto" "installed. To go back to the previous setting, run 'go env -w GOTOOLCHAIN=go9.8.0+auto'"
+for no_switch in local path go9.8.0 go9.8.0+path; do
+    check_install_pinned_go "over ${no_switch}" ok "GOTOOLCHAIN=${no_switch}" y 0 \
+        "${go_pin_setting}" "installed. To go back to the previous setting, run 'go env -w GOTOOLCHAIN=${no_switch}'"
+done
+check_install_pinned_go "of a toolchain that cannot be downloaded" stuck "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
+    "could not be installed"
+check_install_pinned_go "of a toolchain that cannot be downloaded, with no setting" stuck "" y 1 "" \
+    "could not be installed"
+check_install_pinned_go "over a setting that does not run either" stuck "GOTOOLCHAIN=go9.7.0" y 1 \
+    "GOTOOLCHAIN=go9.7.0" "(go9.7.0) names a Go that does not run. Remove it with 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
+check_install_pinned_go "killed during the download" kill-download "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
+check_install_pinned_go "with a Go config that cannot be written" read-only "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
+check_install_pinned_go "of a toolchain that does not run" unusable "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
+    "could not be installed"
+check_install_pinned_go "of a toolchain that does not run, with no setting" unusable "" y 1 "" \
+    "could not be installed"
+# With no GOTOOLCHAIN from the caller, a restore that did not force the local
+# toolchain would run on the setting it is removing.
+CALLER_GOTOOLCHAIN="" check_install_pinned_go "of a toolchain that does not run, with no setting, from a terminal" \
+    unusable "" y 1 "" "could not be installed"
+for signal in HUP INT TERM; do
+    check_install_pinned_go "interrupted by ${signal} after the write" "signal-${signal}" \
+        "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
+done
+# A kill cannot be trapped. The setting then names the toolchain that was just
+# downloaded, and the way back was printed before the write.
+check_install_pinned_go "killed after the write" signal-KILL "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "To undo that later, run 'go env -w GOTOOLCHAIN=local'"
+check_install_pinned_go "whose setting another writer replaced" replaced "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=go9.9.9"
+check_install_pinned_go "whose previous setting cannot be put back" no-restore "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting"
+check_install_pinned_go "whose missing setting cannot be put back" no-restore "" y 1 \
+    "${go_pin_setting}+auto" "Could not put back your previous GOTOOLCHAIN setting" \
+    "(go9.8.2+auto) names a Go that does not run"
+check_install_pinned_go "whose setting cannot be read back" unreadable "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting"
+check_install_pinned_go "whose setting cannot be read" no-setting-read "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=local" "Could not read the current GOTOOLCHAIN setting"
+check_install_pinned_go "whose Go config path cannot be read" no-goenv-read "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=local" "Could not read the current GOTOOLCHAIN setting"
+check_install_pinned_go "declined at the prompt" ok "" n 0 "" "sets ${go_pin_setting}+auto for your user"
+# Calling install_pinned_go directly proves nothing if setup-tools stops calling it.
+if ! grep -qE '^[[:space:]]+install_pinned_go "\$\{GO_VERSION\}" \|\| exit 1$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer installs the pinned Go with install_pinned_go, or no longer exits when it fails" >&2
+    exit 1
+fi
+echo "Pinned Go: downloads before it writes the per-user setting, keeps a no-switch choice, restores the previous setting on failure or a signal unless another writer changed it, names a setting that does not run, writes nothing when declined"
 
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through
@@ -564,7 +745,13 @@ case "${url}" in
     *) if [[ "${out}" == /dev/null ]]; then printf '200'; else printf 'aicr' > "${out}"; fi ;;
 esac
 FAKE
-        printf '#!/usr/bin/env bash\n[[ "$1" == install ]] && cp "$4" "${FAKE_DIR}/installed"\n' > "${scratch}/sudo"
+        # A Mac may have no /usr/local/bin, so the install has to make it first.
+        # The fake sudo records its calls.
+        cat > "${scratch}/sudo" <<'FAKE'
+#!/usr/bin/env bash
+echo "$1 $2 $3" >> "${FAKE_DIR}/sudo-calls"
+[[ "$1" != install ]] || cp "$4" "${FAKE_DIR}/installed"
+FAKE
         chmod +x "${scratch}/curl" "${scratch}/sudo"
         export PATH="${scratch}:${PATH}" FAKE_DIR="${scratch}"
 
@@ -572,6 +759,8 @@ FAKE
             "https://example.invalid/tool" "sidecar:sha256" tool "tool" >/dev/null 2>&1 ||
             { echo "a matching sidecar digest did not install"; exit 1; }
         [[ "$(cat "${scratch}/installed")" == "aicr" ]] || { echo "the verified binary was not installed"; exit 1; }
+        [[ "$(cat "${scratch}/sudo-calls")" == $'mkdir -p /usr/local/bin\ninstall -m 0755' ]] ||
+            { echo "the install did not make /usr/local/bin first"; exit 1; }
 
         rm -f "${scratch}/installed"
         if ( FAKE_DIGEST="${DIGEST_PAYLOAD_SHA256/3/4}" install_release_binary \
@@ -755,6 +944,77 @@ if grep -q '^INSTALL' <<< "${output}"; then
     exit 1
 fi
 echo "Pinned yq: installs the pinned asset against checksums-bsd; fails when the download fails, when shadowed on PATH, or when unpinned"
+
+# Homebrew installs its latest oras, not the pin, and `make tools-check`
+# requires the exact version. macOS therefore downloads the pinned release, and
+# an oras earlier on PATH that shadows it must fail the install.
+run_install_pinned_oras() {
+    local os="$1" active_version="$2" install_rc="${3:-0}"
+    (
+        export SETUP_TOOLS_SOURCE_ONLY="true"
+        # shellcheck source=tools/setup-tools
+        source "${SETUP_TOOLS}"
+
+        scratch=$(mktemp -d)
+        trap 'rm -rf "${scratch}"' EXIT
+        OS="${os}"
+        GO_ARCH="arm64"
+        mkdir "${scratch}/bin"
+        printf '#!/usr/bin/env bash\necho "Version:        %s"\n' "${active_version}" > "${scratch}/bin/oras"
+        chmod +x "${scratch}/bin/oras"
+        PATH="${scratch}/bin:${PATH}"
+        install_release_binary() { echo "INSTALL $*"; return "${install_rc}"; }
+
+        rc=0
+        install_pinned_oras "v7.6.5" || rc=$?
+        echo "RETURNED"
+        exit "${rc}"
+    ) 2>&1
+}
+
+oras_release="https://github.com/oras-project/oras/releases/download/v7.6.5"
+if ! output=$(run_install_pinned_oras darwin "7.6.5"); then
+    echo "FAIL: install_pinned_oras failed although the pinned oras is the one on PATH" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if ! grep -qxF "INSTALL ${oras_release}/oras_7.6.5_darwin_arm64.tar.gz manifest:${oras_release}/oras_7.6.5_checksums.txt oras oras 7.6.5 for darwin arm64" <<< "${output}"; then
+    echo "FAIL: install_pinned_oras did not install the pinned macOS asset against the release checksums" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if output=$(run_install_pinned_oras darwin "7.6.4"); then
+    echo "FAIL: an oras 7.6.4 ahead of the pinned 7.6.5 on PATH did not fail install_pinned_oras" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+if ! grep -q '7.6.4' <<< "${output}"; then
+    echo "FAIL: the shadowing error does not name the oras that runs (7.6.4)" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+# The caller logs a failed install and carries on, so a shadowed oras has to
+# exit, and only a release that cannot be reached may return.
+if grep -qx 'RETURNED' <<< "${output}"; then
+    echo "FAIL: install_pinned_oras returned to its caller with a shadowing oras on PATH" >&2
+    exit 1
+fi
+if output=$(run_install_pinned_oras darwin "7.6.5" 1) || ! grep -qx 'RETURNED' <<< "${output}"; then
+    echo "FAIL: install_pinned_oras did not return non-zero when the release could not be reached" >&2
+    echo "${output}" >&2
+    exit 1
+fi
+# Calling install_pinned_oras directly proves nothing if setup-tools stops
+# calling it, or calls Homebrew first.
+if ! grep -qE '^[[:space:]]+if install_pinned_oras "\$\{ORAS_VERSION\}"; then$' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools no longer installs oras with install_pinned_oras" >&2
+    exit 1
+fi
+if grep -nE '^[^#]*brew install oras' "${SETUP_TOOLS}"; then
+    echo "FAIL: setup-tools installs oras with Homebrew, which gives the latest release, not the pin" >&2
+    exit 1
+fi
+echo "Pinned oras: installs the pinned macOS asset against the release checksums, exits when shadowed on PATH, returns non-zero when the release cannot be reached"
 
 # A Linux oasdiff archive installs on macOS without error, then fails every run
 # with "exec format error". CI runs only on Linux, so this is the only guard.
