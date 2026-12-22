@@ -195,7 +195,7 @@ fi
 # the flag, so omit it on Helm 3.
 HELM_VERSION=$(helm version --template '{{.Version}}' 2>/dev/null)
 HELM_MAJOR=$(sed -nE 's/^v([0-9]+)\..*/\1/p' <<< "${HELM_VERSION}")
-HELM_MINOR=$(sed -nE 's/^v[0-9]+\.([0-9]+)\..*/\1/p' <<< "${HELM_VERSION}")
+HELM_MINOR=$(sed -nE 's/^v[0-9]+\.([0-9]+).*/\1/p' <<< "${HELM_VERSION}")
 FORCE_CONFLICTS_FLAG=""
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]]; then
   FORCE_CONFLICTS_FLAG="--force-conflicts"

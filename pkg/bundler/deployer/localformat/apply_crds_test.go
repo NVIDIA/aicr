@@ -1367,6 +1367,7 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 	}{
 		{"v4.3.3", true},
 		{"v3.13.0", true},
+		{"v3.13", true},
 		{"v3.12.3", false},
 		{"v2.17.0", false},
 	}
