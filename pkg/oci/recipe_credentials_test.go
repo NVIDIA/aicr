@@ -16,6 +16,7 @@ package oci
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
 	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
@@ -71,8 +73,7 @@ func TestRemoteRecipeArtifactRepositoryUsesORASDockerCredentials(t *testing.T) {
 		t.Fatalf("newRemoteRecipeArtifactRepository() error = %v", err)
 	}
 	defer repository.CloseIdleConnections()
-	remoteRepository := repository.(*remoteRecipeArtifactRepository)
-	remoteRepository.repository.PlainHTTP = true
+	repository.(*remoteRecipeArtifactRepository).setPlainHTTP()
 	descriptor, err := repository.Resolve(t.Context(), "v1")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
@@ -82,6 +83,63 @@ func TestRemoteRecipeArtifactRepositoryUsesORASDockerCredentials(t *testing.T) {
 	}
 	if !authenticated.Load() {
 		t.Error("registry request never used the Docker credential")
+	}
+}
+
+// TestRemoteRecipeArtifactRepositoryReferrersFromTagSchema covers a registry
+// without the referrers API, such as GHCR. It answers the API with 404 and
+// serves the referrers index under the sha256-<hex> tag only to a request that
+// accepts an image index.
+func TestRemoteRecipeArtifactRepositoryReferrersFromTagSchema(t *testing.T) {
+	const artifactType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	subject := ociv1.Descriptor{MediaType: ociv1.MediaTypeImageManifest,
+		Digest: digest.FromString("catalog"), Size: 512}
+	referrer := ociv1.Descriptor{MediaType: ociv1.MediaTypeImageManifest,
+		Digest: digest.FromString("signature"), Size: 812, ArtifactType: artifactType}
+	index, err := json.Marshal(ociv1.Index{Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ociv1.MediaTypeImageIndex, Manifests: []ociv1.Descriptor{referrer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notFound := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.URL.Path == "/v2/recipes/manifests/sha256-"+subject.Digest.Encoded() &&
+			strings.Contains(request.Header.Get("Accept"), ociv1.MediaTypeImageIndex):
+			w.Header().Set("Content-Type", ociv1.MediaTypeImageIndex)
+			w.Header().Set("Docker-Content-Digest", digest.FromBytes(index).String())
+			w.Header().Set("Content-Length", strconv.Itoa(len(index)))
+			if request.Method != http.MethodHead {
+				_, _ = w.Write(index)
+			}
+		default:
+			notFound(w)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	repository, err := newRemoteRecipeArtifactRepository(t.Context(), strings.TrimPrefix(server.URL, "http://")+"/recipes")
+	if err != nil {
+		t.Fatalf("newRemoteRecipeArtifactRepository() error = %v", err)
+	}
+	defer repository.CloseIdleConnections()
+	repository.(*remoteRecipeArtifactRepository).setPlainHTTP()
+
+	var got []ociv1.Descriptor
+	err = repository.Referrers(t.Context(), subject, artifactType, func(page []ociv1.Descriptor) error {
+		got = append(got, page...)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Referrers() error = %v", err)
+	}
+	if len(got) != 1 || got[0].Digest != referrer.Digest {
+		t.Errorf("Referrers() = %v, want the one referrer in the tag-schema index", got)
 	}
 }
 
