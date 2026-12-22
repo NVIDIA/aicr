@@ -411,31 +411,46 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		// A rendering with an alias cycle, or with fan-out past the bound,
-		// proves nothing.
+		// cannot be compared, so it counts as a change.
 		{
-			name: "an alias cycle, on one side",
-			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			name:         "an alias cycle, on one side",
+			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "an alias cycle, on both sides",
+			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:           map[string]string{currentFile: policy + "---\n" + aliasCycle},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound, on one side",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound, on both sides",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
+			to:           map[string]string{currentFile: policy + "---\n" + fanOut(9, "y")},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound across documents",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
+			to:           map[string]string{currentFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
+			wantDistinct: true,
+		},
+		{
+			name: "an alias cycle before a document that is not YAML",
+			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
 			to:   map[string]string{currentFile: policy},
 		},
 		{
-			name: "an alias cycle, on both sides",
+			name: "an alias cycle against a recipe file",
 			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle},
-			to:   map[string]string{currentFile: policy + "---\n" + aliasCycle},
-		},
-		{
-			name: "fan-out past the bound, on one side",
-			from: map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
-			to:   map[string]string{currentFile: policy},
-		},
-		{
-			name: "fan-out past the bound, on both sides",
-			from: map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
-			to:   map[string]string{currentFile: policy + "---\n" + fanOut(9, "y")},
-		},
-		{
-			name: "fan-out past the bound across documents",
-			from: map[string]string{earlierFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
-			to:   map[string]string{currentFile: policy + "---\n" + fanOut(3, "y") + strings.Repeat("---\nm: *l3\n", 8)},
+			to:   nil,
 		},
 		{
 			// Another release may render a file of the same name. The
