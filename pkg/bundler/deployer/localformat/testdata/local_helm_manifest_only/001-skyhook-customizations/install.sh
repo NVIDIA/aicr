@@ -189,13 +189,22 @@ fi
 # Helm 4 uses server-side apply by default; --force-conflicts lets the
 # upgrade overwrite fields that operators own on rotated webhook cert
 # Secrets. Helm 3 uses client-side apply and does not recognize the flag.
-HELM_MAJOR=$(helm version --template '{{.Version}}' 2>/dev/null | sed -nE 's/^v([0-9]+)\..*/\1/p')
+HELM_VERSION=$(helm version --template '{{.Version}}' 2>/dev/null)
+HELM_MAJOR=$(sed -nE 's/^v([0-9]+)\..*/\1/p' <<< "${HELM_VERSION}")
+HELM_MINOR=$(sed -nE 's/^v[0-9]+\.([0-9]+)\..*/\1/p' <<< "${HELM_VERSION}")
 FORCE_CONFLICTS_FLAG=""
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]]; then
   FORCE_CONFLICTS_FLAG="--force-conflicts"
 fi
+# Release labels need Helm 3.13 or later (4 included). An older Helm
+# installs without the label, and upgrade-check keeps its current
+# warning behavior for it.
+COMPONENT_LABEL_FLAG=""
+if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
+  COMPONENT_LABEL_FLAG="--labels aicr.run/component=skyhook-customizations"
+fi
 
-helm upgrade --install ${FORCE_CONFLICTS_FLAG} 'skyhook-customizations' ./ \
+helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_FLAG:-} 'skyhook-customizations' ./ \
   --namespace 'skyhook' --create-namespace \
   -f values.yaml -f cluster-values.yaml \
   ${COMPONENT_WAIT_ARGS:-} ${DRY_RUN_FLAG:-} ${HELM_CONN[@]+"${HELM_CONN[@]}"} ${HELM_DEBUG_FLAG:-}

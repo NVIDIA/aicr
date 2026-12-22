@@ -1305,6 +1305,70 @@ func TestInstallScript_DryRunIgnoresStaleChartArchive(t *testing.T) {
 	}
 }
 
+// TestInstallScript_ComponentLabelGatedOnHelmVersion runs each generated
+// install.sh shape (upstream and local Helm) against a recording helm stub
+// and pins the 3.13 gate: the component label is passed from Helm 3.13 (and
+// 4) on, and omitted for an older Helm, which keeps upgrade-check's current
+// warning behavior.
+func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	variants := map[string]localformat.Component{
+		"upstream-helm": ownsCRDsComponent(true),
+		"local-helm":    {Name: "skyhook-customizations", Namespace: "skyhook"},
+	}
+	tests := []struct {
+		helmVersion string
+		wantLabel   bool
+	}{
+		{"v4.3.3", true},
+		{"v3.13.0", true},
+		{"v3.12.3", false},
+		{"v2.17.0", false},
+	}
+	for variant, component := range variants {
+		_, installPath := writeInstallScript(t, component)
+		for _, tt := range tests {
+			t.Run(variant+"/"+tt.helmVersion, func(t *testing.T) {
+				callsFile := filepath.Join(t.TempDir(), "helm-calls")
+				helm := "#!/usr/bin/env bash\n" +
+					"printf '%s\\n' \"$*\" >> " + callsFile + "\n" +
+					"if [[ \"$1\" == version ]]; then echo " + tt.helmVersion + "; fi\n" +
+					"exit 0\n"
+				path := stubPATH(t, map[string]string{"helm": helm})
+
+				cmd := exec.Command("bash", installPath)
+				cmd.Env = append(os.Environ(), "PATH="+path, "DRY_RUN_FLAG=--dry-run")
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("dry-run install failed: %v\n%s", err, out)
+				}
+
+				body, readErr := os.ReadFile(callsFile)
+				if readErr != nil {
+					t.Fatalf("helm was never invoked (%v)\n%s", readErr, out)
+				}
+				var upgradeCall string
+				for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
+					if strings.HasPrefix(line, "upgrade ") {
+						upgradeCall = line
+						break
+					}
+				}
+				if upgradeCall == "" {
+					t.Fatalf("helm was never invoked with upgrade\ncalls:\n%s\nscript output:\n%s", body, out)
+				}
+				got := strings.Contains(upgradeCall, "--labels aicr.run/component=skyhook-customizations") ||
+					strings.Contains(upgradeCall, "--labels aicr.run/component=k8s-aibom")
+				if got != tt.wantLabel {
+					t.Fatalf("upgrade call carries the component label = %v, want %v: %s", got, tt.wantLabel, upgradeCall)
+				}
+			})
+		}
+	}
+}
+
 // TestApplyCRDsScript_SkipsExcludedSubcharts pins OwnsCRDsExcludeSubcharts:
 // CRDs under an excluded subchart, unpacked or packaged, are not applied,
 // while the chart's own CRDs and other subcharts' still are, including a
