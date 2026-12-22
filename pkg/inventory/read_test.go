@@ -589,6 +589,25 @@ func TestInstalledVersions(t *testing.T) {
 			wantOwned: map[string]bool{"cert-manager": true},
 		},
 		{
+			// A failed upgrade merges the label into its newest revision,
+			// but it installed nothing: an existing unstamped release must
+			// not become owned from an unfinished attempt.
+			name: "a failed revision with a matching label does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "failed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want: map[string]string{"cert-manager": ""},
+		},
+		{
+			name: "a pending revision with a matching label does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "pending-upgrade",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want: map[string]string{"cert-manager": ""},
+		},
+		{
 			// A value naming another component is ignored: it never
 			// re-attributes the record or marks the attributed one.
 			name: "a label naming another component is ignored", deployer: DeployerHelm, comps: comps,

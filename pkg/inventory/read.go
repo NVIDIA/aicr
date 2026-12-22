@@ -224,17 +224,20 @@ type Result struct {
 	// was passed over.
 	PassedOverStamped map[string][]Record
 
-	// Owned names the components whose chosen install carries the
-	// header.LabelComponent label with the component's own name. The label
-	// lives on the storage object and is written by AICR's Helm installer.
-	// Helm merges a release's labels into every later upgrade, by any
-	// client, until one removes it explicitly, so it persists beyond the
-	// install that set it and is not proof of current AICR ownership. Like
-	// a stamp it is recorded provenance that anyone able to write the
-	// namespace can set, not verified ownership. A label naming a
-	// different component is ignored: it never re-attributes a record. An
-	// Argo CD Application carries no such label and never appears here.
-	// Nil when no chosen record carries a matching label.
+	// Owned names the components whose chosen install is deployed and
+	// carries the header.LabelComponent label with the component's own
+	// name. The label lives on the storage object and is written by AICR's
+	// Helm installer. A failed, pending or otherwise unfinished revision
+	// does not establish it, even when Helm merged the label into that
+	// revision: nothing was successfully installed or upgraded there. Helm
+	// merges a release's labels into every later upgrade, by any client,
+	// until one removes it explicitly, so it persists beyond the install
+	// that set it and is not proof of current AICR ownership. Like a stamp
+	// it is recorded provenance that anyone able to write the namespace
+	// can set, not verified ownership. A label naming a different
+	// component is ignored: it never re-attributes a record. An Argo CD
+	// Application carries no such label and never appears here. Nil when
+	// no chosen record is deployed with a matching label.
 	Owned map[string]bool
 
 	// Unproven names, per component, the records that left it unversioned.
@@ -691,9 +694,12 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// passed over are kept beside that denial, naming a stamped
 		// install somewhere without authenticating this version.
 		// A label counts only for the component name attribution already
-		// chose: a value naming another component is ignored rather than
-		// used to re-attribute the record.
-		if found[chosen].ComponentLabel == comps[i].Name {
+		// chose, and only from a deployed record: Helm merges release
+		// labels into a revision even when the upgrade that wrote it
+		// failed or is still pending, and an unfinished attempt did not
+		// install anything. A value naming another component is ignored
+		// rather than used to re-attribute the record.
+		if found[chosen].Status == helmStatusDeployed && found[chosen].ComponentLabel == comps[i].Name {
 			out.markOwned(comps[i].Name)
 		}
 		if stamped(found[chosen]) || slices.Contains(injectedStampedNS[i], found[chosen].installNamespace()) {

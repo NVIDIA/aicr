@@ -1110,6 +1110,21 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 				Source: distinctSourceInfo(),
 			},
 		},
+		{
+			// A failed labeled revision leaves the component unversioned
+			// and not owned (the read does not mark ownership from an
+			// unfinished attempt), so the removal row stays and is named.
+			name:     "a failed labeled revision leaves the removal warned",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "",
+				},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
 	}
 
 	for _, tt := range tests {
