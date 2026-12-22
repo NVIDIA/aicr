@@ -16,6 +16,7 @@ package diff
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strings"
 
@@ -160,8 +161,8 @@ func alignTopologyEncoding(
 // so real drift is still reported. Used when one side predates items, where
 // the comparison falls back to the folded data map.
 func alignCappedFoldedReadings(base, target *measurement.Measurement, subtype string) {
-	bd := subtypeData(base, subtype)
-	td := subtypeData(target, subtype)
+	bd := cloneSubtypeData(base, subtype)
+	td := cloneSubtypeData(target, subtype)
 	if bd == nil || td == nil {
 		return
 	}
@@ -183,12 +184,19 @@ func alignCappedFoldedReadings(base, target *measurement.Measurement, subtype st
 	}
 }
 
-func subtypeData(m *measurement.Measurement, subtype string) map[string]measurement.Reading {
+// cloneSubtypeData returns a shallow copy of the named subtype's Data map and
+// installs the copy on m, so later replacements never modify the caller's
+// snapshot. m must already be an aligned copy, not the caller's measurement.
+func cloneSubtypeData(m *measurement.Measurement, subtype string) map[string]measurement.Reading {
 	if m == nil {
 		return nil
 	}
 	for i := range m.Subtypes {
 		if m.Subtypes[i].Name == subtype {
+			if m.Subtypes[i].Data == nil {
+				return nil
+			}
+			m.Subtypes[i].Data = maps.Clone(m.Subtypes[i].Data)
 			return m.Subtypes[i].Data
 		}
 	}

@@ -641,11 +641,32 @@ func TestSnapshots_DataOnlyCappedReadingMatchesCompleteList(t *testing.T) {
 	full := "linux|" + strings.Join(names, ",")
 	capped := "linux|" + strings.Join(names[:5], ",") + " (+65 more)"
 	old, cur := dataOnly(full), withItems(capped)
+	labelData := func(s *snapshotter.Snapshot) map[string]measurement.Reading {
+		for _, st := range s.Measurements[0].Subtypes {
+			if st.Name == "label" {
+				return st.Data
+			}
+		}
+		return nil
+	}
 	if res := Snapshots(old, cur); res.HasDrift() {
 		t.Errorf("data-only upgrade with capped list reported drift: %v", paths(res))
 	}
+	// Diffing must not modify the snapshots it was given.
+	if got := labelData(old)["kubernetes.io/os"].String(); got != full {
+		t.Errorf("Snapshots mutated the baseline reading: got %q, want %q", got, full)
+	}
+	if got := labelData(cur)["kubernetes.io/os"].String(); got != capped {
+		t.Errorf("Snapshots mutated the target reading: got %q, want %q", got, capped)
+	}
 	if res := Snapshots(cur, old); res.HasDrift() {
 		t.Errorf("capped to data-only rollback reported drift: %v", paths(res))
+	}
+	if got := labelData(old)["kubernetes.io/os"].String(); got != full {
+		t.Errorf("reverse Snapshots mutated the baseline reading: got %q, want %q", got, full)
+	}
+	if got := labelData(cur)["kubernetes.io/os"].String(); got != capped {
+		t.Errorf("reverse Snapshots mutated the target reading: got %q, want %q", got, capped)
 	}
 
 	changedPrefix := append([]string{"a-renamed"}, names[1:5]...)
