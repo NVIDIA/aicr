@@ -413,15 +413,17 @@ install_pinned_oras() {
 # it works while the setting names a toolchain Go cannot download. A plain
 # `go env -u GOTOOLCHAIN` would try that download first.
 restore_go_toolchain() {
-    local written="$1" previous="$2" had_setting="$3"
+    local written="$1" previous="$2" had_setting="$3" current
 
-    [[ "$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)" == "${written}" ]] || return 0
-    if [[ "${had_setting}" == "true" ]]; then
-        env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous}" && return 0
-    else
-        GOTOOLCHAIN=local go env -u GOTOOLCHAIN && return 0
+    if current=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN); then
+        [[ "${current}" == "${written}" ]] || return 0
+        if [[ "${had_setting}" == "true" ]]; then
+            env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous}" && return 0
+        else
+            GOTOOLCHAIN=local go env -u GOTOOLCHAIN && return 0
+        fi
     fi
-    log_error "Could not put back your previous GOTOOLCHAIN setting. It is still ${written}"
+    log_error "Could not put back your previous GOTOOLCHAIN setting. Check it with 'go env GOTOOLCHAIN'"
 }
 
 # install_pinned_go makes the Go version in $1 the Go this user runs. Go
@@ -432,7 +434,7 @@ restore_go_toolchain() {
 # nothing written when the user declines. It returns non-zero when the install
 # fails.
 install_pinned_go() {
-    local version="$1" previous goenv had_setting="false" selection undo installed="unknown"
+    local version="$1" previous goenv had_setting="false" selection undo current installed="unknown"
 
     if ! previous=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN) || ! goenv=$(GOTOOLCHAIN=local go env GOENV); then
         log_error "Could not read the current GOTOOLCHAIN setting"
@@ -465,8 +467,9 @@ install_pinned_go() {
     fi
     if [[ "${installed}" != "${version}" ]]; then
         log_error "Go ${version} could not be installed (go reports ${installed}). Install it from https://go.dev/dl/"
-        if ! installed_go_version > /dev/null 2>&1; then
-            log_error "Your GOTOOLCHAIN setting (${previous}) names a Go that does not run. Remove it with 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
+        current=$(env -u GOTOOLCHAIN go env GOTOOLCHAIN || true)
+        if [[ "${current}" == go* ]] && ! installed_go_version > /dev/null 2>&1; then
+            log_error "Your GOTOOLCHAIN setting (${current}) names a Go that does not run. Remove it with 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
         fi
         return 1
     fi

@@ -350,7 +350,8 @@ echo "Go toolchain target: read from .go-version, never .settings.yaml, fails cl
 #   unusable       the downloaded toolchain does not run once the setting names it
 #   signal-<NAME>  the installer gets that signal during the check after the write
 #   replaced       another writer changes the setting before that check fails
-#   no-restore     that check fails and the previous setting cannot be written back
+#   no-restore     that check fails and the previous setting cannot be put back
+#   unreadable     that check fails and the setting can no longer be read
 run_install_pinned_go() {
     local scratch="$1" mode="$2" answer="$3"
     (
@@ -364,6 +365,7 @@ setting=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
 selected="${GOTOOLCHAIN:-${setting}}"
 case "$*" in
     "env GOTOOLCHAIN")
+        [[ "${STUB_GO_MODE}" != "unreadable" || "${setting}" != go9.8.2* ]] || exit 1
         echo "${GOTOOLCHAIN:-${setting:-auto}}"
         exit 0
         ;;
@@ -375,7 +377,8 @@ case "$*" in
         ;;
 esac
 if [[ "${selected}" == go* ]]; then
-    if [[ "${STUB_GO_MODE}" == "stuck" || ("${STUB_GO_MODE}" == "unusable" && -z "${GOTOOLCHAIN:-}") ]]; then
+    if [[ "${STUB_GO_MODE}" == "stuck" ]] ||
+        [[ -z "${GOTOOLCHAIN:-}" && "${STUB_GO_MODE}" =~ ^(unusable|no-restore|unreadable)$ ]]; then
         echo "go: download ${selected}: toolchain not available" >&2
         exit 1
     fi
@@ -385,13 +388,14 @@ case "$*" in
         echo "${GOENV}"
         ;;
     "env -u GOTOOLCHAIN")
+        [[ "${STUB_GO_MODE}" != "no-restore" ]] || exit 1
         : > "${GOENV}"
         ;;
     "version")
-        if [[ -n "${GOTOOLCHAIN:-}" ]]; then
-            # The download, which the installer runs with GOTOOLCHAIN set.
+        if [[ "${GOTOOLCHAIN:-}" == "go9.8.2" ]]; then
+            # The download, which the installer runs with GOTOOLCHAIN set to the pin.
             [[ "${STUB_GO_MODE}" != "kill-download" ]] || kill -KILL "${STUB_INSTALLER_PID}"
-        else
+        elif [[ -z "${GOTOOLCHAIN:-}" ]]; then
             # The check after the write.
             case "${STUB_GO_MODE}" in
                 signal-*) kill -"${STUB_GO_MODE#signal-}" "${STUB_INSTALLER_PID}" ;;
@@ -399,7 +403,6 @@ case "$*" in
                     [[ "${setting}" != go9.8.2* ]] || echo "GOTOOLCHAIN=go9.9.9" > "${GOENV}"
                     selected=""
                     ;;
-                no-restore) selected="" ;;
             esac
         fi
         if [[ "${selected}" == go* ]]; then
@@ -416,18 +419,21 @@ STUB
         chmod +x "${scratch}/go"
         PATH="${scratch}:${PATH}"
         export GOENV="${scratch}/goenv" STUB_GO_MODE="${mode}" STUB_INSTALLER_PID="${BASHPID}"
-        # make exports the pin, so the install has to read and write past it.
-        export GOTOOLCHAIN="go9.8.2"
+        # The caller's own GOTOOLCHAIN, as make exports one. The install has to
+        # read and write past it, and set the pin itself for the download.
+        export GOTOOLCHAIN="go9.8.1"
         AUTO_MODE="false"
 
         rc=0
         install_pinned_go "9.8.2" <<< "${answer}" || rc=$?
+        [[ -z "$(trap -p HUP INT TERM)" ]] || echo "TRAP LEFT SET"
         exit "${rc}"
     ) 2>&1
 }
 
 check_install_pinned_go() {
-    local name="$1" mode="$2" setting="$3" answer="$4" want_rc="$5" want_setting="$6" want_text="${7:-}"
+    local name="$1" mode="$2" setting="$3" answer="$4" want_rc="$5" want_setting="$6"
+    local want_text="${7:-}" also_want_text="${8:-}"
     local scratch output got_setting rc=0
 
     scratch=$(mktemp -d)
@@ -437,8 +443,9 @@ check_install_pinned_go() {
     got_setting=$(tr -d '\n' < "${scratch}/goenv")
     rm -rf "${scratch}"
     if [[ "${rc}" != "${want_rc}" || "${got_setting}" != "${want_setting}" ]] ||
-        ! grep -qF -- "${want_text}" <<< "${output}"; then
-        echo "FAIL: install_pinned_go ${name}: want rc=${want_rc}, setting '${want_setting}', text '${want_text}'" >&2
+        ! grep -qF -- "${want_text}" <<< "${output}" || ! grep -qF -- "${also_want_text}" <<< "${output}" ||
+        grep -qx 'TRAP LEFT SET' <<< "${output}"; then
+        echo "FAIL: install_pinned_go ${name}: want rc=${want_rc}, setting '${want_setting}', text '${want_text}' '${also_want_text}'" >&2
         echo "got rc=${rc}, setting '${got_setting}'" >&2
         echo "${output}" >&2
         exit 1
@@ -472,8 +479,13 @@ for signal in HUP INT TERM; do
 done
 check_install_pinned_go "whose setting another writer replaced" replaced "GOTOOLCHAIN=local" y 1 \
     "GOTOOLCHAIN=go9.9.9"
-check_install_pinned_go "whose previous setting cannot be written back" no-restore "GOTOOLCHAIN=local" y 1 \
-    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting. It is still go9.8.2"
+check_install_pinned_go "whose previous setting cannot be put back" no-restore "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting"
+check_install_pinned_go "whose missing setting cannot be put back" no-restore "" y 1 \
+    "${go_pin_setting}+auto" "Could not put back your previous GOTOOLCHAIN setting" \
+    "(go9.8.2+auto) names a Go that does not run"
+check_install_pinned_go "whose setting cannot be read back" unreadable "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting"
 check_install_pinned_go "declined at the prompt" ok "" n 0 "" "sets ${go_pin_setting}+auto for your user"
 # Calling install_pinned_go directly proves nothing if setup-tools stops calling it.
 if ! grep -qE '^[[:space:]]+install_pinned_go "\$\{GO_VERSION\}" \|\| exit 1$' "${SETUP_TOOLS}"; then
@@ -710,14 +722,12 @@ case "${url}" in
     *) if [[ "${out}" == /dev/null ]]; then printf '200'; else printf 'aicr' > "${out}"; fi ;;
 esac
 FAKE
-        # A Mac may have no /usr/local/bin, so the fake sudo installs only after
-        # that directory was made.
+        # A Mac may have no /usr/local/bin, so the install has to make it first.
+        # The fake sudo records its calls.
         cat > "${scratch}/sudo" <<'FAKE'
 #!/usr/bin/env bash
-case "$1" in
-    mkdir) echo "$*" > "${FAKE_DIR}/made" ;;
-    install) [[ "$(cat "${FAKE_DIR}/made" 2>/dev/null)" == "mkdir -p /usr/local/bin" ]] && cp "$4" "${FAKE_DIR}/installed" ;;
-esac
+echo "$1 $2 $3" >> "${FAKE_DIR}/sudo-calls"
+[[ "$1" != install ]] || cp "$4" "${FAKE_DIR}/installed"
 FAKE
         chmod +x "${scratch}/curl" "${scratch}/sudo"
         export PATH="${scratch}:${PATH}" FAKE_DIR="${scratch}"
@@ -726,6 +736,8 @@ FAKE
             "https://example.invalid/tool" "sidecar:sha256" tool "tool" >/dev/null 2>&1 ||
             { echo "a matching sidecar digest did not install"; exit 1; }
         [[ "$(cat "${scratch}/installed")" == "aicr" ]] || { echo "the verified binary was not installed"; exit 1; }
+        [[ "$(cat "${scratch}/sudo-calls")" == $'mkdir -p /usr/local/bin\ninstall -m 0755' ]] ||
+            { echo "the install did not make /usr/local/bin first"; exit 1; }
 
         rm -f "${scratch}/installed"
         if ( FAKE_DIGEST="${DIGEST_PAYLOAD_SHA256/3/4}" install_release_binary \
