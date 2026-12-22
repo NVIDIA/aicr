@@ -1370,6 +1370,10 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 		{"v3.13", true},
 		{"v3.12.3", false},
 		{"v2.17.0", false},
+		// Empty and unparsable version output: the fail-safe path leaves
+		// the label off rather than guessing.
+		{"", false},
+		{"garbage", false},
 	}
 	for _, variant := range variants {
 		_, installPath := variant.write(t)

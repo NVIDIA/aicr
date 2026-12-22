@@ -1111,10 +1111,10 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			},
 		},
 		{
-			// A failed labeled revision leaves the component unversioned
-			// and not owned (the read does not mark ownership from an
-			// unfinished attempt), so the removal row stays and is named.
-			name:     "a failed labeled revision leaves the removal warned",
+			// An unversioned removal with no diagnostics and no ownership
+			// is still named. Failed-revision ownership itself is pinned
+			// in TestInstalledVersions, not here.
+			name:     "an unversioned unattributed removal is named",
 			deployer: "helm",
 			result: inventory.Result{
 				Versions: map[string]string{
