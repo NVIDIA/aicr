@@ -307,6 +307,28 @@ func TestContentDigestOfTheCatalogTree(t *testing.T) {
 	}
 }
 
+// TestPublishWithTheRealPackager runs oci.Package itself, which creates its
+// layout inside an output directory that must already exist.
+func TestPublishWithTheRealPackager(t *testing.T) {
+	fake := &fakePublishDeps{}
+	deps := fake.deps()
+	deps.pkg = oci.Package
+	var storeErr error
+	push := deps.push
+	deps.push = func(ctx context.Context, store string, desc ociv1.Descriptor, opts oci.PushOptions) (*oci.PushResult, error) {
+		_, storeErr = os.Stat(filepath.Join(store, "index.json"))
+		return push(ctx, store, desc, opts)
+	}
+	err := publish(context.Background(), publishOptions{repository: "ghcr.io/nvidia/aicr/catalog", tag: "candidate-42",
+		version: "v1.6.0", aicrVersions: ">=1.6.0 <1.7.0", out: filepath.Join(t.TempDir(), "publish.json")}, deps)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if storeErr != nil {
+		t.Errorf("push was handed no OCI layout: %v", storeErr)
+	}
+}
+
 // Without -dir, publish packages exactly what the binary embeds: the catalog
 // files, not the Go sources and docs beside them in recipes/.
 func TestPublishEmbeddedCatalog(t *testing.T) {

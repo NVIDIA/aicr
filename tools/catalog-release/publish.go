@@ -122,9 +122,14 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 			return errors.Wrap(errors.ErrCodeInternal, "copy the embedded catalog", err)
 		}
 	}
+	// oci.Package creates its layout inside an existing output directory.
+	layoutDir := filepath.Join(work, "layout")
+	if err = os.Mkdir(layoutDir, 0o700); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "create the layout directory", err)
+	}
 	packaged, err := deps.pkg(ctx, oci.PackageOptions{
 		SourceDir:  source,
-		OutputDir:  filepath.Join(work, "layout"),
+		OutputDir:  layoutDir,
 		Registry:   registry,
 		Repository: repository,
 		Tag:        o.tag,
