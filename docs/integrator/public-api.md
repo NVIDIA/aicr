@@ -37,7 +37,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/health` | Internal | Per-recipe structural health scoring (ADR-009). External consumers use `Client.ComputeHealth`. |
 | `pkg/helm` | Internal | Helm chart rendering helpers and Helm's template truth rule. |
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
-| `pkg/assess` | Internal | Image assessment of a resolved recipe: its images, their digests and platforms, and the scan results matched to them. The assessment and scan types reach the facade as the transparent aliases `aicr.ImageAssessment` and `aicr.ImageScan`; use `Client.Assess` and `aicr.ReadGrypeScan`. |
+| `pkg/assess` | Internal | Image assessment of a resolved recipe: its images, their digests and platforms, and the scan results matched to them. The assessment and scan types reach the facade as the transparent aliases `aicr.ImageAssessment` and `aicr.ImageScan`; use `Client.Assess`, `aicr.ReadGrypeScan` and `aicr.ReadImageAssessment`. |
 | `pkg/netutil` | Internal | Networking utilities. |
 | `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/digestform` | Internal | Form check of a content digest string, against one table of the digest algorithms AICR accepts. |

@@ -23,7 +23,9 @@
 #    job per image would pass the 256-job limit; a failed scan is recorded and
 #    the image platform counts as unscanned.
 # 3. assess: run `aicr assess --scan-results` per recipe and summarize coverage
-#    and Critical and High finding counts.
+#    and Critical and High finding counts. --digests-from reuses the inventory's
+#    digests, so a tag that moves or fails to resolve again between the jobs
+#    keeps the digest that was planned and scanned (#4650).
 #
 # Manual dispatch only, with no Slack and no VEX output, until the pilot's
 # numbers (manifests, run time, registry traffic, finding volume) set the
@@ -179,8 +181,8 @@ jobs:
             name=$(basename "${recipe}" .yaml)
             bash tools/recipe-image-scan select plan.jsonl "${name}" scans "scans-${name}"
             status=0
-            ./dist/aicr assess --recipe "${recipe}" --scan-results "scans-${name}" --format json \
-              --output "reports/${name}.json" || status=$?
+            ./dist/aicr assess --recipe "${recipe}" --digests-from "inventory/${name}.json" \
+              --scan-results "scans-${name}" --format json --output "reports/${name}.json" || status=$?
             if (( status != 0 && status != 6 )); then
               echo "::error::aicr assess failed for ${name} (exit ${status})"
               rm -f "reports/${name}.json"
