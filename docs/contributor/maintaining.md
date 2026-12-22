@@ -491,7 +491,14 @@ by the next release, not by republishing. `crane tag` is idempotent, so a
 failed `promote` is safe to re-run.
 
 **Verifying a published catalog.** Fetch it by digest; the tool refuses to
-extract it unless a signature from the release identity verifies:
+extract it unless a signature from the release identity verifies. The steps
+below work as described only when `catalog` is on a case-sensitive filesystem.
+On a case-insensitive filesystem, such as the macOS default, this catalog
+cannot be captured. There `fetch` verifies and extracts it, then fails,
+removes `catalog` and writes no report, so `aicr recipe` does not run. Given
+such a catalog another way, `aicr recipe --external-only` resolves a recipe
+with a warning, and the recipe records no `metadata.catalog`. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```shell
 go run ./tools/catalog-release fetch \
