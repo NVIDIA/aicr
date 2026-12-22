@@ -150,6 +150,9 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 		return errors.Wrap(errors.ErrCodeInternal, "copy the catalog to "+o.out, err)
 	}
 	content, err := deps.identify(ctx, o.out)
+	if recipe.IsCatalogCaseInsensitive(err) {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "-out "+o.out+" must be on a case-sensitive filesystem", err)
+	}
 	if err != nil {
 		return err
 	}

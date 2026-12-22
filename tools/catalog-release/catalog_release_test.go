@@ -29,6 +29,7 @@ import (
 
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
@@ -241,6 +242,25 @@ func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
 	}
 	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
 		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", out, statErr)
+	}
+}
+
+func TestFetchNamesOutOnACaseInsensitiveFilesystem(t *testing.T) {
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
+	deps := fetchDepsFor(newFakeStaged(t))
+	deps.identify = contentDigest
+	out := filepath.Join(t.TempDir(), "catalog")
+	report := filepath.Join(t.TempDir(), "r.json")
+	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-out "+out+" must be on a case-sensitive filesystem")
+	if !recipe.IsCatalogCaseInsensitive(stderrors.Unwrap(err)) {
+		t.Errorf("error = %v, want the case-insensitive refusal as its cause", err)
+	}
+	for _, path := range []string{out, report} {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("%s exists after the refusal (stat error %v)", path, statErr)
+		}
 	}
 }
 
