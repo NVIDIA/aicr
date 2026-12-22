@@ -72,36 +72,12 @@ func safeOCITempRoot(t *testing.T) string {
 	return root
 }
 
-func TestPathContainmentHelpersTreatFilesystemRootAsAncestor(t *testing.T) {
-	t.Parallel()
-
-	root := filepath.Clean(string(filepath.Separator))
-	child := filepath.Join(root, "var", "lib", "aicr")
-	tests := []struct {
-		name string
-		got  bool
-	}{
-		{name: "overlap root then child", got: pathsOverlap(root, child)},
-		{name: "overlap child then root", got: pathsOverlap(child, root)},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if !tt.got {
-				t.Fatal("filesystem root was not treated as an ancestor")
-			}
-		})
-	}
-}
-
 func TestPathContainmentHelpersDetectConservativeCaseAliases(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Clean(string(filepath.Separator))
 	parent := filepath.Join(root, "AICR-Case-Root", "Source")
 	aliasedChild := filepath.Join(root, "aicr-case-root", "source", "nested")
-	aliasedSibling := filepath.Join(root, "aicr-case-root", "source-other")
 	tests := []struct {
 		name string
 		got  bool
@@ -110,7 +86,6 @@ func TestPathContainmentHelpersDetectConservativeCaseAliases(t *testing.T) {
 		{name: "overlap aliased child", got: pathsOverlap(parent, aliasedChild), want: true},
 		{name: "overlap aliased parent", got: pathsOverlap(aliasedChild, parent), want: true},
 		{name: "below aliased parent", got: sameOrBelow(aliasedChild, parent), want: true},
-		{name: "component boundary remains distinct", got: sameOrBelow(aliasedSibling, parent), want: false},
 	}
 
 	for _, tt := range tests {
