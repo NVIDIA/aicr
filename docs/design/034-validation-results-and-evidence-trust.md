@@ -128,7 +128,7 @@ from the CTRF status, the result's `extra` keys, and the run settings.
 | demonstrated | Exercised the behavior, which worked | `passed` | yes | no |
 | observed | Passed by recording state without exercising the behavior: the `observationOnly` marker, or a check on the observation-only list | `passed` | no | no |
 | failed | Exercised the behavior, which did not work | `failed` | no | yes |
-| indeterminate | No verdict, for a recorded cause: timeout, crash, unreadable logs, or an image too old for its validation input | `other`, or a crash read as `skipped` (see [Crash classification](#crash-classification)) | no | yes |
+| indeterminate | No verdict, for a recorded cause: timeout, crash, unreadable logs, or an image too old for its validation input | `other`, or `skipped` with the orchestrator's `crashed` code (see [Crash classification](#crash-classification)) | no | yes |
 | skipped | Skipped itself, with a reason code | `skipped` | no | no |
 | not applicable | Built for another accelerator | `skipped`, with a new reason code | no | no |
 | unsupported | Applies, but the accelerator definition lacks what it needs | `skipped`, with a new reason code | no | through its phase |
@@ -178,7 +178,14 @@ therefore a vocabulary bump.
 **Reason codes.**
 - Fail-fast, cancellation, `--no-cluster`, not applicable and unsupported each
   get their own `skipReason` code, so no result word is inferred from free text.
+- The orchestrator records its own decisions about a result the same way. It
+  writes `crashed` and `unattributed` (see
+  [Crash classification](#crash-classification)) as `skipReason` codes on the
+  CTRF result, before redaction. A recount therefore never depends on the
+  termination file or the pod log.
 - `--no-cluster` lists only the declared checks, as a normal run does (#4623).
+- A declared check with no catalog entry is `missing`. Today such a check is
+  dropped without a trace.
 
 **The `outcome` field.**
 - `aicr validate --output` writes the combined CTRF report. The outcome goes
@@ -227,16 +234,31 @@ without, say, performance checks is unaffected.
 
 The rule for an exit 2 depends on the image:
 
-- **Images that speak the result contract,** whose results carry the
-  `resultSchema` stamp, as images built on `validators.Run` do. Their runner
-  writes the termination file on every deliberate skip, so the orchestrator
-  classifies an exit 2 without one as a crash: `indeterminate`.
-- **Other images.** The integrator contract requires a termination message
-  only on failure, so a third-party image's exit 2 stays a skip until the
-  contract is amended, with notice.
+- **Images that speak the result contract.** Their results carry the
+  `resultSchema` stamp, as results from images built on `validators.Run` do.
+  Their runner writes the termination file on every deliberate skip. So the
+  orchestrator records an exit 2 without one as `skipReason: crashed`, which the
+  vocabulary maps to `indeterminate`.
+- **Results with no readable stamp.** The orchestrator reads the stamp from the
+  pod log. A log the kubelet rotated past the stamp looks the same as an image
+  that never wrote one. The rotation case is therefore covered by this rule,
+  which also applies to third-party images:
+  - An exit 2 with neither a termination message nor a readable stamp is
+    recorded as `skipReason: unattributed`.
+  - It stays `skipped` and does not block under `--strict-results`.
+  - It is listed in the outcome and in the verification report, so a crash
+    hidden this way is visible, not silent.
+  - The integrator contract requires a termination message only on failure, so
+    treating these results as crashes waits for that contract to be amended,
+    with notice.
+- **Later: a declaration in the catalog.** Once catalog entries declare the
+  result contract they speak, which is part of milestone 2's catalog
+  compatibility fields, the rule keys on that declaration instead of the log.
+  An unattributed exit 2 from an entry that declares the contract is then
+  `crashed`.
 
-In both cases, the default exit code is unchanged, as for every other stricter
-outcome.
+In every case, the CTRF status stays `skipped`, so the default exit code is
+unchanged, as for every other stricter outcome.
 
 **The CNCF submission.** `--cncf-submission` keeps its own verdict, which
 already fails a run on an unestablished MUST. It reads the same classifier:
@@ -245,8 +267,20 @@ already fails a run on an unestablished MUST. It reads the same classifier:
 
 ### Predicate fields
 
-`schemaVersion` 1.2.0 adds the fields below to `recipe-evidence/v4`. All are
-optional on read. The emitter writes them whenever it knows them.
+`schemaVersion` 1.2.0 adds the fields below to `recipe-evidence/v4`.
+
+**Required fields.** A 1.2.0 predicate must carry:
+- `resultVocabulary`, `run.phases` and `run.verdict`;
+- for every requested phase, `state`, `expected` and `results`.
+
+The verifier rejects a 1.2.0 predicate that lacks any of them, because it
+cannot recount without them.
+
+**Optional fields.** The other fields are optional, and must match the reports
+when present: `failFast`, `strictResults`, `withheld`, `validationInputDigest`
+and `checklistVersion`.
+
+Predicates at older schema versions carry none of these fields.
 
 ```yaml
 resultVocabulary: 1
@@ -322,9 +356,16 @@ report, within the existing per-file size limit.
 - **Counts.** It recounts the CTRF status counts.
 - **Results.** Under the recorded `resultVocabulary`, it recomputes each check's
   result word, each phase state and the run verdict.
-- **Expected checks.** An `expected` name with no result is counted `missing`.
-  A result for a name outside `expected` is counted `unexpected`, except the
-  interrupted-phase entry.
+- **Required fields.** It rejects a predicate that lacks a field 1.2.0
+  requires.
+- **Expected checks.** The verifier derives each requested phase's declared
+  checks from the bound `recipe.yaml`, from its `validation` section, the same
+  input `aicr validate` selects checks by. It rejects a predicate whose
+  `expected` differs, so evidence cannot drop a declared check by leaving it
+  out of both the predicate and the report.
+- **Missing and unexpected results.** An `expected` name with no result is
+  counted `missing`. A result for a name outside `expected` is counted
+  `unexpected`, except the interrupted-phase entry.
 - **Comparison.** Every recomputed value is compared with the predicate. Any
   disagreement rejects the evidence with `ErrCodeInvalidRequest`.
 - **Unknown vocabulary.** A `resultVocabulary` version the verifier does not
