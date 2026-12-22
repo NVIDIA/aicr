@@ -249,6 +249,7 @@ jobs:
               - 'pkg/upgrade/*.go'
               - 'pkg/valuepath/*.go'
               - 'pkg/version/*.go'
+              - 'pkg/yamlalias/*.go'
               - '.settings.yaml'
               - '.go-version'
               - 'go.mod'

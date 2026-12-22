@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 
-	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
@@ -200,11 +199,11 @@ func buildHelmfile(folders []localformat.Folder, namespaceByComponent map[string
 				fmt.Sprintf("unsupported folder kind %v for %s", f.Kind, f.Dir))
 		}
 
-		// Per-component overrides (async / longer timeout). Keyed by
-		// f.Parent so primary + injected -pre / -post inherit the same
-		// override as their parent component.
-		if ov, ok := deployer.ComponentOverrideFor(f.Parent); ok {
-			if !ov.Wait {
+		// Per-component overrides (async / longer timeout) from the
+		// registry's deploy block. Keyed by f.Parent so primary + injected
+		// -pre / -post inherit the same override as their parent component.
+		if ov := flags[f.Parent].Override; ov != nil {
+			if ov.Async() {
 				waitFalse := false
 				rel.Wait = &waitFalse
 			}

@@ -461,6 +461,51 @@ the exact artifact:
   an identity or predicate mismatch is a signing-path problem, and the remediation
   is different.
 
+## Recipe Catalog Release
+
+`Catalog Release` (`.github/workflows/catalog-release.yaml`) publishes the
+recipe catalog a release embeds as a signed OCI artifact at
+`ghcr.io/nvidia/aicr/catalog` (#3925). It runs on every release tag beside
+`On Tag Release`, which does not wait for it.
+
+| Job | What it does |
+|-----|--------------|
+| `publish` | Packages the catalog the tagged commit embeds (`recipes.FS`, so the Go sources and docs under `recipes/` stay out) with the catalog version and supported AICR range as manifest annotations, pushes it as `candidate-<run-id>`, signs the manifest digest keylessly with the workflow's identity, and attaches the Sigstore bundle as an OCI referrer. |
+| `qualify` | Fetches the candidate by digest and refuses it unless a signature verifies and the AICR version is in its range. Then it resolves the `uat-kind-sim` lane's recipe from the fetched catalog alone (`externalOnly`), deploys it on a kind cluster with simulated GPUs, and runs the conformance validator Jobs against that recipe. It validates the resolved recipe, not the bundle's copy: the lane disables the GPU operator and DRA driver, so the bundle's recipe names no GPU advertiser. It fails unless both recipes record the fetched catalog's content digest and at least one validator Job ran. The `catalog-qualification` report records the AICR commit and the image IDs of the validators it built from that commit; side-loaded into kind, they have no registry digest. |
+| `promote` | Tags the qualified digest, and nothing else. |
+
+| Trigger | Catalog version | Supported AICR range | Promoted tag | Signer identity |
+|---------|-----------------|----------------------|--------------|-----------------|
+| `vX.Y.Z` or `vX.Y.Z-rcN` tag | the tag | `>=X.Y.0-0 <X.(Y+1).0-0` | the tag | `catalog-release.yaml@refs/tags/v…` |
+| Manual dispatch from `main` | `0.0.0-staging.<run>` | `>=0.0.0-0` | `staging` | `catalog-release.yaml@refs/heads/main` |
+
+The dispatch is a rehearsal of the whole pipeline that never touches a release
+tag: `gh workflow run catalog-release.yaml --ref main`.
+
+**When a run fails.** Use **Re-run failed jobs**, not **Re-run all jobs**:
+`qualify` and `promote` then act on the candidate `publish` already signed,
+where re-running `publish` pushes and signs a new one. A qualification failure
+promotes nothing and leaves only `candidate-<run-id>` in the package. The
+catalog a tag ships is the one its commit embeds, so a catalog defect is fixed
+by the next release, not by republishing. `crane tag` is idempotent, so a
+failed `promote` is safe to re-run.
+
+**Verifying a published catalog.** Fetch it by digest; the tool refuses to
+extract it unless a signature from the release identity verifies:
+
+```shell
+go run ./tools/catalog-release fetch \
+  -reference "ghcr.io/nvidia/aicr/catalog@$(crane digest ghcr.io/nvidia/aicr/catalog:v1.6.0)" \
+  -identity '^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$' \
+  -aicr-version v1.6.0 -out catalog -report report.json &&
+aicr recipe --data catalog --external-only --service eks --accelerator h100 --intent training
+```
+
+The recipe's `metadata.catalog` records mode `standalone` and the report's
+`contentDigest`. Go callers can load the catalog by the report's
+`manifestDigest` with `aicr.OCISource(repository, digest)`, which does not
+check the signature, so verify first. Resolving a named catalog by reference belongs to #3913.
+
 ## Registry Chart Drift Report
 
 `Registry Drift Report` (`.github/workflows/registry-drift.yaml`) runs weekly
@@ -516,6 +561,20 @@ skill: it turns "what moved" into a ranked take/hold/defer recommendation per
 component, gathering values-path, lockstep-family, BOM, CRD/upgrade-record,
 and Kubernetes-compatibility evidence. The skill only recommends — the
 registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
+
+## Recipe Image Scan (pilot)
+
+`Recipe Image Scan (pilot)` (`.github/workflows/recipe-image-scan.yaml`) scans every image three pilot recipes deploy and matches the results back to each recipe with [`aicr assess`](../user/cli-reference.md#aicr-assess). The recipes are `h100-eks-ubuntu-training`, `gb300-eks-ubuntu-training-kubeflow` and `h100-gke-cos-inference-dynamo` ([#1473](https://github.com/NVIDIA/aicr/issues/1473)). It runs only on manual dispatch and posts nothing to Slack. The pilot exists to measure the manifests scanned, run time, registry traffic and finding volume before anyone chooses a cadence or a notification threshold. The `Weekly Image Vulnerability Scan` is unchanged.
+
+The workflow has three jobs:
+
+1. **Inventory.** It resolves each recipe and runs `aicr assess` without scans. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
+2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
+3. **Assess.** It runs `aicr assess --scan-results` for each recipe, against that recipe's own scans, and writes a summary table of coverage and unsuppressed Critical and High finding counts. Lower severities are left out as noise. The reports use `aicr assess`'s `--min-severity` default of `high`, so they list only Critical and High findings, while each scan's `counts` still count the unsuppressed findings at every severity.
+
+The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
+
+Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The pilot writes no VEX and caches no scans: every run scans every planned manifest.
 
 ## PR Approval Reminder
 

@@ -1,0 +1,347 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Catalog Release (#3925). Publishes the recipe catalog as a self-contained,
+# signed OCI artifact at ghcr.io/nvidia/aicr/catalog and promotes a digest
+# only after it qualifies.
+#
+# 1. publish: tools/catalog-release packages the catalog this commit embeds
+#    (recipes.FS, so no Go sources or docs from recipes/), carries the catalog
+#    version and supported AICR range as manifest annotations, pushes it under
+#    a candidate tag, signs the manifest digest keylessly with this workflow's
+#    identity, and attaches the Sigstore bundle as a referrer.
+# 2. qualify: fetch the candidate by digest, verify its signature before
+#    extraction, then deploy the uat-kind-sim lane's recipe from the fetched
+#    catalog alone (--external-only, no embedded fallback) on a kind cluster with
+#    simulated GPUs and run the conformance validator Jobs against it.
+# 3. promote: tag the qualified digest, and only that digest.
+#
+# A release tag promotes the tag's version, verified against this workflow's
+# identity on refs/tags. A manual dispatch from main runs the same pipeline as a
+# rehearsal and promotes only `staging`, verified against the main identity, so
+# the pipeline can be proved before a release is cut. It runs off the release
+# path: on-tag.yaml does not wait for it.
+name: Catalog Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CATALOG_REPOSITORY: ghcr.io/nvidia/aicr/catalog
+
+jobs:
+  publish:
+    name: Publish and sign
+    if: >-
+      github.repository == 'NVIDIA/aicr' &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write  # push the candidate and its signature referrer
+      id-token: write  # Sigstore keyless signing with this workflow's identity
+    outputs:
+      reference: ${{ steps.publish.outputs.reference }}
+      promote_tag: ${{ steps.release.outputs.promote_tag }}
+      identity: ${{ steps.release.outputs.identity }}
+      aicr_version: ${{ steps.release.outputs.aicr_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+      - name: Choose the release values
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT}" == "push" ]]; then
+            if [[ ! "${REF_NAME}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::tag ${REF_NAME} is not a release version"
+              exit 1
+            fi
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            version="${REF_NAME}"
+            # The release's own minor line, prereleases included.
+            range=">=${major}.${minor}.0-0 <${major}.$((minor + 1)).0-0"
+            promote="${REF_NAME}"
+            identity='^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$'
+            aicr_version="${REF_NAME}"
+          else
+            version="0.0.0-staging.${RUN_NUMBER}"
+            range=">=0.0.0-0"
+            promote="staging"
+            identity='^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/heads/main$'
+            aicr_version="0.0.0-staging"
+          fi
+          {
+            echo "version=${version}"
+            echo "aicr_versions=${range}"
+            echo "promote_tag=${promote}"
+            echo "identity=${identity}"
+            echo "aicr_version=${aicr_version}"
+          } >>"${GITHUB_OUTPUT}"
+      - name: Authenticate to GHCR
+        uses: ./.github/actions/ghcr-login
+      - name: Publish and sign the catalog
+        id: publish
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          AICR_VERSIONS: ${{ steps.release.outputs.aicr_versions }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          go run ./tools/catalog-release publish -repository "${CATALOG_REPOSITORY}" \
+            -tag "candidate-${RUN_ID}" -version "${VERSION}" -aicr-versions "${AICR_VERSIONS}" \
+            -sign -out publish.json
+          echo "reference=$(jq -r .reference publish.json)" >>"${GITHUB_OUTPUT}"
+      - name: Upload the publish record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: catalog-publish
+          path: publish.json
+          overwrite: true
+          retention-days: 90
+
+  qualify:
+    name: Qualify in kind (simulated GPUs)
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 325
+    permissions:
+      contents: read
+      packages: read
+    env:
+      LANE_CONFIG: tests/uat/kind/tests/h100-training-slurm-config.yaml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+      - name: Authenticate to GHCR
+        uses: ./.github/actions/ghcr-login
+      - name: Fetch and verify the candidate
+        env:
+          REFERENCE: ${{ needs.publish.outputs.reference }}
+          IDENTITY: ${{ needs.publish.outputs.identity }}
+          AICR_VERSION: ${{ needs.publish.outputs.aicr_version }}
+        run: |
+          set -euo pipefail
+          go run ./tools/catalog-release fetch -reference "${REFERENCE}" -identity "${IDENTITY}" \
+            -aicr-version "${AICR_VERSION}" -out catalog -report catalog-report.json
+          cat catalog-report.json
+      - name: Prep runner for Kind
+        uses: ./.github/actions/prep-kind-runner
+      - name: Setup build tools
+        uses: ./.github/actions/setup-build-tools
+        with:
+          install_kind: 'true'
+          kind_version: '${{ steps.versions.outputs.kind }}'
+          install_kubectl: 'true'
+          kubectl_version: '${{ steps.versions.outputs.kubectl }}'
+          install_yq: 'true'
+          yq_version: '${{ steps.versions.outputs.yq }}'
+          install_helm: 'true'
+          helm_version: '${{ steps.versions.outputs.helm }}'
+          install_helmfile: 'true'
+          helmfile_version: '${{ steps.versions.outputs.helmfile }}'
+          helmfile_sha256: '${{ steps.versions.outputs.helmfile_sha256_linux_amd64 }}'
+      # The uat-kind-sim lane's own config, resolved from the fetched catalog
+      # alone, with evidence emission dropped: qualification signs nothing.
+      - name: Point the lane config at the fetched catalog
+        run: |
+          set -euo pipefail
+          CATALOG_DIR="${GITHUB_WORKSPACE}/catalog" yq \
+            '.spec.recipe.data = strenv(CATALOG_DIR) | .spec.recipe.externalOnly = true | del(.spec.validate.evidence)' \
+            "${LANE_CONFIG}" >catalog-config.yaml
+          echo "TEST_CONFIG=${GITHUB_WORKSPACE}/catalog-config.yaml" >>"${GITHUB_ENV}"
+      - name: Resolve cluster name
+        run: |
+          set -euo pipefail
+          source tests/uat/kind/bootstrap-cluster.sh
+          echo "KIND_CLUSTER_NAME=$(bootstrap_cluster_name)" >>"${GITHUB_ENV}"
+      - name: Bootstrap simulated four-worker cluster
+        timeout-minutes: 70
+        run: ./tests/uat/kind/bootstrap-cluster.sh "${KIND_CLUSTER_NAME}"
+      - name: Configure image resolution
+        run: |
+          set -euo pipefail
+          {
+            echo "AICR_IMAGE=ko.local:smoke-test"
+            echo "AICR_VALIDATOR_IMAGE=ko.local:smoke-test"
+            echo "AICR_VALIDATOR_IMAGE_REGISTRY=ko.local"
+            echo "AICR_VALIDATOR_IMAGE_TAG=latest"
+            echo "UAT_ALLOW_MUTABLE_VALIDATOR_TAGS=true"
+          } >>"${GITHUB_ENV}"
+      - name: Build aicr binary
+        timeout-minutes: 20
+        env:
+          AICR_VERSION: ${{ needs.publish.outputs.aicr_version }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          go build \
+            -ldflags "-X aicr.run/pkg/cli.version=${AICR_VERSION} -X aicr.run/pkg/cli.commit=${COMMIT_SHA}" \
+            -o ./aicr ./cmd/aicr
+          ./aicr --version
+      - name: Build validator + agent images into kind
+        timeout-minutes: 25
+        uses: ./.github/actions/aicr-build
+        with:
+          build_cli: 'false'
+          build_snapshot_agent: 'true'
+          validator_phases: 'deployment,conformance,performance'
+      - name: Prep (snapshot, recipe from the catalog, bundle)
+        timeout-minutes: 20
+        env:
+          AICR_BIN: ${{ github.workspace }}/aicr
+          RUN_ID: ${{ github.run_id }}
+        run: ./tests/uat/kind/run-sim prep "${TEST_CONFIG}"
+      - name: Install the bundle
+        timeout-minutes: 90
+        env:
+          AICR_BIN: ${{ github.workspace }}/aicr
+          RUN_ID: ${{ github.run_id }}
+        run: ./tests/uat/kind/run-sim install "${TEST_CONFIG}"
+      # Validates the recipe the catalog resolved, not the bundle's trimmed copy:
+      # the lane disables the GPU operator and DRA driver it cannot run in kind,
+      # so the bundle's recipe names no GPU advertiser and fails the allocation
+      # check (#1327). The lane's mock device plugin advertises nvidia.com/gpu,
+      # which matches the device-plugin policy the full recipe resolves (#3993).
+      - name: Validate (conformance validator Jobs)
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          ./aicr validate --config "${TEST_CONFIG}" --recipe recipe.yaml --phase conformance \
+            --allow-mutable-validator-tags --output validation.json
+      - name: Check the recipe came from the fetched catalog
+        run: |
+          set -euo pipefail
+          want=$(jq -r .contentDigest catalog-report.json)
+          for recipe in recipe.yaml bundle/recipe.yaml; do
+            got=$(yq -r '.metadata.catalog.digest // ""' "${recipe}")
+            mode=$(yq -r '.metadata.catalog.mode // ""' "${recipe}")
+            if [[ "${got}" != "${want}" || "${mode}" != "standalone" ]]; then
+              echo "::error::${recipe} records catalog ${mode:-none} ${got:-none}, not the fetched standalone catalog ${want}"
+              exit 1
+            fi
+          done
+          echo "recipe resolved from the fetched catalog alone (${want})"
+      - name: Check a validator Job ran
+        run: |
+          set -euo pipefail
+          ran=$(jq '[.. | objects | select(has("images")) | .images[]?] | length' validation.json)
+          if (( ran == 0 )); then
+            echo "::error::validation.json records no validator Job image, so no validator Job ran"
+            exit 1
+          fi
+      # The validators are built from this commit and side-loaded, so the CTRF
+      # records carry no registry digest; the local image IDs identify them.
+      - name: Record what qualified
+        if: ${{ !cancelled() }}
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          images='[]'
+          if [[ -f validation.json ]]; then
+            images=$(jq -c '[.. | objects | select(has("images")) | .images[]?] | unique' validation.json)
+          fi
+          ids=$(for phase in deployment conformance performance; do
+            ref="ko.local/aicr-validators/${phase}:latest"
+            if id=$(docker image inspect --format '{{.Id}}' "${ref}" 2>/dev/null); then
+              jq -nc --arg image "${ref}" --arg id "${id}" '{image: $image, imageID: $id}'
+            fi
+          done | jq -sc .)
+          jq --arg commit "${COMMIT_SHA}" --argjson images "${images}" --argjson ids "${ids}" \
+            '. + {aicrCommit: $commit, validatorImages: $images, validatorImageIDs: $ids}' \
+            catalog-report.json >catalog-report.qualified.json
+          mv catalog-report.qualified.json catalog-report.json
+          cat catalog-report.json
+      - name: Upload the qualification record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: catalog-qualification
+          path: |
+            catalog-report.json
+            validation.json
+            recipe.yaml
+            bundle/recipe.yaml
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 90
+
+  promote:
+    name: Promote
+    needs: [publish, qualify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write  # tag the qualified digest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+      - name: Install crane
+        uses: ./.github/actions/setup-build-tools
+        with:
+          install_crane: 'true'
+          crane_version: ${{ steps.versions.outputs.crane }}
+      - name: Authenticate to GHCR
+        uses: ./.github/actions/ghcr-login
+      - name: Tag the qualified digest
+        env:
+          REFERENCE: ${{ needs.publish.outputs.reference }}
+          PROMOTE_TAG: ${{ needs.publish.outputs.promote_tag }}
+        run: |
+          set -euo pipefail
+          crane tag "${REFERENCE}" "${PROMOTE_TAG}"
+          echo "Promoted ${REFERENCE} to ${CATALOG_REPOSITORY}:${PROMOTE_TAG}" >>"${GITHUB_STEP_SUMMARY}"
