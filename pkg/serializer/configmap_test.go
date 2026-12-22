@@ -283,7 +283,7 @@ func TestConfigMapWriterSerializeRejectsOversizedPayload(t *testing.T) {
 	assertOutermostErrorCode(t, err, errors.ErrCodeInvalidRequest)
 
 	msg := err.Error()
-	for _, want := range []string{"1 MiB", "NodeTopology=", "K8s=", "--max-nodes-per-entry"} {
+	for _, want := range []string{"1 MiB", "NodeTopology=", "K8s=", "AICR_AGENT_MODE=true aicr snapshot -o <path>"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error message %q missing %q", msg, want)
 		}

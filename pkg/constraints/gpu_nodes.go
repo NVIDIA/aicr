@@ -43,7 +43,11 @@ import (
 //
 // Evaluation fails closed on:
 //   - an empty selector
-//   - a truncated node list, from a snapshot taken with --max-nodes-per-entry
+//   - a truncated node list, from a snapshot without a NodeTopology group
+//     subtype taken with --max-nodes-per-entry (snapshots with a group subtype
+//     are decided from node groups instead)
+//   - a collapsed participating label key, or missing or inconsistent group
+//     references, in a snapshot with a group subtype
 //   - an empty GPU-node universe
 //
 // The literal lives in pkg/measurement so the constraint-path catalog can

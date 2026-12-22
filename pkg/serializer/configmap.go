@@ -228,7 +228,7 @@ func serializeForConfigMap(format Format, data any) ([]byte, string, error) {
 // checkConfigMapSize verifies that the sum of ConfigMap data value sizes does
 // not exceed Kubernetes' 1 MiB limit (defaults.ConfigMapMaxBytes). When it
 // does, the returned ErrCodeInvalidRequest includes per-measurement sizes (when
-// available) and points at --max-nodes-per-entry.
+// available) and names local agent mode as the way to write a file.
 func checkConfigMapSize(data map[string]string, snapshot any, format Format) error {
 	total := 0
 	for _, v := range data {
@@ -250,7 +250,7 @@ func checkConfigMapSize(data map[string]string, snapshot any, format Format) err
 		fmt.Fprintf(&msg, "; measurement sizes: %s", breakdown)
 		ctx["measurements"] = breakdown
 	}
-	msg.WriteString("; write to a file (-o <path>) instead of a ConfigMap, pass --max-nodes-per-entry to cap topology node lists, or reduce per-node label/group diversity if NodeTopology is largest (note: file-based validation also enforces a 1 MiB read limit)")
+	msg.WriteString("; in Job mode the result is always staged in a ConfigMap, so rerun in local agent mode (AICR_AGENT_MODE=true aicr snapshot -o <path>) to write a file, or reduce per-node label/group diversity if NodeTopology is largest (note: file-based validation also enforces a 1 MiB read limit)")
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest, msg.String(), ctx)
 }
 

@@ -1310,7 +1310,7 @@ func writeSnapshotConfigMap(ctx context.Context, uri, kubeconfig string, snapsho
 	}
 	writer := serializer.NewConfigMapWriterWithKubeconfig(namespace, name, kubeconfig, format)
 	if err := writer.Serialize(ctx, payload); err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to write snapshot ConfigMap", err)
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to write snapshot ConfigMap")
 	}
 	return nil
 }

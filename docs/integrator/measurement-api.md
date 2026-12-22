@@ -759,7 +759,7 @@ high-cardinality keys keep only a collapsed summary) and as the legacy folded `d
 type: NodeTopology
 subtypes:
   - subtype: summary
-    data: {node-count: 8, taint-count: 1, label-count: 3}
+    data: {node-count: 8, taint-count: 1, label-count: 3, group-count: 2}
   - subtype: label
     items:
       # The folded key is this reading's alone, so the names are not repeated.
@@ -770,16 +770,25 @@ subtypes:
           node-count: 4
           node-list-ref: nvidia.com/gpu.product
           truncated: true
+          groups: g-3a7f9c12e4b0
       # Two readings fold onto "zone.us-west" — the label "zone" with value
       # "us-west", and a label literally named "zone.us-west" — so neither can
       # reference it and both carry their own names.
       - context: {key: zone, value: us-west}
-        data: {node-count: 1, node-list: gpu-node-01, truncated: false}
+        data: {node-count: 1, node-list: gpu-node-01, truncated: false, groups: g-3a7f9c12e4b0}
       - context: {key: zone.us-west, value: "true"}
-        data: {node-count: 2, node-list: "gpu-node-01,gpu-node-02", truncated: false}
+        data: {node-count: 2, node-list: "gpu-node-01,gpu-node-02", truncated: false, groups: g-81d2e6a4c9f3}
     data:
       nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3|gpu-node-01,gpu-node-02 (+2 more)
       zone.us-west: true|gpu-node-01,gpu-node-02
+  - subtype: group
+    data:
+      nodes: "gpu-node-01,gpu-node-02,..."
+    items:
+      - context: {id: g-3a7f9c12e4b0}
+        data: {node-count: 4, sample-nodes: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04"}
+      - context: {id: g-81d2e6a4c9f3}
+        data: {node-count: 4, sample-nodes: "gpu-node-05,gpu-node-06,gpu-node-07,gpu-node-08"}
 ```
 
 | Field | Where | Required | Meaning |
@@ -795,7 +804,7 @@ subtypes:
 | `groups` | data | non-collapsed items | comma-separated IDs of the node groups carrying the reading |
 | `id` | group item context | yes | deterministic group ID (`g-<12hex>`, or `g-<64hex>` on a prefix collision) |
 | `nodes` | `group` subtype data | yes | every cluster node name, sorted and comma-joined, once per snapshot |
-| `sample-nodes` | group item data | no | up to 5 sample node names from the group |
+| `sample-nodes` | group item data | yes | up to 5 sample node names from the group; non-empty when `node-count` > 0, and at most `node-count` names |
 | `node-count` | group item data | yes | total nodes in the group |
 | `group-count` | `summary` data | yes | number of node groups |
 
@@ -910,7 +919,11 @@ every group that carries it):
    fails closed on that error; fingerprinting logs the error at debug level
    and continues with no label values, so `aicr recipe --snapshot` can exit 0
    with different criteria than current binaries derive. Older `aicr validate
-   --cncf-submission` also sees only the capped `data` node lists. Any cluster
+   --cncf-submission` collects node names to alias only from `label` and
+   `taint` `data`, so node names past the 5-name `data` lists or under a
+   collapsed `kubernetes.io/hostname` are never aliased and stay unredacted in
+   the submission; older binaries must not build CNCF submissions from these
+   snapshots. Any cluster
    with more than 64 nodes collapses `kubernetes.io/hostname`, so upgrade
    every reader before capturing snapshots with this build. On
    snapshots with no collapsed keys, older binaries see `truncated: true` on

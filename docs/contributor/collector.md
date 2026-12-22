@@ -343,7 +343,11 @@ Older readers still load snapshots containing collapsed items, but their
 `LabelReadings` decoder rejects the whole `label` subtype for them. Only
 `NodeTopology.gpu-nodes.label` fails closed on that error; fingerprinting logs
 it at debug level and continues without label values, so upgrade every reader
-before capturing snapshots with this build.
+before capturing snapshots with this build. Older `aicr validate
+--cncf-submission` collects node names to alias only from `label` and `taint`
+`data`, so names past the capped `data` lists or under a collapsed
+`kubernetes.io/hostname` stay unredacted; older binaries must not build CNCF
+submissions from these snapshots.
 
 `Items` exists because a `Data` map key is not an identity. `encodeLabels`
 folds a multi-valued label's value into the key as `<key>.<value>`, colliding

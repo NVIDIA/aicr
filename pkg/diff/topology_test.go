@@ -392,6 +392,40 @@ func groupEncodedSnap(nodeCount int, sampleNodes, groupID, zoneVal string) *snap
 	return s
 }
 
+// withInlineLabelNodeLists switches every label item from node-list-ref to an
+// inline node-list holding names, as the collector does for colliding readings.
+func withInlineLabelNodeLists(s *snapshotter.Snapshot, names string) *snapshotter.Snapshot {
+	for i := range s.Measurements[0].Subtypes {
+		st := &s.Measurements[0].Subtypes[i]
+		if st.Name != "label" {
+			continue
+		}
+		for j := range st.Items {
+			d := st.Items[j].Data
+			if _, ref := d["node-list-ref"]; ref {
+				delete(d, "node-list-ref")
+				d["node-list"] = measurement.Str(names)
+			}
+		}
+	}
+	return s
+}
+
+func setInlineLabelNodeLists(s *snapshotter.Snapshot, names string) *snapshotter.Snapshot {
+	for i := range s.Measurements[0].Subtypes {
+		st := &s.Measurements[0].Subtypes[i]
+		if st.Name != "label" {
+			continue
+		}
+		for j := range st.Items {
+			if _, ok := st.Items[j].Data["node-list"]; ok {
+				st.Items[j].Data["node-list"] = measurement.Str(names)
+			}
+		}
+	}
+	return s
+}
+
 func groupEncodedSnapWithoutData(nodeCount int, sampleNodes, groupID, zoneVal string) *snapshotter.Snapshot {
 	return &snapshotter.Snapshot{
 		Measurements: []*measurement.Measurement{{
@@ -432,9 +466,9 @@ func groupEncodedSnapWithoutData(nodeCount int, sampleNodes, groupID, zoneVal st
 	}
 }
 
-func TestSnapshots_GroupDiffIgnoresPerNodeChurnAndDetectsConfigChange(t *testing.T) {
-	base := groupEncodedSnap(10, "gpu-01,gpu-02", "g-111111111111", "us-west-2a")
-	renamed := groupEncodedSnap(10, "gpu-07,gpu-08", "g-111111111111", "us-west-2a")
+func TestSnapshots_GroupDiffIgnoresNodeNamesAndDetectsGroupCountChange(t *testing.T) {
+	base := withInlineLabelNodeLists(groupEncodedSnap(10, "gpu-01,gpu-02", "g-111111111111", "us-west-2a"), "gpu-01,gpu-02")
+	renamed := withInlineLabelNodeLists(groupEncodedSnap(10, "gpu-07,gpu-08", "g-111111111111", "us-west-2a"), "gpu-07,gpu-08")
 	for i := range renamed.Measurements[0].Subtypes {
 		if renamed.Measurements[0].Subtypes[i].Name == "group" {
 			renamed.Measurements[0].Subtypes[i].Data["nodes"] = measurement.Str("gpu-07,gpu-08,gpu-09")
@@ -796,11 +830,11 @@ func TestSnapshots_GroupDiffDetectsNodesMovingBetweenGroups(t *testing.T) {
 	t.Parallel()
 
 	before := twoGroupSnap(10, 10, "n1,n2")
-	after := twoGroupSnap(6, 14, "n1,n2")
+	after := setInlineLabelNodeLists(twoGroupSnap(6, 14, "n1,n2"), "gpu-09")
 	if res := Snapshots(before, after); !res.HasDrift() {
 		t.Error("nodes moving between two existing groups were not reported as drift")
 	}
-	if res := Snapshots(before, twoGroupSnap(10, 10, "n1,n3,n4")); res.HasDrift() {
+	if res := Snapshots(before, setInlineLabelNodeLists(twoGroupSnap(10, 10, "n1,n3,n4"), "gpu-05")); res.HasDrift() {
 		t.Errorf("changed group.data.nodes with unchanged group counts reported drift: %v", paths(res))
 	}
 }
@@ -987,5 +1021,54 @@ func TestSnapshots_CollapsedKeyKeepsLiteralDottedDataKey(t *testing.T) {
 	old, changed := build("y")
 	if res := Snapshots(old, changed); !res.HasDrift() {
 		t.Error("changed literal rack.zone.x was skipped while rack.zone was collapsed")
+	}
+}
+
+// TestSnapshots_DataOnlySingleValuedKeyCollapsedOnTargetIsDrift compares a
+// pre-items baseline where label "rack.zone" is single-valued (folded key
+// "rack.zone") with a target where "rack.zone" has 65 distinct values and is
+// collapsed. The baseline entry must not be skipped as collapsed data.
+func TestSnapshots_DataOnlySingleValuedKeyCollapsedOnTargetIsDrift(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, 0, 65)
+	for i := range 65 {
+		names = append(names, fmt.Sprintf("n%02d", i))
+	}
+	old := topologySnap(map[string]string{"rack.zone": "true|" + strings.Join(names, ",")}, nil, false)
+	old.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(65)
+
+	target := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+		Type: measurement.TypeNodeTopology,
+		Subtypes: []measurement.Subtype{
+			{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(65), "label-count": measurement.Int(1), "group-count": measurement.Int(65)}},
+			{Name: "label", Data: map[string]measurement.Reading{}, Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "rack.zone"},
+				Data: map[string]measurement.Reading{
+					"collapsed": measurement.Bool(true), "node-count": measurement.Int(65),
+					"distinct-values": measurement.Int(65), "min-nodes-per-value": measurement.Int(1),
+					"max-nodes-per-value": measurement.Int(1),
+				},
+			}}},
+			{Name: "group", Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(65), "sample-nodes": measurement.Str("n00")}}}},
+		},
+	}}}
+
+	for _, tc := range []struct {
+		name         string
+		base, target *snapshotter.Snapshot
+	}{
+		{"baseline to target", old, target},
+		{"target to baseline", target, old},
+	} {
+		found := false
+		for _, p := range paths(Snapshots(tc.base, tc.target)) {
+			if p == "NodeTopology.label.rack.zone" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: drift paths = %v, want NodeTopology.label.rack.zone", tc.name, paths(Snapshots(tc.base, tc.target)))
+		}
 	}
 }

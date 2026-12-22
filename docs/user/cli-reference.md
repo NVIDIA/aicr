@@ -1834,7 +1834,7 @@ aicr sweep --namespace my-validation --older-than 4h
 
 ### aicr diff
 
-Compare two snapshots field-by-field to surface configuration drift between cluster states. Reports added, removed, and modified readings across every measurement type (K8s, GPU, OS, SystemD, NodeTopology, NetworkTopology). The comparison excludes `K8s.workload-images`, whose run-scoped Pod identities change when Pods are replaced. When both snapshots carry NodeTopology `group` subtypes, topology is compared at the group level — node names and sample node lists are ignored, while each group's node-count is compared so nodes moving between existing groups are reported as drift.
+Compare two snapshots field-by-field to surface configuration drift between cluster states. Reports added, removed, and modified readings across every measurement type (K8s, GPU, OS, SystemD, NodeTopology, NetworkTopology). The comparison excludes `K8s.workload-images`, whose run-scoped Pod identities change when Pods are replaced. When both snapshots carry NodeTopology `group` subtypes, topology is compared at the group level — node names and sample node lists are ignored for collapsed label keys, while each group's node-count is compared, so nodes moving between existing groups are reported as drift when the move changes group counts (a swap that leaves every group count unchanged is not). On clusters of 64 or fewer nodes, `kubernetes.io/hostname` is not collapsed and is part of each node's group signature, so every node forms its own group and replacing a node with an identically configured one is reported as label and group drift.
 
 **Synopsis:**
 ```text

@@ -46,9 +46,10 @@ const (
 // Per subtype: when both sides carry items, data is dropped — items are the
 // authoritative record, and the folded map is not even stable between runs of
 // one build, since a key collision resolves by Go map iteration order. When
-// both sides carry node groups, per-node count/list fields are stripped from
-// group-bearing items so diff reports group-level configuration changes rather
-// than node-count churn. When either side predates groups, the group subtype
+// both sides carry node groups, per-node list fields are stripped from
+// group-bearing label and taint items, while each group's node-count is
+// compared, so diff reports group-level configuration changes. When either side
+// predates groups, the group subtype
 // and groups field are dropped so upgrades are not reported as drift. When
 // either side predates items, items are dropped instead and the summary count
 // is restated over the folded map, which is the basis the older build used.
@@ -459,24 +460,20 @@ func unionCollapsedLabelKeys(a, b *measurement.Subtype) map[string]bool {
 }
 
 // collapsedDataSkipKeys returns folded data keys belonging to label keys that
-// are collapsed on the item-bearing side, preserving any distinct literal key
-// that still has its own non-collapsed entry in withItems.Data.
+// are collapsed on the item-bearing side, except the collapsed key itself and any distinct literal key that still has
+// its own non-collapsed entry in withItems.Data.
 func collapsedDataSkipKeys(a, b, withItems *measurement.Subtype) map[string]bool {
 	collapsed := topology.CollapsedLabelKeys(withItems)
 	skip := map[string]bool{}
 	if len(collapsed) == 0 {
 		return skip
 	}
-	// The collapsed key itself is only skipped when the item-bearing side has
-	// no entry under that exact name. A surviving entry there belongs to a
-	// different reading that folds onto the same key (for example label "rack"
-	// with value "zone" when label "rack.zone" is collapsed) and must stay
-	// comparable.
-	for k := range collapsed {
-		if _, literal := withItems.Data[k]; !literal {
-			skip[k] = true
-		}
-	}
+	// The collapsed key itself is never skipped. A pre-items baseline holds it
+	// only when that label was single-valued or another label folded onto it,
+	// never for the collapsed key's own per-value entries, so a difference
+	// there is real drift. A surviving entry on the item-bearing side (for
+	// example label "rack" with value "zone" when label "rack.zone" is
+	// collapsed) stays comparable as well.
 	for _, st := range []*measurement.Subtype{a, b} {
 		if st == nil {
 			continue

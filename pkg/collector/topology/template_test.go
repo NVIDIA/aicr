@@ -16,6 +16,7 @@ package topology_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -141,5 +142,48 @@ func TestShippedTemplateRendersBothEncodings(t *testing.T) {
 	}
 	if strings.Contains(legacy, "unreachable.NoExecute |") {
 		t.Errorf("legacy rendering leaked the folded key into the Taint Key column\n%s", legacy)
+	}
+}
+
+// TestShippedTemplateRendersCollapsedLabels renders the shipped template over a
+// cluster above the collapse threshold, where kubernetes.io/hostname becomes one
+// collapsed item with no value and no node list. That item must render its
+// distinct-value and node counts instead of an empty row.
+func TestShippedTemplateRendersCollapsedLabels(t *testing.T) {
+	t.Parallel()
+
+	const nodeCount = 70
+	nodes := make([]runtime.Object, 0, nodeCount)
+	for i := range nodeCount {
+		name := fmt.Sprintf("gpu-node-%03d", i)
+		nodes = append(nodes, &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name,
+				Labels: map[string]string{
+					"kubernetes.io/hostname": name,
+					"nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3",
+				},
+			},
+		})
+	}
+	m, err := (&topology.Collector{ClientSet: fake.NewClientset(nodes...)}).Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect() failed: %v", err)
+	}
+	snap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{m}}
+	var sb strings.Builder
+	if err := serializer.NewTemplateWriter(shippedTemplate, &sb).Serialize(context.Background(), snap); err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	out := sb.String()
+	want := "| kubernetes.io/hostname | (collapsed: 70 distinct values) | 70 nodes |"
+	if !strings.Contains(out, want) {
+		t.Errorf("collapsed label rendering is missing row %q\n%s", want, out)
+	}
+	if strings.Contains(out, "| kubernetes.io/hostname |  |  |") {
+		t.Errorf("collapsed label rendered as an empty row\n%s", out)
+	}
+	if !strings.Contains(out, "NVIDIA-H100-80GB-HBM3") {
+		t.Errorf("non-collapsed label rendering is missing the GPU product\n%s", out)
 	}
 }
