@@ -20,6 +20,7 @@ on:
     paths:
       - 'pkg/mirror/**'
       - 'pkg/helm/**'
+      - 'pkg/bom/**'
       - 'pkg/defaults/timeouts.go'
       - 'pkg/cli/mirror.go'
       - 'pkg/cli/mirror_test.go'
@@ -35,6 +36,7 @@ on:
     paths:
       - 'pkg/mirror/**'
       - 'pkg/helm/**'
+      - 'pkg/bom/**'
       - 'pkg/defaults/timeouts.go'
       - 'pkg/cli/mirror.go'
       - 'pkg/cli/mirror_test.go'
