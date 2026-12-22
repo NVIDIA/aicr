@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/bundler/deployer/localformat"
+	"aicr.run/pkg/header"
 )
 
 // ownsCRDsComponent is the shared input for the apply-crds.sh cases. Only
@@ -1401,7 +1402,7 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 				if upgradeCall == "" {
 					t.Fatalf("helm was never invoked with upgrade\ncalls:\n%s\nscript output:\n%s", body, out)
 				}
-				got := strings.Contains(upgradeCall, "--labels aicr.run/component="+variant.component.Name)
+				got := strings.Contains(upgradeCall, "--labels "+header.LabelComponent+"="+variant.component.Name)
 				if got != tt.wantLabel {
 					t.Fatalf("upgrade call carries the component label = %v, want %v: %s", got, tt.wantLabel, upgradeCall)
 				}
@@ -1476,10 +1477,10 @@ func TestInstallScript_ComponentLabelQuotesTheName(t *testing.T) {
 					t.Fatalf("helm was never invoked (%v)\n%s", readErr, out)
 				}
 				args := upgradeCallArgs(t, body)
-				wantLabel := "aicr.run/component=" + name
+				wantLabel := header.LabelComponent + "=" + name
 				var labels, names []string
 				for _, arg := range args {
-					if strings.HasPrefix(arg, "aicr.run/component=") {
+					if strings.HasPrefix(arg, header.LabelComponent+"=") {
 						labels = append(labels, arg)
 					}
 					if arg == name {
