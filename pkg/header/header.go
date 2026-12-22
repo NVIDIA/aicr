@@ -283,3 +283,8 @@ func IsSupportedArtifactInventory(kind, version string) bool {
 func IsSupportedArtifactBindings(kind, version string) bool {
 	return kind == "ArtifactBindings" && version == GroupVersionV1Beta1
 }
+
+// IsSupportedImageAssessment accepts only the report aicr assess writes.
+func IsSupportedImageAssessment(kind, version string) bool {
+	return kind == "ImageAssessment" && version == GroupVersionV1Beta1
+}
