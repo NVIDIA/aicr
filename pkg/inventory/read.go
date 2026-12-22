@@ -699,7 +699,7 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// failed or is still pending, and an unfinished attempt did not
 		// install anything. A value naming another component is ignored
 		// rather than used to re-attribute the record.
-		if found[chosen].Status == helmStatusDeployed && found[chosen].ComponentLabel == comps[i].Name {
+		if found[chosen].Status == helmStatusDeployed && header.LabelComponentName(found[chosen].ComponentLabel) == comps[i].Name {
 			out.markOwned(comps[i].Name)
 		}
 		if stamped(found[chosen]) || slices.Contains(injectedStampedNS[i], found[chosen].installNamespace()) {

@@ -19,6 +19,28 @@ import (
 	"time"
 )
 
+// TestLabelComponentValueRoundTrip pins the escape that keeps Helm from
+// reading a component's label as a removal request: Helm deletes a release
+// label whose value is "null", so null is written escaped and every escaped
+// name round-trips.
+func TestLabelComponentValueRoundTrip(t *testing.T) {
+	tests := []struct{ name, want string }{
+		{"gpu-operator", "gpu-operator"},
+		{"null", "x-null"},
+		{"x-null", "x-x-null"},
+		{"x-", "x-x-"},
+	}
+	for _, tt := range tests {
+		got := LabelComponentValue(tt.name)
+		if got != tt.want {
+			t.Errorf("LabelComponentValue(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+		if back := LabelComponentName(got); back != tt.name {
+			t.Errorf("LabelComponentName(%q) = %q, want %q", got, back, tt.name)
+		}
+	}
+}
+
 // testAPIVersion is an arbitrary well-formed value for the Init/InitWithTime
 // cases below, which exercise header construction rather than acceptance. It
 // tracks the stable target so a reader does not have to wonder whether the

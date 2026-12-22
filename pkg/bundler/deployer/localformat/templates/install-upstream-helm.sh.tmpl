@@ -39,7 +39,7 @@ fi
 # bash 3.2.
 COMPONENT_LABEL_ARGS=()
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
-  COMPONENT_LABEL_ARGS=(--labels aicr.run/component={{ .Name | shq }})
+  COMPONENT_LABEL_ARGS=(--labels aicr.run/component={{ .Name | labelValue | shq }})
 fi
 
 {{ if .OwnsCRDs }}# Apply this chart's CRDs before upgrading. Helm installs a chart's crds/

@@ -630,6 +630,19 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{"cert-manager": "1.20.2"},
 		},
 		{
+			// The stored value is the escaped form, since Helm would read a
+			// literal null as a removal request, and the reader decodes it
+			// back before comparing.
+			name: "an escaped label for a component named null marks ownership", deployer: DeployerHelm,
+			comps: []Component{{Name: "null", Namespace: "null-system", HasUpstreamChart: true}},
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "null", Namespace: "null-system", Status: "deployed",
+					ChartVersion: "1.0.0", ComponentLabel: header.LabelComponentValue("null")},
+			},
+			want:      map[string]string{"null": "1.0.0"},
+			wantOwned: map[string]bool{"null": true},
+		},
+		{
 			// The mirror case: the chosen record carries the label and the
 			// passed-over one does not, so ownership is marked.
 			name: "a labeled chosen install marks ownership beside an unlabeled record in another namespace", deployer: DeployerHelm, comps: comps,
