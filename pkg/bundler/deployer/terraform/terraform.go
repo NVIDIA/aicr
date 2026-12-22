@@ -245,9 +245,15 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 			"failed to validate dependency graph")
 	}
 
+	// Read before anything is written, so an unreadable registry leaves no
+	// partial bundle behind.
+	overrides, err := deployer.ComponentOverrides(g.RecipeResult.DataProvider())
+	if err != nil {
+		return nil, err
+	}
+
 	var pinnedChartDigests map[string]string
 	if g.VendorCharts {
-		var err error
 		pinnedChartDigests, err = deployer.ResolveChartDigests(ctx, g.RecipeResult.DataProvider(), sortedRefs)
 		if err != nil {
 			return nil, err
@@ -300,7 +306,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
-	data := g.bundleData(components, digests)
+	data := g.bundleData(components, digests, overrides)
 	if err := g.writeTerraform(outputDir, data, output); err != nil {
 		return nil, err
 	}

@@ -39,6 +39,7 @@ import (
 	oras "oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	apperrors "aicr.run/pkg/errors"
@@ -598,6 +599,27 @@ func TestNewPublicationTargetOwnsRegistryTransportCleanup(t *testing.T) {
 	target.CloseIdleConnections()
 	if got := transport.calls.Load(); got != 1 {
 		t.Fatalf("transport CloseIdleConnections calls = %d, want 1", got)
+	}
+}
+
+func TestNewPublicationTargetKeepsSupersededReferrersIndex(t *testing.T) {
+	target, err := newPublicationTarget(PushOptions{
+		Registry:   "ghcr.io",
+		Repository: "test/repo",
+	})
+	if err != nil {
+		t.Fatalf("newPublicationTarget() error = %v", err)
+	}
+	managed, ok := target.(*remotePublicationTarget)
+	if !ok {
+		t.Fatalf("newPublicationTarget() type = %T, want *remotePublicationTarget", target)
+	}
+	repository, ok := managed.publicationTargetCore.(*remote.Repository)
+	if !ok {
+		t.Fatalf("publication target core = %T, want *remote.Repository", managed.publicationTargetCore)
+	}
+	if !repository.SkipReferrersGC {
+		t.Error("SkipReferrersGC = false: a second referrer to one subject deletes the old referrers index, which GHCR refuses")
 	}
 }
 

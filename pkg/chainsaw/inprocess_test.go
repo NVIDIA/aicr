@@ -1013,6 +1013,55 @@ func TestDescribePodStatus(t *testing.T) {
 	}
 }
 
+func TestReadAPIGroups(t *testing.T) {
+	t.Parallel()
+
+	test := func(steps string) string {
+		return "apiVersion: chainsaw.kyverno.io/v1alpha1\nkind: Test\nmetadata:\n  name: t\nspec:\n  steps:\n" + steps
+	}
+	step := func(block, ops string) string { return "    - name: s\n      " + block + ":\n" + ops }
+	op := func(action, apiVersion string) string {
+		return "        - " + action + ":\n            resource:\n              apiVersion: " + apiVersion +
+			"\n              kind: Widget\n"
+	}
+
+	tests := []struct {
+		name       string
+		content    string
+		wantGroups []string
+		wantErr    bool
+	}{
+		{"asserts and errors across documents, sorted and distinct",
+			test(step("try", op("assert", "mellanox.com/v1alpha1")+op("error", "apps/v1")+op("assert", "v1"))) +
+				"---\n" + test(step("try", op("error", "mellanox.com/v1alpha1"))),
+			[]string{"", "apps", "mellanox.com"}, false},
+		{"catch and finally are not run, so not read",
+			test(step("try", op("assert", "v1")) + "      catch:\n" + op("assert", "example.com/v1") +
+				"      finally:\n" + op("assert", "example.org/v1")),
+			[]string{""}, false},
+		{"resource without an apiVersion", test(step("try", "        - assert:\n            resource:\n              kind: Pod\n")),
+			nil, true},
+		{"apiVersion that does not parse", test(step("try", op("error", "a/b/c"))), nil, true},
+		{"document that is not a Test", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n", nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ReadAPIGroups(tt.content)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ReadAPIGroups() error = %v", err)
+			}
+			if !slices.Equal(got, tt.wantGroups) {
+				t.Errorf("ReadAPIGroups() = %q, want %q", got, tt.wantGroups)
+			}
+		})
+	}
+}
+
 func TestAssertedResources(t *testing.T) {
 	t.Parallel()
 

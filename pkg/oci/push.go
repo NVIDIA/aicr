@@ -564,6 +564,11 @@ func newPublicationTarget(opts PushOptions) (publicationTarget, error) {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "failed to initialize remote repository", err)
 	}
 	repository.PlainHTTP = opts.PlainHTTP
+	// A registry without the referrers API, such as GHCR, gets a new referrers
+	// index per referrer added to a subject. It may refuse to delete the old
+	// one, which would fail a second signature on an already-signed digest
+	// after the signature was pushed; the superseded index stays untagged.
+	repository.SkipReferrersGC = true
 	authClient, authErr := createAuthClientForHost(registryHost, opts.PlainHTTP, opts.InsecureTLS)
 	if authErr != nil {
 		slog.Warn("failed to initialize Docker credential store, continuing without authentication", "error", authErr)
