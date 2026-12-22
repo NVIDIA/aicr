@@ -483,17 +483,29 @@ jobs:
           for phase in deployment performance conformance aiperf-bench; do
             IMAGE="${VALIDATOR_IMAGE_PREFIX}/${phase}:${VALIDATOR_TAG}"
             case "${phase}" in
-              aiperf-bench)
-                docker buildx build --platform="${BUILD_PLATFORMS}" \
-                  -f validators/performance/aiperf-bench.Dockerfile \
-                  -t "${IMAGE}" --push .
-                ;;
-              *)
-                docker buildx build --platform="${BUILD_PLATFORMS}" \
-                  -f "validators/${phase}/Dockerfile" \
-                  -t "${IMAGE}" --push .
-                ;;
+              aiperf-bench) DOCKERFILE=validators/performance/aiperf-bench.Dockerfile ;;
+              *) DOCKERFILE="validators/${phase}/Dockerfile" ;;
             esac
+            # GHCR intermittently rejects the manifest with "unknown blob" right
+            # after reporting every layer present (#4654). The push is part of
+            # the build here, so a retry re-runs the build against the builder's
+            # cache.
+            pushed=false
+            for attempt in 1 2 3; do
+              if docker buildx build --platform="${BUILD_PLATFORMS}" \
+                -f "${DOCKERFILE}" -t "${IMAGE}" --push .; then
+                pushed=true
+                break
+              fi
+              if [[ ${attempt} -lt 3 ]]; then
+                echo "::warning::build and push of ${IMAGE} failed (attempt ${attempt}/3); retrying in 20s"
+                sleep 20
+              fi
+            done
+            if [[ ${pushed} != true ]]; then
+              echo "::error::could not build and push ${IMAGE} after 3 attempts"
+              exit 1
+            fi
           done
 
       # Auth
