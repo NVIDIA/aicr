@@ -594,15 +594,11 @@ component's `images.yaml`, so the same request also fails when that file is
 invalid or cannot be read. An invalid file is `INVALID_REQUEST`, so the
 CLI exits 2 and `POST /v1/bundle` returns HTTP 400, also when the file is
 in the server's own catalog. A file that cannot be read fails the CLI with
-the read error, whose code depends on the catalog. An I/O failure is
-`INTERNAL` in a catalog layered on the embedded one, from `--data`, so the
-CLI exits 8. It is `INVALID_REQUEST` under `--external-only` or a `--with`
-catalog directory, so the CLI exits 2. The server reads its whole catalog
-when it starts, so a file it cannot read stops it from starting and never
-reaches a request. No component in the
-embedded catalog has `manifests` entries or an invalid `images.yaml`, so
-only a catalog from `--data`, `--with` or `AICR_DATA_DIR` that adds such a
-file is affected.
+the read error. The server reads its whole catalog when it starts, so a
+file it cannot read stops it from starting and never reaches a request. No
+component in the embedded catalog has `manifests` entries or an invalid
+`images.yaml`, so only a catalog from `--data`, `--with` or `AICR_DATA_DIR`
+that adds such a file is affected.
 
 A `manifests` entry lists the images an operator launches at run time, and
 the operator image the component's manifests run chooses the entry. Flux

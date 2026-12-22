@@ -984,11 +984,9 @@ the value could change that image. `aicr bundle` therefore rejects
 `--dynamic` on such a component under `flux` too. To decide, it reads the
 component's `images.yaml`, so under `flux` a `--dynamic` path on a
 manifest-only component also fails the bundle when that file is invalid,
-with `INVALID_REQUEST`, or cannot be read, with the read error. An I/O
-failure is `INTERNAL` in a catalog layered on the embedded one, from
-`--data`, and `INVALID_REQUEST` under `--external-only` or a `--with`
-catalog directory. (`terraform` and `flux` reject a Kustomize
-component whether or not it has `--dynamic`.)
+with `INVALID_REQUEST`, or cannot be read, with the read error.
+(`terraform` and `flux` reject a Kustomize component whether or not it has
+`--dynamic`.)
 
 - **Manifest-only component:** set the value at bundle time instead, with
   `--set`, `--set-json`, or the node scheduling flags such as
