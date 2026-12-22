@@ -16,13 +16,12 @@ package recipe
 
 import (
 	"bytes"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
 )
@@ -42,11 +41,7 @@ func patchOverlayProfile(path string, embedded, external []byte) (merged []byte,
 	var patch RecipeMetadata
 	decoder := yaml.NewDecoder(bytes.NewReader(external))
 	decoder.KnownFields(true)
-	if decoder.Decode(&patch) != nil {
-		return external, false, nil
-	}
-	var trailing any
-	if !stderrors.Is(decoder.Decode(&trailing), io.EOF) {
+	if found, _ := fileformat.DecodeOne(decoder, &patch, new(any)); found != fileformat.OneDocument {
 		return external, false, nil
 	}
 	// Classified by the keys the file sets, so an explicit empty value such as

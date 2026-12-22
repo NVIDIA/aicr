@@ -19,7 +19,6 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -32,6 +31,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
@@ -405,19 +405,18 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if profileVersion {
 			decoder := yaml.NewDecoder(bytes.NewReader(content))
 			decoder.KnownFields(true)
-			if parseErr := decoder.Decode(&metadata); parseErr != nil {
+			switch found, parseErr := fileformat.DecodeOne(decoder, &metadata, new(any)); found {
+			case fileformat.NoDocument, fileformat.BadDocument:
 				return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("failed to parse %s as strict %s RecipeMetadata", path, metadataHeader.APIVersion),
 					parseErr)
-			}
-			var trailing any
-			if parseErr := decoder.Decode(&trailing); !stderrors.Is(parseErr, io.EOF) {
-				if parseErr == nil {
-					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-						fmt.Sprintf("profile RecipeMetadata %s contains multiple YAML documents", path))
-				}
+			case fileformat.ExtraDocument:
+				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("profile RecipeMetadata %s contains multiple YAML documents", path))
+			case fileformat.BadExtraDocument:
 				return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("failed to check trailing content in %s", path), parseErr)
+			case fileformat.OneDocument:
 			}
 		} else if parseErr := yaml.Unmarshal(content, &metadata); parseErr != nil {
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)

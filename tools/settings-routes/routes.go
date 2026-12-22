@@ -16,9 +16,7 @@ package main
 
 import (
 	"bytes"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +24,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 )
 
 // Table is the routing table: which workflow groups consume which
@@ -65,12 +64,12 @@ func ParseTable(data []byte) (*Table, error) {
 	var t Table
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
 	dec.KnownFields(true)
-	if err := dec.Decode(&t); err != nil {
+	switch found, err := fileformat.DecodeOne(dec, &t, new(yaml.Node)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode routing table", err)
-	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "routing table must be a single YAML document")
+	case fileformat.OneDocument:
 	}
 	if len(t.Groups) == 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "routing table declares no groups")
@@ -150,17 +149,16 @@ const maxLeaves = 10000
 func Leaves(data []byte) (map[string]string, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
-	if err := dec.Decode(&root); err != nil {
-		if stderrors.Is(err, io.EOF) {
-			return map[string]string{}, nil
-		}
+	switch found, err := fileformat.DecodeOne(dec, &root, new(yaml.Node)); found {
+	case fileformat.NoDocument:
+		return map[string]string{}, nil
+	case fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse settings", err)
-	}
 	// A second document would be invisible to every reader of the file, so
 	// a change hidden there must not pass as no change.
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "settings must be a single YAML document")
+	case fileformat.OneDocument:
 	}
 	out := map[string]string{}
 	if len(root.Content) == 0 {

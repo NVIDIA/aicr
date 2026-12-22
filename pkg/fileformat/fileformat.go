@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package fileformat reports a file's format from its name. It imports only
-// the standard library.
+// Package fileformat reports a file's format from its name and decodes a
+// stream that must hold one document. It imports only the standard library.
 package fileformat
 
 import "path/filepath"

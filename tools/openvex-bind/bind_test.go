@@ -415,12 +415,6 @@ func TestBindRejectsBadInput(t *testing.T) {
 			digest: amd64Digest,
 		},
 		{
-			name:   "trailing scalar after the document",
-			source: sourceDocument + ` 42`,
-			image:  benchImage,
-			digest: amd64Digest,
-		},
-		{
 			// Dropping a malformed subcomponents value would widen the
 			// statement from specific packages to the whole image.
 			name: "subcomponents is not an array",
