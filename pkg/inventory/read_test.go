@@ -599,6 +599,31 @@ func TestInstalledVersions(t *testing.T) {
 			want: map[string]string{"cert-manager": "1.20.2"},
 		},
 		{
+			// Only the chosen record decides ownership: a labeled record
+			// passed over for the unlabeled chosen install marks nothing.
+			name: "a labeled record passed over for an unlabeled chosen install does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a", Status: "deployed",
+					ChartVersion: "1.19.0", ComponentLabel: "cert-manager"},
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2"},
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The mirror case: the chosen record carries the label and the
+			// passed-over one does not, so ownership is marked.
+			name: "a labeled chosen install marks ownership beside an unlabeled record in another namespace", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a", Status: "deployed",
+					ChartVersion: "1.19.0"},
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want:      map[string]string{"cert-manager": "1.20.2"},
+			wantOwned: map[string]bool{"cert-manager": true},
+		},
+		{
 			// The mirror case: the stamp sits in the component's namespace,
 			// but the chosen install is a lone one elsewhere, so the folder
 			// records nothing about the record that supplied the version.
