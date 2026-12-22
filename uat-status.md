@@ -10,21 +10,21 @@ Status follows the lane's most recent result, which must come from the
 most recent nightly batch that was due — a lane that missed it reads `no-run`
 with its last result still linked. The pass count covers the whole window.
 
-Generated 2026-12-21T07:35:45Z from `295eeedff` ([run](https://github.com/NVIDIA/aicr/actions/runs/50752496658)).
+Generated 2026-12-22T08:19:59Z from `126d768a4` ([run](https://github.com/NVIDIA/aicr/actions/runs/51009205099)).
 
-**12 lanes** — 7 passing, 2 failing, 0 not reporting, 3 opted out.
+**12 lanes** — 6 passing, 3 failing, 0 not reporting, 3 opted out.
 
 | Lane | Service / GPU | Status | Window | Last run | Detail | Notes |
 |---|---|---|---|---|---|---|
-| `aws-h100/inference` | EKS / H100 | ✅ pass | 3/3 | [12-21 05:40Z](https://github.com/NVIDIA/aicr/actions/runs/50736999335) |  |  |
-| `aws-l4/inference` | EKS / L4 | ✅ pass | 3/3 | [12-21 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50725357906) |  |  |
-| `azure-h100/training` | AKS / H100 | ✅ pass | 3/3 | [12-21 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50725364795) |  |  |
-| `gcp-h100/inference` | GKE / H100 | ✅ pass | 3/3 | [12-21 05:09Z](https://github.com/NVIDIA/aicr/actions/runs/50733085260) |  |  |
-| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-21 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50725351550) |  |  |
-| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-21 04:32Z](https://github.com/NVIDIA/aicr/actions/runs/50728784284) |  |  |
-| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-21 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50725358757) |  |  |
-| `aws-h100/training` | EKS / H100 | ❌ fail | 2/3 | [12-21 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50725353688) | validate (all phases) + emit signed evidence failed _(product)_ |  |
-| `azure-h100/inference` | AKS / H100 | ❌ fail | 2/3 | [12-21 05:17Z](https://github.com/NVIDIA/aicr/actions/runs/50734027914) | Build and push validator images failed _(ambiguous)_ |  |
+| `aws-h100/inference` | EKS / H100 | ✅ pass | 3/3 | [12-22 05:39Z](https://github.com/NVIDIA/aicr/actions/runs/50982998609) |  |  |
+| `aws-h100/training` | EKS / H100 | ✅ pass | 2/3 | [12-22 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50968545294) |  |  |
+| `aws-l4/inference` | EKS / L4 | ✅ pass | 3/4 | [12-22 05:21Z](https://github.com/NVIDIA/aicr/actions/runs/50980246779) | passed on retry; the first run failed |  |
+| `azure-h100/inference` | AKS / H100 | ✅ pass | 2/3 | [12-22 04:08Z](https://github.com/NVIDIA/aicr/actions/runs/50969320041) |  |  |
+| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-22 04:28Z](https://github.com/NVIDIA/aicr/actions/runs/50972324587) |  |  |
+| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-22 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/50968525432) |  |  |
+| `azure-h100/training` | AKS / H100 | ❌ fail | 2/4 | [12-22 05:22Z](https://github.com/NVIDIA/aicr/actions/runs/50980366941) | validate (all phases) + emit signed evidence failed _(product)_ |  |
+| `gcp-h100/inference` | GKE / H100 | ❌ fail | 2/4 | [12-22 05:12Z](https://github.com/NVIDIA/aicr/actions/runs/50978877345) | validate (all phases) + emit signed evidence failed _(product)_ |  |
+| `gcp-h100/training` | GKE / H100 | ❌ fail | 2/4 | [12-22 04:13Z](https://github.com/NVIDIA/aicr/actions/runs/50970126618) | validate (all phases) + emit signed evidence failed _(product)_ |  |
 | `aws-gb300-1` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future daytime slot |
 | `aws-gb300-2` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future nightly slot, enrolled once the lane is proven |
 | `aws-h100-dev-1` | EKS / H100 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | daytime slot: hosts the held human-access cluster |
@@ -40,4 +40,4 @@ Generated 2026-12-21T07:35:45Z from `295eeedff` ([run](https://github.com/NVIDIA
 
 Only a nightly-batch cell dispatched from `main`, by `workflow_dispatch`, establishes a lane's health. These runs carried a matching title but did not qualify:
 
-- **24** not a nightly cell — a daytime provision-and-hold or teardown, or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds every working day without running prep or validate, so counting one would paint a lane green after its CUJ stopped running.
+- **22** not a nightly cell — a daytime provision-and-hold or teardown, or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds every working day without running prep or validate, so counting one would paint a lane green after its CUJ stopped running.
