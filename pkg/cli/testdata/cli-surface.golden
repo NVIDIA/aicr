@@ -35,6 +35,7 @@ flag    aicr  --debug  type=bool default=false required=false hidden=false env=A
 flag    aicr  --log-json  type=bool default=false required=false hidden=false env=AICR_LOG_JSON
 flag    aicr assess  --config  type=string default= required=false hidden=false env=
 flag    aicr assess  --data  type=string default= required=false hidden=false env=
+flag    aicr assess  --digests-from  type=string default= required=false hidden=false env=
 flag    aicr assess  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr assess  --format,-t  type=string default="yaml" required=false hidden=false env=
 flag    aicr assess  --image-platform  type=string default= required=false hidden=false env=

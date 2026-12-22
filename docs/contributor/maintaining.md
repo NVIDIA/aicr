@@ -577,7 +577,7 @@ The workflow has three jobs:
 
 1. **Inventory.** It resolves each recipe and runs `aicr assess` without scans. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
 2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
-3. **Assess.** It runs `aicr assess --scan-results` for each recipe, against that recipe's own scans, and writes a summary table of coverage and unsuppressed Critical and High finding counts. Lower severities are left out as noise. The reports use `aicr assess`'s `--min-severity` default of `high`, so they list only Critical and High findings, while each scan's `counts` still count the unsuppressed findings at every severity.
+3. **Assess.** It runs `aicr assess --scan-results` for each recipe, against that recipe's own scans, with `--digests-from` pointing at the recipe's inventory report, so a tag that moves or fails to resolve again between the jobs keeps the digest that was planned and scanned. It then writes a summary table of coverage and unsuppressed Critical and High finding counts. Lower severities are left out as noise. The reports use `aicr assess`'s `--min-severity` default of `high`, so they list only Critical and High findings, while each scan's `counts` still count the unsuppressed findings at every severity.
 
 The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
 

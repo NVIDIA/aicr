@@ -358,3 +358,26 @@ func TestConstants(t *testing.T) {
 	// - recipe.FullAPIVersion for Recipe resources
 	// This allows independent evolution of each resource type's API version
 }
+
+func TestIsSupportedImageAssessment(t *testing.T) {
+	tests := []struct {
+		name    string
+		kind    string
+		version string
+		want    bool
+	}{
+		{"current", "ImageAssessment", GroupVersionV1Beta1, true},
+		{"empty version", "ImageAssessment", "", false},
+		{"retired alpha", "ImageAssessment", RetiredGroupVersionV1Alpha3, false},
+		{"stable track", "ImageAssessment", GroupVersionV1, false},
+		{"wrong kind", "ArtifactInventory", GroupVersionV1Beta1, false},
+		{"empty kind", "", GroupVersionV1Beta1, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsSupportedImageAssessment(tt.kind, tt.version); got != tt.want {
+				t.Errorf("IsSupportedImageAssessment(%q, %q) = %v, want %v", tt.kind, tt.version, got, tt.want)
+			}
+		})
+	}
+}
