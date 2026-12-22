@@ -145,7 +145,121 @@ func alignTopologyEncoding(
 	if alignErr != nil {
 		return nil, nil, alignErr
 	}
+	for subtype, p := range plan {
+		if p.dropItems {
+			alignCappedFoldedReadings(alignedBase, alignedTarget, subtype)
+		}
+	}
 	return alignedBase, alignedTarget, nil
+}
+
+// alignCappedFoldedReadings makes a capped folded reading compare equal to the
+// complete reading of the same entry on the other side when the capped names
+// are the complete list's sorted prefix and the shown names plus the "(+N
+// more)" count equal the complete total. Any other difference is left intact
+// so real drift is still reported. Used when one side predates items, where
+// the comparison falls back to the folded data map.
+func alignCappedFoldedReadings(base, target *measurement.Measurement, subtype string) {
+	bd := subtypeData(base, subtype)
+	td := subtypeData(target, subtype)
+	if bd == nil || td == nil {
+		return
+	}
+	for k, bv := range bd {
+		tv, ok := td[k]
+		if !ok || bv == nil || tv == nil {
+			continue
+		}
+		bs, ts := bv.String(), tv.String()
+		if bs == ts {
+			continue
+		}
+		switch {
+		case cappedMatchesComplete(bs, ts):
+			bd[k] = tv
+		case cappedMatchesComplete(ts, bs):
+			td[k] = bv
+		}
+	}
+}
+
+func subtypeData(m *measurement.Measurement, subtype string) map[string]measurement.Reading {
+	if m == nil {
+		return nil
+	}
+	for i := range m.Subtypes {
+		if m.Subtypes[i].Name == subtype {
+			return m.Subtypes[i].Data
+		}
+	}
+	return nil
+}
+
+// cappedMatchesComplete reports whether capped is a truncated node list whose
+// shown names are the sorted prefix of the complete list in full, and whose
+// shown count plus withheld count equals the complete total. The value (and
+// taint effect) prefix before the final "|" must be identical.
+func cappedMatchesComplete(capped, full string) bool {
+	ci := strings.LastIndex(capped, "|")
+	fi := strings.LastIndex(full, "|")
+	if ci < 0 || fi < 0 || capped[:ci] != full[:fi] {
+		return false
+	}
+	cList, fList := capped[ci+1:], full[fi+1:]
+	shown, hidden, marked := foldedTruncation(cList)
+	if !marked {
+		return false
+	}
+	if _, _, fMarked := foldedTruncation(fList); fMarked {
+		return false
+	}
+	shownNames := splitFoldedNodes(shown)
+	fullNames := splitFoldedNodes(fList)
+	if len(shownNames)+hidden != len(fullNames) || len(shownNames) > len(fullNames) {
+		return false
+	}
+	sortedFull := append([]string(nil), fullNames...)
+	sort.Strings(sortedFull)
+	for i, n := range shownNames {
+		if sortedFull[i] != n {
+			return false
+		}
+	}
+	return true
+}
+
+// foldedTruncation splits a folded node list into its shown names and the
+// withheld count from a trailing "(+N more)" marker.
+func foldedTruncation(list string) (shown string, hidden int, marked bool) {
+	if !strings.HasSuffix(list, " more)") {
+		return list, 0, false
+	}
+	i := strings.LastIndex(list, " (+")
+	if i < 0 {
+		return list, 0, false
+	}
+	num := list[i+3 : len(list)-len(" more)")]
+	n := 0
+	if num == "" {
+		return list, 0, false
+	}
+	for _, ch := range num {
+		if ch < '0' || ch > '9' {
+			return list, 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	if n <= 0 {
+		return list, 0, false
+	}
+	return list[:i], n, true
+}
+
+func splitFoldedNodes(list string) []string {
+	if list == "" {
+		return nil
+	}
+	return strings.Split(list, ",")
 }
 
 // subtypePlan is how one subtype is reduced before comparison.
@@ -339,8 +453,15 @@ func collapsedDataSkipKeys(a, b, withItems *measurement.Subtype) map[string]bool
 	if len(collapsed) == 0 {
 		return skip
 	}
+	// The collapsed key itself is only skipped when the item-bearing side has
+	// no entry under that exact name. A surviving entry there belongs to a
+	// different reading that folds onto the same key (for example label "rack"
+	// with value "zone" when label "rack.zone" is collapsed) and must stay
+	// comparable.
 	for k := range collapsed {
-		skip[k] = true
+		if _, literal := withItems.Data[k]; !literal {
+			skip[k] = true
+		}
 	}
 	for _, st := range []*measurement.Subtype{a, b} {
 		if st == nil {

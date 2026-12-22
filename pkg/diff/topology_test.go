@@ -608,3 +608,109 @@ func TestSnapshots_DataOnlyToCollapsedUpgradeIsNotDrift(t *testing.T) {
 		t.Errorf("collapsed to data-only rollback reported drift: %v", paths(res))
 	}
 }
+
+func TestSnapshots_DataOnlyCappedReadingMatchesCompleteList(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, 0, 70)
+	for i := range 70 {
+		names = append(names, fmt.Sprintf("n%03d", i))
+	}
+	dataOnly := func(os string) *snapshotter.Snapshot {
+		s := topologySnap(map[string]string{"kubernetes.io/os": os}, nil, false)
+		s.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(70)
+		return s
+	}
+	withItems := func(os string) *snapshotter.Snapshot {
+		return &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(70), "label-count": measurement.Int(1), "group-count": measurement.Int(1)}},
+				{Name: "label", Data: map[string]measurement.Reading{"kubernetes.io/os": measurement.Str(os)}, Items: []measurement.ItemEntry{{
+					Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+					Data: map[string]measurement.Reading{
+						"node-count": measurement.Int(70), "node-list-ref": measurement.Str("kubernetes.io/os"),
+						"truncated": measurement.Bool(true), "groups": measurement.Str("g-1"),
+					},
+				}}},
+				{Name: "group", Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(70), "sample-nodes": measurement.Str(strings.Join(names[:5], ","))}}}},
+			},
+		}}}
+	}
+
+	full := "linux|" + strings.Join(names, ",")
+	capped := "linux|" + strings.Join(names[:5], ",") + " (+65 more)"
+	old, cur := dataOnly(full), withItems(capped)
+	if res := Snapshots(old, cur); res.HasDrift() {
+		t.Errorf("data-only upgrade with capped list reported drift: %v", paths(res))
+	}
+	if res := Snapshots(cur, old); res.HasDrift() {
+		t.Errorf("capped to data-only rollback reported drift: %v", paths(res))
+	}
+
+	changedPrefix := append([]string{"a-renamed"}, names[1:5]...)
+	if res := Snapshots(old, withItems("linux|"+strings.Join(changedPrefix, ",")+" (+65 more)")); !res.HasDrift() {
+		t.Error("changed prefix name was not reported as drift")
+	}
+	if res := Snapshots(old, withItems("linux|"+strings.Join(names[:5], ",")+" (+64 more)")); !res.HasDrift() {
+		t.Error("changed node total was not reported as drift")
+	}
+	if res := Snapshots(old, withItems("windows|"+strings.Join(names[:5], ",")+" (+65 more)")); !res.HasDrift() {
+		t.Error("changed label value was not reported as drift")
+	}
+}
+
+func TestSnapshots_DataOnlyCollapsedKeyKeepsLiteralFoldedEntry(t *testing.T) {
+	t.Parallel()
+
+	// Label "rack.zone" is collapsed on the new side. Label "rack" has two
+	// values, so its "zone" reading folds onto the data key "rack.zone".
+	collapsed := measurement.ItemEntry{
+		Context: map[string]string{"key": "rack.zone"},
+		Data: map[string]measurement.Reading{
+			"collapsed": measurement.Bool(true), "node-count": measurement.Int(65),
+			"distinct-values": measurement.Int(65), "min-nodes-per-value": measurement.Int(1),
+			"max-nodes-per-value": measurement.Int(1),
+		},
+	}
+	build := func(newRackZone string) (*snapshotter.Snapshot, *snapshotter.Snapshot) {
+		oldData := map[string]string{"rack.zone": "zone|n1,n2", "rack.other": "other|n3"}
+		for i := range 65 {
+			v := fmt.Sprintf("v%02d", i)
+			oldData["rack.zone."+v] = v + "|n1"
+		}
+		old := topologySnap(oldData, nil, false)
+		old.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(3)
+		newSnap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(3), "label-count": measurement.Int(3), "group-count": measurement.Int(1)}},
+				{Name: "label", Data: map[string]measurement.Reading{
+					"rack.zone":  measurement.Str(newRackZone),
+					"rack.other": measurement.Str("other|n3"),
+				}, Items: []measurement.ItemEntry{collapsed}},
+				{Name: "group", Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(3), "sample-nodes": measurement.Str("n1")}}}},
+			},
+		}}}
+		return old, newSnap
+	}
+
+	old, same := build("zone|n1,n2")
+	if res := Snapshots(old, same); res.HasDrift() {
+		t.Errorf("unchanged literal folded entry reported drift: %v", paths(res))
+	}
+	old, changed := build("zone|n1")
+	res := Snapshots(old, changed)
+	if !res.HasDrift() {
+		t.Fatalf("changed literal folded entry at the collapsed key name was hidden")
+	}
+	found := false
+	for _, p := range paths(res) {
+		if p == "NodeTopology.label.rack.zone" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("drift paths = %v, want NodeTopology.label.rack.zone", paths(res))
+	}
+}
