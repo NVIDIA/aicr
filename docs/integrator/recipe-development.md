@@ -1334,7 +1334,7 @@ componentRefs:
 
 A component can declare a **readiness gate** so that, when a bundle is built with `aicr bundle --readiness-hooks`, the deploy blocks until a component-specific signal is actually healthy — not just until the chart's own resources report Ready. This matters for operators whose true readiness lives in a custom resource the deployer can't assess natively (e.g. `gpu-operator`'s `ClusterPolicy` reaching `status.state: ready`).
 
-**Convention:** drop a [Chainsaw](https://kyverno.github.io/chainsaw/) `Test` at `recipes/components/<name>/readiness.yaml`. The bundler discovers the file by path. Components without one are simply not gated.
+**Convention:** drop a [Chainsaw](https://kyverno.github.io/chainsaw/) `Test` at `recipes/components/<name>/readiness.yaml`. The bundler discovers the file by path. Components without one are simply not gated. A Test that reads an API group outside the gate's base rules also needs a `deploy.readinessReads` entry in the component's registry entry; see [API groups the gate reads](#api-groups-the-gate-reads).
 
 ```yaml
 # recipes/components/gpu-operator/readiness.yaml
@@ -1381,7 +1381,9 @@ A multi-document stream may hold **only** Test documents. Once any document in t
 
 Resource blocks that omit `metadata.namespace` are scoped to the release namespace (the Job passes it via `--namespace`); cluster-scoped kinds, like the `ClusterPolicy` above, ignore it.
 
-**API groups the gate reads.** Every gate's ServiceAccount can get, list and watch Pods, Nodes, Namespaces, Services, ConfigMaps and Events; Deployments, DaemonSets, StatefulSets and ReplicaSets; Jobs and CronJobs; every `nvidia.com` resource; OLM ClusterServiceVersions; and CustomResourceDefinitions. A Test that reads another API group declares it in the component's registry entry under `deploy.readinessReads`, by group and plural resource name. Each entry adds one read-only rule to that component's gate only:
+#### API Groups the Gate Reads
+
+Every gate's ServiceAccount can get, list and watch Pods, Nodes, Namespaces, Services, ConfigMaps and Events; Deployments, DaemonSets, StatefulSets and ReplicaSets; Jobs and CronJobs; every `nvidia.com` resource; OLM ClusterServiceVersions; and CustomResourceDefinitions. A Test that reads another API group declares it in the component's registry entry under `deploy.readinessReads`, by group and plural resource name. Each entry adds one read-only rule to that component's gate only:
 
 ```yaml
 # recipes/registry.yaml

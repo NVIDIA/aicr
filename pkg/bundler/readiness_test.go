@@ -17,6 +17,7 @@ package bundler
 import (
 	"cmp"
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	stderrors "errors"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -308,6 +310,51 @@ func TestCollectComponentReadiness(t *testing.T) {
 		pinPattern := regexp.MustCompile(`metadata:\s*\n\s+name:\s+nic-cluster-policy\b`)
 		if pinPattern.MatchString(test) {
 			t.Errorf("network-operator readiness test must not pin nic-cluster-policy name:\n%s", test)
+		}
+	})
+
+	// A --data copy of the network-operator entry written before readinessReads
+	// existed replaces the embedded entry whole. Its gate keeps the read the
+	// component name used to grant, through v1.x, with a deprecation notice.
+	t.Run("network-operator entry without readinessReads keeps the read its name granted", func(t *testing.T) {
+		provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+			recipe.RegistryFileName: []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: network-operator
+    displayName: network-operator
+    helm:
+      defaultRepository: https://helm.ngc.nvidia.com/nvidia
+      defaultChart: nvidia/network-operator
+      defaultVersion: v26.7.1
+`),
+		}))
+		nrr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+			Name: "network-operator", Namespace: "nvidia-network-operator",
+			ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-aks.yaml"},
+		}}}
+		nrr.BindDataProvider(provider)
+		var notices []deprecation.Notice
+		previous := warnDeprecated
+		warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+		t.Cleanup(func() { warnDeprecated = previous })
+
+		b, err := New(WithConfig(config.NewConfig(config.WithReadinessHooks(true), config.WithDeployer(config.DeployerHelm))))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		const ncpRule = `  - apiGroups: ["mellanox.com"]
+    resources: ["nicclusterpolicies"]
+    verbs: ["get", "list", "watch"]`
+		if body := string(got["network-operator"][readinessManifestKey]); !strings.Contains(body, ncpRule) {
+			t.Errorf("gate manifest missing the policy read rule:\n%s", body)
+		}
+		if len(notices) != 1 || notices[0].RemovedIn != "v2.0.0" || !strings.Contains(notices[0].Subject, "readinessReads") {
+			t.Errorf("deprecation notices = %+v, want one for the entry without readinessReads", notices)
 		}
 	})
 
@@ -1266,5 +1313,26 @@ func TestRecipeAttachesNicClusterPolicy_StopsAtFirstMatch(t *testing.T) {
 	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, nil)
 	if err != nil || !got {
 		t.Fatalf("recipeAttachesNicClusterPolicy = %v, %v; want true, nil", got, err)
+	}
+}
+
+// TestLegacyReadinessReadsDeclaredByEmbeddedRegistry keeps the name-based
+// fallback a fallback: every component it covers declares the same read in the
+// embedded registry, so a stock bundle never relies on the name.
+func TestLegacyReadinessReadsDeclaredByEmbeddedRegistry(t *testing.T) {
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load embedded registry: %v", err)
+	}
+	for name, legacy := range legacyReadinessReads {
+		comp := registry.Get(name)
+		if comp == nil {
+			t.Errorf("%s is not in the embedded registry", name)
+			continue
+		}
+		want := []recipe.ReadinessRead{{Group: legacy.Group, Resources: legacy.Resources}}
+		if !reflect.DeepEqual(comp.Deploy.ReadinessReads, want) {
+			t.Errorf("%s deploy.readinessReads = %+v, want %+v", name, comp.Deploy.ReadinessReads, want)
+		}
 	}
 }

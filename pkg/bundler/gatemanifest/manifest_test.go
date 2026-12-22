@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -429,37 +430,39 @@ func TestFromValues_RejectsUnsafePath(t *testing.T) {
 }
 
 // TestRender_Reads pins that each declared read renders as one read-only rule
-// after the uniform base rules, and that a gate declaring none gets none.
+// of the gate's ClusterRole, after the uniform base rules, and that a gate
+// declaring none gets the base rules alone.
 func TestRender_Reads(t *testing.T) {
 	reads := []APIRead{
 		{Group: "mellanox.com", Resources: []string{"nicclusterpolicies"}},
 		{Group: "operator.example.com", Resources: []string{"widgets", "gadgets"}},
 	}
-	got, err := Render("network-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, reads)
-	if err != nil {
-		t.Fatalf("Render: %v", err)
+	rules := func(reads []APIRead) []rbacv1.PolicyRule {
+		out := make([]rbacv1.PolicyRule, 0, len(reads))
+		for _, read := range reads {
+			out = append(out, rbacv1.PolicyRule{APIGroups: []string{read.Group}, Resources: read.Resources,
+				Verbs: []string{"get", "list", "watch"}})
+		}
+		return out
 	}
-	const wantRules = `  - apiGroups: ["apiextensions.k8s.io"]
-    resources: ["customresourcedefinitions"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["mellanox.com"]
-    resources: ["nicclusterpolicies"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["operator.example.com"]
-    resources: ["widgets", "gadgets"]
-    verbs: ["get", "list", "watch"]
----
-`
-	if !strings.Contains(string(got), wantRules) {
-		t.Errorf("manifest missing the declared read rules:\n%s", got)
-	}
-
-	undeclared, err := Render("network-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	if strings.Contains(string(undeclared), "mellanox.com") {
-		t.Errorf("a gate that declares no reads must not get the network-operator rule by name:\n%s", undeclared)
+	for _, tt := range []struct {
+		name  string
+		reads []APIRead
+	}{
+		{name: "declared reads", reads: reads},
+		{name: "no declared reads"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			manifest, err := Render("network-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, tt.reads)
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			role := decodeGateObject[rbacv1.ClusterRole](t, manifest, "ClusterRole")
+			want := append(rules(baseReads), rules(tt.reads)...)
+			if !reflect.DeepEqual(role.Rules, want) {
+				t.Errorf("ClusterRole rules = %+v, want %+v", role.Rules, want)
+			}
+		})
 	}
 }
 

@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/flux"
 	"aicr.run/pkg/bundler/gatemanifest"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
@@ -243,12 +244,21 @@ func (b *DefaultBundler) collectComponentReadiness(
 	return result, nil
 }
 
+// legacyReadinessReads are the reads the gate ClusterRole granted by component
+// name before registry entries declared them. An entry of one of these names
+// that declares none, such as a --data copy written before the field, keeps
+// its read through v1.x with a deprecation notice.
+var legacyReadinessReads = map[string]gatemanifest.APIRead{
+	"network-operator":     {Group: "mellanox.com", Resources: []string{"nicclusterpolicies"}},
+	"network-operator-ocp": {Group: "mellanox.com", Resources: []string{"nicclusterpolicies"}},
+}
+
 // componentGate returns the placement and declared reads of a component's
 // readiness gate. The placement is bundle with each field the component's
 // registry entry declares a primary system scheduling path for read from the
 // component's values at install time. The reads are its registry entry's
-// deploy.readinessReads. A component not in the registry gets bundle and no
-// reads.
+// deploy.readinessReads, or its legacyReadinessReads when it declares none. A
+// component not in the registry gets bundle.
 func componentGate(provider recipe.DataProvider, componentName string, bundle gatemanifest.Placement) (gatemanifest.Placement, []gatemanifest.APIRead, error) {
 	registry, err := recipe.GetComponentRegistryFor(provider)
 	if err != nil {
@@ -256,12 +266,23 @@ func componentGate(provider recipe.DataProvider, componentName string, bundle ga
 			fmt.Sprintf("failed to load component registry for readiness gate %s", componentName))
 	}
 	comp := registry.Get(componentName)
-	if comp == nil {
-		return bundle, nil, nil
+	var reads []gatemanifest.APIRead
+	if comp != nil {
+		for _, read := range comp.Deploy.ReadinessReads {
+			reads = append(reads, gatemanifest.APIRead{Group: read.Group, Resources: slices.Clone(read.Resources)})
+		}
 	}
-	reads := make([]gatemanifest.APIRead, 0, len(comp.Deploy.ReadinessReads))
-	for _, read := range comp.Deploy.ReadinessReads {
-		reads = append(reads, gatemanifest.APIRead{Group: read.Group, Resources: slices.Clone(read.Resources)})
+	if legacy, named := legacyReadinessReads[componentName]; named && len(reads) == 0 {
+		reads = []gatemanifest.APIRead{{Group: legacy.Group, Resources: slices.Clone(legacy.Resources)}}
+		warnDeprecated(deprecation.Notice{
+			Subject:     "a " + componentName + " registry entry without deploy.readinessReads",
+			Replacement: "deploy.readinessReads on the entry",
+			RemovedIn:   "v2.0.0",
+			Anchor:      "registry-entries-for-network-operator-without-deployreadinessreads",
+		})
+	}
+	if comp == nil {
+		return bundle, reads, nil
 	}
 	var paths gatemanifest.ValuesPaths
 	if p := comp.GetSystemNodeSelectorPaths(); len(p) > 0 {
