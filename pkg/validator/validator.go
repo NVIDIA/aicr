@@ -969,6 +969,7 @@ func (v *Validator) runPhase(
 
 		// Cleanup Job
 		var deleted time.Time
+		var jobStopped bool
 		if v.Cleanup {
 			cleanupErr := deployer.CleanupJob(captureCtx)
 			if live && ctx.Err() != nil {
@@ -980,6 +981,7 @@ func (v *Validator) runPhase(
 			if cleanupErr != nil {
 				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", cleanupErr)
 			}
+			jobStopped = cleanupErr == nil
 			deleted = time.Now()
 		}
 
@@ -1000,16 +1002,16 @@ func (v *Validator) runPhase(
 			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
 			if termErr := deployer.WaitForPodTermination(termCtx); termErr != nil {
 				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
+				jobStopped = false
 			}
 			termCancel()
 		}
 
-		// An abandoned check's pod died with its Job, and a killed check's pod
-		// died before its teardown ran; either way the check's cleanup never
-		// ran, so its workload namespace would keep holding GPUs. Runs after the verdict is
-		// recorded, and not on the interrupted paths, which have no budget
-		// for it.
-		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+		// Reap after the Job delete was accepted (or the Job was absent) and
+		// no active pods remained. An identity conflict does not establish
+		// abandonment of the workload.
+		abandoned := waitErr != nil && !stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, ""))
+		if (abandoned || killed) && jobStopped && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
 			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 		}
 

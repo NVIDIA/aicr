@@ -840,17 +840,23 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 	const ncclCheck = "nccl-all-reduce-bw"
 	tests := []struct {
-		name           string
-		check          string
-		waitFails      bool
-		noCleanup      bool
-		retain         string // AICR_INFERENCE_PERF_NO_CLEANUP
-		deleteFails    bool
-		wantGone       bool
-		wantCleanupMsg bool
+		name             string
+		check            string
+		waitFails        bool
+		noCleanup        bool
+		retain           string // AICR_INFERENCE_PERF_NO_CLEANUP
+		deleteFails      bool
+		jobDeleteFails   bool
+		terminationFails bool
+		uidConflict      bool
+		wantGone         bool
+		wantCleanupMsg   bool
 	}{
 		{name: "abandoned check's namespace is deleted", check: ncclCheck, waitFails: true, wantGone: true},
 		{name: "delete failure is recorded on the result", check: ncclCheck, waitFails: true, deleteFails: true, wantCleanupMsg: true},
+		{name: "a failed Job deletion leaves the workload namespace", check: ncclCheck, waitFails: true, jobDeleteFails: true},
+		{name: "unknown Pod termination leaves the workload namespace", check: ncclCheck, waitFails: true, terminationFails: true},
+		{name: "a Job UID conflict leaves the workload namespace", check: ncclCheck, uidConflict: true},
 		{name: "retained inference-perf namespace is kept", check: v1.InferencePerfCheckName, waitFails: true, retain: "1"},
 		{name: "no-cleanup keeps the abandoned check's namespace", check: ncclCheck, waitFails: true, noCleanup: true},
 		{name: "completed check leaves cleanup to the check", check: ncclCheck},
@@ -863,6 +869,42 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			otherRun := ncclNS("another-run")
 			unlabeled := testNamespace("unlabeled", nil, false)
 			cs := abandonClient(t, tt.waitFails, ours, otherRun, unlabeled)
+			if tt.uidConflict {
+				cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					var applied batchv1.Job
+					if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &applied); err != nil {
+						return true, nil, err
+					}
+					applied.UID = "applied"
+					current := applied.DeepCopy()
+					current.UID = "replacement"
+					current.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+					return true, &applied, cs.Tracker().Add(current)
+				})
+				// The Job is gone by cleanup time. Even a successful cleanup
+				// outcome cannot turn the preceding conflict into abandonment.
+				cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewNotFound(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName())
+				})
+			}
+			if tt.jobDeleteFails {
+				cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName(), nil)
+				})
+			}
+			if tt.terminationFails {
+				var requested atomic.Bool
+				cs.PrependReactor("delete", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+					requested.Store(true)
+					return false, nil, nil
+				})
+				cs.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if requested.Load() {
+						return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", nil)
+					}
+					return false, nil, nil
+				})
+			}
 			if tt.deleteFails {
 				cs.PrependReactor("delete", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
 					return true, nil, apierrors.NewForbidden(corev1.Resource("namespaces"), ours.Name, nil)
@@ -881,6 +923,12 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 
 			result := got.Report.Results.Tests[0]
 			wantStatus := ctrf.StatusPassed
+			if tt.uidConflict {
+				wantStatus = ctrf.StatusOther
+				if !strings.Contains(result.Message, "Job was replaced") {
+					t.Errorf("message=%q, want the Job identity conflict", result.Message)
+				}
+			}
 			if tt.waitFails {
 				wantStatus = ctrf.StatusOther
 				if !strings.Contains(result.Message, "injected wait failure") {

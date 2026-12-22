@@ -137,7 +137,8 @@ func isClientWatchConnectionLoss(err error) bool {
 //     pod-wait helpers. A deadline that passes during a streak of transient
 //     failures also reports ErrCodeUnavailable, wrapping the last apiserver
 //     error (see resumeContextEnded). Any other ended context reports
-//     ErrCodeTimeout or ErrCodeCanceled.
+//     ErrCodeTimeout or ErrCodeCanceled. A different Job UID reports
+//     ErrCodeConflict.
 func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace, name string, expectedUID types.UID) (terminal *batchv1.Job, w watch.Interface, err error) {
 	var lastErr error
 	for failures := 0; ; failures++ {
@@ -385,6 +386,7 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 
 // WaitForJobTerminalWithUID waits for the named Job with the expected UID.
 // An empty UID keeps the name-based behavior of WaitForJobTerminal.
+// A different Job UID returns ErrCodeConflict.
 func WaitForJobTerminalWithUID(ctx context.Context, client kubernetes.Interface, namespace, name string, expectedUID types.UID, timeout time.Duration) (*batchv1.Job, error) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -450,17 +452,16 @@ func WaitForJobTerminalWithUID(ctx context.Context, client kubernetes.Interface,
 				return nil, errors.Wrap(errors.ErrCodeInternal, "watch stream error",
 					apierrors.FromObject(event.Object))
 			}
+			job, ok := event.Object.(*batchv1.Job)
+			if ok {
+				if err := checkJobUID(job, expectedUID); err != nil {
+					return nil, err
+				}
+			}
 			if event.Type == watch.Deleted {
 				return nil, errors.New(errors.ErrCodeInternal, "Job was deleted before reaching terminal state")
 			}
-			job, ok := event.Object.(*batchv1.Job)
-			if !ok {
-				continue
-			}
-			if err := checkJobUID(job, expectedUID); err != nil {
-				return nil, err
-			}
-			if isJobTerminal(job) {
+			if ok && isJobTerminal(job) {
 				return job, nil
 			}
 		}

@@ -33,11 +33,13 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -787,6 +789,52 @@ func TestWaitForJobTerminal_WatchConnectionLostResumes(t *testing.T) {
 			}
 			if job == nil || !isJobTerminal(job) {
 				t.Fatalf("WaitForJobTerminal() = %v, want a terminal Job", job)
+			}
+		})
+	}
+}
+
+func TestWaitForJobTerminalVerifiesObservedUID(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		uid   types.UID
+		list  bool
+		event watch.EventType
+	}{
+		{name: "modified event", uid: "applied", event: watch.Modified},
+		{name: "deleted event", uid: "applied", event: watch.Deleted},
+		{name: "resumed watch", uid: "applied", list: true},
+		{name: "legacy name-only caller", event: watch.Modified},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			applied := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: "applied"}}
+			observed := applied.DeepCopy()
+			observed.UID = "replacement"
+			observed.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			client := fake.NewClientset(applied)
+			client.PrependWatchReactor("jobs", func(k8stesting.Action) (bool, watch.Interface, error) {
+				w := watch.NewFakeWithChanSize(1, false)
+				if tt.list {
+					w.Stop()
+				} else {
+					w.Action(tt.event, observed)
+				}
+				return true, w, nil
+			})
+			client.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &batchv1.JobList{Items: []batchv1.Job{*observed}}, nil
+			})
+
+			got, err := WaitForJobTerminalWithUID(t.Context(), client, "default", "j", tt.uid, time.Second)
+			if tt.uid == "" {
+				if err != nil || got == nil || got.UID != observed.UID {
+					t.Fatalf("name-only wait returned %v, %v", got, err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeConflict)
+			if got != nil {
+				t.Errorf("wait returned a replacement Job: %v", got)
 			}
 		})
 	}

@@ -43,13 +43,23 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
-// createPodForJob creates a pod that matches the Job's label selector.
+func jobController(t *testing.T, ns, name string) metav1.OwnerReference {
+	t.Helper()
+	job, err := testClientset.BatchV1().Jobs(ns).Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to read test Pod's Job: %v", err)
+	}
+	return *metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))
+}
+
+// createPodForJob creates a Pod controlled by the Job.
 func createPodForJob(t *testing.T, ns, jobName string, status corev1.PodStatus) {
 	t.Helper()
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: jobName + "-",
-			Namespace:    ns,
+			GenerateName:    jobName + "-",
+			Namespace:       ns,
+			OwnerReferences: []metav1.OwnerReference{jobController(t, ns, jobName)},
 			Labels: map[string]string{
 				"batch.kubernetes.io/job-name": jobName,
 			},
@@ -828,6 +838,42 @@ func TestExtractResultPreservesNameAndPhase(t *testing.T) {
 	}
 	if result.Phase != entry.Phase {
 		t.Errorf("Phase = %q, want %q", result.Phase, entry.Phase)
+	}
+}
+
+func TestHandleTimeoutDoesNotCreditAnotherJob(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"identity conflict", errors.New(errors.ErrCodeConflict, "Job was replaced"), "Job was replaced"},
+		{"deadline", context.DeadlineExceeded, "timeout"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			replacement := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: "replacement"}}
+			passed := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "replacement-pod", Namespace: replacement.Namespace,
+					Labels:          map[string]string{"batch.kubernetes.io/job-name": replacement.Name},
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(replacement, batchv1.SchemeGroupVersion.WithKind("Job"))},
+				},
+				Status: corev1.PodStatus{
+					Phase: corev1.PodSucceeded,
+					ContainerStatuses: []corev1.ContainerStatus{{
+						Name:  ValidatorContainerName,
+						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: "replacement passed"}},
+					}},
+				},
+			}
+			cs := fake.NewClientset(passed)
+			d := NewDeployer(Config{Clientset: cs, Namespace: replacement.Namespace})
+			d.jobName, d.jobUID = replacement.Name, "applied"
+			got := d.HandleTimeout(t.Context(), tt.cause)
+			if got.ExitCode != -1 || got.FromContainer || !strings.Contains(got.TerminationMsg, tt.want) {
+				t.Errorf("timeout result = %+v, want a non-passing result describing %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -1726,9 +1772,10 @@ func TestExtractResultRecordsImages(t *testing.T) {
 			now := metav1.Now()
 			p := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: d.JobName() + "-",
-					Namespace:    ns,
-					Labels:       map[string]string{"batch.kubernetes.io/job-name": d.JobName()},
+					GenerateName:    d.JobName() + "-",
+					Namespace:       ns,
+					OwnerReferences: []metav1.OwnerReference{jobController(t, ns, d.JobName())},
+					Labels:          map[string]string{"batch.kubernetes.io/job-name": d.JobName()},
 				},
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{{Name: ValidatorContainerName, Image: testEntry().Image}},

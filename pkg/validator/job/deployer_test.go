@@ -26,6 +26,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/validator/catalog"
 	v1 "aicr.run/pkg/validator/v1"
@@ -945,6 +946,31 @@ func TestWaitForCompletionRefusesDifferentJobUID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWaitForCompletionReportsUIDConflictAfterTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		applied := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "default", UID: "applied"}}
+		cs := fake.NewClientset(applied)
+		reads := 0
+		cs.PrependReactor("get", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+			reads++
+			if reads == 1 {
+				return true, applied.DeepCopy(), nil
+			}
+			observed := applied.DeepCopy()
+			observed.UID = "replacement"
+			observed.Status.StartTime = &metav1.Time{Time: time.Now()}
+			return true, observed, nil
+		})
+		d := NewDeployer(Config{Clientset: cs, Namespace: applied.Namespace})
+		d.jobName, d.jobUID, d.jobStart = applied.Name, applied.UID, time.Now()
+
+		errorstest.WantReportedCode(t, d.WaitForCompletion(t.Context(), time.Minute), aicrerrors.ErrCodeConflict)
+		if reads != 2 {
+			t.Errorf("Job reads = %d, want initial and timeout reads only", reads)
+		}
+	})
 }
 
 func TestWaitForCompletionFastPathFailed(t *testing.T) {
