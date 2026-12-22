@@ -34,19 +34,22 @@ import (
 )
 
 // Kind and APIVersion identify an Assessment document: the ADR-022 §7
-// default for a new kind. The kind is output-only; AICR never reads it back,
-// so it has no read gate.
+// default for a new kind. ReadAssessment reads it back through
+// header.IsSupportedImageAssessment.
 const (
 	Kind       = "ImageAssessment"
 	APIVersion = header.GroupVersionV1Beta1
 )
 
 // Where an image's digest came from: its reference, a registry lookup at
-// ResolvedAt, or a scan result, as the registry served it when scanned.
+// ResolvedAt, a scan result, as the registry served it when scanned, or a
+// registry lookup the earlier assessment given to WithDigestsFrom made at
+// PriorResolvedAt.
 const (
-	DigestSourceReference = "reference"
-	DigestSourceRegistry  = "registry"
-	DigestSourceScan      = "scan"
+	DigestSourceReference  = "reference"
+	DigestSourceRegistry   = "registry"
+	DigestSourceScan       = "scan"
+	DigestSourceAssessment = "assessment"
 )
 
 // Where the required platforms came from.
@@ -80,21 +83,24 @@ type Resolver interface {
 //
 // ResolvedAt is when the registry was asked for digests and platforms, and is
 // zero for an offline assessment, whose digests come only from the recipe's
-// references and the scans. MinSeverity is the lowest severity a matched
+// references, the scans and an earlier assessment. PriorResolvedAt is when
+// that earlier assessment asked the registry, set when a digest came from it.
+// MinSeverity is the lowest severity a matched
 // scan's findings list, or empty for every finding. UnmatchedScans lists,
 // without their findings, the scans that match no recipe image.
 type Assessment struct {
-	APIVersion     string      `json:"apiVersion" yaml:"apiVersion"`
-	Kind           string      `json:"kind" yaml:"kind"`
-	Criteria       string      `json:"criteria,omitempty" yaml:"criteria,omitempty"`
-	PlatformSource string      `json:"platformSource" yaml:"platformSource"`
-	Offline        bool        `json:"offline,omitempty" yaml:"offline,omitempty"`
-	MinSeverity    string      `json:"minSeverity,omitempty" yaml:"minSeverity,omitempty"`
-	ResolvedAt     time.Time   `json:"resolvedAt,omitzero" yaml:"resolvedAt,omitempty"`
-	Coverage       Coverage    `json:"coverage" yaml:"coverage"`
-	Components     []Component `json:"components" yaml:"components"`
-	Images         []Image     `json:"images" yaml:"images"`
-	UnmatchedScans []Scan      `json:"unmatchedScans,omitempty" yaml:"unmatchedScans,omitempty"`
+	APIVersion      string      `json:"apiVersion" yaml:"apiVersion"`
+	Kind            string      `json:"kind" yaml:"kind"`
+	Criteria        string      `json:"criteria,omitempty" yaml:"criteria,omitempty"`
+	PlatformSource  string      `json:"platformSource" yaml:"platformSource"`
+	Offline         bool        `json:"offline,omitempty" yaml:"offline,omitempty"`
+	MinSeverity     string      `json:"minSeverity,omitempty" yaml:"minSeverity,omitempty"`
+	ResolvedAt      time.Time   `json:"resolvedAt,omitzero" yaml:"resolvedAt,omitempty"`
+	PriorResolvedAt time.Time   `json:"priorResolvedAt,omitzero" yaml:"priorResolvedAt,omitempty"`
+	Coverage        Coverage    `json:"coverage" yaml:"coverage"`
+	Components      []Component `json:"components" yaml:"components"`
+	Images          []Image     `json:"images" yaml:"images"`
+	UnmatchedScans  []Scan      `json:"unmatchedScans,omitempty" yaml:"unmatchedScans,omitempty"`
 }
 
 // Component is one deployed component, in discovery order. Problems holds its
@@ -209,6 +215,20 @@ func WithMinSeverity(severity string) Option {
 	}
 }
 
+// WithDigestsFrom reuses the digests an earlier assessment of the same recipe
+// looked up in a registry, such as the inventory a scan plan was made from, so
+// a tag that fails to resolve again or has moved since keeps the digest that
+// was planned and scanned. A reference that carries a digest keeps its own,
+// and a platform list is reused for the same digest. Only the images left
+// without a digest are looked up, and the images whose digest has no platform
+// list have it listed by digest. Assess refuses an assessment of other
+// criteria, or one that records a digest that does not parse.
+func WithDigestsFrom(prior *Assessment) Option {
+	return func(a *Assessor) {
+		a.prior = prior
+	}
+}
+
 // WithClock sets the time ResolvedAt records.
 func WithClock(now func() time.Time) Option {
 	return func(a *Assessor) {
@@ -225,6 +245,7 @@ type Assessor struct {
 	scans           []*Scan
 	scanInput       bool
 	minSeverity     string
+	prior           *Assessment
 	now             func() time.Time
 	componentConfig func(*recipe.RecipeResult) (func(string) *recipe.ComponentConfig, error)
 }
@@ -288,6 +309,10 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 	if len(a.platforms) > 0 {
 		out.PlatformSource = PlatformSourceOverride
 	}
+	if a.prior != nil && a.prior.Criteria != out.Criteria {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the assessment to reuse digests from is of criteria %q, not this recipe's %q", a.prior.Criteria, out.Criteria))
+	}
 	byRef := map[string]*Image{}
 	for _, ci := range list.Components {
 		platforms, problem := requiredPlatforms(ci.Component, accelerator, configFor, a.platforms)
@@ -335,11 +360,22 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 	}
 
 	pinNodeProvided(images)
+	if a.prior != nil {
+		reused, reuseErr := reuseDigests(images, a.prior)
+		if reuseErr != nil {
+			return nil, reuseErr
+		}
+		if reused {
+			out.PriorResolvedAt = a.prior.ResolvedAt
+		}
+	}
 	if a.offline {
 		pinOffline(images)
+		reusePlatforms(images, a.prior)
 	} else {
 		out.ResolvedAt = a.now()
 		a.resolve(ctx, images)
+		reusePlatforms(images, a.prior)
 		a.listPlatforms(ctx, images)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "assess recipe images")
@@ -596,10 +632,76 @@ func pinNodeProvided(images []Image) {
 		if !images[i].NodeProvided {
 			continue
 		}
-		if named, err := reference.ParseDockerRef(images[i].Reference); err == nil {
-			if digested, ok := named.(reference.Digested); ok {
-				images[i].Digest, images[i].DigestSource = digested.Digest().String(), DigestSourceReference
+		if d, ok := referenceDigest(images[i].Reference); ok {
+			images[i].Digest, images[i].DigestSource = d, DigestSourceReference
+		}
+	}
+}
+
+// reuseDigests gives each reference that carries a digest that digest, and
+// each other image the digest prior looked up in a registry for its reference,
+// neither with a registry request. It reports whether it reused a looked-up
+// digest. Every digest prior records must parse.
+func reuseDigests(images []Image, prior *Assessment) (bool, error) {
+	byRef := make(map[string]Image, len(prior.Images))
+	for _, p := range prior.Images {
+		if p.Digest != "" {
+			if _, err := digest.Parse(p.Digest); err != nil {
+				return false, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"the assessment to reuse digests from records invalid digest %q for %s", p.Digest, p.Reference), err)
 			}
+		}
+		byRef[p.Reference] = p
+	}
+	reused := false
+	for i := range images {
+		if images[i].NodeProvided {
+			continue
+		}
+		if d, ok := referenceDigest(images[i].Reference); ok {
+			images[i].Digest, images[i].DigestSource = d, DigestSourceReference
+			continue
+		}
+		if p, ok := byRef[images[i].Reference]; ok && p.Digest != "" && p.DigestSource == DigestSourceRegistry {
+			images[i].Digest, images[i].DigestSource = p.Digest, DigestSourceAssessment
+			reused = true
+		}
+	}
+	return reused, nil
+}
+
+// referenceDigest returns the digest ref carries, if it parses and carries one.
+func referenceDigest(ref string) (string, bool) {
+	named, err := reference.ParseDockerRef(ref)
+	if err != nil {
+		return "", false
+	}
+	digested, ok := named.(reference.Digested)
+	if !ok {
+		return "", false
+	}
+	return digested.Digest().String(), true
+}
+
+// reusePlatforms gives each image with a digest and no platform list the list
+// prior recorded for that digest. A digest names one image index, so its list
+// cannot have changed.
+func reusePlatforms(images []Image, prior *Assessment) {
+	if prior == nil {
+		return
+	}
+	byDigest := map[string][]oci.ImagePlatform{}
+	for _, p := range prior.Images {
+		if p.Digest != "" && p.Platforms != nil {
+			byDigest[p.Digest] = p.Platforms
+		}
+	}
+	for i := range images {
+		if images[i].Digest == "" || images[i].NodeProvided || images[i].Platforms != nil {
+			continue
+		}
+		if platforms, ok := byDigest[images[i].Digest]; ok {
+			images[i].Platforms = slices.Clone(platforms)
 		}
 	}
 }
@@ -608,7 +710,7 @@ func pinNodeProvided(images []Image) {
 // not looked up.
 func pinOffline(images []Image) {
 	for i := range images {
-		if images[i].NodeProvided {
+		if images[i].NodeProvided || images[i].Digest != "" {
 			continue
 		}
 		named, err := reference.ParseDockerRef(images[i].Reference)
@@ -628,7 +730,7 @@ func (a *Assessor) resolve(ctx context.Context, images []Image) {
 	var refs []string
 	var at []int
 	for i := range images {
-		if !images[i].NodeProvided {
+		if !images[i].NodeProvided && images[i].Digest == "" {
 			refs = append(refs, images[i].Reference)
 			at = append(at, i)
 		}
@@ -652,7 +754,7 @@ func (a *Assessor) listPlatforms(ctx context.Context, images []Image) {
 	var g errgroup.Group
 	g.SetLimit(defaults.ImageDigestLookupConcurrency)
 	for i := range images {
-		if images[i].Digest == "" || images[i].NodeProvided {
+		if images[i].Digest == "" || images[i].NodeProvided || images[i].Platforms != nil {
 			continue
 		}
 		if ctx.Err() != nil {

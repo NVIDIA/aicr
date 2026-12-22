@@ -15,7 +15,9 @@
 package aicr_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -112,4 +114,31 @@ func TestClientAssessRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadImageAssessmentAndReuseDigests(t *testing.T) {
+	c := newSnapshotCriteriaClient(t)
+	empty := aicr.WrapResolved(&recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{}})
+	prior, err := c.Assess(context.Background(), empty, aicr.WithAssessOffline())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	doc, err := json.Marshal(prior)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	read, err := aicr.ReadImageAssessment("inventory.json", bytes.NewReader(doc))
+	if err != nil {
+		t.Fatalf("ReadImageAssessment: %v", err)
+	}
+	if _, err = c.Assess(context.Background(), empty, aicr.WithAssessOffline(), aicr.WithAssessDigestsFrom(read)); err != nil {
+		t.Errorf("Assess reusing its own report: %v", err)
+	}
+
+	read.Criteria = "service=other"
+	_, err = c.Assess(context.Background(), empty, aicr.WithAssessOffline(), aicr.WithAssessDigestsFrom(read))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `"service=other"`)
+
+	_, err = aicr.ReadImageAssessment("bad.json", strings.NewReader(`{"kind": "ImageAssessment"}`))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `apiVersion ""`)
 }
