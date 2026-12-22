@@ -1394,6 +1394,50 @@ func TestExtractImageSetFromYAML_AliasNodeLimit(t *testing.T) {
 	}
 }
 
+func TestExtractImageSetFromYAML_WithAliasLimitWarning(t *testing.T) {
+	limit := defaults.ImageWalkAliasNodeLimit
+	tests := []struct {
+		name      string
+		in        string
+		want      []string
+		wantWarns int
+		wantCycle bool
+	}{
+		{name: "under the limit", in: aliasList(limit, ""), want: []string{"example.com/a:1"}},
+		{name: "past the limit", in: aliasFanOut(16, ""), want: []string{"example.com/a:1"}, wantWarns: 1},
+		{name: "past the limit inside embedded YAML",
+			in:   "kind: ConfigMap\ndata:\n  config.yaml: |\n" + aliasFanOut(16, "    "),
+			want: []string{"example.com/a:1"}, wantWarns: 1},
+		{name: "a cycle past the limit", in: aliasFanOut(16, "") + "loop: &l [*l]\n",
+			wantWarns: 1, wantCycle: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var warns []error
+			set, err := ExtractImageSetFromYAML([]byte(tt.in), WithAliasLimitWarning(func(err error) {
+				warns = append(warns, err)
+			}))
+			if len(warns) != tt.wantWarns {
+				t.Fatalf("warned %d times (%v), want %d", len(warns), warns, tt.wantWarns)
+			}
+			for _, w := range warns {
+				errorstest.WantError(t, w, errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("following YAML aliases reaches more than %d nodes", limit))
+			}
+			if tt.wantCycle {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "refers to a node that contains it")
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExtractImageSetFromYAML() error = %v", err)
+			}
+			if !reflect.DeepEqual(set.Images, tt.want) {
+				t.Errorf("ExtractImageSetFromYAML() images = %v, want %v", set.Images, tt.want)
+			}
+		})
+	}
+}
+
 // TestExtractImagesFromYAML_InvalidCRDDigest exercises the fail-loud
 // guard for digests held in CRD sibling fields. A `containerSHA`, or a
 // `version` that starts with `sha256:`, that digestform.IsAccepted refuses

@@ -3935,10 +3935,12 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
-image set, as are a YAML alias inside the node it refers to and aliases that
-lead to more than 100,000 nodes in a chart render or manifest. GPU and DOCA
-driver images are listed with the OS-qualified tag the operator pulls on a
-node; a driver whose tag the recipe does not determine is
+image set, as is a YAML alias inside the node it refers to. A chart render or
+manifest whose aliases lead to more than 100,000 nodes is read in full with a
+warning, and fails the command from v2.0.0 (see
+[Deprecations](deprecations.md#yaml-aliases-that-lead-to-more-than-100000-nodes-in-a-chart-render-or-manifest)).
+GPU and DOCA driver images are listed with the OS-qualified tag the operator
+pulls on a node; a driver whose tag the recipe does not determine is
 named in the component's `warnings` instead (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)).
 

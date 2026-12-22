@@ -375,8 +375,7 @@ generate the deployment-specific manifest for a specific deployment.
 > source, such as an `--external-only` directory that does not provide one,
 > declares nothing and gives no warning. Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
-> the node it refers to, aliases that lead to more than 100,000 nodes in a
-> chart render or manifest, a malformed `images.yaml`, an `images.yaml` with
+> the node it refers to, a malformed `images.yaml`, an `images.yaml` with
 > `manifests` entries or an `enabledBy` that has a value, and an `images.yaml`
 > read that times out or is canceled, are the exception: `mirror list` exits
 > nonzero instead of emitting a known-incomplete image set. To find images a

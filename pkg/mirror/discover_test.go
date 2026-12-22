@@ -1090,44 +1090,78 @@ func mirrorAliasFanOut(levels int) []byte {
 	return []byte(b.String())
 }
 
-func TestDiscover_RejectsRefusedYAMLAlias(t *testing.T) {
+// aliasDiscoveryRecipe returns a recipe whose component app has rendered as
+// its chart render and manifest as its one manifest file, each when non-nil.
+func aliasDiscoveryRecipe(manifestPath string, rendered, manifest []byte) (*recipe.RecipeResult, *helmtest.MockRenderer) {
+	ref := recipe.ComponentRef{Name: "app", Type: recipe.ComponentTypeHelm}
+	renderer := &helmtest.MockRenderer{}
+	if rendered != nil {
+		ref.Source, ref.Chart, ref.Version = "oci://nvcr.io/nvidia", "app", "v1"
+		renderer.Rendered = map[string][]byte{"app": rendered}
+	}
+	rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion}
+	if manifest != nil {
+		ref.ManifestFiles = []string{manifestPath}
+		rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{manifestPath: manifest}})
+	}
+	rec.ComponentRefs = []recipe.ComponentRef{ref}
+	return rec, renderer
+}
+
+func TestDiscover_RejectsCyclicYAMLAlias(t *testing.T) {
 	const manifestPath = "components/app/manifests/app.yaml"
 	cycle := []byte("kind: Pod\nspec:\n  containers:\n    - image: nvcr.io/nvidia/app:v1\nloop: &l [*l]\n")
 	tests := []struct {
 		name     string
 		rendered []byte
 		manifest []byte
-		is       func(error) bool
 		wantIn   string
 	}{
-		{name: "cycle in the chart render", rendered: cycle,
-			is: bom.IsYAMLAliasCycle, wantIn: `refused YAML alias in component "app"`},
-		{name: "runaway aliases in the chart render", rendered: mirrorAliasFanOut(40),
-			is: bom.IsYAMLAliasLimitExceeded, wantIn: `refused YAML alias in component "app"`},
-		{name: "cycle in a manifest", manifest: cycle,
-			is: bom.IsYAMLAliasCycle, wantIn: `refused YAML alias in component "app" manifest "` + manifestPath + `"`},
-		{name: "runaway aliases in a manifest", manifest: mirrorAliasFanOut(40),
-			is: bom.IsYAMLAliasLimitExceeded, wantIn: `refused YAML alias in component "app" manifest "` + manifestPath + `"`},
+		{name: "in the chart render", rendered: cycle, wantIn: `cyclic YAML alias in component "app"`},
+		{name: "in a manifest", manifest: cycle,
+			wantIn: `cyclic YAML alias in component "app" manifest "` + manifestPath + `"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ref := recipe.ComponentRef{Name: "app", Type: recipe.ComponentTypeHelm}
-			renderer := &helmtest.MockRenderer{}
-			if tt.rendered != nil {
-				ref.Source, ref.Chart, ref.Version = "oci://nvcr.io/nvidia", "app", "v1"
-				renderer.Rendered = map[string][]byte{"app": tt.rendered}
-			}
-			rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion}
-			if tt.manifest != nil {
-				ref.ManifestFiles = []string{manifestPath}
-				rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{manifestPath: tt.manifest}})
-			}
-			rec.ComponentRefs = []recipe.ComponentRef{ref}
-
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
 			_, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantIn)
-			if !tt.is(err) {
-				t.Errorf("error %v does not match the refusal's predicate", err)
+			if !bom.IsYAMLAliasCycle(err) {
+				t.Errorf("error %v is not a YAML alias cycle", err)
+			}
+		})
+	}
+}
+
+// Through v1.x, a document whose aliases pass the image walk's limit is read
+// in full, with the deprecation notice.
+func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+	}{
+		{name: "in the chart render", rendered: mirrorAliasFanOut(16)},
+		{name: "in a manifest", manifest: mirrorAliasFanOut(16)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var notices []deprecation.Notice
+			previous := warnDeprecated
+			warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+			t.Cleanup(func() { warnDeprecated = previous })
+
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
+			list, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
+			if err != nil {
+				t.Fatalf("Discover() error = %v", err)
+			}
+			if want := []string{"nvcr.io/nvidia/app:v1"}; !slices.Equal(list.Images, want) {
+				t.Errorf("Images = %v, want %v", list.Images, want)
+			}
+			if len(notices) != 1 || notices[0].Subject != aliasLimitNotice.Subject || notices[0].RemovedIn != "v2.0.0" {
+				t.Errorf("notices = %+v, want aliasLimitNotice once", notices)
 			}
 		})
 	}

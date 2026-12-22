@@ -284,9 +284,9 @@ type ComponentDiscovery struct {
 // When gctx has ended, DiscoverComponent returns gctx's error unwrapped. It
 // returns an error from componentValues as componentValues returns it, and an
 // ErrCodeInvalidRequest error when the chart render or a manifest file holds
-// an invalid structured image descriptor or a YAML alias the extractor
-// refuses. Its other warnings and errors are
-// the ones Discover describes for a component.
+// an invalid structured image descriptor or a YAML alias inside the node it
+// refers to. Its other warnings and errors are the ones Discover describes
+// for a component.
 func (l *Lister) DiscoverComponent(
 	gctx context.Context,
 	rec *recipe.RecipeResult,
@@ -346,7 +346,8 @@ func (l *Lister) DiscoverComponent(
 				fmt.Sprintf("helm template failed: %v", renderErr))
 		} else {
 			renders = append(renders, rendered)
-			set, extractErr := bom.ExtractImageSetFromYAML(rendered)
+			set, extractErr := bom.ExtractImageSetFromYAML(rendered,
+				warnPastAliasLimit(logKeyComponent, compRef.Name))
 			if extractErr != nil {
 				if refusal := extractionRefusal(extractErr); refusal != "" {
 					return nil, errors.WrapWithContext(
@@ -437,7 +438,7 @@ func (l *Lister) DiscoverComponent(
 // and appends extracted images to the accumulator. Read and general parse
 // failures are recorded as warnings, as are driver images whose tag cannot be
 // resolved for the recipe's node OS. An invalid structured image descriptor or
-// a YAML alias the extractor refuses is returned as an error so discovery
+// a YAML alias inside the node it refers to is returned as an error so discovery
 // cannot succeed with a known-incomplete image set. A nil provider falls back
 // to the package-global embedded provider inside
 // recipe.GetManifestContentWithContext.
@@ -462,7 +463,8 @@ func extractManifestImages(
 			fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
 		return acc, nil
 	}
-	set, extractErr := bom.ExtractImageSetFromYAML(content)
+	set, extractErr := bom.ExtractImageSetFromYAML(content,
+		warnPastAliasLimit(logKeyComponent, compName, "path", mPath))
 	if extractErr != nil {
 		if refusal := extractionRefusal(extractErr); refusal != "" {
 			return acc, errors.WrapWithContext(
@@ -492,16 +494,39 @@ func extractManifestImages(
 
 // extractionRefusal names the refusal in err, an error from
 // bom.ExtractImageSetFromYAML, that fails discovery: an invalid structured
-// image descriptor or a refused YAML alias. It returns "" for an error that
-// is only a warning.
+// image descriptor or a YAML alias inside the node it refers to. It returns ""
+// for an error that is only a warning.
 func extractionRefusal(err error) string {
 	switch {
 	case bom.IsInvalidStructuredImageDescriptor(err):
 		return "invalid structured image descriptor"
-	case bom.IsYAMLAliasCycle(err), bom.IsYAMLAliasLimitExceeded(err):
-		return "refused YAML alias"
+	case bom.IsYAMLAliasCycle(err):
+		return "cyclic YAML alias"
 	}
 	return ""
+}
+
+// aliasLimitNotice announces that discovery stops reading a chart render or
+// manifest whose YAML aliases lead the image walk past
+// defaults.ImageWalkAliasNodeLimit nodes.
+var aliasLimitNotice = deprecation.Notice{
+	Subject: fmt.Sprintf("a chart render or manifest whose YAML aliases lead to more than %d nodes",
+		defaults.ImageWalkAliasNodeLimit),
+	Replacement: "the content a repeated alias stands for, or a document split in two",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "yaml-aliases-that-lead-to-more-than-100000-nodes-in-a-chart-render-or-manifest",
+}
+
+// warnPastAliasLimit returns the option with which discovery reads a chart
+// render or manifest past defaults.ImageWalkAliasNodeLimit through v1.x. It
+// logs a warning with attrs for each such document, and aliasLimitNotice once
+// per process.
+func warnPastAliasLimit(attrs ...any) bom.ExtractOption {
+	return bom.WithAliasLimitWarning(func(err error) {
+		slog.Warn("YAML aliases pass the image walk's limit, reading them in full",
+			append(attrs, "error", err)...)
+		warnDeprecated(aliasLimitNotice)
+	})
 }
 
 // buildOverrideLookup converts a slice of ComponentPath overrides into

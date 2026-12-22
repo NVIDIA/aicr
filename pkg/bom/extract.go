@@ -135,7 +135,8 @@ func stripHelmTemplates(data []byte) []byte {
 // mapping key is not followed. Data whose aliases lead the walk to more than
 // defaults.ImageWalkAliasNodeLimit nodes, its embedded documents included,
 // returns an invalid-request error that gives the limit and the line and
-// column of the node that passed it.
+// column of the node that passed it, unless ExtractImageSetFromYAML is given
+// WithAliasLimitWarning.
 //
 // In a mapping with an `image` scalar, set directly or through a YAML merge
 // key, each `args` and `command` element, the part after the first "=" in such
@@ -330,8 +331,33 @@ type ImageSet struct {
 // image that exists in the registry. GDRCopy and GDS run as containers of the
 // driver pod, so a ClusterPolicy with spec.driver.enabled=false marks them
 // Disabled.
-func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
-	return extractImageSet(data, yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
+func ExtractImageSetFromYAML(data []byte, opts ...ExtractOption) (ImageSet, error) {
+	var o extractOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	set, err := extractImageSet(data, yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
+	if o.aliasLimitWarning == nil || !IsYAMLAliasLimitExceeded(err) {
+		return set, err
+	}
+	o.aliasLimitWarning(err)
+	return extractImageSet(data, yamlalias.New())
+}
+
+// ExtractOption sets an option of ExtractImageSetFromYAML.
+type ExtractOption func(*extractOptions)
+
+type extractOptions struct {
+	aliasLimitWarning func(error)
+}
+
+// WithAliasLimitWarning makes ExtractImageSetFromYAML read data whose aliases
+// lead past defaults.ImageWalkAliasNodeLimit nodes in full. It calls warn
+// once, with the error it would otherwise return, and walks data again with no
+// limit, so nested aliases can make the walk take time exponential in the size
+// of data. A cycle still returns an error.
+func WithAliasLimitWarning(warn func(error)) ExtractOption {
+	return func(o *extractOptions) { o.aliasLimitWarning = warn }
 }
 
 // extractImageSet is ExtractImageSetFromYAML with aliases, the guard shared
