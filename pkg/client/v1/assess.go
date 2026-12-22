@@ -43,6 +43,17 @@ func ReadGrypeScan(name string, r io.Reader) (*ImageScan, error) {
 	return assess.ReadGrypeScan(name, r)
 }
 
+// ReadImageAssessment reads one ImageAssessment document, JSON or YAML, as
+// Assess returns it and aicr assess writes it, such as an inventory to pass to
+// WithAssessDigestsFrom. name labels it in errors, such as its file name. It
+// reads at most defaults.ImageAssessmentBytes and returns an
+// ErrCodeInvalidRequest error for input that is larger, does not decode, is
+// not one document, carries another kind or apiVersion, or has a field the
+// kind does not define.
+func ReadImageAssessment(name string, r io.Reader) (*ImageAssessment, error) {
+	return assess.ReadAssessment(name, r)
+}
+
 // AssessOption configures Assess.
 type AssessOption func(*assessOptions)
 
@@ -52,6 +63,7 @@ type assessOptions struct {
 	scans       []*ImageScan
 	scansSet    bool
 	minSeverity string
+	prior       *ImageAssessment
 }
 
 // WithAssessPlatforms replaces the platforms derived from the recipe, such as
@@ -91,6 +103,17 @@ func WithAssessScans(scans ...*ImageScan) AssessOption {
 func WithAssessMinSeverity(severity string) AssessOption {
 	return func(o *assessOptions) {
 		o.minSeverity = severity
+	}
+}
+
+// WithAssessDigestsFrom reuses the digests an earlier assessment of the same
+// recipe recorded, and its platform lists for those digests, so a tag that
+// fails to resolve again or has moved since keeps the digest that was planned
+// and scanned. Only what it lacks is looked up. Assess refuses an assessment
+// of other criteria, or one that records an invalid digest.
+func WithAssessDigestsFrom(prior *ImageAssessment) AssessOption {
+	return func(o *assessOptions) {
+		o.prior = prior
 	}
 }
 
@@ -151,6 +174,9 @@ func (c *Client) Assess(ctx context.Context, rec *RecipeResult, opts ...AssessOp
 	}
 	if settings.scansSet {
 		assessOpts = append(assessOpts, assess.WithScans(settings.scans...))
+	}
+	if settings.prior != nil {
+		assessOpts = append(assessOpts, assess.WithDigestsFrom(settings.prior))
 	}
 	return assess.NewAssessor(lister, oci.NewImageResolver(), assessOpts...).Assess(ctx, internal)
 }

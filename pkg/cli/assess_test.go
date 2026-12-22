@@ -45,7 +45,7 @@ func TestAssessCmdRegisteredWithFlags(t *testing.T) {
 	if !found {
 		t.Fatal("assess is not registered on the root command")
 	}
-	for _, name := range []string{"recipe", flagScanResults, flagImagePlatform, flagOffline, flagMinSeverity, flagFormat, flagOutput, "data", "with", "external-only", "config", "kubeconfig"} {
+	for _, name := range []string{"recipe", flagScanResults, flagImagePlatform, flagOffline, flagMinSeverity, flagDigestsFrom, flagFormat, flagOutput, "data", "with", "external-only", "config", "kubeconfig"} {
 		if !slicesContainsFlag(assessCmd().Flags, name) {
 			t.Errorf("assess lacks --%s", name)
 		}
@@ -208,4 +208,32 @@ func TestRunAssessCmd(t *testing.T) {
 			t.Errorf("repeated --%s error = %v, want invalid request", flag, err)
 		}
 	}
+}
+
+func TestRunAssessCmdDigestsFrom(t *testing.T) {
+	dir := t.TempDir()
+	recipePath := filepath.Join(dir, "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\ncomponentRefs: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inventoryPath := filepath.Join(dir, "inventory.json")
+	assess := func(args ...string) error {
+		return newRootCmd().Run(t.Context(), append([]string{"aicr", "assess", "--recipe", recipePath, "--offline",
+			"--image-platform", "linux/amd64"}, args...))
+	}
+	if err := assess("--format", "json", "--output", inventoryPath); err != nil {
+		t.Fatalf("inventory: %v", err)
+	}
+	if err := assess("--"+flagDigestsFrom, inventoryPath); err != nil {
+		t.Errorf("assess reusing the inventory: %v", err)
+	}
+
+	notAnAssessment := filepath.Join(dir, "recipe-as-assessment.yaml")
+	if err := os.WriteFile(notAnAssessment, []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errorstest.WantError(t, assess("--"+flagDigestsFrom, notAnAssessment), errors.ErrCodeInvalidRequest, `kind "RecipeResult"`)
+	errorstest.WantError(t, assess("--"+flagDigestsFrom, filepath.Join(dir, "missing.json")), errors.ErrCodeNotFound, "missing.json")
+	errorstest.WantError(t, assess("--"+flagDigestsFrom, inventoryPath, "--"+flagDigestsFrom, inventoryPath),
+		errors.ErrCodeInvalidRequest, flagDigestsFrom)
 }

@@ -4043,6 +4043,15 @@ render as they do for `aicr mirror list`, which can reach their repositories. Fo
 index's. A lookup that fails is recorded on its image and does not stop the
 run.
 
+**Reusing digests.** `--digests-from` takes an earlier `aicr assess` report of
+the same recipe, such as the one you planned your scans from, and reuses the
+digest it recorded for each tag (`digestSource: assessment`, with that report's
+lookup time as `priorResolvedAt`) and its platform list for that digest. Only
+what it lacks is looked up. A tag that has moved, or whose lookup fails this
+time, keeps the digest you scanned, so the scans still match. The report is
+refused unless it is an `ImageAssessment` (`aicr.run/v1beta1`) of the same
+criteria whose fields this release defines and whose digests parse.
+
 **Node-provided images.** An image that every use runs with
 `imagePullPolicy: Never`, such as the COS driver installer image GKE preloads,
 is one the node already holds and no registry serves. It is reported with
@@ -4095,7 +4104,8 @@ aicr assess --recipe <recipe> [flags]
 | `--scan-results` | | string[] | | Grype JSON scan result file, or a directory of them. Repeatable. |
 | `--image-platform` | | string[] | | Platform every image must publish, such as `linux/arm64`, replacing the platforms derived from the recipe. Repeatable, or comma-separated. |
 | `--min-severity` | | string | `high` | List only findings at or above this severity: `negligible`, `low`, `medium`, `high` or `critical`. Each scan's `counts` still cover every severity, and a finding the scanner could not rate stays listed. |
-| `--offline` | | bool | false | Make no image registry request. Digests come only from image references and scan results, and no platform is checked. Charts still render, which can reach their repositories. |
+| `--digests-from` | | string | | Earlier `aicr assess` report of this recipe whose image digests, and their platform lists, to reuse. Only what it lacks is looked up. |
+| `--offline` | | bool | false | Make no image registry request. Digests come only from image references, scan results and `--digests-from`, and only the platforms `--digests-from` lists are checked. Charts still render, which can reach their repositories. |
 | `--data` | | string | | External data directory to overlay on embedded data (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--with` | | string[] | | Compose catalogs by graph union (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
@@ -4116,6 +4126,10 @@ aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output as
 
 # Assess without registry access
 aicr assess --recipe recipe.yaml --offline --scan-results scans/
+
+# Plan scans from one report, then match them against the same digests
+aicr assess --recipe recipe.yaml --format json --output inventory.json
+aicr assess --recipe recipe.yaml --digests-from inventory.json --scan-results scans/
 ```
 
 ---
