@@ -650,7 +650,7 @@ func TestGKEDRATightensComposedK8sFloor(t *testing.T) {
 				Intent:      CriteriaIntentTraining,
 			},
 			selection: "gpuStack=dra",
-			want:      ">= 1.35.0-gke.2745000",
+			want:      ">= 1.35.0-gke.2745000 < 1.37",
 		},
 		{
 			// The runai leaf already states the dra floor (restated at full

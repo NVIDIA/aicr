@@ -70,7 +70,7 @@ All four GB300 GKE recipes carry this constraint:
 ```yaml
 constraints:
   - name: K8s.server.version
-    value: ">= 1.34.3-gke.1318000 < 1.35 || >= 1.35.0-gke.2745000"
+    value: ">= 1.34.3-gke.1318000 < 1.35 || >= 1.35.0-gke.2745000 < 1.37"
 ```
 
 The two alternatives are the per-branch minimums published in the
@@ -78,7 +78,8 @@ The two alternatives are the per-branch minimums published in the
 on the 1.34 branch use 1.34.3-gke.1318000 or later, and on 1.35 or later use
 1.35.0-gke.2745000 or later. A single `>= 1.34.3-gke.1318000` would wrongly
 admit early 1.35 patches, so the floor is expressed as two alternatives
-rather than one range.
+rather than one range. The upper bound `< 1.37` holds the recipes below
+GKE 1.37, which AICR does not yet qualify on A4X Max.
 
 Google's requirements say these versions help ensure that A4X Max uses GPU
 driver R580.95.05 (the A4X Max minimum) and Coherent Driver-based Memory

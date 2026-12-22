@@ -2706,7 +2706,7 @@ gb300-gke-cos-inference-dynamo:
   003-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   003-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
-  003-gcp-driver-installer/values.yaml: 0a39040667c6589bb96070f89f6709347fb04937ab75af779a145e197f572da1
+  003-gcp-driver-installer/values.yaml: 2d5ddffbf08ad90aa649fa1b4fc38bdebd99d7aa162dbd4513c2c3a9d9bcf227
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   004-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2789,17 +2789,17 @@ gb300-gke-cos-inference-dynamo:
   022-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   022-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   022-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
-  README.md: 92f30ccb042fdf869639e6925d376db8904c73d17d0643bf3f945dabc7862fa1
+  README.md: f140db00120f8415f838ff633a6abeec627630865e1ea3b4184f7b8fa61fbb5d
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
-  bundle-info.yaml: 393190c9d95d53b54350e3661c2cdb3933505da9c016fa862ab813dd36f79c43
-  checksums.txt: d38f0c8f7a025bfb11360f58689f66f09eab842a36a2c0231c59d991fc634cca
+  bundle-info.yaml: 97861b1b437e94538406a85d0f23b109379b9127d8f228b449a8d112a310d23d
+  checksums.txt: ccb8bfa571f93c0e6b5172d2f28f397e9a5935baf14d124b455e0b22c49669fd
   deploy.sh: 550d4bb1aaae17c439ac3130530ad26f666facc5b604f4cd3a9edd0da54ad5ab
-  recipe.yaml: f6910cf63f7767bb7397640722812a54aecdf7139f581f3fe4e891fd78102473
+  recipe.yaml: 9da8b5b0c8121cc948203216ac90e268c13931bab2a76748cbdaa9be9a736876
 gb300-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-gcp-driver-installer/install.sh: 29a669821995ba2b6d4a39d6e6e0c3649f33b668fc0d95f1e782540040ad6282
-  001-gcp-driver-installer/values.yaml: 0a39040667c6589bb96070f89f6709347fb04937ab75af779a145e197f572da1
+  001-gcp-driver-installer/values.yaml: 2d5ddffbf08ad90aa649fa1b4fc38bdebd99d7aa162dbd4513c2c3a9d9bcf227
   002-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   002-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -2869,12 +2869,12 @@ gb300-gke-cos-training-kubeflow:
   017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   017-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   017-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
-  README.md: 04e1045ed6b950fc666c9e256ad9634f40c534930ac45c167701d9ddb72d17cc
+  README.md: bcad5c30e460528af7ce1d1af778c5aa004c0ec24aa967c585b86b318c79b31c
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
-  bundle-info.yaml: cd72e28483b41d6f418c337654f3bf1a136ecf613b65b31746bbebdb997543d0
-  checksums.txt: 171ff120b167bb1cc714562724361a8032afeec192ae5eab8afa8cb536ee42f1
+  bundle-info.yaml: a7ca61cc8e76d257007fcec049f131b15028cedd83a39f072fb91163a030746b
+  checksums.txt: 1bc9c8621fddfcb3db6bd2755d3e0146a142af424dc6f8290d345632fabf33d2
   deploy.sh: 16f5e4fdc1a323331042668060e6ef3806c06ef82b6e5941eafa64e9f9472541
-  recipe.yaml: 8bb52e08e7e2f089ac83eab97e9477dc78c3de27b6c3bbcc85fdc4cf0cc06ee1
+  recipe.yaml: ffdfeb0481b41f6fe4f97c631f3dac7dac7dd27ef00c44429080c7c8890028d7
 gb300-mistral-ubuntu-training:
   001-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
