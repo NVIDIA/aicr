@@ -145,8 +145,8 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 //
 // A Helm-sourced cluster read also logs one warning per run through the
 // process logger, naming the removed components whose ownership it cannot
-// establish from a stamp or AICR's component label, with `components`,
-// `reason`, and `remedy` attributes. A removed row carrying `unreadable` or `dual-driver`
+// establish from a stamp or, under the helm deployer, AICR's component
+// label, with `components`, `reason`, and `remedy` attributes. A removed row carrying `unreadable` or `dual-driver`
 // unproven records is left out of the warning, and nothing logs when no
 // other unstamped removal remains. Absence of a warning does not
 // establish that AICR installed the release either. The report carries

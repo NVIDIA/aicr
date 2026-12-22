@@ -1181,7 +1181,8 @@ if report.FailsRun() {
 - A Helm-sourced cluster read that reports an unstamped ordinary removal
   warns once per run through the process `slog` logger, with `components`,
   `reason`, and `remedy` attributes naming the components whose ownership
-  the read cannot establish from a stamp; an Argo CD read never warns.
+  the read cannot establish from a stamp or, under the `helm` deployer, AICR's
+  component label; an Argo CD read never warns.
   A removed row carrying `unreadable` or `dual-driver` unproven records
   is left out of the warning, and nothing logs when no other unstamped
   removal remains. Absence of a warning does not establish that AICR
