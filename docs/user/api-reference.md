@@ -744,6 +744,7 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `snapshot` | Snapshot, GPU checkpoint/restore for fast replica startup (not installed by default; added by the opt-in `dynamo-snapshot` mixin) |
 | `sriov-ib-networks` | Per-rail SR-IOV networks for the Network Operator: InfiniBand on GB200, RoCE on Vera Rubin NVL72 (NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants) |
 | `topograph` | Kubernetes-scoped Topograph; writes network-topology node labels for topology-aware Kueue scheduling (`platform=kueue` leaves) |
+| `workload-map` | Opt-in workload status and Pod attribution metrics exporter |
 
 **Examples:**
 
