@@ -345,6 +345,7 @@ install_release_binary() {
                 ;;
         esac
 
+        sudo mkdir -p /usr/local/bin || exit 1
         sudo install -m 0755 "$src" "/usr/local/bin/${binary}" || exit 1
     ) || rc=$?
 

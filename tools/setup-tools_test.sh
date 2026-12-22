@@ -681,7 +681,15 @@ case "${url}" in
     *) if [[ "${out}" == /dev/null ]]; then printf '200'; else printf 'aicr' > "${out}"; fi ;;
 esac
 FAKE
-        printf '#!/usr/bin/env bash\n[[ "$1" == install ]] && cp "$4" "${FAKE_DIR}/installed"\n' > "${scratch}/sudo"
+        # A Mac may have no /usr/local/bin, so the fake sudo installs only after
+        # that directory was made.
+        cat > "${scratch}/sudo" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+    mkdir) echo "$*" > "${FAKE_DIR}/made" ;;
+    install) [[ "$(cat "${FAKE_DIR}/made" 2>/dev/null)" == "mkdir -p /usr/local/bin" ]] && cp "$4" "${FAKE_DIR}/installed" ;;
+esac
+FAKE
         chmod +x "${scratch}/curl" "${scratch}/sudo"
         export PATH="${scratch}:${PATH}" FAKE_DIR="${scratch}"
 
