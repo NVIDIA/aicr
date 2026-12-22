@@ -995,8 +995,12 @@ type envEntry struct {
 // the same name, with no entry from env[i+1] through that one reading
 // $(name) as kubelet expands it, where $$ is an escaped $. A later valueFrom
 // does not shadow, since one that resolves to nothing leaves the earlier value
-// in place.
+// in place. An entry with no name defines no variable, so it shadows nothing
+// and nothing shadows it.
 func envShadowed(env []envEntry, i int) bool {
+	if env[i].Name == "" {
+		return false
+	}
 	read := false
 	readsName := func(name string) string {
 		read = read || name == env[i].Name

@@ -237,6 +237,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/digestform` | Dependency-free form check of a content digest string, against one table of the digest algorithms AICR accepts |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension, and the decode of a stream that must hold one document |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
+| `pkg/yamlalias` | Guard for a recursive walk of a YAML node tree that follows aliases, which refuses an alias cycle and bounds the walk |
 
 ## Community-Standard Deployment Targets
 
