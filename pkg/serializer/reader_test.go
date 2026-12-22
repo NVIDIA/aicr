@@ -1668,6 +1668,14 @@ func TestReader_Strict(t *testing.T) {
 			input:   `{"name":"test","value":1,"typo":true}`,
 			strict:  true,
 			wantErr: true,
+			wantMsg: "failed to decode JSON",
+		},
+		{
+			name:    "strict JSON rejects empty input",
+			format:  FormatJSON,
+			strict:  true,
+			wantErr: true,
+			wantMsg: "failed to decode JSON",
 		},
 		{
 			name:    "strict JSON rejects trailing document",
@@ -1696,6 +1704,14 @@ func TestReader_Strict(t *testing.T) {
 			input:   "name: test\nvalue: 1\ntypo: true\n",
 			strict:  true,
 			wantErr: true,
+			wantMsg: "failed to decode YAML",
+		},
+		{
+			name:    "strict YAML rejects empty input",
+			format:  FormatYAML,
+			strict:  true,
+			wantErr: true,
+			wantMsg: "failed to decode YAML",
 		},
 		{
 			name:    "strict YAML rejects trailing document",

@@ -25,6 +25,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 )
 
@@ -77,26 +78,25 @@ var errNotOneDocument = stderrors.New("an assessment must be one document")
 // decodeDocument decodes data, which must hold exactly one document, into v.
 // strict refuses a field v does not define.
 func decodeDocument(data []byte, isJSON, strict bool, v any) error {
+	var found fileformat.Documents
+	var err error
 	if isJSON {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		if strict {
 			dec.DisallowUnknownFields()
 		}
-		if err := dec.Decode(v); err != nil {
-			return err
-		}
-		if err := dec.Decode(&json.RawMessage{}); !stderrors.Is(err, io.EOF) {
-			return errNotOneDocument
-		}
-		return nil
+		found, err = fileformat.DecodeOne(dec, v, &json.RawMessage{})
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(strict)
+		found, err = fileformat.DecodeOne(dec, v, &yaml.Node{})
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(strict)
-	if err := dec.Decode(v); err != nil {
+	switch found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return err
-	}
-	if err := dec.Decode(&yaml.Node{}); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return errNotOneDocument
+	case fileformat.OneDocument:
 	}
 	return nil
 }

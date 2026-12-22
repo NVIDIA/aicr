@@ -340,15 +340,13 @@ func (r *Reader) Deserialize(v any) error {
 	switch r.format {
 	case FormatJSON:
 		decoder := json.NewDecoder(r.input)
-		if strict {
-			decoder.DisallowUnknownFields()
-		}
 		if !strict {
 			if err := decoder.Decode(v); err != nil {
 				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
 			}
 			return nil
 		}
+		decoder.DisallowUnknownFields()
 		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
 		case fileformat.NoDocument, fileformat.BadDocument:
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
@@ -364,15 +362,13 @@ func (r *Reader) Deserialize(v any) error {
 
 	case FormatYAML:
 		decoder := yaml.NewDecoder(r.input)
-		if strict {
-			decoder.KnownFields(true)
-		}
 		if !strict {
 			if err := decoder.Decode(v); err != nil {
 				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
 			}
 			return nil
 		}
+		decoder.KnownFields(true)
 		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
 		case fileformat.NoDocument, fileformat.BadDocument:
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
