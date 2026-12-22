@@ -37,7 +37,9 @@ type Shape struct {
 	// RootLines is each whole line of text outside any control node. A line
 	// that an action splits is left out, since no single text node holds it.
 	RootLines []string
-	// ControlText is the text of each text node inside a control node.
+	// ControlText is the text of each text node inside a control node. It does
+	// not record which node or branch holds the text, so moving text from one
+	// branch to another leaves the shape unchanged.
 	ControlText []string
 }
 

@@ -565,9 +565,7 @@ func TestDerive(t *testing.T) {
 		cancel()
 		l := &fakeLookup{}
 		_, err := derive(ctx, f.config(l), f.entries, "v0.16.0", "abc", "gcp", "h100", scope)
-		if err == nil {
-			t.Fatal("derive on a canceled context = nil error")
-		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 		if len(l.calls) != 0 {
 			t.Errorf("lookupDigest called %d times after cancellation", len(l.calls))
 		}
@@ -1176,9 +1174,7 @@ func TestRunOutputPaths(t *testing.T) {
 		l := &fakeLookup{}
 		out := filepath.Join(t.TempDir(), "x.yaml")
 		err := runGCP(t, f.config(l), outer, out, false)
-		if err == nil {
-			t.Fatal("run over a nested checkout = nil error")
-		}
+		errorstest.WantError(t, err, errors.ErrCodeConflict, "not in the catalog's checkout")
 		if len(l.calls) != 0 {
 			t.Errorf("lookupDigest called %d times", len(l.calls))
 		}

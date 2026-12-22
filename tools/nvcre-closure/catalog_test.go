@@ -377,6 +377,32 @@ func TestResolveEntryMissingIncludeIsAnError(t *testing.T) {
 	}
 }
 
+func TestResolveEntryScanErrorNamesTheFile(t *testing.T) {
+	t.Parallel()
+
+	const bad = "image: example.invalid/x:v1 # pinned\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"entry", map[string]string{"training/e.yaml": "dependencies:\n" + bad}, "training/e.yaml"},
+		{"nested lib", map[string]string{
+			"training/e.yaml":      "dependencies:\n{{ lib \"deps/outer.yaml\" . }}\n",
+			"_lib/deps/outer.yaml": "{{ lib \"nccl/inner.yaml\" . }}\n",
+			"_lib/nccl/inner.yaml": bad,
+		}, "_lib/nccl/inner.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, err := resolveEntry(writeCatalog(t, tt.files), "training/e", "aws", "h100")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scan catalog file "+tt.want+":")
+		})
+	}
+}
+
 func TestResolveEntrySymlinks(t *testing.T) {
 	t.Parallel()
 
