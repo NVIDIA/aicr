@@ -752,8 +752,8 @@ kept in minimal evidence.
 
 `TypeNodeTopology` is a cluster-wide aggregate: one reading per distinct taint
 and per distinct label across all nodes, plus a `summary` of the counts. The
-`taint` and `label` subtypes carry every reading twice — as `items` (lossless)
-and as the legacy folded `data` map.
+`taint` and `label` subtypes carry every reading twice — as `items` (identity-preserving;
+high-cardinality keys keep only a collapsed summary) and as the legacy folded `data` map.
 
 ```yaml
 type: NodeTopology
@@ -791,6 +791,13 @@ subtypes:
 | `node-list` | data | one of these | node names, sorted and comma-joined, capped by `--max-nodes-per-entry` |
 | `node-list-ref` | data | one of these | the `data` key holding this reading's names |
 | `truncated` | data | yes | whether the cap dropped names from the node list |
+| `collapsed` | data | collapsed items only | `true` on the single summary item for a high-cardinality label key (see below) |
+| `groups` | data | non-collapsed items | comma-separated IDs of the node groups carrying the reading |
+| `id` | group item context | yes | deterministic group ID (`g-<12hex>`, or `g-<64hex>` on a prefix collision) |
+| `nodes` | `group` subtype data | yes | every cluster node name, sorted and comma-joined, once per snapshot |
+| `sample-nodes` | group item data | no | up to 5 sample node names from the group |
+| `node-count` | group item data | yes | total nodes in the group |
+| `group-count` | `summary` data | yes | number of node groups |
 
 An item that omits a required field is rejected.
 
@@ -845,9 +852,13 @@ complete node lists in `data` or assume every label key appears in `label.data`.
 
 ### High-cardinality label collapse and node groups
 
-To keep `NodeTopology` well under Kubernetes' 1 MiB ConfigMap ceiling on typical
-pooled fleets (300–20,000+ nodes where distinct node groups stay small relative
-to node count), the collector applies two mechanisms within `aicr.run/v1`
+To keep `NodeTopology` under Kubernetes' 1 MiB ConfigMap ceiling on typical
+pooled fleets (where distinct node groups stay small relative to node count),
+the collector applies two mechanisms within `aicr.run/v1`. The node range is
+bounded by node-name length, because `group.data.nodes` still grows by about
+one node name plus a separator per node: with long node names (roughly 40
+characters, as on EKS) that one reading uses about 840 KB at 20,000 nodes and
+passes 1 MiB at about 25,000 nodes, even with a single group.
 (note: clusters with many distinct label combinations across many labels per
 node still scale with `groups × labels per node` because each label item lists
 every group that carries it):
@@ -891,10 +902,17 @@ every group that carries it):
 
    `summary.group-count` records the number of groups. Legacy `data` node lists
    are capped at `defaults.TopologyDefaultSampleNodes` (5) when
-   `--max-nodes-per-entry` is unset. **Older-reader compatibility:** older
-   binaries reject any snapshot that contains a collapsed label item (because a
-   collapsed item carries neither `node-list` nor `node-list-ref`, which the
-   older `LabelReadings` decoder rejects for the whole `label` subtype). On
+   `--max-nodes-per-entry` is unset. **Older-reader compatibility:** on a
+   snapshot that contains a collapsed label item, older binaries do not reject
+   the snapshot itself: it still loads, but a collapsed item carries neither
+   `node-list` nor `node-list-ref`, which the older `LabelReadings` decoder
+   rejects for the whole `label` subtype. Only `NodeTopology.gpu-nodes.label`
+   fails closed on that error; fingerprinting logs the error at debug level
+   and continues with no label values, so `aicr recipe --snapshot` can exit 0
+   with different criteria than current binaries derive. Older `aicr validate
+   --cncf-submission` also sees only the capped `data` node lists. Any cluster
+   with more than 64 nodes collapses `kubernetes.io/hostname`, so upgrade
+   every reader before capturing snapshots with this build. On
    snapshots with no collapsed keys, older binaries see `truncated: true` on
    capped lists (>5 nodes) and fail closed, while current binaries decide
    `NodeTopology.gpu-nodes.label` exactly from groups at any cluster size.

@@ -15,6 +15,7 @@
 package diff
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -380,6 +381,18 @@ func TestSnapshots_HydrationResolvesReferences(t *testing.T) {
 }
 
 func groupEncodedSnap(nodeCount int, sampleNodes, groupID, zoneVal string) *snapshotter.Snapshot {
+	s := groupEncodedSnapWithoutData(nodeCount, sampleNodes, groupID, zoneVal)
+	for i := range s.Measurements[0].Subtypes {
+		if s.Measurements[0].Subtypes[i].Name == "group" {
+			s.Measurements[0].Subtypes[i].Data = map[string]measurement.Reading{
+				"nodes": measurement.Str(sampleNodes + ",gpu-04"),
+			}
+		}
+	}
+	return s
+}
+
+func groupEncodedSnapWithoutData(nodeCount int, sampleNodes, groupID, zoneVal string) *snapshotter.Snapshot {
 	return &snapshotter.Snapshot{
 		Measurements: []*measurement.Measurement{{
 			Type: measurement.TypeNodeTopology,
@@ -421,12 +434,21 @@ func groupEncodedSnap(nodeCount int, sampleNodes, groupID, zoneVal string) *snap
 
 func TestSnapshots_GroupDiffIgnoresPerNodeChurnAndDetectsConfigChange(t *testing.T) {
 	base := groupEncodedSnap(10, "gpu-01,gpu-02", "g-111111111111", "us-west-2a")
+	renamed := groupEncodedSnap(10, "gpu-07,gpu-08", "g-111111111111", "us-west-2a")
+	for i := range renamed.Measurements[0].Subtypes {
+		if renamed.Measurements[0].Subtypes[i].Name == "group" {
+			renamed.Measurements[0].Subtypes[i].Data["nodes"] = measurement.Str("gpu-07,gpu-08,gpu-09")
+		}
+	}
+	if res := Snapshots(base, renamed); res.HasDrift() {
+		t.Errorf("renamed sample and group node lists reported label/group drift: %v", paths(res))
+	}
+
 	scaled := groupEncodedSnap(20, "gpu-01,gpu-03", "g-111111111111", "us-west-2a")
 	// Keep summary.node-count aligned to isolate label/group drift check.
 	scaled.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(10)
-
-	if res := Snapshots(base, scaled); res.HasDrift() {
-		t.Errorf("scaling within same group reported label/group drift: %v", paths(res))
+	if res := Snapshots(base, scaled); !res.HasDrift() {
+		t.Error("expected drift when a group's node-count changed")
 	}
 
 	changed := groupEncodedSnap(10, "gpu-01,gpu-02", "g-222222222222", "us-east-1a")
@@ -733,5 +755,237 @@ func TestSnapshots_DataOnlyCollapsedKeyKeepsLiteralFoldedEntry(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("drift paths = %v, want NodeTopology.label.rack.zone", paths(res))
+	}
+}
+
+// twoGroupSnap builds a group-encoded snapshot with two groups whose sizes are
+// a and b. Summary node-count stays a+b so only group-level counts differ.
+func twoGroupSnap(a, b int, nodes string) *snapshotter.Snapshot {
+	label := func(value, group string, n int) measurement.ItemEntry {
+		return measurement.ItemEntry{
+			Context: map[string]string{"key": "zone", "value": value},
+			Data: map[string]measurement.Reading{
+				"node-count": measurement.Int(n), "node-list": measurement.Str("gpu-01"),
+				"truncated": measurement.Bool(true), "groups": measurement.Str(group),
+			},
+		}
+	}
+	group := func(id string, n int) measurement.ItemEntry {
+		return measurement.ItemEntry{
+			Context: map[string]string{"id": id},
+			Data:    map[string]measurement.Reading{"node-count": measurement.Int(n), "sample-nodes": measurement.Str("gpu-01")},
+		}
+	}
+	return &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+		Type: measurement.TypeNodeTopology,
+		Subtypes: []measurement.Subtype{
+			{Name: "summary", Data: map[string]measurement.Reading{
+				"node-count": measurement.Int(a + b), "label-count": measurement.Int(2), "group-count": measurement.Int(2),
+			}},
+			{Name: "label", Data: map[string]measurement.Reading{
+				"zone.us-west-2a": measurement.Str("us-west-2a|gpu-01"),
+				"zone.us-west-2b": measurement.Str("us-west-2b|gpu-01"),
+			}, Items: []measurement.ItemEntry{label("us-west-2a", "g-aaaaaaaaaaaa", a), label("us-west-2b", "g-bbbbbbbbbbbb", b)}},
+			{Name: "group", Data: map[string]measurement.Reading{"nodes": measurement.Str(nodes)},
+				Items: []measurement.ItemEntry{group("g-aaaaaaaaaaaa", a), group("g-bbbbbbbbbbbb", b)}},
+		},
+	}}}
+}
+
+func TestSnapshots_GroupDiffDetectsNodesMovingBetweenGroups(t *testing.T) {
+	t.Parallel()
+
+	before := twoGroupSnap(10, 10, "n1,n2")
+	after := twoGroupSnap(6, 14, "n1,n2")
+	if res := Snapshots(before, after); !res.HasDrift() {
+		t.Error("nodes moving between two existing groups were not reported as drift")
+	}
+	if res := Snapshots(before, twoGroupSnap(10, 10, "n1,n3,n4")); res.HasDrift() {
+		t.Errorf("changed group.data.nodes with unchanged group counts reported drift: %v", paths(res))
+	}
+}
+
+// unevenCollapsedPair returns a pre-group snapshot whose collapsed-to-be
+// hostname key has values carried by 1, 2 and 3 nodes, and the matching
+// group-encoded snapshot.
+func unevenCollapsedPair() (*snapshotter.Snapshot, *snapshotter.Snapshot) {
+	counts := []int{1, 2, 3}
+	oldData := map[string]measurement.Reading{"kubernetes.io/os": measurement.Str("linux|n1,n2,n3,n4,n5,n6")}
+	oldItems := make([]measurement.ItemEntry, 0, 4)
+	oldItems = append(oldItems, measurement.ItemEntry{
+		Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+		Data: map[string]measurement.Reading{
+			"node-count": measurement.Int(6), "node-list-ref": measurement.Str("kubernetes.io/os"), "truncated": measurement.Bool(false),
+		},
+	})
+	node := 0
+	for _, v := range []int{1, 0, 2} {
+		c := counts[v]
+		names := make([]string, 0, c)
+		for range c {
+			node++
+			names = append(names, fmt.Sprintf("n%d", node))
+		}
+		key := fmt.Sprintf("kubernetes.io/hostname.h%d", v)
+		oldData[key] = measurement.Str(fmt.Sprintf("h%d|%s", v, strings.Join(names, ",")))
+		oldItems = append(oldItems, measurement.ItemEntry{
+			Context: map[string]string{"key": "kubernetes.io/hostname", "value": fmt.Sprintf("h%d", v)},
+			Data: map[string]measurement.Reading{
+				"node-count": measurement.Int(c), "node-list-ref": measurement.Str(key), "truncated": measurement.Bool(false),
+			},
+		})
+	}
+	old := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+		Type: measurement.TypeNodeTopology,
+		Subtypes: []measurement.Subtype{
+			{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(6), "label-count": measurement.Int(len(oldItems))}},
+			{Name: "label", Data: oldData, Items: oldItems},
+		},
+	}}}
+	grouped := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+		Type: measurement.TypeNodeTopology,
+		Subtypes: []measurement.Subtype{
+			{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(6), "label-count": measurement.Int(2), "group-count": measurement.Int(1)}},
+			{Name: "label", Data: map[string]measurement.Reading{"kubernetes.io/os": measurement.Str("linux|n1,n2,n3,n4,n5")}, Items: []measurement.ItemEntry{
+				{
+					Context: map[string]string{"key": "kubernetes.io/hostname"},
+					Data: map[string]measurement.Reading{
+						"collapsed": measurement.Bool(true), "node-count": measurement.Int(6),
+						"distinct-values": measurement.Int(3), "min-nodes-per-value": measurement.Int(1),
+						"max-nodes-per-value": measurement.Int(3),
+					},
+				},
+				{
+					Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+					Data: map[string]measurement.Reading{
+						"node-count": measurement.Int(6), "node-list-ref": measurement.Str("kubernetes.io/os"),
+						"truncated": measurement.Bool(true), "groups": measurement.Str("g-1"),
+					},
+				},
+			}},
+			{Name: "group", Data: map[string]measurement.Reading{"nodes": measurement.Str("n1,n2,n3,n4,n5,n6")},
+				Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(6), "sample-nodes": measurement.Str("n1,n2,n3,n4,n5"),
+				}}}},
+		},
+	}}}
+	return old, grouped
+}
+
+func TestSnapshots_MixedGroupUnevenCollapsedCounts(t *testing.T) {
+	t.Parallel()
+
+	for _, viaJSON := range []bool{false, true} {
+		old, grouped := unevenCollapsedPair()
+		if viaJSON {
+			raw, err := json.Marshal(old)
+			if err != nil {
+				t.Fatalf("Marshal() error = %v", err)
+			}
+			old = &snapshotter.Snapshot{}
+			if err := json.Unmarshal(raw, old); err != nil {
+				t.Fatalf("Unmarshal() error = %v", err)
+			}
+			found := false
+			for _, st := range old.Measurements[0].Subtypes {
+				for _, it := range st.Items {
+					if _, ok := it.Data["node-count"].Any().(float64); ok {
+						found = true
+					}
+				}
+			}
+			if !found {
+				t.Fatal("JSON round trip did not yield float64 node-count values")
+			}
+		}
+		if res := Snapshots(old, grouped); res.HasDrift() {
+			t.Errorf("viaJSON=%v: unchanged cluster across pre-group boundary reported drift: %v", viaJSON, paths(res))
+		}
+		if res := Snapshots(grouped, old); res.HasDrift() {
+			t.Errorf("viaJSON=%v: reverse comparison reported drift: %v", viaJSON, paths(res))
+		}
+		// A changed per-value distribution must surface through min/max.
+		for _, st := range grouped.Measurements[0].Subtypes {
+			if st.Name == "label" {
+				st.Items[0].Data["max-nodes-per-value"] = measurement.Int(4)
+			}
+		}
+		if res := Snapshots(old, grouped); !res.HasDrift() {
+			t.Errorf("viaJSON=%v: changed max-nodes-per-value was not reported as drift", viaJSON)
+		}
+	}
+}
+
+func TestSnapshots_DataOnlyCappedVersusCappedReportsDrift(t *testing.T) {
+	t.Parallel()
+
+	dataOnly := topologySnap(map[string]string{"kubernetes.io/os": "linux|a (+4 more)"}, nil, false)
+	dataOnly.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(5)
+	current := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+		Type: measurement.TypeNodeTopology,
+		Subtypes: []measurement.Subtype{
+			{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(6), "label-count": measurement.Int(1), "group-count": measurement.Int(1)}},
+			{Name: "label", Data: map[string]measurement.Reading{"kubernetes.io/os": measurement.Str("linux|a,b,c,d,e (+1 more)")}, Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(6), "node-list-ref": measurement.Str("kubernetes.io/os"),
+					"truncated": measurement.Bool(true), "groups": measurement.Str("g-1"),
+				},
+			}}},
+			{Name: "group", Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(6)}}}},
+		},
+	}}}
+	wantLabelDrift := func(name string, res *Result) {
+		for _, p := range paths(res) {
+			if p == "NodeTopology.label.kubernetes.io/os" {
+				return
+			}
+		}
+		t.Errorf("%s: drift paths = %v, want NodeTopology.label.kubernetes.io/os", name, paths(res))
+	}
+	wantLabelDrift("data-only vs current", Snapshots(dataOnly, current))
+	wantLabelDrift("current vs data-only", Snapshots(current, dataOnly))
+}
+
+func TestSnapshots_CollapsedKeyKeepsLiteralDottedDataKey(t *testing.T) {
+	t.Parallel()
+
+	collapsed := measurement.ItemEntry{
+		Context: map[string]string{"key": "rack.zone"},
+		Data: map[string]measurement.Reading{
+			"collapsed": measurement.Bool(true), "node-count": measurement.Int(65),
+			"distinct-values": measurement.Int(65), "min-nodes-per-value": measurement.Int(1),
+			"max-nodes-per-value": measurement.Int(1),
+		},
+	}
+	build := func(literal string) (*snapshotter.Snapshot, *snapshotter.Snapshot) {
+		oldData := map[string]string{"rack.zone.x": "x|n1"}
+		for i := range 65 {
+			v := fmt.Sprintf("v%02d", i)
+			oldData["rack.zone."+v] = v + "|n1"
+		}
+		old := topologySnap(oldData, nil, false)
+		newSnap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{"node-count": measurement.Int(2), "label-count": measurement.Int(2), "group-count": measurement.Int(1)}},
+				{Name: "label", Data: map[string]measurement.Reading{"rack.zone.x": measurement.Str(literal + "|n1")}, Items: []measurement.ItemEntry{
+					collapsed,
+					{Context: map[string]string{"key": "rack.zone.x", "value": literal}, Data: map[string]measurement.Reading{
+						"node-count": measurement.Int(1), "node-list": measurement.Str("n1"), "truncated": measurement.Bool(false), "groups": measurement.Str("g-1"),
+					}},
+				}},
+				{Name: "group", Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}}}},
+			},
+		}}}
+		return old, newSnap
+	}
+	old, same := build("x")
+	if res := Snapshots(old, same); res.HasDrift() {
+		t.Errorf("unchanged literal rack.zone.x reported drift: %v", paths(res))
+	}
+	old, changed := build("y")
+	if res := Snapshots(old, changed); !res.HasDrift() {
+		t.Error("changed literal rack.zone.x was skipped while rack.zone was collapsed")
 	}
 }

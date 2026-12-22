@@ -318,7 +318,7 @@ func alignMeasurement(
 		st := &out.Subtypes[i]
 		if bothHaveGroups && st.Name == topologyGroupSubtype {
 			st.Data = nil
-			st.Items = stripGroupCountAndSamples(st.Items)
+			st.Items = stripGroupSamples(st.Items)
 			continue
 		}
 		p, ok := plan[st.Name]
@@ -430,15 +430,21 @@ func stripPerNodeFields(items []measurement.ItemEntry) []measurement.ItemEntry {
 	return out
 }
 
-// stripGroupCountAndSamples reduces group subtype items to their group ID
-// context so scaling nodes within an unchanged group is not reported as drift.
-func stripGroupCountAndSamples(items []measurement.ItemEntry) []measurement.ItemEntry {
+// stripGroupSamples reduces group subtype items to their group ID and
+// node-count, dropping only sample-nodes. Keeping node-count means nodes
+// moving between existing groups are reported as drift, while a renamed or
+// reordered sample list is not.
+func stripGroupSamples(items []measurement.ItemEntry) []measurement.ItemEntry {
 	if len(items) == 0 {
 		return items
 	}
 	out := make([]measurement.ItemEntry, len(items))
 	for i, item := range items {
-		out[i] = measurement.ItemEntry{Context: item.Context}
+		data := make(map[string]measurement.Reading, 1)
+		if v, ok := item.Data["node-count"]; ok {
+			data["node-count"] = v
+		}
+		out[i] = measurement.ItemEntry{Context: item.Context, Data: data}
 	}
 	return out
 }

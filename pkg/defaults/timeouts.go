@@ -80,9 +80,12 @@ const (
 	// TopologyDefaultSampleNodes is the default cap on rendered node names per
 	// topology reading (in the legacy data map and inline node lists) and per
 	// node group (in group.sample-nodes) when --max-nodes-per-entry is unset.
-	// Keeps default snapshots well under ConfigMapMaxBytes on typical pooled
+	// Keeps default snapshots under ConfigMapMaxBytes on typical pooled
 	// fleets where distinct node groups stay small, while preserving full node
-	// lists on small clusters. Clusters with many distinct label combinations
+	// lists on small clusters. group.data.nodes still grows by about one node
+	// name plus a separator per node, so with long node names (about 40
+	// characters) it uses about 840 KB at 20,000 nodes. Clusters with many
+	// distinct label combinations
 	// across many labels per node still grow with (groups × labels per node).
 	TopologyDefaultSampleNodes = 5
 )

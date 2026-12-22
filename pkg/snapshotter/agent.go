@@ -137,7 +137,7 @@ type AgentConfig struct {
 	// When set, the snapshot output will be processed through this template.
 	TemplatePath string
 
-	// MaxNodesPerEntry limits node names per topology entry (0 = unlimited).
+	// MaxNodesPerEntry limits node names per topology entry (0 = default cap of 5).
 	MaxNodesPerEntry int
 
 	// OS is the recipe OS criteria value (e.g., "ubuntu", "talos"). Drives

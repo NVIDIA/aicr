@@ -129,7 +129,7 @@ type Config struct {
 	Privileged       bool   // If true, run with privileged security context (required for GPU/SystemD collectors)
 	RequireGPU       bool   // If true and Privileged, request nvidia.com/gpu resource (required for CDI environments)
 	RuntimeClassName string // If set, use this runtimeClassName on the pod and inject NVIDIA_VISIBLE_DEVICES=all (alternative to RequireGPU)
-	MaxNodesPerEntry int    // Max node names per topology entry (0 = unlimited)
+	MaxNodesPerEntry int    // Max node names per topology entry (0 = default cap of 5)
 	OS               string // Recipe OS criteria value. When set to oskind.Talos, systemd hostPath mounts are skipped and the in-pod agent uses the Talos service backend.
 
 	// ClusterConfigPath, when set, forwards to the in-pod network
