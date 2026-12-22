@@ -352,6 +352,7 @@ echo "Go toolchain target: read from .go-version, never .settings.yaml, fails cl
 #   replaced       another writer changes the setting before that check fails
 #   no-restore     that check fails and the previous setting cannot be put back
 #   unreadable     that check fails and the setting can no longer be read
+#   no-setting-read, no-goenv-read  the setting, or the path of the Go config, cannot be read at all
 run_install_pinned_go() {
     local scratch="$1" mode="$2" answer="$3"
     (
@@ -365,6 +366,7 @@ setting=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
 selected="${GOTOOLCHAIN:-${setting}}"
 case "$*" in
     "env GOTOOLCHAIN")
+        [[ "${STUB_GO_MODE}" != "no-setting-read" ]] || exit 1
         [[ "${STUB_GO_MODE}" != "unreadable" || "${setting}" != go9.8.2* ]] || exit 1
         echo "${GOTOOLCHAIN:-${setting:-auto}}"
         exit 0
@@ -385,6 +387,7 @@ if [[ "${selected}" == go* ]]; then
 fi
 case "$*" in
     "env GOENV")
+        [[ "${STUB_GO_MODE}" != "no-goenv-read" ]] || exit 1
         echo "${GOENV}"
         ;;
     "env -u GOTOOLCHAIN")
@@ -420,8 +423,10 @@ STUB
         PATH="${scratch}:${PATH}"
         export GOENV="${scratch}/goenv" STUB_GO_MODE="${mode}" STUB_INSTALLER_PID="${BASHPID}"
         # The caller's own GOTOOLCHAIN, as make exports one. The install has to
-        # read and write past it, and set the pin itself for the download.
-        export GOTOOLCHAIN="go9.8.1"
+        # read and write past it, and set the pin itself for the download. An
+        # empty CALLER_GOTOOLCHAIN runs the install with none, as a terminal does.
+        export GOTOOLCHAIN="${CALLER_GOTOOLCHAIN-go9.8.1}"
+        [[ -n "${GOTOOLCHAIN}" ]] || unset GOTOOLCHAIN
         AUTO_MODE="false"
 
         rc=0
@@ -473,6 +478,10 @@ check_install_pinned_go "of a toolchain that does not run" unusable "GOTOOLCHAIN
     "could not be installed"
 check_install_pinned_go "of a toolchain that does not run, with no setting" unusable "" y 1 "" \
     "could not be installed"
+# With no GOTOOLCHAIN from the caller, a restore that did not force the local
+# toolchain would run on the setting it is removing.
+CALLER_GOTOOLCHAIN="" check_install_pinned_go "of a toolchain that does not run, with no setting, from a terminal" \
+    unusable "" y 1 "" "could not be installed"
 for signal in HUP INT TERM; do
     check_install_pinned_go "interrupted by ${signal} after the write" "signal-${signal}" \
         "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
@@ -490,6 +499,10 @@ check_install_pinned_go "whose missing setting cannot be put back" no-restore ""
     "(go9.8.2+auto) names a Go that does not run"
 check_install_pinned_go "whose setting cannot be read back" unreadable "GOTOOLCHAIN=local" y 1 \
     "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting"
+check_install_pinned_go "whose setting cannot be read" no-setting-read "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=local" "Could not read the current GOTOOLCHAIN setting"
+check_install_pinned_go "whose Go config path cannot be read" no-goenv-read "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=local" "Could not read the current GOTOOLCHAIN setting"
 check_install_pinned_go "declined at the prompt" ok "" n 0 "" "sets ${go_pin_setting}+auto for your user"
 # Calling install_pinned_go directly proves nothing if setup-tools stops calling it.
 if ! grep -qE '^[[:space:]]+install_pinned_go "\$\{GO_VERSION\}" \|\| exit 1$' "${SETUP_TOOLS}"; then
