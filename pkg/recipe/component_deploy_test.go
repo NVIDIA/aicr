@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,32 @@ var componentDeployCases = []struct {
 		wantErr: `deploy.crdGroups entry "Example.com" must be a unique lowercase DNS subdomain with at least one dot`},
 	{name: "duplicate group", deploy: ComponentDeployConfig{CRDGroups: []string{"example.com", "example.com"}},
 		wantErr: `deploy.crdGroups entry "example.com" must be a unique lowercase DNS subdomain with at least one dot`},
+	{name: "readiness reads",
+		deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+			{Group: "example.com", Resources: []string{"widgets", "gadgets"}},
+			{Group: "scheduling.example.io", Resources: []string{"queues"}},
+		}}},
+	{name: "readiness read of a built-in group", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "apps", Resources: []string{"deployments"}}}},
+		wantErr: `deploy.readinessReads group "apps" must be a unique lowercase DNS subdomain with at least one dot`},
+	{name: "readiness read of the core group", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "", Resources: []string{"secrets"}}}},
+		wantErr: `deploy.readinessReads group "" must be a unique lowercase DNS subdomain with at least one dot`},
+	{name: "readiness read group twice", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "example.com", Resources: []string{"widgets"}}, {Group: "example.com", Resources: []string{"gadgets"}}}},
+		wantErr: `deploy.readinessReads group "example.com" must be a unique lowercase DNS subdomain with at least one dot`},
+	{name: "readiness read without resources", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "example.com"}}},
+		wantErr: `deploy.readinessReads group "example.com" must name at least one resource`},
+	{name: "readiness read of every resource", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "example.com", Resources: []string{"*"}}}},
+		wantErr: `deploy.readinessReads resource "*" of group "example.com" must be a unique lowercase resource name`},
+	{name: "readiness read of a subresource", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "example.com", Resources: []string{"widgets/status"}}}},
+		wantErr: `deploy.readinessReads resource "widgets/status" of group "example.com" must be a unique lowercase resource name`},
+	{name: "readiness read resource twice", deploy: ComponentDeployConfig{ReadinessReads: []ReadinessRead{
+		{Group: "example.com", Resources: []string{"widgets", "widgets"}}}},
+		wantErr: `deploy.readinessReads resource "widgets" of group "example.com" must be a unique lowercase resource name`},
 }
 
 func TestComponentRegistryValidate_Deploy(t *testing.T) {
@@ -115,7 +142,8 @@ func TestLoadRegistry_Deploy(t *testing.T) {
 			}
 			got := registry.Get("example-operator").Deploy
 			if got.Timeout != tt.deploy.Timeout || got.MaxRetries != tt.deploy.MaxRetries ||
-				!slices.Equal(got.CRDGroups, tt.deploy.CRDGroups) || got.Waits() != tt.deploy.Waits() {
+				!slices.Equal(got.CRDGroups, tt.deploy.CRDGroups) || got.Waits() != tt.deploy.Waits() ||
+				!reflect.DeepEqual(got.ReadinessReads, tt.deploy.ReadinessReads) {
 
 				t.Errorf("loaded deploy = %+v, want %+v", got, tt.deploy)
 			}

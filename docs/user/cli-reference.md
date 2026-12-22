@@ -2944,7 +2944,7 @@ The `--system-node-selector` and `--system-node-toleration` values are checked a
 
 The gate evaluates the test **in-process**: it reads cluster state through its own ServiceAccount and applies the assertions itself, using the same executor `aicr validate --phase deployment` uses. The image ships no Chainsaw binary.
 
-Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued.
+Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued. The ClusterRole holds a fixed set of base rules plus the API groups the component's registry entry declares in `deploy.readinessReads`, and the bundle fails if the test reads a group neither covers ([Adding a Component Readiness Gate](../integrator/recipe-development.md#adding-a-component-readiness-gate)).
 
 ```bash
 # Deploy and block on each component's readiness gate (helm)

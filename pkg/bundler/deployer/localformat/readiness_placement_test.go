@@ -141,7 +141,7 @@ func TestReadinessGate_PlacementFromInstallTimeValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FromValues: %v", err)
 			}
-			gate, err := gatemanifest.Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:dev", []byte(gateTestYAML), config.DeployerHelm, placement)
+			gate, err := gatemanifest.Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:dev", []byte(gateTestYAML), config.DeployerHelm, placement, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -230,7 +230,7 @@ func TestReadinessGate_ArgoCDJobRevisionFromValues(t *testing.T) {
 	}
 	writeGate := func(t *testing.T, component, image, payload string) string {
 		t.Helper()
-		gate, err := gatemanifest.Render(component, image, []byte(payload), config.DeployerArgoCDHelm, placement)
+		gate, err := gatemanifest.Render(component, image, []byte(payload), config.DeployerArgoCDHelm, placement, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
