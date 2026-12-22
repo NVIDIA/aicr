@@ -29,8 +29,8 @@ The catalog lists the driver version that the default chart render carries. Vers
 <!-- BEGIN AICR-BOM -->
 ## Summary
 
-- Components: **65**
-- Unique images: **205**
+- Components: **66**
+- Unique images: **207**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -106,6 +106,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | snapshot | helm | snapshot | 0.2.0 | 4 |
 | sriov-ib-networks | manifest | — | — | 0 |
 | topograph | helm | topograph/topograph | 1.3.0 | 1 |
+| workload-map | helm | karta | 0.4.1 | 2 |
 
 ## Version variants
 
@@ -536,6 +537,11 @@ _No images extracted._
 ### topograph
 
 - `nvcr.io/nvidia/topograph/topograph:v1.3.0`
+
+### workload-map
+
+- `ghcr.io/dsx-ai-factory/workload-map/dsx-workload-exporter:0.4.1`
+- `registry.k8s.io/kubectl:v1.34.0`
 
 ### kubeflow-trainer@2.2.1 (variant)
 

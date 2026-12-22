@@ -89,6 +89,7 @@ func init() {
 	registerCheck("CheckNVSentinelMongoDBCoherent", CheckNVSentinelMongoDBCoherent)
 	registerCheck("CheckNVSentinelDatastorePrerequisites", CheckNVSentinelDatastorePrerequisites)
 	registerCheck("CheckNKTPExportersHaveBackend", CheckNKTPExportersHaveBackend)
+	registerCheck("CheckWorkloadMapKartaOwnership", CheckWorkloadMapKartaOwnership)
 	registerCheck("CheckSnapshotSharedStorageClass", CheckSnapshotSharedStorageClass)
 }
 
