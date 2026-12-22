@@ -337,27 +337,28 @@ fi
 echo "Go toolchain target: read from .go-version, never .settings.yaml, fails closed on missing, empty, X.Y or malformed, probed with make's GOTOOLCHAIN unset, matched exactly"
 
 # install_pinned_go writes a per-user Go setting. One that names a toolchain Go
-# cannot download fails every go command the user runs, so every way out of a
-# failed install has to put the previous setting back, and say so when that
-# setting does not run either.
+# cannot download fails every go command the user runs, so the download comes
+# before the write, and a failure after the write puts the previous setting
+# back unless someone else has changed it since.
 #
 # The go stub keeps GOTOOLCHAIN in the GOENV file, as `go env -w` does. Like
 # Go, it runs `env GOTOOLCHAIN` and `env -w GOTOOLCHAIN=` itself and every
-# other command on the toolchain GOTOOLCHAIN names. Mode "stuck" cannot
-# download a toolchain, mode "read-only" cannot write the file, and a mode
-# such as "signal-TERM" sends that signal to the installer during `go version`.
+# other command on the toolchain GOTOOLCHAIN names. Its modes:
+#   stuck          no toolchain can be downloaded
+#   kill-download  the installer is killed during the download
+#   read-only      the file cannot be written
+#   unusable       the downloaded toolchain does not run once the setting names it
+#   signal-<NAME>  the installer gets that signal during the check after the write
+#   replaced       another writer changes the setting before that check fails
+#   no-restore     that check fails and the previous setting cannot be written back
 run_install_pinned_go() {
-    local mode="$1" setting="$2" answer="$3"
+    local scratch="$1" mode="$2" answer="$3"
     (
         export SETUP_TOOLS_SOURCE_ONLY="true"
         # shellcheck source=tools/setup-tools
         source "${SETUP_TOOLS}"
 
-        scratch=$(mktemp -d)
-        export GOENV="${scratch}/goenv"
-        trap 'echo "SETTING=[$(tr -d "\n" < "${GOENV}")]"; rm -rf "${scratch}"' EXIT
-        mkdir "${scratch}/bin"
-        cat > "${scratch}/bin/go" << 'STUB'
+        cat > "${scratch}/go" << 'STUB'
 #!/usr/bin/env bash
 setting=$(sed -n 's/^GOTOOLCHAIN=//p' "${GOENV}")
 selected="${GOTOOLCHAIN:-${setting}}"
@@ -368,13 +369,16 @@ case "$*" in
         ;;
     "env -w GOTOOLCHAIN="*)
         [[ "${STUB_GO_MODE}" != "read-only" ]] || exit 1
+        [[ "${STUB_GO_MODE}" != "no-restore" || "$3" == GOTOOLCHAIN=go9.8.2* ]] || exit 1
         echo "$3" > "${GOENV}"
         exit 0
         ;;
 esac
-if [[ "${STUB_GO_MODE}" == "stuck" && "${selected}" == go* ]]; then
-    echo "go: download ${selected}: toolchain not available" >&2
-    exit 1
+if [[ "${selected}" == go* ]]; then
+    if [[ "${STUB_GO_MODE}" == "stuck" || ("${STUB_GO_MODE}" == "unusable" && -z "${GOTOOLCHAIN:-}") ]]; then
+        echo "go: download ${selected}: toolchain not available" >&2
+        exit 1
+    fi
 fi
 case "$*" in
     "env GOENV")
@@ -384,8 +388,19 @@ case "$*" in
         : > "${GOENV}"
         ;;
     "version")
-        if [[ "${STUB_GO_MODE}" == signal-* ]]; then
-            kill -"${STUB_GO_MODE#signal-}" "${STUB_INSTALLER_PID}"
+        if [[ -n "${GOTOOLCHAIN:-}" ]]; then
+            # The download, which the installer runs with GOTOOLCHAIN set.
+            [[ "${STUB_GO_MODE}" != "kill-download" ]] || kill -KILL "${STUB_INSTALLER_PID}"
+        else
+            # The check after the write.
+            case "${STUB_GO_MODE}" in
+                signal-*) kill -"${STUB_GO_MODE#signal-}" "${STUB_INSTALLER_PID}" ;;
+                replaced)
+                    [[ "${setting}" != go9.8.2* ]] || echo "GOTOOLCHAIN=go9.9.9" > "${GOENV}"
+                    selected=""
+                    ;;
+                no-restore) selected="" ;;
+            esac
         fi
         if [[ "${selected}" == go* ]]; then
             echo "go version ${selected%+auto} linux/amd64"
@@ -398,10 +413,9 @@ case "$*" in
         ;;
 esac
 STUB
-        chmod +x "${scratch}/bin/go"
-        PATH="${scratch}/bin:${PATH}"
-        printf '%s' "${setting:+${setting}$'\n'}" > "${GOENV}"
-        export STUB_GO_MODE="${mode}" STUB_INSTALLER_PID="${BASHPID}"
+        chmod +x "${scratch}/go"
+        PATH="${scratch}:${PATH}"
+        export GOENV="${scratch}/goenv" STUB_GO_MODE="${mode}" STUB_INSTALLER_PID="${BASHPID}"
         # make exports the pin, so the install has to read and write past it.
         export GOTOOLCHAIN="go9.8.2"
         AUTO_MODE="false"
@@ -414,12 +428,18 @@ STUB
 
 check_install_pinned_go() {
     local name="$1" mode="$2" setting="$3" answer="$4" want_rc="$5" want_setting="$6" want_text="${7:-}"
-    local output rc=0
+    local scratch output got_setting rc=0
 
-    output=$(run_install_pinned_go "${mode}" "${setting}" "${answer}") || rc=1
-    if [[ "${rc}" != "${want_rc}" ]] || ! grep -qxF "SETTING=[${want_setting}]" <<< "${output}" ||
+    scratch=$(mktemp -d)
+    printf '%s' "${setting:+${setting}$'\n'}" > "${scratch}/goenv"
+    # The redirect keeps bash's notice about a killed installer out of the output.
+    output=$(run_install_pinned_go "${scratch}" "${mode}" "${answer}" 2> /dev/null) || rc=1
+    got_setting=$(tr -d '\n' < "${scratch}/goenv")
+    rm -rf "${scratch}"
+    if [[ "${rc}" != "${want_rc}" || "${got_setting}" != "${want_setting}" ]] ||
         ! grep -qF -- "${want_text}" <<< "${output}"; then
         echo "FAIL: install_pinned_go ${name}: want rc=${want_rc}, setting '${want_setting}', text '${want_text}'" >&2
+        echo "got rc=${rc}, setting '${got_setting}'" >&2
         echo "${output}" >&2
         exit 1
     fi
@@ -434,24 +454,33 @@ for no_switch in local path go9.8.0 go9.8.0+path; do
     check_install_pinned_go "over ${no_switch}" ok "GOTOOLCHAIN=${no_switch}" y 0 \
         "${go_pin_setting}" "run 'go env -w GOTOOLCHAIN=${no_switch}'"
 done
-check_install_pinned_go "of a toolchain that never runs" stuck "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
+check_install_pinned_go "of a toolchain that cannot be downloaded" stuck "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
     "could not be installed"
-check_install_pinned_go "of a toolchain that never runs, with no setting" stuck "" y 1 "" \
+check_install_pinned_go "of a toolchain that cannot be downloaded, with no setting" stuck "" y 1 "" \
     "could not be installed"
 check_install_pinned_go "over a setting that does not run either" stuck "GOTOOLCHAIN=go9.7.0" y 1 \
     "GOTOOLCHAIN=go9.7.0" "(go9.7.0) names a Go that does not run. Remove it with 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
+check_install_pinned_go "killed during the download" kill-download "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
 check_install_pinned_go "with a Go config that cannot be written" read-only "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
+check_install_pinned_go "of a toolchain that does not run" unusable "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
+    "could not be installed"
+check_install_pinned_go "of a toolchain that does not run, with no setting" unusable "" y 1 "" \
+    "could not be installed"
 for signal in HUP INT TERM; do
-    check_install_pinned_go "interrupted by ${signal} during the download" "signal-${signal}" \
+    check_install_pinned_go "interrupted by ${signal} after the write" "signal-${signal}" \
         "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
 done
+check_install_pinned_go "whose setting another writer replaced" replaced "GOTOOLCHAIN=local" y 1 \
+    "GOTOOLCHAIN=go9.9.9"
+check_install_pinned_go "whose previous setting cannot be written back" no-restore "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "Could not put back your previous GOTOOLCHAIN setting. It is still go9.8.2"
 check_install_pinned_go "declined at the prompt" ok "" n 0 "" "sets ${go_pin_setting}+auto for your user"
 # Calling install_pinned_go directly proves nothing if setup-tools stops calling it.
 if ! grep -qE '^[[:space:]]+install_pinned_go "\$\{GO_VERSION\}" \|\| exit 1$' "${SETUP_TOOLS}"; then
     echo "FAIL: setup-tools no longer installs the pinned Go with install_pinned_go, or no longer exits when it fails" >&2
     exit 1
 fi
-echo "Pinned Go: writes the per-user setting, keeps a no-switch choice, restores the previous setting on failure or a signal, names a previous setting that does not run, writes nothing when declined"
+echo "Pinned Go: downloads before it writes the per-user setting, keeps a no-switch choice, restores the previous setting on failure or a signal unless another writer changed it, names a setting that does not run, writes nothing when declined"
 
 # --- checksum verification core (#2666) ------------------------------------
 # verify_digest is the single comparison every binary install passes through

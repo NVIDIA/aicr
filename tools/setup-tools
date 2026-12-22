@@ -407,27 +407,30 @@ install_pinned_oras() {
 }
 
 # restore_go_toolchain puts back the GOTOOLCHAIN setting that install_pinned_go
-# replaced. had_setting says whether the user's Go config held one. Go runs
-# each command below on the local toolchain, so it works while the setting
-# names a toolchain Go cannot download. A plain `go env -u GOTOOLCHAIN` would
-# try that download first.
+# replaced with $1. had_setting says whether the user's Go config held one. A
+# setting that no longer holds $1 was changed by another run or by the user,
+# and is left as it is. Go runs each command below on the local toolchain, so
+# it works while the setting names a toolchain Go cannot download. A plain
+# `go env -u GOTOOLCHAIN` would try that download first.
 restore_go_toolchain() {
-    local previous="$1" had_setting="$2"
+    local written="$1" previous="$2" had_setting="$3"
 
+    [[ "$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)" == "${written}" ]] || return 0
     if [[ "${had_setting}" == "true" ]]; then
-        env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous}" || true
+        env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${previous}" && return 0
     else
-        GOTOOLCHAIN=local go env -u GOTOOLCHAIN || true
+        GOTOOLCHAIN=local go env -u GOTOOLCHAIN && return 0
     fi
+    log_error "Could not put back your previous GOTOOLCHAIN setting. It is still ${written}"
 }
 
-# install_pinned_go makes the Go version in $1 the Go this user runs. It writes
-# the per-user GOTOOLCHAIN setting, and Go downloads the toolchain that setting
-# names the next time it runs. A setting that names a toolchain Go cannot
-# download fails every go command the user runs, so the previous setting is put
-# back when the install fails or is interrupted. It asks first unless AUTO_MODE
-# is set, and returns 0 with nothing written when the user declines. It returns
-# non-zero when the install fails.
+# install_pinned_go makes the Go version in $1 the Go this user runs. Go
+# downloads that toolchain first, with the user's setting untouched, so a
+# download that fails or is interrupted changes nothing. Only then is the
+# per-user GOTOOLCHAIN setting written, and it is put back if the Go that runs
+# is still not $1. It asks first unless AUTO_MODE is set, and returns 0 with
+# nothing written when the user declines. It returns non-zero when the install
+# fails.
 install_pinned_go() {
     local version="$1" previous goenv had_setting="false" selection undo installed="unknown"
 
@@ -450,20 +453,23 @@ install_pinned_go() {
     log_info "Installing Go ${version}. This sets GOTOOLCHAIN=${selection} for your user with 'go env -w', and every Go command you run then uses it."
     prompt_continue || return 0
 
-    trap 'restore_go_toolchain "${previous}" "${had_setting}"; exit 1' HUP INT TERM
-    if env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${selection}"; then
-        installed=$(installed_go_version || echo "unknown")
+    if GOTOOLCHAIN="go${version}" go version > /dev/null; then
+        trap 'restore_go_toolchain "${selection}" "${previous}" "${had_setting}"; exit 1' HUP INT TERM
+        if env -u GOTOOLCHAIN go env -w "GOTOOLCHAIN=${selection}"; then
+            installed=$(installed_go_version || echo "unknown")
+        fi
+        if [[ "${installed}" != "${version}" ]]; then
+            restore_go_toolchain "${selection}" "${previous}" "${had_setting}"
+        fi
+        trap - HUP INT TERM
     fi
     if [[ "${installed}" != "${version}" ]]; then
-        restore_go_toolchain "${previous}" "${had_setting}"
-        trap - HUP INT TERM
         log_error "Go ${version} could not be installed (go reports ${installed}). Install it from https://go.dev/dl/"
         if ! installed_go_version > /dev/null 2>&1; then
             log_error "Your GOTOOLCHAIN setting (${previous}) names a Go that does not run. Remove it with 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
         fi
         return 1
     fi
-    trap - HUP INT TERM
     log_success "Go ${version} installed. To go back to the previous setting, run '${undo}'"
 }
 
