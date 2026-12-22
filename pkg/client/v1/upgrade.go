@@ -145,8 +145,8 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 //
 // A Helm-sourced cluster read also logs one warning per run through the
 // process logger, naming the removed components whose ownership it cannot
-// establish from a stamp, with `components`, `reason`, and `remedy`
-// attributes. A removed row carrying `unreadable` or `dual-driver`
+// establish from a stamp or AICR's component label, with `components`,
+// `reason`, and `remedy` attributes. A removed row carrying `unreadable` or `dual-driver`
 // unproven records is left out of the warning, and nothing logs when no
 // other unstamped removal remains. Absence of a warning does not
 // establish that AICR installed the release either. The report carries
@@ -275,10 +275,10 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	var predecessorUnproven map[string][]upgrade.ReportUnproven
 	if fromCluster {
 		// Name the removals whose ownership this read cannot establish;
-		// see warnUnattributedRemovals and inventory.Result.Stamped.
-		// Nothing is suppressed.
+		// see warnUnattributedRemovals, inventory.Result.Stamped and
+		// inventory.Result.Owned. Nothing is suppressed.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
-		warnUnattributedRemovals(results, cluster.stamped, cluster.unproven, helmSourced)
+		warnUnattributedRemovals(results, cluster.stamped, cluster.owned, cluster.unproven, helmSourced)
 		predecessorUnproven = carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
@@ -314,7 +314,9 @@ type clusterRead struct {
 	versions map[string]string
 	// stamped is the read's stamp provenance, carried through untouched:
 	// warnUnattributedRemovals spends it, reportSourceFrom does not.
-	stamped           map[string]bool
+	stamped map[string]bool
+	// owned is the read's component-label ownership, spent the same way.
+	owned             map[string]bool
 	source            *upgrade.ReportSource
 	unproven          map[string][]upgrade.ReportUnproven
 	passedOverStamped map[string][]upgrade.ReportPassedOver
@@ -353,6 +355,7 @@ func (c *Client) clusterVersions(ctx context.Context, dp recipe.DataProvider, re
 	return clusterRead{
 		versions: result.Versions,
 		stamped:  result.Stamped,
+		owned:    result.Owned,
 		// Matched is the read count: it accounts for what the read
 		// resolved, including records the warning names as unattributed.
 		source: reportSourceFrom(result.Source, k8sclient.ResolveKubeconfigPath(req.Kubeconfig),
@@ -513,21 +516,23 @@ var announceUnattributedRemovals = func(components []string) {
 //
 // The named set is the decision this function owns: rows from a
 // Helm-sourced read (helmSourced) whose component is absent from
-// stamped, where stamped is inventory.Result.Stamped. Rows carrying
-// unproven records are left out, since that diagnostic already explains
-// the row; a passed-over stamp in PassedOverStamped does not settle
-// ownership, so a row whose only diagnostic is a passed-over stamp is
-// still named. Stamped rows are not named, and silence on them is not
-// verified ownership: see inventory.Result.Stamped for what a stamp
-// does and does not establish. An Argo CD read passes helmSourced
-// false and never warns.
+// stamped and owned, where stamped is inventory.Result.Stamped and
+// owned is inventory.Result.Owned, the component label AICR's installer
+// sets on the release storage object. Rows carrying unproven records are
+// left out, since that diagnostic already explains the row; a passed-over
+// stamp in PassedOverStamped does not settle ownership, so a row whose
+// only diagnostic is a passed-over stamp is still named. Stamped or
+// owned rows are not named, and silence on them is not verified
+// ownership: see inventory.Result.Stamped for what a stamp does and
+// does not establish, and inventory.Result.Owned for the label's same
+// caveat. An Argo CD read passes helmSourced false and never warns.
 //
 // The set is defined against matched results, never the from table: a
 // declared replacement has already joined its predecessor during
 // matching, so no removed row exists for a joined predecessor. Version
 // and replaced rows are never named, and artifact comparisons never
 // reach this function.
-func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[string]bool,
+func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped, owned map[string]bool,
 	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
 	if !helmSourced {
@@ -535,7 +540,7 @@ func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped map[str
 	}
 	var names []string
 	for _, r := range results {
-		if r.Change != upgrade.ChangeRemoved || stamped[r.Component] {
+		if r.Change != upgrade.ChangeRemoved || stamped[r.Component] || owned[r.Component] {
 			continue
 		}
 		if len(unproven[r.Component]) == 0 {

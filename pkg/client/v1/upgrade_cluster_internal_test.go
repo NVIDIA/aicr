@@ -754,9 +754,11 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 }
 
 // TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
-// unstamped ordinary removals are named once per run, rows themselves are
-// untouched, and the silent cases are a stamped-only run, an Argo CD read
-// (helmSourced false), and a row carrying an unproven diagnostic. Not
+// unattributed ordinary removals are named once per run, rows themselves
+// are untouched, and the silent cases are a stamped-only run, a run whose
+// removals carry AICR's component label, an Argo CD read (helmSourced
+// false), and a row carrying an unproven diagnostic. A label recorded for
+// a different component does not silence the warned one. Not
 // parallel: it swaps the package-level warning hook, which parallel tests
 // would race, so subtests stay sequential and each resets the captured
 // announcements.
@@ -779,6 +781,7 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	tests := []struct {
 		name        string
 		results     []upgrade.ComponentResult
+		owned       map[string]bool
 		unproven    map[string][]upgrade.ReportUnproven
 		helmSourced bool
 		want        []string
@@ -836,13 +839,26 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 			results:     removed[1:],
 			helmSourced: true,
 		},
+		{
+			name:        "silent when the removal carries AICR's component label",
+			results:     removed,
+			owned:       map[string]bool{"synthetic-foreign": true},
+			helmSourced: true,
+		},
+		{
+			name:        "a label recorded for another component does not silence the warned one",
+			results:     removed,
+			owned:       map[string]bool{"synthetic-retired": true},
+			helmSourced: true,
+			want:        []string{"synthetic-foreign"},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			announced = nil
 			before := slices.Clone(tt.results)
-			warnUnattributedRemovals(tt.results, stamped, tt.unproven, tt.helmSourced)
+			warnUnattributedRemovals(tt.results, stamped, tt.owned, tt.unproven, tt.helmSourced)
 			if !reflect.DeepEqual(tt.results, before) {
 				t.Fatalf("results = %+v, want rows reported unchanged (%+v)", tt.results, before)
 			}
@@ -875,7 +891,7 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
 		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
 	}
-	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, true)
+	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, nil, true)
 
 	var records []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
