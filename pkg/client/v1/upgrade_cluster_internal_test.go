@@ -1034,6 +1034,34 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			want: []string{"synthetic-foreign"},
 		},
 		{
+			// Only helm spends the label: under helmfile the stamp remains
+			// the only signal, so a label on the record does not silence
+			// the warning.
+			name:     "helmfile ignores the component label",
+			deployer: "helmfile",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+				},
+				Owned:  map[string]bool{"synthetic-foreign": true},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "helm honors the component label",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+				},
+				Owned:  map[string]bool{"synthetic-foreign": true},
+				Source: distinctSourceInfo(),
+			},
+		},
+		{
 			name:     "argocd-helm stays silent",
 			deployer: "argocd-helm",
 			result: inventory.Result{

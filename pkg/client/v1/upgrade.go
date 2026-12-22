@@ -278,7 +278,14 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		// see warnUnattributedRemovals, inventory.Result.Stamped and
 		// inventory.Result.Owned. Nothing is suppressed.
 		_, helmSourced := inventory.HelmReleaseName(inventory.Deployer(deployer), "", "")
-		warnUnattributedRemovals(results, cluster.stamped, cluster.owned, cluster.unproven, helmSourced)
+		// Only the helm deployer's install scripts write the component
+		// label, so only that deployer spends it; every other one keeps
+		// the stamp as its only signal.
+		var owned map[string]bool
+		if inventory.Deployer(deployer) == inventory.DeployerHelm {
+			owned = cluster.owned
+		}
+		warnUnattributedRemovals(results, cluster.stamped, owned, cluster.unproven, helmSourced)
 		predecessorUnproven = carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
