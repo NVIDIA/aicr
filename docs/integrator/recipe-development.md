@@ -1334,7 +1334,7 @@ componentRefs:
 
 A component can declare a **readiness gate** so that, when a bundle is built with `aicr bundle --readiness-hooks`, the deploy blocks until a component-specific signal is actually healthy — not just until the chart's own resources report Ready. This matters for operators whose true readiness lives in a custom resource the deployer can't assess natively (e.g. `gpu-operator`'s `ClusterPolicy` reaching `status.state: ready`).
 
-**Convention:** drop a [Chainsaw](https://kyverno.github.io/chainsaw/) `Test` at `recipes/components/<name>/readiness.yaml`. There is no registry field to set — the bundler discovers the file by path. Components without one are simply not gated.
+**Convention:** drop a [Chainsaw](https://kyverno.github.io/chainsaw/) `Test` at `recipes/components/<name>/readiness.yaml`. The bundler discovers the file by path. Components without one are simply not gated. A Test that reads an API group outside the gate's base rules also needs a `deploy.readinessReads` entry in the component's registry entry; see [API groups the gate reads](#api-groups-the-gate-reads).
 
 ```yaml
 # recipes/components/gpu-operator/readiness.yaml
@@ -1380,6 +1380,21 @@ An **empty** readiness file — blank, whitespace-only, or nothing but comments 
 A multi-document stream may hold **only** Test documents. Once any document in the file is a chainsaw Test, the whole stream is evaluated by the in-process executor, and nothing else reads it — so a raw Kubernetes manifest sitting alongside a Test would be silently ignored while the component still reported ready. Such a stream is rejected by naming the offending document's kind. Ordinary punctuation (a trailing `---`, a comment-only or `null` document) is not content and is skipped.
 
 Resource blocks that omit `metadata.namespace` are scoped to the release namespace (the Job passes it via `--namespace`); cluster-scoped kinds, like the `ClusterPolicy` above, ignore it.
+
+#### API Groups the Gate Reads
+
+Every gate's ServiceAccount can get, list and watch Pods, Nodes, Namespaces, Services, ConfigMaps and Events; Deployments, DaemonSets, StatefulSets and ReplicaSets; Jobs and CronJobs; every `nvidia.com` resource; OLM ClusterServiceVersions; and CustomResourceDefinitions. A Test that reads another API group declares it in the component's registry entry under `deploy.readinessReads`, by group and plural resource name. Each entry adds one read-only rule to that component's gate only:
+
+```yaml
+# recipes/registry.yaml
+  - name: network-operator
+    deploy:
+      readinessReads:
+        - group: mellanox.com
+          resources: [nicclusterpolicies]
+```
+
+The bundle fails when a Test's `assert` or `error` reads a group that neither the base rules nor the declaration cover, instead of the gate retrying a forbidden read until its deadline. The check compares groups, not resources: a resource the rules leave out of a covered group is still denied when the gate runs. A declaration cannot name the core group, which holds Secrets, a wildcard or a subresource.
 
 ## Best Practices
 

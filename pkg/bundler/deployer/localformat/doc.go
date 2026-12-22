@@ -105,9 +105,10 @@
 //
 //  2. install.sh is never name-customized. Rendered from one of exactly two
 //     templates (upstream-helm, local-helm), parameterized only by data
-//     (name, namespace, upstream ref). Name-keyed component quirks
-//     (kai-scheduler async skip, skyhook taint cleanup, DRA restart, orphan
-//     CRD scan) stay in deploy.sh as name-matched blocks — not in install.sh.
+//     (name, namespace, upstream ref). Component quirks stay in deploy.sh,
+//     not in install.sh: the async skip, timeouts and orphan CRD scan render
+//     from the registry's deploy blocks, and skyhook taint cleanup and the
+//     DRA restart are name-matched blocks.
 //     This is the structural barrier that keeps per-folder scripts from
 //     accumulating drift the way deploy.sh's branching did.
 //

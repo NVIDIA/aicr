@@ -39,6 +39,8 @@ import (
 	oras "oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	apperrors "aicr.run/pkg/errors"
@@ -598,6 +600,27 @@ func TestNewPublicationTargetOwnsRegistryTransportCleanup(t *testing.T) {
 	target.CloseIdleConnections()
 	if got := transport.calls.Load(); got != 1 {
 		t.Fatalf("transport CloseIdleConnections calls = %d, want 1", got)
+	}
+}
+
+func TestNewPublicationTargetKeepsSupersededReferrersIndex(t *testing.T) {
+	target, err := newPublicationTarget(PushOptions{
+		Registry:   "ghcr.io",
+		Repository: "test/repo",
+	})
+	if err != nil {
+		t.Fatalf("newPublicationTarget() error = %v", err)
+	}
+	managed, ok := target.(*remotePublicationTarget)
+	if !ok {
+		t.Fatalf("newPublicationTarget() type = %T, want *remotePublicationTarget", target)
+	}
+	repository, ok := managed.publicationTargetCore.(*remote.Repository)
+	if !ok {
+		t.Fatalf("publication target core = %T, want *remote.Repository", managed.publicationTargetCore)
+	}
+	if !repository.SkipReferrersGC {
+		t.Error("SkipReferrersGC = false: a second referrer to one subject deletes the old referrers index, which GHCR refuses")
 	}
 }
 
@@ -1778,6 +1801,96 @@ func TestPackageAndPushDigestCopyGraphAndTagRetry(t *testing.T) {
 	}
 	if graphCalls.Load() != 2 || tagCalls.Load() != 2 {
 		t.Fatalf("whole-operation retry counts graph=%d tag=%d, want 2/2", graphCalls.Load(), tagCalls.Load())
+	}
+}
+
+// TestPackageAndPushRetriesManifestNotYetServed covers a registry that has
+// accepted the manifest but does not serve it by digest yet, as GHCR did on a
+// Catalog Release run: the digest lookup that follows the copy answers 404,
+// and the next attempt finds it.
+func TestPackageAndPushRetriesManifestNotYetServed(t *testing.T) {
+	source := t.TempDir()
+	output := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "a.txt"), []byte("alpha"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	safeOCITempRoot(t)
+	op, err := packageGenericOperation(context.Background(), PackageOptions{
+		SourceDir: source, OutputDir: output, SourceFiles: []string{"a.txt"},
+		Registry: "ghcr.io", Repository: "test/repo", Tag: "v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = op.Close() })
+	target := newTestPublicationTarget()
+	var lookups atomic.Int32
+	target.resolve = func(_ context.Context, ref string) (ociv1.Descriptor, error) {
+		if lookups.Add(1) == 1 {
+			return ociv1.Descriptor{}, fmt.Errorf("%s: %w", ref, errdef.ErrNotFound)
+		}
+		return op.manifest, nil
+	}
+	deps := defaultPushOperationDependencies()
+	deps.newTarget = func(PushOptions) (publicationTarget, error) { return target, nil }
+	deps.maxAttempts = 3
+	deps.initialBackoff = time.Millisecond
+	deps.copyGraph = func(context.Context, content.ReadOnlyStorage, content.Storage, ociv1.Descriptor, oras.CopyGraphOptions) error {
+		return nil
+	}
+	if _, err = pushPackageOperationWithDependencies(context.Background(), op, PushOptions{
+		Registry: "ghcr.io", Repository: "test/repo", Tag: "v1",
+	}, deps); err != nil {
+		t.Fatalf("push = %v, want success once the manifest is served", err)
+	}
+	if got := lookups.Load(); got != 2 {
+		t.Errorf("digest lookups = %d, want 2", got)
+	}
+	if !strings.Contains(strings.Join(target.snapshotOrder(), ","), "Tag") {
+		t.Error("the pushed manifest was never tagged")
+	}
+}
+
+// TestPackageAndPushManifestNeverServedIsUnavailable pins the bound: a
+// registry that never serves the pushed manifest fails as unavailable after
+// the retries, without tagging.
+func TestPackageAndPushManifestNeverServedIsUnavailable(t *testing.T) {
+	source := t.TempDir()
+	output := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "a.txt"), []byte("alpha"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	safeOCITempRoot(t)
+	op, err := packageGenericOperation(context.Background(), PackageOptions{
+		SourceDir: source, OutputDir: output, SourceFiles: []string{"a.txt"},
+		Registry: "ghcr.io", Repository: "test/repo", Tag: "v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = op.Close() })
+	target := newTestPublicationTarget()
+	var lookups atomic.Int32
+	target.resolve = func(_ context.Context, ref string) (ociv1.Descriptor, error) {
+		lookups.Add(1)
+		return ociv1.Descriptor{}, fmt.Errorf("%s: %w", ref, errdef.ErrNotFound)
+	}
+	deps := defaultPushOperationDependencies()
+	deps.newTarget = func(PushOptions) (publicationTarget, error) { return target, nil }
+	deps.maxAttempts = 3
+	deps.initialBackoff = time.Millisecond
+	deps.copyGraph = func(context.Context, content.ReadOnlyStorage, content.Storage, ociv1.Descriptor, oras.CopyGraphOptions) error {
+		return nil
+	}
+	_, err = pushPackageOperationWithDependencies(context.Background(), op, PushOptions{
+		Registry: "ghcr.io", Repository: "test/repo", Tag: "v1",
+	}, deps)
+	assertErrorCode(t, err, apperrors.ErrCodeUnavailable)
+	if got := lookups.Load(); got != 3 {
+		t.Errorf("digest lookups = %d, want one per attempt", got)
+	}
+	if strings.Contains(strings.Join(target.snapshotOrder(), ","), "Tag") {
+		t.Error("Tag called for a manifest the registry never served")
 	}
 }
 
