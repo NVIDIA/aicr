@@ -226,9 +226,12 @@ type Result struct {
 
 	// Owned names the components whose chosen install carries the
 	// header.LabelComponent label with the component's own name. The label
-	// lives on the storage object and is written by AICR's Helm installer,
-	// but like a stamp it is recorded provenance that anyone able to write
-	// the namespace can set, not verified ownership. A label naming a
+	// lives on the storage object and is written by AICR's Helm installer.
+	// Helm merges a release's labels into every later upgrade, by any
+	// client, until one removes it explicitly, so it persists beyond the
+	// install that set it and is not proof of current AICR ownership. Like
+	// a stamp it is recorded provenance that anyone able to write the
+	// namespace can set, not verified ownership. A label naming a
 	// different component is ignored: it never re-attributes a record. An
 	// Argo CD Application carries no such label and never appears here.
 	// Nil when no chosen record carries a matching label.

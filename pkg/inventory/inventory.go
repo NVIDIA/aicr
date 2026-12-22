@@ -75,9 +75,10 @@ type installedRelease struct {
 	TargetNamespace string
 
 	// ComponentLabel is the value of the header.LabelComponent label on the
-	// release's storage object, empty when the installer set none. It is read
-	// from object metadata for both storage drivers, never from the decoded
-	// payload.
+	// release's storage object, empty when the installer set none or when
+	// the release is unproven, whose records are built without reading the
+	// label. It is read from object metadata for both storage drivers,
+	// never from the decoded payload.
 	ComponentLabel string
 
 	// Unproven marks a record that places the component but cannot establish
