@@ -152,19 +152,23 @@ const (
 	proxyTemplate = `{{env "PROXY_REGISTRY"}}/op/proxy:1.0.0`
 )
 
+// canceledContext returns a context that is already canceled.
+func canceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// readCtxErr fails a read with the error of ctx.
+func readCtxErr(ctx context.Context, _ string) ([]byte, error) {
+	return nil, ctx.Err()
+}
+
 func TestReadDeclaredImages(t *testing.T) {
-	canceled := func() context.Context {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		return ctx
-	}
 	expired := func() context.Context {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		t.Cleanup(cancel)
 		return ctx
-	}
-	ctxRead := func(ctx context.Context, _ string) ([]byte, error) {
-		return nil, ctx.Err()
 	}
 	boundedRead := func(ctx context.Context, _ string) ([]byte, error) {
 		deadline, ok := ctx.Deadline()
@@ -198,14 +202,14 @@ func TestReadDeclaredImages(t *testing.T) {
 			},
 			wantCode: errors.ErrCodeInternal,
 			wantMsg:  fmt.Sprintf("failed to read manifest file %q: permission denied", declaredPath)},
-		{name: "canceled context", ctx: canceled, comp: "op", read: ctxRead,
+		{name: "canceled context", ctx: canceledContext, comp: "op", read: readCtxErr,
 			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath},
-		{name: "read that returns content after cancellation", ctx: canceled, comp: "op",
+		{name: "read that returns content after cancellation", ctx: canceledContext, comp: "op",
 			read: func(context.Context, string) ([]byte, error) {
 				return []byte(declaredFixture), nil
 			},
 			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath},
-		{name: "expired deadline", ctx: expired, comp: "op", read: ctxRead,
+		{name: "expired deadline", ctx: expired, comp: "op", read: readCtxErr,
 			wantCode: errors.ErrCodeTimeout, wantMsg: "read " + declaredPath},
 		{name: "malformed file", comp: "op", file: "component: op\nbogus: 1\n",
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse declared images"},
@@ -253,16 +257,8 @@ func TestReadDeclaredImages(t *testing.T) {
 }
 
 func TestDeclaredImages(t *testing.T) {
-	canceled := func() context.Context {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		return ctx
-	}
 	failRead := func(context.Context, string) ([]byte, error) {
 		return nil, errors.New(errors.ErrCodeUnavailable, "mount stalled")
-	}
-	ctxRead := func(ctx context.Context, _ string) ([]byte, error) {
-		return nil, ctx.Err()
 	}
 
 	tests := []struct {
@@ -503,9 +499,9 @@ func TestDeclaredImages(t *testing.T) {
 		},
 		{
 			name:     "canceled context",
-			ctx:      canceled,
+			ctx:      canceledContext,
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			read:     ctxRead,
+			read:     readCtxErr,
 			wantCode: errors.ErrCodeCanceled, wantMsg: "read " + declaredPath,
 		},
 		{
