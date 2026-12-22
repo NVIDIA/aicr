@@ -53,6 +53,9 @@ const (
 	imageRepositoryKey      = "repository"
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
+	imagePullPolicyKey      = "imagePullPolicy"
+	imageVersionKey         = "version"
+	containerSHAKey         = "containerSHA"
 
 	// Structural sites of operator-built driver images (see driverKindFor).
 	kindClusterPolicy    = "ClusterPolicy"
@@ -281,12 +284,14 @@ type DriverImage struct {
 }
 
 // ImageUse is a manifest document that references an image: its kind, its
-// metadata.name and, for a Helm hook, its helm.sh/hook annotation, such as
-// pre-upgrade.
+// metadata.name, for a Helm hook its helm.sh/hook annotation, such as
+// pre-upgrade, and the imagePullPolicy of the container that names the image,
+// when it sets one.
 type ImageUse struct {
-	Kind string
-	Name string
-	Hook string
+	Kind       string
+	Name       string
+	Hook       string
+	PullPolicy string
 }
 
 // ImageSet is the result of ExtractImageSetFromYAML.
@@ -336,7 +341,8 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	sort.Strings(set.Images)
 	for _, uses := range set.Usage {
 		slices.SortFunc(uses, func(a, b ImageUse) int {
-			return strings.Compare(a.Kind+"\x00"+a.Name+"\x00"+a.Hook, b.Kind+"\x00"+b.Name+"\x00"+b.Hook)
+			return strings.Compare(a.Kind+"\x00"+a.Name+"\x00"+a.Hook+"\x00"+a.PullPolicy,
+				b.Kind+"\x00"+b.Name+"\x00"+b.Hook+"\x00"+b.PullPolicy)
 		})
 	}
 	slices.SortStableFunc(set.Drivers, func(a, b DriverImage) int { return strings.Compare(a.Ref, b.Ref) })
@@ -381,8 +387,16 @@ type extraction struct {
 
 // add records img as referenced by the document being walked.
 func (x *extraction) add(img string) {
+	x.addPulled(img, "")
+}
+
+// addPulled records img as referenced by the document being walked, by a
+// container with the given imagePullPolicy.
+func (x *extraction) addPulled(img, pullPolicy string) {
 	x.seen[img] = struct{}{}
-	x.addUse(img, x.use)
+	use := x.use
+	use.PullPolicy = pullPolicy
+	x.addUse(img, use)
 }
 
 func (x *extraction) addUse(img string, use ImageUse) {
@@ -407,6 +421,18 @@ func (x *extraction) addDriver(d DriverImage) {
 	if !slices.Contains(x.drivers, d) {
 		x.drivers = append(x.drivers, d)
 	}
+}
+
+// scalarValue returns n's trimmed value when it is, or aliases, a scalar, and
+// "" otherwise.
+func scalarValue(n *yaml.Node) string {
+	if n == nil {
+		return ""
+	}
+	if t := dealias(n); t.Kind == yaml.ScalarNode {
+		return strings.TrimSpace(t.Value)
+	}
+	return ""
 }
 
 // documentKind returns the `kind` scalar of a document's root mapping, or "".
@@ -520,12 +546,16 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				imgScalar = strings.TrimSpace(target.Value)
 			case imageRepositoryKey:
 				repoScalar = strings.TrimSpace(target.Value)
-			case "version":
+			case imageVersionKey:
 				verScalar, verNode = strings.TrimSpace(target.Value), target
-			case "containerSHA":
+			case containerSHAKey:
 				shaScalar, shaNode = strings.TrimSpace(target.Value), target
 			}
 		}
+		// The pull policy, and a container's image, may come through a YAML
+		// merge key: the effective values decide the use.
+		fields := containerFieldsOf(n, x.containers)
+		pullPolicy := scalarValue(fields.pullPolicy)
 		for _, imgMapping := range imgMappings {
 			mapped, err := imageReferenceFromMapping(imgMapping)
 			if err != nil {
@@ -536,15 +566,15 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			}
 		}
 		if imgScalar != "" {
-			digestField, digest, digestNode := "containerSHA", shaScalar, shaNode
+			digestField, digest, digestNode := containerSHAKey, shaScalar, shaNode
 			// NicClusterPolicy also takes a digest in place of the tag:
 			// network-operator renders `version: sha256:<hex>` as
 			// <repository>/<image>@sha256:<hex> (the OFED driver from 25.10).
 			if strings.HasPrefix(verScalar, "sha256:") {
 				if shaScalar != "" {
-					return invalidDescriptorMember("version", verNode, "is a digest while containerSHA is also set")
+					return invalidDescriptorMember(imageVersionKey, verNode, "is a digest while containerSHA is also set")
 				}
-				digestField, digest, digestNode, verScalar = "version", verScalar, verNode, ""
+				digestField, digest, digestNode, verScalar = imageVersionKey, verScalar, verNode, ""
 			}
 			combined := combineCRDTriplet(imgScalar, repoScalar, verScalar)
 			withDigest, err := appendCRDDigest(combined, digestField, digest, digestNode)
@@ -555,7 +585,14 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
-					x.add(withDigest)
+					x.addPulled(withDigest, pullPolicy)
+				}
+			}
+		}
+		if imgScalar == "" && fields.repository == nil && fields.version == nil && fields.containerSHA == nil {
+			if inherited := scalarValue(fields.image); isLikelyImage(inherited) {
+				if _, _, driver := driverKindFor(x.kind, parentKey); !driver {
+					x.addPulled(inherited, pullPolicy)
 				}
 			}
 		}
@@ -1019,13 +1056,15 @@ func envShadowed(env []envEntry, i int) bool {
 }
 
 // containerFields holds the value nodes of the members containerValueImages
-// reads. Each is nil when the mapping does not set it.
+// and walkForImages read, directly or through a merge key. Each is nil when
+// the mapping does not set it. repository, version and containerSHA mark a
+// CRD-style image descriptor rather than a container.
 type containerFields struct {
-	image, args, command, env *yaml.Node
+	image, args, command, env, pullPolicy, repository, version, containerSHA *yaml.Node
 }
 
-// containerFieldsOf returns the image, args, command and env value nodes of
-// mapping n after its merge keys apply. A key in n wins over a merged one, and
+// containerFieldsOf returns the containerFields value nodes of mapping n after
+// its merge keys apply. A key in n wins over a merged one, and
 // an earlier merge target wins over a later one. memo holds each mapping
 // already resolved, so a target merged many times is resolved once, and maps a
 // mapping still being resolved to nil, so an alias cycle ends.
@@ -1065,6 +1104,14 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 			f.command = v
 		case "env":
 			f.env = v
+		case imagePullPolicyKey:
+			f.pullPolicy = v
+		case imageRepositoryKey:
+			f.repository = v
+		case imageVersionKey:
+			f.version = v
+		case containerSHAKey:
+			f.containerSHA = v
 		}
 	}
 	for _, m := range merged {
@@ -1072,6 +1119,10 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 		f.args = cmp.Or(f.args, m.args)
 		f.command = cmp.Or(f.command, m.command)
 		f.env = cmp.Or(f.env, m.env)
+		f.pullPolicy = cmp.Or(f.pullPolicy, m.pullPolicy)
+		f.repository = cmp.Or(f.repository, m.repository)
+		f.version = cmp.Or(f.version, m.version)
+		f.containerSHA = cmp.Or(f.containerSHA, m.containerSHA)
 	}
 	memo[n] = &f
 	return f

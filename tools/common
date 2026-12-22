@@ -176,6 +176,32 @@ go_toolchain_version() {
     printf '%s\n' "${version}"
 }
 
+# Print the installed Go version. Returns non-zero when it cannot be read.
+# Unsetting make's exported GOTOOLCHAIN reports the Go a terminal runs,
+# including one selected with `go env -w GOTOOLCHAIN`. GOTOOLCHAIN=local would
+# also override that selection.
+installed_go_version() {
+    env -u GOTOOLCHAIN go version | grep -oE 'go[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/go//'
+}
+
+# Print the installed flux version, which `flux --version` reports with no
+# leading v. Returns non-zero when it cannot be read.
+installed_flux_version() {
+    flux --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
+}
+
+# Print the installed hauler version, which `hauler version` reports with no
+# leading v. Returns non-zero when it cannot be read.
+installed_hauler_version() {
+    hauler version 2>&1 | grep -E '^GitVersion:' | awk '{print $2}'
+}
+
+# Print the installed oras version without a build suffix such as "+Homebrew".
+# Returns non-zero when it cannot be read.
+installed_oras_version() {
+    oras version 2>/dev/null | grep -E '^Version:' | awk '{print $2}' | sed 's/+.*$//'
+}
+
 # Print the SHA-256 of a file as a bare lowercase hex digest.
 # Bridges GNU coreutils (sha256sum) and the BSD/macOS shasum, so callers do
 # not each reimplement the probe.

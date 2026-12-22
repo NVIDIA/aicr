@@ -58,7 +58,9 @@ need the accelerator's architecture, and the rest need linux/amd64.
 --image-platform replaces that set. Unless --offline, each image's registry is
 asked for its digest and platforms with your Docker or Podman credentials.
 --offline stops those requests only: charts still render as they do for
-aicr mirror list, which can reach their repositories.
+aicr mirror list, which can reach their repositories. An image that every use
+runs with imagePullPolicy Never is reported as node-provided: the node already
+holds it, so no registry is asked about it.
 
 Scan results are Grype JSON (grype -o json), one image platform per file.
 --scan-results takes files or directories, whose *.json files are read.
@@ -67,10 +69,11 @@ each scan's counts still cover every severity.
 
 The report is an ImageAssessment document (aicr.run/v1beta1). It is written
 in full, then the command exits 6 when coverage is incomplete: an image
-without a digest, a required platform an image does not publish or that was
-not checked, a component whose images could not all be discovered, or, when
-scan results are given, a required platform no scan covers. A scan that
-matches no recipe image is reported and does not change the exit code.
+without a digest that is not node-provided, a required platform an image does
+not publish or that was not checked, a component whose images could not all be
+discovered, or, when scan results are given, a required platform no scan
+covers. A scan that matches no recipe image is reported and does not change the
+exit code.
 
 This command is a preview; its report may change.
 
@@ -194,7 +197,7 @@ func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return err
 	}
 	c := assessment.Coverage
-	slog.Info("assessment complete", "images", c.Images, "digests", c.Digests, "unresolved", c.Unresolved,
+	slog.Info("assessment complete", "images", c.Images, "nodeProvided", c.NodeProvided, "digests", c.Digests, "unresolved", c.Unresolved,
 		"uncheckedPlatforms", c.UncheckedPlatforms, "missingPlatforms", c.MissingPlatforms, "scans", c.Scans,
 		"unmatchedScans", c.UnmatchedScans, "unscannedPlatforms", c.UnscannedPlatforms,
 		"incompleteComponents", len(c.IncompleteComponents))

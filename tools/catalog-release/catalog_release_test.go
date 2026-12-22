@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/errors"
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
+	"aicr.run/pkg/recipe"
 )
 
 const testDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -294,6 +295,10 @@ func TestFetchRejects(t *testing.T) {
 // The content digest is the standalone identity of the extracted tree, so the
 // same tree always gives the same digest.
 func TestContentDigestOfTheCatalogTree(t *testing.T) {
+	// contentDigest reads the tree external-only, which NewCatalogSnapshot
+	// refuses on a case-insensitive filesystem, so the probe reports a
+	// case-sensitive one on every host.
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
 	first, err := contentDigest(context.Background(), filepath.Join("..", "..", "recipes"))
 	if err != nil {
 		t.Fatalf("contentDigest: %v", err)
