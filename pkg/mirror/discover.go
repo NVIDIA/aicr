@@ -512,7 +512,7 @@ func extractionRefusal(err error) string {
 var aliasLimitNotice = deprecation.Notice{
 	Subject: fmt.Sprintf("a chart render or manifest whose YAML aliases lead to more than %d nodes",
 		defaults.ImageWalkAliasNodeLimit),
-	Replacement: "the content a repeated alias stands for, or a document split in two",
+	Replacement: "the content a repeated alias stands for, or a manifest split into separate manifest files",
 	RemovedIn:   "v2.0.0",
 	Anchor:      "yaml-aliases-that-lead-to-more-than-100000-nodes-in-a-chart-render-or-manifest",
 }

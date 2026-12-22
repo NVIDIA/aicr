@@ -557,8 +557,8 @@ See [API groups the gate reads](../integrator/recipe-development.md#api-groups-t
 manifest, following every YAML alias into the node it refers to. Aliases
 nested in aliases make that walk take time exponential in the size of the
 document, so it is limited to 100,000 nodes reached through aliases in one
-chart render or manifest, YAML embedded in a string value included. No chart
-AICR ships comes close.
+chart render or manifest file, counted across all of its YAML documents and
+the YAML embedded in its string values. No chart AICR ships comes close.
 
 Through v1.x, a chart render or manifest past that limit is still read in
 full. The command logs a warning that names the component, and the manifest
@@ -568,8 +568,10 @@ callers see both warnings through `slog`. No identifier is deprecated, so
 `INVALID_REQUEST` error instead. An alias inside the node it refers to is not
 part of this change. It crashed the command before, and now fails it.
 
-**What to do.** Write out the content a repeated alias stands for, or split
-the document.
+**What to do.** Write out the content a repeated alias stands for. Splitting
+a chart render or manifest file into more YAML documents does not help, since
+the limit counts all of them. A manifest can instead be split into separate
+files listed in the component's `manifestFiles`, each counted on its own.
 
 ### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
 
