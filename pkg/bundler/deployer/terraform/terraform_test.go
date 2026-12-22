@@ -20,11 +20,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
 
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/deployertest"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/recipe"
 )
@@ -154,7 +157,7 @@ func TestGenerate_Scenarios(t *testing.T) {
 			steps:   true,
 		},
 		{
-			// A component the shared override table marks asynchronous
+			// A component whose registry deploy block marks it asynchronous
 			// carries literal wait/timeout arguments instead of the
 			// bundle-wide variables, with the reason inline, and atomic
 			// pinned false beside them: Helm forces wait on whenever atomic
@@ -721,5 +724,59 @@ func assertGoldenBytes(t *testing.T, goldenDir, relPath string, got []byte) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("%s differs from golden:\n--- got ---\n%s\n--- want ---\n%s", relPath, got, want)
+	}
+}
+
+// TestGenerate_ExternalComponentDeclaresDeployBehavior pins #4605: a
+// component an external catalog adds renders its registry deploy block as
+// literal wait, atomic and timeout arguments, as kai-scheduler does.
+func TestGenerate_ExternalComponentDeclaresDeployBehavior(t *testing.T) {
+	outDir := t.TempDir()
+	g := &Generator{
+		RecipeResult: deployertest.DeployBehaviorRecipe(t),
+		Version:      testBundlerVersion,
+	}
+	if _, err := g.Generate(t.Context(), outDir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	main, err := os.ReadFile(filepath.Join(outDir, fileMain))
+	if err != nil {
+		t.Fatalf("read %s: %v", fileMain, err)
+	}
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^\s+wait\s+= false$`),
+		regexp.MustCompile(`(?m)^\s+atomic\s+= false$`),
+		regexp.MustCompile(`(?m)^\s+timeout\s+= ` + strconv.Itoa(deployertest.DeployBehaviorTimeoutSec) + `$`),
+	} {
+		if !want.Match(main) {
+			t.Errorf("%s lacks %s:\n%s", fileMain, want, main)
+		}
+	}
+}
+
+// TestOverrideBehavior_KeepsBundleWaitUnlessDeclared pins that only an
+// explicit deploy.wait renders a literal: a deploy block that sets only a
+// timeout or a retry count leaves var.wait and var.atomic to the operator.
+func TestOverrideBehavior_KeepsBundleWaitUnlessDeclared(t *testing.T) {
+	base := []attr{{argAtomic, "var.atomic"}, {argWait, "var.wait"}, {argTimeout, "var.timeout"}}
+	noWait := false
+	tests := []struct {
+		name string
+		ov   deployer.ComponentOverride
+		want []attr
+	}{
+		{name: "timeout only", ov: deployer.ComponentOverride{Timeout: "90s", TimeoutSeconds: 90},
+			want: []attr{{argAtomic, "var.atomic"}, {argWait, "var.wait"}, {argTimeout, "90"}}},
+		{name: "retries only", ov: deployer.ComponentOverride{MaxRetries: 2},
+			want: base},
+		{name: "async", ov: deployer.ComponentOverride{Wait: &noWait, Timeout: "20m", TimeoutSeconds: 1200},
+			want: []attr{{argAtomic, "false"}, {argWait, "false"}, {argTimeout, "1200"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := overrideBehavior(base, tt.ov); !slices.Equal(got, tt.want) {
+				t.Errorf("overrideBehavior() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
