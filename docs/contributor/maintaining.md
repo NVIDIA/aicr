@@ -461,6 +461,51 @@ the exact artifact:
   an identity or predicate mismatch is a signing-path problem, and the remediation
   is different.
 
+## Recipe Catalog Release
+
+`Catalog Release` (`.github/workflows/catalog-release.yaml`) publishes the
+recipe catalog a release embeds as a signed OCI artifact at
+`ghcr.io/nvidia/aicr/catalog` (#3925). It runs on every release tag beside
+`On Tag Release`, which does not wait for it.
+
+| Job | What it does |
+|-----|--------------|
+| `publish` | Packages the catalog the tagged commit embeds (`recipes.FS`, so the Go sources and docs under `recipes/` stay out) with the catalog version and supported AICR range as manifest annotations, pushes it as `candidate-<run-id>`, signs the manifest digest keylessly with the workflow's identity, and attaches the Sigstore bundle as an OCI referrer. |
+| `qualify` | Fetches the candidate by digest and refuses it unless a signature verifies and the AICR version is in its range. Then it resolves the `uat-kind-sim` lane's recipe from the fetched catalog alone (`externalOnly`), deploys it on a kind cluster with simulated GPUs, and runs the conformance validator Jobs. It fails unless the recipe records the fetched catalog's content digest and at least one validator Job ran. The `catalog-qualification` report records the AICR commit and the image IDs of the validators it built from that commit; side-loaded into kind, they have no registry digest. |
+| `promote` | Tags the qualified digest, and nothing else. |
+
+| Trigger | Catalog version | Supported AICR range | Promoted tag | Signer identity |
+|---------|-----------------|----------------------|--------------|-----------------|
+| `vX.Y.Z` or `vX.Y.Z-rcN` tag | the tag | `>=X.Y.0-0 <X.(Y+1).0-0` | the tag | `catalog-release.yaml@refs/tags/v…` |
+| Manual dispatch from `main` | `0.0.0-staging.<run>` | `>=0.0.0-0` | `staging` | `catalog-release.yaml@refs/heads/main` |
+
+The dispatch is a rehearsal of the whole pipeline that never touches a release
+tag: `gh workflow run catalog-release.yaml --ref main`.
+
+**When a run fails.** Use **Re-run failed jobs**, not **Re-run all jobs**:
+`qualify` and `promote` then act on the candidate `publish` already signed,
+where re-running `publish` pushes and signs a new one. A qualification failure
+promotes nothing and leaves only `candidate-<run-id>` in the package. The
+catalog a tag ships is the one its commit embeds, so a catalog defect is fixed
+by the next release, not by republishing. `crane tag` is idempotent, so a
+failed `promote` is safe to re-run.
+
+**Verifying a published catalog.** Fetch it by digest; the tool refuses to
+extract it unless a signature from the release identity verifies:
+
+```shell
+go run ./tools/catalog-release fetch \
+  -reference "ghcr.io/nvidia/aicr/catalog@$(crane digest ghcr.io/nvidia/aicr/catalog:v1.6.0)" \
+  -identity '^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$' \
+  -aicr-version v1.6.0 -out catalog -report report.json &&
+aicr recipe --data catalog --external-only --service eks --accelerator h100 --intent training
+```
+
+The recipe's `metadata.catalog` records mode `standalone` and the report's
+`contentDigest`. Go callers can load the catalog by the report's
+`manifestDigest` with `aicr.OCISource(repository, digest)`, which does not
+check the signature, so verify first. Resolving a named catalog by reference belongs to #3913.
+
 ## Registry Chart Drift Report
 
 `Registry Drift Report` (`.github/workflows/registry-drift.yaml`) runs weekly

@@ -571,6 +571,17 @@ Stable releases promote `vX.Y.Z` and `latest`; pre-releases promote
 `candidate-<run-id>-<run-attempt>` tags stay in the public packages for audit,
 diagnosis, and recovery.
 
+### Recipe Catalog
+
+`Catalog Release` (`.github/workflows/catalog-release.yaml`) publishes the
+catalog each release tag embeds to `ghcr.io/nvidia/aicr/catalog`, signed
+keylessly by that workflow, with the catalog version and the AICR minor line
+it supports as manifest annotations. It promotes the release tag only after
+the catalog qualifies on a kind cluster with simulated GPUs, and it does not
+gate the rest of the release. See
+[Recipe Catalog Release](docs/contributor/maintaining.md#recipe-catalog-release)
+for the jobs, the rehearsal, and how to verify a published catalog.
+
 ### Supply Chain
 
 Every release includes, for the AICR binaries and the seven images above:
