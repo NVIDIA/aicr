@@ -92,6 +92,7 @@ func TestValidateStaticFile(t *testing.T) {
 		{"missing mixin", "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: test\nspec:\n  mixins: [missing-mixin]\n", "spec.mixins"},
 		{"unpinned", "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n  - name: example\n    displayName: Example\n    helm:\n      defaultChart: example/chart\n", "components.helm.defaultVersion"},
 		{"second document", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec: {}\n---\nkind: RecipeMixin\n", "spec"},
+		{"malformed second document", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec: {}\n---\nkind: [\n", "spec"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -219,6 +219,8 @@ func TestLoad_RejectsSecondDocument(t *testing.T) {
 	}{
 		{"yaml", "config.yaml", validYAML + "---\n" + validYAML, "AICRConfig accepts a single document"},
 		{"json", "config.json", validJSON + validJSON, "unexpected trailing data after JSON document"},
+		{"yaml malformed", "config.yaml", validYAML + "---\nkind: [\n", "trailing YAML data is not valid"},
+		{"json malformed", "config.json", validJSON + "]", "trailing JSON data is not valid"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

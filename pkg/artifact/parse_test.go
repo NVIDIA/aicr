@@ -54,6 +54,7 @@ func TestParseInventory(t *testing.T) {
 		{"anchor", strings.Replace(base, "artifacts:", "artifacts: &items", 1), false},
 		{"explicit tag", strings.Replace(base, "type: chart", "type: !!str chart", 1), false},
 		{"multiple documents", base + "---\n{}\n", false},
+		{"malformed second document", base + "---\n{\n", false},
 		{"raw build tag", strings.Replace(base, "_build.1", "+build.1", 1), false},
 		{"multiple underscores", strings.Replace(base, "_build.1", "_build_1", 1), false},
 		{"range", strings.Replace(base, "v1.2.3-rc.1_build.1", ">=1.2.3", 1), false},

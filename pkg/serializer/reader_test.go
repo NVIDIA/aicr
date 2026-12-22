@@ -1654,6 +1654,7 @@ func TestReader_Strict(t *testing.T) {
 		input   string
 		strict  bool
 		wantErr bool
+		wantMsg string
 	}{
 		{
 			name:   "strict JSON",
@@ -1676,6 +1677,14 @@ func TestReader_Strict(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "strict JSON rejects malformed trailing data",
+			format:  FormatJSON,
+			input:   `{"name":"test","value":1} ]`,
+			strict:  true,
+			wantErr: true,
+			wantMsg: "failed to validate trailing JSON input",
+		},
+		{
 			name:   "strict YAML",
 			format: FormatYAML,
 			input:  "name: test\nvalue: 1\n",
@@ -1694,6 +1703,14 @@ func TestReader_Strict(t *testing.T) {
 			input:   "name: test\nvalue: 1\n---\nname: other\nvalue: 2\n",
 			strict:  true,
 			wantErr: true,
+		},
+		{
+			name:    "strict YAML rejects a malformed trailing document",
+			format:  FormatYAML,
+			input:   "name: test\nvalue: 1\n---\nname: [\n",
+			strict:  true,
+			wantErr: true,
+			wantMsg: "failed to validate trailing YAML input",
 		},
 		{
 			name:   "legacy non-strict JSON remains additive",
@@ -1720,6 +1737,9 @@ func TestReader_Strict(t *testing.T) {
 			err = reader.Deserialize(&result)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Deserialize() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantMsg != "" && !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Errorf("Deserialize() error = %v, want it to contain %q", err, tt.wantMsg)
 			}
 		})
 	}

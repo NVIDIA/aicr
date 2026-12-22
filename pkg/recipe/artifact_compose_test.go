@@ -927,7 +927,7 @@ func TestArtifactExistingCapturePathReplay(t *testing.T) {
 }
 
 func TestArtifactRebindingRejectsTrailingDocuments(t *testing.T) {
-	for _, tail := range []string{"---\n{}\n"} {
+	for _, tail := range []string{"---\n{}\n", "---\ninvalid: ["} {
 		t.Run(tail, func(t *testing.T) {
 			files, inventory := artifactCatalogFixture()
 			files["overlays/runner.yaml"] = append(files["overlays/runner.yaml"], []byte(tail)...)

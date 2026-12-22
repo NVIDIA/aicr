@@ -609,18 +609,25 @@ func TestReadAcceptsCompleteRecord(t *testing.T) {
 // check in Read unseen while a different YAML consumer, or a human opening
 // the file, could still act on it.
 func TestReadRejectsTrailingDocument(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, bundleinfo.FileName),
-		[]byte(completeRecord()+"---\nextra: true\n"), 0600); err != nil {
-		t.Fatalf("seed: %v", err)
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"second document with content", completeRecord() + "---\nextra: true\n"},
+		{"malformed second document", completeRecord() + "---\nextra: [\n"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, bundleinfo.FileName),
+				[]byte(tt.content), 0600); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
 
-	_, err := bundleinfo.Read(context.Background(), dir)
-	if err == nil {
-		t.Fatal("expected an error, got nil")
-	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
-		t.Errorf("error = %v, want code %s", err, errors.ErrCodeInvalidRequest)
+			_, err := bundleinfo.Read(context.Background(), dir)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"trailing YAML document after the bundle info record")
+		})
 	}
 }
 

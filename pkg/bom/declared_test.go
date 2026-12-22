@@ -363,6 +363,8 @@ charts:
 `, "twice"},
 		{"second YAML document", declaredValid + "---\ncomponent: d\n",
 			`declared images of component "c" hold more than one YAML document`},
+		{"malformed second YAML document", declaredValid + "---\ncomponent: [\n",
+			`declared images of component "c" hold more than one YAML document`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

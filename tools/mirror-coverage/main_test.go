@@ -218,6 +218,11 @@ func TestRun(t *testing.T) {
 			mirror: "images: {", pods: []string{workloadPods},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse mirror list",
 		},
+		{
+			name:   "mirror list followed by a malformed document",
+			mirror: mirrorYAML + "---\nimages: {", pods: []string{workloadPods},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "more than one document",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

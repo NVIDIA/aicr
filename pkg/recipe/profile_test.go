@@ -1567,6 +1567,14 @@ spec:
 			),
 			wantErr: "multiple YAML documents",
 		},
+		{
+			name: "profile version rejects a malformed second document",
+			content: append(
+				overlay(RecipeProfileAPIVersion, validProfile),
+				[]byte("---\nkind: [\n")...,
+			),
+			wantErr: "failed to check trailing content",
+		},
 	}
 
 	for _, tt := range tests {
