@@ -146,9 +146,10 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 // A Helm-sourced cluster read also logs one warning per run through the
 // process logger, naming the removed components whose ownership it cannot
 // establish from a stamp or, under the helm deployer, AICR's component
-// label, with `components`, `reason`, and `remedy` attributes. A removed row carrying `unreadable` or `dual-driver`
-// unproven records is left out of the warning, and nothing logs when no
-// other unstamped removal remains. Absence of a warning does not
+// label, with `components`, `reason`, and `remedy` attributes. A removed
+// row carrying `unreadable` or `dual-driver` unproven records is left out
+// of the warning, and nothing logs when no other removal that needs a
+// name remains. Absence of a warning does not
 // establish that AICR installed the release either. The report carries
 // no field for that set, so a caller that replaces the logger still
 // receives it; only a handler that drops WARN records loses it. The
@@ -511,7 +512,7 @@ func carryReplacementDiagnostics(
 // ownership the cluster read cannot establish, a variable so tests can
 // observe the announcement without logger setup.
 var announceUnattributedRemovals = func(components []string) {
-	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp",
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp or component label",
 		"components", components,
 		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
