@@ -22,7 +22,8 @@ import (
 func TestContains(t *testing.T) {
 	t.Parallel()
 
-	root := filepath.Clean(string(filepath.Separator))
+	sep := string(filepath.Separator)
+	root := filepath.Clean(sep)
 	dir := filepath.Join(root, "work", "out")
 	tests := []struct {
 		name string
@@ -32,6 +33,12 @@ func TestContains(t *testing.T) {
 	}{
 		{name: "path is dir", dir: dir, path: dir, want: true},
 		{name: "child below filesystem root", dir: root, path: filepath.Join(root, "var", "lib", "aicr"), want: true},
+		{name: "descendant", dir: dir, path: filepath.Join(dir, "cache", "layer"), want: true},
+		{name: "sibling sharing the name as a prefix", dir: dir, path: filepath.Join(root, "work", "out-other"), want: false},
+		{name: "parent", dir: dir, path: filepath.Join(root, "work"), want: false},
+		{name: "escape that cleans outside", dir: dir, path: dir + sep + ".." + sep + "other", want: false},
+		{name: "relative path against absolute dir", dir: dir, path: filepath.Join("work", "out", "x"), want: false},
+		{name: "absolute path against relative dir", dir: filepath.Join("work", "out"), path: filepath.Join(dir, "x"), want: false},
 	}
 
 	for _, tt := range tests {
