@@ -591,11 +591,15 @@ names the component, its paths and the deployer. `POST /v1/bundle` returns
 HTTP 400 for its `dynamic` parameter, and the Go SDK returns the same error
 for `BundleOptions.DynamicValues`. To decide, `aicr bundle` reads the
 component's `images.yaml`, so the same request also fails when that file is
-invalid or cannot be read. An invalid file is `INVALID_REQUEST`, like any
-invalid catalog input, so the CLI exits 2 and `POST /v1/bundle` returns
-HTTP 400, also when the file is in the server's own catalog. A file that
-cannot be read fails with the read error, which is `INTERNAL` for an I/O
-failure, so the CLI exits 8 and the server returns HTTP 500. No component in the
+invalid or cannot be read. An invalid file is `INVALID_REQUEST`, so the
+CLI exits 2 and `POST /v1/bundle` returns HTTP 400, also when the file is
+in the server's own catalog. A file that cannot be read fails with the read
+error, whose code depends on the catalog. An I/O failure is `INTERNAL` in a
+catalog layered on the embedded one, from `--data` or `AICR_DATA_DIR`, so
+the CLI exits 8 and the server returns HTTP 500. It is `INVALID_REQUEST`
+under `--external-only`, a `--with` catalog directory or
+`AICR_EXTERNAL_ONLY`, so the CLI exits 2 and the server returns HTTP 400.
+No component in the
 embedded catalog has `manifests` entries or an invalid `images.yaml`, so
 only a catalog from `--data`, `--with` or `AICR_DATA_DIR` that adds such a
 file is affected.

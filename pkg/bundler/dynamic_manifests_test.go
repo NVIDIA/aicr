@@ -54,12 +54,19 @@ func TestRejectFluxDynamicManifestOperator(t *testing.T) {
 	withChart := manifestOnly
 	withChart.Source = "https://charts.example.com"
 	dynamic := map[string][]string{"op": {"nodeSelector", "image", "image"}}
+	first := manifestOnly
+	first.Name = "first"
+	first.ManifestFiles = []string{"components/first/manifests/operator.yaml"}
+	firstWithChart := first
+	firstWithChart.Source = "https://charts.example.com"
+	bothDynamic := map[string][]string{"first": {"image"}, "op": {"image"}}
 	plainReadErr := stderrors.New("simulated read failure")
 
 	tests := []struct {
 		name     string
 		canceled bool
 		expired  bool
+		first    *recipe.ComponentRef // a ref ahead of ref, in recipe order
 		ref      recipe.ComponentRef
 		file     string // images.yaml content, absent when empty
 		readErr  error  // fails every read when set
@@ -73,6 +80,15 @@ func TestRejectFluxDynamicManifestOperator(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantMsg: `--dynamic is not supported for component "op" (paths: image, nodeSelector) with deployer ` +
 				`"flux". Its images.yaml has manifests entries`},
+		{name: "first ref with no dynamic path", first: &first, ref: manifestOnly,
+			file: dynamicManifestsEntries, deployer: config.DeployerFlux, dynamic: dynamic,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `--dynamic is not supported for component "op"`},
+		{name: "first ref with a chart", first: &firstWithChart, ref: manifestOnly,
+			file: dynamicManifestsEntries, deployer: config.DeployerFlux, dynamic: bothDynamic,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `--dynamic is not supported for component "op"`},
+		{name: "first ref with no images.yaml", first: &first, ref: manifestOnly,
+			file: dynamicManifestsEntries, deployer: config.DeployerFlux, dynamic: bothDynamic,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `--dynamic is not supported for component "op"`},
 		{name: "another deployer", ref: manifestOnly, file: dynamicManifestsEntries,
 			deployer: config.DeployerHelm, dynamic: dynamic},
 		{name: "component with a chart", ref: withChart, file: dynamicManifestsEntries,
@@ -128,6 +144,9 @@ func TestRejectFluxDynamicManifestOperator(t *testing.T) {
 				dp = providertest.NewMap(files)
 			}
 			rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{tt.ref}}
+			if tt.first != nil {
+				rec.ComponentRefs = []recipe.ComponentRef{*tt.first, tt.ref}
+			}
 			rec.BindDataProvider(dp)
 			err := rejectFluxDynamicManifestOperator(ctx, rec, tt.deployer, tt.dynamic)
 			if tt.wantCode == "" {
@@ -137,6 +156,15 @@ func TestRejectFluxDynamicManifestOperator(t *testing.T) {
 				return
 			}
 			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+			if strings.HasPrefix(tt.wantMsg, "--dynamic is not supported") {
+				se, ok := stderrors.AsType[*errors.StructuredError](err)
+				if !ok {
+					t.Fatalf("error %v is not a StructuredError", err)
+				}
+				if got := se.Context[errCtxKeyComponent]; got != tt.ref.Name {
+					t.Errorf("error context %s = %v, want %q", errCtxKeyComponent, got, tt.ref.Name)
+				}
+			}
 		})
 	}
 }

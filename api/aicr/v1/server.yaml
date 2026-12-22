@@ -1352,7 +1352,9 @@ components:
         declaration also fails when that images.yaml on the server is
         invalid, with HTTP 400 (INVALID_REQUEST) although the file is in the
         server's catalog, or cannot be read, with HTTP 500 (INTERNAL) for an
-        I/O failure. A recipe that carries a
+        I/O failure when AICR_DATA_DIR is layered on the embedded catalog,
+        and HTTP 400 (INVALID_REQUEST) under AICR_EXTERNAL_ONLY. A recipe
+        that carries a
         Kustomize component is rejected whatever the parameters.
         Certain
         gate- or contract-owned paths on present
