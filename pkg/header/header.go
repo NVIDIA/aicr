@@ -128,10 +128,16 @@ const (
 
 // LabelComponent marks a Helm release storage object with the name of the
 // component whose install wrote it, as in aicr.run/component=gpu-operator.
-// It is object metadata rather than chart metadata, so a reader takes it from
-// the storage object's labels and never decodes the release payload for it.
-// Helm 3.13 and later carry release labels; an older Helm installs without
-// it, and an absent label proves nothing either way.
+// An injected -pre, -post or -readiness release is part of its parent's
+// install, so it carries the parent component's name, not the auxiliary
+// release name, and one selector finds every release of a component. It is
+// object metadata rather than chart metadata, so a reader takes it from the
+// storage object's labels and never decodes the release payload for it.
+// Only an install script that sets the label writes it, so its presence
+// depends on the bundle, not on the Helm version alone: Helm 3.13 and later
+// can carry release labels, an older Helm cannot, and a cluster deployed
+// from an earlier bundle has none. An absent label proves nothing either
+// way.
 const LabelComponent = Domain + "/component"
 
 // AlphaRemovedIn is the release that stopped reading the alpha apiVersion

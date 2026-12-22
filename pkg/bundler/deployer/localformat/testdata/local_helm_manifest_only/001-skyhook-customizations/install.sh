@@ -199,7 +199,7 @@ fi
 # Release labels need Helm 3.13 or later (4 included). An older Helm
 # installs without the label, and upgrade-check keeps its current
 # warning behavior for it. An array keeps the quoted name one argument;
-# the +"${arr[@]}" guard is what an empty array needs under set -u on
+# the plus-guarded expansion is what an empty array needs under set -u on
 # bash 3.2.
 COMPONENT_LABEL_ARGS=()
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
