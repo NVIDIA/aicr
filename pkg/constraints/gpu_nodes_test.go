@@ -16,6 +16,7 @@ package constraints
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -1131,21 +1132,96 @@ func TestGPUNodesLabelRoundTripsCollectorEncoding(t *testing.T) {
 		}
 	})
 
-	t.Run("truncated shape fails closed in both directions", func(t *testing.T) {
+	t.Run("group-encoded truncated shape decides accurately and pre-group fails closed", func(t *testing.T) {
 		t.Parallel()
-		snap := collect(t, 1, // 2 nodes, cap 1 -> "(+1 more)" tail on every entry
+		snap := collect(t, 1, // 2 nodes, cap 1 -> "(+1 more)" tail on legacy data, exact groups in group subtype
 			node("gpu-a", gpuLabels("true")),
 			node("gpu-b", gpuLabels("true")))
+
+		// With node groups present, evaluation succeeds accurately despite capped data lists.
+		pos := eval(snap, optOutLabel+"=true")
+		if pos.Error != nil || !pos.Passed {
+			t.Errorf("eval(%q) with groups: passed=%v err=%v, want passed=true err=nil",
+				optOutLabel+"=true", pos.Passed, pos.Error)
+		}
+		neg := eval(snap, "!"+optOutLabel)
+		if neg.Error != nil || neg.Passed {
+			t.Errorf("eval(%q) with groups: passed=%v err=%v, want passed=false err=nil",
+				"!"+optOutLabel, neg.Passed, neg.Error)
+		}
+
+		// Stripping the group subtype simulates a pre-group snapshot: truncated lists still fail closed.
+		for _, m := range snap.Measurements {
+			if m.Type == measurement.TypeNodeTopology {
+				filtered := m.Subtypes[:0]
+				for _, st := range m.Subtypes {
+					if st.Name != "group" {
+						filtered = append(filtered, st)
+					}
+				}
+				m.Subtypes = filtered
+			}
+		}
 		for _, value := range []string{optOutLabel + "=true", "!" + optOutLabel} {
 			result := eval(snap, value)
 			if result.Error == nil {
-				t.Errorf("eval(%q) on truncated readings: error = nil, want fail-closed (passed=%v)",
+				t.Errorf("eval(%q) on pre-group truncated readings: error = nil, want fail-closed (passed=%v)",
 					value, result.Passed)
 				continue
 			}
 			if errorstest.ReportedCode(result.Error) != errors.ErrCodeInvalidRequest {
 				t.Errorf("eval(%q) error code = %v, want %s", value, result.Error, errors.ErrCodeInvalidRequest)
 			}
+		}
+	})
+
+	t.Run("collapsed key fails closed for both positive and negated selectors", func(t *testing.T) {
+		t.Parallel()
+		const count = 65
+		nodes := make([]*corev1.Node, 0, count)
+		for i := range count {
+			lbls := gpuLabels("true")
+			lbls["custom/high-card"] = fmt.Sprintf("val-%03d", i)
+			nodes = append(nodes, node(fmt.Sprintf("gpu-%03d", i), lbls))
+		}
+		snap := collect(t, 0, nodes...)
+		for _, sel := range []string{"custom/high-card=val-001", "!custom/high-card"} {
+			result := eval(snap, sel)
+			if result.Error == nil {
+				t.Errorf("eval(%q) on collapsed key: error = nil, want fail-closed (passed=%v)", sel, result.Passed)
+				continue
+			}
+			if errorstest.ReportedCode(result.Error) != errors.ErrCodeInvalidRequest {
+				t.Errorf("eval(%q) error code = %v, want %s", sel, result.Error, errors.ErrCodeInvalidRequest)
+			}
+			if !strings.Contains(result.Error.Error(), "collapsed") {
+				t.Errorf("eval(%q) error %q should mention collapsed", sel, result.Error.Error())
+			}
+		}
+	})
+
+	t.Run("large 300-node cluster evaluates accurately from groups", func(t *testing.T) {
+		t.Parallel()
+		nodes := make([]*corev1.Node, 0, 300)
+		for i := range 300 {
+			val := "true"
+			if i >= 295 {
+				val = "false"
+			}
+			lbls := gpuLabels(val)
+			lbls["kubernetes.io/hostname"] = fmt.Sprintf("gpu-%04d", i)
+			nodes = append(nodes, node(fmt.Sprintf("gpu-%04d", i), lbls))
+		}
+		snap := collect(t, 0, nodes...)
+		result := eval(snap, optOutLabel+"=true")
+		if result.Error != nil {
+			t.Fatalf("unexpected error on 300-node cluster: %v", result.Error)
+		}
+		if result.Passed {
+			t.Fatalf("Passed = true when 5 of 300 GPU nodes have %s=false", optOutLabel)
+		}
+		if !strings.Contains(result.Actual, "5 of 300 GPU node(s)") {
+			t.Errorf("Actual = %q, want 5 of 300 GPU node(s)", result.Actual)
 		}
 	})
 }

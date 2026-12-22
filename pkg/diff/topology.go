@@ -29,9 +29,11 @@ const (
 	topologySummarySubtype = "summary"
 	topologyLabelSubtype   = "label"
 	topologyTaintSubtype   = "taint"
+	topologyGroupSubtype   = "group"
 
 	topologyLabelCountKey = "label-count"
 	topologyTaintCountKey = "taint-count"
+	topologyGroupCountKey = "group-count"
 )
 
 // alignTopologyEncoding returns copies of base and target reduced to the one
@@ -41,12 +43,12 @@ const (
 // Per subtype: when both sides carry items, data is dropped — items are the
 // authoritative record, and the folded map is not even stable between runs of
 // one build, since a key collision resolves by Go map iteration order. When
+// both sides carry node groups, per-node count/list fields are stripped from
+// group-bearing items so diff reports group-level configuration changes rather
+// than node-count churn. When either side predates groups, the group subtype
+// and groups field are dropped so upgrades are not reported as drift. When
 // either side predates items, items are dropped instead and the summary count
 // is restated over the folded map, which is the basis the older build used.
-//
-// The cost is that a mixed-vintage comparison sees only what the folded
-// encoding could express, which is the accuracy the older snapshot was
-// captured with. Once both sides carry items the comparison is exact.
 func alignTopologyEncoding(
 	ctx context.Context,
 	base, target *measurement.Measurement,
@@ -71,6 +73,11 @@ func alignTopologyEncoding(
 		return nil, nil, indexErr
 	}
 
+	baseHasGroups := topology.HasGroups(baseIdx[topologyGroupSubtype])
+	targetHasGroups := topology.HasGroups(targetIdx[topologyGroupSubtype])
+	bothHaveGroups := baseHasGroups && targetHasGroups
+	mixedGroups := baseHasGroups != targetHasGroups
+
 	plan := map[string]subtypePlan{}
 	for subtype, countKey := range map[string]string{
 		topologyLabelSubtype: topologyLabelCountKey,
@@ -90,7 +97,12 @@ func alignTopologyEncoding(
 			// membership on both sides. The folded map adds nothing and is not
 			// stable even within one build, since a collision resolves by map
 			// iteration order.
-			plan[subtype] = subtypePlan{hydrate: true, dropData: true}
+			plan[subtype] = subtypePlan{
+				hydrate:       !bothHaveGroups,
+				dropData:      true,
+				groupLevel:    bothHaveGroups,
+				stripGroupRef: mixedGroups,
+			}
 		case baseHas != targetHas:
 			// One side predates items. Drop items and compare the folded map.
 			// Exclude collision-ambiguous keys: Go map iteration decides the
@@ -112,15 +124,15 @@ func alignTopologyEncoding(
 		// Neither carries items: one vintage, nothing to reconcile. Restating
 		// the count here would mask a corrupted one rather than report it.
 	}
-	if len(plan) == 0 {
+	if len(plan) == 0 && !bothHaveGroups && !mixedGroups {
 		return base, target, nil
 	}
 
-	alignedBase, alignErr := alignMeasurement(ctx, base, plan)
+	alignedBase, alignErr := alignMeasurement(ctx, base, plan, bothHaveGroups, mixedGroups)
 	if alignErr != nil {
 		return nil, nil, alignErr
 	}
-	alignedTarget, alignErr := alignMeasurement(ctx, target, plan)
+	alignedTarget, alignErr := alignMeasurement(ctx, target, plan, bothHaveGroups, mixedGroups)
 	if alignErr != nil {
 		return nil, nil, alignErr
 	}
@@ -129,11 +141,13 @@ func alignTopologyEncoding(
 
 // subtypePlan is how one subtype is reduced before comparison.
 type subtypePlan struct {
-	hydrate   bool            // resolve referenced node lists into the items
-	dropData  bool            // compare items only
-	dropItems bool            // compare the folded map only
-	countKey  string          // summary count to restate over the folded map
-	skipKeys  map[string]bool // folded keys too ambiguous to compare safely
+	hydrate       bool            // resolve referenced node lists into the items
+	dropData      bool            // compare items only
+	dropItems     bool            // compare the folded map only
+	groupLevel    bool            // compare group IDs rather than per-node lists/counts
+	stripGroupRef bool            // drop groups field when only one side has groups
+	countKey      string          // summary count to restate over the folded map
+	skipKeys      map[string]bool // folded keys too ambiguous to compare safely
 }
 
 // itemSide returns whichever subtype carries items.
@@ -149,14 +163,20 @@ func alignMeasurement(
 	ctx context.Context,
 	m *measurement.Measurement,
 	plan map[string]subtypePlan,
+	bothHaveGroups, mixedGroups bool,
 ) (*measurement.Measurement, error) {
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	out := *m
-	out.Subtypes = make([]measurement.Subtype, len(m.Subtypes))
-	copy(out.Subtypes, m.Subtypes)
+	out.Subtypes = make([]measurement.Subtype, 0, len(m.Subtypes))
+	for _, st := range m.Subtypes {
+		if mixedGroups && st.Name == topologyGroupSubtype {
+			continue
+		}
+		out.Subtypes = append(out.Subtypes, st)
+	}
 
 	folded := map[string]int{}
 	for i := range out.Subtypes {
@@ -164,6 +184,10 @@ func alignMeasurement(
 			return nil, err
 		}
 		st := &out.Subtypes[i]
+		if bothHaveGroups && st.Name == topologyGroupSubtype {
+			st.Items = stripGroupCountAndSamples(st.Items)
+			continue
+		}
 		p, ok := plan[st.Name]
 		if !ok {
 			continue
@@ -180,6 +204,12 @@ func alignMeasurement(
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+		}
+		if p.groupLevel {
+			st.Items = stripPerNodeFields(st.Items)
+		}
+		if p.stripGroupRef {
+			st.Items = stripField(st.Items, "groups")
 		}
 		if p.dropData {
 			st.Data = nil
@@ -203,7 +233,7 @@ func alignMeasurement(
 			st.Data = data
 		}
 	}
-	if len(folded) == 0 {
+	if len(folded) == 0 && !mixedGroups {
 		return &out, nil
 	}
 
@@ -220,6 +250,9 @@ func alignMeasurement(
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			if mixedGroups && k == topologyGroupCountKey {
+				continue
+			}
 			data[k] = v
 		}
 		for key, count := range folded {
@@ -233,4 +266,62 @@ func alignMeasurement(
 		st.Data = data
 	}
 	return &out, nil
+}
+
+// stripPerNodeFields removes per-node count and sample-list fields from
+// group-bearing label/taint items so diff compares group-level configuration.
+// Collapsed summary items have no groups field and are kept intact.
+func stripPerNodeFields(items []measurement.ItemEntry) []measurement.ItemEntry {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]measurement.ItemEntry, len(items))
+	for i, item := range items {
+		if _, hasGroups := item.Data["groups"]; !hasGroups {
+			out[i] = item
+			continue
+		}
+		data := make(map[string]measurement.Reading, len(item.Data))
+		for k, v := range item.Data {
+			switch k {
+			case "node-count", "node-list", "node-list-ref", "truncated":
+				continue
+			}
+			data[k] = v
+		}
+		out[i] = measurement.ItemEntry{Context: item.Context, Data: data}
+	}
+	return out
+}
+
+// stripGroupCountAndSamples reduces group subtype items to their group ID
+// context so scaling nodes within an unchanged group is not reported as drift.
+func stripGroupCountAndSamples(items []measurement.ItemEntry) []measurement.ItemEntry {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]measurement.ItemEntry, len(items))
+	for i, item := range items {
+		out[i] = measurement.ItemEntry{Context: item.Context}
+	}
+	return out
+}
+
+// stripField copies items omitting one Data key.
+func stripField(items []measurement.ItemEntry, dropKey string) []measurement.ItemEntry {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]measurement.ItemEntry, len(items))
+	for i, item := range items {
+		data := make(map[string]measurement.Reading, len(item.Data))
+		for k, v := range item.Data {
+			if k == dropKey {
+				continue
+			}
+			data[k] = v
+		}
+		out[i] = measurement.ItemEntry{Context: item.Context, Data: data}
+	}
+	return out
 }

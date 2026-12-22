@@ -372,3 +372,75 @@ func TestSnapshots_HydrationResolvesReferences(t *testing.T) {
 		t.Error("a node leaving a reference item was not reported as drift")
 	}
 }
+
+func groupEncodedSnap(nodeCount int, sampleNodes, groupID, zoneVal string) *snapshotter.Snapshot {
+	return &snapshotter.Snapshot{
+		Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{
+					"node-count":  measurement.Int(nodeCount),
+					"label-count": measurement.Int(1),
+					"group-count": measurement.Int(1),
+				}},
+				{
+					Name: "label",
+					Data: map[string]measurement.Reading{
+						"zone": measurement.Str(zoneVal + "|" + sampleNodes),
+					},
+					Items: []measurement.ItemEntry{{
+						Context: map[string]string{"key": "zone", "value": zoneVal},
+						Data: map[string]measurement.Reading{
+							"node-count":    measurement.Int(nodeCount),
+							"node-list-ref": measurement.Str("zone"),
+							"truncated":     measurement.Bool(false),
+							"groups":        measurement.Str(groupID),
+						},
+					}},
+				},
+				{
+					Name: "group",
+					Items: []measurement.ItemEntry{{
+						Context: map[string]string{"id": groupID},
+						Data: map[string]measurement.Reading{
+							"node-count":   measurement.Int(nodeCount),
+							"sample-nodes": measurement.Str(sampleNodes),
+						},
+					}},
+				},
+			},
+		}},
+	}
+}
+
+func TestSnapshots_GroupDiffIgnoresPerNodeChurnAndDetectsConfigChange(t *testing.T) {
+	base := groupEncodedSnap(10, "gpu-01,gpu-02", "g-111111111111", "us-west-2a")
+	scaled := groupEncodedSnap(20, "gpu-01,gpu-03", "g-111111111111", "us-west-2a")
+	// Keep summary.node-count aligned to isolate label/group drift check.
+	scaled.Measurements[0].Subtypes[0].Data["node-count"] = measurement.Int(10)
+
+	if res := Snapshots(base, scaled); res.HasDrift() {
+		t.Errorf("scaling within same group reported label/group drift: %v", paths(res))
+	}
+
+	changed := groupEncodedSnap(10, "gpu-01,gpu-02", "g-222222222222", "us-east-1a")
+	if res := Snapshots(base, changed); !res.HasDrift() {
+		t.Error("expected drift when group/label configuration changed")
+	}
+}
+
+func TestSnapshots_GroupUpgradeIsNotDrift(t *testing.T) {
+	preGroup := topologySnap(
+		map[string]string{"zone": "us-west-2a|gpu-01,gpu-02"},
+		[]measurement.ItemEntry{refLabelItem("zone", "us-west-2a", "zone", 2)},
+		true,
+	)
+	withGroup := groupEncodedSnap(2, "gpu-01,gpu-02", "g-111111111111", "us-west-2a")
+
+	if res := Snapshots(preGroup, withGroup); res.HasDrift() {
+		t.Errorf("upgrade to group encoding reported drift: %v", paths(res))
+	}
+	if res := Snapshots(withGroup, preGroup); res.HasDrift() {
+		t.Errorf("rollback from group encoding reported drift: %v", paths(res))
+	}
+}

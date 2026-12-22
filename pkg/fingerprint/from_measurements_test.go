@@ -853,3 +853,29 @@ func TestGPUNodeLabelsMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestFromMeasurementsCollapsedLabelReadsAsUnknown(t *testing.T) {
+	m := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{
+				{
+					// A stray value in context must not be read as the region either.
+					Context: map[string]string{"key": "topology.kubernetes.io/region", "value": "us-west-2"},
+					Data: map[string]measurement.Reading{
+						"collapsed":           measurement.Bool(true),
+						"node-count":          measurement.Int(100),
+						"distinct-values":     measurement.Int(70),
+						"min-nodes-per-value": measurement.Int(1),
+						"max-nodes-per-value": measurement.Int(2),
+					},
+				},
+			},
+		}).
+		Build()
+
+	fp := FromMeasurements([]*measurement.Measurement{m})
+	if fp.Region.Value != "" {
+		t.Errorf("collapsed region label produced Value=%q, want empty (unknown)", fp.Region.Value)
+	}
+}

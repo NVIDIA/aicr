@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 	"time"
 
 	"aicr.run/pkg/defaults"
@@ -25,6 +27,7 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/k8s/client"
 	"aicr.run/pkg/k8s/labels"
+	"aicr.run/pkg/measurement"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	accorev1 "k8s.io/client-go/applyconfigurations/core/v1"
 )
@@ -77,6 +80,12 @@ func (w *ConfigMapWriter) WithRunID(runID string) *ConfigMapWriter {
 	return w
 }
 
+// measurementProvider exposes snapshot measurements for per-measurement size
+// diagnostics without coupling pkg/serializer to pkg/snapshotter.
+type measurementProvider interface {
+	GetMeasurements() []*measurement.Measurement
+}
+
 // Serialize writes the snapshot data to a ConfigMap.
 // The ConfigMap will have:
 // - data.snapshot.{yaml|json}: The serialized snapshot content
@@ -84,56 +93,11 @@ func (w *ConfigMapWriter) WithRunID(runID string) *ConfigMapWriter {
 // - data.timestamp: ISO 8601 timestamp of when the snapshot was created
 // - the labels.RunID annotation, when WithRunID set one
 func (w *ConfigMapWriter) Serialize(ctx context.Context, snapshot any) error {
-	// Create context with timeout for Kubernetes API operations
-	// Use longer timeout to accommodate rate limiter after heavy API usage
-	writeCtx, cancel := context.WithTimeout(ctx, defaults.ConfigMapWriteTimeout)
-	defer cancel()
-
-	// GetKubeClientWithConfig delegates to the singleton on empty/whitespace
-	// kubeconfig, so the dispatch lives in exactly one place — same pattern
-	// as reader.go's ConfigMap read path.
-	k8sClient, config, err := client.GetKubeClientWithConfig(w.kubeconfig)
+	// Serialize snapshot to bytes using appropriate format before contacting
+	// the API server so oversized payloads fail early with a clear cause.
+	content, extension, err := serializeForConfigMap(w.format, snapshot)
 	if err != nil {
-		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to get kubernetes client")
-	}
-
-	// Log authentication context for audit
-	authInfo := "default"
-	switch {
-	case config.AuthProvider != nil:
-		authInfo = config.AuthProvider.Name
-	case config.ExecProvider != nil:
-		authInfo = "exec"
-	case config.BearerToken != "":
-		authInfo = "bearer-token"
-	case config.CertData != nil:
-		authInfo = "cert"
-	}
-
-	slog.Info("configmap operation",
-		"namespace", w.namespace,
-		"name", w.name,
-		"auth_method", authInfo,
-		"format", w.format)
-
-	// Serialize snapshot to bytes using appropriate format
-	var content []byte
-	var extension string
-	switch w.format {
-	case FormatJSON:
-		content, err = serializeJSON(snapshot)
-		extension = "json"
-	case FormatYAML:
-		content, err = serializeYAML(snapshot)
-		extension = "yaml"
-	case FormatTable:
-		content, err = serializeTable(snapshot)
-		extension = "txt"
-	default:
-		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unsupported format for ConfigMap: %s", w.format))
-	}
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
+		return err
 	}
 
 	// Extract metadata from snapshot if it has a header
@@ -175,6 +139,42 @@ func (w *ConfigMapWriter) Serialize(ctx context.Context, snapshot any) error {
 		"timestamp": snapshotTimestamp,
 	}
 
+	if sizeErr := checkConfigMapSize(configMapData, snapshot, w.format); sizeErr != nil {
+		return sizeErr
+	}
+
+	// Create context with timeout for Kubernetes API operations
+	// Use longer timeout to accommodate rate limiter after heavy API usage
+	writeCtx, cancel := context.WithTimeout(ctx, defaults.ConfigMapWriteTimeout)
+	defer cancel()
+
+	// GetKubeClientWithConfig delegates to the singleton on empty/whitespace
+	// kubeconfig, so the dispatch lives in exactly one place — same pattern
+	// as reader.go's ConfigMap read path.
+	k8sClient, config, err := client.GetKubeClientWithConfig(w.kubeconfig)
+	if err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to get kubernetes client")
+	}
+
+	// Log authentication context for audit
+	authInfo := "default"
+	switch {
+	case config.AuthProvider != nil:
+		authInfo = config.AuthProvider.Name
+	case config.ExecProvider != nil:
+		authInfo = "exec"
+	case config.BearerToken != "":
+		authInfo = "bearer-token"
+	case config.CertData != nil:
+		authInfo = "cert"
+	}
+
+	slog.Info("configmap operation",
+		"namespace", w.namespace,
+		"name", w.name,
+		"auth_method", authInfo,
+		"format", w.format)
+
 	configMap := w.applyConfiguration(snapshotKind, snapshotVersion, configMapData)
 
 	// Use Server-Side Apply for atomic create-or-update operation
@@ -198,6 +198,103 @@ func (w *ConfigMapWriter) Serialize(ctx context.Context, snapshot any) error {
 	}
 
 	return nil
+}
+
+// serializeForConfigMap encodes data in format and returns its bytes and file
+// extension.
+func serializeForConfigMap(format Format, data any) ([]byte, string, error) {
+	var content []byte
+	var extension string
+	var err error
+	switch format {
+	case FormatJSON:
+		content, err = serializeJSON(data)
+		extension = "json"
+	case FormatYAML:
+		content, err = serializeYAML(data)
+		extension = "yaml"
+	case FormatTable:
+		content, err = serializeTable(data)
+		extension = "txt"
+	default:
+		return nil, "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unsupported format for ConfigMap: %s", format))
+	}
+	if err != nil {
+		return nil, "", errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
+	}
+	return content, extension, nil
+}
+
+// checkConfigMapSize verifies that the sum of ConfigMap data value sizes does
+// not exceed Kubernetes' 1 MiB limit (defaults.ConfigMapMaxBytes). When it
+// does, the returned ErrCodeInvalidRequest includes per-measurement sizes (when
+// available) and points at --max-nodes-per-entry.
+func checkConfigMapSize(data map[string]string, snapshot any, format Format) error {
+	total := 0
+	for _, v := range data {
+		total += len(v)
+	}
+	if total <= defaults.ConfigMapMaxBytes {
+		return nil
+	}
+
+	breakdown := measurementSizeBreakdown(snapshot, format)
+	ctx := map[string]any{
+		"bytes": total,
+		"limit": defaults.ConfigMapMaxBytes,
+	}
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "snapshot ConfigMap payload is %d bytes, exceeding the Kubernetes ConfigMap limit of %d bytes (1 MiB)",
+		total, defaults.ConfigMapMaxBytes)
+	if breakdown != "" {
+		fmt.Fprintf(&msg, "; measurement sizes: %s", breakdown)
+		ctx["measurements"] = breakdown
+	}
+	msg.WriteString("; pass --max-nodes-per-entry to bound topology node lists (note: file-based validation also enforces a 1 MiB read limit)")
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, msg.String(), ctx)
+}
+
+type measurementSize struct {
+	name  string
+	bytes int
+}
+
+// measurementSizeBreakdown returns a largest-first comma-separated summary of
+// serialized byte sizes per measurement (e.g. "NodeTopology=3103205B, K8s=13241B").
+func measurementSizeBreakdown(snapshot any, format Format) string {
+	provider, ok := snapshot.(measurementProvider)
+	if !ok {
+		return ""
+	}
+	measurements := provider.GetMeasurements()
+	if len(measurements) == 0 {
+		return ""
+	}
+	sizes := make([]measurementSize, 0, len(measurements))
+	for _, m := range measurements {
+		if m == nil {
+			continue
+		}
+		b, _, err := serializeForConfigMap(format, m)
+		if err != nil {
+			continue
+		}
+		sizes = append(sizes, measurementSize{name: string(m.Type), bytes: len(b)})
+	}
+	if len(sizes) == 0 {
+		return ""
+	}
+	sort.Slice(sizes, func(i, j int) bool {
+		if sizes[i].bytes != sizes[j].bytes {
+			return sizes[i].bytes > sizes[j].bytes
+		}
+		return sizes[i].name < sizes[j].name
+	})
+	parts := make([]string, len(sizes))
+	for i, s := range sizes {
+		parts[i] = fmt.Sprintf("%s=%dB", s.name, s.bytes)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // applyConfiguration builds the server-side apply configuration Serialize

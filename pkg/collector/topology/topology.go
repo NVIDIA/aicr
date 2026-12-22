@@ -16,6 +16,8 @@ package topology
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -34,7 +36,9 @@ import (
 // Collector collects node topology information (taints and labels) across all cluster nodes.
 type Collector struct {
 	ClientSet        kubernetes.Interface
-	MaxNodesPerEntry int // 0 = no limit
+	MaxNodesPerEntry int // 0 = use defaults.TopologyDefaultSampleNodes
+	// MaxDistinctValues overrides defaults.TopologyMaxDistinctValues when > 0.
+	MaxDistinctValues int
 	// KubeconfigPath overrides the kubeconfig when ClientSet is unset.
 	KubeconfigPath string
 }
@@ -48,6 +52,25 @@ type taintID struct {
 type labelID struct {
 	Key   string
 	Value string
+}
+
+type nodeSnapshot struct {
+	name   string
+	labels map[string]string
+	taints []taintID
+}
+
+type collapsedLabelSummary struct {
+	key              string
+	nodeCount        int
+	distinctValues   int
+	minNodesPerValue int
+	maxNodesPerValue int
+}
+
+type nodeGroup struct {
+	id    string
+	nodes []string
 }
 
 // Collect retrieves node topology by paginating through all nodes and aggregating
@@ -71,6 +94,7 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 	// Paginated node listing
 	taints := make(map[taintID][]string)
 	labels := make(map[labelID][]string)
+	var nodes []nodeSnapshot
 	nodeCount := 0
 	continueToken := ""
 
@@ -91,6 +115,14 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 			node := &nodeList.Items[i]
 			nodeCount++
 
+			snap := nodeSnapshot{
+				name:   node.Name,
+				labels: node.Labels,
+			}
+			if len(node.Spec.Taints) > 0 {
+				snap.taints = make([]taintID, 0, len(node.Spec.Taints))
+			}
+
 			for _, taint := range node.Spec.Taints {
 				id := taintID{
 					Key:    taint.Key,
@@ -98,12 +130,14 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 					Value:  taint.Value,
 				}
 				taints[id] = append(taints[id], node.Name)
+				snap.taints = append(snap.taints, id)
 			}
 
 			for k, v := range node.Labels {
 				id := labelID{Key: k, Value: v}
 				labels[id] = append(labels[id], node.Name)
 			}
+			nodes = append(nodes, snap)
 		}
 
 		continueToken = nodeList.Continue
@@ -120,10 +154,29 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 		sort.Strings(labels[id])
 	}
 
-	taintData := encodeTaints(taints, c.MaxNodesPerEntry)
-	labelData := encodeLabels(labels, c.MaxNodesPerEntry)
-	taintItems := encodeTaintItems(taints, c.MaxNodesPerEntry)
-	labelItems := encodeLabelItems(labels, c.MaxNodesPerEntry)
+	maxDistinct := c.MaxDistinctValues
+	if maxDistinct <= 0 {
+		maxDistinct = defaults.TopologyMaxDistinctValues
+	}
+	effectiveMaxNodes := c.MaxNodesPerEntry
+	if effectiveMaxNodes <= 0 {
+		effectiveMaxNodes = defaults.TopologyDefaultSampleNodes
+	}
+	sampleCap := defaults.TopologyDefaultSampleNodes
+	if c.MaxNodesPerEntry > 0 && c.MaxNodesPerEntry < sampleCap {
+		sampleCap = c.MaxNodesPerEntry
+	}
+
+	normalLabels, collapsed, collapsedKeys := partitionLabels(labels, maxDistinct)
+	groups, nodeToGroup := buildNodeGroups(nodes, collapsedKeys)
+	labelGroups := groupsForReadings(normalLabels, nodeToGroup)
+	taintGroups := groupsForReadings(taints, nodeToGroup)
+
+	taintData := encodeTaints(taints, effectiveMaxNodes)
+	labelData := encodeLabels(normalLabels, effectiveMaxNodes)
+	taintItems := encodeTaintItems(taints, taintGroups, effectiveMaxNodes)
+	labelItems := encodeLabelItems(normalLabels, collapsed, labelGroups, effectiveMaxNodes)
+	groupItems := encodeGroupItems(groups, sampleCap)
 
 	// Counts come from the items, not the maps: folded keys collapse colliding
 	// readings, so len(data) under-reports. Mirrors slinky-slurm.
@@ -132,18 +185,185 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 			measurement.NewSubtypeBuilder("summary").
 				Set("node-count", measurement.Int(nodeCount)).
 				Set("taint-count", measurement.Int(len(taintItems))).
-				Set("label-count", measurement.Int(len(labelItems))),
+				Set("label-count", measurement.Int(len(labelItems))).
+				Set("group-count", measurement.Int(len(groupItems))),
 		).
 		WithSubtype(measurement.Subtype{Name: "taint", Data: taintData, Items: taintItems}).
 		WithSubtype(measurement.Subtype{Name: "label", Data: labelData, Items: labelItems}).
+		WithSubtype(measurement.Subtype{Name: "group", Items: groupItems}).
 		Build()
 
 	slog.Info("node topology collection complete",
 		slog.Int("nodes", nodeCount),
 		slog.Int("taints", len(taintItems)),
-		slog.Int("labels", len(labelItems)))
+		slog.Int("labels", len(labelItems)),
+		slog.Int("groups", len(groupItems)),
+		slog.Int("collapsed_keys", len(collapsed)))
 
 	return res, nil
+}
+
+// partitionLabels splits labels into low-cardinality readings (distinct values
+// <= maxDistinct) and collapsed summaries (distinct values > maxDistinct).
+func partitionLabels(
+	labels map[labelID][]string,
+	maxDistinct int,
+) (normal map[labelID][]string, collapsed []collapsedLabelSummary, collapsedKeys map[string]bool) {
+
+	byKey := make(map[string][]labelID)
+	for id := range labels {
+		byKey[id.Key] = append(byKey[id.Key], id)
+	}
+
+	normal = make(map[labelID][]string, len(labels))
+	collapsedKeys = make(map[string]bool)
+
+	for key, ids := range byKey {
+		if len(ids) <= maxDistinct {
+			for _, id := range ids {
+				normal[id] = labels[id]
+			}
+			continue
+		}
+		collapsedKeys[key] = true
+		total := 0
+		minNodes := len(labels[ids[0]])
+		maxNodes := minNodes
+		for _, id := range ids {
+			n := len(labels[id])
+			total += n
+			if n < minNodes {
+				minNodes = n
+			}
+			if n > maxNodes {
+				maxNodes = n
+			}
+		}
+		collapsed = append(collapsed, collapsedLabelSummary{
+			key:              key,
+			nodeCount:        total,
+			distinctValues:   len(ids),
+			minNodesPerValue: minNodes,
+			maxNodesPerValue: maxNodes,
+		})
+	}
+
+	sort.Slice(collapsed, func(i, j int) bool {
+		return collapsed[i].key < collapsed[j].key
+	})
+	return normal, collapsed, collapsedKeys
+}
+
+// buildNodeGroups partitions nodes into groups sharing identical low-cardinality
+// labels and taints, assigning each group a deterministic hash-based ID.
+func buildNodeGroups(nodes []nodeSnapshot, collapsedKeys map[string]bool) ([]nodeGroup, map[string]string) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+
+	bySig := make(map[string][]string)
+	sigHash := make(map[string]string)
+	prefixOwners := make(map[string]string)
+
+	for _, n := range nodes {
+		sig := nodeSignature(n, collapsedKeys)
+		bySig[sig] = append(bySig[sig], n.name)
+		if _, ok := sigHash[sig]; !ok {
+			sum := sha256.Sum256([]byte(sig))
+			full := hex.EncodeToString(sum[:])
+			sigHash[sig] = full
+			prefix := full[:groupIDPrefixLen]
+			if prev, exists := prefixOwners[prefix]; exists && prev != sig {
+				prefixOwners[prefix] = "" // collision: use full hash
+			} else if !exists {
+				prefixOwners[prefix] = sig
+			}
+		}
+	}
+
+	groups := make([]nodeGroup, 0, len(bySig))
+	nodeToGroup := make(map[string]string, len(nodes))
+	for sig, memberNodes := range bySig {
+		sort.Strings(memberNodes)
+		full := sigHash[sig]
+		prefix := full[:groupIDPrefixLen]
+		id := "g-" + prefix
+		if prefixOwners[prefix] == "" {
+			id = "g-" + full
+		}
+		groups = append(groups, nodeGroup{id: id, nodes: memberNodes})
+		for _, name := range memberNodes {
+			nodeToGroup[name] = id
+		}
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].id < groups[j].id
+	})
+	return groups, nodeToGroup
+}
+
+const groupIDPrefixLen = 12
+
+// nodeSignature returns a canonical, collision-free string encoding of a node's
+// non-collapsed labels and taints.
+func nodeSignature(n nodeSnapshot, collapsedKeys map[string]bool) string {
+	var b strings.Builder
+	b.WriteString("L\x00")
+	if len(n.labels) > 0 {
+		keys := make([]string, 0, len(n.labels))
+		for k := range n.labels {
+			if !collapsedKeys[k] {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := n.labels[k]
+			fmt.Fprintf(&b, "%d:%s=%d:%s\x00", len(k), k, len(v), v)
+		}
+	}
+	b.WriteString("T\x00")
+	if len(n.taints) > 0 {
+		ts := make([]taintID, len(n.taints))
+		copy(ts, n.taints)
+		sort.Slice(ts, func(i, j int) bool {
+			if ts[i].Key != ts[j].Key {
+				return ts[i].Key < ts[j].Key
+			}
+			if ts[i].Effect != ts[j].Effect {
+				return ts[i].Effect < ts[j].Effect
+			}
+			return ts[i].Value < ts[j].Value
+		})
+		for _, t := range ts {
+			fmt.Fprintf(&b, "%d:%s|%d:%s|%d:%s\x00", len(t.Key), t.Key, len(t.Effect), t.Effect, len(t.Value), t.Value)
+		}
+	}
+	return b.String()
+}
+
+// groupsForReadings returns the sorted distinct group IDs for each reading.
+func groupsForReadings[K comparable](readings map[K][]string, nodeToGroup map[string]string) map[K][]string {
+	out := make(map[K][]string, len(readings))
+	for id, memberNodes := range readings {
+		seen := make(map[string]struct{})
+		var gids []string
+		for _, name := range memberNodes {
+			gid, ok := nodeToGroup[name]
+			if !ok {
+				continue
+			}
+			if _, dup := seen[gid]; dup {
+				continue
+			}
+			seen[gid] = struct{}{}
+			gids = append(gids, gid)
+		}
+		sort.Strings(gids)
+		out[id] = gids
+	}
+	return out
 }
 
 // encodeTaints converts aggregated taint data into measurement readings.
@@ -197,14 +417,21 @@ func encodeLabels(labels map[labelID][]string, maxNodes int) map[string]measurem
 // existing summary keys. Placement follows measurement-api.md: context
 // identifies a record, data is measured or counted.
 const (
-	itemCtxKey    = "key"
-	itemCtxValue  = "value"
-	itemCtxEffect = "effect"
+	itemCtxKey     = "key"
+	itemCtxValue   = "value"
+	itemCtxEffect  = "effect"
+	itemCtxGroupID = "id"
 
-	itemDataNodeCount = "node-count"
-	itemDataNodeList  = "node-list"
-	itemDataNodeRef   = "node-list-ref"
-	itemDataTruncated = "truncated"
+	itemDataNodeCount        = "node-count"
+	itemDataNodeList         = "node-list"
+	itemDataNodeRef          = "node-list-ref"
+	itemDataTruncated        = "truncated"
+	itemDataGroups           = "groups"
+	itemDataSampleNodes      = "sample-nodes"
+	itemDataCollapsed        = "collapsed"
+	itemDataDistinctValues   = "distinct-values"
+	itemDataMinNodesPerValue = "min-nodes-per-value"
+	itemDataMaxNodesPerValue = "max-nodes-per-value"
 )
 
 // labelMapKeys replays encodeLabels' folding rule, returning the data map key
@@ -253,48 +480,75 @@ func refCounts[K comparable](mapKeys map[K]string) map[string]int {
 	return out
 }
 
-// encodeLabelItems renders one ItemEntry per aggregated label reading, keeping
-// key and value in separate fields so the collision encodeLabels cannot avoid
-// (#2003) is structurally impossible.
+// encodeLabelItems renders one ItemEntry per aggregated label reading and one
+// summary ItemEntry per collapsed high-cardinality key, keeping key and value
+// in separate fields so the collision encodeLabels cannot avoid (#2003) is
+// structurally impossible.
 //
 // Sorted by (key, value): pkg/diff compares Items positionally.
-func encodeLabelItems(labels map[labelID][]string, maxNodes int) []measurement.ItemEntry {
-	if len(labels) == 0 {
+func encodeLabelItems(
+	labels map[labelID][]string,
+	collapsed []collapsedLabelSummary,
+	labelGroups map[labelID][]string,
+
+	maxNodes int,
+) []measurement.ItemEntry {
+
+	if len(labels) == 0 && len(collapsed) == 0 {
 		return nil
 	}
-
-	ids := make([]labelID, 0, len(labels))
-	for id := range labels {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		if ids[i].Key != ids[j].Key {
-			return ids[i].Key < ids[j].Key
-		}
-		return ids[i].Value < ids[j].Value
-	})
 
 	mapKeys := labelMapKeys(labels)
 	counts := refCounts(mapKeys)
 
-	items := make([]measurement.ItemEntry, 0, len(ids))
-	for _, id := range ids {
-		nodes := labels[id]
+	items := make([]measurement.ItemEntry, 0, len(labels)+len(collapsed))
+	for id, nodes := range labels {
+		data := membershipData(nodes, maxNodes, mapKeys[id], counts)
+		if gids := labelGroups[id]; len(gids) > 0 {
+			data[itemDataGroups] = measurement.Str(strings.Join(gids, ","))
+		}
 		items = append(items, measurement.ItemEntry{
 			Context: map[string]string{
 				itemCtxKey:   id.Key,
 				itemCtxValue: id.Value,
 			},
-			Data: membershipData(nodes, maxNodes, mapKeys[id], counts),
+			Data: data,
 		})
 	}
+	for _, s := range collapsed {
+		items = append(items, measurement.ItemEntry{
+			Context: map[string]string{
+				itemCtxKey: s.key,
+			},
+			Data: map[string]measurement.Reading{
+				itemDataCollapsed:        measurement.Bool(true),
+				itemDataNodeCount:        measurement.Int(s.nodeCount),
+				itemDataDistinctValues:   measurement.Int(s.distinctValues),
+				itemDataMinNodesPerValue: measurement.Int(s.minNodesPerValue),
+				itemDataMaxNodesPerValue: measurement.Int(s.maxNodesPerValue),
+			},
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		ki, kj := items[i].Context[itemCtxKey], items[j].Context[itemCtxKey]
+		if ki != kj {
+			return ki < kj
+		}
+		return items[i].Context[itemCtxValue] < items[j].Context[itemCtxValue]
+	})
 	return items
 }
 
 // encodeTaintItems renders one ItemEntry per aggregated taint reading. It also
 // closes a second collision: encodeTaints counts entries per key but
 // disambiguates with effect, so two taints sharing both synthesize one map key.
-func encodeTaintItems(taints map[taintID][]string, maxNodes int) []measurement.ItemEntry {
+func encodeTaintItems(
+	taints map[taintID][]string,
+	taintGroups map[taintID][]string,
+	maxNodes int,
+) []measurement.ItemEntry {
+
 	if len(taints) == 0 {
 		return nil
 	}
@@ -319,13 +573,41 @@ func encodeTaintItems(taints map[taintID][]string, maxNodes int) []measurement.I
 	items := make([]measurement.ItemEntry, 0, len(ids))
 	for _, id := range ids {
 		nodes := taints[id]
+		data := membershipData(nodes, maxNodes, mapKeys[id], counts)
+		if gids := taintGroups[id]; len(gids) > 0 {
+			data[itemDataGroups] = measurement.Str(strings.Join(gids, ","))
+		}
 		items = append(items, measurement.ItemEntry{
 			Context: map[string]string{
 				itemCtxKey:    id.Key,
 				itemCtxValue:  id.Value,
 				itemCtxEffect: id.Effect,
 			},
-			Data: membershipData(nodes, maxNodes, mapKeys[id], counts),
+			Data: data,
+		})
+	}
+	return items
+}
+
+// encodeGroupItems renders one ItemEntry per stable node group.
+func encodeGroupItems(groups []nodeGroup, sampleCap int) []measurement.ItemEntry {
+	if len(groups) == 0 {
+		return nil
+	}
+	items := make([]measurement.ItemEntry, 0, len(groups))
+	for _, g := range groups {
+		sample := g.nodes
+		if sampleCap > 0 && len(sample) > sampleCap {
+			sample = sample[:sampleCap]
+		}
+		items = append(items, measurement.ItemEntry{
+			Context: map[string]string{
+				itemCtxGroupID: g.id,
+			},
+			Data: map[string]measurement.Reading{
+				itemDataNodeCount:   measurement.Int(len(g.nodes)),
+				itemDataSampleNodes: measurement.Str(strings.Join(sample, ",")),
+			},
 		})
 	}
 	return items
@@ -412,21 +694,26 @@ func emptyMeasurement() *measurement.Measurement {
 			measurement.NewSubtypeBuilder("summary").
 				Set("node-count", measurement.Int(0)).
 				Set("taint-count", measurement.Int(0)).
-				Set("label-count", measurement.Int(0)),
+				Set("label-count", measurement.Int(0)).
+				Set("group-count", measurement.Int(0)),
 		).
 		WithSubtype(measurement.Subtype{Name: "taint", Data: empty}).
 		WithSubtype(measurement.Subtype{Name: "label", Data: empty}).
+		WithSubtype(measurement.Subtype{Name: "group"}).
 		Build()
 }
 
+// getClient initializes the Kubernetes client if not already set.
 func (c *Collector) getClient() error {
 	if c.ClientSet != nil {
 		return nil
 	}
+
 	var err error
 	c.ClientSet, _, err = client.GetKubeClientWithConfig(c.KubeconfigPath)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to get kubernetes client", err)
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to get kubernetes client")
 	}
+
 	return nil
 }

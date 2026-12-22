@@ -841,7 +841,52 @@ kept `data` unchanged, so the topology collector still emits both `data` and
 would take a new snapshot `apiVersion`; items would then be self-contained and
 `node-list-ref` would no longer be needed.
 
-Minimal evidence keeps `NodeTopology.summary` and drops `taint` and `label`;
+### High-cardinality label collapse and node groups
+
+To keep `NodeTopology` bounded well under Kubernetes' 1 MiB ConfigMap ceiling
+at large cluster sizes (300–20,000+ nodes), the collector applies two additive
+mechanisms within `aicr.run/v1`:
+
+1. **High-cardinality label collapse.** Any label key carrying more than
+   `defaults.TopologyMaxDistinctValues` (64) distinct values across the cluster
+   (such as hostnames, CSI node IDs, timestamps, or NVLink cliques) is emitted
+   as a single collapsed summary item in `label.items` instead of per-value
+   entries in `label.items` and `label.data`:
+
+   | Field | Where | Required | Meaning |
+   |---|---|---|---|
+   | `key` | context | yes | collapsed label key, verbatim |
+   | `collapsed` | data | yes | `true` |
+   | `node-count` | data | yes | total nodes carrying the key |
+   | `distinct-values` | data | yes | count of distinct values observed |
+   | `min-nodes-per-value` | data | yes | smallest node count for any single value |
+   | `max-nodes-per-value` | data | yes | largest node count for any single value |
+
+   Consumers fail closed on collapsed keys: `NodeTopology.gpu-nodes.label`
+   rejects both positive and negated (`!key`) selectors targeting a collapsed
+   key, and `pkg/fingerprint` treats a collapsed key as unknown.
+
+2. **Stable node groups.** Nodes sharing identical non-collapsed labels and
+   taints are partitioned into groups identified by a deterministic SHA-256
+   hash (`g-<12hex>`). Each non-collapsed `label` and `taint` item carries a
+   comma-separated `groups` field naming its groups, and a `group` subtype
+   records each group's total `node-count` and capped `sample-nodes`:
+
+   ```yaml
+   - subtype: group
+     items:
+       - context: {id: g-3a7f9c12e4b0}
+         data: {node-count: 2499, sample-nodes: "gpu-0001,gpu-0002,gpu-0003,gpu-0004,gpu-0005"}
+   ```
+
+   `summary.group-count` records the number of groups. Legacy `data` node lists
+   are capped at `defaults.TopologyDefaultSampleNodes` (5) when
+   `--max-nodes-per-entry` is unset, so older binaries see `truncated: true` and
+   fail closed, while current binaries decide `NodeTopology.gpu-nodes.label`
+   exactly from groups at any cluster size.
+
+Minimal evidence keeps `NodeTopology.summary` (including `group-count`) and
+drops `taint`, `label`, and `group` (which carries sample node names);
 redaction never carries `items` across the publication boundary.
 
 ## NetworkTopology shape

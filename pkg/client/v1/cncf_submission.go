@@ -374,6 +374,18 @@ func snapshotNodeNames(measurements []*measurement.Measurement) []string {
 						}
 					}
 				}
+			case m.Type == measurement.TypeNodeTopology && st.Name == "group":
+				for _, item := range st.Items {
+					reading, ok := item.Data["sample-nodes"]
+					if !ok || reading == nil {
+						continue
+					}
+					for _, name := range strings.Split(reading.String(), ",") {
+						if name = strings.TrimSpace(name); name != "" {
+							seen[name] = true
+						}
+					}
+				}
 			case m.Type == measurement.TypeK8s && st.Name == k8sSubtypeNode:
 				// Absent in redacted and partial snapshots; a Reading is an
 				// interface, so the lookup must be checked before use.

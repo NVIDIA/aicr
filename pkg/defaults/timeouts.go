@@ -69,6 +69,20 @@ const (
 
 	// TopologyListPageSize is the number of nodes per List API page.
 	TopologyListPageSize = int64(500)
+
+	// TopologyMaxDistinctValues is the maximum number of distinct values a
+	// node label key may carry before the topology collector collapses it into
+	// a single summary reading. Calibrated against production clusters of
+	// 300–2,677+ nodes so per-node keys (hostnames, CSI node IDs, timestamps,
+	// NVLink cliques) are bounded without a vendor denylist.
+	TopologyMaxDistinctValues = 64
+
+	// TopologyDefaultSampleNodes is the default cap on rendered node names per
+	// topology reading (in the legacy data map and inline node lists) and per
+	// node group (in group.sample-nodes) when --max-nodes-per-entry is unset.
+	// Keeps default snapshots well under ConfigMapMaxBytes at 20K+ nodes while
+	// preserving full node lists on small clusters.
+	TopologyDefaultSampleNodes = 5
 )
 
 // Network topology collector constants. Network discovery delegates to

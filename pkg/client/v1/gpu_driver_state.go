@@ -456,6 +456,12 @@ func hasMultipleValues(readings []topology.LabelReading, match string, includeCh
 		if !matched {
 			continue
 		}
+		if r.Collapsed {
+			if r.DistinctValues > 1 {
+				return true
+			}
+			continue
+		}
 		if values[r.Key] == nil {
 			values[r.Key] = make(map[string]struct{})
 		}

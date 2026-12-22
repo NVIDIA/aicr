@@ -271,6 +271,9 @@ func distinctLabelValues(st *measurement.Subtype, key string) []string {
 		if r.Key != key {
 			continue
 		}
+		if r.Collapsed {
+			return nil
+		}
 		if _, dup := seen[r.Value]; dup {
 			continue
 		}
