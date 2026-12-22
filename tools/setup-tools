@@ -409,7 +409,10 @@ install_pinned_oras() {
 # restore_go_toolchain puts back the GOTOOLCHAIN setting that install_pinned_go
 # replaced with $1. had_setting says whether the user's Go config held one. A
 # setting that no longer holds $1 was changed by another run or by the user,
-# and is left as it is. Go runs each command below on the local toolchain, so
+# and is left as it is. That check narrows the overlap with another writer and
+# does not close it. A write that lands between the read and the restore is
+# still overwritten, and two runs that wrote the same value cannot be told
+# apart. Go runs each command below on the local toolchain, so
 # it works while the setting names a toolchain Go cannot download. A plain
 # `go env -u GOTOOLCHAIN` would try that download first.
 restore_go_toolchain() {
@@ -453,6 +456,7 @@ install_pinned_go() {
     fi
 
     log_info "Installing Go ${version}. This sets GOTOOLCHAIN=${selection} for your user with 'go env -w', and every Go command you run then uses it."
+    log_info "To undo that later, run '${undo}'"
     prompt_continue || return 0
 
     if GOTOOLCHAIN="go${version}" go version > /dev/null; then

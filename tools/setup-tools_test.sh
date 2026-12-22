@@ -454,12 +454,12 @@ check_install_pinned_go() {
 
 go_pin_setting="GOTOOLCHAIN=go9.8.2"
 check_install_pinned_go "with no setting" ok "" y 0 "${go_pin_setting}+auto" \
-    "run 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
+    "installed. To go back to the previous setting, run 'GOTOOLCHAIN=local go env -u GOTOOLCHAIN'"
 check_install_pinned_go "over a setting that allows a newer Go" ok "GOTOOLCHAIN=go9.8.0+auto" y 0 \
-    "${go_pin_setting}+auto" "run 'go env -w GOTOOLCHAIN=go9.8.0+auto'"
+    "${go_pin_setting}+auto" "installed. To go back to the previous setting, run 'go env -w GOTOOLCHAIN=go9.8.0+auto'"
 for no_switch in local path go9.8.0 go9.8.0+path; do
     check_install_pinned_go "over ${no_switch}" ok "GOTOOLCHAIN=${no_switch}" y 0 \
-        "${go_pin_setting}" "run 'go env -w GOTOOLCHAIN=${no_switch}'"
+        "${go_pin_setting}" "installed. To go back to the previous setting, run 'go env -w GOTOOLCHAIN=${no_switch}'"
 done
 check_install_pinned_go "of a toolchain that cannot be downloaded" stuck "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local" \
     "could not be installed"
@@ -477,6 +477,10 @@ for signal in HUP INT TERM; do
     check_install_pinned_go "interrupted by ${signal} after the write" "signal-${signal}" \
         "GOTOOLCHAIN=local" y 1 "GOTOOLCHAIN=local"
 done
+# A kill cannot be trapped. The setting then names the toolchain that was just
+# downloaded, and the way back was printed before the write.
+check_install_pinned_go "killed after the write" signal-KILL "GOTOOLCHAIN=local" y 1 \
+    "${go_pin_setting}" "To undo that later, run 'go env -w GOTOOLCHAIN=local'"
 check_install_pinned_go "whose setting another writer replaced" replaced "GOTOOLCHAIN=local" y 1 \
     "GOTOOLCHAIN=go9.9.9"
 check_install_pinned_go "whose previous setting cannot be put back" no-restore "GOTOOLCHAIN=local" y 1 \
