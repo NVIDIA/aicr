@@ -23,14 +23,11 @@ import (
 
 // ComponentOverride is how a deployer installs one component where the
 // component's registry deploy block (recipe.ComponentDeployConfig) changes the
-// deployer's defaults.
-//
-// Wait is the value to use for this component, not a toggle: an override
-// exists only because the component needs something other than the default,
-// so the field is read directly.
+// deployer's defaults. A field left at its zero value keeps the default.
 type ComponentOverride struct {
-	// Wait is whether to block on the release's workloads.
-	Wait bool
+	// Wait is whether to block on the release's workloads, as the registry
+	// declares it; nil keeps the deployer's own setting.
+	Wait *bool
 	// Timeout is the declared helm timeout as written, such as "20m"; empty
 	// means the default applies.
 	Timeout string
@@ -61,14 +58,25 @@ func ComponentOverrides(provider recipe.DataProvider) (map[string]ComponentOverr
 	return out, nil
 }
 
+// Async reports whether the component is installed without waiting on its
+// workloads.
+func (ov ComponentOverride) Async() bool {
+	return ov.Wait != nil && !*ov.Wait
+}
+
 // OverrideFrom converts a registry deploy block into the override deployers
 // apply, and reports whether it changes any default.
 func OverrideFrom(d recipe.ComponentDeployConfig) (ComponentOverride, bool) {
 	if !d.HasOverride() {
 		return ComponentOverride{}, false
 	}
+	var wait *bool
+	if d.Wait != nil {
+		declared := *d.Wait
+		wait = &declared
+	}
 	return ComponentOverride{
-		Wait:           d.Waits(),
+		Wait:           wait,
 		Timeout:        d.Timeout,
 		TimeoutSeconds: int(d.TimeoutDuration() / time.Second),
 		MaxRetries:     d.MaxRetries,

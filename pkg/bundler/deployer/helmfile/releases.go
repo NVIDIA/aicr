@@ -203,7 +203,7 @@ func buildHelmfile(folders []localformat.Folder, namespaceByComponent map[string
 		// registry's deploy block. Keyed by f.Parent so primary + injected
 		// -pre / -post inherit the same override as their parent component.
 		if ov := flags[f.Parent].Override; ov != nil {
-			if !ov.Wait {
+			if ov.Async() {
 				waitFalse := false
 				rel.Wait = &waitFalse
 			}

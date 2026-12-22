@@ -244,12 +244,16 @@ func overrideBehavior(base []attr, ov deployer.ComponentOverride) []attr {
 	for _, a := range base {
 		switch a.Name {
 		case argWait:
-			out = append(out, attr{argWait, strconv.FormatBool(ov.Wait)})
+			if ov.Wait == nil {
+				out = append(out, a)
+				continue
+			}
+			out = append(out, attr{argWait, strconv.FormatBool(*ov.Wait)})
 		case argAtomic:
 			// Helm turns wait on whenever atomic is set (action.Install and
 			// action.Upgrade both do Wait = Wait || Atomic), so var.atomic
 			// would re-arm the wait this override exists to turn off.
-			if !ov.Wait {
+			if ov.Async() {
 				out = append(out, attr{argAtomic, "false"})
 				continue
 			}
@@ -270,7 +274,7 @@ func overrideBehavior(base []attr, ov deployer.ComponentOverride) []attr {
 // overrideNote explains an override at its call site. A generated argument
 // that silently contradicts the bundle-wide variable reads as a bug.
 func overrideNote(ov deployer.ComponentOverride) string {
-	if !ov.Wait {
+	if ov.Async() {
 		return "Asynchronous: helm --wait times out on this component's custom-resource\n  # readiness even though its pods start. Ordering still holds; readiness does not.\n  # atomic stays off too: Helm waits whenever atomic is set."
 	}
 	return "Per-component override."

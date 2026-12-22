@@ -311,9 +311,9 @@ type ComponentConfig struct {
 
 // ComponentDeployConfig is a component's install behavior and the CRD groups
 // its release installs. The helm, helmfile and terraform deployers apply
-// Wait and Timeout; MaxRetries is the helm deployer's deploy.sh retry count.
-// A component's injected -pre, -post and -readiness releases inherit Wait
-// and Timeout.
+// Wait and Timeout to the component's release, and helmfile and terraform
+// to its -pre and -post releases too; a -readiness gate keeps its own.
+// MaxRetries is the helm deployer's deploy.sh retry count.
 type ComponentDeployConfig struct {
 	// Wait false installs without blocking on the release's workloads, for a
 	// component whose custom-resource readiness outlasts a helm --wait even

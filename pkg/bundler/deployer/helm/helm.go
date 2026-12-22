@@ -723,7 +723,7 @@ func deployScriptOverrides(registry *recipe.ComponentRegistry) (string, []deploy
 		if !ok {
 			continue
 		}
-		if !ov.Wait {
+		if ov.Async() {
 			async = append(async, comp.Name)
 		}
 		if ov.Timeout != "" || ov.MaxRetries > 0 {

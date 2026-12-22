@@ -36,9 +36,8 @@ func TestComponentOverrides_EmbeddedRegistry(t *testing.T) {
 	if !ok {
 		t.Fatal("kai-scheduler has no override; its registry deploy block did not load")
 	}
-	want := ComponentOverride{Wait: false, Timeout: "20m", TimeoutSeconds: 20 * 60, MaxRetries: 1}
-	if kai != want {
-		t.Errorf("kai-scheduler override = %+v, want %+v", kai, want)
+	if !kai.Async() || kai.Timeout != "20m" || kai.TimeoutSeconds != 20*60 || kai.MaxRetries != 1 {
+		t.Errorf("kai-scheduler override = %+v, want async, 20m, 1200s, 1 retry", kai)
 	}
 	if _, found := overrides["kai-scheduler-readiness"]; found {
 		t.Error("an injected release name resolves as its own key; callers must key by the parent")
@@ -77,11 +76,23 @@ components:
 	if err != nil {
 		t.Fatalf("ComponentOverrides() error = %v", err)
 	}
-	want := ComponentOverride{Wait: false, Timeout: "90s", TimeoutSeconds: 90}
-	if got := overrides["example-operator"]; got != want {
-		t.Errorf("example-operator override = %+v, want %+v", got, want)
+	if got := overrides["example-operator"]; !got.Async() || got.Timeout != "90s" || got.TimeoutSeconds != 90 {
+		t.Errorf("example-operator override = %+v, want async with a 90s timeout", got)
 	}
 	if _, found := overrides["kai-scheduler"]; !found {
 		t.Error("the embedded kai-scheduler override was lost when an external registry was layered on")
+	}
+}
+
+func TestOverrideFrom_UnsetWaitStaysUnset(t *testing.T) {
+	ov, ok := OverrideFrom(recipe.ComponentDeployConfig{Timeout: "90s"})
+	if !ok {
+		t.Fatal("a timeout is an override")
+	}
+	if ov.Wait != nil || ov.Async() {
+		t.Errorf("a timeout-only block declared a wait: %+v", ov)
+	}
+	if _, ok = OverrideFrom(recipe.ComponentDeployConfig{CRDGroups: []string{"example.com"}}); ok {
+		t.Error("crdGroups alone is not an install override")
 	}
 }

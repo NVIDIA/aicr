@@ -224,6 +224,13 @@ function dump_kai_scheduler_helm_diagnostics() {
 # all pods start successfully. These components are installed without --wait.
 ASYNC_COMPONENTS="{{ .AsyncComponents }}"
 
+# is_async_component reports whether its argument is a whole entry of
+# ASYNC_COMPONENTS, so a component named like the tail of an async one keeps
+# its --wait.
+function is_async_component() {
+  [[ " ${ASYNC_COMPONENTS} " == *" $1 "* ]]
+}
+
 # ==============================================================================
 # Pre-flight checks
 # ==============================================================================
@@ -512,7 +519,7 @@ for dir in "${SCRIPT_DIR}"/[0-9][0-9][0-9]-*/; do
     else
       COMPONENT_WAIT_ARGS="--wait --timeout ${COMPONENT_HELM_TIMEOUT}"
     fi
-    if echo "${ASYNC_COMPONENTS}" | grep -qw "${name}"; then
+    if is_async_component "${name}"; then
       # Skip --wait (no readiness check) but keep --timeout for hook completion.
       COMPONENT_WAIT_ARGS="--timeout ${COMPONENT_HELM_TIMEOUT}"
       printf '%s│%s  (async component — skipping --wait, keeping --timeout for hooks)\n' "${_D}" "${_X}"

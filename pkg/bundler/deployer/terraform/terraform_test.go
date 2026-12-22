@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -750,5 +751,32 @@ func TestGenerate_ExternalComponentDeclaresDeployBehavior(t *testing.T) {
 		if !want.Match(main) {
 			t.Errorf("%s lacks %s:\n%s", fileMain, want, main)
 		}
+	}
+}
+
+// TestOverrideBehavior_KeepsBundleWaitUnlessDeclared pins that only an
+// explicit deploy.wait renders a literal: a deploy block that sets only a
+// timeout or a retry count leaves var.wait and var.atomic to the operator.
+func TestOverrideBehavior_KeepsBundleWaitUnlessDeclared(t *testing.T) {
+	base := []attr{{argAtomic, "var.atomic"}, {argWait, "var.wait"}, {argTimeout, "var.timeout"}}
+	noWait := false
+	tests := []struct {
+		name string
+		ov   deployer.ComponentOverride
+		want []attr
+	}{
+		{name: "timeout only", ov: deployer.ComponentOverride{Timeout: "90s", TimeoutSeconds: 90},
+			want: []attr{{argAtomic, "var.atomic"}, {argWait, "var.wait"}, {argTimeout, "90"}}},
+		{name: "retries only", ov: deployer.ComponentOverride{MaxRetries: 2},
+			want: base},
+		{name: "async", ov: deployer.ComponentOverride{Wait: &noWait, Timeout: "20m", TimeoutSeconds: 1200},
+			want: []attr{{argAtomic, "false"}, {argWait, "false"}, {argTimeout, "1200"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := overrideBehavior(base, tt.ov); !slices.Equal(got, tt.want) {
+				t.Errorf("overrideBehavior() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

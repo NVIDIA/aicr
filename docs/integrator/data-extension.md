@@ -507,7 +507,7 @@ Go change:
     deploy:
       wait: false        # its custom resources reconcile after the pods start
       timeout: 20m       # helm timeout, Go duration in whole seconds
-      maxRetries: 1      # deploy.sh install attempts (helm deployer)
+      maxRetries: 1      # deploy.sh install attempts (helm deployer only)
       crdGroups:         # CRD groups the release installs, for the
         - example.com    # orphaned-CRD scan
 ```
