@@ -583,7 +583,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.IntFlag{
 			Name:     "max-nodes-per-entry",
-			Usage:    "Maximum node names per taint/label entry in topology collection (0 = unlimited)",
+			Usage:    "Maximum node names per taint/label entry in topology collection (0 = default cap of 5)",
 			Value:    0,
 			Sources:  cli.EnvVars("AICR_MAX_NODES_PER_ENTRY"),
 			Category: catOutput,

@@ -972,3 +972,139 @@ func TestCollapsedLabelReadingsValidation(t *testing.T) {
 		t.Errorf("error = %v, want rejection by the min > max rule", err)
 	}
 }
+
+func TestExportedTopologyHelpers(t *testing.T) {
+	t.Parallel()
+
+	if HasGroups(nil) {
+		t.Error("HasGroups(nil) = true, want false")
+	}
+	if HasGroups(&measurement.Subtype{Name: "group"}) {
+		t.Error("HasGroups(empty) = true, want false")
+	}
+	groupSt := &measurement.Subtype{
+		Name:  "group",
+		Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}}},
+	}
+	if !HasGroups(groupSt) {
+		t.Error("HasGroups(non-empty) = false, want true")
+	}
+
+	if got := CollapsedLabelKeys(nil); len(got) != 0 {
+		t.Errorf("CollapsedLabelKeys(nil) = %v, want empty", got)
+	}
+	st := &measurement.Subtype{
+		Name: "label",
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "kubernetes.io/hostname"},
+				Data:    map[string]measurement.Reading{"collapsed": measurement.Bool(true)},
+			},
+			{
+				Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+				Data:    map[string]measurement.Reading{"collapsed": measurement.Bool(false)},
+			},
+		},
+	}
+	keys := CollapsedLabelKeys(st)
+	if !keys["kubernetes.io/hostname"] || keys["kubernetes.io/os"] || len(keys) != 1 {
+		t.Errorf("CollapsedLabelKeys() = %v, want only kubernetes.io/hostname", keys)
+	}
+
+	if IsCollapsedLabelItem(nil, 0) || IsCollapsedLabelItem(st, -1) || IsCollapsedLabelItem(st, 2) {
+		t.Error("IsCollapsedLabelItem out-of-bounds/nil returned true, want false")
+	}
+	if !IsCollapsedLabelItem(st, 0) {
+		t.Error("IsCollapsedLabelItem(st, 0) = false, want true")
+	}
+	if IsCollapsedLabelItem(st, 1) {
+		t.Error("IsCollapsedLabelItem(st, 1) = true, want false")
+	}
+}
+
+func TestDecoderRejections(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GroupReadings missing sample-nodes", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "group",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"id": "g-1"},
+				Data:    map[string]measurement.Reading{"node-count": measurement.Int(1)},
+			}},
+		}
+		_, err := GroupReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "missing required data field")
+	})
+
+	t.Run("GroupReadings non-string sample-nodes", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "group",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"id": "g-1"},
+				Data: map[string]measurement.Reading{
+					"node-count":   measurement.Int(1),
+					"sample-nodes": measurement.Int(42),
+				},
+			}},
+		}
+		_, err := GroupReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a string")
+	})
+
+	t.Run("LabelReadings non-string groups", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+					"groups":     measurement.Int(123),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a string")
+	})
+
+	t.Run("LabelReadings empty group id in groups", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+					"groups":     measurement.Str("g-1,,g-2"),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "empty group id")
+	})
+
+	t.Run("LabelReadings non-bool collapsed", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"collapsed":  measurement.Str("yes"),
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a boolean")
+	})
+}

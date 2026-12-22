@@ -330,11 +330,16 @@ them as a single `TypeNodeTopology` measurement. Bound by
 the factory (caps the per-entry node list to keep snapshot size
 sane).
 
-The `label` and `taint` subtypes carry **both** encodings. `Data` is the
-original folded map, kept byte-identical so older readers and snapshots keep
-working. `Items` is the lossless form — one `ItemEntry` per aggregated reading,
-shape documented in
+The `label` and `taint` subtypes carry **both** encodings, alongside a `group`
+subtype that partitions nodes with identical non-collapsed labels and taints
+into stable hash-based groups (and records all sorted cluster node names once in
+`group.Data["nodes"]` for CNCF redaction). `Data` keeps the folded map for
+non-collapsed readings, with node lists capped at 5 by default and high-cardinality
+label keys (>64 distinct values) omitted from `label.Data`. `Items` is the
+lossless form — one `ItemEntry` per aggregated reading (or one collapsed summary
+item per high-cardinality key), shape documented in
 [NodeTopology shape](../integrator/measurement-api.md#nodetopology-shape).
+Older readers reject snapshots containing collapsed items.
 
 `Items` exists because a `Data` map key is not an identity. `encodeLabels`
 folds a multi-valued label's value into the key as `<key>.<value>`, colliding

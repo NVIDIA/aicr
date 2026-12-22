@@ -1070,3 +1070,21 @@ func TestHasHeterogeneousGPUPoolLegacyMultiNode(t *testing.T) {
 			"are the divergence signal the heuristic exists to catch")
 	}
 }
+
+func TestHasMultipleValuesCollapsed(t *testing.T) {
+	t.Parallel()
+
+	multi := []topology.LabelReading{
+		{Key: "nvidia.com/gpu.product", Collapsed: true, DistinctValues: 70, NodeCount: 100},
+	}
+	if !hasMultipleValues(multi, "nvidia.com/gpu", true) {
+		t.Error("collapsed reading with DistinctValues=70 returned false, want true")
+	}
+
+	single := []topology.LabelReading{
+		{Key: "nvidia.com/gpu.product", Collapsed: true, DistinctValues: 1, NodeCount: 10},
+	}
+	if hasMultipleValues(single, "nvidia.com/gpu", true) {
+		t.Error("collapsed reading with DistinctValues=1 returned true, want false")
+	}
+}

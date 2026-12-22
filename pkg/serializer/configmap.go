@@ -250,7 +250,7 @@ func checkConfigMapSize(data map[string]string, snapshot any, format Format) err
 		fmt.Fprintf(&msg, "; measurement sizes: %s", breakdown)
 		ctx["measurements"] = breakdown
 	}
-	msg.WriteString("; pass --max-nodes-per-entry to bound topology node lists (note: file-based validation also enforces a 1 MiB read limit)")
+	msg.WriteString("; write to a file (-o <path>) instead of a ConfigMap, pass --max-nodes-per-entry to cap topology node lists, or reduce per-node label/group diversity if NodeTopology is largest (note: file-based validation also enforces a 1 MiB read limit)")
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest, msg.String(), ctx)
 }
 

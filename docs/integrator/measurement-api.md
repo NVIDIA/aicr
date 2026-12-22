@@ -794,8 +794,10 @@ subtypes:
 
 An item that omits a required field is rejected.
 
-**Membership has exactly one source.** An item carries `node-list` or
-`node-list-ref`, never both and never neither — node lists dominate snapshot
+**Membership has exactly one source (non-collapsed items).** A non-collapsed
+item carries `node-list` or `node-list-ref`, never both and never neither —
+collapsed summary items (`collapsed: true`, described below) omit both fields
+because per-value membership is not recorded. Node lists dominate snapshot
 size, so a reading whose folded key describes it alone points at that entry
 rather than repeating the names. A reference is honored only when it names the
 key this reading folds onto *and* no other reading folds onto that key;
@@ -825,27 +827,30 @@ node membership is counted, so it lives in `data`. Items are sorted by
 `pkg/diff` compares items positionally. `summary.taint-count` and
 `summary.label-count` count items, not `data` keys.
 
-`data` is retained byte-identical to earlier releases and stays lossy: a label
-key carrying multiple values is folded to `<key>.<value>`, which collides with
-a label literally named that and drops one reading. Consumers read `items` and
-fall back to `data` only for older snapshots — `topology.LabelReadings` /
+`data` keeps its folded encoding for non-collapsed readings and stays lossy: a
+label key carrying multiple values is folded to `<key>.<value>`, which collides
+with a label literally named that and drops one reading. Consumers read `items`
+and fall back to `data` only for older snapshots — `topology.LabelReadings` /
 `TaintReadings` do exactly that, and `HasLosslessReadings` reports which form a
-subtype carries. Adding `items` beside `data` is additive-only, so the snapshot
-`apiVersion` is unchanged ([ADR-011](https://github.com/NVIDIA/aicr/blob/main/docs/design/011-artifact-apiversion-policy.md) §2).
+subtype carries. Adding `items` beside `data` was originally additive-only under
+[ADR-011](https://github.com/NVIDIA/aicr/blob/main/docs/design/011-artifact-apiversion-policy.md)
+§2, so `data` and `node-list-ref` remain present in `aicr.run/v1` (removing
+`data` entirely would require a new snapshot `apiVersion`).
 
-`data` cannot be slimmed within a published snapshot `apiVersion`: ADR-011
-requires its encoding and semantics to stay as published. That is why
-membership is cross-referenced rather than dropped. The `aicr.run/v1` snapshot
-kept `data` unchanged, so the topology collector still emits both `data` and
-`node-list-ref`, and the decoder still resolves references. Removing `data`
-would take a new snapshot `apiVersion`; items would then be self-contained and
-`node-list-ref` would no longer be needed.
+However, two bounding changes within `aicr.run/v1` depart from the earlier
+"byte-identical complete `data`" contract: collapsed high-cardinality label keys
+are omitted from `label.data`, and `--max-nodes-per-entry=0` now defaults to 5
+sample node names per entry instead of unlimited lists. Readers must not rely on
+complete node lists in `data` or assume every label key appears in `label.data`.
 
 ### High-cardinality label collapse and node groups
 
-To keep `NodeTopology` bounded well under Kubernetes' 1 MiB ConfigMap ceiling
-at large cluster sizes (300–20,000+ nodes), the collector applies two additive
-mechanisms within `aicr.run/v1`:
+To keep `NodeTopology` well under Kubernetes' 1 MiB ConfigMap ceiling on typical
+pooled fleets (300–20,000+ nodes where distinct node groups stay small relative
+to node count), the collector applies two mechanisms within `aicr.run/v1`
+(note: clusters with many distinct label combinations across many labels per
+node still scale with `groups × labels per node` because each label item lists
+every group that carries it):
 
 1. **High-cardinality label collapse.** Any label key carrying more than
    `defaults.TopologyMaxDistinctValues` (64) distinct values across the cluster
@@ -868,12 +873,17 @@ mechanisms within `aicr.run/v1`:
 
 2. **Stable node groups.** Nodes sharing identical non-collapsed labels and
    taints are partitioned into groups identified by a deterministic SHA-256
-   hash (`g-<12hex>`). Each non-collapsed `label` and `taint` item carries a
-   comma-separated `groups` field naming its groups, and a `group` subtype
-   records each group's total `node-count` and capped `sample-nodes`:
+   hash (`g-<12hex>`, expanding to the full 64-character SHA-256 hex `g-<64hex>`
+   on a 12-hex prefix collision). Each non-collapsed `label` and `taint` item
+   carries a comma-separated `groups` field naming its groups, and a `group`
+   subtype records each group's total `node-count` and capped `sample-nodes`,
+   plus a once-per-snapshot `data.nodes` entry listing all sorted cluster node
+   names for CNCF evidence redaction aliasing:
 
    ```yaml
    - subtype: group
+     data:
+       nodes: "gpu-0001,gpu-0002,..."
      items:
        - context: {id: g-3a7f9c12e4b0}
          data: {node-count: 2499, sample-nodes: "gpu-0001,gpu-0002,gpu-0003,gpu-0004,gpu-0005"}
@@ -881,13 +891,17 @@ mechanisms within `aicr.run/v1`:
 
    `summary.group-count` records the number of groups. Legacy `data` node lists
    are capped at `defaults.TopologyDefaultSampleNodes` (5) when
-   `--max-nodes-per-entry` is unset, so older binaries see `truncated: true` and
-   fail closed, while current binaries decide `NodeTopology.gpu-nodes.label`
-   exactly from groups at any cluster size.
+   `--max-nodes-per-entry` is unset. **Older-reader compatibility:** older
+   binaries reject any snapshot that contains a collapsed label item (because a
+   collapsed item carries neither `node-list` nor `node-list-ref`, which the
+   older `LabelReadings` decoder rejects for the whole `label` subtype). On
+   snapshots with no collapsed keys, older binaries see `truncated: true` on
+   capped lists (>5 nodes) and fail closed, while current binaries decide
+   `NodeTopology.gpu-nodes.label` exactly from groups at any cluster size.
 
 Minimal evidence keeps `NodeTopology.summary` (including `group-count`) and
-drops `taint`, `label`, and `group` (which carries sample node names);
-redaction never carries `items` across the publication boundary.
+drops `taint`, `label`, and `group` (which carries `data.nodes` and sample node
+names); redaction never carries `items` across the publication boundary.
 
 ## NetworkTopology shape
 

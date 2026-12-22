@@ -15,12 +15,18 @@
 package diff
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/collector/topology"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/snapshotter"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 // topologySnap builds a NodeTopology measurement in one of the two encodings.
@@ -442,5 +448,163 @@ func TestSnapshots_GroupUpgradeIsNotDrift(t *testing.T) {
 	}
 	if res := Snapshots(withGroup, preGroup); res.HasDrift() {
 		t.Errorf("rollback from group encoding reported drift: %v", paths(res))
+	}
+}
+
+func TestSnapshots_GroupUpgradeAboveCapAndCollapsedIsNotDrift(t *testing.T) {
+	t.Parallel()
+
+	const nodeCount = 70
+	objs := make([]runtime.Object, 0, nodeCount)
+	allNames := make([]string, 0, nodeCount)
+	oldLabelData := map[string]measurement.Reading{}
+	oldLabelItems := make([]measurement.ItemEntry, 0, nodeCount+2)
+
+	for i := range nodeCount {
+		name := fmt.Sprintf("gpu-node-%03d", i)
+		allNames = append(allNames, name)
+		objs = append(objs, &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name,
+				Labels: map[string]string{
+					"kubernetes.io/hostname": name,
+					"kubernetes.io/os":       "linux",
+					"nvidia.com/gpu.present": "true",
+				},
+			},
+		})
+		oldLabelData["kubernetes.io/hostname."+name] = measurement.Str(name + "|" + name)
+		oldLabelItems = append(oldLabelItems, measurement.ItemEntry{
+			Context: map[string]string{"key": "kubernetes.io/hostname", "value": name},
+			Data: map[string]measurement.Reading{
+				"node-count":    measurement.Int(1),
+				"node-list-ref": measurement.Str("kubernetes.io/hostname." + name),
+				"truncated":     measurement.Bool(false),
+			},
+		})
+	}
+	joined := strings.Join(allNames, ",")
+	oldLabelData["kubernetes.io/os"] = measurement.Str("linux|" + joined)
+	oldLabelData["nvidia.com/gpu.present"] = measurement.Str("true|" + joined)
+	oldLabelItems = append(oldLabelItems,
+		measurement.ItemEntry{
+			Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+			Data: map[string]measurement.Reading{
+				"node-count":    measurement.Int(nodeCount),
+				"node-list-ref": measurement.Str("kubernetes.io/os"),
+				"truncated":     measurement.Bool(false),
+			},
+		},
+		measurement.ItemEntry{
+			Context: map[string]string{"key": "nvidia.com/gpu.present", "value": "true"},
+			Data: map[string]measurement.Reading{
+				"node-count":    measurement.Int(nodeCount),
+				"node-list-ref": measurement.Str("nvidia.com/gpu.present"),
+				"truncated":     measurement.Bool(false),
+			},
+		},
+	)
+
+	oldSnap := &snapshotter.Snapshot{
+		Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{
+					"node-count":  measurement.Int(nodeCount),
+					"taint-count": measurement.Int(0),
+					"label-count": measurement.Int(len(oldLabelItems)),
+				}},
+				{Name: "taint", Data: map[string]measurement.Reading{}},
+				{Name: "label", Data: oldLabelData, Items: oldLabelItems},
+			},
+		}},
+	}
+
+	collector := &topology.Collector{ClientSet: fake.NewClientset(objs...)}
+	newMeas, err := collector.Collect(t.Context())
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	newSnap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{newMeas}}
+
+	if res := Snapshots(oldSnap, newSnap); res.HasDrift() {
+		t.Errorf("upgrade from pre-group 70-node snapshot reported drift: %v", paths(res))
+	}
+	if res := Snapshots(newSnap, oldSnap); res.HasDrift() {
+		t.Errorf("rollback to pre-group 70-node snapshot reported drift: %v", paths(res))
+	}
+
+	// Mutating a node count must still report drift across the boundary.
+	oldLabelItems[len(oldLabelItems)-1].Data["node-count"] = measurement.Int(nodeCount - 1)
+	if res := Snapshots(oldSnap, newSnap); !res.HasDrift() {
+		t.Error("changed node-count across upgrade boundary was not reported as drift")
+	}
+}
+
+func TestSnapshots_DataOnlyToCollapsedUpgradeIsNotDrift(t *testing.T) {
+	t.Parallel()
+
+	oldData := map[string]string{"kubernetes.io/os": "linux|n1,n2"}
+	for i := range 65 {
+		v := fmt.Sprintf("h%02d", i)
+		oldData["kubernetes.io/hostname."+v] = v + "|n" + v
+	}
+	oldSnap := topologySnap(oldData, nil, false)
+
+	newSnap := &snapshotter.Snapshot{
+		Measurements: []*measurement.Measurement{{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "summary", Data: map[string]measurement.Reading{
+					"node-count":  measurement.Int(2),
+					"label-count": measurement.Int(2),
+					"group-count": measurement.Int(1),
+				}},
+				{
+					Name: "label",
+					Data: map[string]measurement.Reading{
+						"kubernetes.io/os": measurement.Str("linux|n1,n2"),
+					},
+					Items: []measurement.ItemEntry{
+						{
+							Context: map[string]string{"key": "kubernetes.io/hostname"},
+							Data: map[string]measurement.Reading{
+								"collapsed":           measurement.Bool(true),
+								"node-count":          measurement.Int(65),
+								"distinct-values":     measurement.Int(65),
+								"min-nodes-per-value": measurement.Int(1),
+								"max-nodes-per-value": measurement.Int(1),
+							},
+						},
+						{
+							Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+							Data: map[string]measurement.Reading{
+								"node-count":    measurement.Int(2),
+								"node-list-ref": measurement.Str("kubernetes.io/os"),
+								"truncated":     measurement.Bool(false),
+								"groups":        measurement.Str("g-1"),
+							},
+						},
+					},
+				},
+				{
+					Name: "group",
+					Items: []measurement.ItemEntry{{
+						Context: map[string]string{"id": "g-1"},
+						Data: map[string]measurement.Reading{
+							"node-count":   measurement.Int(2),
+							"sample-nodes": measurement.Str("n1,n2"),
+						},
+					}},
+				},
+			},
+		}},
+	}
+
+	if res := Snapshots(oldSnap, newSnap); res.HasDrift() {
+		t.Errorf("data-only to collapsed upgrade reported drift: %v", paths(res))
+	}
+	if res := Snapshots(newSnap, oldSnap); res.HasDrift() {
+		t.Errorf("collapsed to data-only rollback reported drift: %v", paths(res))
 	}
 }

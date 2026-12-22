@@ -56,6 +56,7 @@ func TestValidatePath(t *testing.T) {
 		{name: "group-count on topology summary", path: "NodeTopology.summary.group-count"},
 		{name: "topology group item node-count", path: "NodeTopology.group[id=g-1].node-count"},
 		{name: "topology group item sample-nodes", path: "NodeTopology.group[id=g-1].sample-nodes"},
+		{name: "topology group scalar nodes", path: "NodeTopology.group.nodes"},
 		{name: "virtual node-set path", path: PathGPUNodesLabel},
 		{name: "item key via index selector", path: "NetworkTopology.pfs[0].rail"},
 		{name: "item context key via index selector", path: "NetworkTopology.pfs[0].pciAddress"},

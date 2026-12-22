@@ -785,3 +785,207 @@ func TestCollectGroupSamplesAreCapped(t *testing.T) {
 		t.Errorf("sample-nodes = %v, want 5 names", groups[0].SampleNodes)
 	}
 }
+
+func TestCollectDefaultCapIsFive(t *testing.T) {
+	t.Parallel()
+
+	nodes := make([]*corev1.Node, 0, 8)
+	for i := range 8 {
+		nodes = append(nodes, makeNode(
+			fmt.Sprintf("node-%02d", i),
+			[]corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}},
+			map[string]string{"kubernetes.io/os": "linux"},
+		))
+	}
+
+	m, err := newFakeCollector(nodes, 0).Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+
+	labelReadings, err := LabelReadings(m.GetSubtype("label"))
+	if err != nil {
+		t.Fatalf("LabelReadings() error = %v", err)
+	}
+	if len(labelReadings) != 1 || !labelReadings[0].Truncated || len(labelReadings[0].Nodes) != 5 || labelReadings[0].NodeCount != 8 {
+		t.Errorf("default label reading = %+v, want truncated=true len(Nodes)=5 NodeCount=8", labelReadings)
+	}
+
+	taintReadings, err := TaintReadings(m.GetSubtype("taint"))
+	if err != nil {
+		t.Fatalf("TaintReadings() error = %v", err)
+	}
+	if len(taintReadings) != 1 || !taintReadings[0].Truncated || len(taintReadings[0].Nodes) != 5 || taintReadings[0].NodeCount != 8 {
+		t.Errorf("default taint reading = %+v, want truncated=true len(Nodes)=5 NodeCount=8", taintReadings)
+	}
+
+	groups, err := GroupReadings(m.GetSubtype("group"))
+	if err != nil {
+		t.Fatalf("GroupReadings() error = %v", err)
+	}
+	if len(groups) != 1 || len(groups[0].SampleNodes) != 5 || groups[0].NodeCount != 8 {
+		t.Errorf("default group = %+v, want 1 group with 5 sample nodes and NodeCount=8", groups)
+	}
+}
+
+func TestCollectHighLabelCountManyGroupsScaling(t *testing.T) {
+	t.Parallel()
+
+	// 160 labels per node with distinct label combinations near the node count
+	// (200 nodes forming 200 distinct groups via 8 binary bits = 256 combinations).
+	// Each shared label item lists every group carrying it, so NodeTopology scales
+	// with (groups * labels per node) rather than staying bounded by sampleCap.
+	const (
+		nodeCount  = 200
+		labelCount = 160
+	)
+	nodes := make([]*corev1.Node, 0, nodeCount)
+	for i := range nodeCount {
+		lbls := make(map[string]string, labelCount)
+		for b := range 8 {
+			if (i>>b)&1 == 1 {
+				lbls[fmt.Sprintf("pool.example.com/bit-%d", b)] = "1"
+			} else {
+				lbls[fmt.Sprintf("pool.example.com/bit-%d", b)] = "0"
+			}
+		}
+		for l := 8; l < labelCount; l++ {
+			lbls[fmt.Sprintf("feature.example.com/f-%03d", l)] = "enabled"
+		}
+		nodes = append(nodes, makeNode(fmt.Sprintf("node-%04d", i), nil, lbls))
+	}
+
+	m, err := newFakeCollector(nodes, 0).Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	groups, err := GroupReadings(m.GetSubtype("group"))
+	if err != nil {
+		t.Fatalf("GroupReadings() error = %v", err)
+	}
+	if len(groups) != nodeCount {
+		t.Fatalf("got %d groups, want %d distinct groups", len(groups), nodeCount)
+	}
+	yamlBytes, err := yaml.Marshal(m)
+	if err != nil {
+		t.Fatalf("yaml.Marshal() error = %v", err)
+	}
+	t.Logf("200 nodes x 160 labels x 200 groups: NodeTopology YAML = %d bytes (%.1f KiB)", len(yamlBytes), float64(len(yamlBytes))/1024)
+	// Confirm that each shared label references all 200 groups (scaling with groups * labels).
+	labelReadings, err := LabelReadings(m.GetSubtype("label"))
+	if err != nil {
+		t.Fatalf("LabelReadings() error = %v", err)
+	}
+	foundShared := false
+	for _, r := range labelReadings {
+		if r.Key == "feature.example.com/f-008" {
+			foundShared = true
+			if len(r.Groups) != nodeCount {
+				t.Errorf("shared label references %d groups, want %d", len(r.Groups), nodeCount)
+			}
+		}
+	}
+	if !foundShared {
+		t.Error("expected shared label feature.example.com/f-008 in readings")
+	}
+}
+
+func TestCollectPinsCollapsedMinMaxSampleCapTaintGroupsAndGoldenID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("uneven collapsed per-value counts pin min and max", func(t *testing.T) {
+		t.Parallel()
+		// 65 distinct values: val-00 has 1 node, val-01..val-63 have 2 nodes each,
+		// val-64 has 5 nodes -> total 1 + 63*2 + 5 = 132 nodes, min=1, max=5.
+		nodes := make([]*corev1.Node, 0, 132)
+		idx := 0
+		for v := range 65 {
+			copies := 2
+			switch v {
+			case 0:
+				copies = 1
+			case 64:
+				copies = 5
+			}
+			for range copies {
+				nodes = append(nodes, makeNode(fmt.Sprintf("n-%03d", idx), nil, map[string]string{
+					"example.com/shard": fmt.Sprintf("val-%02d", v),
+				}))
+				idx++
+			}
+		}
+		m, err := newFakeCollector(nodes, 0).Collect(context.Background())
+		if err != nil {
+			t.Fatalf("Collect() error = %v", err)
+		}
+		readings, err := LabelReadings(m.GetSubtype("label"))
+		if err != nil {
+			t.Fatalf("LabelReadings() error = %v", err)
+		}
+		if len(readings) != 1 || !readings[0].Collapsed {
+			t.Fatalf("readings = %+v, want 1 collapsed reading", readings)
+		}
+		r := readings[0]
+		if r.NodeCount != 132 || r.DistinctValues != 65 || r.MinNodesPerValue != 1 || r.MaxNodesPerValue != 5 {
+			t.Errorf("collapsed stats = (nodes=%d distinct=%d min=%d max=%d), want (132, 65, 1, 5)",
+				r.NodeCount, r.DistinctValues, r.MinNodesPerValue, r.MaxNodesPerValue)
+		}
+	})
+
+	t.Run("MaxNodesPerEntry=2 overrides default sample cap of 5", func(t *testing.T) {
+		t.Parallel()
+		nodes := make([]*corev1.Node, 0, 8)
+		for i := range 8 {
+			nodes = append(nodes, makeNode(fmt.Sprintf("node-%02d", i), nil, map[string]string{"kubernetes.io/os": "linux"}))
+		}
+		m, err := newFakeCollector(nodes, 2).Collect(context.Background())
+		if err != nil {
+			t.Fatalf("Collect() error = %v", err)
+		}
+		groups, err := GroupReadings(m.GetSubtype("group"))
+		if err != nil {
+			t.Fatalf("GroupReadings() error = %v", err)
+		}
+		if len(groups) != 1 || len(groups[0].SampleNodes) != 2 {
+			t.Errorf("groups = %+v, want 1 group with exactly 2 sample nodes", groups)
+		}
+	})
+
+	t.Run("taint groups and golden group ID stability", func(t *testing.T) {
+		t.Parallel()
+		nodes := []*corev1.Node{
+			makeNode("gpu-01",
+				[]corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}},
+				map[string]string{"kubernetes.io/os": "linux", "nvidia.com/gpu.present": "true"},
+			),
+			makeNode("gpu-02",
+				[]corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}},
+				map[string]string{"kubernetes.io/os": "linux", "nvidia.com/gpu.present": "true"},
+			),
+		}
+		m, err := newFakeCollector(nodes, 0).Collect(context.Background())
+		if err != nil {
+			t.Fatalf("Collect() error = %v", err)
+		}
+		groups, err := GroupReadings(m.GetSubtype("group"))
+		if err != nil {
+			t.Fatalf("GroupReadings() error = %v", err)
+		}
+		if len(groups) != 1 {
+			t.Fatalf("got %d groups, want 1", len(groups))
+		}
+		// Pin the exact golden hash ID so any accidental change to group signature
+		// encoding fails immediately.
+		const wantGoldenID = "g-ee046b7ef224"
+		if groups[0].ID != wantGoldenID {
+			t.Errorf("golden group ID = %q, want %q", groups[0].ID, wantGoldenID)
+		}
+		taints, err := TaintReadings(m.GetSubtype("taint"))
+		if err != nil {
+			t.Fatalf("TaintReadings() error = %v", err)
+		}
+		if len(taints) != 1 || len(taints[0].Groups) != 1 || taints[0].Groups[0] != wantGoldenID {
+			t.Errorf("taint groups = %+v, want [%s]", taints, wantGoldenID)
+		}
+	})
+}

@@ -618,6 +618,13 @@ func taintReadingsFromData(data map[string]measurement.Reading) ([]TaintReading,
 		case 3:
 			effect, value, list = parts[0], parts[1], parts[2]
 		case 2:
+			// Two fields exist only because encodeTaints moved the effect into
+			// the key, so the final segment is the effect and the prefix is the
+			// key — the same identity the item path reports. Which is still a
+			// guess for a taint key that legitimately contains a dot: the
+			// ambiguity the item encoding removes.
+			// A key with no separator, or nothing after it, carries no effect
+			// to recover — decoding it would hand back Effect:"".
 			i := strings.LastIndex(rawKey, ".")
 			if i < 0 || i == len(rawKey)-1 {
 				return nil, errors.New(errors.ErrCodeInvalidRequest,

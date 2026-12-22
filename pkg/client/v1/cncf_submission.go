@@ -368,13 +368,24 @@ func snapshotNodeNames(measurements []*measurement.Measurement) []string {
 						continue
 					}
 					parts := strings.Split(reading.String(), topologyNodeSeparator)
-					for _, name := range strings.Split(parts[len(parts)-1], ",") {
+					list := parts[len(parts)-1]
+					if idx := strings.Index(list, " (+"); idx >= 0 && strings.HasSuffix(list, " more)") {
+						list = list[:idx]
+					}
+					for _, name := range strings.Split(list, ",") {
 						if name = strings.TrimSpace(name); name != "" {
 							seen[name] = true
 						}
 					}
 				}
 			case m.Type == measurement.TypeNodeTopology && st.Name == "group":
+				if reading, ok := st.Data["nodes"]; ok && reading != nil {
+					for _, name := range strings.Split(reading.String(), ",") {
+						if name = strings.TrimSpace(name); name != "" {
+							seen[name] = true
+						}
+					}
+				}
 				for _, item := range st.Items {
 					reading, ok := item.Data["sample-nodes"]
 					if !ok || reading == nil {

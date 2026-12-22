@@ -177,6 +177,7 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 	taintItems := encodeTaintItems(taints, taintGroups, effectiveMaxNodes)
 	labelItems := encodeLabelItems(normalLabels, collapsed, labelGroups, effectiveMaxNodes)
 	groupItems := encodeGroupItems(groups, sampleCap)
+	groupData := encodeGroupNodesData(nodes)
 
 	// Counts come from the items, not the maps: folded keys collapse colliding
 	// readings, so len(data) under-reports. Mirrors slinky-slurm.
@@ -190,7 +191,7 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 		).
 		WithSubtype(measurement.Subtype{Name: "taint", Data: taintData, Items: taintItems}).
 		WithSubtype(measurement.Subtype{Name: "label", Data: labelData, Items: labelItems}).
-		WithSubtype(measurement.Subtype{Name: "group", Items: groupItems}).
+		WithSubtype(measurement.Subtype{Name: "group", Data: groupData, Items: groupItems}).
 		Build()
 
 	slog.Info("node topology collection complete",
@@ -587,6 +588,25 @@ func encodeTaintItems(
 		})
 	}
 	return items
+}
+
+// encodeGroupNodesData records every cluster node name once under group.data.nodes
+// so downstream redaction (e.g. CNCF submission aliasing) can scrub every real
+// node name even when per-reading node lists are capped and high-cardinality
+// hostname labels are collapsed. The group subtype is dropped by snapshot
+// redaction, so these names never cross the publication boundary.
+func encodeGroupNodesData(nodes []nodeSnapshot) map[string]measurement.Reading {
+	if len(nodes) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		names = append(names, n.name)
+	}
+	sort.Strings(names)
+	return map[string]measurement.Reading{
+		"nodes": measurement.Str(strings.Join(names, ",")),
+	}
 }
 
 // encodeGroupItems renders one ItemEntry per stable node group.

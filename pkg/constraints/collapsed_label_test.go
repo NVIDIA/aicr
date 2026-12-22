@@ -56,7 +56,8 @@ func TestEvaluate_CollapsedTopologyLabelFailsClosed(t *testing.T) {
 			Subtypes: []measurement.Subtype{{
 				Name: "label",
 				Data: map[string]measurement.Reading{
-					"kubernetes.io/os": measurement.Str("linux|n1"),
+					"kubernetes.io/os":              measurement.Str("linux|n1"),
+					"kubernetes.io/hostname.custom": measurement.Str("keep|n1"),
 				},
 				Items: []measurement.ItemEntry{
 					collapsedItem("kubernetes.io/hostname"),
@@ -70,6 +71,7 @@ func TestEvaluate_CollapsedTopologyLabelFailsClosed(t *testing.T) {
 		"NodeTopology.label.kubernetes.io/hostname",
 		"NodeTopology.label[key=kubernetes.io/hostname].node-count",
 		"NodeTopology.label[0].node-count",
+		"NodeTopology.label.kubernetes.io/hostname.gpu-0001",
 	} {
 		res := Evaluate(recipe.Constraint{Name: name, Value: "node-0001"}, snap)
 		if res.Error == nil {
@@ -85,6 +87,13 @@ func TestEvaluate_CollapsedTopologyLabelFailsClosed(t *testing.T) {
 	res := Evaluate(recipe.Constraint{Name: "NodeTopology.label.absent/key", Value: "x"}, snap)
 	if res.Error == nil || errorstest.ReportedCode(res.Error) != errors.ErrCodeNotFound {
 		t.Errorf("absent key: error = %v, want ErrCodeNotFound", res.Error)
+	}
+
+	// A literal label whose name starts with "<collapsed-key>." and has its
+	// own Data entry must remain readable.
+	res = Evaluate(recipe.Constraint{Name: "NodeTopology.label.kubernetes.io/hostname.custom", Value: "keep|n1"}, snap)
+	if res.Error != nil || !res.Passed {
+		t.Errorf("literal dotted label: passed=%v err=%v, want passed", res.Passed, res.Error)
 	}
 
 	// A non-collapsed key still evaluates normally.

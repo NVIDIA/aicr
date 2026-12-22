@@ -397,8 +397,11 @@ func groupValuesForKey(
 					"regenerate the snapshot with a current aicr build", r.RawKey),
 				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
 		}
+		groupNodeSum := 0
+		seenInReading := make(map[string]struct{}, len(r.Groups))
 		for _, gid := range r.Groups {
-			if _, ok := groupByID[gid]; !ok {
+			g, ok := groupByID[gid]
+			if !ok {
 				return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("label reading %q references unknown group %q — snapshot is corrupt or hand-edited",
 						r.RawKey, gid),
@@ -410,7 +413,17 @@ func groupValuesForKey(
 						"value %q — regenerate the snapshot with a current aicr build", key, gid, prev, r.Value),
 					map[string]any{ctxConstraint: GPUNodesLabelConstraintName, keyKey: key, ctxGroup: gid})
 			}
+			if _, dup := seenInReading[gid]; !dup {
+				seenInReading[gid] = struct{}{}
+				groupNodeSum += g.NodeCount
+			}
 			out[gid] = r.Value
+		}
+		if groupNodeSum != r.NodeCount {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("label reading %q declares node-count %d but its referenced groups cover %d nodes — "+
+					"snapshot is corrupt or hand-edited", r.RawKey, r.NodeCount, groupNodeSum),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
 		}
 	}
 	return out, nil

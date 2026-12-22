@@ -20,6 +20,8 @@ import (
 	stderrors "errors"
 	"fmt"
 
+	"strings"
+
 	"aicr.run/pkg/collector/topology"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/measurement"
@@ -86,7 +88,7 @@ func evaluate(constraint recipe.Constraint, snap *snapshotter.Snapshot, phase ev
 	//
 	// Its placement is load-bearing: it MUST stay below the node-set dispatch
 	// above. evaluateGPUNodesLabel handles a nil snapshot itself, via
-	// findLabelSubtype, and reports ErrCodeNotFound; the scalar path reports
+	// findTopologySubtypes, and reports ErrCodeNotFound; the scalar path reports
 	// ErrCodeInvalidRequest. evaluateOverlayConstraints branches on exactly
 	// that distinction — NotFound is graceful exclusion, anything else fails
 	// resolution closed — so hoisting one guard to the top of Evaluate would
@@ -162,12 +164,22 @@ func collapsedTopologyLabel(path *measurement.Path, snap *snapshotter.Snapshot) 
 		return "", false
 	}
 	if _, _, _, hasSelector := path.ItemSelector(); !hasSelector {
-		// Legacy folded keys are "<key>.<value>"; a collapsed key has no data
-		// entry, so match the key itself or a "<key>." prefix.
-		// Exact match only: a different label literally named "<key>.<suffix>"
-		// keeps its own data entry and must stay readable.
 		if collapsed[path.Key] {
 			return path.Key, true
+		}
+		// Legacy folded keys are "<key>.<value>"; a collapsed key has no data
+		// entry. Fail closed on "<key>." prefixes unless a literal label with
+		// that exact name has its own entry in st.Data.
+		if _, literalExists := st.Data[path.Key]; !literalExists {
+			best := ""
+			for k := range collapsed {
+				if strings.HasPrefix(path.Key, k+".") && len(k) > len(best) {
+					best = k
+				}
+			}
+			if best != "" {
+				return best, true
+			}
 		}
 		return "", false
 	}

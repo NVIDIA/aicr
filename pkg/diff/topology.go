@@ -16,6 +16,8 @@ package diff
 
 import (
 	"context"
+	"sort"
+	"strings"
 
 	"aicr.run/pkg/collector/topology"
 	"aicr.run/pkg/measurement"
@@ -93,33 +95,40 @@ func alignTopologyEncoding(
 		baseHas, targetHas := len(b.Items) > 0, len(t.Items) > 0
 		switch {
 		case baseHas && targetHas:
-			// Items are the richer record and, once hydrated, carry node
-			// membership on both sides. The folded map adds nothing and is not
-			// stable even within one build, since a collision resolves by map
-			// iteration order.
+			// Items are the richer record. When both sides carry groups, compare
+			// at group level; when only one side carries groups, compare (context,
+			// node-count) and reduce per-value items for keys the other side
+			// collapsed so an unchanged cluster does not report encoding drift.
+			var collapsedKeys map[string]bool
+			if mixedGroups && subtype == topologyLabelSubtype {
+				collapsedKeys = unionCollapsedLabelKeys(b, t)
+			}
 			plan[subtype] = subtypePlan{
-				hydrate:       !bothHaveGroups,
-				dropData:      true,
-				groupLevel:    bothHaveGroups,
-				stripGroupRef: mixedGroups,
+				hydrate:        !bothHaveGroups && !mixedGroups,
+				dropData:       true,
+				groupLevel:     bothHaveGroups,
+				mixedGroupMode: mixedGroups,
+				collapsedKeys:  collapsedKeys,
+				countKey:       countKey,
 			}
 		case baseHas != targetHas:
 			// One side predates items. Drop items and compare the folded map.
-			// Exclude collision-ambiguous keys: Go map iteration decides the
-			// winner, so an unchanged cluster can write different values on each
-			// side across an upgrade/rollback.
+			// Exclude collision-ambiguous keys and keys collapsed on the item side.
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
-			_, ambiguous, hydrateErr := topology.HydrateItems(itemSide(b, t))
+			withItems := itemSide(b, t)
+			_, ambiguous, hydrateErr := topology.HydrateItems(withItems)
 			if contextErr := ctx.Err(); contextErr != nil {
 				return nil, nil, contextErr
 			}
-			if hydrateErr != nil {
-				plan[subtype] = subtypePlan{dropItems: true, countKey: countKey}
-				continue
+			skip := collapsedDataSkipKeys(b, t, withItems)
+			if hydrateErr == nil {
+				for k := range ambiguous {
+					skip[k] = true
+				}
 			}
-			plan[subtype] = subtypePlan{dropItems: true, countKey: countKey, skipKeys: ambiguous}
+			plan[subtype] = subtypePlan{dropItems: true, countKey: countKey, skipKeys: skip}
 		}
 		// Neither carries items: one vintage, nothing to reconcile. Restating
 		// the count here would mask a corrupted one rather than report it.
@@ -141,13 +150,14 @@ func alignTopologyEncoding(
 
 // subtypePlan is how one subtype is reduced before comparison.
 type subtypePlan struct {
-	hydrate       bool            // resolve referenced node lists into the items
-	dropData      bool            // compare items only
-	dropItems     bool            // compare the folded map only
-	groupLevel    bool            // compare group IDs rather than per-node lists/counts
-	stripGroupRef bool            // drop groups field when only one side has groups
-	countKey      string          // summary count to restate over the folded map
-	skipKeys      map[string]bool // folded keys too ambiguous to compare safely
+	hydrate        bool            // resolve referenced node lists into the items
+	dropData       bool            // compare items only
+	dropItems      bool            // compare the folded map only
+	groupLevel     bool            // compare group IDs rather than per-node lists/counts
+	mixedGroupMode bool            // compare (context, node-count) across group/pre-group boundary
+	collapsedKeys  map[string]bool // label keys collapsed on either side in mixed-group mode
+	countKey       string          // summary count to restate over folded map or reduced items
+	skipKeys       map[string]bool // folded keys too ambiguous or collapsed to compare safely
 }
 
 // itemSide returns whichever subtype carries items.
@@ -185,6 +195,7 @@ func alignMeasurement(
 		}
 		st := &out.Subtypes[i]
 		if bothHaveGroups && st.Name == topologyGroupSubtype {
+			st.Data = nil
 			st.Items = stripGroupCountAndSamples(st.Items)
 			continue
 		}
@@ -208,17 +219,17 @@ func alignMeasurement(
 		if p.groupLevel {
 			st.Items = stripPerNodeFields(st.Items)
 		}
-		if p.stripGroupRef {
-			st.Items = stripField(st.Items, "groups")
+		if p.mixedGroupMode {
+			st.Items = alignMixedGroupItems(st.Items, p.collapsedKeys)
+			if len(p.collapsedKeys) > 0 && p.countKey != "" {
+				folded[p.countKey] = len(st.Items)
+			}
 		}
 		if p.dropData {
 			st.Data = nil
 		}
 		if p.dropItems {
 			st.Items = nil
-		}
-		if p.countKey != "" {
-			folded[p.countKey] = len(st.Data)
 		}
 		if len(p.skipKeys) > 0 && st.Data != nil {
 			data := make(map[string]measurement.Reading, len(st.Data))
@@ -231,6 +242,9 @@ func alignMeasurement(
 				}
 			}
 			st.Data = data
+		}
+		if p.dropItems && p.countKey != "" {
+			folded[p.countKey] = len(st.Data)
 		}
 	}
 	if len(folded) == 0 && !mixedGroups {
@@ -307,21 +321,134 @@ func stripGroupCountAndSamples(items []measurement.ItemEntry) []measurement.Item
 	return out
 }
 
-// stripField copies items omitting one Data key.
-func stripField(items []measurement.ItemEntry, dropKey string) []measurement.ItemEntry {
+// unionCollapsedLabelKeys returns all label keys collapsed on either side.
+func unionCollapsedLabelKeys(a, b *measurement.Subtype) map[string]bool {
+	out := topology.CollapsedLabelKeys(a)
+	for k := range topology.CollapsedLabelKeys(b) {
+		out[k] = true
+	}
+	return out
+}
+
+// collapsedDataSkipKeys returns folded data keys belonging to label keys that
+// are collapsed on the item-bearing side, preserving any distinct literal key
+// that still has its own non-collapsed entry in withItems.Data.
+func collapsedDataSkipKeys(a, b, withItems *measurement.Subtype) map[string]bool {
+	collapsed := topology.CollapsedLabelKeys(withItems)
+	skip := map[string]bool{}
+	if len(collapsed) == 0 {
+		return skip
+	}
+	for k := range collapsed {
+		skip[k] = true
+	}
+	for _, st := range []*measurement.Subtype{a, b} {
+		if st == nil {
+			continue
+		}
+		for dk := range st.Data {
+			if _, literal := withItems.Data[dk]; literal {
+				continue
+			}
+			for k := range collapsed {
+				if strings.HasPrefix(dk, k+".") {
+					skip[dk] = true
+					break
+				}
+			}
+		}
+	}
+	return skip
+}
+
+// alignMixedGroupItems reduces items for cross-encoding (pre-group vs group)
+// comparison: non-collapsed items retain only (context, node-count) so capped
+// node lists compare equal to complete ones, and per-value items for keys
+// collapsed on the other side are aggregated into the same collapsed summary.
+func alignMixedGroupItems(items []measurement.ItemEntry, collapsedKeys map[string]bool) []measurement.ItemEntry {
 	if len(items) == 0 {
 		return items
 	}
-	out := make([]measurement.ItemEntry, len(items))
-	for i, item := range items {
+	type acc struct {
+		nodeCount int
+		distinct  int
+		minPer    int
+		maxPer    int
+	}
+	byCollapsed := map[string]*acc{}
+	out := make([]measurement.ItemEntry, 0, len(items))
+	for _, item := range items {
+		if r, ok := item.Data["collapsed"]; ok && r != nil {
+			if b, isBool := r.Any().(bool); isBool && b {
+				out = append(out, item)
+				continue
+			}
+		}
+		key := item.Context["key"]
+		if collapsedKeys[key] {
+			n := itemNodeCount(item)
+			a := byCollapsed[key]
+			if a == nil {
+				byCollapsed[key] = &acc{nodeCount: n, distinct: 1, minPer: n, maxPer: n}
+			} else {
+				a.nodeCount += n
+				a.distinct++
+				if n < a.minPer {
+					a.minPer = n
+				}
+				if n > a.maxPer {
+					a.maxPer = n
+				}
+			}
+			continue
+		}
 		data := make(map[string]measurement.Reading, len(item.Data))
 		for k, v := range item.Data {
-			if k == dropKey {
+			switch k {
+			case "groups", "node-list", "node-list-ref", "truncated":
 				continue
 			}
 			data[k] = v
 		}
-		out[i] = measurement.ItemEntry{Context: item.Context, Data: data}
+		out = append(out, measurement.ItemEntry{Context: item.Context, Data: data})
+	}
+	if len(byCollapsed) > 0 {
+		for k, a := range byCollapsed {
+			out = append(out, measurement.ItemEntry{
+				Context: map[string]string{"key": k},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(a.nodeCount),
+					"distinct-values":     measurement.Int(a.distinct),
+					"min-nodes-per-value": measurement.Int(a.minPer),
+					"max-nodes-per-value": measurement.Int(a.maxPer),
+				},
+			})
+		}
+		sort.Slice(out, func(i, j int) bool {
+			ki, kj := out[i].Context["key"], out[j].Context["key"]
+			if ki != kj {
+				return ki < kj
+			}
+			return out[i].Context["value"] < out[j].Context["value"]
+		})
 	}
 	return out
+}
+
+func itemNodeCount(item measurement.ItemEntry) int {
+	r, ok := item.Data["node-count"]
+	if !ok || r == nil {
+		return 0
+	}
+	switch v := r.Any().(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
+	}
 }

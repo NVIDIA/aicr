@@ -1537,3 +1537,156 @@ func TestGPUNodesLabelItemsFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateGPUNodesLabel_GroupFailClosedCases(t *testing.T) {
+	t.Parallel()
+
+	snapWith := func(provider string, labelItems, groupItems []measurement.ItemEntry) *snapshotter.Snapshot {
+		var ms []*measurement.Measurement
+		if provider != "" {
+			ms = append(ms, &measurement.Measurement{
+				Type: measurement.TypeK8s,
+				Subtypes: []measurement.Subtype{{
+					Name: "node",
+					Data: map[string]measurement.Reading{"provider": measurement.Str(provider)},
+				}},
+			})
+		}
+		ms = append(ms, &measurement.Measurement{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "label", Items: labelItems},
+				{Name: "group", Items: groupItems},
+			},
+		})
+		return &snapshotter.Snapshot{Measurements: ms}
+	}
+
+	groupItem := func(id string, count int, samples string) measurement.ItemEntry {
+		return measurement.ItemEntry{
+			Context: map[string]string{"id": id},
+			Data: map[string]measurement.Reading{
+				"node-count":   measurement.Int(count),
+				"sample-nodes": measurement.Str(samples),
+			},
+		}
+	}
+
+	labelItemWithGroups := func(key, val string, count int, nodes string, groups string) measurement.ItemEntry {
+		d := map[string]measurement.Reading{
+			"node-count": measurement.Int(count),
+			"node-list":  measurement.Str(nodes),
+			"truncated":  measurement.Bool(false),
+		}
+		if groups != "" {
+			d["groups"] = measurement.Str(groups)
+		}
+		return measurement.ItemEntry{
+			Context: map[string]string{"key": key, "value": val},
+			Data:    d,
+		}
+	}
+
+	const accel = "cloud.google.com/gke-accelerator"
+	c := recipe.Constraint{Name: GPUNodesLabelConstraintName, Value: "nvidia.com/gpu.product=NVIDIA-H100"}
+
+	t.Run("empty GPU universe on group-encoded snapshot", func(t *testing.T) {
+		t.Parallel()
+		snapGKE := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups("kubernetes.io/os", "linux", 2, "cpu-1,cpu-2", "g-cpu")},
+			[]measurement.ItemEntry{groupItem("g-cpu", 2, "cpu-1,cpu-2")},
+		)
+		res := Evaluate(c, snapGKE)
+		errorstest.WantError(t, res.Error, errors.ErrCodeNotFound, "GPU-node universe is empty")
+
+		snapGeneric := snapWith("",
+			[]measurement.ItemEntry{labelItemWithGroups("kubernetes.io/os", "linux", 2, "cpu-1,cpu-2", "g-cpu")},
+			[]measurement.ItemEntry{groupItem("g-cpu", 2, "cpu-1,cpu-2")},
+		)
+		resReady := EvaluateReadiness(c, snapGeneric)
+		errorstest.WantError(t, resReady.Error, errors.ErrCodeNotFound, "GPU Operator sets this label")
+	})
+
+	t.Run("reading with no group IDs in group-encoded snapshot", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "carries no group IDs")
+	})
+
+	t.Run("reading references unknown group ID", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-missing")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "unknown group")
+	})
+
+	t.Run("group appears under two conflicting values for same key", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{
+				labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-H100", 1, "gpu-1", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-B200", 1, "gpu-1", "g-1"),
+			},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "inconsistent")
+	})
+
+	t.Run("referenced groups node counts do not sum to reading node-count", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{
+				labelItemWithGroups(accel, "nvidia-h100-80gb", 2, "gpu-1,gpu-2", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-H100", 2, "gpu-1,gpu-2", "g-1"),
+			},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "referenced groups cover 1 nodes")
+	})
+
+	t.Run("group with malformed sample node names", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-1")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "bad node name")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "malformed sample node names")
+	})
+
+	t.Run("legacy non-group path rejects collapsed label key", func(t *testing.T) {
+		t.Parallel()
+		snap := rawItemsSnapshot(
+			measurement.ItemEntry{
+				Context: map[string]string{"key": accel, "value": "nvidia-h100-80gb"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("gpu-1"),
+					"truncated":  measurement.Bool(false),
+				},
+			},
+			measurement.ItemEntry{
+				Context: map[string]string{"key": "nvidia.com/gpu.product"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(100),
+					"distinct-values":     measurement.Int(70),
+					"min-nodes-per-value": measurement.Int(1),
+					"max-nodes-per-value": measurement.Int(2),
+				},
+			},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "collapsed")
+	})
+}

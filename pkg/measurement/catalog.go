@@ -237,8 +237,9 @@ var catalog = map[Type]typeSpec{
 			// Keys are node label / taint keys.
 			"label": {scalar: openKeys()},
 			"taint": {scalar: openKeys()},
-			// Items only — stable hash-based node groups carrying count and sample names.
-			"group": {item: closedKeys("id", "node-count", "sample-nodes")},
+			// Stable hash-based node groups carrying count and sample names, plus the
+			// once-per-snapshot sorted cluster node list in scalar data for redaction.
+			"group": {scalar: closedKeys("nodes"), item: closedKeys("id", "node-count", "sample-nodes")},
 			// NOTE: no "gpu-nodes" entry. NodeTopology.gpu-nodes.label is a
 			// synthesized node-set form that no producer emits; it is accepted
 			// via virtualPaths before the catalog is consulted, so any OTHER

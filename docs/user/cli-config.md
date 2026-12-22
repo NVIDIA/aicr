@@ -124,7 +124,7 @@ spec:
       timeout: 5m
       noCleanup: false
       privileged: true               # false for PSS-restricted namespaces
-      maxNodesPerEntry: 0            # 0 = unlimited topology entries
+      maxNodesPerEntry: 0            # 0 = default cap of 5 topology node names per entry
 
   recipe:
     criteria:                        # mutually exclusive with input.snapshot
@@ -284,7 +284,7 @@ produced from the live cluster.
 | `execution.timeout` | duration string | e.g. `5m` |
 | `execution.noCleanup` | bool | Keep the capture Job after completion |
 | `execution.privileged` | bool (tri-state) | Set `false` for PSS-restricted namespaces |
-| `execution.maxNodesPerEntry` | int | `0` = unlimited topology entries |
+| `execution.maxNodesPerEntry` | int | `0` = default cap of 5 topology node names per entry |
 
 ### spec.recipe
 

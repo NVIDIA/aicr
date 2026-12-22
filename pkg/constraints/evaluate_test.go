@@ -359,7 +359,7 @@ func TestEvaluate_SystemDUnitPath(t *testing.T) {
 // Evaluate — without it, snap.Measurements panics.
 //
 // The two codes below are deliberately different and must stay that way. The
-// node-set form handles a nil snapshot in findLabelSubtype and reports
+// node-set form handles a nil snapshot in findTopologySubtypes and reports
 // NotFound; the scalar path reports InvalidRequest. pkg/recipe's
 // evaluateOverlayConstraints branches on exactly that distinction — NotFound is
 // graceful exclusion, anything else fails resolution closed — so hoisting a
