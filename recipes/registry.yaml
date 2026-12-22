@@ -1365,6 +1365,31 @@ components:
         tolerationPaths:
           - node.tolerations
 
+  - name: workload-map
+    displayName: Workload Map
+    class: ops
+    valueOverrideKeys:
+      - workloadmap
+    healthCheck:
+      assertFile: checks/workload-map/health-check.yaml
+    helm:
+      defaultRepository: oci://ghcr.io/dsx-ai-factory/workload-map
+      defaultChart: karta
+      # renovate: datasource=docker depName=ghcr.io/dsx-ai-factory/workload-map/karta
+      defaultVersion: "0.4.1"
+      defaultNamespace: karta-system
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - nodeSelector
+          - exporter.nodeSelector
+        tolerationPaths:
+          - tolerations
+          - exporter.tolerations
+    validations:
+      - function: CheckWorkloadMapKartaOwnership
+        severity: error
+
   - name: k8s-ephemeral-storage-metrics
     displayName: k8s-ephemeral-storage-metrics
     class: ops
@@ -2040,6 +2065,9 @@ components:
           - global.tolerations
           - karta.tolerations
           - kai-resource-management.kai-scheduler.gpu-fractioning.tolerations
+    validations:
+      - function: CheckWorkloadMapKartaOwnership
+        severity: error
 
   # NVIDIA Cluster Readiness Engine — GPU cluster burn-in certification
   # controller. Named `nvcre` after the chart nameOverride, install
