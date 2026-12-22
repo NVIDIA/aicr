@@ -39,6 +39,7 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/file"
 	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
@@ -799,6 +800,11 @@ func pushFrozenDescriptor(
 	return nil, classifyRegistryPushFailure(lastErr, true)
 }
 
+// errManifestNotServed marks a digest lookup that missed the manifest the copy
+// before it pushed. The registry accepted it, so this is read-after-write lag,
+// as GHCR has shown just after a push, and the attempt is retried.
+var errManifestNotServed = stderrors.New("registry does not yet serve the pushed manifest")
+
 func pushFrozenDescriptorAttempt(
 	ctx context.Context,
 	source content.ReadOnlyStorage,
@@ -815,6 +821,9 @@ func pushFrozenDescriptorAttempt(
 		return err
 	}
 	remoteDescriptor, err := target.Resolve(ctx, expected.Digest.String())
+	if stderrors.Is(err, errdef.ErrNotFound) {
+		return stderrors.Join(errManifestNotServed, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -1359,6 +1368,9 @@ func isTransientPushError(err error) bool {
 	}
 	if stderrors.Is(err, context.Canceled) {
 		return false
+	}
+	if stderrors.Is(err, errManifestNotServed) {
+		return true
 	}
 
 	// Per-attempt deadline expired — registry is slow but the caller's parent

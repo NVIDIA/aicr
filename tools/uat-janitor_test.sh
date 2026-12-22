@@ -586,6 +586,53 @@ STUB
         "$(committed "${CT_CFG}" '.compute.eks.nodeGroups.workers[] | select(.name == "gpu-worker") | .instanceType')" \
         "$(committed "${CT_CFG}" '.deployment.location')" null "${CT_CFG}" false ""
 
+    echo "aws reap retry (#4609):"
+    # A node group left outside Terraform state fails every destroy at
+    # DeleteCluster, so the retry after a failed destroy must sweep the
+    # deployment's node groups first. SCRIPT_DIR points reap() at stub helpers
+    # that only record their argv, and docker fails its first call.
+    AWS_RETRY="${STUB_DIR}/aws-retry"
+    AWS_RETRY_TRACE="${AWS_RETRY}/trace"
+    mkdir -p "${AWS_RETRY}"
+    for helper in uat-aws-cleanup-lb.sh uat-aws-cleanup-nodegroups.sh; do
+        printf '#!/usr/bin/env bash\necho "%s $*" >>"%s"\nexit 0\n' "${helper}" "${AWS_RETRY_TRACE}" >"${AWS_RETRY}/${helper}"
+        chmod +x "${AWS_RETRY}/${helper}"
+    done
+    cat >"${AWS_RETRY}/docker" <<STUB
+#!/usr/bin/env bash
+echo "docker" >>"${AWS_RETRY_TRACE}"
+[ "\$(grep -c '^docker\$' "${AWS_RETRY_TRACE}")" -ge "\${DOCKER_OK_FROM:-1}" ]
+STUB
+    chmod +x "${AWS_RETRY}/docker"
+    # aws_retry_reap <first docker call that succeeds>: enforce-mode reap of
+    # aicr-uat-7 with the CT config. Reports through REAP_RC and REAP_ORDER (the
+    # helper and docker calls, comma-joined in call order).
+    aws_retry_reap() {
+        : >"${AWS_RETRY_TRACE}"
+        (
+            PATH="${AWS_RETRY}:${AWS_STUBS}:${PATH}"
+            # shellcheck disable=SC2034  # read by the sourced reap()
+            SCRIPT_DIR="${AWS_RETRY}"
+            export CLOUD=aws DRY_RUN=false JANITOR_CONFIG="${CT_CFG}" JANITOR_ACTUATOR_IMAGE=stub
+            export AWS_REGION=us-east-2 AWS_ACCESS_KEY_ID=dummy AWS_SECRET_ACCESS_KEY=dummy AWS_SESSION_TOKEN=dummy
+            export DOCKER_OK_FROM="$1"
+            reap aicr-uat-7 >"${AWS_LOG}" 2>&1
+        )
+        REAP_RC=$?
+        REAP_ORDER="$(tr '\n' ',' <"${AWS_RETRY_TRACE}")"
+    }
+    aws_retry_reap 2
+    check "failed first destroy: reap succeeds on the retry" "0" "${REAP_RC}"
+    check "failed first destroy: node groups swept between the two destroys" \
+        "uat-aws-cleanup-lb.sh graceful aicr-uat-7,docker,uat-aws-cleanup-lb.sh sweep aicr-uat-7,uat-aws-cleanup-nodegroups.sh aicr-uat-7,docker," \
+        "${REAP_ORDER}"
+    aws_retry_reap 1
+    check "guard: clean destroy: no sweep, no retry" \
+        "uat-aws-cleanup-lb.sh graceful aicr-uat-7,docker," "${REAP_ORDER}"
+    aws_retry_reap 3
+    check "both destroys fail: reap fails" "nonzero" "$(nonzero "${REAP_RC}")"
+    check "both destroys fail: still exactly one retry" "2" "$(grep -c '^docker$' "${AWS_RETRY_TRACE}")"
+
     echo "gcp/azure reap staging:"
     # Guard (passes before and after by design): only AWS staging touches
     # .cluster.eks. The AWS stubs' docker captures the staged config.
