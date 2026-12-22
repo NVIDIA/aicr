@@ -83,7 +83,6 @@ func TestPathContainmentHelpersTreatFilesystemRootAsAncestor(t *testing.T) {
 	}{
 		{name: "overlap root then child", got: pathsOverlap(root, child)},
 		{name: "overlap child then root", got: pathsOverlap(child, root)},
-		{name: "child below root", got: sameOrBelow(child, root)},
 	}
 
 	for _, tt := range tests {

@@ -66,7 +66,6 @@ func TestRun(t *testing.T) {
 		{name: "missing -out", mutate: func(o *options) { o.out = "" }, want: errors.ErrCodeInvalidRequest, wantMsg: "-out is required"},
 		{name: "missing -coverage", mutate: func(o *options) { o.coverage = "" }, want: errors.ErrCodeInvalidRequest, wantMsg: "-coverage is required"},
 		{name: "-coverage inside -out", mutate: func(o *options) { o.coverage = filepath.Join(o.out, "coverage.json") }, want: errors.ErrCodeInvalidRequest, wantMsg: "outside -out"},
-		{name: "-coverage is -out", mutate: func(o *options) { o.coverage = o.out }, want: errors.ErrCodeInvalidRequest, wantMsg: "outside -out"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

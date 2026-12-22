@@ -32,6 +32,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 )
 
 const (
@@ -156,14 +157,8 @@ func pathsOverlap(a, b string) bool {
 func sameOrBelow(child, parent string) bool {
 	child = filepath.Clean(child)
 	parent = filepath.Clean(parent)
-	return sameOrBelowExact(child, parent) ||
-		sameOrBelowExact(strings.ToLower(child), strings.ToLower(parent))
-}
-
-func sameOrBelowExact(child, parent string) bool {
-	relative, err := filepath.Rel(parent, child)
-	return err == nil && relative != ".." &&
-		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	return lexpath.Contains(parent, child) ||
+		lexpath.Contains(strings.ToLower(parent), strings.ToLower(child))
 }
 
 type workspaceDependencies struct {
