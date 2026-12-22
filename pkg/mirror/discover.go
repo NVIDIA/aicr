@@ -200,141 +200,19 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 
 	for i, compRef := range candidate.refs {
 		g.Go(func() error {
-			// Bail early if context is already canceled.
-			if gctx.Err() != nil {
-				return gctx.Err()
-			}
-
-			ci := ComponentImages{
-				Component: compRef.Name,
-				Type:      strings.ToLower(string(compRef.Type)),
-			}
-
-			var (
-				allImages []string
-				renders   [][]byte
-			)
-
-			// Helm components with an external chart: render it and extract
-			// images. Manifest-only refs (neither chart nor source) have no
-			// chart to render — their images come from the manifest scan
-			// below, so invoking Helm with a fabricated chart name would only
-			// produce a spurious warning.
-			if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
-				values, valErr := candidate.componentValues(gctx, rec, compRef.Name)
-				if valErr != nil {
-					return valErr
-				}
-
-				// Source-only refs omit the chart name; EffectiveChart
-				// applies the same component-name fallback the deployers
-				// use, so the mirror inventory matches what deploys.
-				rendered, renderErr := l.helmRenderer.Render(gctx, helm.ChartInput{
-					Name:        compRef.Name,
-					Chart:       compRef.EffectiveChart(),
-					Repository:  compRef.Source,
-					Version:     compRef.Version,
-					Namespace:   compRef.Namespace,
-					Values:      values,
-					KubeVersion: l.kubeVersion,
-					APIVersions: defaults.MirrorExtraAPIVersions,
-				})
-				if renderErr != nil {
-					// Context cancellation is fatal — propagate it.
-					if gctx.Err() != nil {
-						return gctx.Err()
-					}
-					slog.Warn("helm template failed for component",
-						logKeyComponent, compRef.Name, "error", renderErr)
-					ci.Warnings = append(ci.Warnings,
-						fmt.Sprintf("helm template failed: %v", renderErr))
-				} else {
-					renders = append(renders, rendered)
-					set, extractErr := bom.ExtractImageSetFromYAML(rendered)
-					if extractErr != nil {
-						if bom.IsInvalidStructuredImageDescriptor(extractErr) {
-							return errors.WrapWithContext(
-								errors.ErrCodeInvalidRequest,
-								fmt.Sprintf(
-									"invalid structured image descriptor in component %q",
-									compRef.Name,
-								),
-								extractErr,
-								map[string]any{"component": compRef.Name},
-							)
-						}
-						slog.Warn("image extraction failed",
-							logKeyComponent, compRef.Name, "error", extractErr)
-						ci.Warnings = append(ci.Warnings,
-							fmt.Sprintf("image extraction failed: %v", extractErr))
-					} else {
-						allImages = append(allImages, set.Images...)
-						ci.addUses(SourceChart, set.Images, set.Usage)
-						drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compRef.Name, &ci)
-						ci.addUses(SourceDriver, drivers, nil)
-						allImages = append(allImages, drivers...)
-					}
-				}
-			}
-
-			// Both types: scan ManifestFiles and PreManifestFiles. Use the
-			// recipe-bound DataProvider so `--data` overlays that shadow an
-			// embedded manifest path are honored, matching the values-loading
-			// path above. A nil provider falls back to embedded inside
-			// GetManifestContentWithContext.
-			if gctx.Err() != nil {
-				return gctx.Err()
-			}
-			dp := rec.DataProvider()
-			manifestSets := [][]string{
-				compRef.ManifestFiles,
-				compRef.PreManifestFiles,
-			}
-			for _, paths := range manifestSets {
-				for _, mPath := range paths {
-					if err := gctx.Err(); err != nil {
-						return err
-					}
-					var manifestErr error
-					allImages, manifestErr = extractManifestImages(
-						gctx, dp, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
-					)
-					if manifestErr != nil {
-						return manifestErr
-					}
-				}
-			}
-
-			declared, declaredErr := declaredImages(gctx, dp, compRef, renders, &ci)
-			if declaredErr != nil {
-				return declaredErr
-			}
-			ci.addUses(SourceDeclared, declared, nil)
-			allImages = append(allImages, declared...)
-
-			slices.Sort(allImages)
-			ci.Images = slices.Compact(allImages)
-
-			// Build ChartRef for Helm components. A source-only ref has an
-			// external chart whose name falls back to the component name
-			// (matching the deployers); a ref with neither chart nor source
-			// is manifest-only and has no chart to mirror.
-			var chartRef *ChartRef
-			if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
-				chartRef = &ChartRef{
-					Name:       compRef.Name,
-					Repository: compRef.Source,
-					Chart:      compRef.EffectiveChart(),
-					Version:    compRef.Version,
-					Namespace:  compRef.Namespace,
-				}
+			found, findErr := l.DiscoverComponent(gctx, rec, compRef,
+				func(valuesCtx context.Context) (map[string]any, error) {
+					return candidate.componentValues(valuesCtx, rec, compRef.Name)
+				}, driverTarget, driverNotes)
+			if findErr != nil {
+				return findErr
 			}
 
 			mu.Lock()
 			results = append(results, componentResult{
 				index:  i,
-				images: ci,
-				chart:  chartRef,
+				images: found.Images,
+				chart:  found.Chart,
 			})
 			mu.Unlock()
 
@@ -374,6 +252,183 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 	ml.Images = slices.Compact(globalImages)
 
 	return ml, nil
+}
+
+// ComponentDiscovery is what DiscoverComponent finds for one component.
+type ComponentDiscovery struct {
+	// Images is the component's images, with the warnings and uses found
+	// for them.
+	Images ComponentImages
+	// Chart is the component's external Helm chart, or nil when it has none.
+	Chart *ChartRef
+	// Renders holds one element, the component's chart rendered with its
+	// values. It is empty when the component has no external Helm chart or
+	// the render failed. A render can hold secrets.
+	Renders [][]byte
+}
+
+// DiscoverComponent returns the images and Helm chart of compRef, with the
+// chart render it read them from, as Discover lists them for that component.
+// It reads compRef's manifest files and images.yaml through rec's
+// DataProvider. componentValues returns the values to render compRef's chart
+// with, and is called only when compRef is a Helm component with an external
+// chart. The Lister's value overrides do not apply here, so those values must
+// already carry any override. driverTarget and driverNotes are the ones
+// DriverTargetForRecipe returns for rec.
+//
+// rec must have passed PrepareAndValidateWithContext, compRef must be an
+// enabled component of rec, and the values componentValues returns must have
+// passed rec's artifact and profile lock checks. DiscoverComponent checks none
+// of these.
+//
+// When gctx has ended, DiscoverComponent returns gctx's error unwrapped. It
+// returns an error from componentValues as componentValues returns it, and an
+// ErrCodeInvalidRequest error when the chart render or a manifest file holds
+// an invalid structured image descriptor. Its other warnings and errors are
+// the ones Discover describes for a component.
+func (l *Lister) DiscoverComponent(
+	gctx context.Context,
+	rec *recipe.RecipeResult,
+	compRef recipe.ComponentRef,
+	componentValues func(context.Context) (map[string]any, error),
+	driverTarget bom.DriverTarget,
+	driverNotes []string,
+) (*ComponentDiscovery, error) {
+
+	// Bail early if context is already canceled.
+	if gctx.Err() != nil {
+		return nil, gctx.Err()
+	}
+
+	ci := ComponentImages{
+		Component: compRef.Name,
+		Type:      strings.ToLower(string(compRef.Type)),
+	}
+
+	var (
+		allImages []string
+		renders   [][]byte
+	)
+
+	// Helm components with an external chart: render it and extract
+	// images. Manifest-only refs (neither chart nor source) have no
+	// chart to render — their images come from the manifest scan
+	// below, so invoking Helm with a fabricated chart name would only
+	// produce a spurious warning.
+	if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
+		values, valErr := componentValues(gctx)
+		if valErr != nil {
+			return nil, valErr
+		}
+
+		// Source-only refs omit the chart name; EffectiveChart
+		// applies the same component-name fallback the deployers
+		// use, so the mirror inventory matches what deploys.
+		rendered, renderErr := l.helmRenderer.Render(gctx, helm.ChartInput{
+			Name:        compRef.Name,
+			Chart:       compRef.EffectiveChart(),
+			Repository:  compRef.Source,
+			Version:     compRef.Version,
+			Namespace:   compRef.Namespace,
+			Values:      values,
+			KubeVersion: l.kubeVersion,
+			APIVersions: defaults.MirrorExtraAPIVersions,
+		})
+		if renderErr != nil {
+			// Context cancellation is fatal — propagate it.
+			if gctx.Err() != nil {
+				return nil, gctx.Err()
+			}
+			slog.Warn("helm template failed for component",
+				logKeyComponent, compRef.Name, "error", renderErr)
+			ci.Warnings = append(ci.Warnings,
+				fmt.Sprintf("helm template failed: %v", renderErr))
+		} else {
+			renders = append(renders, rendered)
+			set, extractErr := bom.ExtractImageSetFromYAML(rendered)
+			if extractErr != nil {
+				if bom.IsInvalidStructuredImageDescriptor(extractErr) {
+					return nil, errors.WrapWithContext(
+						errors.ErrCodeInvalidRequest,
+						fmt.Sprintf(
+							"invalid structured image descriptor in component %q",
+							compRef.Name,
+						),
+						extractErr,
+						map[string]any{"component": compRef.Name},
+					)
+				}
+				slog.Warn("image extraction failed",
+					logKeyComponent, compRef.Name, "error", extractErr)
+				ci.Warnings = append(ci.Warnings,
+					fmt.Sprintf("image extraction failed: %v", extractErr))
+			} else {
+				allImages = append(allImages, set.Images...)
+				ci.addUses(SourceChart, set.Images, set.Usage)
+				drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compRef.Name, &ci)
+				ci.addUses(SourceDriver, drivers, nil)
+				allImages = append(allImages, drivers...)
+			}
+		}
+	}
+
+	// Both types: scan ManifestFiles and PreManifestFiles. Use the
+	// recipe-bound DataProvider so `--data` overlays that shadow an
+	// embedded manifest path are honored. A nil provider falls back to
+	// embedded inside GetManifestContentWithContext.
+	if gctx.Err() != nil {
+		return nil, gctx.Err()
+	}
+	dp := rec.DataProvider()
+	manifestSets := [][]string{
+		compRef.ManifestFiles,
+		compRef.PreManifestFiles,
+	}
+	for _, paths := range manifestSets {
+		for _, mPath := range paths {
+			if err := gctx.Err(); err != nil {
+				return nil, err
+			}
+			var manifestErr error
+			allImages, manifestErr = extractManifestImages(
+				gctx, dp, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
+			)
+			if manifestErr != nil {
+				return nil, manifestErr
+			}
+		}
+	}
+
+	declared, declaredErr := declaredImages(gctx, dp, compRef, renders, &ci)
+	if declaredErr != nil {
+		return nil, declaredErr
+	}
+	ci.addUses(SourceDeclared, declared, nil)
+	allImages = append(allImages, declared...)
+
+	slices.Sort(allImages)
+	ci.Images = slices.Compact(allImages)
+
+	// Build ChartRef for Helm components. A source-only ref has an
+	// external chart whose name falls back to the component name
+	// (matching the deployers); a ref with neither chart nor source
+	// is manifest-only and has no chart to mirror.
+	var chartRef *ChartRef
+	if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
+		chartRef = &ChartRef{
+			Name:       compRef.Name,
+			Repository: compRef.Source,
+			Chart:      compRef.EffectiveChart(),
+			Version:    compRef.Version,
+			Namespace:  compRef.Namespace,
+		}
+	}
+
+	return &ComponentDiscovery{
+		Images:  ci,
+		Chart:   chartRef,
+		Renders: renders,
+	}, nil
 }
 
 // extractManifestImages reads a manifest file from the supplied DataProvider
