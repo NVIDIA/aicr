@@ -284,7 +284,8 @@ type ComponentDiscovery struct {
 // When gctx has ended, DiscoverComponent returns gctx's error unwrapped. It
 // returns an error from componentValues as componentValues returns it, and an
 // ErrCodeInvalidRequest error when the chart render or a manifest file holds
-// an invalid structured image descriptor. Its other warnings and errors are
+// an invalid structured image descriptor or a YAML alias the extractor
+// refuses. Its other warnings and errors are
 // the ones Discover describes for a component.
 func (l *Lister) DiscoverComponent(
 	gctx context.Context,
@@ -347,11 +348,12 @@ func (l *Lister) DiscoverComponent(
 			renders = append(renders, rendered)
 			set, extractErr := bom.ExtractImageSetFromYAML(rendered)
 			if extractErr != nil {
-				if bom.IsInvalidStructuredImageDescriptor(extractErr) {
+				if refusal := extractionRefusal(extractErr); refusal != "" {
 					return nil, errors.WrapWithContext(
 						errors.ErrCodeInvalidRequest,
 						fmt.Sprintf(
-							"invalid structured image descriptor in component %q",
+							"%s in component %q",
+							refusal,
 							compRef.Name,
 						),
 						extractErr,
@@ -434,9 +436,10 @@ func (l *Lister) DiscoverComponent(
 // extractManifestImages reads a manifest file from the supplied DataProvider
 // and appends extracted images to the accumulator. Read and general parse
 // failures are recorded as warnings, as are driver images whose tag cannot be
-// resolved for the recipe's node OS; invalid structured image descriptors are
-// returned as errors so discovery cannot succeed with a known-incomplete image
-// set. A nil provider falls back to the package-global embedded provider inside
+// resolved for the recipe's node OS. An invalid structured image descriptor or
+// a YAML alias the extractor refuses is returned as an error so discovery
+// cannot succeed with a known-incomplete image set. A nil provider falls back
+// to the package-global embedded provider inside
 // recipe.GetManifestContentWithContext.
 func extractManifestImages(
 	ctx context.Context,
@@ -461,11 +464,12 @@ func extractManifestImages(
 	}
 	set, extractErr := bom.ExtractImageSetFromYAML(content)
 	if extractErr != nil {
-		if bom.IsInvalidStructuredImageDescriptor(extractErr) {
+		if refusal := extractionRefusal(extractErr); refusal != "" {
 			return acc, errors.WrapWithContext(
 				errors.ErrCodeInvalidRequest,
 				fmt.Sprintf(
-					"invalid structured image descriptor in component %q manifest %q",
+					"%s in component %q manifest %q",
+					refusal,
 					compName,
 					mPath,
 				),
@@ -484,6 +488,20 @@ func extractManifestImages(
 	drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compName, ci)
 	ci.addUses(SourceDriver, drivers, nil)
 	return append(acc, drivers...), nil
+}
+
+// extractionRefusal names the refusal in err, an error from
+// bom.ExtractImageSetFromYAML, that fails discovery: an invalid structured
+// image descriptor or a refused YAML alias. It returns "" for an error that
+// is only a warning.
+func extractionRefusal(err error) string {
+	switch {
+	case bom.IsInvalidStructuredImageDescriptor(err):
+		return "invalid structured image descriptor"
+	case bom.IsYAMLAliasCycle(err), bom.IsYAMLAliasLimitExceeded(err):
+		return "refused YAML alias"
+	}
+	return ""
 }
 
 // buildOverrideLookup converts a slice of ComponentPath overrides into

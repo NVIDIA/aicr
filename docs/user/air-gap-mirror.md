@@ -363,27 +363,25 @@ generate the deployment-specific manifest for a specific deployment.
 > have found are omitted (for an undetermined driver tag, that driver image),
 > the failure is recorded as a warning, and the command still exits 0. An
 > `images.yaml` that lists no `launched` images omits no declared image when it
-> has no entry, so it does not warn. A
-> declared image whose `template` does not resolve in the chart render, or whose
-> chart does not render, is not omitted. It is listed at the reference its
-> `images.yaml` names, with a warning. Under an override, that may not be the
-> reference the operator pulls. The YAML
-> and JSON outputs carry
-> these warnings in a `warnings` field; the Hauler and Zarf outputs **omit them entirely**. Treat a
-> tool-specific manifest as authoritative only after confirming the YAML/JSON
-> run reported no warnings — otherwise the mirrored set may be silently
-> incomplete. A run with no warnings can still miss declared images. A
-> component with no `images.yaml` in the data source, such as an
-> `--external-only` directory that does not provide one, declares nothing and
-> gives no warning. Invalid members in a recognized mapping-valued `image` or
-> `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
-> with `manifests` entries or an `enabledBy` that has a value, and an
-> `images.yaml` read that times out or is canceled, are the exception:
-> `mirror list` exits
-> nonzero
-> instead of emitting a known-incomplete image set. To find images a running
-> cluster uses that the list misses, such as ones an operator launches that no
-> `images.yaml` declares, see
+> has no entry, so it does not warn. A declared image whose `template` does not
+> resolve in the chart render, or whose chart does not render, is not omitted.
+> It is listed at the reference its `images.yaml` names, with a warning. Under
+> an override, that may not be the reference the operator pulls. The YAML and
+> JSON outputs carry these warnings in a `warnings` field; the Hauler and Zarf
+> outputs **omit them entirely**. Treat a tool-specific manifest as
+> authoritative only after confirming the YAML/JSON run reported no warnings —
+> otherwise the mirrored set may be silently incomplete. A run with no warnings
+> can still miss declared images. A component with no `images.yaml` in the data
+> source, such as an `--external-only` directory that does not provide one,
+> declares nothing and gives no warning. Invalid members in a recognized
+> mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
+> the node it refers to, aliases that lead to more than 100,000 nodes in a
+> chart render or manifest, a malformed `images.yaml`, an `images.yaml` with
+> `manifests` entries or an `enabledBy` that has a value, and an `images.yaml`
+> read that times out or is canceled, are the exception: `mirror list` exits
+> nonzero instead of emitting a known-incomplete image set. To find images a
+> running cluster uses that the list misses, such as ones an operator launches
+> that no `images.yaml` declares, see
 > [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
 > **Run:ai recipes need images mirrored by hand:** a run with no warnings

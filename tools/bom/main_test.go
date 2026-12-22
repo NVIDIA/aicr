@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -524,6 +525,60 @@ spec:
 	}
 	if !strings.Contains(err.Error(), manifestPath) {
 		t.Errorf("error %q does not identify manifest %q", err, manifestPath)
+	}
+}
+
+// surveyAliasFanOut returns a Pod whose aliases lead the image walk to about
+// 10 * 2^levels nodes.
+func surveyAliasFanOut(levels int) string {
+	var b strings.Builder
+	b.WriteString("kind: Pod\na0: &a0 {image: nvcr.io/nvidia/app:v1}\n")
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	return b.String()
+}
+
+func TestSurveyComponentRejectsRefusedYAMLAlias(t *testing.T) {
+	const cycle = "kind: Pod\nspec:\n  containers:\n    - image: nvcr.io/nvidia/app:v1\nloop: &l [*l]\n"
+	tests := []struct {
+		name     string
+		render   string // chart render, when the row surveys a chart
+		manifest string // manifest file content, when the row surveys a manifest
+		is       func(error) bool
+	}{
+		{name: "cycle in the chart render", render: cycle, is: bom.IsYAMLAliasCycle},
+		{name: "runaway aliases in the chart render", render: surveyAliasFanOut(40), is: bom.IsYAMLAliasLimitExceeded},
+		{name: "cycle in a manifest", manifest: cycle, is: bom.IsYAMLAliasCycle},
+		{name: "runaway aliases in a manifest", manifest: surveyAliasFanOut(40), is: bom.IsYAMLAliasLimitExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := writeTestRegistry(t, testRegistryHelm)
+			c := component{Name: "my-comp"}
+			wantIn := `refused YAML alias in component "my-comp" rendered chart`
+			mock := &helmtest.MockRenderer{}
+			if tt.render != "" {
+				c.Helm = helmCfg{DefaultRepository: "oci://ghcr.io/nvidia", DefaultChart: "app", DefaultVersion: "1.0.0"}
+				mock.Rendered = map[string][]byte{"my-comp": []byte(tt.render)}
+			}
+			if tt.manifest != "" {
+				manifestPath := filepath.Join(root, "recipes", "components", "my-comp", "manifests", "app.yaml")
+				if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+					t.Fatalf("mkdir manifests: %v", err)
+				}
+				if err := os.WriteFile(manifestPath, []byte(tt.manifest), 0o600); err != nil {
+					t.Fatalf("write manifest: %v", err)
+				}
+				wantIn = fmt.Sprintf(`refused YAML alias in component "my-comp" manifest %q`, manifestPath)
+			}
+
+			_, err := surveyComponent(context.Background(), root, c, mock, tt.manifest != "", catalogDriverTargets{})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, wantIn)
+			if !tt.is(err) {
+				t.Errorf("error %v does not match the refusal's predicate", err)
+			}
+		})
 	}
 }
 

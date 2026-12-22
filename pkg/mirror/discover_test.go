@@ -1079,6 +1079,60 @@ spec:
 	}
 }
 
+// mirrorAliasFanOut returns a Pod whose aliases lead the image walk to about
+// 10 * 2^levels nodes.
+func mirrorAliasFanOut(levels int) []byte {
+	var b strings.Builder
+	b.WriteString("kind: Pod\na0: &a0 {image: nvcr.io/nvidia/app:v1}\n")
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	return []byte(b.String())
+}
+
+func TestDiscover_RejectsRefusedYAMLAlias(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	cycle := []byte("kind: Pod\nspec:\n  containers:\n    - image: nvcr.io/nvidia/app:v1\nloop: &l [*l]\n")
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+		is       func(error) bool
+		wantIn   string
+	}{
+		{name: "cycle in the chart render", rendered: cycle,
+			is: bom.IsYAMLAliasCycle, wantIn: `refused YAML alias in component "app"`},
+		{name: "runaway aliases in the chart render", rendered: mirrorAliasFanOut(40),
+			is: bom.IsYAMLAliasLimitExceeded, wantIn: `refused YAML alias in component "app"`},
+		{name: "cycle in a manifest", manifest: cycle,
+			is: bom.IsYAMLAliasCycle, wantIn: `refused YAML alias in component "app" manifest "` + manifestPath + `"`},
+		{name: "runaway aliases in a manifest", manifest: mirrorAliasFanOut(40),
+			is: bom.IsYAMLAliasLimitExceeded, wantIn: `refused YAML alias in component "app" manifest "` + manifestPath + `"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ref := recipe.ComponentRef{Name: "app", Type: recipe.ComponentTypeHelm}
+			renderer := &helmtest.MockRenderer{}
+			if tt.rendered != nil {
+				ref.Source, ref.Chart, ref.Version = "oci://nvcr.io/nvidia", "app", "v1"
+				renderer.Rendered = map[string][]byte{"app": tt.rendered}
+			}
+			rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion}
+			if tt.manifest != nil {
+				ref.ManifestFiles = []string{manifestPath}
+				rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{manifestPath: tt.manifest}})
+			}
+			rec.ComponentRefs = []recipe.ComponentRef{ref}
+
+			_, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantIn)
+			if !tt.is(err) {
+				t.Errorf("error %v does not match the refusal's predicate", err)
+			}
+		})
+	}
+}
+
 func TestDiscover_PropagatesManifestReadCancellation(t *testing.T) {
 	const manifestPath = "components/test/manifests/canceled.yaml"
 	ctx, cancel := context.WithCancel(context.Background())
