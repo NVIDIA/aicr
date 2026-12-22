@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/assess"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/config"
 	"aicr.run/pkg/header"
@@ -68,6 +69,7 @@ func adr022Map() []adr022Row {
 	return []adr022Row{
 		{kind: artifact.InventoryKind, emitted: artifact.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedArtifactInventory(artifact.InventoryKind, v) }},
 		{kind: artifact.BindingsKind, emitted: artifact.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedArtifactBindings(artifact.BindingsKind, v) }},
+		{kind: assess.Kind, emitted: assess.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedImageAssessment(assess.Kind, v) }},
 		{
 			kind:    "Snapshot",
 			emitted: snapshotter.FullAPIVersion,

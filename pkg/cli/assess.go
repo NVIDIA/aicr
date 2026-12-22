@@ -36,6 +36,7 @@ const (
 	flagImagePlatform = "image-platform"
 	flagOffline       = "offline"
 	flagMinSeverity   = "min-severity"
+	flagDigestsFrom   = "digests-from"
 )
 
 // assessSeverities are the values --min-severity accepts, lowest first.
@@ -61,6 +62,11 @@ asked for its digest and platforms with your Docker or Podman credentials.
 aicr mirror list, which can reach their repositories. An image that every use
 runs with imagePullPolicy Never is reported as node-provided: the node already
 holds it, so no registry is asked about it.
+
+--digests-from reuses the digests an earlier aicr assess report of the same
+recipe looked up in a registry, and their platform lists, such as the report
+scans were planned from, so a tag that has moved or fails to resolve again keeps
+the digest that was scanned. Only what is left without a digest is looked up.
 
 Scan results are Grype JSON (grype -o json), one image platform per file.
 --scan-results takes files or directories, whose *.json files are read.
@@ -88,7 +94,11 @@ Match scan results to the recipe:
   aicr assess --recipe recipe.yaml --scan-results scans/ --format json --output assessment.json
 
 Assess without registry access:
-  aicr assess --recipe recipe.yaml --offline --scan-results scans/`,
+  aicr assess --recipe recipe.yaml --offline --scan-results scans/
+
+Plan scans from one report, then match them against the same digests:
+  aicr assess --recipe recipe.yaml --format json --output inventory.json
+  aicr assess --recipe recipe.yaml --digests-from inventory.json --scan-results scans/`,
 		Flags:  assessFlags(),
 		Action: runAssessCmd,
 	}
@@ -120,9 +130,14 @@ func assessFlags() []cli.Flag {
 			Usage:    "list only findings at or above this severity (negligible, low, medium, high, critical); counts still cover every severity",
 			Category: catInput,
 		}, func() []string { return assessSeverities }),
+		&cli.StringFlag{
+			Name:     flagDigestsFrom,
+			Usage:    "earlier aicr assess report of this recipe, such as one written without --scan-results, whose registry-looked-up image digests to reuse; only what is left without a digest is looked up",
+			Category: catInput,
+		},
 		&cli.BoolFlag{
 			Name:     flagOffline,
-			Usage:    "make no image registry request: digests come only from image references and scan results (charts still render, which can reach their repositories)",
+			Usage:    "make no image registry request: digests come only from image references, scan results and --digests-from (charts still render, which can reach their repositories)",
 			Category: catInput,
 		},
 		dataFlag(),
@@ -147,7 +162,7 @@ func assessFlags() []cli.Flag {
 }
 
 func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
-	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, "config", "data", "kubeconfig", flagMinSeverity, flagFormat, flagOutput); validErr != nil {
+	if validErr := validateSingleValueFlags(cmd, cmdNameRecipe, "config", "data", "kubeconfig", flagMinSeverity, flagDigestsFrom, flagFormat, flagOutput); validErr != nil {
 		return validErr
 	}
 	format := serializer.Format(cmd.String(flagFormat))
@@ -172,6 +187,13 @@ func runAssessCmd(ctx context.Context, cmd *cli.Command) (err error) {
 			return readErr
 		}
 		opts = append(opts, aicr.WithAssessScans(scans...))
+	}
+	if path := cmd.String(flagDigestsFrom); path != "" {
+		prior, readErr := readAssessmentFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		opts = append(opts, aicr.WithAssessDigestsFrom(prior))
 	}
 
 	cfg, err := loadFacadeConfig(ctx, cmd)
@@ -288,6 +310,15 @@ func readScanFile(path string) (*aicr.ImageScan, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return aicr.ReadGrypeScan(path, f)
+}
+
+func readAssessmentFile(path string) (*aicr.ImageAssessment, error) {
+	f, err := os.Open(path) //nolint:gosec // operator-supplied earlier report
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeNotFound, "open --"+flagDigestsFrom+" "+path, err)
+	}
+	defer func() { _ = f.Close() }()
+	return aicr.ReadImageAssessment(path, f)
 }
 
 // incompleteMessage names what kept an assessment's coverage incomplete.
