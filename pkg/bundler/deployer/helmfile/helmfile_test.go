@@ -20,11 +20,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bundler/deployer/deployertest"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -139,10 +141,9 @@ func TestGenerate_Scenarios(t *testing.T) {
 			goldens: []string{"helmfile.yaml"},
 		},
 		{
-			// kai-scheduler is hardcoded in deploy.sh.tmpl as async;
-			// helmfile bundle must mirror that with wait:false + 20m
-			// timeout. Drift between the two is locked by
-			// TestComponentOverrides_ParityWithHelmDeployScript.
+			// kai-scheduler's registry deploy block marks it async with a
+			// 20m timeout; the helmfile bundle renders wait:false and the
+			// timeout from the same block deploy.sh reads.
 			name: "kai_scheduler_async",
 			gen: &Generator{
 				RecipeResult: recipeWith(
@@ -1172,5 +1173,28 @@ func assertHelmfileLeafShape(t *testing.T, path string) {
 			t.Errorf("%s: releases[%d] (%s) references an upstream chart %q but has no version",
 				path, i, rel.Name, rel.Chart)
 		}
+	}
+}
+
+// TestGenerate_ExternalComponentDeclaresDeployBehavior pins #4605: a
+// component an external catalog adds gets wait and timeout from its registry
+// deploy block, as kai-scheduler does.
+func TestGenerate_ExternalComponentDeclaresDeployBehavior(t *testing.T) {
+	outDir := t.TempDir()
+	g := &Generator{
+		RecipeResult:    deployertest.DeployBehaviorRecipe(t),
+		ComponentValues: map[string]map[string]any{deployertest.DeployBehaviorComponent: {}},
+		Version:         testBundlerVersion,
+	}
+	if _, err := g.Generate(t.Context(), outDir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	doc, err := os.ReadFile(filepath.Join(outDir, "helmfile.yaml"))
+	if err != nil {
+		t.Fatalf("read helmfile.yaml: %v", err)
+	}
+	want := "    wait: false\n    timeout: " + strconv.Itoa(deployertest.DeployBehaviorTimeoutSec) + "\n"
+	if !strings.Contains(string(doc), want) {
+		t.Errorf("helmfile.yaml lacks the declared override %q:\n%s", want, doc)
 	}
 }

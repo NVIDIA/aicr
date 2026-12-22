@@ -126,6 +126,10 @@ func TestMakeSplit_VendoredCRDOwnershipSpansClasses(t *testing.T) {
 // operator remove a provider's NFD CRDs at teardown.
 func TestSplitContextForOmitsNFDGroupTheEarlierClassDoesNotInstall(t *testing.T) {
 	const nfdGroup = "nfd.k8s-sigs.io"
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load embedded registry: %v", err)
+	}
 	p := &splitPartition{classes: []classPlan{
 		{class: recipe.ComponentClassCore, refs: []recipe.ComponentRef{{Name: "gpu-operator", Namespace: "gpu-operator"}}},
 		{class: recipe.ComponentClassOps, refs: []recipe.ComponentRef{{Name: "kube-prometheus-stack", Namespace: "monitoring"}}},
@@ -140,7 +144,7 @@ func TestSplitContextForOmitsNFDGroupTheEarlierClassDoesNotInstall(t *testing.T)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctxt := splitContextFor(p, p.classes[1], map[string]map[string]any{"gpu-operator": tt.values})
+			ctxt := splitContextFor(p, p.classes[1], map[string]map[string]any{"gpu-operator": tt.values}, registry)
 			if got := slices.Contains(ctxt.SharedCRDGroups, nfdGroup); got != tt.want {
 				t.Errorf("SharedCRDGroups = %v, has %s = %v, want %v", ctxt.SharedCRDGroups, nfdGroup, got, tt.want)
 			}

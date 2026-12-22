@@ -244,8 +244,15 @@ type recipeArtifactRepository interface {
 	CloseIdleConnections()
 }
 
+// remoteRecipeArtifactRepository resolves and fetches through repository,
+// which accepts only an image manifest. It lists referrers through referrers,
+// which also accepts an image index: a registry without the referrers API, such
+// as GHCR, serves them as an index under the sha256-<hex> tag, and a
+// manifest-only Accept header gets 404 for it, which ORAS reads as no
+// referrers.
 type remoteRecipeArtifactRepository struct {
 	repository *remote.Repository
+	referrers  *remote.Repository
 	client     *http.Client
 }
 
@@ -272,7 +279,13 @@ func (r *remoteRecipeArtifactRepository) Referrers(
 	callback func([]ociv1.Descriptor) error,
 ) error {
 
-	return r.repository.Referrers(ctx, descriptor, artifactType, callback)
+	return r.referrers.Referrers(ctx, descriptor, artifactType, callback)
+}
+
+// setPlainHTTP switches both clients to HTTP, for a test registry.
+func (r *remoteRecipeArtifactRepository) setPlainHTTP() {
+	r.repository.PlainHTTP = true
+	r.referrers.PlainHTTP = true
 }
 
 func (r *remoteRecipeArtifactRepository) CloseIdleConnections() {
@@ -319,6 +332,11 @@ func newRemoteRecipeArtifactRepository(
 		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
 			"failed to initialize OCI recipe repository", err)
 	}
+	referrers, err := remote.NewRepository(repository)
+	if err != nil {
+		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
+			"failed to initialize OCI recipe referrers repository", err)
+	}
 	transport := defaults.NewHTTPTransport()
 	if transport.TLSClientConfig == nil {
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -341,7 +359,10 @@ func newRemoteRecipeArtifactRepository(
 	repo.Client = authClient
 	repo.ManifestMediaTypes = []string{ociv1.MediaTypeImageManifest}
 	repo.MaxMetadataBytes = defaults.MaxOCIRecipeManifestBytes
-	return &remoteRecipeArtifactRepository{repository: repo, client: client}, nil
+	referrers.Client = authClient
+	referrers.ManifestMediaTypes = []string{ociv1.MediaTypeImageManifest, ociv1.MediaTypeImageIndex}
+	referrers.MaxMetadataBytes = defaults.MaxOCIRecipeManifestBytes
+	return &remoteRecipeArtifactRepository{repository: repo, referrers: referrers, client: client}, nil
 }
 
 // recipeDockerCredential adapts ORAS credential lookup to AICR's structured
