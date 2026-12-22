@@ -226,11 +226,14 @@ func (b *DefaultBundler) collectComponentReadiness(
 			return nil, err
 		}
 
-		gatePlacement, err := componentGatePlacement(provider, ref.Name, placement)
+		gatePlacement, reads, err := componentGate(provider, ref.Name, placement)
 		if err != nil {
 			return nil, err
 		}
-		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement)
+		if err = gatemanifest.CheckReads(ref.Name, testYAML, reads); err != nil {
+			return nil, err
+		}
+		manifest, genErr := gatemanifest.Render(ref.Name, image, testYAML, b.Config.Deployer(), gatePlacement, reads)
 		if genErr != nil {
 			return nil, genErr
 		}
@@ -240,19 +243,25 @@ func (b *DefaultBundler) collectComponentReadiness(
 	return result, nil
 }
 
-// componentGatePlacement returns bundle with each field the component's
+// componentGate returns the placement and declared reads of a component's
+// readiness gate. The placement is bundle with each field the component's
 // registry entry declares a primary system scheduling path for read from the
-// component's values at install time. It returns bundle unchanged for a
-// component not in the registry.
-func componentGatePlacement(provider recipe.DataProvider, componentName string, bundle gatemanifest.Placement) (gatemanifest.Placement, error) {
+// component's values at install time. The reads are its registry entry's
+// deploy.readinessReads. A component not in the registry gets bundle and no
+// reads.
+func componentGate(provider recipe.DataProvider, componentName string, bundle gatemanifest.Placement) (gatemanifest.Placement, []gatemanifest.APIRead, error) {
 	registry, err := recipe.GetComponentRegistryFor(provider)
 	if err != nil {
-		return gatemanifest.Placement{}, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+		return gatemanifest.Placement{}, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			fmt.Sprintf("failed to load component registry for readiness gate %s", componentName))
 	}
 	comp := registry.Get(componentName)
 	if comp == nil {
-		return bundle, nil
+		return bundle, nil, nil
+	}
+	reads := make([]gatemanifest.APIRead, 0, len(comp.Deploy.ReadinessReads))
+	for _, read := range comp.Deploy.ReadinessReads {
+		reads = append(reads, gatemanifest.APIRead{Group: read.Group, Resources: slices.Clone(read.Resources)})
 	}
 	var paths gatemanifest.ValuesPaths
 	if p := comp.GetSystemNodeSelectorPaths(); len(p) > 0 {
@@ -263,10 +272,10 @@ func componentGatePlacement(provider recipe.DataProvider, componentName string, 
 	}
 	placement, err := bundle.FromValues(paths)
 	if err != nil {
-		return gatemanifest.Placement{}, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+		return gatemanifest.Placement{}, nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid registry scheduling path for readiness gate %s", componentName))
 	}
-	return placement, nil
+	return placement, reads, nil
 }
 
 // warnPeermemReadinessDisabled surfaces the partial-guarantee boundary of a

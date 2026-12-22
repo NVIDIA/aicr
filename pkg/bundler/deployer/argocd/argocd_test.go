@@ -2557,6 +2557,7 @@ metadata:
 `),
 		deployer,
 		gatemanifest.Placement{},
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("Render: %v", err)

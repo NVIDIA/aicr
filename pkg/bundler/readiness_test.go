@@ -379,6 +379,68 @@ func TestCollectComponentReadiness(t *testing.T) {
 		}
 	})
 
+	t.Run("registry entry declares the API groups its gate reads", func(t *testing.T) {
+		const (
+			component = "example-operator"
+			readsRule = `  - apiGroups: ["operator.example.com"]
+    resources: ["widgets"]
+    verbs: ["get", "list", "watch"]
+`
+		)
+		gate := `apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: example-operator-readiness
+spec:
+  steps:
+    - try:
+        - assert:
+            resource:
+              apiVersion: operator.example.com/v1
+              kind: Widget
+              status:
+                phase: Ready
+`
+		registry := func(deploy string) []byte {
+			return []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: ` + component + `
+    displayName: Example Operator
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: example/operator
+      defaultVersion: v1.0.0
+` + deploy)
+		}
+		collect := func(t *testing.T, deploy string) (map[string]map[string][]byte, error) {
+			t.Helper()
+			provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+				recipe.RegistryFileName:                             registry(deploy),
+				"components/" + component + "/" + readinessFileName: []byte(gate),
+			}))
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: component, Namespace: "example"}}}
+			rr.BindDataProvider(provider)
+			b, err := New(WithConfig(config.NewConfig(config.WithReadinessHooks(true), config.WithDeployer(config.DeployerHelm))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			return b.collectComponentReadiness(context.Background(), rr)
+		}
+
+		got, err := collect(t, "    deploy:\n      readinessReads:\n        - group: operator.example.com\n          resources: [widgets]\n")
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if body := string(got[component][readinessManifestKey]); !strings.Contains(body, readsRule) {
+			t.Errorf("gate manifest missing the declared read rule:\n%s", body)
+		}
+
+		_, err = collect(t, "")
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+			`reads API group "operator.example.com", which its registry entry does not declare in deploy.readinessReads`)
+	})
+
 	t.Run("malformed test rejected", func(t *testing.T) {
 		badDir := providertest.WriteDir(t, map[string][]byte{
 			recipe.RegistryFileName:                        []byte(providertest.EmptyRegistryYAML),

@@ -35,7 +35,7 @@ metadata:
 `
 
 func TestRender(t *testing.T) {
-	manifest, err := Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:v1.2.3", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
+	manifest, err := Render("gpu-operator", "ghcr.io/nvidia/aicr-gate:v1.2.3", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
-	got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
+	got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
 func TestRender_HelmHooks(t *testing.T) {
 	for _, deployer := range []config.DeployerType{config.DeployerHelm, config.DeployerTerraform} {
 		t.Run(string(deployer), func(t *testing.T) {
-			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), deployer, Placement{})
+			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), deployer, Placement{}, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -131,7 +131,7 @@ func TestRender_ArgoCDJobRevision(t *testing.T) {
 		t.Run(string(deployer), func(t *testing.T) {
 			job := func(component, image, test string, placement Placement) batchv1.Job {
 				t.Helper()
-				got, err := Render(component, image, []byte(test), deployer, placement)
+				got, err := Render(component, image, []byte(test), deployer, placement, nil)
 				if err != nil {
 					t.Fatalf("Render: %v", err)
 				}
@@ -172,7 +172,7 @@ func TestRender_ArgoCDTestPayloadIdentity(t *testing.T) {
 	payload := validReadinessTestYAML + "# {{ literal template syntax }}\n"
 	render := func(t *testing.T, image, test string) corev1.ConfigMap {
 		t.Helper()
-		rendered, err := Render(component, image, []byte(test), config.DeployerArgoCD, Placement{})
+		rendered, err := Render(component, image, []byte(test), config.DeployerArgoCD, Placement{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestRender_ArgoCDTestPayloadIdentity(t *testing.T) {
 }
 
 func TestRender_EmptyComponentName(t *testing.T) {
-	if _, err := Render("", "img:tag", []byte("x"), config.DeployerHelm, Placement{}); err == nil {
+	if _, err := Render("", "img:tag", []byte("x"), config.DeployerHelm, Placement{}, nil); err == nil {
 		t.Fatal("expected error for empty component name")
 	}
 }
@@ -221,7 +221,7 @@ func renderedGateJob(t *testing.T, sched Scheduling) (batchv1.Job, string) {
 	if err != nil {
 		t.Fatalf("NewPlacement: %v", err)
 	}
-	manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, placement)
+	manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, placement, nil)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestFromValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FromValues: %v", err)
 			}
-			manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, p)
+			manifest, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerHelm, p, nil)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -428,25 +428,75 @@ func TestFromValues_RejectsUnsafePath(t *testing.T) {
 	}
 }
 
-// TestRender_NetworkOperator pins the component-specific mellanox.com rule
-// that componentClusterRoleRules injects only for Network Operator gates.
-func TestRender_NetworkOperator(t *testing.T) {
-	const mellanoxRule = `  - apiGroups: ["mellanox.com"]
+// TestRender_Reads pins that each declared read renders as one read-only rule
+// after the uniform base rules, and that a gate declaring none gets none.
+func TestRender_Reads(t *testing.T) {
+	reads := []APIRead{
+		{Group: "mellanox.com", Resources: []string{"nicclusterpolicies"}},
+		{Group: "operator.example.com", Resources: []string{"widgets", "gadgets"}},
+	}
+	got, err := Render("network-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, reads)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	const wantRules = `  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["mellanox.com"]
     resources: ["nicclusterpolicies"]
-    verbs: ["get", "list", "watch"]`
-	for _, componentName := range []string{"network-operator", "network-operator-ocp"} {
-		t.Run(componentName, func(t *testing.T) {
-			got, err := Render(componentName, "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{})
-			if err != nil {
-				t.Fatalf("Render: %v", err)
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["operator.example.com"]
+    resources: ["widgets", "gadgets"]
+    verbs: ["get", "list", "watch"]
+---
+`
+	if !strings.Contains(string(got), wantRules) {
+		t.Errorf("manifest missing the declared read rules:\n%s", got)
+	}
+
+	undeclared, err := Render("network-operator", "img:tag", []byte(validReadinessTestYAML), config.DeployerArgoCD, Placement{}, nil)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if strings.Contains(string(undeclared), "mellanox.com") {
+		t.Errorf("a gate that declares no reads must not get the network-operator rule by name:\n%s", undeclared)
+	}
+}
+
+func TestCheckReads(t *testing.T) {
+	test := func(apiVersions ...string) []byte {
+		s := "apiVersion: chainsaw.kyverno.io/v1alpha1\nkind: Test\nmetadata:\n  name: t\nspec:\n  steps:\n    - try:\n"
+		for _, v := range apiVersions {
+			s += "        - assert:\n            resource:\n              apiVersion: " + v + "\n              kind: Widget\n"
+		}
+		return []byte(s)
+	}
+	reads := []APIRead{{Group: "operator.example.com", Resources: []string{"widgets"}}}
+	tests := []struct {
+		name    string
+		test    []byte
+		reads   []APIRead
+		wantErr string
+	}{
+		{name: "base groups need no declaration",
+			test: test("v1", "apps/v1", "batch/v1", "nvidia.com/v1", "operators.coreos.com/v1alpha1", "apiextensions.k8s.io/v1")},
+		{name: "declared group", test: test("operator.example.com/v1"), reads: reads},
+		{name: "no steps", test: []byte(validReadinessTestYAML)},
+		{name: "undeclared group", test: test("v1", "operator.example.com/v1", "mellanox.com/v1alpha1"), reads: reads,
+			wantErr: `readiness gate for example-operator reads API group "mellanox.com", which its registry entry does not declare in deploy.readinessReads`},
+		{name: "Test that does not decode", test: []byte("apiVersion: v1\nkind: Pod\n"),
+			wantErr: "readiness gate for example-operator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckReads("example-operator", tt.test, tt.reads)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckReads() = %v, want nil", err)
+				}
+				return
 			}
-			s := string(got)
-			if !strings.Contains(s, mellanoxRule) {
-				t.Errorf("%s manifest missing mellanox.com rule:\n%s", componentName, s)
-			}
-			if strings.Count(s, `apiGroups: ["mellanox.com"]`) != 1 {
-				t.Errorf("mellanox.com rule must appear exactly once in the ClusterRole; got:\n%s", s)
-			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 		})
 	}
 }

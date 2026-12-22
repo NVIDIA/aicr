@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/kyverno/chainsaw/pkg/apis/v1alpha1"
 	"github.com/kyverno/chainsaw/pkg/engine/checks"
 	yamlv3 "gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
 	"aicr.run/pkg/defaults"
@@ -306,6 +308,49 @@ func AssertedResources(yamlContent string) ([]map[string]any, error) {
 		}
 	}
 	return resources, nil
+}
+
+// ReadAPIGroups returns the sorted, distinct API groups that the assert and
+// error operations in the try blocks of the Tests in yamlContent read, the
+// core group as "". Those are the only operations the in-process runner
+// evaluates; catch and finally blocks do not run.
+func ReadAPIGroups(yamlContent string) ([]string, error) {
+	tests, err := decodeTests(yamlContent)
+	if err != nil {
+		return nil, err
+	}
+	var groups []string
+	for _, test := range tests {
+		for _, step := range test.Spec.Steps {
+			for _, op := range step.Try {
+				var check *v1alpha1.Projection
+				switch {
+				case op.Assert != nil:
+					check = op.Assert.Check
+				case op.Error != nil:
+					check = op.Error.Check
+				default:
+					continue
+				}
+				var resource map[string]any
+				if check != nil {
+					resource, _ = check.Value().(map[string]any)
+				}
+				apiVersion, _, _, _, _, err := extractResourceSelector(resource)
+				if err != nil {
+					return nil, err
+				}
+				gv, err := schema.ParseGroupVersion(apiVersion)
+				if err != nil {
+					return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("resource apiVersion %q does not parse", apiVersion), err)
+				}
+				groups = append(groups, gv.Group)
+			}
+		}
+	}
+	slices.Sort(groups)
+	return slices.Compact(groups), nil
 }
 
 // isEmptyYAMLDocument reports whether a decoded document carries no content:
