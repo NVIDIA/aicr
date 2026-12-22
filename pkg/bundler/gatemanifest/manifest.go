@@ -23,10 +23,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/chainsaw"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
@@ -52,6 +54,24 @@ type placementField struct {
 	path     string
 	setup    string
 	variable string
+}
+
+// APIRead names resources of one API group that a readiness gate reads. Each
+// renders as one get, list and watch rule on the gate's ClusterRole.
+type APIRead struct {
+	Group     string
+	Resources []string
+}
+
+// baseReads are the rules every gate's ClusterRole carries, before the reads
+// its component declares.
+var baseReads = []APIRead{
+	{Group: "", Resources: []string{"pods", "nodes", "namespaces", "services", "configmaps", "events"}},
+	{Group: "apps", Resources: []string{"deployments", "daemonsets", "statefulsets", "replicasets"}},
+	{Group: "batch", Resources: []string{"jobs", "cronjobs"}},
+	{Group: "nvidia.com", Resources: []string{"*"}},
+	{Group: "operators.coreos.com", Resources: []string{"clusterserviceversions"}},
+	{Group: "apiextensions.k8s.io", Resources: []string{"customresourcedefinitions"}},
 }
 
 // podSpecIndent is the column of the gate Job's pod spec fields.
@@ -206,8 +226,10 @@ func (s Scheduling) validate() error {
 // field creates a new Job instead of failing server-side diff. The Job mounts
 // an immutable ConfigMap named for its test payload.
 //
-// placement sets the gate pod's node selector and tolerations.
-func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement) ([]byte, error) {
+// placement sets the gate pod's node selector and tolerations. reads are the
+// component's declared reads, appended to the base rules; CheckReads confirms
+// they cover what the Test reads.
+func Render(componentName, image string, testYAML []byte, deployer config.DeployerType, placement Placement, reads []APIRead) ([]byte, error) {
 	if componentName == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "readiness gate: empty component name")
 	}
@@ -243,24 +265,6 @@ kind: ClusterRole
 metadata:
   name: %[1]s-{{ .Release.Namespace }}
 rules:
-  - apiGroups: [""]
-    resources: ["pods", "nodes", "namespaces", "services", "configmaps", "events"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["batch"]
-    resources: ["jobs", "cronjobs"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["nvidia.com"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["operators.coreos.com"]
-    resources: ["clusterserviceversions"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apiextensions.k8s.io"]
-    resources: ["customresourcedefinitions"]
-    verbs: ["get", "list", "watch"]
 %[4]s---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -288,7 +292,7 @@ metadata:
   name: %[6]s
   namespace: {{ .Release.Namespace }}
 %[7]s
-%[8]s`, saName, bundleName, bundleData, componentClusterRoleRules(componentName),
+%[8]s`, saName, bundleName, bundleData, readRules(baseReads)+readRules(reads),
 		jobHeader, jobName, jobMetadataAnnotations(deployer), spec)
 
 	return []byte(sb.String()), nil
@@ -354,24 +358,42 @@ func revisionNamePrefix(name string) string {
 	return strings.TrimRight(name[:min(len(name), defaults.MaxK8sNameLength-revisionWidth-1)], "-.")
 }
 
-// componentClusterRoleRules returns any component-specific ClusterRole rules
-// appended to the uniform base rules above. Emitting a rule only for the
-// component whose readiness Test actually reads its API group keeps unused
-// permissions off gate ServiceAccounts of unrelated components (PR #2337
-// review). Kept as a switch rather than a data-driven scan of testYAML so
-// the emitter's RBAC surface stays statically auditable — the trade-off is
-// that a new readiness gate for a new API group must be registered here.
-func componentClusterRoleRules(componentName string) string {
-	switch componentName { //nolint:gocritic // one permission family today; kept as a switch so future readiness API groups remain explicitly allowlisted.
-	case "network-operator", "network-operator-ocp":
-		// See recipes/components/network-operator*/readiness.yaml — both
-		// gates assert on mellanox.com/v1alpha1 NicClusterPolicy.
-		return `  - apiGroups: ["mellanox.com"]
-    resources: ["nicclusterpolicies"]
-    verbs: ["get", "list", "watch"]
-`
+// readRules renders reads as read-only ClusterRole rules.
+func readRules(reads []APIRead) string {
+	var sb strings.Builder
+	for _, read := range reads {
+		quoted := make([]string, len(read.Resources))
+		for i, resource := range read.Resources {
+			quoted[i] = strconv.Quote(resource)
+		}
+		fmt.Fprintf(&sb, "  - apiGroups: [%q]\n    resources: [%s]\n    verbs: [\"get\", \"list\", \"watch\"]\n",
+			read.Group, strings.Join(quoted, ", "))
 	}
-	return ""
+	return sb.String()
+}
+
+// CheckReads returns an error when the readiness Test in testYAML reads an API
+// group that neither the base rules nor reads cover, so a gate that would be
+// denied fails the bundle instead of polling to its deadline. It compares
+// groups, not resources: within a covered group, a resource outside the rules
+// is still denied at run time.
+func CheckReads(componentName string, testYAML []byte, reads []APIRead) error {
+	groups, err := chainsaw.ReadAPIGroups(string(testYAML))
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "readiness gate for "+componentName, err)
+	}
+	covered := make(map[string]bool, len(baseReads)+len(reads))
+	for _, read := range append(slices.Clone(baseReads), reads...) {
+		covered[read.Group] = true
+	}
+	for _, group := range groups {
+		if !covered[group] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"readiness gate for %s reads API group %q, which its registry entry does not declare in deploy.readinessReads",
+				componentName, group))
+		}
+	}
+	return nil
 }
 
 func jobMetadataAnnotations(deployer config.DeployerType) string {

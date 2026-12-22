@@ -309,11 +309,11 @@ type ComponentConfig struct {
 	Deploy ComponentDeployConfig `yaml:"deploy,omitempty"`
 }
 
-// ComponentDeployConfig is a component's install behavior and the CRD groups
-// its release installs. The helm, helmfile and terraform deployers apply
-// Wait and Timeout to the component's release, and helmfile and terraform
-// to its -pre and -post releases too; a -readiness gate keeps its own.
-// MaxRetries is the helm deployer's deploy.sh retry count.
+// ComponentDeployConfig is a component's install behavior, the CRD groups
+// its release installs and what its readiness gate reads. The helm, helmfile
+// and terraform deployers apply Wait and Timeout to the component's release,
+// and helmfile and terraform to its -pre and -post releases too; a -readiness
+// gate keeps its own. MaxRetries is the helm deployer's deploy.sh retry count.
 type ComponentDeployConfig struct {
 	// Wait false installs without blocking on the release's workloads, for a
 	// component whose custom-resource readiness outlasts a helm --wait even
@@ -332,6 +332,18 @@ type ComponentDeployConfig struct {
 	// installs that deploy.sh's orphaned-CRD scan and a bundle set's shared
 	// CRD list cover. Each matches exactly, not as a suffix.
 	CRDGroups []string `yaml:"crdGroups,omitempty"`
+
+	// ReadinessReads are the API groups and resources, beyond the gate's
+	// uniform base rules, that the component's readiness.yaml reads. Each
+	// becomes a get, list and watch rule on its gate's ClusterRole.
+	ReadinessReads []ReadinessRead `yaml:"readinessReads,omitempty"`
+}
+
+// ReadinessRead names resources of one non-core API group that a readiness
+// gate reads.
+type ReadinessRead struct {
+	Group     string   `yaml:"group"`
+	Resources []string `yaml:"resources"`
 }
 
 // Waits reports whether deployers block on the component's workloads.
@@ -1138,8 +1150,14 @@ func (r *ComponentRegistry) Validate() []error {
 // form Kubernetes requires of a CRD's spec.group.
 var crdGroupPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
 
+// resourceNamePattern is a lowercase DNS label, the form of a resource's
+// plural name; it admits no wildcard or subresource.
+var resourceNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
 // validateComponentDeploy runs at load, so an external registry cannot hand a
-// deployer a timeout helm rejects or a CRD group the scan cannot match.
+// deployer a timeout helm rejects, a CRD group the scan cannot match, or a
+// readiness gate a read of every resource, of a subresource or of the core
+// group, which holds Secrets.
 func validateComponentDeploy(comp *ComponentConfig) error {
 	d := comp.Deploy
 	if d.Timeout != "" {
@@ -1162,6 +1180,32 @@ func validateComponentDeploy(comp *ComponentConfig) error {
 				comp.Name, group))
 		}
 		seen[group] = true
+	}
+	return validateReadinessReads(comp.Name, d.ReadinessReads)
+}
+
+func validateReadinessReads(component string, reads []ReadinessRead) error {
+	groups := make(map[string]bool, len(reads))
+	for _, read := range reads {
+		if len(read.Group) > 253 || !crdGroupPattern.MatchString(read.Group) || groups[read.Group] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: deploy.readinessReads group %q must be a unique lowercase DNS subdomain with at least one dot",
+				component, read.Group))
+		}
+		groups[read.Group] = true
+		if len(read.Resources) == 0 {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: deploy.readinessReads group %q must name at least one resource", component, read.Group))
+		}
+		resources := make(map[string]bool, len(read.Resources))
+		for _, resource := range read.Resources {
+			if len(resource) > 63 || !resourceNamePattern.MatchString(resource) || resources[resource] {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"component %q: deploy.readinessReads resource %q of group %q must be a unique lowercase resource name",
+					component, resource, read.Group))
+			}
+			resources[resource] = true
+		}
 	}
 	return nil
 }

@@ -60,6 +60,8 @@
 #     maxRetries:        deploy.sh install attempts (helm deployer only)
 #     crdGroups:         API groups of the CRDs the release installs that the
 #                        orphaned-CRD scan covers, each matched exactly
+#     readinessReads:    {group, resources} the readiness gate reads beyond its
+#                        base rules; each becomes a get/list/watch rule
 #
 # Note: A component must have either 'helm' OR 'kustomize' configuration, not both.
 # Node scheduling paths define WHERE CLI flags like --system-node-selector are applied.
@@ -205,6 +207,10 @@ components:
     deploy:
       crdGroups:
         - nv-ipam.nvidia.com
+      # readiness.yaml asserts NicClusterPolicy status.
+      readinessReads:
+        - group: mellanox.com
+          resources: [nicclusterpolicies]
     valueOverrideKeys:
       - networkoperator
     # Overlays attach NicClusterPolicy CRs (mellanox.com API group) as
@@ -2472,6 +2478,11 @@ components:
   - name: network-operator-ocp
     displayName: Network Operator OCP (CR)
     class: core
+    deploy:
+      # readiness.yaml asserts NicClusterPolicy status.
+      readinessReads:
+        - group: mellanox.com
+          resources: [nicclusterpolicies]
     valueOverrideKeys:
       - networkoperatorocp
     healthCheck:
