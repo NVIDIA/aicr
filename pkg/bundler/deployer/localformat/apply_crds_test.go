@@ -1414,67 +1414,110 @@ func TestInstallScript_ComponentLabelGatedOnHelmVersion(t *testing.T) {
 }
 
 // TestInstallScript_ComponentLabelQuotesTheName runs both generated
-// install.sh shapes for a component name carrying shell metacharacters and
-// pins that the label reaches helm as one literal argument while nothing in
-// the name executes. Component names are validated only as path components,
-// so the shell quoting is the guard.
+// install.sh shapes for component names carrying shell metacharacters, a
+// command separator and a command substitution, and pins that the label
+// reaches helm as one exact argument while nothing in the name executes.
+// Arguments are recorded NUL-separated, so a split argument cannot read as
+// one. Component names are validated only as path components, so the shell
+// quoting is the guard.
 func TestInstallScript_ComponentLabelQuotesTheName(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-	const name = "inject; touch PWNED; echo"
-	variants := []installScriptVariant{
-		{name: "upstream-helm", component: localformat.Component{Name: name, Namespace: "inject-ns"}},
-		{
-			name:      "local-helm",
-			component: localformat.Component{Name: name, Namespace: "inject-ns"},
-			manifests: map[string][]byte{
-				"components/" + name + "/manifests/customization.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: inject\n"),
+	payloads := []struct {
+		label string
+		name  string
+	}{
+		{"semicolon", "inject; touch PWNED; echo"},
+		{"substitution", "inject$(touch PWNED)"},
+	}
+	for _, payload := range payloads {
+		name := payload.name
+		variants := []installScriptVariant{
+			{name: "upstream-helm", component: localformat.Component{Name: name, Namespace: "inject-ns"}},
+			{
+				name:      "local-helm",
+				component: localformat.Component{Name: name, Namespace: "inject-ns"},
+				manifests: map[string][]byte{
+					"components/" + name + "/manifests/customization.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: inject\n"),
+				},
 			},
-		},
-	}
-	for _, variant := range variants {
-		t.Run(variant.name, func(t *testing.T) {
-			folderDir, installPath := variant.write(t)
+		}
+		for _, variant := range variants {
+			t.Run(variant.name+"/"+payload.label, func(t *testing.T) {
+				folderDir, installPath := variant.write(t)
 
-			callsFile := filepath.Join(t.TempDir(), "helm-calls")
-			helm := "#!/usr/bin/env bash\n" +
-				"printf '%s\\n' \"$*\" >> " + callsFile + "\n" +
-				"if [[ \"$1\" == version ]]; then echo v4.3.3; fi\n" +
-				"exit 0\n"
-			path := stubPATH(t, map[string]string{"helm": helm})
+				callsFile := filepath.Join(t.TempDir(), "helm-calls")
+				// One NUL-terminated token per argument, with CALL marking
+				// each invocation: a "$*" log would join arguments with
+				// spaces and hide a split one.
+				quoted := "'" + strings.ReplaceAll(callsFile, "'", `'\''`) + "'"
+				helm := "#!/usr/bin/env bash\n" +
+					"printf 'CALL\\0' >> " + quoted + "\n" +
+					"for arg in \"$@\"; do printf '%s\\0' \"$arg\" >> " + quoted + "; done\n" +
+					"if [[ \"$1\" == version ]]; then echo v4.3.3; fi\n" +
+					"exit 0\n"
+				path := stubPATH(t, map[string]string{"helm": helm})
 
-			cmd := exec.Command("bash", installPath)
-			cmd.Env = append(os.Environ(), "PATH="+path, "DRY_RUN_FLAG=--dry-run")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("install failed: %v\n%s", err, out)
-			}
-			// install.sh cds to its own folder, so an injected command
-			// would land there.
-			if _, err := os.Stat(filepath.Join(folderDir, "PWNED")); err == nil {
-				t.Fatalf("the component name executed: PWNED was created in %s", folderDir)
-			}
-
-			body, readErr := os.ReadFile(callsFile)
-			if readErr != nil {
-				t.Fatalf("helm was never invoked (%v)\n%s", readErr, out)
-			}
-			var upgradeCall string
-			for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
-				if strings.HasPrefix(line, "upgrade ") {
-					upgradeCall = line
-					break
+				cmd := exec.Command("bash", installPath)
+				cmd.Env = append(os.Environ(), "PATH="+path, "DRY_RUN_FLAG=--dry-run")
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("install failed: %v\n%s", err, out)
 				}
-			}
-			if upgradeCall == "" {
-				t.Fatalf("helm was never invoked with upgrade\ncalls:\n%s\nscript output:\n%s", body, out)
-			}
-			if !strings.Contains(upgradeCall, "aicr.run/component="+name) {
-				t.Fatalf("label argument lost the literal name: %s", upgradeCall)
-			}
-		})
+				// install.sh cds to its own folder, so an injected command
+				// would land there.
+				if _, err := os.Stat(filepath.Join(folderDir, "PWNED")); err == nil {
+					t.Fatalf("the component name executed: PWNED was created in %s", folderDir)
+				}
+
+				body, readErr := os.ReadFile(callsFile)
+				if readErr != nil {
+					t.Fatalf("helm was never invoked (%v)\n%s", readErr, out)
+				}
+				args := upgradeCallArgs(t, body)
+				wantLabel := "aicr.run/component=" + name
+				var labels, names []string
+				for _, arg := range args {
+					if strings.HasPrefix(arg, "aicr.run/component=") {
+						labels = append(labels, arg)
+					}
+					if arg == name {
+						names = append(names, arg)
+					}
+				}
+				if len(labels) != 1 || labels[0] != wantLabel {
+					t.Fatalf("label arguments = %q, want exactly one %q", labels, wantLabel)
+				}
+				if len(names) != 1 {
+					t.Fatalf("release name arguments = %q, want exactly one %q", names, name)
+				}
+			})
+		}
 	}
+}
+
+// upgradeCallArgs returns the arguments of the first upgrade invocation in a
+// NUL-separated call log, each argument kept whole.
+func upgradeCallArgs(t *testing.T, log []byte) []string {
+	t.Helper()
+	var call []string
+	for _, tok := range strings.Split(strings.TrimSuffix(string(log), "\x00"), "\x00") {
+		if tok == "CALL" {
+			if len(call) > 0 && call[0] == "upgrade" {
+				return call
+			}
+			call = nil
+			continue
+		}
+		call = append(call, tok)
+	}
+	if len(call) > 0 && call[0] == "upgrade" {
+		return call
+	}
+	t.Fatalf("helm was never invoked with upgrade\nlog:\n%q", log)
+
+	return nil
 }
 
 // TestApplyCRDsScript_SkipsExcludedSubcharts pins OwnsCRDsExcludeSubcharts:
