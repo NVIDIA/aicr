@@ -245,6 +245,49 @@ func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
 	}
 }
 
+func TestFetchRefusesAReportPath(t *testing.T) {
+	earlier := []byte(`{"contentDigest": "sha256:earlier"}` + "\n")
+	tests := []struct {
+		name    string
+		report  func(dir string) string
+		wantMsg string
+	}{
+		{name: "existing report", report: func(dir string) string { return filepath.Join(dir, "report.json") },
+			wantMsg: " already exists"},
+		{name: "report under a regular file", report: func(dir string) string {
+			return filepath.Join(dir, "report.json", "report.json")
+		}, wantMsg: " cannot be checked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "report.json"), earlier, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			staged := false
+			deps := fetchDepsFor(newFakeStaged(t))
+			stage := deps.stage
+			deps.stage = func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
+				staged = true
+				return stage(ctx, o)
+			}
+			deps.identify = func(context.Context, string) (string, error) {
+				return "", errors.New(errors.ErrCodeInternal, "catalog does not load")
+			}
+			report := tt.report(dir)
+			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+				identity: testIdentity, aicrVersion: "v1.6.2", out: filepath.Join(t.TempDir(), "catalog"), report: report}, deps)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-report "+report+tt.wantMsg)
+			if staged {
+				t.Error("staged a catalog for a -report that fetch refuses")
+			}
+			if data, readErr := os.ReadFile(filepath.Join(dir, "report.json")); readErr != nil || string(data) != string(earlier) {
+				t.Errorf("existing report changed: %q, read error %v", data, readErr)
+			}
+		})
+	}
+}
+
 func TestFetchNamesOutOnACaseInsensitiveFilesystem(t *testing.T) {
 	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
 	deps := fetchDepsFor(newFakeStaged(t))

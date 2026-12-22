@@ -17,7 +17,9 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	stderrors "errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -99,6 +101,12 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	}
 	if _, statErr := os.Stat(o.out); statErr == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
+	}
+	switch _, statErr := os.Stat(o.report); {
+	case statErr == nil:
+		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" already exists")
+	case !stderrors.Is(statErr, fs.ErrNotExist):
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "-report "+o.report+" cannot be checked", statErr)
 	}
 
 	work, err := os.MkdirTemp("", "catalog-fetch-")
