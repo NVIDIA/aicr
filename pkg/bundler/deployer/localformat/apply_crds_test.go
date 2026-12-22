@@ -1468,9 +1468,12 @@ func TestInstallScript_ComponentLabelQuotesTheName(t *testing.T) {
 					t.Fatalf("install failed: %v\n%s", err, out)
 				}
 				// install.sh cds to its own folder, so an injected command
-				// would land there.
+				// would land there. Any error but not-exist fails closed:
+				// it establishes nothing about the file's absence.
 				if _, err := os.Stat(filepath.Join(folderDir, "PWNED")); err == nil {
 					t.Fatalf("the component name executed: PWNED was created in %s", folderDir)
+				} else if !os.IsNotExist(err) {
+					t.Fatalf("cannot determine whether the component name executed: %v", err)
 				}
 
 				body, readErr := os.ReadFile(callsFile)

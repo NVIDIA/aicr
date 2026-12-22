@@ -230,11 +230,11 @@ type Result struct {
 	// Helm installer. A failed, pending or otherwise unfinished revision
 	// does not establish it, even when Helm merged the label into that
 	// revision: nothing was successfully installed or upgraded there. Helm
-	// merges a release's labels into every later upgrade, by any client,
-	// until one removes it explicitly, so it persists beyond the install
-	// that set it and is not proof of current AICR ownership. Like a stamp
-	// it is recorded provenance that anyone able to write the namespace
-	// can set, not verified ownership. A label naming a different
+	// 3.13 and later merge a release's labels into later upgrades, while an
+	// older client's upgrade writes the record without them, so it
+	// persists only through label-preserving clients and is not proof of
+	// current AICR ownership. Like a stamp it is recorded provenance that
+	// anyone able to write the namespace can set, not verified ownership. A label naming a different
 	// component is ignored: it never re-attributes a record. An Argo CD
 	// Application carries no such label and never appears here. Nil when
 	// no chosen record is deployed with a matching label.
