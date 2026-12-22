@@ -289,6 +289,12 @@ if ! grep -qE '^[[:space:]]+CURRENT_GO=\$\(installed_go_version ' "${SETUP_TOOLS
     echo "FAIL: setup-tools no longer probes the installed Go with installed_go_version" >&2
     exit 1
 fi
+# The summary at the end has the same trap. With a bare `go version` it would
+# list the pin as installed whatever Go runs.
+if ! grep -qxE '[[:space:]]+"go:installed_go_version"' "${SETUP_TOOLS}"; then
+    echo "FAIL: the setup-tools summary no longer reads the installed Go with installed_go_version" >&2
+    exit 1
+fi
 if ! grep -qE '^[[:space:]]+if \[\[ "\$\{CURRENT_GO\}" == "\$\{GO_VERSION\}" \]\]; then$' "${SETUP_TOOLS}"; then
     echo "FAIL: setup-tools no longer requires the installed Go to equal the .go-version pin" >&2
     exit 1
