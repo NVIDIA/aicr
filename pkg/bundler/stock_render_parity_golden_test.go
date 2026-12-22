@@ -124,6 +124,18 @@ func runaiStockRenderInputs() []config.Option {
 
 var stockRenderOptIns = []stockRenderOptIn{
 	{
+		name: "h100-kind-inference-dynamo+workload-map",
+		leaf: "h100-kind-inference-dynamo",
+		overlay: &overlayAddition{
+			componentRefs: []recipe.ComponentRef{{
+				Name: "workload-map", Type: recipe.ComponentTypeHelm,
+				ValuesFile:     "components/workload-map/values.yaml",
+				DependencyRefs: []string{"prometheus-operator-crds"},
+			}},
+		},
+		covers: []string{"workload-map"},
+	},
+	{
 		// The stock leaves pin a node count without memory sizing.
 		name: "h100-eks-ubuntu-training-kubeflow+size-memory",
 		leaf: "h100-eks-ubuntu-training-kubeflow",
