@@ -491,6 +491,7 @@ func TestInstalledVersions(t *testing.T) {
 		records      []installedRelease
 		want         map[string]string
 		wantStamped  map[string]bool
+		wantOwned    map[string]bool
 		wantPassed   map[string][]Record
 		wantUnproven map[string][]UnprovenRecord
 		counts       mappingCounts
@@ -573,6 +574,27 @@ func TestInstalledVersions(t *testing.T) {
 			records: []installedRelease{
 				helmRec("cert-manager-post", "tenant-a", "deployed", "0.1.0", stamp("v0.23.0")),
 				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The label counts only for the component name attribution
+			// already chose, so a matching value marks ownership.
+			name: "a matching component label marks the component owned", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want:      map[string]string{"cert-manager": "1.20.2"},
+			wantOwned: map[string]bool{"cert-manager": true},
+		},
+		{
+			// A value naming another component is ignored: it never
+			// re-attributes the record or marks the attributed one.
+			name: "a label naming another component is ignored", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "gpu-operator"},
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
 		},
@@ -1003,6 +1025,9 @@ func TestInstalledVersions(t *testing.T) {
 			if !reflect.DeepEqual(got.stamped, tt.wantStamped) {
 				t.Errorf("installedVersions() stamped = %v, want %v", got.stamped, tt.wantStamped)
 			}
+			if !reflect.DeepEqual(got.owned, tt.wantOwned) {
+				t.Errorf("installedVersions() owned = %v, want %v", got.owned, tt.wantOwned)
+			}
 			if !reflect.DeepEqual(got.passedOverStamped, tt.wantPassed) {
 				t.Errorf("installedVersions() passedOverStamped = %v, want %v", got.passedOverStamped, tt.wantPassed)
 			}
@@ -1092,6 +1117,24 @@ func TestCombineCarriesStampProvenance(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got.PassedOverStamped, wantPassed) {
 		t.Errorf("PassedOverStamped = %+v, want %+v", got.PassedOverStamped, wantPassed)
+	}
+}
+
+// TestCombineCarriesComponentLabelOwnership pins that combine surfaces the
+// component-label ownership from the Helm half, the only one that can carry it.
+func TestCombineCarriesComponentLabelOwnership(t *testing.T) {
+	comps := []Component{fixtureCertManager}
+
+	labeled := helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil)
+	labeled.ComponentLabel = "cert-manager"
+
+	got, err := combine(DeployerHelm, comps, inventoryRead{Records: 1, Releases: []installedRelease{labeled}}, inventoryRead{})
+	if err != nil {
+		t.Fatalf("combine() error = %v", err)
+	}
+	want := map[string]bool{"cert-manager": true}
+	if !reflect.DeepEqual(got.Owned, want) {
+		t.Errorf("Owned = %v, want %v", got.Owned, want)
 	}
 }
 

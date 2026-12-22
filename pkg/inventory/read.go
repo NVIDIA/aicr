@@ -224,6 +224,16 @@ type Result struct {
 	// was passed over.
 	PassedOverStamped map[string][]Record
 
+	// Owned names the components whose chosen install carries the
+	// header.LabelComponent label with the component's own name. The label
+	// lives on the storage object and is written by AICR's Helm installer,
+	// but like a stamp it is recorded provenance that anyone able to write
+	// the namespace can set, not verified ownership. A label naming a
+	// different component is ignored: it never re-attributes a record. An
+	// Argo CD Application carries no such label and never appears here.
+	// Nil when no chosen record carries a matching label.
+	Owned map[string]bool
+
 	// Unproven names, per component, the records that left it unversioned.
 	// Those are the install chosen for it, when that record could not
 	// establish a version, and every unplaced Application matched to it. An
@@ -546,6 +556,7 @@ func combine(d Deployer, comps []Component, helmRead, argoRead inventoryRead) (R
 		Versions:          versions,
 		Stamped:           helmMapped.stamped,
 		PassedOverStamped: helmMapped.passedOverStamped,
+		Owned:             helmMapped.owned,
 		Unproven:          unproven,
 		Source: SourceInfo{
 			Helm: HelmInfo{
@@ -583,6 +594,10 @@ type mapping struct {
 	// for an unstamped chosen install, beside stamped because the two are
 	// the provenance split the comparison spends: chosen or not.
 	passedOverStamped map[string][]Record
+
+	// owned names the components whose chosen record carries a
+	// header.LabelComponent label equal to the component's name.
+	owned map[string]bool
 
 	// unproven names the records behind each component this reader left
 	// unversioned.
@@ -672,6 +687,12 @@ func installedVersions(d Deployer, comps []Component, records []installedRelease
 		// a version an unstamped record supplied. Stamped candidates it
 		// passed over are kept beside that denial, naming a stamped
 		// install somewhere without authenticating this version.
+		// A label counts only for the component name attribution already
+		// chose: a value naming another component is ignored rather than
+		// used to re-attribute the record.
+		if found[chosen].ComponentLabel == comps[i].Name {
+			out.markOwned(comps[i].Name)
+		}
 		if stamped(found[chosen]) || slices.Contains(injectedStampedNS[i], found[chosen].installNamespace()) {
 			out.markStamped(comps[i].Name)
 		} else {
@@ -717,6 +738,15 @@ func (m *mapping) markStamped(component string) {
 		m.stamped = make(map[string]bool)
 	}
 	m.stamped[component] = true
+}
+
+// markOwned records that component's chosen record carries AICR's component
+// label for it.
+func (m *mapping) markOwned(component string) {
+	if m.owned == nil {
+		m.owned = make(map[string]bool)
+	}
+	m.owned[component] = true
 }
 
 // markUnproven names records as the ones that left component unversioned.

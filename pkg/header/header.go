@@ -126,6 +126,14 @@ const (
 	AnnotationGeneratedBy      = Domain + "/generated-by"
 )
 
+// LabelComponent marks a Helm release storage object with the name of the
+// component whose install wrote it, as in aicr.run/component=gpu-operator.
+// It is object metadata rather than chart metadata, so a reader takes it from
+// the storage object's labels and never decodes the release payload for it.
+// Helm 3.13 and later carry release labels; an older Helm installs without
+// it, and an absent label proves nothing either way.
+const LabelComponent = Domain + "/component"
+
 // AlphaRemovedIn is the release that stopped reading the alpha apiVersion
 // values and the legacy empty header.
 const AlphaRemovedIn = "v1.0.0"
