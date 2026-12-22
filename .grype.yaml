@@ -13,8 +13,9 @@
 # limitations under the License.
 
 exclude:
-  - '**/.terraform/**'
-  - '**/node_modules/**'
+  # './' anchors these to a source scan's root, so they never match inside an image.
+  - './**/.terraform/**'
+  - './**/node_modules/**'
   # Exclude generated local binaries and release output from source scans.
   - './bin/**'
   - './aicr'
