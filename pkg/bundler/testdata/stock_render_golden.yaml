@@ -87,8 +87,8 @@ a100-aks-ubuntu-training-kubeflow:
   README.md: 5594df913dcdb45a61bd4f99e613fa0b5c506d33d971495a38652eed81d9381f
   UPGRADING.md: d50f94648d486059e67f4ec86cd289bc3f4229ea573acbe9bfdcafdf2ed78fb4
   bundle-info.yaml: 9eb3f37e585424876237eedbb451790842e80dab612b04fcecddd1f42fba0867
-  checksums.txt: e4360823f4a03df8be58e24d5c4e85634fd2dda09f92d4dc73a5335eb7c2aa4f
-  deploy.sh: 4c20c7f10e2753e425857e67bb63bcba952094d0885804d5c1dff0734377d61d
+  checksums.txt: 659fe6fc7a47cbb07c2a21f8c336bcc698c5b31fccf3609d4074852c519288aa
+  deploy.sh: a7d4ffacaf0b3095d5ba3eb10d071252f09557f8ab8d14ac7d1d0a237b07273c
   recipe.yaml: 8fab6e3985a6faf2c3d734ec27646d59bf7914901fd3814b14581c0c0f1a150d
 a100-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -144,8 +144,8 @@ a100-any:
   README.md: 5a9620d7626b648f4f624605bb9664e976f3bb02f1cac1a999a0dc2026910252
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 6b705a2214d2a1c823eaae221e8488bb9a78a02071731fb67bd9100036dbbabe
-  checksums.txt: c9178fe18097a757f2c3d3b31cf95cb8f73ddd9015dd24784d927c7374fee09a
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 36982d1c2d5336b02f440115c824ea517d4f7da27804eaf7d588b2cb44c972ec
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: f4482dac1082d556fd90b21c66b061f1197c771dd284e75804b9f28229526221
 a100-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -223,8 +223,8 @@ a100-eks-ubuntu-training-kubeflow:
   README.md: 5fe35fc1759ec8202a89d207a18d4f9bbb6ab52f8db03789914682e715e2a5d7
   UPGRADING.md: 1760b68727293489c0929d4282364aa53e6c26d55591dc93941537916048af5d
   bundle-info.yaml: 063876cc52253b0ec1afd6a617111ef92392d7ef74576fddd25e27c0b9609a6b
-  checksums.txt: acc9323b4858c652c8f3c6041cc4ce0b9bf4077104253709e51739e076b509bf
-  deploy.sh: 5b412f073211f5b71808eeec1269de30f4fb0a7a586d5752793bb7c85874156c
+  checksums.txt: d95a0e40b8901502c25b145f06f63a5a6924c2aa7408427816e30d2608f7cc13
+  deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: a2755c92ce3d619cba8573eb579fd24ec381760e324a6023653a0ea7853106b5
 a100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -303,8 +303,8 @@ a100-gke-cos-training-kubeflow:
   README.md: 507060b6fb1957e3bedcac93213d73a8651420fd84a8fdcc0c436a88be360885
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 7bccfb26aa176456738e598e5c08676b5e60d08254b1dd9b3a8ace79eb1d95df
-  checksums.txt: 21c5b40a4007674012e4706a1b7481c69c70f4e8ef973fb5258f963740fe09f6
-  deploy.sh: 16f5e4fdc1a323331042668060e6ef3806c06ef82b6e5941eafa64e9f9472541
+  checksums.txt: b5b0c3b3a1db509ec61bb00c17607c8fbbc22f83b35a4c72cbd80cf1a42b321b
+  deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: dd0a88b74ba13caad66f1226c26f89a9575411ad9ad1bf339ab6fcecf2962fb5
 a100-oke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -374,8 +374,8 @@ a100-oke-ubuntu-training-kubeflow:
   README.md: 03273ac12b631baa6f07f97ed343c885f161af2fa33bcca06846f90efd28bfe8
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: f7651f4bec806e7ee5c83d93938019517deeef38feb548705244959043fae1eb
-  checksums.txt: c81627383e8721121f9ad2941091bd03d0520c4061953e3cc2372a4b97ff935d
-  deploy.sh: a2c5de70d3da03cacda81c781dad2ea5c9b04bfc845af71e5c8c651ecca393fa
+  checksums.txt: 9b0077c78f289297f36032c876606ec5c9bb56b1647e91c27afb706c7027c8d4
+  deploy.sh: 7cc9d841516896ef5dd41700e3051ddf82a851d42bcbe1fedcb2d509ab5a454f
   recipe.yaml: e4ba78ba2cb660a035abe8c8516787c751e40f0285ad79c3489d3876ff170d5f
 aks-ubuntu:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -447,8 +447,8 @@ aks-ubuntu:
   README.md: 2d5525db007ec9a795d206c551ee618b541a65ed31bc2b79558725f1f0951998
   UPGRADING.md: f39d796c5b12fdc1321af74834f74a3e1bdc7559a0bce0852328f655a0bd82c9
   bundle-info.yaml: 5e6130e8e2ef77f1027a748d005d34ff724d8e1a008f1a8f8f877430aff2ed15
-  checksums.txt: 313df007a789b8240d7cf2f98a4a1a07893f57ae0d4d332140f00fbb84479323
-  deploy.sh: c53052fd97d373fd2dc7bab552bb6d7395ab42ef05c38784c7aa07c2cb6c599a
+  checksums.txt: 0ffebb51c1791ac64a018b64394795513d649716e1313eb2c3ed31196cef15b1
+  deploy.sh: d2638b2f30b0656af3830a7c668b6752c33f5d32876912f527fe91594beaba63
   recipe.yaml: 372cf9797cdbad7ae614571a0cdf9da89e9ea26858668ee2f9edb0e2606a39b8
 b200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -504,8 +504,8 @@ b200-any:
   README.md: 95434d992ec4195f66ac8a6cb361d60f7ffbdf8948611a20e92dc7e2383dafcc
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 63d83ba6914bce8d9a55f1138ff68abcaa9e430134e0d6bbb5585438db80602a
-  checksums.txt: f96c0677de9f1ba06e60a3776028019ee2ccf33e97ebc8c32e4177ba86720be8
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 338f616843c88bb5e3c39e415a9611c4a83428a3006d2dc13dad06841bcb390f
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 0bbd057d2cb2f4f77b8ca785874315cf1af5556f4fda89574f115498ef6df2d2
 b200-gke-cos-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -607,8 +607,8 @@ b200-gke-cos-inference-dynamo:
   README.md: b5ccc3d4e16d4d0ad50c5c5d28bba27cfe237c38e2fa0f0f00b4f0ea15e0f1b2
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: d231c1cd556b9a0b35dbfa24c88ec9bcd591a16c0931c7c03d1ba6ebe9ef1dea
-  checksums.txt: 75c88433b517e7d4370f6cb87bcc1fabb9cc9d72704585ba68c926fe733dd640
-  deploy.sh: 550d4bb1aaae17c439ac3130530ad26f666facc5b604f4cd3a9edd0da54ad5ab
+  checksums.txt: 5fed7571425f119b6cbc7afb257021499838d7d78387c72a86cb160730945706
+  deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: 76779a1a34e4fb11ae0e39c56d56b8f6911eace73e90c06134db1185d0fbba34
 b200-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -687,8 +687,8 @@ b200-gke-cos-training-kubeflow:
   README.md: 9fe55bb6833aaab44d2f49d60cddf1e5b2316e08407ec813a59540f447b7d82f
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: c0f64c9a7353040341af3566d4636ae12368f6727b7e5500c53a0727db559665
-  checksums.txt: d6608d819d54ce7eb00a8016504b05c232d45fe87db6145c47b59a9de88162d5
-  deploy.sh: 16f5e4fdc1a323331042668060e6ef3806c06ef82b6e5941eafa64e9f9472541
+  checksums.txt: baeee334bbbeb80c1d6856e58dfd06a5284d11189e975c6488a05b23a5e625cd
+  deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: f6af3a25ee32d080b784fa66edb4cc1402994f88fc09121fbb99858e5cdaacfa
 b300-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -744,8 +744,8 @@ b300-any:
   README.md: 84a95672cc357665548494b77abddc06993123820d659b1372378d8b11e69d7e
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 9dff1b408bdb296aa1aa05cdb888bb07caa573c9cccf1d69e17746ac266e6e7f
-  checksums.txt: e2a5772fba55745f6111343d31841ffa5bf01e2507171ca891be58b61ae093d8
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: b3ae764c526283f24aadc916cc5e315e26c8bb7108442fd27640d4ceb3ff3a4e
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 6aba1ed55c3cbf9183a6577b2d991e3c405ed659be1b58b185df7690110fbf65
 b300-mk8s-ubuntu-inference-dynamo:
   001-cert-manager/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -789,8 +789,8 @@ b300-mk8s-ubuntu-inference-dynamo:
   README.md: 049439659be4154064b73ae53dcb20457aff33f70e590c411da717eb78b66153
   UPGRADING.md: f9f75fa1bd6330274a53cf2d08de7d6e0d833ca10a2e66dad53486f431932494
   bundle-info.yaml: b559bc7cc837483a7209e6104495106967ea89e76bf10a47a374c6de98df38ff
-  checksums.txt: 6b3a7577b1d101b8c9370edbb7c4ce4fcee6b4554c3e6cb0f021a69af6849d06
-  deploy.sh: 4e7add8c05934376da6f4b48013f37a2efb9a150056ce55d574f30336d9ccfea
+  checksums.txt: 53c66daf23e230bbb33b2cd723bd0a204a97a2d8d0aac444f2b16f67ec21aaf3
+  deploy.sh: 6654c47584085dbf4be12f425a45b60dc9bd558bda2c460dba1e17d5340e5d69
   recipe.yaml: 14b93b235da3943603a6ef07c8b02485d17c5fff2476de800649f4b20ffd3546
 bcm-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -870,8 +870,8 @@ bcm-inference:
   README.md: a2dec6c1ed34cda27b2f89c26f741859af49cb42ca9abd27f8af7399bcaa58bb
   UPGRADING.md: b21089ff77080a08535d520e59f1f125068b3fcb71c7fff258da9ccdcf5a678a
   bundle-info.yaml: 6e65b3b5cdba0a085f002471aa4e4ac32159947a631c7647c3c2d94fe720cbf0
-  checksums.txt: db4b5a18ed81fb8dcb99b55b442dd37e35c1a23b54c080f50a18162e7d78ae26
-  deploy.sh: 0e629ca9c9339091b8a69cb7428d228a56b7553eba9169bc591c31f0ce27d982
+  checksums.txt: f5c23498231ea7add2988c9f115610bd4ecdd6a1be6bd3b3d9f881b9ddcac215
+  deploy.sh: e9ee4c3865d535669e73495f906a30c4e7d1f1279ccc06db39d04a679f9b32cb
   recipe.yaml: 82f3543f965e4ebbc9e507c09d06a72360cb96d559b1064d93939518cd4a02d5
 eks-ubuntu:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -935,8 +935,8 @@ eks-ubuntu:
   README.md: 52f62b4275fe139cccb3b03f5e2950729d38f5e1d2bcf2fee163f079bf8e4380
   UPGRADING.md: a395f443fa690af40c0751ab41e142c23ddc7376cb491b157df8138bb2e999fa
   bundle-info.yaml: c57fcf29f8fa09f3f357a684fd80203baef950bc857275ec54ff564057e2a057
-  checksums.txt: 78aa2b5e68b679abb8a4d324839dc43d2a8d706bb3440a979107d65e249ca320
-  deploy.sh: 1ed8c2b97ae6ec1a542d5f5d385abd6813e07889026078cee88ca68213f98397
+  checksums.txt: 3bc15d73ec047b9c9cf2e7692ad4162bfa81c906e2e88d07f81bed1fa945552e
+  deploy.sh: 08eaedd46da060c9f3c205059a0cfbfc200140e9314986bc737f0a1eb95860de
   recipe.yaml: 17db4cd921d5b86bfa1f2563c43c3050960976045b4c7a0e92faad78f1d6de0c
 gb10-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1024,8 +1024,8 @@ gb10-nvke-ubuntu-inference-dynamo:
   README.md: 9a68dfbba7082578fd57fb991845943c0ae866195c79964a64475dd5739566b3
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 309b91a99376fe5e20d042c0e46e0257b782e45b5440048421007c6a94cba9b3
-  checksums.txt: 7bcd6f3d86b64707ff31ca761d595555002380c2201ac51b7a0f9a47ce575aa9
-  deploy.sh: 0108728d48654e6e19dc73ad5141445c029677011725b453b6c3c5415dc31b7a
+  checksums.txt: 23aa7af9df07fd5a26895a1b07aed7d1b03d8f0b3c72a6fe2f7836e88605d4f3
+  deploy.sh: 2c6df160a10bde34298638bd7d582e70fd10bdf5fe57aa8a594c01fc483188af
   recipe.yaml: 1ae54336e77c64e775699dc1e0e16b54b83f87a86bad4a1e2e26b32cc50afb15
 gb10-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1099,8 +1099,8 @@ gb10-nvke-ubuntu-training-kubeflow:
   README.md: adef56016a7a7dc42c45effd76ae25ac3e6785978772b2a7e7b85a6b98c2b931
   UPGRADING.md: 898c4ba54b7ddd707bf5f5f6a274f117ed366ee397f66bb22ce6acfbadac5299
   bundle-info.yaml: de3215b61130a8e107ae2c1d72d64cf5dceb8ae4d9e1d93cdac7e0073b5158bf
-  checksums.txt: 1ee1159e8935c5ce113acb2bd5169d651698c4ebc096a685010da11332ceb59e
-  deploy.sh: 42aba5fb6ad42901120bdb7e3aae1071a232e6362bf1aa3c992295a29e43086b
+  checksums.txt: 42becd243be34dfcc70d59948d9a014733ed680779e1af16e4ce8c81a5b7242d
+  deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: aaeb9832a539762136d5eeb765687dd9db38c64fef435cf068f9d00a53f5c9ad
 gb200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1156,8 +1156,8 @@ gb200-any:
   README.md: b8232c025afe96985643f284cae4a4f31ddfd56848c7f5bbef88d216187f8b6c
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 55e7fb5b1508dc2fb9444a7098684aa6086c224e4e3d7134c937e809b7b499e5
-  checksums.txt: 0bae6cf694d33e75b6aa1e883d4585b4dfe7fa668addd8b2abcbe769402e5d48
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 60b503039d8d55967db251595c4eb3cb1301c495cc6aa7ecf97ca39492407003
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 412fa9a94da118a70b9f5bbec499e057cb65916b28258e826e3467347476b3d1
 gb200-eks-amazonlinux-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1245,8 +1245,8 @@ gb200-eks-amazonlinux-inference:
   README.md: d207e3011891794fa2bd598074f5fdf5cf1550f60d9238d7e45b60df51a1114b
   UPGRADING.md: 448bb36cfeefbb66e4966371f759225b2f9c1f6aee04815717fa15aeea338a2d
   bundle-info.yaml: 6fa80971c3f25ff1aa8181b27d7db396a1cff25ffdc15d1151bae1b7a45dee85
-  checksums.txt: 8f2e2bd699a5762de8ee441c0b92dfb3f9e026eb8892e4134e8d43e6c291efce
-  deploy.sh: 555992cdd2ada1228ee4b723b5423e4119581548bb942514098a9292ea8c4c61
+  checksums.txt: 872b76f74cf4381b3f29a22e45742a254c8ee8f3ba43db3ec4a8d2ffba549fb1
+  deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: b398edee832a97d7a12400fd3db6b4a918986f0262d0f5e8d29ef21d94caa1cc
 gb200-eks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1352,8 +1352,8 @@ gb200-eks-ubuntu-inference-dynamo:
   README.md: 0ff0d749dcc2394b66167520245dbf39d51c7c445e2fa22ab211c078791891d3
   UPGRADING.md: a6d8ec8e3674173e7af954df80a1fdc132bb25241a93fa1c3ffccfb854733289
   bundle-info.yaml: 904ba6bf4ddfadbdddd5ee81c290fedabf339b4145c27c177c6d529a7078e7aa
-  checksums.txt: 925ca02e6c75f114395c3a5585dce13fd59b6813d62b30a54ac5216d38a82737
-  deploy.sh: 0a72c9c12fe60d2126a2170febc1db31ad65c6ea494085a8499b06409c45f950
+  checksums.txt: 5723fe5ee4da96b266b600a484057d335258a9e975b70a22ea23c46cd364963b
+  deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 90ee3ee4c7fc006f513de8626759a180ac8593f725e4197fb2bb7008c498f4eb
 gb200-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1436,8 +1436,8 @@ gb200-eks-ubuntu-training-kubeflow:
   README.md: c51c5a452695bd28c60f501af92710823ac512b5c76240d02ce01bf28646c8c1
   UPGRADING.md: 1760b68727293489c0929d4282364aa53e6c26d55591dc93941537916048af5d
   bundle-info.yaml: 9148ea51d6df8ee8be4991e87822b7e3ea793b1e569d0bae13aaef163379c58c
-  checksums.txt: 4364d8662c4c287dc45d87c336958ea433d58869efedf9c6828ee4b7cff36e90
-  deploy.sh: 5b412f073211f5b71808eeec1269de30f4fb0a7a586d5752793bb7c85874156c
+  checksums.txt: 265e5da9a244de0e0354d9908b14ad283493da27b3de4e07d35e91a411874a2c
+  deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: 5fd3cd9541486927bcfebba2dfb203a9fa9b3ebad07f69c2d5b97f2f4a2821cb
 gb200-eks-ubuntu-training-slurm:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1529,8 +1529,8 @@ gb200-eks-ubuntu-training-slurm:
   README.md: 3ca25af24098d71ad395d516794f996ad3348c03adee25d3c5a58754296f7e92
   UPGRADING.md: 3494bfe1298999339abc802b15921200cb41a577977e01806118b406ac9a07a7
   bundle-info.yaml: 847931365e8fc9bc6b3396bc7202cfc0efe724432962cb9113a0dd1aac33f9a9
-  checksums.txt: 861afc8f717b919040c6fac56219c63428babe54feb373a235425f1ec3471bfd
-  deploy.sh: 70bebe83951039818c39d732ffc488f0421b51994225c116fbf829b81a6bfba4
+  checksums.txt: a9411fa974ade42d9cf3c20f866a1efad80e4f91d3d6da9ffacfda2c038d539e
+  deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: 1c268ed8d41f5673053cccb6be8923cf07297c2afc566fc88f87e546453106ac
 gb200-gke-cos-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1643,8 +1643,8 @@ gb200-gke-cos-inference-dynamo:
   README.md: a60d9b1b331301524b91abf0c4dca59054ba543fa50372c7c23423dca1c4c10b
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 55e6fe2a30039e65a41e18bd9c3d24d3972dd75e8cbf32ba83d33d2df80288b9
-  checksums.txt: 366640021edb78e4fdfc93700582135a70a21d1005155d06ce82e7453925e5e3
-  deploy.sh: 3d8dc64f14000b4b9d9301990a5f5d431d85edfdb06fc826128a46586cecbf58
+  checksums.txt: f664b560e14e114d36f2b7b3acea124490e223bf80811115fb1648102cc4cafe
+  deploy.sh: a5f68f969ac2fc8677990adb579fe9bbff5097cb1e3da1635deb2800d93aae57
   recipe.yaml: 925a3017567e8e7c28b779ebedaa69f161e6cc92042f9c7efd1c4164dbda3a2a
 gb200-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -1730,8 +1730,8 @@ gb200-gke-cos-training-kubeflow:
   README.md: 2c570ef89d46e147996f6cffd79a9a33a3e0b87dd7c79113a7a040b8fe696f5b
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 1bd95dc0a1b0ae8d61d40d98b201a675396e35113254924bd6a34d2a83d43deb
-  checksums.txt: 6b026d2c1f05aafdd29f04ba971d6daae0d343533e0cc201b8b0d7a8e0fe91b4
-  deploy.sh: c4a7f8f2d64bbb517733c179b99eddba4969761252182d2cb4526a25cc6d407f
+  checksums.txt: 7817c7343fdc3bf2d0456086b4571d0b5efc2d1d5cd5c4ed57a5db8fb77ddd76
+  deploy.sh: 6d0fb88a51f4f6209f66ce7029069427c77dbdfe467cce8f12596c520133a888
   recipe.yaml: 5e207b8fd95149a747f3b6e4e436815e0daa02b00934e2028a7d0180b3ba392a
 gb200-gke-cos-training-slurm:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -1825,8 +1825,8 @@ gb200-gke-cos-training-slurm:
   README.md: decc56c70c289e4d6c1cbdf6cc7aabe9d74c1cd35d9921573b2b217b74c0ba5f
   UPGRADING.md: 881aba4549594c23ae6bd899d3fc00cb36276a3de0a4534b531eb3921c39fa64
   bundle-info.yaml: bada1ed2f01c75b8662e9c9c4d8d4a17db1cb99c9cd2d7c7b9318989660c2dec
-  checksums.txt: 1d73888c57523951bb2c026a1f22a150906127aeaa88a2a55fe5ccb95a5656f8
-  deploy.sh: e8557dec13961f0bd21ac4b5b5320096bb9fdf497bd54c20f3967ede19fa18f2
+  checksums.txt: d029b5ed384a899aed4ef90dfaf7196d8aa24ab9b8242ffcebf8ae469371df88
+  deploy.sh: 5c5f311eeeb7b425a627a847daabd650b16037e106b5f988cf992e35717d7db0
   recipe.yaml: 4d4d3125435b99267efdf63d1b4067eaf8e0704ef6e51f9e60097e5f6c1f9893
 gb200-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1914,8 +1914,8 @@ gb200-nvke-ubuntu-inference-dynamo:
   README.md: ae8ff9ef04f650b4535b1204d6e568dd950a1670b07cc2fb157bd3f80a36d593
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: b8bbd69307ad1c9362f48d66e70ac2c122e8dccd33e6e3ec67481f31294c9ba4
-  checksums.txt: a99a45767b389413d024caaa1f10675e2cebbb3119a287c3cc7b5b0de562f3bc
-  deploy.sh: a067956e954c1e9957cb2006dd56498cec4b05a180a009c432a46d1390f7fd4a
+  checksums.txt: 6815c0eff952ce8e7d2577799ce982437a4b26ceef65681605e5966e6e611cb0
+  deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: 6688f5bc1ac3f9d43a7d34d2407164502c931fa51019fa036eefd97887e7dd88
 gb200-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2004,8 +2004,8 @@ gb200-nvke-ubuntu-training-kubeflow:
   README.md: 7829472896b21435963de1599a91da9f2edfc83a192a177f409bf3f42588c024
   UPGRADING.md: 55a5b6c0864186348e780d6443e1c2538da9f4ddc47ac5a4c17e3754c41b2bc5
   bundle-info.yaml: 0de0d62063d397d4f84a28fc2f2271311849bd7fa7fb65141bad9e37e93cdce6
-  checksums.txt: 5571dff05b821b0c130055b7b4104afdbaeccd4faaaf453d4a8de4d8105cd781
-  deploy.sh: 8e01325b5c19aaea0cfe0db55ad9062df071e647f3a467d3f826cdfca5533369
+  checksums.txt: 91a9fe0419778fcb2f7ef7ca4b81667f7055140269ceb8691d7f1e8ffec6999f
+  deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: b6001ac2d3fea28ec0daebb909dba8819f650d8b19a9b34b5ce1aa4d2fcae711
 gb200-oke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2098,8 +2098,8 @@ gb200-oke-ubuntu-inference-dynamo:
   README.md: 94c07c89222c3dac3be99ffd8e3499fc5323be9a04a97fdf06777d56838395ee
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 57f54472776863f64972925e6b50ef3237cd2b13c9b6d89843c95f7000935c5b
-  checksums.txt: c260c69ed0b8129e1bd6a9aec3f782a16d131fa2afe974f29efa66406689e0e6
-  deploy.sh: a492bab55748232a301b9fd447018a69673a5685b3d1837a0c72e90b91f3e7fb
+  checksums.txt: cdc4ce25ae37e173a8de61c6a25a9a200a57a3f345cf60e0147bc875b35ca26d
+  deploy.sh: cf6ca647ab1dcde39e3fea77896e263d95322890aab31700d79333d5baad9e3f
   recipe.yaml: 8a41b436455c6e47a3c9eb92bf5e4163aa741879d5600a522aa0bcd99906f179
 gb200-oke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2183,8 +2183,8 @@ gb200-oke-ubuntu-training-kubeflow:
   README.md: 7732ea5bfdb6fd321127b8dbe429ac291d2d7728bf2ce37ae0a7aed8cad7f568
   UPGRADING.md: 898c4ba54b7ddd707bf5f5f6a274f117ed366ee397f66bb22ce6acfbadac5299
   bundle-info.yaml: 58deffc6ef47c29555d3b711847159632715465d879fcb17d5256b0f35cf0595
-  checksums.txt: 711d5c5d1de6d26fa1f9d1955ed39855ff9fbaa9b45960d791949eed465ef7cb
-  deploy.sh: ab2dceb372dd2d62aea394ea00c7dabc79258de5c07fe563c3d2b4344498a10d
+  checksums.txt: 1a50c0273f152601aec9a3c4710da85820279eda170cced8e690c48d3aea3b4b
+  deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: 4895ed87f6c1df0c51ebca1d22f9225e4ecaea820c59d15b56c2924a11725f6c
 gb300-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2240,8 +2240,8 @@ gb300-any:
   README.md: 8d58b290120b53e698c1e294d6b88acda20648df098ce29033df6c4c5d8eb39d
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: a4ec86647eee84c7b8dd415ed18d39362a86b49c1b628a04416da778beab1dd5
-  checksums.txt: cdd562cd9f531bd1af470a03702f0f62ae941822b2ebfff909ed5be243269158
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: cbdfadc72b3c0ae0ff89ed924ae4af860bd4c11474546f105acab07cf7502cf3
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: c576c00b7d0953bcb80231b3b2cdfef4faf2c4162fd433f56b61c9aee3fdb260
 gb300-eks-amazonlinux-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2329,8 +2329,8 @@ gb300-eks-amazonlinux-inference:
   README.md: d0b3ca1e8eda57adf86bf1bdf22589b71ed4b5443c971fde6f3583405a00d3c1
   UPGRADING.md: 448bb36cfeefbb66e4966371f759225b2f9c1f6aee04815717fa15aeea338a2d
   bundle-info.yaml: fa24030711ec35fc165d10141e2932c3a1fd88ca9afd25fc90f09af7f6734a1d
-  checksums.txt: 6f36f5ff2410522559663336fd94ed971dd1111ad36b36fdfe512bf2a8a4ecf3
-  deploy.sh: 555992cdd2ada1228ee4b723b5423e4119581548bb942514098a9292ea8c4c61
+  checksums.txt: 4e3d98c46ed168331e2dcdc36b50d35ef4b98c281cd8acb2d5fd60ecac805f3b
+  deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: 265695eb8b8eebb34e17c5cd6d89f57fd620b3b596e5111dabdb3f6e3f8f4589
 gb300-eks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2436,8 +2436,8 @@ gb300-eks-ubuntu-inference-dynamo:
   README.md: 4f68bba80a8a86e40917c41e1c69c7f5eaf4fee9aa98f29e0ed796bd8d9ece07
   UPGRADING.md: a6d8ec8e3674173e7af954df80a1fdc132bb25241a93fa1c3ffccfb854733289
   bundle-info.yaml: c2209bb5f6628d0fe06f2f9d4a95e446bb02d01b2153b6f7dccc0aaca68a17e7
-  checksums.txt: 997326fe4f190edafd7125ec5c3c57ddd7988a801bd0564656d09424c00d8252
-  deploy.sh: 0a72c9c12fe60d2126a2170febc1db31ad65c6ea494085a8499b06409c45f950
+  checksums.txt: c5d7675771082dbebf1ece54f4c751a355ba7ddc8385a1a660b76ac9f3a1742a
+  deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 66929cfc6ff0f139e3887f77de47c62d0331e421e40cbe95e7809b4c43740793
 gb300-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2525,8 +2525,8 @@ gb300-eks-ubuntu-training-kubeflow:
   README.md: 6ea6fb5088d4173f71e9261d07003effef005ebc301a5646082aab39abdc4a3a
   UPGRADING.md: 053b9a22e6eef04e11988dd0b9e654f38d9b42c8d188110adb0c968878d2d1c4
   bundle-info.yaml: 4d256771bd3ebdbc67ef3d4ce1cfe156a77fa0c820ecd4fbd576cfa9172995cc
-  checksums.txt: bb727eb39c117f5efb72133d6292db26044cf1d268db7d8bcf908ab313c05d04
-  deploy.sh: ff3f6f356d66f9f7b629b2342aff9b8e90880c8c838d818da09c9a8e4344b1ec
+  checksums.txt: 5b8d1d87348d5f2513ce638a5f6cc2bb6c043ac4a023462a57a7057e581f8aa7
+  deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: e6df3d9f42d99ff7a905faa5bf0e6261b09fd2c1db52455ff9b567327c2fe70d
 gb300-eks-ubuntu-training-slurm:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2618,8 +2618,8 @@ gb300-eks-ubuntu-training-slurm:
   README.md: 997c8991c5af9ce1be4ac73e439422e408c5b3839d89f8aac0049672b5370183
   UPGRADING.md: 3494bfe1298999339abc802b15921200cb41a577977e01806118b406ac9a07a7
   bundle-info.yaml: 5dee8fa050c80ed32e2759193d5ae6aaa10dcc0dc6ca8f2e3c8bd8d2a33c15c6
-  checksums.txt: 96a0440c7053aa26a13ea554d403ed4a3af302a03007c6510dcd7741a05c8e66
-  deploy.sh: 70bebe83951039818c39d732ffc488f0421b51994225c116fbf829b81a6bfba4
+  checksums.txt: a471199d802ebe048ca13bf0b70236f16263db7b32d405773615105050cbfbb9
+  deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: c7e7380b3a6fa6f540b830ba58efc4d02bff35eab10c36d73463fc588c9ba6c7
 gb300-generic-ubuntu-training:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2689,8 +2689,8 @@ gb300-generic-ubuntu-training:
   README.md: 29d8c39e7bea5257ceb127caac98b5b3814ba275448ebab79128593f968ab240
   UPGRADING.md: c5e71bf61374d143b7ef2445795359cbbcc55741c1b2099b4532b0bdc5144813
   bundle-info.yaml: 0d4ee6cb6ff26083a7c661d98f44f52459a191d23ebf9e8d65371cc23597f40b
-  checksums.txt: 90fba4dbead3acf23c0715718ed4179de3315a02bbdda6b475e98b803784f21d
-  deploy.sh: 8ebe0e6c689f11e836ff239bf0941d0a30cb8fe2900920a66a8effb116162075
+  checksums.txt: 7d36105516fdb7722b325143832d34e29c35c1500e66e9e3f933e662b140671f
+  deploy.sh: 97595428110679485fd06185556831272cd4812b3a4bc3600f484b3eab3cd54b
   recipe.yaml: 0d2d01c20fd011b18ec98eff8271cafdf30ff85ffcc9cc023f814ed02d59ec42
 gb300-gke-cos-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2792,8 +2792,8 @@ gb300-gke-cos-inference-dynamo:
   README.md: 92f30ccb042fdf869639e6925d376db8904c73d17d0643bf3f945dabc7862fa1
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 393190c9d95d53b54350e3661c2cdb3933505da9c016fa862ab813dd36f79c43
-  checksums.txt: d38f0c8f7a025bfb11360f58689f66f09eab842a36a2c0231c59d991fc634cca
-  deploy.sh: 550d4bb1aaae17c439ac3130530ad26f666facc5b604f4cd3a9edd0da54ad5ab
+  checksums.txt: e29f529f6d9b4e70c65d26da3f3bd03ad601c276ada9558eb9dd703eb73d2d4b
+  deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: f6910cf63f7767bb7397640722812a54aecdf7139f581f3fe4e891fd78102473
 gb300-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -2872,8 +2872,8 @@ gb300-gke-cos-training-kubeflow:
   README.md: 04e1045ed6b950fc666c9e256ad9634f40c534930ac45c167701d9ddb72d17cc
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: cd72e28483b41d6f418c337654f3bf1a136ecf613b65b31746bbebdb997543d0
-  checksums.txt: 171ff120b167bb1cc714562724361a8032afeec192ae5eab8afa8cb536ee42f1
-  deploy.sh: 16f5e4fdc1a323331042668060e6ef3806c06ef82b6e5941eafa64e9f9472541
+  checksums.txt: 9d4c9f2fe2de23defe7aaa0a8053f31b33ff2c18557f1c4fbb41159f0acece22
+  deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: 8bb52e08e7e2f089ac83eab97e9477dc78c3de27b6c3bbcc85fdc4cf0cc06ee1
 gb300-mistral-ubuntu-training:
   001-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2922,8 +2922,8 @@ gb300-mistral-ubuntu-training:
   README.md: 0638c6f97ed0f952148fa42e5549a2c4a60713b194b680a55507cca5674cae93
   UPGRADING.md: 769dd2f50fb89ba09f7b47cdde9c4554038b16f06dadc963fb169da6fe7e6b09
   bundle-info.yaml: 6c7ff1e34b855b4ea0a6a028741afea7c6f054f0532ae8f603d662dd14d73c10
-  checksums.txt: cb6f2a1efc99ab7e8068c6e589d2733cef91020ccf0719db0c4a5d61bc89262f
-  deploy.sh: afad4e35d81aa00acc39949c4856430529f2a1862f1bd39f73135667f302cd2d
+  checksums.txt: 6cdff3466cff4e72b527ec504be583bf22bbdb36d4b1b3d98421bcb3ae1ad03b
+  deploy.sh: e00ef60ac11d7fdaa4b04ce22b69e0f73a27ae37b899734f4884fc6914fc450c
   recipe.yaml: 402782c39c3c45a0f59c73ec8542df791ce3635fe21a3d53bf1080b7a6a8a8a3
 gb300-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3011,8 +3011,8 @@ gb300-nvke-ubuntu-inference-dynamo:
   README.md: 206a3c9adcd49255858de037e3a022875e2b625abebe13693695054d2287ecbe
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 5937517e5e7c2f9f6aea711777690390dd7b72da2f4833b9347182af73bfdffc
-  checksums.txt: 93ab2f8fd3af8e7a86c6c1cd56902b56a9355322c26e6061e7b919f4bacc81fc
-  deploy.sh: a067956e954c1e9957cb2006dd56498cec4b05a180a009c432a46d1390f7fd4a
+  checksums.txt: c6baf92414fd1c37d4852a92fea37916a279f00c98eb9a368035294a449bb527
+  deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: 6c0397957c0b9b5a5d5885e5c34a25a5bce46cf0e078dc2edb8b7ebc003481aa
 gb300-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3077,8 +3077,8 @@ gb300-nvke-ubuntu-training-kubeflow:
   README.md: 87fd369d66175f267d82e3dd90a63fbc23ddadb2115f57aeecdb5ef446185300
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 824c0c5faa9139773ee8f1e10149a773f5ffa62736898627bccbced3097c1460
-  checksums.txt: 9dce29941d9588d33ddb5c9fad55fa3f4beb60132976e895b8fceb4b88793164
-  deploy.sh: afb41e9a66bff4d22ed71c382b49097669a9d0e0a8e311e037bfb20d57cdc2ef
+  checksums.txt: c9aeddf9c9397f153567ae30e1e1af9dda8735f3ccfb4893a8ebead7040b559c
+  deploy.sh: 6c3e8b9c23b153929492937ae3b443c17a2a31af746fd5267b1a715d1808d87d
   recipe.yaml: a628cb03b0fe90430bf083e46e563d470bd16e699daab3dc876c986bf4bca900
 gb300-oke-ubuntu-training:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3150,8 +3150,8 @@ gb300-oke-ubuntu-training:
   README.md: 752919678fc8bf0eb3725bf03104c61543b9b8b10520a39af77d02bb8b54b03c
   UPGRADING.md: d8b23352ba7043332139a9f563d6aed717b79f5f47a6bea487b186e43c0d28e4
   bundle-info.yaml: 981785ec88786565bbfb23b12ed6ad09d690abf0c46b65734f29d448a38bba74
-  checksums.txt: ba3d6de0f09ece71a9d7ab37f2a54726c7b409bcfdeac5f78d53c92fca89fe64
-  deploy.sh: 02ad7e05f90a5093b0f2433366d667beb22e1ca9e08bfbca1b5c10932a03278d
+  checksums.txt: 28db7358cf32696be4b34e40eec38c0812fd5001a4fdc70369bc5c93f8a9353c
+  deploy.sh: e0adb2eea85c770f559885f8dd1e7bdd46da25131b4cdee588cccb3ccea5e7d0
   recipe.yaml: 36011fe44f8084e6a93db537aaf12bf9e0cecaad798beee30b9d9cd5ff01a7f8
 h100-aks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3256,8 +3256,8 @@ h100-aks-ubuntu-inference-dynamo:
   README.md: e9cb511c8c9410500f3b55a098adb352e8c555739b998c4d720050635eee2da1
   UPGRADING.md: f12a5a4747116d6c8b074b950b8c14d6cbd9f43456939a099df03bd19d3c41e0
   bundle-info.yaml: 8edd42dcf7d98ed709619585064ccd5397bfe8a91e50d08607262fbf3124dac7
-  checksums.txt: 18705a4c82fe246ba0a9f3cadf618be85de408c5c204098a1ca6703bff5f34eb
-  deploy.sh: a12a636fbb61f64e80b5948ef4d9d19698bf5201de06c167130fc39e16e99e92
+  checksums.txt: b432b5448418b67ac2393d1b3f3d5ca66b60e962e8a946a970c4f7d82a99e2af
+  deploy.sh: 0f630853d1964aab478296874fe0d31d749c19285bd32991b7eac2fce645db23
   recipe.yaml: 08fabfe2dc71ad10ace65a1a415e185487e576db9955c856024170cdbc0932f9
 h100-aks-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3344,8 +3344,8 @@ h100-aks-ubuntu-training-kubeflow:
   README.md: 9d8c875d43b8e8cc9a56387846723fd2f176d16dcc0798db6b709b6451a71115
   UPGRADING.md: e2d74d6e126cabfce02acb5937aeaa54adfde62f4d3147813bfb4a7a85ab3d51
   bundle-info.yaml: 34c2e07b3db8086d4222ccd4804e1df4e4c212dc3b8dd770a6c2e7c3614bc191
-  checksums.txt: e2e521dcf0c60dc9e5a4fea2b071caceac5ca76e30551063b568e17a49ba3160
-  deploy.sh: 104b9d0d32b6bcfc7fec65f28bcad08a61cc7992049441c1080eb947af0aca86
+  checksums.txt: 0e14d0170d6310a399a136e1bebc24aa298ceddeb83fd566a88bc657dfb10116
+  deploy.sh: 56cf609c2b4c8fcd7cff29e2d5375bf28b11113eb109020c18c1fbecebc2366f
   recipe.yaml: 85542237637d18fdfe742b332835ae4d1433d24875849e33373622f0f929cd87
 h100-aks-ubuntu-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3435,8 +3435,8 @@ h100-aks-ubuntu-training-slurm:
   README.md: 63510d840236c06a28a3bbc6914724b8fb35f5766818ecfd86caba3aa2c650a6
   UPGRADING.md: 34635b298659c8973be4082f0e2302d038f82f4e2602db7ceec80b037ef0d6f5
   bundle-info.yaml: a4f6030ff6342c355b8f5e2e8043597bb2a1cff8298727e48affa5e2d6dd5e29
-  checksums.txt: cc7fa7ee7a4a2b175ec87390e274383c1ad6d82b84500189a576bd300b3df935
-  deploy.sh: 4aefa5df883be8ed1c0452e1f1cd53bba3a7c1f8a1c755062982be1ae078f575
+  checksums.txt: ebc1d1239d7ca012b4af848e77249e7ebc83ab68f32285aae8b81c961c3cc83a
+  deploy.sh: 14997daa9fc3042c42d586c5afd581ff8301073c2c073eed53026d169550252e
   recipe.yaml: be06a395943f29805a0bf736b065ea6bb3f6f4932c164b98bdae336b8d711366
 h100-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3492,8 +3492,8 @@ h100-any:
   README.md: 855859541ada238bc942974df8e175bd451f8ec24697403b65dd924d7133a9ee
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: ccff9c3006646c41e0113bf2da1cde1072c7aa04dcb4dd803d58c4b989a8bc04
-  checksums.txt: 11c9b062b9469f60ca92caf48c57d442d3b30adf3c9dad3987d4837465aa61a9
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: f0d2a4b27d3d22ee7ad0ef70f2c0075007ec464165601763a4bae495f3d49fe5
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 5a2fc7076284abc9c3642afcc9950cede3a90a230d50203962efb0539d1da758
 h100-bcm-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3563,8 +3563,8 @@ h100-bcm-ubuntu-training-kubeflow:
   README.md: a7909f38871ad01885defbc30bd9e256292105dd3555a0c7d8cd85c29f886bc7
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 97bf9b9500cbd6f9edd025b0b95ce32aa01547432ff4e3f619b27cf6047389cf
-  checksums.txt: 6ddc92221884d036cc0dc675858b283b2ba0e3e788a3cc5249584360ae412376
-  deploy.sh: 86516381c3e45d16e13a8d66ecc42014b6073caa8a28d93f74baa5bdd2fcb3c7
+  checksums.txt: b0122a0e58cedbd24e624a889c4a8efcc9ab30d6892b73732bbf835052f16846
+  deploy.sh: 5359d02148a4258aa0867da771a14990ca77ad255d112ba0ae3e92f3eb0d6c57
   recipe.yaml: 3039cb9dc9852ad745dcf300893999626a9536bbfd763e0680eb77d2d324da4d
 h100-cks-ubuntu-training:
   001-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3599,8 +3599,8 @@ h100-cks-ubuntu-training:
   README.md: b4f5514efb02bcb41f0e89efe535f9a86d1010a35c2ab56103c03e211d60f52c
   UPGRADING.md: 5d5e7ecfdbf17b080977c656405f2e45d9bd0c36acd08869328dfe0ea4022ca0
   bundle-info.yaml: 4141a7cc82f303a7f0e9731cf4c9126902ffca4810d85c59c29dfa189e649fd5
-  checksums.txt: 94b2b5391a5b10de136b5425589d2ec654ad8197f0026abf919e031af88e205f
-  deploy.sh: f3e1ec38d5facec575e9d1940849f9e56371b4d2a0efd42edeca8b36b1362f3e
+  checksums.txt: 46fed73244b584438475b7ba47d0cc7a96027a6b66ee7df226d1ad941f77079a
+  deploy.sh: 7e5119e25908ec22de882b5f003fa0d1c050371bcf7264a8baf0a6885d08abcb
   recipe.yaml: e4fdd2d55cf325877543c7f2d0dfe77e4e1f33526eda796b2a66d1983adce4f2
 h100-eks-amazonlinux-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3696,8 +3696,8 @@ h100-eks-amazonlinux-inference-dynamo:
   README.md: d1f0fe8d21e81ee0be8a22b38ca90deaaee59142295e940c36892d1e66ca967d
   UPGRADING.md: a6d8ec8e3674173e7af954df80a1fdc132bb25241a93fa1c3ffccfb854733289
   bundle-info.yaml: 512f190da9a1e98cb8859fb594a904f5fb80bee3e942267fe43243737694e4dc
-  checksums.txt: d23dbb22dfe574ba10840a7b03680ea25f570d710d604d2165ec1cca22f03f40
-  deploy.sh: 64649ca22273f7996694fc8d4ac8429aedcba75e5c5d01ccd13a85c06990fcd2
+  checksums.txt: 1ca7031f00c39c775b2a1af021a0e2fbeb393819ee7b604921796527d6c9489b
+  deploy.sh: 52f5cee76a0dd59bbf325fc8c81779aac97658b85d45e44cd72b24e3be10d60a
   recipe.yaml: 011d4d7b6cab4930adfdacd7b8bb8f77c5ba37ed6261a0a7f6a0273c414e486d
 h100-eks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3798,8 +3798,8 @@ h100-eks-ubuntu-inference-dynamo:
   README.md: cd9dab8617aa21c342a1084b5111a8e05c368ffa897c27677047d9aa4d8dee30
   UPGRADING.md: a6d8ec8e3674173e7af954df80a1fdc132bb25241a93fa1c3ffccfb854733289
   bundle-info.yaml: 9e7df5fb8142d5c45c05234e19d571bb6c1019da30fe297cfc6dbbc81ae036ad
-  checksums.txt: 545a1b9639728b02e49f461d76a7574dd26676da87869c68ca8a9763f05a1c8d
-  deploy.sh: 0a72c9c12fe60d2126a2170febc1db31ad65c6ea494085a8499b06409c45f950
+  checksums.txt: e0da5f96130f3ac1896b38422479b5db1faa31bec6388f5b501b4730445a8053
+  deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 0332e313de4d24aa11a465c2b3edbf2841a9deb7724648c33fba9614e6444fa0
 h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3904,10 +3904,10 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   README.md: cdffdc344cda2864389a93f3a5422eba9701dc0b5d42e21ddc57b7380f876155
   UPGRADING.md: ddaee7f8feec2110c015312834d76e2e2d684d3b3a5a22445b8a7562fd8404cf
   bundle-info.yaml: 6c2d5f1830a60ac828724e5a3801f29a7c6bdb32cedd85fb466f34a7f23b273e
-  checksums.txt: 5c9145b1486fea28bfd672832a0df02d845f137fd3bf3371ed4b04e411bb98c5
+  checksums.txt: 25984d592d146faad9a11680d2ff89063b66df5391bd87dbb1d26b411eac4c2f
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 340f6f98680d5caa57b1d7cf65f18d414ca48cede760f967c365f2d39a744ba6
+  deploy.sh: 6628563b0858f80d3c8af7d33a8ccba29bfb2a7399ec2f9442985c80b4b2cfac
   recipe.yaml: bd35dc322ff303271bcfba6af3342898377fb9e8cc0eca5d20a79a63bd84eb49
 h100-eks-ubuntu-inference-nim:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3999,8 +3999,8 @@ h100-eks-ubuntu-inference-nim:
   README.md: 489b62bec06c4e5ea80fa25408667b75044cb0efdc7c6cb309da55b7ed74c5ff
   UPGRADING.md: 560973b81792df2891ad2498227f141e222d0511fae1a6c731f42fb2238f3ca8
   bundle-info.yaml: 49006c3beddf0fa9c344675d33e251299f6a7279e5d424e6e146127528023c01
-  checksums.txt: e07403e757894ef3d1144d5c0162832987db0dac635ad047d1ceaab8e58cd047
-  deploy.sh: 79ecad3d303a6582b6777a1d1a2cb824bad50a6d11ec6fd7ce73b69080310934
+  checksums.txt: 3f71f6634fe05476da4c2e6783ee3660e2fada1ac8751d92324f1a02a15d7861
+  deploy.sh: 56a202d2ca2fbe3d46db9cb69c1953b6e91cbac7fdcc88baafa2e49378b14cde
   recipe.yaml: ef1a93647081601f4a17da182e071f577470476673b007e56cb729f9fa39a136
 h100-eks-ubuntu-inference-nim+lws:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4096,10 +4096,10 @@ h100-eks-ubuntu-inference-nim+lws:
   README.md: b1cb8814b3b149909e9aef7ee0bb9f9604ce46ac24c93a09da40a56a8d53f0b5
   UPGRADING.md: 560973b81792df2891ad2498227f141e222d0511fae1a6c731f42fb2238f3ca8
   bundle-info.yaml: 64a881ab53dab1e624ad4d19cd49021b64ed9aa7fe29b7dbcfe19add31a9fb32
-  checksums.txt: 1f1ec78bcbdf293d8b16ffd40fa7368fd4789c35a252f6ba237afd83bbcc4482
+  checksums.txt: 84f2caf8e60f9fd5f455e0c22e0e756523eb8676bb88fc9d833760191f32dfdb
   data/overlays/stock-render-opt-in.yaml: e9edcffa5bcbdb0d8b4d3417351f10384501f368791b9cc30934d0deaed6100b
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: a1d82fd037d379176726b7e860cf5e7c8a426bf94fd3bae87c88c32b91e43491
+  deploy.sh: 062316a30414e24eb6418e8fdadb57922eea913cebf11d232c3e9cb0c23592e1
   recipe.yaml: 8ef7742942bc5adf4587ce5cd7114afac1dd55a53c821969f65c699bfe094406
 h100-eks-ubuntu-inference-runai:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4204,8 +4204,8 @@ h100-eks-ubuntu-inference-runai:
   README.md: fdc3ba9339929491b83507a3dd6abcaf23a0489bcf3a9e2dd013add3f789c3b9
   UPGRADING.md: dc7e62a6e8d116231fb8ba68887131140fca32516d89f920f575781195d3c83b
   bundle-info.yaml: 53785ee5ab9f1ae7b66f7918fd14d625d44bec927ce9471bd7059abfa542fc9d
-  checksums.txt: 12b457cf4c9d3d26d8f04ac89becb8be2db6dff8f6b6c3fd2dcfbee63cc392ab
-  deploy.sh: 53d862dbad3e2bcfd26ed0685524739751d4202a7b9c8a4b0cfcedd2a44befc7
+  checksums.txt: d871c008574f2840a136a1b836b2283c44f4e0797e9065a244d62b6c57306c87
+  deploy.sh: 6f1552433ca41d14ba99377fd77d99d05d50d219e0190a28340724a2a0d6ad52
   recipe.yaml: ff9cd4398799937578eaf3864d424e688aa895e458861f3168a457e79ee2034a
 h100-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4288,8 +4288,8 @@ h100-eks-ubuntu-training-kubeflow:
   README.md: 8efa2c9b19149c9c5dc6fa638869b055e85fbba3651938e640271abc1314d6b0
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: 23ffb7deb898cc1eea070e41d24ed531b29ea1595f8cd971e633c01154ca9353
-  checksums.txt: 3d4e88555bb0e20daef4afce8c20c445f2e30559e688800e4c7eb0be68f3efc1
-  deploy.sh: ff3f6f356d66f9f7b629b2342aff9b8e90880c8c838d818da09c9a8e4344b1ec
+  checksums.txt: 23366493c7cedce0ca0cc65ef775eba6822d000543e8ad62f55fe00197f54e9d
+  deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: 542835490d6e31349c7de866ecb6286c5f26a22acc5adbc1d889f153804c6054
 h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4377,8 +4377,8 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   README.md: a0d9899de08d3856f6434e77881ed13958f06f92399c116749bbd539d3e11e57
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: 2d7e075916897ba31c10b1e0845895e18c5411fd874d2667d04e21288623eb12
-  checksums.txt: 50486a472bdf320cfa0ec2a6ffc75b332dfd82983a1b2008c580ac8086cce374
-  deploy.sh: 0d4146fd673fd798f35c3ae011d79b79475af1e3e0ddb4b9212095de00745a06
+  checksums.txt: 0f5e597b811a5c53c53ac0887aaee491de2cb2b26a4906398384154697f830ca
+  deploy.sh: 2566219240f0f164be2849da17d97da1a5de8efe7681294fb1c596d5312f2820
   recipe.yaml: 24f56e22773a5e1933edc85511c4b859939c2d141f424519ed7dabc5caf87085
 h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4467,10 +4467,10 @@ h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
   README.md: 85374f83ab2ef6c81e43e021c21125d90936ee731161f29b7671acddbe9026f0
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: 290347ffa1b6e1053d407bb19a1b79c88b16d34c92446642ac6b02175d443255
-  checksums.txt: e60a1791fe8357e1b6454e43a392ea07da411eaf6d6b3d24c8bb2de4240b8eb8
+  checksums.txt: 38295e65984e2e5834f36da9bc14dba28bbf749783ddc5b56c7d6bdcbce0c85b
   data/overlays/stock-render-opt-in.yaml: f535ed282bac88a7db8b83a67d41298bc8bc80ad1f6c95ec5b1513c82b296da2
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: beb19dac5f47627f6fee975df44238b81f2018e4384c245e5e05b6466f00e4fb
+  deploy.sh: fb85b48434699dadcdde7d4e149a086576f34563a995b9fbeab96fd7bf029992
   recipe.yaml: cd119417c54e276f5a3a07b31e234af84e3787582f292c8b90bfcd5fdbe26b9a
 h100-eks-ubuntu-training-kubeflow+nktp:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4553,10 +4553,10 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   README.md: 8efa2c9b19149c9c5dc6fa638869b055e85fbba3651938e640271abc1314d6b0
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: 8c6ba12b2680d05ac7d76aff999f158a0216899cf6a98969d46547b113d410be
-  checksums.txt: 56fdfbf09dbf278dbe2c22fb11412e701b9e2fd30164fc97ba475f85646f6ec7
+  checksums.txt: 2f2f0d796e4cd6c2b1f4e5e2651d5c4c1adf3ad526ddec05feff016b72498ee6
   data/overlays/stock-render-opt-in.yaml: 28518490ca46ac3ecf1b7cb220cfc55c3c4d3e3f595446b6aab9894f15f80557
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: ff3f6f356d66f9f7b629b2342aff9b8e90880c8c838d818da09c9a8e4344b1ec
+  deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: bd1e3aa1c0bbd2ab943c32ffe05a3582dc429d04c605f12f5a8555d06202397b
 h100-eks-ubuntu-training-kubeflow+size-memory:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4639,8 +4639,8 @@ h100-eks-ubuntu-training-kubeflow+size-memory:
   README.md: 8efa2c9b19149c9c5dc6fa638869b055e85fbba3651938e640271abc1314d6b0
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: 23ffb7deb898cc1eea070e41d24ed531b29ea1595f8cd971e633c01154ca9353
-  checksums.txt: 6770626c377e31d6e239d6c788bdbac889b854a29d7c518385e4548fe93e4b49
-  deploy.sh: ff3f6f356d66f9f7b629b2342aff9b8e90880c8c838d818da09c9a8e4344b1ec
+  checksums.txt: 4188037acfcdb2c2c1b2ab85fd964701ce55a65eecd3d2e9c419e718bff8f406
+  deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: 542835490d6e31349c7de866ecb6286c5f26a22acc5adbc1d889f153804c6054
 h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4732,10 +4732,10 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   README.md: 7ac48b437b9349aff9e21a56d3879b018bdfee18193159b220be914dbf18fb17
   UPGRADING.md: a94c62146921b83f90c19ce648ede9496e2399f6bf63707ad880160f3adb2c65
   bundle-info.yaml: d504883b4b4554045e0d0ddef7412cb70141f69792fde5942149f5e369d67365
-  checksums.txt: 61f6a3c51d18de2aa1c70ea599d15a126e5f5486c324249923137568d3e9550f
+  checksums.txt: 8c50440811d988b0685c352f7985a245b19c96163514b5aec0da7af5349478a7
   data/overlays/stock-render-opt-in.yaml: 100a230e36a3fe11b9678bb4ad0dcd59fe8ae0a51534814dace25056bb9a2ba3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 58263afc42928184e4a066b272296307386b93317ca6c0d738411098d49a01ee
+  deploy.sh: 51d7d3a4670a7d7c361994ef6fa6d8d7f2d866551487df5c033c9738f7581e0e
   recipe.yaml: edb2152c6854ccc41a3184f9e84c27f348f4166f1e68dc8d8258404062833ec9
 h100-eks-ubuntu-training-kueue:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4820,8 +4820,8 @@ h100-eks-ubuntu-training-kueue:
   README.md: 4af9faed5063c809d7b6110eeefd7e48ff5cb22fb0291224eb27cf557479625d
   UPGRADING.md: 1d661b853abb2b17150dd8ce46a3b0ad539b28382d8283b675d787d942e94923
   bundle-info.yaml: c3bec6ed0278b093a5820fa281cba5d8132fbc5ec36e068e8d4e147d8d57413b
-  checksums.txt: 897e73411e9f5bfa78c4ad60be5914ad876a1b2262cf8ce924ef1e4d793b12b7
-  deploy.sh: 344fa6692e189fc57324e488093efb2b7bc074b42fee8e29564acccf0eefb714
+  checksums.txt: 83bd27c6e43da8f919b631ab30381e8c132991a13d1f9e8d5b8b73fcdc90c644
+  deploy.sh: 30042835824825675faae218bb54496188d79d6e841614f06cd21f7f94c46a80
   recipe.yaml: b8e70b9ecb971ee7f2a52d4ed134d8d90aa76b646dd1ab876d845a7b93070ac8
 h100-eks-ubuntu-training-runai:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4906,8 +4906,8 @@ h100-eks-ubuntu-training-runai:
   README.md: 8ad91dff657907f65c45b1ea802b4e72dcca4cef23369a79430582bbc5777a41
   UPGRADING.md: 9b88f1e1bec360c558b8dd371bee05d487bcaaba9d673d72261ee25fe5dc6988
   bundle-info.yaml: 99035df2e4393ac6a249ecbd5eb0cbcbfa30be8da13534519016006e61373488
-  checksums.txt: c927d269495cc77dd8ad411b03d2e7f7501b17391a9ea10214d521f84e1229fd
-  deploy.sh: 0f4f4220271a3b5aba67cb9fa91898dadc948023c369cccd251cdb1fd1180690
+  checksums.txt: 2abe145a9075d4a7ad26b15afc36dd4e9981c2cdb149837642863e8e14eed7ce
+  deploy.sh: b9a36086e4ae274fc1da4dcf968b89571defb95e88ab46aad304d371c8fd5740
   recipe.yaml: 2d071aedea7845d6690fa15079d88a9b8480d7abc8976caf655398232bcf6b55
 h100-eks-ubuntu-training-slurm:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4993,8 +4993,8 @@ h100-eks-ubuntu-training-slurm:
   README.md: 743aaf906f6e48e492e83f6cc16d6918e8dba3ed410a75b67119623885de2c06
   UPGRADING.md: 3494bfe1298999339abc802b15921200cb41a577977e01806118b406ac9a07a7
   bundle-info.yaml: 7d0f800897e81d4dfa32e96abbed2f2f4b094eb9f30d6d3be1c7535370a0ed68
-  checksums.txt: 1090dcc4ecde0df568d8456058b50cefbe3d064ebc3d09b37cbfcb450c5b4c9f
-  deploy.sh: 70bebe83951039818c39d732ffc488f0421b51994225c116fbf829b81a6bfba4
+  checksums.txt: 9cace609ee35fae172d06cfcff23214689ce4b2a35e43fd2227ffb0a0654e5b3
+  deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: 1c7a56bc7c6e4e85d95566aad66259176e411f99d25c1b50a4645bf0d8ba9251
 h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5106,10 +5106,10 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: 34f02a57ce3823c66dbb7e59192eab667bf82209ca85786ff14e165696843911
   UPGRADING.md: 2e5858920ec84d1bbbc50a731ed601ea2688bdf5ef36be05299f16ecf69ed6ed
   bundle-info.yaml: c5d53f057f7fd35175add3a9abb1e47350ead344eaa51d47d6e8c083483c9b86
-  checksums.txt: c9f3ecdd1a379252257ea53678659de62626eb2501df914cf7b0d82d15645d6a
+  checksums.txt: cce65838374b77b3bc04c3b8d9e2bf654df0e5f211f56ad229712040de6257e7
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 2aa81ad01582b8b3ad337a41c688962a7640bdab56a5bb404a9c70fad14a138f
+  deploy.sh: 0a7fe8630a0129483191f3c925301927e5ba663475dd5e86f74baa3e3ceb1151
   recipe.yaml: 795bbde82d1770676c2e71a80dbe7bae3f032255bdd4cd4f35cd7a8fe9b348f3
 h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5207,8 +5207,8 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   README.md: e0f4ba5d2fda5726489a53cc031a102ac0c157cffe446c6a32d2d4919a005e39
   UPGRADING.md: 641a58a04f633563db620cbb59d2d79cd2419f4cc74cb600d1cd619654645710
   bundle-info.yaml: 226da50b6fabb059a8752044d148c4f1146cf1f5c3e999056f8a87251197ac17
-  checksums.txt: 94201601757fff7714e1fd293f44448840fbbfe0286322e333aa0ee1b62ddea5
-  deploy.sh: 763bbc6cf1ef88dd4a43e0749bce70b3ecf7aa05c007840ac0599ccd5f8b53ba
+  checksums.txt: 36383a1565cb9a5ccc64bfde6a00702917b6dbae0d9ac686d9216e3750c41d59
+  deploy.sh: 6e491ea57ca8c5bc30842f35a6d73ebe4dfe99bac84e85df70208abd9e210571
   recipe.yaml: 97bde324e2609d87d0f3430128df67741c46cf8bbb90c85597d2aa4220f37465
 h100-gke-cos-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5315,8 +5315,8 @@ h100-gke-cos-inference-dynamo:
   README.md: 112784d2a6fd5f6dc7ffce80f02872f037ca3a3c660d8e579cc0d32532a29de9
   UPGRADING.md: 54ffe5a7180cae7770bce605dc3b7e4f10a595b0d2b73adde84bb7551b8d4606
   bundle-info.yaml: 7631762b081bd3d9d71065573aba2b6aafa2cf8bff49f63750752a1fdefa774d
-  checksums.txt: a24d15e680ecd500b2f5afbfb196a90c0ddeaf727e577550466665c0f53a3038
-  deploy.sh: 04264e1d6c320948ac4412fa795c4c7cbd76e30da480fecb449303a1ea82cb1f
+  checksums.txt: cead0cc9bc7c0d7377102a18fca4091fac2932665032e3d6a4b80455918eae59
+  deploy.sh: 6e0a02055b32ddaa1c52ce4d479c7a4e8960a4537161d70f19ff74fb8ad5c427
   recipe.yaml: 380e4d1f78ed448c2765d6961a53259d49aaa029309e952418009342f6b489b6
 h100-gke-cos-inference-dynamo+knative:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5432,10 +5432,10 @@ h100-gke-cos-inference-dynamo+knative:
   README.md: bf1f21cb7d097dbf87d4d474678b0f24d7511bf9a5ef567a58ff446d7d1714bc
   UPGRADING.md: 54ffe5a7180cae7770bce605dc3b7e4f10a595b0d2b73adde84bb7551b8d4606
   bundle-info.yaml: 7d702e1961efde3259fda58afbb2c1a959dd24ac7b269a9adff736badcb100cb
-  checksums.txt: 1ec3a2fd3b6617fb47aaa6c29efe03bbec5ce25206d0b20cc5666b208d8d73f2
+  checksums.txt: 60519b38ebbcb98bbfa9442f6417644829d104f76143e9155e0569e33d58112e
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 367cc6a8ddbaca6974849accfe16b435b0259f73c9537b406a75a4bdb69a7c7d
+  deploy.sh: 6f0ac65ff781e980e4e49e9b59d1243768e7f6b54d58e1c45b265d6713649317
   recipe.yaml: 8ce63516b41eb184734028a60250ee24e03628fa545df30b3203df16ca022345
 h100-gke-cos-inference-runai:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5546,8 +5546,8 @@ h100-gke-cos-inference-runai:
   README.md: b4fb7813349860d89190372bc09661e031a41e935e9afa5399f99736d3daeb9b
   UPGRADING.md: 9ee3b8c461fbea1ecafe6ee9b3b24bf8b9b1ec061fa24956df4ffda44cbe7a24
   bundle-info.yaml: d006e17f2d5f2b6df05bad6ba40ac0841524a37d7831f9a2b7e4075f3cfea8de
-  checksums.txt: 58368c6c840d20a482353516303756eed11b616da9424551659b6e6052a39532
-  deploy.sh: edd561fd768583844d689b6309ed7be019959ef7d244dc6a284ac69fd8eb9524
+  checksums.txt: 87d1a9339ced0174937068cad61385cad5d95b46ca2e9863c526c6349bdd54bc
+  deploy.sh: ee074e43a8c43327ac67ebbc3d9e2b5016afa46f428c4a03e7382739351e4df5
   recipe.yaml: c58526126666fff56fd4760014a737a2049ea843e04acd434c172437847223b9
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -5633,8 +5633,8 @@ h100-gke-cos-training-kubeflow:
   README.md: 91d1fa8313be19ec85425a83026c385f2b7ab09684c70a94f363e347850e215f
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 885b8762879488e2d2fb369c28ad628ebac8eeb3f5a8f7084538d67fafee7023
-  checksums.txt: fdd02b9c9b16b3a030508211dd65d7da22f3d93174b75f2f01fa16d67732bc11
-  deploy.sh: 90a2211e144fc1253ca2be2bd8e989868fa318a609f8196078e682114272e22e
+  checksums.txt: f108f2fe7dce5192ff4da006c21b5f3c134f961560fff6ae25cfc290f06cda03
+  deploy.sh: bc018b8ab7e70442bb53e3f10d079a4846721a833f5537a5d84bd7e3b594d630
   recipe.yaml: 3f5a1bad4993224afa830dd407da89a192d20fc804c3d18a55341d4ee87f913e
 h100-gke-cos-training-kubeflow+gpustack-dra:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -5721,8 +5721,8 @@ h100-gke-cos-training-kubeflow+gpustack-dra:
   README.md: e3d07c8c0875fe70b093cb9355d62fced2b73e6f3554acb2a6ec4b7a6918ba62
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 9f908de95735a6045708f88e4e99b318dd485240f6f9974798be51640fd73975
-  checksums.txt: d8b46c82f2bbf507a3164788618ce651cc003840d685346911ac968b902b3b21
-  deploy.sh: 90a2211e144fc1253ca2be2bd8e989868fa318a609f8196078e682114272e22e
+  checksums.txt: 1909b372c7b90453ec1c25bb3c6c054b6cb55808ed64d6a724cad68e02d9b286
+  deploy.sh: bc018b8ab7e70442bb53e3f10d079a4846721a833f5537a5d84bd7e3b594d630
   recipe.yaml: 6ebd9875095ffff2096835115de8c99c8b20a11767ba7e09552da16a6fbbd340
 h100-gke-cos-training-kueue:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -5814,8 +5814,8 @@ h100-gke-cos-training-kueue:
   README.md: 176685a98f58a1f01b29233ebd0e444b5e9f73aaa031bc784750593bdad8b062
   UPGRADING.md: b827aeca0da1d8f99e9e43ef52c91828911737a9c4d317fcc443e31d648dc8a6
   bundle-info.yaml: 30e2b3afb0704286df904ca2b1658b3d665674b18c80aa962d47c518956bd570
-  checksums.txt: d2b5c6a15945acdd6e066560b4c24d3f6772a7502ddcb14bfe6ec791b2dfc103
-  deploy.sh: e1570c576a65a3ae3d4f5ee10ad3ed1ec0406fcede8babbf81e443be6f976785
+  checksums.txt: d6b34574c620f43012da7610e22b5fad83eb26a06f4e1c55a96712e4892c7537
+  deploy.sh: 1ef8d29dad4b590bbe7f8c4ba93307120be3e187115e2dd9d3df0ac865a03f49
   recipe.yaml: b3ad0ced9acd75b1cc3e7917b6ca733886596f7a832d38bfcfad3f4d0345e485
 h100-gke-cos-training-runai:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -5907,8 +5907,8 @@ h100-gke-cos-training-runai:
   README.md: aea3b1d8cb08641693c7543d2d1390194e4908a0514fcc67f64b5dde64fd8aa2
   UPGRADING.md: 7718964873a085e0739ea2675d7902502ee36953eea81df6176a8c2e9dc57621
   bundle-info.yaml: 8a61c14f5c284b1fc29774e5a5cd3fab72fbebb89ec48c7a8342ad86572f6304
-  checksums.txt: 6c4649941ade9811719dc4b5d7b6939d2ba289783aec1d3e8ef3b25ba68c1f7b
-  deploy.sh: ff2b58085b851370d28b804fa03f0e2af248a0f5cfe6b77fc9cc92957773fd78
+  checksums.txt: 574008e86a116b290dcaddad431a8365bf8a43418df04a40af75fec874b22831
+  deploy.sh: b5eee77f35528deb9139845d3158f3b498141d37d6379cd81596b84b7e2bb68d
   recipe.yaml: f8b0fe44d51bb3646c600b9417eb4dc7f75713d662739b279188377078dcca96
 h100-gke-cos-training-slurm:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
@@ -6005,8 +6005,8 @@ h100-gke-cos-training-slurm:
   README.md: d8231e74388b6571c12aca491957dca54ec873a5e54bfbbae7180d7a9f935def
   UPGRADING.md: 881aba4549594c23ae6bd899d3fc00cb36276a3de0a4534b531eb3921c39fa64
   bundle-info.yaml: 987509183f9dce9bdb54245e88c8f8c71a7688c5e26cbdf4f1af7c2fcbd3648c
-  checksums.txt: cd4355581357c78003ddefa85b4ab522eddbf8cb6fd4a8ede459eeabc3d4227a
-  deploy.sh: 0a8bc402203327f571d8082b76a2cd66a7837cac44919354fad39717dd5b074f
+  checksums.txt: 1e805c9059794635f005870f800686b6ff08a33c3831ffbc690919108fe605c9
+  deploy.sh: d8090cfa1bdd0d1c9b4b6e7cb07030a99ac26bcffa791c0e54ad2b8a6cd234fa
   recipe.yaml: 59ae2c92b2c15c57c0615fcde058f3ba67a954c92e4211b5cb4bb1693dd2686c
 h100-kind-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6098,8 +6098,8 @@ h100-kind-inference-dynamo:
   README.md: 6b4d38ee2d8f599929ae76f4e12c8792ef27c40c72214df9eb70bb0e9d5f82a9
   UPGRADING.md: d2b9fb1d1c4ec15016267e7c9c2a8fc731699e9d2ae6218bfc63416712b350be
   bundle-info.yaml: db408e7b33039675281dfeaa004604ead5028191e01c4ac5b0028ddb8e0dec27
-  checksums.txt: ea6280f2e6819f61533e25718083d8620e3c8b82d3f743e6ca1477c01d32c508
-  deploy.sh: 015be1ea3ea95890cb4b9f826fe77c3a63fc9f36a8fb9f9ee0b4938d20b279a1
+  checksums.txt: 0fd6fdb476064b608ce805673bd62173fbc6099a82b91b44e34212df3a942640
+  deploy.sh: c8d2ca6b26dfb24566469d8f89ba24b0cd40f59da2f65cd0f0b0c4b8d03a7801
   recipe.yaml: 1331df2c1d044be54811980dbe16eeea4e8260f036bfef998b1c6e017ef1e5f6
 h100-kind-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6168,8 +6168,8 @@ h100-kind-training-kubeflow:
   README.md: 480a6a364042f37a2cfe95862581e2492d1aff1f3bc42c67e69d14222034208a
   UPGRADING.md: 898c4ba54b7ddd707bf5f5f6a274f117ed366ee397f66bb22ce6acfbadac5299
   bundle-info.yaml: 22d773707d48c13da8962894d69b07a46a0606a3d606f93f2bfb47879bf1d517
-  checksums.txt: 73abda84b9fd3c654c3586612e020c57b612b0d2abbb7cd9d5be6091d3b9ea4e
-  deploy.sh: 42aba5fb6ad42901120bdb7e3aae1071a232e6362bf1aa3c992295a29e43086b
+  checksums.txt: 410c69f8a24c66ad62604151343281884886eb5652ba84f5ac96566bbc293a5f
+  deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: b536699921195a36fa56bc6e640ebe1784be156f60141d8738104a9cef8519dc
 h100-kind-training-kueue:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6245,8 +6245,8 @@ h100-kind-training-kueue:
   README.md: 9ff1ff84b8632661750012883708f2096c92ee780cffc667a477b58349317839
   UPGRADING.md: 30ce0276026ad07c573583f8da8229d3aabe89b5b7acaabc4d7e1bf66711e087
   bundle-info.yaml: b2fe6d3fc569277ea9a89b0d9ec394b24cfc5b69a0f39e2eb6d6b0156f83af9c
-  checksums.txt: 69f73ea988b5b91fedaf3c0df1f9f0567374cdbb2c4f64bdbcfab4f099c53105
-  deploy.sh: 7f7e4ca95c88e4e36673044bf1036e2f1f9718945091961d60da01b1998862b0
+  checksums.txt: 461c9b2a4a440c50023aa7168c1f7113371a25efc58572eef166bf05c65ca279
+  deploy.sh: a24ef0d52a2697d48d5b553370a6a2952a1e2d6f1d05aec03b5da0818c51026f
   recipe.yaml: dac9fca7932800fdcae236feeb4ef6b86afd3c843c685a0128d5cd0cb86cb115
 h100-kind-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6327,8 +6327,8 @@ h100-kind-training-slurm:
   README.md: 33e236b6d0bd272c61895a3a82af2b13d2d45c6ffc5f65fc489b4aa5d232b8e3
   UPGRADING.md: a0c4ee100b9cef52a40f073d4f60cf75615f15aa2982e8ee66740e72c98333e4
   bundle-info.yaml: 4935722503d89aab1cdf4c24cbc9fdd4f6d91d2e981d187a1a66c7ee6ebf1525
-  checksums.txt: 615829e73b8b831d5615f955da6ccabdd71a845bea30b521d4fe65d78ff7058f
-  deploy.sh: 02de6c16fe4f0cc1ec3ac1a42a10c2503a95d10606759b96aa9f2b2652e808e6
+  checksums.txt: 35ab8245e2143a346239fc3658ffb424f73889e6678bb52d2adcce56bfb0b723
+  deploy.sh: 637170f6ad030a0c03c1b9827feb014b951c97a9ab5b24a04e1c3aaa65e6d6ac
   recipe.yaml: a5efb0e00f72078d59743f2d4e8e8b3b22b1c7c0f69689d49a5710188ef1937d
 h200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6384,8 +6384,8 @@ h200-any:
   README.md: f9e5b96f4e7b07400b4fc776a27108b397692a9a1e0d35a4e08c068e64df90fd
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 3d3f47c65ce4321fb0e7b0fe2b7e2316019d3e3d4cf633c8e46fe93695b184ad
-  checksums.txt: cff7d0166bcf26d1b4bf146d06fab432a7d4654fe1d5baf631ab3e7e98f3c6b0
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 253d9e2d9f0aa1d258e4e31283c53f511f7516fd0007d042ef53b6cbb877bcfd
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 6e22adabd8cc3493e474bc20c58175eb547e55362213ff71a7a0e3cf1f3ad6b7
 h200-eks-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6473,8 +6473,8 @@ h200-eks-inference:
   README.md: 522ef41b8f5644a6ae86feb2826e98f294c43b2c8bb13f3d607c18ae139424b0
   UPGRADING.md: 448bb36cfeefbb66e4966371f759225b2f9c1f6aee04815717fa15aeea338a2d
   bundle-info.yaml: 80f51172c9c90b0daab071d1cd436aa701266eaf4230332e43cf053ea56dfcb3
-  checksums.txt: abdee3e9ecfcb51478691aebd454fe663888dae47486da0613473998751a4a92
-  deploy.sh: 86b2a8f3b3d0f0f6f0e532974d3d1b4adaf38086268281191c5e4c7cb04ce7d5
+  checksums.txt: f68b9e5bbf43f338835edbe6b218ab682f2c927c6bc45b1f4a4b3a7ff5c11a62
+  deploy.sh: 1ae06f573db9d1c972c87605820bd3fce3f57af65541b28d47dddd73c17a6b96
   recipe.yaml: 3503716c62262883045ad1b2b071b6283a6296d16109bb34f248a5afa8f27bb9
 h200-eks-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6552,8 +6552,8 @@ h200-eks-training-kubeflow:
   README.md: 49d97ff9c9e420b7ed4acd97c9ed43c60aebc020b279884e6743bd724cbdfefe
   UPGRADING.md: 1760b68727293489c0929d4282364aa53e6c26d55591dc93941537916048af5d
   bundle-info.yaml: f5689c235238945b4fa74a15f3300142cbcf306de481dae18ec9f1faf89bd09f
-  checksums.txt: 1246f1b772b6ddc44ad08eada63c5d9676388c5a5f8971a2c2ce8c01d1f0660f
-  deploy.sh: 5b412f073211f5b71808eeec1269de30f4fb0a7a586d5752793bb7c85874156c
+  checksums.txt: e2b2288d666ec028a7699f3ed339feb1f57bfd4195ae8a01ce9eb86c8eee4bb7
+  deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: e2f2cae9f9f3e24c552bf1a6ff0de2cf65e02abe342125897c57ec070f2bc5ff
 h200-k0s-ubuntu-training:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6609,8 +6609,8 @@ h200-k0s-ubuntu-training:
   README.md: 1609de0077a17c2dd216e7396fb08e0d59772d2ee8f7de4c790e07b11a6fa622
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: f4beb39d42677b5e267503ea2eeee54c8ad5ba0bee3c30f739e90a0cc1f7a1bf
-  checksums.txt: 45f584b5e6ce9ef0da05be67476cf5ff7e1203c48589b9dbc24993d6e036884d
-  deploy.sh: 9a7cd9f6c31041aee0f8e2add018b3eead8471096fb871310db0ebaba4d4a62d
+  checksums.txt: 24099cc4eeea8f0c49367a48444b10378512422a782ba99fd7d165ae89e6810e
+  deploy.sh: e7b988500d6bbb73fd31fa05d81e00d4b8b0ae214cd4fe985f8e43bc0c09be9f
   recipe.yaml: 903cbed06fbd78cd38d828a4a74a3c7892b0cc73dd1d6a71ef7e9e8db2a9d1d2
 l4-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6666,8 +6666,8 @@ l4-any:
   README.md: efb77263beeba8ee7c7a21b74e71b43b6d1f129461ec0bba2d9c0780582b604e
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 60af74a38657fe54876d3c419bfff955fc5dbe7ebaae20adc0546e55105a9fa1
-  checksums.txt: 597c008d30c494e20813dbdb1ea4a951f11a0b8de8a9e81cf9eb4c3e8fd3f3e6
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 590b62bf8b5833bd8baa091752ff8674174c33e9e72b52b6d155259243e928a3
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 2a3974236206d0e41a509d0b9dc79950a81d1375bcb2abc2e462e56c7c092f49
 l4-eks-ubuntu-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6750,8 +6750,8 @@ l4-eks-ubuntu-inference:
   README.md: f5cb01b4f8abe787303907d7f4ef9f9de62f84a77f8610cda48b110a46278699
   UPGRADING.md: 448bb36cfeefbb66e4966371f759225b2f9c1f6aee04815717fa15aeea338a2d
   bundle-info.yaml: 75c9602b6b271b42ca22eb90dd4906b7af8b556a5a8c8b96f3783f7ca2ba71bf
-  checksums.txt: b7323043d2c199783ad0978510211bd99d5176f5d23c12c0437cd9505436db31
-  deploy.sh: 5efd04c7108f653f37333f470e47263f9f623d317f5ecd8c98a380dcfdfa0e53
+  checksums.txt: ee6c2aefce8303465da8ee0806db704857af556a2964c5fddbba601a98a1b392
+  deploy.sh: 90918bb7b04442840f5633949ff554108a190654d5a7fa26c77eb1159bf67d6a
   recipe.yaml: 4e4e6e44fe7d6987d25f3218783e70933806eb13984948eeb16674d6989130d9
 l40-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6807,8 +6807,8 @@ l40-any:
   README.md: 72fc615ffd3e39a6e8d5681510177e8085bfa5fb9423399b2e02cf295d9621e3
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 4d1c11f00a60f50ed1111f3d5cc6bd3a29563036caa4f7ea729a555836e78c6f
-  checksums.txt: c0888d4ecb306eab5a003e0105f56890192305047c1dead222b40121bd270c47
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 3d4b8e1d8d5f38628cce0ed65422f95c091d62ae0c4ba345b5087248268e99ca
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 03f7538eb409bd4175ceb0594bfe16eb7c5bec2db153d62f52457143de9d0aee
 l40s-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6864,8 +6864,8 @@ l40s-any:
   README.md: dadcf949351bb1c49c524f80f387ac1862734ab8b1e23ed235fb38b4de4dcfec
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 00260f6121ba90e59ac3acceab1f0107420fc6dc4620966cc81bf3e02e0d1d37
-  checksums.txt: cb6bdf2c143ceaaff0fef62ff178afdd3438fb99a2b6f8608d8b337cfb51b9f5
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: af20ce797aca8c26821bf136a5504fb93496cf079b9808b944b278123e8c5ddd
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 3e6d1f214b3916a6c2f1a55368f989ddf201bfdc46c559fa5808bd0f0bd7bf40
 l40s-oke-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6945,8 +6945,8 @@ l40s-oke-inference:
   README.md: 4be4585aa3405a64eb6631cdc1dfb011694feeff5330bea3a39e7f845939e69a
   UPGRADING.md: b21089ff77080a08535d520e59f1f125068b3fcb71c7fff258da9ccdcf5a678a
   bundle-info.yaml: a3c917d8d020078af78cce1b2848a539cea0dd8ff392538d1ebb429b59fb2f96
-  checksums.txt: 231bb8f2fe8baf5dfa8a43ee1f67cef81d80694524b29025854ef494780dec77
-  deploy.sh: 810dc7e371ba6259c7b005cd134a359c11d7fa6d17a4ef26aacc3d768af1b22d
+  checksums.txt: 42a8eb5e11a63938d73e6ca638c001c45c9ba792d5dde868b6e58397cd73b4b9
+  deploy.sh: aa00b8b165a917b8a8b37ac1ea407be5bc7d1a30af9b34ec4ced0b6523180529
   recipe.yaml: 94b2d8107095bd60a1a8f32ae98b7f24d03145888f42a9a750862c9ca38f845b
 l40s-oke-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7025,8 +7025,8 @@ l40s-oke-training-kubeflow:
   README.md: ad220add0fac475b82e7ee3ad1c24afdb480136602b0761326dbcaa3f08f70b3
   UPGRADING.md: 898c4ba54b7ddd707bf5f5f6a274f117ed366ee397f66bb22ce6acfbadac5299
   bundle-info.yaml: 29088904727bdf0bd7586127c21fce0828c10630100dd945ee5e57ec2e17cf40
-  checksums.txt: c28bed7ffc6511d8ba177484693e44bcf6d86f50a3561d50a2aae8e66c0f3af8
-  deploy.sh: ab2dceb372dd2d62aea394ea00c7dabc79258de5c07fe563c3d2b4344498a10d
+  checksums.txt: de8e91b139b16f1f64752a47cc77ebd7861d02c1988ebe34d4b928bfbcceb802
+  deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: dc9ec35901f591502277e25c1e8e4cf1c7b2b9c14b4f0e629de482fa41c746cf
 monitoring-hpa:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7082,8 +7082,8 @@ monitoring-hpa:
   README.md: 2d5327a97d69337c1a0ba9ec3e6161acd5f1bbd2cd5421937c428e3ba5e6c688
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 27c46f249faab6e752f6423819e7775f0cac8f5369a6287e9b376e9f86ff191b
-  checksums.txt: d1a05d3725184efa2bd68fdad637482ea36bf6103b0d2a43da57a362c8af7a4b
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: cde0e6280d3eaa4dfa729a6ed361e623813704eed84eef9aff3998a314b8bd94
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 15bfff3550de4c70ec64138546f54950a0026b010b1b9fc398f9d35a9045628f
 ocp-inference-nim:
   001-nfd-ocp-olm/Chart.yaml: af13850294d68e9730e11e9b15c329a1935088f4e07c0ffb65a6d8a5915b78e0
@@ -7167,8 +7167,8 @@ ocp-inference-nim:
   README.md: be22d9ff9f1558f25524c471592411c34c59123dd405cb6477c322d756942346
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: f6e05149e8a06e7ef02b8958b1392cb4686381da99e5ec06465a2f8b504e8371
-  checksums.txt: ac1f8219f808b1af98b612b3fe2423be79509b5d2fe46f8901326c4ddab37bad
-  deploy.sh: 3cee561f2b00abb03c0a00a49d548757034a2cfcb78dba8ebfb1f6c743792b0d
+  checksums.txt: 674f96e3e3c531ca4e20cf435f188b499f4072a5c685cd45b5bf437736c3fd56
+  deploy.sh: 5b0b0c6eb9b2631fd0480d0c2d0e999ca5f43049c37df5f9eb313eb319489fc2
   recipe.yaml: 91534364e83dc363d75b44dfe4c4c2a999b1e5149c81091d3f824ae553c12925
 ocp-training:
   001-nfd-ocp-olm/Chart.yaml: af13850294d68e9730e11e9b15c329a1935088f4e07c0ffb65a6d8a5915b78e0
@@ -7242,8 +7242,8 @@ ocp-training:
   013-prometheus-adapter-ocp-post/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   README.md: 09087aa8a75f9ec4a1012a67fa5c51ba7f2a7baecebc917b4cedbd274eb88bea
   bundle-info.yaml: 75653e57934c3d1936800e9881609edb7846f53c4cde275bf76e64a94c021051
-  checksums.txt: 0b8a023c26ad384ffdd35317f7d69114276186196efb84a95bdb53b22b325ab3
-  deploy.sh: bc7bafd28ba39b0300b2bb61261e5a9ce0c684cc932a4023592d7c5eca77a1ae
+  checksums.txt: 1623e26d54d68e5f47952807271116f1da0e8e9c044835a8640fe477d83167b5
+  deploy.sh: 8b9bf94a6d1a6d5b1cef85483873885a632407aa56867e5e76b5ddfe42fb9be3
   recipe.yaml: 26ab82de31cb8ccbdd8f51c2b638c6b2da78211313cce8233f0b96fe1e2f0851
 rke2-sles:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7304,8 +7304,8 @@ rke2-sles:
   README.md: 432900dded9dd8fa512c82b5b74b340bc0499674f406b6005d169efe9311f433
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 0e025ce6248635ceb0985ea38215be32f5ea8866575685e184350c53362e9217
-  checksums.txt: 520081137e531d7c74c8d89c90b62a36354cb4c3ecf2d8abace538893bf9042c
-  deploy.sh: bb20e01e86d20a1cb5ad461493be903102dcf820bc1cdf2d498674ca25717310
+  checksums.txt: f0317030b5f28b51ebf549779b3d69b7088a67de9ae19a93e8339285e4af609b
+  deploy.sh: 2cccf1fd45b2b3c8ae2ed0df063306825c24a0d74a6e4ebf2dbc9635167ea4fd
   recipe.yaml: 3761b9034a921c8051fe0f4eec9a42a36e72c38af00d1330a2b1dd488038789b
 rtx-pro-6000-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7361,8 +7361,8 @@ rtx-pro-6000-any:
   README.md: 5212cb95701e81c8b5623f73382d772417734a99672d6a7c029e178a7d00aafa
   UPGRADING.md: 8b975ac0625ec4c5996fd10b4c1891a51a1434e0abeecdb7a7aa4d2d90f7b7cf
   bundle-info.yaml: 93e0a5b438e4a9f5b872923ecc35bcd97a28d1ae3d010e0e9c026ffac449a0bf
-  checksums.txt: ca042f3abd48f8df7d10618ee8ea2b723331299468d1400028be19c9fcb38514
-  deploy.sh: 1d6072232318f42170bae88f0916370c334c6cb0f98c3605a19eb806aff6ff72
+  checksums.txt: 419f5d185e060637d403eccb64269bfda59f6bddaba0681455809b515e303f16
+  deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 64286a52c42817ab7804481f4f9420302c40d0f9dbf86a2ca8b239a576e14fc6
 rtx-pro-6000-cks-ubuntu-training:
   001-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7397,8 +7397,8 @@ rtx-pro-6000-cks-ubuntu-training:
   README.md: 5f76429adaee81bee606940f40474153803e0e027b1ca4d540331fe462a6c802
   UPGRADING.md: 5d5e7ecfdbf17b080977c656405f2e45d9bd0c36acd08869328dfe0ea4022ca0
   bundle-info.yaml: 6288476cb0177db15122767a4e72c01d2d2fde67818a24e92bc833256fde16d4
-  checksums.txt: ab45ec6e27e74a0a68747c9ab6534237d2384078f738bb9e387090266c93dd58
-  deploy.sh: f3e1ec38d5facec575e9d1940849f9e56371b4d2a0efd42edeca8b36b1362f3e
+  checksums.txt: b65d80e37123eb926ae3489350353404f3edf9b77d250171ce261f36bebfd1be
+  deploy.sh: 7e5119e25908ec22de882b5f003fa0d1c050371bcf7264a8baf0a6885d08abcb
   recipe.yaml: 1605ac28aecf0a86099a92b14f6ea868879de80003fd8a4fb26d61a85a9803b0
 rtx-pro-6000-eks-amazonlinux-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7481,8 +7481,8 @@ rtx-pro-6000-eks-amazonlinux-inference:
   README.md: 7c7910240eea0a8458cf0b0f6807d07bcbe0211688182e26804d0dad4bd74a7b
   UPGRADING.md: 448bb36cfeefbb66e4966371f759225b2f9c1f6aee04815717fa15aeea338a2d
   bundle-info.yaml: 46cf6fda27e8d7768af3060bc3bc61dc373832aeb65dad972b3b2671800a98ee
-  checksums.txt: 5e35ac2f2dd8b509c27782f3b01543891e99d931b5298d905d9ed4810e0d0624
-  deploy.sh: 555992cdd2ada1228ee4b723b5423e4119581548bb942514098a9292ea8c4c61
+  checksums.txt: fab395ce01f254bfbabd5e6469d7e0ff4a789147c89958eb75b7c8039075fc72
+  deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: 438dbfd5d410279ac9ad5dccd210acec39f1ab54c78297c3341e19766cfb5fbf
 rtx-pro-6000-eks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7583,8 +7583,8 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   README.md: 2a76f508de277efb611bad50f8f761bd28dd1e686808c4eaedfa6c535a2b4be9
   UPGRADING.md: a6d8ec8e3674173e7af954df80a1fdc132bb25241a93fa1c3ffccfb854733289
   bundle-info.yaml: b2605851df0fc0c772be48c828c306a83edec761572118a03193ec40b52a6e98
-  checksums.txt: e940e74df210c607f06862e964d32555db37fd99210e9e0cd6682a27a41afdcd
-  deploy.sh: 0a72c9c12fe60d2126a2170febc1db31ad65c6ea494085a8499b06409c45f950
+  checksums.txt: 120e3f37cdbb3a6387d65330f95b7c6d329dbaa293662e53208464f5ead19da6
+  deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 5989ac344271c8e49285ab83582c8f5827d666d1a06377831d0643b00bfdf8d7
 rtx-pro-6000-eks-ubuntu-inference-nim:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7676,8 +7676,8 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   README.md: 53b6cefb106db177d29b9017700bcaf9438691f40ddf4a4033a3693dbbf23cc5
   UPGRADING.md: 560973b81792df2891ad2498227f141e222d0511fae1a6c731f42fb2238f3ca8
   bundle-info.yaml: f627fb051ca3c4449e8bfc713d254aba058879befcd19ae042d6fd9ecca082d9
-  checksums.txt: e25afcba2a1401d42bb643a5734a755bfc85701d25086f10b5d8d46fbddef561
-  deploy.sh: 79ecad3d303a6582b6777a1d1a2cb824bad50a6d11ec6fd7ce73b69080310934
+  checksums.txt: 9ee738889d46f928f767d14d412f9db8d799c6670c78d2e67b70afa7ff4b33eb
+  deploy.sh: 56a202d2ca2fbe3d46db9cb69c1953b6e91cbac7fdcc88baafa2e49378b14cde
   recipe.yaml: 8287880b247cd78d702876280ffaaeafa24b3f302738a8145a1f151711e2d96b
 rtx-pro-6000-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7755,8 +7755,8 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   README.md: 61a719c305ab503ba686483ba5cefa3b10b8b7b1b7467fd9a17dbd2782b6ad9f
   UPGRADING.md: 1760b68727293489c0929d4282364aa53e6c26d55591dc93941537916048af5d
   bundle-info.yaml: 6c83813f95a0a4bfcf6c77d6ca9acce5166fe39ce1a381f9888ad34240bd84b6
-  checksums.txt: c48141b3df72bb1a1f7a0cf4360761efc8032cef5fcf22b2ba7ac7cab47c34b2
-  deploy.sh: 5b412f073211f5b71808eeec1269de30f4fb0a7a586d5752793bb7c85874156c
+  checksums.txt: be43e3681d85cdd9994219f2d95fbb54ccde95d937b89a39082bb5f662dd4c3d
+  deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: f02e2c38f3f9c772ffd6a44063b4326ff297d8d84e4c9d4da839d5325436b501
 rtx-pro-6000-lke-ubuntu-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7831,8 +7831,8 @@ rtx-pro-6000-lke-ubuntu-inference:
   README.md: c890e370d94d6ea3b765c3c0470e73695e7cf21b87cb4a40a9137071028ff364
   UPGRADING.md: b21089ff77080a08535d520e59f1f125068b3fcb71c7fff258da9ccdcf5a678a
   bundle-info.yaml: 89a1bc19682ea401d45f6837276d05e8971f76b91151a384a814f5fdb3435787
-  checksums.txt: 4a618246e36fcb24673a110b21f85693dbe21b8827412e337905831df09e615e
-  deploy.sh: e7051205bcee29cb4a856dab386df5a9a60937c037f4c25ad667cc1ede491bc1
+  checksums.txt: 32d891a9d3165e81987cf67f30da1bf9832b4d92692e52c8e3c1ec77f18a0a25
+  deploy.sh: 3c9d09466181918519c995393b6d9d71b9050092de01deffbfa05ca13a1c1e73
   recipe.yaml: 83d3d399cee73711dc25b77479c68d43be0caaaa356f862bf0f9cc53e05a8bda
 rtx-pro-6000-lke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7897,8 +7897,8 @@ rtx-pro-6000-lke-ubuntu-training-kubeflow:
   README.md: 9111f0f9ad86cf91d034c4cbfd208a3c65237d5933af31e1f2eaf464e95ba33a
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 8a50031047127a3b5455e6b8f26dc18ee7136308e5c8488b252c0073db5f5a9a
-  checksums.txt: d7ee9cc1e40b5b85a7237b5286e2914cb7a9b0fca238767bb76e98ea316e8b71
-  deploy.sh: afb41e9a66bff4d22ed71c382b49097669a9d0e0a8e311e037bfb20d57cdc2ef
+  checksums.txt: ff893ef56cffce0ab9055cc2e528f852dff3a9812c76cf838bae1c079b4efa88
+  deploy.sh: 6c3e8b9c23b153929492937ae3b443c17a2a31af746fd5267b1a715d1808d87d
   recipe.yaml: b06a23e1d0629fa7ae322f9b48e8367806ca2f878948bf4195dff6b532ea2784
 vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7986,8 +7986,8 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   README.md: 07b16a055b8333441216e9b381e9ededab3bec3ca0ea5ed794778037f16ec311
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 3d62b0fc5fc1647a888a79ea40581cef9da2a89579006d8402678bbbab9df03c
-  checksums.txt: 6253de38f9d540b20fa05c7c598cc49af48d1ac340f6de33d7673769e196f7df
-  deploy.sh: a067956e954c1e9957cb2006dd56498cec4b05a180a009c432a46d1390f7fd4a
+  checksums.txt: d6d12b948a1e505416815aae34a22d01cac650d9a94ed8903072295429764343
+  deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: 6495d2ea7f626566b6184030377af3fceb26736c8708c7a1ea3c46e1569766b2
 vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -8071,8 +8071,8 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   README.md: 2b6177ef3e678394f1668ce2092a9fb219c732742b114751fdedc93c8e2edddb
   UPGRADING.md: 55a5b6c0864186348e780d6443e1c2538da9f4ddc47ac5a4c17e3754c41b2bc5
   bundle-info.yaml: f6d99b959530c8bd638680c0ad9e148d1982082713300e44efbd9294b261118a
-  checksums.txt: d9c6908910fb2d7d75755d564c313b2dc58dc5b064519123bfa88ca85b2da9f0
-  deploy.sh: 8e01325b5c19aaea0cfe0db55ad9062df071e647f3a467d3f826cdfca5533369
+  checksums.txt: f21a23a35ee719d02d78408b0492de0d4cef72e39f9788999519b0bd15880bd7
+  deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: 9e036c235134716064c98665e87c1d12d7a1491b962236b6223ce548a012ae23
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -8171,8 +8171,8 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   README.md: a3eaeb6650759ce645168745c42fe81043790bf9a9cd930a02a854926ddd74bf
   UPGRADING.md: de8ba47ea9d94a289dec8135cab8e0934d193466d8d477fe724dd1c7804b433a
   bundle-info.yaml: 68e9f369d120eb0c07dae88234f4882287ed6b9f11b4c8f97671d021f7685a39
-  checksums.txt: 9407e4d2579435e7602b556affb59a79174e28095e0e0585d278a146f1e4a36b
-  deploy.sh: 550d4bb1aaae17c439ac3130530ad26f666facc5b604f4cd3a9edd0da54ad5ab
+  checksums.txt: 19683d3b31d93fced97c582914959690e2c5d73c98f380e5ee564d049f0ae1e2
+  deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: dc78d1dbaf5bb9477e554396337efde18608fa6af64756fa8b57cce27b5e8617
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   001-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
@@ -8247,6 +8247,6 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   README.md: 7723bcb32f95293cdc0c3aca8063e7d8f8b62c22c487e980dc6942b99b606e5e
   UPGRADING.md: d08b5c9e8a723c2aea31d0824ca6507cb9710e8c21bee06008fe589eb97c13a3
   bundle-info.yaml: 758265a3205b9e29a482d351f57410c90372980725b28b3b7c53ec636f500570
-  checksums.txt: 13e96ee673d19279e7e60d2c757387d6375a8bddd36e3d6d91b1b1aff79f6786
-  deploy.sh: 16f5e4fdc1a323331042668060e6ef3806c06ef82b6e5941eafa64e9f9472541
+  checksums.txt: f01cd00e829fed2ffa146a5d21ae8d71301f378ad6dafa0511e4d0094441f537
+  deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: 49d706ede33e2da85e95a56694a172d88f384b8091da95d3550f7a44626169ba
