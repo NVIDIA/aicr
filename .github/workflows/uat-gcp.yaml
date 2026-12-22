@@ -340,13 +340,29 @@ jobs:
                   -t "${IMAGE}" .
                 ;;
             esac
-            docker push "${IMAGE}"
+            # GHCR intermittently rejects the manifest with "unknown blob" right
+            # after reporting every layer present (#4654).
+            pushed=false
+            for attempt in 1 2 3; do
+              if docker push "${IMAGE}"; then
+                pushed=true
+                break
+              fi
+              if [[ ${attempt} -lt 3 ]]; then
+                echo "::warning::push of ${IMAGE} failed (attempt ${attempt}/3); retrying in 20s"
+                sleep 20
+              fi
+            done
+            if [[ ${pushed} != true ]]; then
+              echo "::error::could not push ${IMAGE} after 3 attempts"
+              exit 1
+            fi
           done
 
       # Auth
       - name: Authenticate to GCP
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77  # v3.1.0
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_WIF_SERVICE_ACCOUNT }}
@@ -858,7 +874,7 @@ jobs:
       # refreshes kubectl — no get-credentials re-run needed.
       - name: Re-authenticate to GCP for debug collection
         if: failure() && steps.prep.outcome != 'skipped'
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77  # v3.1.0
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_WIF_SERVICE_ACCOUNT }}
@@ -1000,7 +1016,7 @@ jobs:
             (inputs.lifecycle == 'nightly' && inputs.skip_delete != true && steps.infra.outcome != 'skipped') ||
             (inputs.lifecycle == 'daytime-up' && (failure() || cancelled()) && steps.infra.outcome != 'skipped')
           )
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77  # v3.1.0
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_WIF_SERVICE_ACCOUNT }}

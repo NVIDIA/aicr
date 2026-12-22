@@ -17,6 +17,7 @@ package bundler
 import (
 	"cmp"
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	stderrors "errors"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -311,6 +313,51 @@ func TestCollectComponentReadiness(t *testing.T) {
 		}
 	})
 
+	// A --data copy of the network-operator entry written before readinessReads
+	// existed replaces the embedded entry whole. Its gate keeps the read the
+	// component name used to grant, through v1.x, with a deprecation notice.
+	t.Run("network-operator entry without readinessReads keeps the read its name granted", func(t *testing.T) {
+		provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+			recipe.RegistryFileName: []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: network-operator
+    displayName: network-operator
+    helm:
+      defaultRepository: https://helm.ngc.nvidia.com/nvidia
+      defaultChart: nvidia/network-operator
+      defaultVersion: v26.7.1
+`),
+		}))
+		nrr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+			Name: "network-operator", Namespace: "nvidia-network-operator",
+			ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-aks.yaml"},
+		}}}
+		nrr.BindDataProvider(provider)
+		var notices []deprecation.Notice
+		previous := warnDeprecated
+		warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+		t.Cleanup(func() { warnDeprecated = previous })
+
+		b, err := New(WithConfig(config.NewConfig(config.WithReadinessHooks(true), config.WithDeployer(config.DeployerHelm))))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		const ncpRule = `  - apiGroups: ["mellanox.com"]
+    resources: ["nicclusterpolicies"]
+    verbs: ["get", "list", "watch"]`
+		if body := string(got["network-operator"][readinessManifestKey]); !strings.Contains(body, ncpRule) {
+			t.Errorf("gate manifest missing the policy read rule:\n%s", body)
+		}
+		if len(notices) != 1 || notices[0].RemovedIn != "v2.0.0" || !strings.Contains(notices[0].Subject, "readinessReads") {
+			t.Errorf("deprecation notices = %+v, want one for the entry without readinessReads", notices)
+		}
+	})
+
 	t.Run("network-operator gate skipped when no NCP manifest is attached (kind shape)", func(t *testing.T) {
 		// Guards issue #2337: recipes like kind and Talos-mixin bases
 		// include the network-operator component but attach no NCP CR;
@@ -377,6 +424,68 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if _, present := got["network-operator"]; !present {
 			t.Fatal("network-operator readiness gate missing; probe must scan every ref's manifests, not only the ref being emitted")
 		}
+	})
+
+	t.Run("registry entry declares the API groups its gate reads", func(t *testing.T) {
+		const (
+			component = "example-operator"
+			readsRule = `  - apiGroups: ["operator.example.com"]
+    resources: ["widgets"]
+    verbs: ["get", "list", "watch"]
+`
+		)
+		gate := `apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: example-operator-readiness
+spec:
+  steps:
+    - try:
+        - assert:
+            resource:
+              apiVersion: operator.example.com/v1
+              kind: Widget
+              status:
+                phase: Ready
+`
+		registry := func(deploy string) []byte {
+			return []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: ` + component + `
+    displayName: Example Operator
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: example/operator
+      defaultVersion: v1.0.0
+` + deploy)
+		}
+		collect := func(t *testing.T, deploy string) (map[string]map[string][]byte, error) {
+			t.Helper()
+			provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+				recipe.RegistryFileName:                             registry(deploy),
+				"components/" + component + "/" + readinessFileName: []byte(gate),
+			}))
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: component, Namespace: "example"}}}
+			rr.BindDataProvider(provider)
+			b, err := New(WithConfig(config.NewConfig(config.WithReadinessHooks(true), config.WithDeployer(config.DeployerHelm))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			return b.collectComponentReadiness(context.Background(), rr)
+		}
+
+		got, err := collect(t, "    deploy:\n      readinessReads:\n        - group: operator.example.com\n          resources: [widgets]\n")
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if body := string(got[component][readinessManifestKey]); !strings.Contains(body, readsRule) {
+			t.Errorf("gate manifest missing the declared read rule:\n%s", body)
+		}
+
+		_, err = collect(t, "")
+		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+			`reads API group "operator.example.com", which its registry entry does not declare in deploy.readinessReads`)
 	})
 
 	t.Run("malformed test rejected", func(t *testing.T) {
@@ -1204,5 +1313,26 @@ func TestRecipeAttachesNicClusterPolicy_StopsAtFirstMatch(t *testing.T) {
 	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, nil)
 	if err != nil || !got {
 		t.Fatalf("recipeAttachesNicClusterPolicy = %v, %v; want true, nil", got, err)
+	}
+}
+
+// TestLegacyReadinessReadsDeclaredByEmbeddedRegistry keeps the name-based
+// fallback a fallback: every component it covers declares the same read in the
+// embedded registry, so a stock bundle never relies on the name.
+func TestLegacyReadinessReadsDeclaredByEmbeddedRegistry(t *testing.T) {
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("load embedded registry: %v", err)
+	}
+	for name, legacy := range legacyReadinessReads {
+		comp := registry.Get(name)
+		if comp == nil {
+			t.Errorf("%s is not in the embedded registry", name)
+			continue
+		}
+		want := []recipe.ReadinessRead{{Group: legacy.Group, Resources: legacy.Resources}}
+		if !reflect.DeepEqual(comp.Deploy.ReadinessReads, want) {
+			t.Errorf("%s deploy.readinessReads = %+v, want %+v", name, comp.Deploy.ReadinessReads, want)
+		}
 	}
 }

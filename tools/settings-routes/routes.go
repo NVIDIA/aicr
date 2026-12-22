@@ -26,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/yamlalias"
 )
 
 // Table is the routing table: which workflow groups consume which
@@ -166,16 +167,16 @@ func Leaves(data []byte) (map[string]string, error) {
 	if len(root.Content) == 0 {
 		return out, nil
 	}
-	if err := flatten(root.Content[0], "", out, map[*yaml.Node]bool{}); err != nil {
+	if err := flatten(root.Content[0], "", out, yamlalias.New()); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// flatten walks n into out. active holds the alias targets being expanded on
-// the current path, so a self-referencing anchor is an error, not unbounded
+// flatten walks n into out. guard refuses an alias that refers to a node
+// containing it, so a self-referencing anchor is an error, not unbounded
 // recursion.
-func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yaml.Node]bool) error {
+func flatten(n *yaml.Node, prefix string, out map[string]string, guard *yamlalias.Guard) error {
 	join := func(seg string) string {
 		if prefix == "" {
 			return seg
@@ -208,7 +209,7 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate key %q", join(k)))
 			}
 			seen[k] = true
-			if err := flatten(n.Content[i+1], join(k), out, active); err != nil {
+			if err := flatten(n.Content[i+1], join(k), out, guard); err != nil {
 				return err
 			}
 		}
@@ -218,17 +219,16 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		}
 		for i, c := range n.Content {
 			// "[i]", not "i": a map keyed "0" must not flatten like a list.
-			if err := flatten(c, join(fmt.Sprintf("[%d]", i)), out, active); err != nil {
+			if err := flatten(c, join(fmt.Sprintf("[%d]", i)), out, guard); err != nil {
 				return err
 			}
 		}
 	case yaml.AliasNode:
-		if active[n.Alias] {
+		if !guard.Follow(n) {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("alias at %q refers to a node that contains it", prefix))
 		}
-		active[n.Alias] = true
-		defer delete(active, n.Alias)
-		return flatten(n.Alias, prefix, out, active)
+		defer guard.Unfollow(n)
+		return flatten(n.Alias, prefix, out, guard)
 	case yaml.ScalarNode:
 		return addLeaf(out, prefix, n.Tag+":"+n.Value)
 	case yaml.DocumentNode:

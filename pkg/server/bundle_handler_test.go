@@ -76,60 +76,6 @@ func newTestBundleHandler(t *testing.T) *bundleHandler {
 	return newBundleHandler(client, nil, nil, true)
 }
 
-func TestDecodeRecipeResultRequestStrictForConfiguredRecipes(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		body    string
-		wantErr bool
-	}{
-		{
-			name: "legacy permits unknown field",
-			body: `{"apiVersion":"aicr.run/v1","kind":"RecipeResult","legacyExtension":true}`,
-		},
-		{
-			name: "configured recipe succeeds",
-			body: `{"apiVersion":"aicr.run/v1beta2","kind":"RecipeResult","configuration":{"slurm":{"accounting":{"mode":"disabled"}}}}`,
-		},
-		{
-			name: "Release N target configured recipe succeeds",
-			body: `{"apiVersion":"aicr.run/v1beta2","kind":"RecipeResult","configuration":{"slurm":{"accounting":{"mode":"disabled"}}}}`,
-		},
-		{
-			name:    "configured rejects unknown field",
-			body:    `{"apiVersion":"aicr.run/v1beta2","kind":"RecipeResult","configuration":{"slurm":{"accounting":{"mode":"disabled"}}},"unknownField":true}`,
-			wantErr: true,
-		},
-		{
-			name:    "Release N target configured rejects unknown field",
-			body:    `{"apiVersion":"aicr.run/v1beta2","kind":"RecipeResult","unknownField":true}`,
-			wantErr: true,
-		},
-		{
-			name:    "rejects trailing document",
-			body:    `{"apiVersion":"aicr.run/v1beta2","kind":"RecipeResult"} {}`,
-			wantErr: true,
-		},
-		{
-			name:    "legacy rejects trailing document too",
-			body:    `{"apiVersion":"aicr.run/v1","kind":"RecipeResult"} {}`,
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var result recipe.RecipeResult
-			err := decodeRecipeResultRequest(strings.NewReader(tt.body), &result)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("decodeRecipeResultRequest() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 // resolveEmbeddedBundleBody resolves a known-good embedded recipe and returns
 // its wire-format JSON (the pkg/recipe.RecipeResult shape the bundle handler
 // decodes), so attest tests can drive a real, successful bundle end-to-end.

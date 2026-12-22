@@ -496,6 +496,32 @@ implicit `kustomization.yaml` pickup.
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.
 
+**Install behavior is data, too.** A component that cannot be installed the
+way the deployers install every other component declares the difference in a
+`deploy` block, and the deployers apply it with no Go change:
+
+```yaml
+  - name: my-internal-operator
+    # ...
+    deploy:
+      wait: false        # its custom resources reconcile after the pods start
+      timeout: 20m       # helm timeout, Go duration in whole seconds
+      maxRetries: 1      # deploy.sh install attempts (helm deployer only)
+      crdGroups:         # CRD groups the release installs, for the
+        - example.com    # orphaned-CRD scan
+      readinessReads:    # custom resources its readiness.yaml reads
+        - group: example.com
+          resources: [widgets]
+```
+
+`wait: false` suits an operator whose custom resources reconcile after its
+pods start, so that Helm's `--wait` would time out although the install
+worked. Ordering still holds, readiness does not, so pair it with a health
+check. `crdGroups` lists exact API groups, not suffixes. `readinessReads` gives a
+[readiness gate](recipe-development.md#adding-a-component-readiness-gate) read
+access to the custom resources its Test asserts on. The full field list
+is in the contributor [Schema Reference](../contributor/component.md#schema-reference).
+
 **Helm components must resolve with an effective chart version.** Declare
 `helm.defaultVersion` in the registry entry (preferred — it keeps the version
 in one place, matching the embedded catalog's convention; see

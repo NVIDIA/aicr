@@ -14,35 +14,71 @@
 
 package deployer
 
-// ComponentOverride carries the per-component helm flag overrides a deployer
-// must apply on top of its cluster-wide defaults.
-//
-// Wait is the value to use for this component, not a toggle: an entry exists
-// only because the component needs something other than the default, so the
-// field is read directly.
+import (
+	"time"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe"
+)
+
+// ComponentOverride is how a deployer installs one component where the
+// component's registry deploy block (recipe.ComponentDeployConfig) changes the
+// deployer's defaults. A field left at its zero value keeps the default.
 type ComponentOverride struct {
-	// Wait is whether to block on the release's workloads.
-	Wait bool
-	// TimeoutSeconds overrides the deployer's default wait timeout. Zero
+	// Wait is whether to block on the release's workloads, as the registry
+	// declares it; nil keeps the deployer's own setting.
+	Wait *bool
+	// Timeout is the declared helm timeout as written, such as "20m"; empty
 	// means the default applies.
+	Timeout string
+	// TimeoutSeconds is Timeout in seconds; zero means the default applies.
 	TimeoutSeconds int
+	// MaxRetries is deploy.sh's install attempt count; zero means the default
+	// applies.
+	MaxRetries int
 }
 
-// componentOverrides mirrors the special cases hardcoded in
-// pkg/bundler/deployer/helm/templates/deploy.sh.tmpl (ASYNC_COMPONENTS and the
-// COMPONENT_HELM_TIMEOUT case block). deploy.sh and this map must be updated
-// together; promoting these into the recipe schema is tracked as a follow-up
-// to issue #632. The helmfile and terraform deployers read this one table.
-var componentOverrides = map[string]ComponentOverride{
-	// helm --wait times out on kai-scheduler's custom-resource readiness
-	// even though every pod started.
-	"kai-scheduler": {Wait: false, TimeoutSeconds: 20 * 60},
+// ComponentOverrides returns the overrides the component registry bound to
+// provider declares, keyed by component name; a nil provider reads the
+// embedded registry. Callers key by the PARENT component, so a primary
+// release and its injected -pre / -post / -readiness folders inherit the same
+// override.
+func ComponentOverrides(provider recipe.DataProvider) (map[string]ComponentOverride, error) {
+	registry, err := recipe.GetComponentRegistryFor(provider)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to load the component registry for deploy overrides")
+	}
+	out := make(map[string]ComponentOverride)
+	for _, comp := range registry.Components {
+		if ov, ok := OverrideFrom(comp.Deploy); ok {
+			out[comp.Name] = ov
+		}
+	}
+	return out, nil
 }
 
-// ComponentOverrideFor returns the overrides for a component, and whether any
-// exist. Callers key by the PARENT component so a primary release and its
-// injected -pre / -post / -readiness folders inherit the same override.
-func ComponentOverrideFor(component string) (ComponentOverride, bool) {
-	ov, ok := componentOverrides[component]
-	return ov, ok
+// Async reports whether the component is installed without waiting on its
+// workloads.
+func (ov ComponentOverride) Async() bool {
+	return ov.Wait != nil && !*ov.Wait
+}
+
+// OverrideFrom converts a registry deploy block into the override deployers
+// apply, and reports whether it changes any default.
+func OverrideFrom(d recipe.ComponentDeployConfig) (ComponentOverride, bool) {
+	if !d.HasOverride() {
+		return ComponentOverride{}, false
+	}
+	var wait *bool
+	if d.Wait != nil {
+		declared := *d.Wait
+		wait = &declared
+	}
+	return ComponentOverride{
+		Wait:           wait,
+		Timeout:        d.Timeout,
+		TimeoutSeconds: int(d.TimeoutDuration() / time.Second),
+		MaxRetries:     d.MaxRetries,
+	}, true
 }

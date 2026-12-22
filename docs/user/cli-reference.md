@@ -2944,7 +2944,7 @@ The `--system-node-selector` and `--system-node-toleration` values are checked a
 
 The gate evaluates the test **in-process**: it reads cluster state through its own ServiceAccount and applies the assertions itself, using the same executor `aicr validate --phase deployment` uses. The image ships no Chainsaw binary.
 
-Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued.
+Two independent controls keep a readiness test read-only. First, the executor honors only the `assert` and `error` operations — every state-changing or side-effecting operation is rejected before evaluation, and the check fails. Second, the gate's ServiceAccount is bound to a ClusterRole granting only `get`, `list`, and `watch`, so a mutating call would be denied by the API server even if one were somehow issued. The ClusterRole holds a fixed set of base rules plus the API groups the component's registry entry declares in `deploy.readinessReads`, and the bundle fails if the test reads a group neither covers ([Adding a Component Readiness Gate](../integrator/recipe-development.md#adding-a-component-readiness-gate)).
 
 ```bash
 # Deploy and block on each component's readiness gate (helm)
@@ -3243,7 +3243,7 @@ bundles/
 
 Previous releases used a flat `<component>/` layout with `manifests/` siblings and a `--deployer helm` script that branched on component kind. The new format is uniform:
 
-- All folders carry a rendered `install.sh`. The top-level `deploy.sh` is a generic loop with no per-component branching — name-matched special-case blocks (nodewright-operator taint cleanup, kai-scheduler async timeout, orphan-CRD scan, DRA kubelet-plugin restart) live around the loop, not inside it.
+- All folders carry a rendered `install.sh`. The top-level `deploy.sh` is a generic loop with no per-component branching — special-case blocks live around the loop, not inside it. The nodewright-operator taint cleanup and the DRA kubelet-plugin restart match by component name, and the async components, per-component timeouts and orphan-CRD scan render from each registry entry's `deploy` block.
 - Raw manifests for mixed components now apply **post-install only**, via the injected `-post` wrapped chart. The earlier pre-apply mechanism with a CRD-race retry wrapper is gone — Helm now owns CRD ordering for mixed components natively.
 - Tooling that parsed bundle paths by bare component name must account for the `NNN-` prefix.
 
@@ -3706,7 +3706,7 @@ Use `--retries 0` to disable retries (fail-fast behavior). When `--best-effort` 
 
 **Async components:**
 
-Components that use operator patterns with custom resources that reconcile asynchronously (e.g., `kai-scheduler`) are installed without `--wait` to avoid Helm timing out on CR readiness.
+Components that use operator patterns with custom resources that reconcile asynchronously (e.g., `kai-scheduler`) are installed without `--wait` to avoid Helm timing out on CR readiness. A component opts in with `deploy.wait: false` in its registry entry, so a component an external catalog adds can too.
 
 ##### DRA kubelet plugin registration
 

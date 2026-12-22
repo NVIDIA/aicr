@@ -64,7 +64,10 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 			r.ArchiveDigest = mismatch
 		}, wantCode: errors.ErrCodeConflict},
 		{name: "non-vendored mismatch", digest: mismatch, noVendor: true},
-		{name: "non-vendored malformed pin", digest: "sha256:abc", noVendor: true},
+		// The registry's deploy overrides are read whether or not charts are
+		// vendored, and the registry refuses a malformed pin at load, as
+		// recipe resolution does before any deployer runs.
+		{name: "non-vendored malformed pin", digest: "sha256:abc", noVendor: true, wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
